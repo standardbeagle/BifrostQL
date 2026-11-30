@@ -37,6 +37,12 @@ public sealed class OperationDeltaTests : IAsyncLifetime
             REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
         CREATE TRIGGER items_delete_statements AFTER DELETE ON items
             REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
+        CREATE TABLE stock (id INT PRIMARY KEY, owner_id INT NOT NULL, n INT NOT NULL);
+        INSERT INTO stock SELECT g, CASE WHEN g <= 300 THEN 20 ELSE 21 END, g FROM generate_series(1, 600) g;
+        CREATE TRIGGER stock_update_statements AFTER UPDATE ON stock
+            REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
+        CREATE TRIGGER stock_delete_statements AFTER DELETE ON stock
+            REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
         """;
 
     private readonly ConcurrentQueue<(string User, bool SawConnection, string? Operation)> _chainRuns = new();
@@ -49,12 +55,13 @@ public sealed class OperationDeltaTests : IAsyncLifetime
             "bifrost_operation_delta", Ddl,
             new[]
             {
-                ":root { operations: insertRows[clerk], insertRowsThenThrow[clerk] }",
+                ":root { operations: insertRows[clerk], insertRowsThenThrow[clerk], rewriteStock[clerk] }",
                 "public.items.owner_id { populate: host }",
             },
             bifrost: options => options
                 .AddOperation<InsertRows>()
                 .AddOperation<InsertRowsThenThrow>()
+                .AddOperation<RewriteStock>()
                 .AddMutationTransformers(new IMutationTransformer[] { new StampOwner_RefuseThirteen(_chainRuns) }));
     }
 
@@ -99,6 +106,30 @@ public sealed class OperationDeltaTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM write_statements WHERE owner_id = 9")).Should().Be(0);
     }
 
+    [SkippableFact]
+    public async Task Delta_WritesItsUpdatedAndDeletedRowsSetBased_InTheOperationsTransaction()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        // 120 updates and 60 deletes: past bulk-batch-threshold (50), on a table no hook or
+        // write-transaction transformer applies to.
+        var reply = await _host!.PostAsync("""mutation { rewriteStock(owner: 20, thenThrow: false) }""", "7", "clerk");
+
+        PostgresGraphQlHost.AssertNoErrors(reply);
+        reply.RootElement.GetProperty("data").GetProperty("rewriteStock").GetInt32().Should().Be(180);
+        (await _host.RowsAsync("SELECT kind FROM write_statements WHERE owner_id = 20 ORDER BY kind"))
+            .Select(r => r["kind"]).Should().Equal(new[] { "DELETE", "UPDATE" }, "180 rows, one UPDATE and one DELETE");
+        (await _host.CountAsync("SELECT count(*) FROM stock WHERE owner_id = 20 AND n > 1000")).Should().Be(120);
+        (await _host.CountAsync("SELECT count(*) FROM stock WHERE owner_id = 20")).Should().Be(240);
+
+        var thrown = await _host.PostAsync("""mutation { rewriteStock(owner: 21, thenThrow: true) }""", "7", "clerk");
+        PostgresGraphQlHost.FirstError(thrown);
+        (await _host.CountAsync("SELECT count(*) FROM stock WHERE owner_id = 21 AND n > 1000")).Should().Be(0,
+            "the set-based writes ran in the operation's transaction, which the throw rolled back");
+        (await _host.CountAsync("SELECT count(*) FROM stock WHERE owner_id = 21")).Should().Be(300);
+        (await _host.CountAsync("SELECT count(*) FROM write_statements WHERE owner_id = 21")).Should().Be(0);
+    }
+
     private static BifrostDelta Rows(int count) => new()
     {
         Inserted = Enumerable.Range(1, count)
@@ -125,6 +156,32 @@ public sealed class OperationDeltaTests : IAsyncLifetime
         {
             await context.DeltaAsync("items", Rows(25));
             throw new BifrostQL.Core.Resolvers.BifrostExecutionError("after the delta");
+        }
+    }
+
+    /// <summary>
+    /// Raises <c>n</c> by 1000 on the owner's first 120 stock rows and deletes the next 60, in one
+    /// delta; then throws when asked to.
+    /// </summary>
+    private sealed class RewriteStock : IBifrostOperation
+    {
+        public string Name => "rewriteStock";
+        public BifrostOperationKind Kind => BifrostOperationKind.Mutation;
+        public string Signature => "(owner: Int!, thenThrow: Boolean!): Int";
+
+        public async ValueTask<object?> ExecuteAsync(BifrostOperationContext context)
+        {
+            var first = context.GetArgument<int>("owner") == 20 ? 1 : 301;
+            var affected = await context.DeltaAsync("stock", new BifrostDelta
+            {
+                Updated = Enumerable.Range(first, 120)
+                    .Select(id => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?> { ["id"] = id, ["n"] = id + 1000 }).ToList(),
+                Deleted = Enumerable.Range(first + 120, 60)
+                    .Select(id => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?> { ["id"] = id }).ToList(),
+            });
+            if (context.GetArgument<bool>("thenThrow"))
+                throw new BifrostQL.Core.Resolvers.BifrostExecutionError("after the delta");
+            return affected;
         }
     }
 

@@ -39,6 +39,13 @@ public sealed class PostgresBulkBatchExecutor : StagedBulkBatchExecutorBase
                 ? PostgresStagingStream.TryLoadAsync(npgsqlConnection, dialect, stagingName, plan, ct)
                 : Task.FromResult<string?>($"the connection is a {connection.GetType().Name}, not an NpgsqlConnection"),
             ct);
+
+    /// <summary>The same binary COPY: Npgsql runs every command and COPY on a connection's
+    /// open transaction, so the streaming load needs nothing more to join a caller's.</summary>
+    protected override Task<BulkStagingLoad> LoadStagingInTransactionAsync(
+        System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction,
+        ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
+        => LoadStagingAsync(connection, dialect, stagingName, plan, ct);
 }
 
 /// <summary>

@@ -73,14 +73,25 @@ internal static class SqlServerBulkBatchSql
     /// </summary>
     public static string BuildDmlBatch(
         ISqlDialect dialect, string tableRef, string stagingName, string outName, IReadOnlyList<BulkOpGroup> groups)
+        => BuildDmlBatch(dialect, tableRef, stagingName, outName, groups, ownTransaction: true);
+
+    /// <summary>
+    /// The DML batch. With <paramref name="ownTransaction"/> false it joins the caller's
+    /// transaction: no BEGIN/COMMIT and no TRY/CATCH ROLLBACK (a ROLLBACK there would end the
+    /// caller's whole transaction); the conflict THROW propagates and the caller rolls back.
+    /// </summary>
+    public static string BuildDmlBatch(
+        ISqlDialect dialect, string tableRef, string stagingName, string outName, IReadOnlyList<BulkOpGroup> groups,
+        bool ownTransaction)
     {
         var stage = dialect.EscapeIdentifier(stagingName);
         var outTable = dialect.EscapeIdentifier(outName);
         var seq = dialect.EscapeIdentifier(SeqColumn);
 
         var sb = new StringBuilder();
-        sb.Append("SET NOCOUNT ON;\r\nDECLARE @bifrost_affected INT = 0;\r\nBEGIN TRY\r\n");
-        sb.Append(dialect.BeginTransactionSql).Append("\r\n");
+        sb.Append("SET NOCOUNT ON;\r\nDECLARE @bifrost_affected INT = 0;\r\n");
+        if (ownTransaction)
+            sb.Append("BEGIN TRY\r\n").Append(dialect.BeginTransactionSql).Append("\r\n");
         foreach (var group in groups)
         {
             AppendGroupStatement(sb, dialect, tableRef, stage, outTable, group);
@@ -90,8 +101,11 @@ internal static class SqlServerBulkBatchSql
           .Append(dialect.EscapeIdentifier(ConflictColumn)).Append(" = 1 AND NOT EXISTS (SELECT 1 FROM ")
           .Append(outTable).Append(" o WHERE o.").Append(seq).Append(" = s.").Append(seq).Append("))\r\n")
           .Append("    THROW ").Append(ConflictErrorNumber).Append(", N'BIFROST_BULK_CONFLICT', 1;\r\n");
-        sb.Append(dialect.CommitTransactionSql).Append("\r\nEND TRY\r\nBEGIN CATCH\r\n");
-        sb.Append("IF @@TRANCOUNT > 0 ").Append(dialect.RollbackTransactionSql).Append("\r\nTHROW;\r\nEND CATCH;\r\n");
+        if (ownTransaction)
+        {
+            sb.Append(dialect.CommitTransactionSql).Append("\r\nEND TRY\r\nBEGIN CATCH\r\n");
+            sb.Append("IF @@TRANCOUNT > 0 ").Append(dialect.RollbackTransactionSql).Append("\r\nTHROW;\r\nEND CATCH;\r\n");
+        }
         sb.Append("SELECT @bifrost_affected;");
         return sb.ToString();
     }

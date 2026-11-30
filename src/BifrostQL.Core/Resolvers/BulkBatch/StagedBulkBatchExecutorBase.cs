@@ -91,11 +91,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             BulkStagingLoad stagingLoad;
             try
             {
-                foreach (var ddl in BuildStagingDdl(tableRef, stagingName, outName, plan.StagingColumns))
-                    await ExecuteTextAsync(connection, ddl, cancellationToken);
-                stagingLoad = await LoadStagingAsync(connection, dialect, stagingName, plan, cancellationToken);
-                if (BuildPostLoadSql(stagingName) is { } postLoad)
-                    await ExecuteTextAsync(connection, postLoad, cancellationToken);
+                stagingLoad = await StageAsync(connection, null, tableRef, stagingName, outName, plan, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -103,69 +99,165 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 throw new BulkBatchStagingException($"Bulk batch staging failed for '{tableRef}'.", ex);
             }
 
-            var totalAffected = 0;
-            await ExecuteTextAsync(connection, dialect.BeginTransactionSql, cancellationToken);
+            int totalAffected;
+            await ExecuteTextAsync(connection, null, dialect.BeginTransactionSql, cancellationToken);
             try
             {
-                foreach (var group in plan.Groups)
-                {
-                    foreach (var statement in BuildGroupStatements(tableRef, stagingName, outName, group))
-                    {
-                        await using var cmd = connection.CreateCommand();
-                        cmd.CommandText = statement.Sql;
-                        if (statement.BindFilter)
-                            BindParameters(cmd, group.FilterParameters);
-                        var affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
-                        if (statement.CountsTowardTotal)
-                            totalAffected += affected;
-                    }
-                }
-
-                await using (var conflictCmd = connection.CreateCommand())
-                {
-                    conflictCmd.CommandText = BuildConflictCheckSql(stagingName, outName);
-                    var conflicted = await conflictCmd.ExecuteScalarAsync(cancellationToken);
-                    if (IsTruthy(conflicted))
-                    {
-                        await ExecuteTextAsync(connection, dialect.RollbackTransactionSql, CancellationToken.None);
-                        // Same condition, same signal as the per-row path.
-                        throw BifrostErrorSink.Sanitized(
-                            "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.",
-                            $"Lost update on '{plan.TableSchema}.{plan.TableDbName}'; concurrency token no longer matches.",
-                            nameof(StagedBulkBatchExecutorBase), BifrostExecutionError.ConflictCode);
-                    }
-                }
-
-                await ExecuteTextAsync(connection, dialect.CommitTransactionSql, cancellationToken);
+                totalAffected = await ApplyAsync(connection, null, tableRef, stagingName, outName, plan, cancellationToken);
+                await ExecuteTextAsync(connection, null, dialect.CommitTransactionSql, cancellationToken);
             }
             catch (BifrostExecutionError)
             {
+                // The conflict probe's error: roll back here, as the catch-all below does.
+                try { await ExecuteTextAsync(connection, null, dialect.RollbackTransactionSql, CancellationToken.None); }
+                catch { /* the connection is being torn down; the server rolls back with it */ }
                 throw;
             }
             catch
             {
                 // Rollback must run even on cancellation so the session is left clean.
-                try { await ExecuteTextAsync(connection, dialect.RollbackTransactionSql, CancellationToken.None); }
+                try { await ExecuteTextAsync(connection, null, dialect.RollbackTransactionSql, CancellationToken.None); }
                 catch { /* the connection is being torn down; the server rolls back with it */ }
                 throw;
             }
 
-            var affectedSeqs = new List<int>();
-            await using (var readBack = connection.CreateCommand())
+            var affectedSeqs = await ReadAffectedSeqsAsync(connection, null, outName, cancellationToken);
+            return new BulkBatchResult(totalAffected, affectedSeqs, stagingLoad);
+        }
+
+        /// <inheritdoc/>
+        public async Task<BulkBatchResult?> TryExecuteInTransactionAsync(
+            BulkBatchPlan plan, DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
+        {
+            if (!transaction.SupportsSavepoints)
+                return null;
+
+            var dialect = Dialect;
+            var suffix = Guid.NewGuid().ToString("N");
+            var stagingName = $"bifrost_batch_{suffix}";
+            var outName = $"bifrost_out_{suffix}";
+            var tableRef = dialect.TableReference(plan.TableSchema, plan.TableDbName);
+
+            var stagingLoad = await BulkBatchSavepoint.StageAsync(
+                transaction, tableRef,
+                () => StageAsync(connection, transaction, tableRef, stagingName, outName, plan, cancellationToken),
+                () => DropStagingAsync(connection, transaction, stagingName, outName, CancellationToken.None),
+                cancellationToken);
+
+            // No BEGIN/COMMIT: the caller owns the transaction, and rolls it back on any throw,
+            // the conflict probe's CONFLICT included.
+            var totalAffected = await ApplyAsync(connection, transaction, tableRef, stagingName, outName, plan, cancellationToken);
+            var affectedSeqs = await ReadAffectedSeqsAsync(connection, transaction, outName, cancellationToken);
+            // The scope's connection outlives this batch, so its temp tables must not.
+            await DropStagingAsync(connection, transaction, stagingName, outName, cancellationToken);
+            return new BulkBatchResult(totalAffected, affectedSeqs, stagingLoad);
+        }
+
+        private async Task<BulkStagingLoad> StageAsync(
+            DbConnection connection, DbTransaction? transaction, string tableRef, string stagingName, string outName,
+            BulkBatchPlan plan, CancellationToken ct)
+        {
+            foreach (var ddl in BuildStagingDdl(tableRef, stagingName, outName, plan.StagingColumns))
+                await ExecuteTextAsync(connection, transaction, ddl, ct);
+            var load = transaction is null
+                ? await LoadStagingAsync(connection, Dialect, stagingName, plan, ct)
+                : await LoadStagingInTransactionAsync(connection, transaction, Dialect, stagingName, plan, ct);
+            if (BuildPostLoadSql(stagingName) is { } postLoad)
+                await ExecuteTextAsync(connection, transaction, postLoad, ct);
+            return load;
+        }
+
+        /// <summary>The group statements, then the conflict probe; returns the summed affected count.</summary>
+        private async Task<int> ApplyAsync(
+            DbConnection connection, DbTransaction? transaction, string tableRef, string stagingName, string outName,
+            BulkBatchPlan plan, CancellationToken ct)
+        {
+            var totalAffected = 0;
+            foreach (var group in plan.Groups)
             {
-                readBack.CommandText = $"SELECT {dialect.EscapeIdentifier(SeqColumn)} FROM {dialect.EscapeIdentifier(outName)};";
-                await using var reader = await readBack.ExecuteReaderAsync(cancellationToken);
-                while (await reader.ReadAsync(cancellationToken))
-                    affectedSeqs.Add(Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture));
+                foreach (var statement in BuildGroupStatements(tableRef, stagingName, outName, group))
+                {
+                    await using var cmd = connection.CreateCommand();
+                    cmd.Transaction = transaction;
+                    cmd.CommandText = statement.Sql;
+                    if (statement.BindFilter)
+                        BindParameters(cmd, group.FilterParameters);
+                    var affected = await cmd.ExecuteNonQueryAsync(ct);
+                    if (statement.CountsTowardTotal)
+                        totalAffected += affected;
+                }
             }
 
-            return new BulkBatchResult(totalAffected, affectedSeqs, stagingLoad);
+            await using (var conflictCmd = connection.CreateCommand())
+            {
+                conflictCmd.Transaction = transaction;
+                conflictCmd.CommandText = BuildConflictCheckSql(stagingName, outName);
+                var conflicted = await conflictCmd.ExecuteScalarAsync(ct);
+                if (IsTruthy(conflicted))
+                {
+                    // Same condition, same signal as the per-row path.
+                    throw BifrostErrorSink.Sanitized(
+                        "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.",
+                        $"Lost update on '{plan.TableSchema}.{plan.TableDbName}'; concurrency token no longer matches.",
+                        nameof(StagedBulkBatchExecutorBase), BifrostExecutionError.ConflictCode);
+                }
+            }
+            return totalAffected;
+        }
+
+        private async Task<List<int>> ReadAffectedSeqsAsync(
+            DbConnection connection, DbTransaction? transaction, string outName, CancellationToken ct)
+        {
+            var affectedSeqs = new List<int>();
+            await using var readBack = connection.CreateCommand();
+            readBack.Transaction = transaction;
+            readBack.CommandText = $"SELECT {Dialect.EscapeIdentifier(SeqColumn)} FROM {Dialect.EscapeIdentifier(outName)};";
+            await using var reader = await readBack.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                affectedSeqs.Add(Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture));
+            return affectedSeqs;
+        }
+
+        private async Task DropStagingAsync(
+            DbConnection connection, DbTransaction transaction, string stagingName, string outName, CancellationToken ct)
+        {
+            foreach (var sql in BuildDropStagingSql(stagingName, outName))
+                await ExecuteTextAsync(connection, transaction, sql, ct);
+        }
+
+        /// <summary>
+        /// Drops the staging and out tables, for the in-transaction mode, whose connection
+        /// outlives the batch. The default is <c>DROP TABLE IF EXISTS</c>; MySQL overrides it with
+        /// <c>DROP TEMPORARY TABLE</c>, which never commits implicitly.
+        /// </summary>
+        protected virtual IReadOnlyList<string> BuildDropStagingSql(string stagingName, string outName)
+            => new[]
+            {
+                $"DROP TABLE IF EXISTS {Dialect.EscapeIdentifier(stagingName)};",
+                $"DROP TABLE IF EXISTS {Dialect.EscapeIdentifier(outName)};",
+            };
+
+        /// <summary>
+        /// The staging load inside a caller's transaction. The default is the chunked
+        /// parameterized INSERT, enlisted in <paramref name="transaction"/>; a provider whose
+        /// streaming load can enlist overrides it.
+        /// </summary>
+        protected virtual Task<BulkStagingLoad> LoadStagingInTransactionAsync(
+            DbConnection connection, DbTransaction transaction, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
+            => LoadChunkedInTransactionAsync(connection, transaction, dialect, stagingName, plan, ct);
+
+        /// <summary>The chunked load enlisted in a caller's transaction, reported as chunked.</summary>
+        protected static async Task<BulkStagingLoad> LoadChunkedInTransactionAsync(
+            DbConnection connection, DbTransaction transaction, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
+        {
+            await LoadStagingChunkedAsync(connection, transaction, dialect, stagingName, plan, ct);
+            return BulkStagingLoad.Chunked("the provider streams only outside a caller's transaction");
         }
 
         /// <summary>
         /// The staging load strategy: stream through the provider's bulk-load protocol first
-        /// (<see cref="LoadStreamingOrChunkedAsync"/>) and fall back to the chunked parameterized
-        /// INSERT (<see cref="LoadStagingChunkedAsync"/>). A provider MUST fall back to the chunked load
+        /// (<see cref="LoadStreamingOrChunkedAsync(DbConnection, ISqlDialect, string, BulkBatchPlan, Func{Task{string}}, CancellationToken)"/>) and fall back to the chunked parameterized
+        /// INSERT (<see cref="LoadStagingChunkedAsync(DbConnection, ISqlDialect, string, BulkBatchPlan, CancellationToken)"/>). A provider MUST fall back to the chunked load
         /// (after clearing any partial rows) when streaming is unavailable or fails on a
         /// value the engine's parameter coercion would have accepted — streaming is a
         /// performance strategy, never a semantics change. Returns how the table was loaded,
@@ -178,14 +270,20 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         /// Runs a provider's streaming load (<paramref name="tryStream"/> returns null when it
         /// loaded every row, else why it did not) and, when it did not, the chunked load.
         /// </summary>
-        protected static async Task<BulkStagingLoad> LoadStreamingOrChunkedAsync(
+        protected static Task<BulkStagingLoad> LoadStreamingOrChunkedAsync(
             DbConnection connection, ISqlDialect dialect, string stagingName, BulkBatchPlan plan,
+            Func<Task<string?>> tryStream, CancellationToken ct)
+            => LoadStreamingOrChunkedAsync(connection, null, dialect, stagingName, plan, tryStream, ct);
+
+        /// <summary>The same, with the chunked fallback enlisted in <paramref name="transaction"/>.</summary>
+        protected static async Task<BulkStagingLoad> LoadStreamingOrChunkedAsync(
+            DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, string stagingName, BulkBatchPlan plan,
             Func<Task<string?>> tryStream, CancellationToken ct)
         {
             var chunkedReason = await tryStream();
             if (chunkedReason is null)
                 return BulkStagingLoad.Stream;
-            await LoadStagingChunkedAsync(connection, dialect, stagingName, plan, ct);
+            await LoadStagingChunkedAsync(connection, transaction, dialect, stagingName, plan, ct);
             return BulkStagingLoad.Chunked(chunkedReason);
         }
 
@@ -195,8 +293,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         /// the same rules as the per-row path; chunk size keeps each command's parameter count
         /// under <see cref="MaxParametersPerChunk"/>.
         /// </summary>
-        protected static async Task LoadStagingChunkedAsync(
+        protected static Task LoadStagingChunkedAsync(
             DbConnection connection, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
+            => LoadStagingChunkedAsync(connection, null, dialect, stagingName, plan, ct);
+
+        /// <summary>The chunked load, each INSERT enlisted in <paramref name="transaction"/> when one is given.</summary>
+        protected static async Task LoadStagingChunkedAsync(
+            DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
         {
             var columns = plan.StagingColumns;
             var columnList = string.Join(",",
@@ -210,6 +313,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             {
                 var chunk = plan.Rows.Skip(offset).Take(rowsPerChunk).ToList();
                 await using var cmd = connection.CreateCommand();
+                cmd.Transaction = transaction;
                 var tuples = new List<string>(chunk.Count);
                 for (var r = 0; r < chunk.Count; r++)
                 {
@@ -248,9 +352,10 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             }
         }
 
-        private static async Task ExecuteTextAsync(DbConnection connection, string sql, CancellationToken ct)
+        private static async Task ExecuteTextAsync(DbConnection connection, DbTransaction? transaction, string sql, CancellationToken ct)
         {
             await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
             cmd.CommandText = sql;
             await cmd.ExecuteNonQueryAsync(ct);
         }

@@ -33,9 +33,28 @@ public sealed class MySqlBulkBatchExecutor : StagedBulkBatchExecutorBase
         System.Data.Common.DbConnection connection, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
         => LoadStreamingOrChunkedAsync(connection, dialect, stagingName, plan,
             () => connection is MySqlConnector.MySqlConnection mySqlConnection
-                ? MySqlStagingStream.TryLoadAsync(mySqlConnection, dialect, stagingName, plan, ct)
+                ? MySqlStagingStream.TryLoadAsync(mySqlConnection, null, dialect, stagingName, plan, ct)
                 : Task.FromResult<string?>($"the connection is a {connection.GetType().Name}, not a MySqlConnection"),
             ct);
+
+    /// <summary>The same streaming load, enlisted in the caller's transaction (MySqlConnector
+    /// requires every command and the bulk copy to name it).</summary>
+    protected override Task<BulkStagingLoad> LoadStagingInTransactionAsync(
+        System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction,
+        ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
+        => LoadStreamingOrChunkedAsync(connection, transaction, dialect, stagingName, plan,
+            () => connection is MySqlConnector.MySqlConnection mySqlConnection && transaction is MySqlConnector.MySqlTransaction mySqlTransaction
+                ? MySqlStagingStream.TryLoadAsync(mySqlConnection, mySqlTransaction, dialect, stagingName, plan, ct)
+                : Task.FromResult<string?>($"the connection is a {connection.GetType().Name}, not a MySqlConnection"),
+            ct);
+
+    /// <summary><c>DROP TEMPORARY TABLE</c> never commits implicitly; a plain DROP TABLE would.</summary>
+    protected override IReadOnlyList<string> BuildDropStagingSql(string stagingName, string outName)
+        => new[]
+        {
+            $"DROP TEMPORARY TABLE IF EXISTS {Dialect.EscapeIdentifier(stagingName)};",
+            $"DROP TEMPORARY TABLE IF EXISTS {Dialect.EscapeIdentifier(outName)};",
+        };
 }
 
 /// <summary>
@@ -53,7 +72,10 @@ internal static class MySqlBulkBatchSql
         ISqlDialect d, string tableRef, string stagingName, string outName, IReadOnlyList<string> columns)
     {
         var sb = new StringBuilder();
+        // The seq index is declared in the CREATE itself: ALTER TABLE and CREATE INDEX commit
+        // implicitly even on a temporary table, which would commit a caller's transaction.
         sb.Append("CREATE TEMPORARY TABLE ").Append(d.EscapeIdentifier(stagingName))
+          .Append(" (INDEX (").Append(d.EscapeIdentifier(SeqColumn)).Append("))")
           .Append(" AS SELECT CAST(NULL AS SIGNED) AS ").Append(d.EscapeIdentifier(SeqColumn))
           .Append(", CAST(NULL AS CHAR(1)) AS ").Append(d.EscapeIdentifier(OpColumn))
           .Append(", CAST(NULL AS SIGNED) AS ").Append(d.EscapeIdentifier(GroupColumn))
@@ -71,8 +93,6 @@ internal static class MySqlBulkBatchSql
         return new[]
         {
             sb.ToString(),
-            // InnoDB index keys the staged rows by batch position for the joins.
-            $"ALTER TABLE {d.EscapeIdentifier(stagingName)} ADD INDEX ({d.EscapeIdentifier(SeqColumn)});",
             $"CREATE TEMPORARY TABLE {d.EscapeIdentifier(outName)} ({d.EscapeIdentifier(SeqColumn)} INT NOT NULL);",
         };
     }

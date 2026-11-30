@@ -19,7 +19,7 @@ internal static class MySqlStagingStream
 {
     /// <summary>Returns null when every row streamed, else why the chunked load must run.</summary>
     public static async Task<string?> TryLoadAsync(
-        MySqlConnection connection, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
+        MySqlConnection connection, MySqlTransaction? transaction, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
     {
         if (!new MySqlConnectionStringBuilder(connection.ConnectionString).AllowLoadLocalInfile)
             return "the connection string does not set AllowLoadLocalInfile=true";
@@ -28,7 +28,7 @@ internal static class MySqlStagingStream
         string reason;
         try
         {
-            var bulkCopy = new MySqlBulkCopy(connection) { DestinationTableName = stage };
+            var bulkCopy = new MySqlBulkCopy(connection, transaction) { DestinationTableName = stage };
             // The staged flag column is cloned as an integer (CAST(NULL AS SIGNED)), and
             // LOAD DATA's text serialization will not coerce a CLR bool — emit 1/0.
             using var reader = new StagedRowDataReader(plan.StagingColumns, plan.Rows, conflictAsInt: true);
@@ -50,8 +50,10 @@ internal static class MySqlStagingStream
 
         // Partial or warned load: clear the staging table so the chunked fallback never
         // runs on top of coerced rows.
+        // DELETE, not TRUNCATE: TRUNCATE commits implicitly, even on a temporary table.
         await using var truncate = connection.CreateCommand();
-        truncate.CommandText = $"TRUNCATE {stage};";
+        truncate.Transaction = transaction;
+        truncate.CommandText = $"DELETE FROM {stage};";
         await truncate.ExecuteNonQueryAsync(CancellationToken.None);
         return reason;
     }

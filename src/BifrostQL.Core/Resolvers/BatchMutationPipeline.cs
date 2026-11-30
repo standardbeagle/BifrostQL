@@ -104,10 +104,12 @@ namespace BifrostQL.Core.Resolvers
             // have written anything) falls through to the per-row loop below. The plan is
             // built before any write transaction exists, so its chain runs on the
             // connection-less context above; a table whose transformers need the
-            // transaction is ineligible (BulkBatchPlanBuilder.IsEligible). A batch inside an
-            // operation scope never takes it: the bulk executor commits its own transaction on
-            // its own connection, apart from the scope's record.
-            if (ctx.WriteScope is null && ctx.ConnFactory.BulkBatchExecutor is { } bulkExecutor)
+            // transaction is ineligible (BulkBatchPlanBuilder.IsEligible). Inside a host
+            // operation's scope (DeltaAsync) the executor joins the scope's connection and
+            // transaction instead of committing its own. A GraphQL batch that records an
+            // operation id also runs in a scope, and stays on the per-row path.
+            if ((ctx.WriteScope is null || ctx.Operation is not null)
+                && ctx.ConnFactory.BulkBatchExecutor is { } bulkExecutor)
             {
                 var built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, transformContext);
                 if (built is not null)
@@ -223,31 +225,57 @@ namespace BifrostQL.Core.Resolvers
             var ct = ctx.CancellationToken;
             var logger = ctx.Services?.GetService<ILoggerFactory>()?.CreateLogger("BifrostQL.BulkBatch");
             BulkBatch.BulkBatchResult result;
-            await using (var conn = ctx.ConnFactory.GetConnection())
+            if (ctx.WriteScope is { } scope)
             {
-                try
+                BulkBatch.BulkBatchResult? joined = null;
+                // JoinAsync marks the scope faulted on any failure that reaches it. A staging
+                // failure never does: the executor rolled back to its savepoint, so the
+                // transaction is clean and the per-row path runs the batch on it instead.
+                await scope.JoinAsync(async (conn, transaction) =>
                 {
-                    await conn.OpenAsync(ct);
-                    result = await executor.ExecuteAsync(built.Plan, conn, ct);
-                }
-                catch (BulkBatch.BulkBatchStagingException ex)
-                {
-                    logger?.LogWarning(ex,
-                        "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
-                        table.DbName, built.Plan.Rows.Count);
+                    try
+                    {
+                        joined = await executor.TryExecuteInTransactionAsync(built.Plan, conn, transaction, ct);
+                    }
+                    catch (BulkBatch.BulkBatchStagingException ex)
+                    {
+                        logger?.LogWarning(ex,
+                            "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
+                            table.DbName, built.Plan.Rows.Count);
+                    }
+                });
+                if (joined is null)
                     return null;
-                }
-                catch (BifrostExecutionError)
+                result = joined;
+            }
+            else
+            {
+                await using (var conn = ctx.ConnFactory.GetConnection())
                 {
-                    throw;
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    throw BifrostExecutionError.FromDatabaseException(ex);
+                    try
+                    {
+                        await conn.OpenAsync(ct);
+                        result = await executor.ExecuteAsync(built.Plan, conn, ct);
+                    }
+                    catch (BulkBatch.BulkBatchStagingException ex)
+                    {
+                        logger?.LogWarning(ex,
+                            "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
+                            table.DbName, built.Plan.Rows.Count);
+                        return null;
+                    }
+                    catch (BifrostExecutionError)
+                    {
+                        throw;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        throw BifrostExecutionError.FromDatabaseException(ex);
+                    }
                 }
             }
 
@@ -270,7 +298,10 @@ namespace BifrostQL.Core.Resolvers
                     o.MutationType == MutationType.Insert ? 1 : affectedBySeq.GetValueOrDefault(o.Seq),
                     o.MutationType, o.Data, Transition: null))
                 .ToList();
-            await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext);
+            if (ctx.WriteScope is { } committing)
+                committing.AfterCommit(async () => await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext));
+            else
+                await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext);
             return result.TotalAffected;
         }
 

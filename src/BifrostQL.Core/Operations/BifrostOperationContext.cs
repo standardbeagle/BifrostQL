@@ -219,10 +219,12 @@ public sealed class BifrostOperationContext
     /// pipeline, as the caller, in the operation's own transaction (no <c>BEGIN</c> or
     /// <c>COMMIT</c> of its own), and returns the number of rows affected. The transformer chain
     /// runs for each row with the write's connection, and a refusal of any row refuses the call.
-    /// A run of inserted rows naming the same columns is one <c>INSERT … RETURNING</c> on a
-    /// database that returns a multi-row insert's keys in row order (PostgreSQL), when every
-    /// in-transaction hook on the table is set-aware; otherwise the rows go one by one. The table's
-    /// <c>batch-max-size</c> and <c>bulk-batch-threshold</c> do not apply: both bound a client's
+    /// At or above the table's <c>bulk-batch-threshold</c>, on a provider with a set-based
+    /// executor and a table the fast path allows, the rows are staged and written set-based on the
+    /// operation's transaction. Otherwise a run of inserted rows naming the same columns is one
+    /// <c>INSERT … RETURNING</c> on a database that returns a multi-row insert's keys in row order
+    /// (PostgreSQL), when every in-transaction hook on the table is set-aware, and the other rows
+    /// go one by one. The table's <c>batch-max-size</c> does not apply: it bounds a client's
     /// request, and this set is the host's own.
     /// </summary>
     public Task<int> DeltaAsync(string table, BifrostDelta delta)

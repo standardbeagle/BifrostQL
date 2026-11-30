@@ -96,13 +96,15 @@ public sealed class StagedBulkBatchSqlTests
     {
         var ddl = MySqlBulkBatchSql.BuildStagingDdl(My, MyTableRef, Stage, Out, new[] { "status", "total" });
 
-        ddl.Should().HaveCount(3);
-        ddl[0].Should().Contain("CREATE TEMPORARY TABLE `bifrost_batch_abc` AS SELECT");
-        ddl[0].Should().Contain("WHERE 1=0");
+        // The seq index is declared in the CREATE: ALTER TABLE and CREATE INDEX commit
+        // implicitly even on a temporary table, which would commit an operation's transaction.
+        ddl.Should().HaveCount(2);
+        ddl[0].Should().StartWith("CREATE TEMPORARY TABLE `bifrost_batch_abc` (INDEX (`__seq`)) AS SELECT ");
+        ddl[0].Should().EndWith(" WHERE 1=0;");
         ddl[0].Should().Contain("`__seq`").And.Contain("`__op`").And.Contain("`__grp`").And.Contain("`__conflict`");
         ddl[0].Should().Contain("NULLIF(t.`status`, t.`status`) AS `__c_status`");
-        ddl[1].Should().Contain("ADD INDEX (`__seq`)");
-        ddl[2].Should().Be("CREATE TEMPORARY TABLE `bifrost_out_abc` (`__seq` INT NOT NULL);");
+        ddl.Should().NotContain(s => s.Contains("ALTER TABLE") || s.Contains("CREATE INDEX"));
+        ddl[1].Should().Be("CREATE TEMPORARY TABLE `bifrost_out_abc` (`__seq` INT NOT NULL);");
     }
 
     [Fact]

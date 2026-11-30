@@ -92,6 +92,69 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     public interface IBulkBatchExecutor
     {
         Task<BulkBatchResult> ExecuteAsync(BulkBatchPlan plan, DbConnection connection, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Runs the plan on a caller's open connection and transaction (a mutation operation's
+        /// scope) instead of an inline transaction of its own: every statement enlists in
+        /// <paramref name="transaction"/>, nothing commits or rolls back the transaction, and the
+        /// staging tables are dropped before returning. Staging runs under a savepoint; a staging
+        /// failure rolls back to it and throws <see cref="BulkBatchStagingException"/>, leaving
+        /// the transaction usable for the per-row path. A failure after the target DML begins
+        /// propagates, and the caller rolls the transaction back. Returns null when the executor
+        /// cannot join a transaction (the default, and a transaction without savepoints); the
+        /// caller then runs the batch per row.
+        /// </summary>
+        Task<BulkBatchResult?> TryExecuteInTransactionAsync(
+            BulkBatchPlan plan, DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
+            => Task.FromResult<BulkBatchResult?>(null);
+    }
+
+    /// <summary>Savepoint helpers shared by the executors' in-transaction mode.</summary>
+    public static class BulkBatchSavepoint
+    {
+        /// <summary>The savepoint name staging runs under.</summary>
+        public const string Name = "bifrost_bulk_stage";
+
+        /// <summary>
+        /// Runs <paramref name="stage"/> under a savepoint, through <see cref="DbTransaction"/>'s
+        /// savepoint API (check <see cref="DbTransaction.SupportsSavepoints"/> first).
+        /// </summary>
+        public static Task<T> StageAsync<T>(
+            DbTransaction transaction, string tableRef, Func<Task<T>> stage, Func<Task> cleanup, CancellationToken ct)
+            => StageAsync(
+                () => transaction.SaveAsync(Name, ct),
+                () => transaction.RollbackAsync(Name, CancellationToken.None),
+                () => transaction.ReleaseAsync(Name, ct),
+                tableRef, stage, cleanup);
+
+        /// <summary>
+        /// Runs <paramref name="stage"/> between <paramref name="save"/> and
+        /// <paramref name="release"/>. On failure it runs <paramref name="rollback"/> (to the
+        /// savepoint), then <paramref name="cleanup"/> (temp-table DDL is not transactional on
+        /// every engine), and throws <see cref="BulkBatchStagingException"/>. For a provider whose
+        /// transaction exposes savepoints only through its own API (SQL Server's
+        /// <c>SqlTransaction.Save</c>).
+        /// </summary>
+        public static async Task<T> StageAsync<T>(
+            Func<Task> save, Func<Task> rollback, Func<Task> release,
+            string tableRef, Func<Task<T>> stage, Func<Task> cleanup)
+        {
+            await save();
+            try
+            {
+                var result = await stage();
+                await release();
+                return result;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                try { await rollback(); }
+                catch { /* the per-row path will surface a broken transaction */ }
+                try { await cleanup(); }
+                catch { /* best effort: the temp tables die with the connection */ }
+                throw new BulkBatchStagingException($"Bulk batch staging failed for '{tableRef}'.", ex);
+            }
+        }
     }
 
     /// <summary>

@@ -23,7 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.32; not yet on NuGet.
+On `main` after v0.4.33; not yet on NuGet.
+
+## 0.4.33 — 2026-11-30 (set-based operation deltas and batch fixes)
+
+Tag `v0.4.33` · NuGet `0.4.867` · npm `@bifrostql/react` and `@bifrostql/types` unchanged at `0.4.1`
 
 ### Breaking
 

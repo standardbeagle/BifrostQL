@@ -215,7 +215,7 @@ How the batch intent differs from the single-row intent and from GraphQL `_batch
 
 - **Actions:** `Insert`, `Update` and `Delete`. `Restore` and upsert are not batch actions; `Restore` fails the call with `Unsupported mutation intent action 'Restore'.` before anything runs.
 - **Table name:** resolved as a client name, schema-qualified or unique bare, like `MutationIntent.Table`. There is no `HiddenTableAccess` on a batch.
-- **Module arguments:** `MutationBatchIntent.ModuleArguments` (after `v0.4.32`) takes the same keys as `MutationIntent.ModuleArguments` and applies them to every delete in the batch. Earlier releases had no way to pass them, so a batch delete on a soft-delete table was always soft.
+- **Module arguments:** `MutationBatchIntent.ModuleArguments` (since `v0.4.33`, NuGet `0.4.867`) takes the same keys as `MutationIntent.ModuleArguments` and applies them to every delete in the batch. Earlier releases had no way to pass them, so a batch delete on a soft-delete table was always soft.
 - **No operation id:** a batch intent records no idempotency id. Retry-safe batches go through GraphQL `_batch` with `_operationId`.
 - Duplicate keys, the no-op actions and the [set-based fast path](/BifrostQL/reference/bulk-batch-performance/) behave as on GraphQL `_batch` (see [Batch mutations](/BifrostQL/guides/mutations/#batch-mutations)).
 

@@ -63,7 +63,7 @@ The fast path engages when all of these hold; anything else falls back to the pe
 
 ### Inside a server operation
 
-Available after `v0.4.32`. `BifrostOperationContext.DeltaAsync` in a mutation [server operation](/BifrostQL/guides/server-operations/) takes the same fast path under the same rules, on the operation's own connection and transaction instead of one of its own:
+Available since `v0.4.33` (NuGet `0.4.867`). `BifrostOperationContext.DeltaAsync` in a mutation [server operation](/BifrostQL/guides/server-operations/) takes the same fast path under the same rules, on the operation's own connection and transaction instead of one of its own:
 
 - The staging tables are created and loaded under a savepoint. If staging fails, BifrostQL rolls back to the savepoint, logs the `Bulk batch staging failed` warning, and writes the delta per row on the same transaction. Nothing the operation wrote before is lost.
 - The set-based statements run with no `BEGIN` or `COMMIT` of their own. They commit when the operation commits, and an exception later in the operation rolls them back with everything else.

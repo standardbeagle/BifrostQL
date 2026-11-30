@@ -251,7 +251,7 @@ var written = await context.DeltaAsync("time_entries", new BifrostDelta
 A refusal of any row refuses the whole call. How the rows are written depends on the delta's size
 and the table:
 
-- **Set-based** (after `v0.4.32`; SQL Server, PostgreSQL and MySQL): a delta of at least the table's
+- **Set-based** (since `v0.4.33`, NuGet `0.4.867`; SQL Server, PostgreSQL and MySQL): a delta of at least the table's
   `bulk-batch-threshold` rows (default 50) on a table the
   [fast-path rules](/BifrostQL/reference/bulk-batch-performance/#when-the-fast-path-runs) allow is
   staged into a temp table and written as one set-based statement per run of rows with the same

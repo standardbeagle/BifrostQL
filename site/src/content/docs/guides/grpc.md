@@ -202,6 +202,9 @@ All generated RPCs live under service `bifrostql.BifrostQuery` (package
 `bifrostql`, service `BifrostQuery`), with one set of RPCs per visible table. RPC and
 message names use each table's GraphQL name, which lowercases the first character: a
 `Users` table is served as `Getusers`, `Listusers`, `Streamusers`, and `usersRow`.
+These names don't follow proto's PascalCase style, and that is deliberate: they are part
+of every RPC path and the keys of a checked-in field-number manifest, so they stay as
+they are to keep existing clients working.
 
 ### Reading a row and a page
 

@@ -43,6 +43,10 @@ public sealed class OperationDeltaTests : IAsyncLifetime
             REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
         CREATE TRIGGER stock_delete_statements AFTER DELETE ON stock
             REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
+        CREATE TABLE dated (id INT PRIMARY KEY, owner_id INT NOT NULL, d DATE NOT NULL);
+        INSERT INTO dated SELECT g, 30, DATE '2026-01-01' FROM generate_series(1, 61) g;
+        CREATE TRIGGER dated_update_statements AFTER UPDATE ON dated
+            REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
         """;
 
     private readonly ConcurrentQueue<(string User, bool SawConnection, string? Operation)> _chainRuns = new();
@@ -55,13 +59,14 @@ public sealed class OperationDeltaTests : IAsyncLifetime
             "bifrost_operation_delta", Ddl,
             new[]
             {
-                ":root { operations: insertRows[clerk], insertRowsThenThrow[clerk], rewriteStock[clerk] }",
+                ":root { operations: insertRows[clerk], insertRowsThenThrow[clerk], rewriteStock[clerk], redateAll[clerk] }",
                 "public.items.owner_id { populate: host }",
             },
             bifrost: options => options
                 .AddOperation<InsertRows>()
                 .AddOperation<InsertRowsThenThrow>()
                 .AddOperation<RewriteStock>()
+                .AddOperation<RedateAll>()
                 .AddMutationTransformers(new IMutationTransformer[] { new StampOwner_RefuseThirteen(_chainRuns) }));
     }
 
@@ -130,6 +135,24 @@ public sealed class OperationDeltaTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM write_statements WHERE owner_id = 21")).Should().Be(0);
     }
 
+    [SkippableFact]
+    public async Task Delta_WhoseStagingFails_WritesPerRow_OnTheSameTransaction()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        // Text for a date column: binary COPY refuses it and so does the chunked staging INSERT,
+        // so staging fails after the operation has already written row 61.
+        var reply = await _host!.PostAsync("""mutation { redateAll }""", "7", "clerk");
+
+        PostgresGraphQlHost.AssertNoErrors(reply);
+        reply.RootElement.GetProperty("data").GetProperty("redateAll").GetInt32().Should().Be(60);
+        (await _host.CountAsync("SELECT count(*) FROM dated WHERE d = DATE '2026-02-02'")).Should().Be(60);
+        (await _host.CountAsync("SELECT count(*) FROM dated WHERE id = 61 AND d = DATE '2026-03-03'")).Should().Be(1,
+            "the operation's write before the delta survives the staging rollback");
+        (await _host.CountAsync("SELECT count(*) FROM write_statements WHERE owner_id = 30 AND kind = 'UPDATE'"))
+            .Should().Be(61, "the delta fell back to one UPDATE per row, after the operation's own UPDATE");
+    }
+
     private static BifrostDelta Rows(int count) => new()
     {
         Inserted = Enumerable.Range(1, count)
@@ -156,6 +179,26 @@ public sealed class OperationDeltaTests : IAsyncLifetime
         {
             await context.DeltaAsync("items", Rows(25));
             throw new BifrostQL.Core.Resolvers.BifrostExecutionError("after the delta");
+        }
+    }
+
+    /// <summary>
+    /// Updates row 61 on its own, then sets the date of rows 1–60 with text values in one delta.
+    /// </summary>
+    private sealed class RedateAll : IBifrostOperation
+    {
+        public string Name => "redateAll";
+        public BifrostOperationKind Kind => BifrostOperationKind.Mutation;
+        public string Signature => ": Int";
+
+        public async ValueTask<object?> ExecuteAsync(BifrostOperationContext context)
+        {
+            await context.UpdateAsync("dated", new Dictionary<string, object?> { ["id"] = 61, ["d"] = new DateOnly(2026, 3, 3) });
+            return await context.DeltaAsync("dated", new BifrostDelta
+            {
+                Updated = Enumerable.Range(1, 60)
+                    .Select(id => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?> { ["id"] = id, ["d"] = "2026-02-02" }).ToList(),
+            });
         }
     }
 

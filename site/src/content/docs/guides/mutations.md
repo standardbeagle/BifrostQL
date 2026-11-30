@@ -165,6 +165,14 @@ Response:
 }
 ```
 
+Rules for the `actions` list:
+
+- **One verb per action.** Each action must carry exactly one of `insert`, `update`, `delete` or `upsert`. An action with none (`{}`) or with two is refused before anything runs, with code `INVALID_BATCH_ACTION` and the message `Batch action <i> must contain exactly one of insert, update, delete or upsert, but contains <n>.` (`<i>` counts from 0). Releases up to `v0.4.32` skipped such an action silently.
+- **Size.** A batch of more than the table's `batch-max-size` actions (default 100) is refused whole, with `Batch size <n> exceeds maximum allowed size of <max>.` The count is the actions as sent, before duplicate keys collapse.
+- **Duplicate keys.** Several actions on one key resolve by the table's `batch-duplicate-policy`, before any SQL runs: by default to the net effect of running them in order. See [Duplicate keys in a batch](/BifrostQL/reference/bulk-batch-performance/#duplicate-keys-in-a-batch).
+- **Actions that write nothing.** These run the transformer chain (so a refusal still refuses the batch) and then add 0 to the total, with no error: an `update` that names no key column, an empty `delete: {}`, an empty `upsert: {}`, and an `upsert` that names only the key of a row that exists. An `update` with part of a composite key, or with no column to set, is refused (`NO_UPDATE_COLUMNS`). The total is the only sign that an action wrote nothing.
+- **Module arguments** declared on the batch field, such as `_hardDelete`, apply to every `delete` in the batch.
+
 ## Collection-diff saves (`delta`)
 
 A grid editor or sync loop that computes a diff sends it as one document:

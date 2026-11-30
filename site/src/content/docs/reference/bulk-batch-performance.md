@@ -51,8 +51,8 @@ var result = await mutationIntentExecutor.ExecuteBatchAsync(new MutationBatchInt
 The fast path engages when all of these hold; anything else falls back to the per-row loop (the same semantics, apart from the [exception below](#how-the-fast-path-keeps-document-order), just slower — falling back is normal operation):
 
 - the provider has a bulk executor (SQL Server, PostgreSQL, MySQL — SQLite deliberately stays per-row: a single in-process writer has no round trips to save),
-- the batch is not running inside an `OperationWriteScope` (a batch carrying an `_operationId` / `Idempotency-Key`, or `BifrostOperationContext.DeltaAsync` inside a [server operation](/BifrostQL/guides/server-operations/), runs on the scope's own transaction per row because the bulk executor commits its own connection-level transaction),
-- the batch has at least `bulk-batch-threshold` actions (default 50; `0` or a negative value disables per table) and at most `batch-max-size`,
+- the batch does not carry an `_operationId` / `Idempotency-Key`: such a batch runs per row on the transaction that also writes its operation record,
+- the batch has at least `bulk-batch-threshold` actions (default 50; `0` or a negative value disables per table) and at most `batch-max-size` (`DeltaAsync` has no size cap),
 - no before-commit or in-transaction mutation hook applies to the table (approval workflows, change history, CDC outbox need per-row before-images and identities). Applicability, not registration: every host registers the built-in hooks unconditionally and each one no-ops for tables that did not opt in, so the gate asks whether a registered hook can act on *this* table. A hook that does not declare applicability counts as applying, so an unrecognised third-party hook still forces the per-row path,
 - no registered mutation transformer requires the write transaction for the table (`IMutationTransformer.RequiresWriteTransaction(table)` returns `true`, because the bulk plan transforms rows before opening a write transaction). Built-in example: a table with a database foreign key referencing a `tenant-filter` parent table requires the write transaction for its cross-tenant parent check,
 - no upsert actions (the upsert existence probe is per-row by design),
@@ -61,16 +61,33 @@ The fast path engages when all of these hold; anything else falls back to the pe
 - every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters; per-row-varying filters (e.g. optimistic-concurrency tokens at *different* versions in one batch) fall back,
 - the document has at most 8 runs (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
 
+### Inside a server operation
+
+Available after `v0.4.32`. `BifrostOperationContext.DeltaAsync` in a mutation [server operation](/BifrostQL/guides/server-operations/) takes the same fast path under the same rules, on the operation's own connection and transaction instead of one of its own:
+
+- The staging tables are created and loaded under a savepoint. If staging fails, BifrostQL rolls back to the savepoint, logs the `Bulk batch staging failed` warning, and writes the delta per row on the same transaction. Nothing the operation wrote before is lost.
+- The set-based statements run with no `BEGIN` or `COMMIT` of their own. They commit when the operation commits, and an exception later in the operation rolls them back with everything else.
+- The staging tables are dropped before `DeltaAsync` returns.
+- Observers fire after the operation commits.
+- On MySQL the staging table declares its index in the `CREATE TEMPORARY TABLE` itself, because `ALTER TABLE` and `CREATE INDEX` commit implicitly even on a temporary table.
+
+A delta of 120 updates and 60 deletes on PostgreSQL is one `UPDATE` and one `DELETE` statement. Below the threshold, or on a table outside the rules above, the delta runs per row as before.
+
 ## Duplicate keys in a batch
 
 Duplicate update or delete keys never reach either execution path raw: `batch-duplicate-policy` resolves them deterministically in Core before any SQL runs, on both the per-row and set-based paths.
 
 | `batch-duplicate-policy` | Effect |
 |--------------------------|--------|
-| `last-wins` (default) | Collapses duplicates to their sequential net effect: `update` + `update` merges per column with the later action winning; `update` + `delete` and `delete` + `update` both net to the delete; `delete` + `delete` is one delete. Collapsed intermediates never execute, so hooks and history never see them. |
-| `reject` | Refuses the batch with a `BifrostExecutionError` and writes nothing. |
+| `last-wins` (default) | Collapses duplicates to their sequential net effect: `update` + `update` merges per column with the later action winning; `update` + `delete` and `delete` + `update` both net to the delete; `delete` + `delete` is one delete. Collapsed intermediates never execute, so the transformer chain, hooks and history never see them. An `update` + `update` merge keeps only the later action's concurrency token. An `insert` that names the full key ends that key's chain: `[delete k, insert k, update k]` runs all three in order and the new row survives. |
+| `reject` | Refuses the batch with a `BifrostExecutionError` and writes nothing. An insert between the two actions does not change this. |
 
 A collision involving an `upsert` is always refused under both policies because its net effect depends on whether the row already exists.
+
+The refusal messages:
+
+- `Batch for '<schema>.<table>' contains multiple actions for the same key and 'batch-duplicate-policy' is 'reject'.`
+- `Batch for '<schema>.<table>' contains an upsert and another action for the same key; an upsert's net effect depends on row existence, so the duplicate cannot be collapsed deterministically. Split the batch.`
 
 ### How keys are compared
 
@@ -120,7 +137,7 @@ Configure batch limits and fast-path thresholds per table in `BifrostQL:Metadata
 |-----|-------|---------------------|---------|------------------------|
 | [`batch-max-size`](/BifrostQL/reference/metadata-keys/#batch) | table | positive integer (`> 0`) | `100` | Fails model load (`ModelConfigValidationException`) and runtime batch execution (`BifrostExecutionError`: `Metadata 'batch-max-size' must be a positive integer, but was '<value>'.`) |
 | [`bulk-batch-threshold`](/BifrostQL/reference/metadata-keys/#batch) | table | integer (`<= 0` disables fast path) | `50` | Fails model load (`ModelConfigValidationException`) and runtime batch execution (`BifrostExecutionError`: `Metadata 'bulk-batch-threshold' must be an integer, but was '<value>'.`) |
-| [`batch-duplicate-policy`](/BifrostQL/reference/metadata-keys/#batch) | table | `last-wins` \| `reject` | `last-wins` | Throws `InvalidOperationException` on batch execution (`Metadata 'batch-duplicate-policy' must be 'last-wins' or 'reject', but was '<value>'.`) |
+| [`batch-duplicate-policy`](/BifrostQL/reference/metadata-keys/#batch) | table | `last-wins` \| `reject` | `last-wins` | Fails model load (`ModelConfigValidationException`: `Metadata 'batch-duplicate-policy' must be 'last-wins' or 'reject', but was '<value>'.`) |
 
 Example table metadata rule:
 

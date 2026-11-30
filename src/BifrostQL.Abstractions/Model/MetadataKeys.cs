@@ -879,14 +879,19 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class Batch
         {
-            /// <summary>Per-table override for the maximum batch size.</summary>
+            /// <summary>
+            /// Per-table maximum number of actions in one client batch (default 100), counted as
+            /// sent, before duplicate keys collapse. A larger batch is refused whole. An
+            /// operation's <c>DeltaAsync</c> is not capped.
+            /// </summary>
             public const string MaxSize = "batch-max-size";
 
             /// <summary>
             /// Minimum action count at which a batch takes the dialect's set-based bulk
             /// fast path (staging-table load + set-based DML) instead of the per-row
             /// loop, on dialects that provide a bulk executor. Default 50; zero or a
-            /// negative value disables the fast path for the table.
+            /// negative value disables the fast path for the table. It applies to an operation's
+            /// <c>DeltaAsync</c> too, which takes the fast path inside the operation's transaction.
             /// </summary>
             public const string BulkThreshold = "bulk-batch-threshold";
 
@@ -895,8 +900,9 @@ namespace BifrostQL.Core.Model
             /// Duplicates are always handled deterministically in the pipeline, before any SQL:
             /// <c>last-wins</c> (default) collapses them to their sequential net effect
             /// (update+update merges per column with the later action winning; a delete absorbs
-            /// updates on its key); <c>reject</c> refuses the batch with a clean error. Any other
-            /// value fails model load.
+            /// updates on its key; an insert naming the key starts a new chain, so actions after it
+            /// run after it); <c>reject</c> refuses the batch with a clean error. Any other value
+            /// fails model load.
             /// </summary>
             public const string DuplicatePolicy = "batch-duplicate-policy";
         }

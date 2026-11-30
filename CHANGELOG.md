@@ -43,6 +43,23 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.32; not yet on NuGet.
 
+### Breaking
+
+- **A `_batch` action must name exactly one verb.** An action with none of `insert`, `update`, `delete` or `upsert` (`{}`), or with two of them, now refuses the whole batch before anything runs, with code `INVALID_BATCH_ACTION` and `Batch action <i> must contain exactly one of insert, update, delete or upsert, but contains <n>.` It used to be skipped silently, so the rest of the batch ran and the total was the only sign. Send one verb per action.
+
+### Fixed
+
+- **A batch that deleted, re-inserted and then updated one key lost the row.** Under the default `batch-duplicate-policy: last-wins`, `[delete k, insert k, update k]` collapsed the update into the delete and ran it after the insert, so the new row was deleted. An insert that names the full key now ends that key's collapse chain, and the three actions run in order. `reject` still refuses the batch.
+
+### Added
+
+- **`DeltaAsync` writes large deltas set-based, inside the operation.** On SQL Server, PostgreSQL and MySQL, a `BifrostOperationContext.DeltaAsync` of at least `bulk-batch-threshold` rows (default 50) on a table the fast-path rules allow is staged into a temp table and written as one statement per run of same-verb rows, on the operation's own transaction, where updates and deletes used to be one statement per row. A later throw in the operation still rolls everything back. A staging failure rolls back to a savepoint and writes the delta per row instead. The bulk executors gained `IBulkBatchExecutor.TryExecuteInTransactionAsync` for this; a third-party executor that does not implement it keeps the per-row path. GraphQL batches with an `_operationId` still run per row. See [Inside a server operation](/BifrostQL/reference/bulk-batch-performance/#inside-a-server-operation).
+- **`MutationBatchIntent.ModuleArguments`.** A batch intent can now pass module arguments (for example `SoftDeleteModuleApi.HardDeleteKey`) that apply to every delete in the batch, as `_hardDelete` does on GraphQL `_batch`. Before, a batch intent's delete on a soft-delete table was always soft.
+
+### Docs
+
+- Batch mutations: the one-verb rule, the size cap's count, which actions write nothing without an error, `_hardDelete` on `_batch`, the duplicate-key refusal messages, what the batch intent does not support, and the set-based path inside operations. An invalid `batch-duplicate-policy` fails model load (the reference said it failed the batch).
+
 ## 0.4.32 — 2026-11-29 (.NET 11 and doc-verified fixes)
 
 Tag `v0.4.32` · NuGet `0.4.858` · npm `@bifrostql/react` and `@bifrostql/types` unchanged at `0.4.1`

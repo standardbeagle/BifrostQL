@@ -66,9 +66,9 @@ Model load accepts **172** built-in keys: 45 at model scope, 102 at table scope 
 
 | Key | Applies to | Description |
 |---|---|---|
-| `batch-duplicate-policy` | table | How a batch containing multiple update/delete actions for the SAME key resolves. Duplicates are always handled deterministically in the pipeline, before any SQL: `last-wins` (default) collapses them to their sequential net effect (update+update merges per column with the later action winning; a delete absorbs updates on its key); `reject` refuses the batch with a clean error. Any other value fails model load. |
-| `batch-max-size` | table | Per-table override for the maximum batch size. |
-| `bulk-batch-threshold` | table | Minimum action count at which a batch takes the dialect's set-based bulk fast path (staging-table load + set-based DML) instead of the per-row loop, on dialects that provide a bulk executor. Default 50; zero or a negative value disables the fast path for the table. |
+| `batch-duplicate-policy` | table | How a batch containing multiple update/delete actions for the SAME key resolves. Duplicates are always handled deterministically in the pipeline, before any SQL: `last-wins` (default) collapses them to their sequential net effect (update+update merges per column with the later action winning; a delete absorbs updates on its key; an insert naming the key starts a new chain, so actions after it run after it); `reject` refuses the batch with a clean error. Any other value fails model load. |
+| `batch-max-size` | table | Per-table maximum number of actions in one client batch (default 100), counted as sent, before duplicate keys collapse. A larger batch is refused whole. An operation's `DeltaAsync` is not capped. |
+| `bulk-batch-threshold` | table | Minimum action count at which a batch takes the dialect's set-based bulk fast path (staging-table load + set-based DML) instead of the per-row loop, on dialects that provide a bulk executor. Default 50; zero or a negative value disables the fast path for the table. It applies to an operation's `DeltaAsync` too, which takes the fast path inside the operation's transaction. |
 
 ### CDC (outbound events)
 

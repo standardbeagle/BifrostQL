@@ -248,17 +248,29 @@ var written = await context.DeltaAsync("time_entries", new BifrostDelta
 });
 ```
 
-Each row runs the transformer chain with the write's `Connection` and its own `MutationState`, so a
-transformer that requires the write transaction runs as it does on `InsertAsync`. A refusal of any
-row refuses the whole call. On a database that returns a multi-row insert's keys in row order
-(PostgreSQL), a run of inserted rows naming the same columns is one `INSERT … VALUES (…),(…)
-RETURNING`, whatever its size, when every in-transaction hook on the table implements
-`IInTransactionSetMutationHook`; such hooks are called once with every row (see
-[mutation hooks](/BifrostQL/guides/mutation-hooks/)). A per-row hook keeps one call per row, so its table's
-rows go one by one, as they do on another database. Updates and deletes go one by one.
+A refusal of any row refuses the whole call. How the rows are written depends on the delta's size
+and the table:
 
-The table's `batch-max-size` and `bulk-batch-threshold` do not apply: both bound a client's request,
-and this set is your own, as `QueryAllAsync`'s read is. `DeltaAsync` refuses writes to an
+- **Set-based** (after `v0.4.32`; SQL Server, PostgreSQL and MySQL): a delta of at least the table's
+  `bulk-batch-threshold` rows (default 50) on a table the
+  [fast-path rules](/BifrostQL/reference/bulk-batch-performance/#when-the-fast-path-runs) allow is
+  staged into a temp table and written as one set-based statement per run of rows with the same
+  verb and columns, all on the operation's transaction. 500 updates and 200 deletes are two
+  statements. The transformer chain runs for every row first, before any write, so it sees no
+  `Connection`; a table with a transformer that requires the write transaction never takes this
+  path. See [Inside a server operation](/BifrostQL/reference/bulk-batch-performance/#inside-a-server-operation).
+- **Row by row** otherwise. Each row runs the transformer chain with the write's `Connection` and
+  its own `MutationState`, so a transformer that requires the write transaction runs as it does on
+  `InsertAsync`. On a database that returns a multi-row insert's keys in row order (PostgreSQL), a
+  run of inserted rows naming the same columns is still one `INSERT … VALUES (…),(…) RETURNING`,
+  whatever its size, when every in-transaction hook on the table implements
+  `IInTransactionSetMutationHook`; such hooks are called once with every row (see
+  [mutation hooks](/BifrostQL/guides/mutation-hooks/)). A per-row hook keeps one call per row, so
+  its table's rows go one by one. Updates and deletes are one statement per row.
+
+The table's `batch-max-size` does not apply: it bounds a client's request, and this set is your
+own, as `QueryAllAsync`'s read is. `bulk-batch-threshold` applies only as the size at which the
+set-based path starts. `DeltaAsync` refuses writes to an
 approval-gated table before the batch runs, just like `InsertAsync`, `UpdateAsync`, and
 `DeleteAsync`. A trigger that drops an inserted row fails the call, because the run's keys could no
 longer be matched to its rows.

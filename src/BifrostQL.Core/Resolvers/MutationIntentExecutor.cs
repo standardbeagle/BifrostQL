@@ -184,6 +184,13 @@ public sealed class MutationBatchIntent
 
     /// <inheritdoc cref="MutationIntent.Endpoint"/>
     public string? Endpoint { get; init; }
+
+    /// <summary>
+    /// Declared module arguments (e.g. <c>hard_delete</c>) for the whole batch. They apply to
+    /// every action, as the GraphQL <c>_batch</c> field's module arguments apply to every delete
+    /// in it. Empty by default.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> ModuleArguments { get; init; } = ModuleApiRegistry.EmptyArguments;
 }
 
 /// <summary>
@@ -357,6 +364,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             // Same per-profile module filtering as the single-row intent path.
             Transformers = BifrostProfileRegistry.FilterBy(_transformers, intent.UserContext),
             UserContext = intent.UserContext,
+            ModuleArguments = intent.ModuleArguments,
             Services = _services,
             CancellationToken = cancellationToken,
         };

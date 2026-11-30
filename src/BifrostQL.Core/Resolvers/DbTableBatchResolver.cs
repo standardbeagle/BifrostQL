@@ -39,10 +39,10 @@ namespace BifrostQL.Core.Resolvers
                 return 0;
 
             var parsed = new List<BatchMutationPipeline.BatchAction>(actions.Count);
-            foreach (var action in actions)
+            for (var i = 0; i < actions.Count; i++)
             {
-                if (MutationActionSelector.TryFromAction(action, out var which, out var data))
-                    parsed.Add(new BatchMutationPipeline.BatchAction(which, data));
+                var (which, data) = MutationActionSelector.FromBatchAction(actions[i], i);
+                parsed.Add(new BatchMutationPipeline.BatchAction(which, data));
             }
 
             // Module mutation arguments (e.g. _hardDelete) are declared on the batch field and

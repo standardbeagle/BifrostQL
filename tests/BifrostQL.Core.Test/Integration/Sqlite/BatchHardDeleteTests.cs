@@ -40,6 +40,10 @@ public sealed class BatchHardDeleteTests : IAsyncLifetime
                 updated_at TEXT
             )
             """);
+        await Exec("DROP TABLE IF EXISTS tags");
+        // A client-supplied key (no identity), so an insert can name the key a later action uses.
+        await Exec("CREATE TABLE tags (code TEXT PRIMARY KEY, label TEXT NOT NULL)");
+        await Exec("INSERT INTO tags(code, label) VALUES ('keep', 'original')");
         await Exec(
             """
             INSERT INTO users(id, name, deleted_at) VALUES
@@ -62,9 +66,9 @@ public sealed class BatchHardDeleteTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private async Task<long> CountAsync(string where)
+    private async Task<long> CountAsync(string where, string table = "users")
     {
-        await using var cmd = new SqliteCommand($"SELECT COUNT(*) FROM users WHERE {where}", _keepAlive);
+        await using var cmd = new SqliteCommand($"SELECT COUNT(*) FROM {table} WHERE {where}", _keepAlive);
         return Convert.ToInt64(await cmd.ExecuteScalarAsync());
     }
 
@@ -143,6 +147,43 @@ public sealed class BatchHardDeleteTests : IAsyncLifetime
         result.Errors.Should().BeNullOrEmpty();
         (await CountAsync("id = 1 AND deleted_at IS NULL AND name = 'hard'")).Should().Be(1,
             "a non-matching client predicate affects nothing and writes nothing");
+    }
+
+    [Fact]
+    public async Task Batch_DeleteInsertUpdate_SameKey_RunsInOrder_AndTheRowSurvives()
+    {
+        // Applied one by one: the delete of 'new' matches nothing, the insert creates it, the
+        // update relabels it. last-wins used to fold the update into the earlier delete and move
+        // that delete after the insert ([insert new, delete new]), so the new row was deleted.
+        var result = await ExecuteMutationAsync(
+            """
+            mutation { tags_batch(actions: [
+              { delete: { code: "new" } },
+              { insert: { code: "new", label: "created" } },
+              { update: { code: "new", label: "renamed" } }
+            ]) }
+            """);
+
+        result.Errors.Should().BeNullOrEmpty();
+        (await CountAsync("code = 'new' AND label = 'renamed'", "tags")).Should().Be(1,
+            "the row the batch inserted and then updated must exist with the update applied");
+    }
+
+    [Theory]
+    [InlineData("{ insert: { code: \"x\", label: \"x\" }, delete: { code: \"keep\" } }", 2)]
+    [InlineData("{ }", 0)]
+    public async Task Batch_ActionWithoutExactlyOneVerb_IsRefused_AndNothingRuns(string badAction, int verbs)
+    {
+        // A two-verb action used to run only its first verb; an empty one was dropped. Either
+        // way the rest of the batch committed. Now the whole batch is refused up front.
+        var result = await ExecuteMutationAsync(
+            $"mutation {{ tags_batch(actions: [{{ update: {{ code: \"keep\", label: \"changed\" }} }}, {badAction}]) }}");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be(
+            $"Batch action 1 must contain exactly one of insert, update, delete or upsert, but contains {verbs}.");
+        (await CountAsync("code = 'keep' AND label = 'original'", "tags")).Should().Be(1,
+            "neither the valid first action nor the second verb ran");
+        (await CountAsync("code = 'x'", "tags")).Should().Be(0, "the first verb of the two-verb action did not run");
     }
 
     private async Task<ExecutionResult> ExecuteMutationAsync(string mutation)

@@ -48,6 +48,32 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
+        /// A batch action named none of insert, update, delete and upsert, or more than one.
+        /// The whole batch is refused before any action runs.
+        /// </summary>
+        public const string InvalidBatchActionCode = "INVALID_BATCH_ACTION";
+
+        private static readonly string[] BatchVerbs = { "insert", "update", "delete", "upsert" };
+
+        /// <summary>
+        /// Resolves a batch action that must carry exactly one verb. An action with none, or
+        /// with two (whose second verb would otherwise be silently ignored), is refused with
+        /// <see cref="InvalidBatchActionCode"/> before anything in the batch runs.
+        /// </summary>
+        public static (MutationAction Which, Dictionary<string, object?> Data) FromBatchAction(
+            Dictionary<string, object?> action, int index)
+        {
+            var present = BatchVerbs.Count(v => action.TryGetValue(v, out var value) && value is Dictionary<string, object?>);
+            if (present != 1 || !TryFromAction(action, out var which, out var data))
+                throw new BifrostExecutionError(
+                    $"Batch action {index} must contain exactly one of insert, update, delete or upsert, but contains {present}.")
+                {
+                    ErrorCode = InvalidBatchActionCode,
+                };
+            return (which, data);
+        }
+
+        /// <summary>
         /// Resolves a single batch action to its verb and the data dictionary it
         /// carries, checked in the resolver's historical order (insert → update →
         /// delete → upsert). Returns false (with <see cref="MutationAction.None"/>) when

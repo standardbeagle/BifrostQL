@@ -30,7 +30,9 @@ namespace BifrostQL.Core.Resolvers
     /// undecidable here). A collision involving an UPSERT is refused under both policies: its
     /// net effect depends on row existence, so no deterministic collapse exists. Inserts carry
     /// no prior row identity and pass through (a duplicate inserted PK is the database
-    /// constraint's error, identically on every path).
+    /// constraint's error, identically on every path). An insert that names the full key does
+    /// end that key's collapse chain under last-wins: actions on the key after it address the
+    /// row the insert made, so they are kept apart and run in document order.
     /// </summary>
     internal static class BatchDuplicateNormalizer
     {
@@ -55,6 +57,20 @@ namespace BifrostQL.Core.Resolvers
             for (var i = 0; i < actions.Count; i++)
             {
                 var action = actions[i];
+                if (action.Action == MutationAction.Insert)
+                {
+                    // An insert that names the full key (re)creates that row, so an action on the
+                    // key after it addresses a different row state than one before it. Collapsing
+                    // across it would reorder them: [delete k, insert k, update k] would fold the
+                    // update into the delete, run after the insert, and delete the new row. End
+                    // the key's chain here; later actions on it start their own.
+                    // Under 'reject' the chain stays, so the later action is still refused as a duplicate.
+                    if (policy == LastWins && InsertedKeySignature(dialect, table, action) is { } inserted)
+                        bySignature.Remove(inserted);
+                    survivors.Add((i, action));
+                    continue;
+                }
+
                 var signature = Signature(dialect, table, action);
                 if (signature is null || !bySignature.TryGetValue(signature, out var slot))
                 {
@@ -127,6 +143,16 @@ namespace BifrostQL.Core.Resolvers
             if (pkValues.Count != keyColumns.Count)
                 return null;
             return "pk|" + Render(dialect, table, pkValues);
+        }
+
+        /// <summary>The PK identity an insert supplies, or null when it leaves any key column to the database.</summary>
+        private static string? InsertedKeySignature(ISqlDialect dialect, IDbTable table, BatchMutationPipeline.BatchAction action)
+        {
+            var pkValues = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, value) in action.Data)
+                if (IsPrimaryKeyColumn(table, name))
+                    pkValues[ToDbColumnName(table, name)] = value;
+            return pkValues.Count == table.KeyColumns.Count() ? "pk|" + Render(dialect, table, pkValues) : null;
         }
 
         /// <summary>

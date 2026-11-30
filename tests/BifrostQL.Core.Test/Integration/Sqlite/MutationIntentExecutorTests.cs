@@ -642,6 +642,62 @@ public sealed class MutationIntentExecutorTests : IAsyncLifetime
         (await ScalarAsync("SELECT COUNT(*) FROM events WHERE id = 2")).Should().Be("1", "denied hard delete left the row");
     }
 
+    [Fact]
+    public async Task BatchDelete_WithHardDeleteModuleArgument_AndRole_HardPurgesTheRow()
+    {
+        // The batch intent carries module arguments as the single-row intent does. Row 2 is
+        // already soft-deleted, so only a real DELETE (the hard_delete route) can reach it: a
+        // soft-delete UPDATE scoped to deleted_at IS NULL affects nothing.
+        // RED with ModuleArguments not passed to the batch pipeline: 0 rows, row 2 survives.
+        var executor = BuildExecutor();
+        var context = TenantContext(1);
+        context["roles"] = new[] { "purge_admin" };
+
+        var result = await executor.ExecuteBatchAsync(new MutationBatchIntent
+        {
+            Table = "events",
+            Actions = new[]
+            {
+                new MutationBatchAction(MutationIntentAction.Delete, new Dictionary<string, object?> { ["id"] = 2 }),
+            },
+            UserContext = context,
+            ModuleArguments = new Dictionary<string, object?>
+            {
+                [BifrostQL.Core.Modules.SoftDeleteModuleApi.HardDeleteKey] = true,
+            },
+            Endpoint = EndpointPath,
+        });
+
+        result.TotalAffected.Should().Be(1);
+        (await ScalarAsync("SELECT COUNT(*) FROM events WHERE id = 2")).Should().Be("0", "the row was physically deleted");
+    }
+
+    [Fact]
+    public async Task BatchDelete_WithHardDeleteModuleArgument_WithoutRole_IsDenied()
+    {
+        // The role gate applies to the batch route too: module arguments are not a bypass.
+        var executor = BuildExecutor();
+
+        var act = () => executor.ExecuteBatchAsync(new MutationBatchIntent
+        {
+            Table = "events",
+            Actions = new[]
+            {
+                new MutationBatchAction(MutationIntentAction.Delete, new Dictionary<string, object?> { ["id"] = 2 }),
+            },
+            UserContext = TenantContext(1),
+            ModuleArguments = new Dictionary<string, object?>
+            {
+                [BifrostQL.Core.Modules.SoftDeleteModuleApi.HardDeleteKey] = true,
+            },
+            Endpoint = EndpointPath,
+        });
+
+        (await act.Should().ThrowAsync<BifrostExecutionError>().WithMessage("*requires role 'purge_admin'*"))
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await ScalarAsync("SELECT COUNT(*) FROM events WHERE id = 2")).Should().Be("1", "denied hard delete left the row");
+    }
+
     // ---- fail fast --------------------------------------------------------
 
     [Fact]

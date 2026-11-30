@@ -46,6 +46,46 @@ public sealed class BatchDuplicateNormalizerTests
 
     private const string Uuid = "11111111-aaaa-4bbb-8ccc-dddddddddddd";
 
+    [Fact]
+    public void LastWins_DoesNotCollapseAcrossAnInsertOfTheSameKey()
+    {
+        var result = BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildTable(), new[]
+        {
+            Action(MutationAction.Delete, ("OrderId", 1), ("LineNo", 1)),
+            Action(MutationAction.Insert, ("OrderId", 1), ("LineNo", 1), ("Status", "new")),
+            Action(MutationAction.Update, ("OrderId", 1), ("LineNo", 1), ("Status", "edited")),
+        });
+
+        result.Select(a => a.Action).Should().Equal(MutationAction.Delete, MutationAction.Insert, MutationAction.Update);
+    }
+
+    [Fact]
+    public void LastWins_StillCollapsesAcrossAnInsertOfAnotherKey()
+    {
+        var result = BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildTable(), new[]
+        {
+            Action(MutationAction.Update, ("OrderId", 1), ("LineNo", 1), ("Status", "a")),
+            Action(MutationAction.Insert, ("OrderId", 2), ("LineNo", 1), ("Status", "new")),
+            Action(MutationAction.Update, ("OrderId", 1), ("LineNo", 1), ("Status", "b")),
+        });
+
+        result.Select(a => a.Action).Should().Equal(MutationAction.Insert, MutationAction.Update);
+        result[1].Data["Status"].Should().Be("b");
+    }
+
+    [Fact]
+    public void Reject_StillRefusesADuplicateKeyAcrossAnInsert()
+    {
+        var act = () => BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildTable("reject"), new[]
+        {
+            Action(MutationAction.Delete, ("OrderId", 1), ("LineNo", 1)),
+            Action(MutationAction.Insert, ("OrderId", 1), ("LineNo", 1), ("Status", "new")),
+            Action(MutationAction.Update, ("OrderId", 1), ("LineNo", 1), ("Status", "edited")),
+        });
+
+        act.Should().Throw<BifrostExecutionError>().WithMessage("*multiple actions for the same key*");
+    }
+
     [Theory]
     [InlineData("uuid", Uuid, "11111111-AAAA-4BBB-8CCC-DDDDDDDDDDDD")]
     [InlineData("uuid", Uuid, "11111111aaaa4bbb8cccdddddddddddd")]

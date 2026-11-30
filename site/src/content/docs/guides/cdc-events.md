@@ -1,14 +1,17 @@
 ---
-title: "Emitting Change Events from Tables"
-description: "Configure a table to emit insert, update, and delete events into a transactional outbox, across single-row writes, batch writes, and nested TreeSync writes."
+title: "CDC Outbox Events: CloudEvents, Webhooks, and NATS"
+description: "Emit transactional outbox CDC events from BifrostQL tables as CloudEvents 1.0 envelopes, and deliver them to HMAC-signed webhooks or NATS JetStream."
 ---
 
-BifrostQL can emit a domain event for every row change so downstream systems stay
-in sync without polling. Events are written to a **transactional outbox** — the
-same transaction as the data change — so they can never be lost or fabricated
-relative to the write they describe. See
-[Change Data Capture & Outbound Events](/concepts/cdc-outbound-events) for the
-concept and the event envelope; this guide is the configuration walkthrough.
+BifrostQL can emit a domain event for opted-in row mutations that run through
+the BifrostQL mutation pipeline so downstream systems stay in sync without
+polling. Direct SQL writes outside BifrostQL are not captured. Events are
+written to a transactional outbox in the same database transaction as the data
+change, so they cannot be lost or fabricated relative to the write they
+describe. See
+[Change Data Capture & Outbound Events](/BifrostQL/concepts/cdc-outbound-events/)
+for the concept and the event envelope; this guide is the configuration
+walkthrough.
 
 ## 1. Create the outbox table
 
@@ -29,14 +32,26 @@ CREATE TABLE __outbox (
 );
 ```
 
-See the concept page for SQL Server and Postgres DDL.
+See [Outbox table schema](/BifrostQL/concepts/cdc-outbound-events/#outbox-table-schema)
+for SQL Server and Postgres DDL.
+
+Unlike history tables, the outbox table is published in the GraphQL schema by
+default. Do not set `visibility: hidden` on it: hiding a table removes it from
+the model's active table set, which causes model load to reject `outbox-table`
+as a missing table. To block API callers from reading or writing the outbox
+table, use authorization policy — either `:root { policy-default: deny }`
+without granting `policy-actions` on the outbox table, or
+`main.__outbox { policy-default: deny }`. The outbox writer and dispatcher access
+the table directly via parameterized SQL and are unaffected by table policies.
 
 ## 2. Point the model at the outbox
 
-Add a model-level (`:root`) rule naming the outbox table:
+Add a model-level (`:root`) rule naming the outbox table. SQLite places tables
+in the `main` schema (use `dbo.__outbox` on SQL Server and `public.__outbox` on
+Postgres); a schema-qualified reference must match both schema and table name:
 
 ```text
-:root { outbox-table: dbo.__outbox }
+:root { outbox-table: main.__outbox }
 ```
 
 This is required as soon as any table opts into events; model load fails fast if
@@ -44,30 +59,80 @@ the named table is missing or does not carry the full column contract.
 
 ## 3. Opt a table into events
 
-Declare which operations emit, and (optionally) the payload mode:
+Declare which operations emit, and (optionally) the sink and payload mode:
 
 ```text
-dbo.orders { emit-events: insert,update,delete; event-payload: changed }
+main.orders { emit-events: insert,update,delete; event-payload: changed }
 ```
 
 - `emit-events` — any subset of `insert`, `update`, `delete`.
-- `event-payload` — `keys` (PK only), `changed` (written columns + key, the
-  default-worthy middle ground), or `full`. Omitted defaults to `full`.
+- `event-sink` — `outbox` (the only recognized value; omitted defaults to
+  `outbox`).
+- `event-payload` — `keys` (primary-key columns only), `changed` (the mutation's
+  written columns plus the primary key), or `full` (the default when omitted).
+  Currently, `full` and `changed` serialize the same dictionary of written
+  columns plus the primary key; neither re-reads untouched or database-defaulted
+  columns on an `UPDATE`.
+
+For an update that modifies only `status` on `main.orders` (`mutation { orders(update: { id: 1007, status: "shipped" }) }`), the captured `payload` JSON is:
+
+| Mode | Captured `payload` |
+|------|--------------------|
+| `keys` | `{"id":1007}` |
+| `changed` | `{"id":1007,"status":"shipped"}` |
+| `full` | `{"id":1007,"status":"shipped"}` |
+
+In `appsettings.json`, place these rules in `BifrostQL:Metadata`:
+
+```json
+{
+  "BifrostQL": {
+    "Provider": "sqlite",
+    "Metadata": [
+      ":root { outbox-table: main.__outbox }",
+      "main.__outbox { policy-default: deny }",
+      "main.orders { emit-events: insert,update,delete; event-payload: changed }"
+    ]
+  }
+}
+```
+
+### Verify capture
+
+Run a GraphQL mutation against `orders`:
+
+```graphql
+mutation {
+  orders(insert: { status: "pending" })
+}
+```
+
+Before a sink drains the queue, query `main.__outbox` directly in SQLite:
+
+```sql
+SELECT id, aggregate, op, payload, tenant, dispatched_at, attempts, dead
+FROM __outbox
+ORDER BY id DESC
+LIMIT 1;
+```
+
+You should see a pending row with `aggregate = 'main.orders'`, `op = 'insert'`,
+a JSON `payload` containing the generated primary key and `"status":"pending"`,
+`dispatched_at` as `NULL`, `attempts = 0`, and `dead = 0`.
 
 ## 4. What gets captured, on every write path
 
 The writer runs after the row is written but inside the same transaction, so:
 
-- **Inserts capture the database-generated key.** An event for a new row always
+- Inserts capture the database-generated key. An event for a new row always
   identifies it, even when the client did not supply the id.
-- **Zero-row updates/deletes emit nothing.** An out-of-scope tenant/policy no-op
-  does not fabricate an event.
-- **All write paths are covered**, identically:
-  - single-row `orders(insert: …)`, `orders(update: …)`, `orders(delete: …)`
-  - batch `orders_batch(actions: […])` — one event per action
-  - nested `orders(sync: { … })` (TreeSync) — one event per inserted/updated/
-    deleted row in the tree, with child foreign keys resolved to the parent's
-    generated key
+- Zero-row updates and deletes emit nothing. An out-of-scope tenant or policy
+  no-op does not fabricate an event.
+- The same capture runs for single-row writes (`orders(insert: …)`,
+  `orders(update: …)`, `orders(delete: …)`), each action of
+  `orders_batch(actions: […])`, and each inserted, updated, or deleted row in a
+  nested `orders(sync: { … })` (TreeSync) write with child foreign keys resolved
+  to the parent's generated key.
 
 If an event cannot be written (e.g. its key could not be captured), the whole
 mutation rolls back rather than committing a change with no event.
@@ -81,34 +146,100 @@ the stream per tenant.
 ## Delivery
 
 Draining the outbox — retries, dead-lettering, per-key ordering, and backoff — is
-handled by the **dispatcher**, a background component. Until it runs, events
-accumulate durably in the outbox table (that is the point of the outbox: the write
-path never blocks on delivery). See
-[delivery guarantees](/concepts/cdc-outbound-events#delivery-guarantees) for the
-at-least-once / per-key-ordering / dead-letter contract.
+handled by `OutboxDispatcher`, a background hosted service registered
+automatically by `AddBifrostQL` for a single-database host and by
+`AddBifrostEndpoints` for a multi-database host. If no `IEventSink` is active, the dispatcher exits without polling. If the
+model has no `outbox-table`, the dispatcher checks again every poll interval, so an
+outbox added by a schema reload starts draining without a restart. Until a sink runs, events accumulate
+in the outbox table; writes do not wait on delivery. See
+[delivery guarantees](/BifrostQL/concepts/cdc-outbound-events/#delivery-guarantees)
+for the at-least-once, per-key-ordering, and dead-letter contract.
 
-The dispatcher resolves exactly **one** `IEventSink`. Two ship: the HTTP
-**webhook** sink (`Cdc:WebhookUrl`) and the **NATS** sink (`Cdc:NatsUrl`). When a
-NATS URL is configured NATS wins; otherwise the webhook registration applies. A
-host that configures neither opens no connection and idles.
+Built-in dispatcher behavior and defaults:
+
+- **Batch size and poll cadence:** reads up to `100` undelivered, non-dead rows
+  per pass in `id` order. When a full batch of `100` rows is delivered, or
+  stamped as excluded by the subscription, with no failure, the next pass runs immediately; otherwise the dispatcher waits `5`
+  seconds before polling again.
+- **Retry backoff:** after a transient sink failure, the dispatcher applies
+  bounded exponential backoff with equal jitter: the delay doubles from a `1`-second base up to a
+  `5`-minute ceiling, and each wait is drawn from the upper half of that delay, so the first retry
+  waits 0.5 to 1 second.
+- **Dead-letter threshold:** after `5` failed delivery attempts,
+  the dispatcher increments `attempts` to `5` and sets
+  `dead` to `1` (`true` on Postgres). Dead rows are never re-dispatched and
+  never deleted.
+- **Single-endpoint limit:** in a multi-database host, `OutboxDispatcher` drains
+  only the first registered endpoint's outbox (and logs a warning when multiple
+  endpoints are registered), and `WebhookEventSink` reads `webhook-secret` from
+  that same first endpoint. Outbox rows in secondary endpoints accumulate
+  undelivered even when the sink is healthy.
+
+The dispatcher resolves one `IEventSink`. Two ship: the HTTP webhook sink
+(`Cdc:WebhookUrl`) and the NATS sink (`Cdc:NatsUrl`). When a NATS URL is
+configured NATS wins; otherwise the webhook registration applies. A host that
+configures neither opens no connection and idles. A Kafka sink is not available
+yet.
+
+To plug in a custom `IEventSink` (implementing `DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)` and returning `EventDeliveryResult.Delivered` or `EventDeliveryResult.TransientFailure`), register your singleton before calling `AddBifrostQL`:
+
+```csharp
+builder.Services.AddSingleton<IEventSink, CustomEventSink>();
+builder.Services.AddBifrostQL(options => options.BindStandardConfig(builder.Configuration));
+```
+
+Because `BifrostQL` uses `TryAddSingleton` for both `IEventSink` and
+`OutboxDispatcher`, an earlier registration takes precedence (you can also
+register `OutboxDispatcher` first if you need a custom `maxAttempts` value).
+
+### Subscription filtering and redaction
+
+Optional `:root` subscription keys filter and redact events in the dispatcher
+before they reach any `IEventSink`:
+
+```text
+:root {
+  outbox-table: main.__outbox;
+  subscription-tables: main.orders, main.customers;
+  subscription-tenant: acme;
+  subscription-redact: credit_card_last4, internal_notes
+}
+```
+
+- With no `subscription-*` key declared, all outbox rows are delivered.
+- Declaring any `subscription-*` key activates fail-closed routing: a row is
+  delivered only if its `aggregate` appears in `subscription-tables`. An active
+  subscription with no `subscription-tables` delivers nothing. Rows excluded by
+  the subscription are stamped `dispatched_at` so they do not recirculate on
+  later polls.
+- `subscription-tenant` restricts delivery to rows whose `tenant` ordinally
+  matches the configured value. Rows with a null or blank `tenant` are never
+  delivered to a tenant-bound subscription.
+- `subscription-redact` strips the listed column names from `payload` before the
+  CloudEvents envelope is built. Primary-key columns are never stripped even if
+  listed, so the CloudEvents `subject` remains intact.
+
+Every entry in `subscription-tables` must name an existing table in the model,
+and present-but-empty list values (such as `","`) are rejected at model load.
 
 ### The CloudEvents envelope
 
 Each drained outbox row is emitted as a [CloudEvents 1.0](https://cloudevents.io/)
-JSON envelope. The captured `payload` travels verbatim as the `data` member; the
-other fields are derived from the outbox columns:
+JSON envelope. The captured `payload` (after any subscription redaction) is
+parsed into the `data` JSON object; the other fields are derived from the outbox
+columns:
 
 | Field | Source | Notes |
 |-------|--------|-------|
 | `specversion` | — | Always `"1.0"`. |
-| `id` | outbox `id` | Also the **idempotency key** consumers dedupe on. |
+| `id` | outbox `id` | Also the idempotency key consumers dedupe on. |
 | `source` | `aggregate` | Qualified source table. |
 | `type` | `aggregate` + `op` | `bifrostql.<schema>.<table>.<op>`, e.g. `bifrostql.dbo.orders.insert`. |
 | `subject` | row primary key | Composite keys joined with `:`. Each key value is in its column's canonical form (the same form the history trail's `entity_id` uses), so an insert and an update addressed by `_primaryKey: ["05"]` share subject `5`. |
 | `time` | `created_at` | RFC3339 UTC (trailing `Z`). |
 | `datacontenttype` | — | Always `"application/json"`. |
-| `tenant` | `tenant` | **Optional** CloudEvents extension; present only when the row has a tenant. |
-| `data` | `payload` | The captured payload JSON, verbatim. |
+| `tenant` | `tenant` | Optional CloudEvents extension; present only when the row has a tenant. |
+| `data` | `payload` | Parsed JSON value from the captured `payload` column (after any subscription redaction). Whitespace and escaping may differ from the stored text; the webhook signs the final serialized envelope bytes. |
 
 ```json
 {
@@ -129,26 +260,118 @@ other fields are derived from the outbox columns:
 
 ### Webhook sink
 
-Set `Cdc:WebhookUrl` to the receiver endpoint. The sink HTTP-POSTs the envelope
-and signs it:
+Set `Cdc:WebhookUrl` to an absolute receiver URL in `appsettings.json` (or
+another ASP.NET Core configuration source):
 
-- **`X-Bifrost-Signature: sha256=<hex>`** — HMAC-SHA256 over the **exact bytes
-  sent**, so a receiver's HMAC of the received body matches byte-for-byte. One
-  header value is emitted **per active secret** in `webhook-secret`.
-- **`Idempotency-Key: <id>`** — the CloudEvents `id`, so at-least-once
-  redelivery is de-dupable at the receiver.
+```json
+{
+  "Cdc": {
+    "WebhookUrl": "https://hooks.example.com/bifrost-events"
+  }
+}
+```
 
-**Fail-closed:** with **no** active secret the sink refuses to send (a transient
-failure, retried later) rather than deliver an **unsigned** payload.
+The sink serializes the envelope once as UTF-8 JSON and sends an HTTP `POST`
+request with `Content-Type: application/json` and two headers:
+
+- `X-Bifrost-Signature: sha256=<hex>` — lowercase hex HMAC-SHA256 over the
+  serialized request body bytes, so a receiver's HMAC of the raw received body
+  matches byte-for-byte. One header value is emitted per active secret in
+  `webhook-secret`.
+- `Idempotency-Key: <id>` — the CloudEvents `id`, so receivers can deduplicate
+  at-least-once redeliveries.
+
+Example outbound HTTP request:
+
+```http
+POST /bifrost-events HTTP/1.1
+Host: hooks.example.com
+Content-Type: application/json
+X-Bifrost-Signature: sha256=8f4c...
+Idempotency-Key: 4821
+
+{"specversion":"1.0","id":"4821","source":"dbo.orders","type":"bifrostql.dbo.orders.update","subject":"1007","time":"2026-07-11T22:04:11.0000000Z","datacontenttype":"application/json","tenant":"acme","data":{"id":1007,"status":"shipped"}}
+```
+
+With no active secret, the sink refuses to send an unsigned payload. The
+dispatcher treats that as a transient failure and retries until the attempt
+limit dead-letters the row. Any non-2xx response or transport error is also
+treated as a transient failure.
+
+Verify `X-Bifrost-Signature` against the raw request body bytes using
+constant-time comparison, check all signature values when rotating secrets, and
+deduplicate on `Idempotency-Key` without logging secrets or signatures. `IEventDedupeStore` in this example is your own store, not a BifrostQL type; its `TryRecordAsync` returns `false` for a key it has already recorded:
+
+```csharp
+using System.Security.Cryptography;
+using System.Text;
+
+app.MapPost("/bifrost-events", async (HttpRequest request, IEventDedupeStore dedupe) =>
+{
+    using var ms = new MemoryStream();
+    await request.Body.CopyToAsync(ms);
+    var rawBody = ms.ToArray();
+
+    var secret = Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("WEBHOOK_SECRET")!);
+    var expected = HMACSHA256.HashData(secret, rawBody);
+
+    var headerValues = request.Headers["X-Bifrost-Signature"]
+        .SelectMany(v => (v ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    var verified = false;
+    foreach (var value in headerValues)
+    {
+        if (!value.StartsWith("sha256=", StringComparison.OrdinalIgnoreCase))
+            continue;
+        try
+        {
+            var received = Convert.FromHexString(value["sha256=".Length..]);
+            if (received.Length == expected.Length && CryptographicOperations.FixedTimeEquals(received, expected))
+            {
+                verified = true;
+                break;
+            }
+        }
+        catch (FormatException) { }
+    }
+
+    if (!verified)
+        return Results.Unauthorized();
+
+    var idempotencyKey = request.Headers["Idempotency-Key"].ToString();
+    if (string.IsNullOrWhiteSpace(idempotencyKey) || !await dedupe.TryRecordAsync(idempotencyKey))
+        return Results.Ok();
+
+    // Process rawBody here. Record the key and apply the event in one transaction,
+    // so a crash between the two cannot drop the event.
+    return Results.Ok();
+});
+```
 
 #### Secret rotation
 
-`webhook-secret` is a comma-separated list. During rotation set both the old and
-new secret — `webhook-secret: old-secret,new-secret` — and the sink signs with
-**both**, emitting one `X-Bifrost-Signature` value each. A receiver mid-rotation
-always verifies against whichever secret it currently trusts. No restart, no
-downtime, no dropped deliveries. Once every receiver trusts the new secret, drop
-the old value:
+Avoid committing plaintext signing secrets in `appsettings.json`; supply
+`webhook-secret` through an ASP.NET Core secret configuration provider
+(environment variables or a secret store) or a dynamic `IMetadataSource`.
+
+`webhook-secret` accepts a comma-separated list of active secrets.
+`WebhookEventSink` reads the key from the cached `IDbModel` on each delivery:
+
+- With a dynamic `IMetadataSource`, updating the source and resetting the model
+  cache (`BifrostSetupOptions.ResetSchema`) loads the new secrets without a
+  process restart.
+- With static `BifrostQL:Metadata` rules from `appsettings.json`, rule strings
+  are captured once at host startup, so changing `webhook-secret` requires a
+  host restart or deployment.
+
+To rotate without dropping deliveries:
+
+1. Set both secrets — `webhook-secret: old-secret,new-secret` — and reload the
+   model cache or restart the host so every delivery carries one
+   `X-Bifrost-Signature` value for each secret.
+2. Update receivers to accept `new-secret` and confirm deliveries signed with
+   the new secret verify.
+3. Drop the old secret and reload or restart again:
 
 ```text
 :root { webhook-secret: new-secret }
@@ -156,11 +379,20 @@ the old value:
 
 ### NATS sink
 
-Set `Cdc:NatsUrl` to the NATS server URL. The sink publishes each envelope through
-JetStream to a subject equal to its CloudEvents `type` **verbatim**
-(`bifrostql.<schema>.<table>.<op>`) and carries the CloudEvents `id` as the
-JetStream message id (`Nats-Msg-Id`), so at-least-once redelivery de-dupes in the
-stream.
+Set `Cdc:NatsUrl` to the NATS server URL in `appsettings.json`:
+
+```json
+{
+  "Cdc": {
+    "NatsUrl": "nats://127.0.0.1:4222"
+  }
+}
+```
+
+The sink publishes each envelope through JetStream to a subject equal to its
+CloudEvents `type` (`bifrostql.<schema>.<table>.<op>`) and carries the
+CloudEvents `id` as the JetStream message id (`Nats-Msg-Id`), so at-least-once
+redelivery de-dupes in the stream.
 
 A row is marked dispatched only after the stream acknowledges the publish. Bind a
 JetStream stream to the `bifrostql.>` subjects before enabling the sink: a publish no
@@ -168,38 +400,63 @@ stream captures, a timeout, or an error acknowledgement counts as a failed deliv
 the dispatcher backs off, retries, and eventually dead-letters the row instead of losing
 the event.
 
-## Kafka sink (follow-up, not yet implemented)
+### Diagnosing and replaying failed deliveries
 
-A Kafka `IEventSink` is planned as a further delivery target. It is **not
-implemented in this slice** — this section records the mapping the eventual
-implementation must follow so it stays consistent with the dispatcher's
-per-key ordering guarantee (see the per-key isolation captured in slice 4b).
+Inspect `__outbox` alongside the host logs to separate capture issues from
+delivery issues:
 
-- **Topic mapping** — one topic per source table:
-  `bifrostql.<schema>.<table>` (e.g. `bifrostql.dbo.orders`). The operation
-  (`insert`/`update`/`delete`) is **not** part of the topic name (unlike the
-  NATS subject, which appends `.<op>`); it travels in the CloudEvents `type`
-  header on the message. This keeps every change to a given row on the same
-  topic so a single partition can preserve their relative order.
-- **Partition key** — the aggregate primary key, i.e. the CloudEvents
-  `subject` (the row primary key the envelope builder already carries). Using
-  the key as the Kafka partition key routes every event for one row to the
-  same partition, which is what preserves per-key order. This matches the
-  dispatcher's per-key ordering guarantee from slice 4b — the same key that
-  isolates cross-table PK collisions on the drain side is the partition key on
-  the wire.
-- **Ordering guarantee** — **per-partition FIFO**: all events sharing a
-  partition key are delivered to consumers in the order the outbox produced
-  them. Events with **different** keys may land on different partitions and are
-  therefore **unordered relative to each other** (cross-partition). This is the
-  same guarantee the outbox drain provides: order is promised per key, never
-  globally.
-- **Dedupe** — the CloudEvents `id` carries the de-duplication token, the exact
-  counterpart of the webhook `Idempotency-Key` header and the NATS
-  `Nats-Msg-Id` header. Because the Kafka **record key** is already the
-  partition key (the aggregate PK / CloudEvents `subject`, above), the `id`
-  travels as a **message header** rather than the record key — the two roles
-  are distinct in Kafka. Delivery is at-least-once; a consumer uses this stable
-  `id` to collapse redeliveries of the same event.
+- **No row written to `__outbox`:** the write affected zero rows, the operation
+  is not listed in `emit-events`, the metadata selector schema does not match
+  the database schema (for example `dbo.` on SQLite), or the SQL write bypassed
+  BifrostQL.
+- **Rows stay pending (`dispatched_at IS NULL`, `attempts = 0`, `dead = 0`):**
+  check host logs for `no IEventSink is registered` (neither `Cdc:WebhookUrl`
+  nor `Cdc:NatsUrl` configured) or `supports a single endpoint` (multi-database
+  host where the table lives on a secondary endpoint). On tables using deferred
+  event holds, check whether the row's `state` column is `pending_hold`.
+- **`attempts` increasing with `dispatched_at IS NULL`:** the sink is returning
+  transient failures. Host logs report missing `webhook-secret`, non-2xx HTTP
+  status codes, or exception type names without logging payloads or secrets.
+- **`dead = 1` (`dead = true` on Postgres):** the row reached the 5-attempt
+  budget. Host logs record `aggregate`, `op`, `attempts`, and `id`.
 
-No Kafka code ships in this slice; the above is the contract for the follow-up.
+Inspect dead-lettered rows and check pending backlog:
+
+```sql
+-- Dead-lettered rows (use dead = true on Postgres)
+SELECT id, aggregate, op, attempts, created_at
+FROM __outbox
+WHERE dead = 1
+ORDER BY id;
+
+-- Pending backlog
+SELECT COUNT(*) AS pending_count
+FROM __outbox
+WHERE dispatched_at IS NULL AND dead = 0;
+```
+
+After fixing the receiver or sink configuration, replay a dead-lettered row by
+clearing `dead` and resetting `attempts`. A dead-lettered row does not hold back later events for
+the same row, so a replayed event can arrive after newer ones for that key:
+
+```sql
+UPDATE __outbox
+SET dead = 0, attempts = 0
+WHERE id = 4821 AND dispatched_at IS NULL;
+```
+
+The dispatcher never deletes rows from `__outbox`. Prune old dispatched rows on
+a schedule that matches your retention needs (SQLite date syntax shown):
+
+```sql
+DELETE FROM __outbox
+WHERE dispatched_at IS NOT NULL
+  AND dispatched_at < datetime('now', '-7 days');
+```
+
+## Related
+
+- [Change Data Capture & Outbound Events](/BifrostQL/concepts/cdc-outbound-events/) — architecture, SQL Server and Postgres outbox DDL, and delivery guarantees
+- [Recording Row Change History](/BifrostQL/guides/change-history/) — before/after audit trails written in the same transaction
+- [Deferred and Reversible Change Sets](/BifrostQL/guides/deferred-effects/) — holding CDC events until an undo window closes or a reviewer approves
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) — restricting client access to the outbox table with `policy-default: deny`

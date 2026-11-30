@@ -1,138 +1,247 @@
 ---
-title: "Deferred and Reversible Change Sets"
-description: "Capture a reverse delta for every write, review pending change sets, and undo a committed change through GraphQL while its CDC events stay held until release."
+title: "Undo Committed Writes with Deferred Change Sets"
+description: "Mark a table deferrable to capture a reverse delta with every write, undo a change set through GraphQL, and hold its CDC events until release or approval."
 ---
 
-Deferred effects make a committed write reversible. A table marked `deferrable` captures a
-reverse delta inside the same transaction as every write, so a later `undo` mutation can
-replay the inverse through the mutation pipeline. Tables that also declare `hold-events`
-park their CDC events until the undo window closes or a reviewer approves the change set.
+Deferred effects make a committed write reversible. Every mutation transaction against a
+table marked `deferrable` records one **change set**—a durable record of the transaction
+and its per-row reverse deltas—inside the same transaction as the write, so a later `undo`
+mutation can replay the inverse through the mutation pipeline. Tables that also declare
+`hold-events` park their CDC events until the undo window closes or a reviewer approves
+the change set.
 
-## Decision record: apply then reverse
+## Prerequisites and store tables
 
-Deferred changes use **apply-then-reverse**. The original mutation applies through the
-normal mutation pipeline immediately, while a durable `change_sets` row and its
-`change_set_deltas` reverse data are stored atomically with it. An undo applies the named
-inverse operation from the stored pre-image, subject to the undo window and concurrency
-checks.
+Both store tables, `change_sets` and `change_set_deltas`, must exist in the database and
+remain published in the model (do not mark them `visibility: hidden`) before any table
+declares `deferrable`. Model loading rejects a missing store table or a missing column.
 
-We rejected stage-then-apply: it would require a parallel pending-state read model and
-would make normal reads diverge from the database's committed state. Apply-then-reverse
-keeps the existing write, audit, authorization, and history semantics authoritative.
+Direct writes to `change_sets` and `change_set_deltas` are refused with `ACCESS_DENIED` on
+every mutation entry point; only the deferred-effects hook and undo/release engines write
+them. Reads of `change_sets` remain published so callers can look up change set IDs. On a
+multi-tenant deployment, add `tenant-filter: tenant` and `policy-actions: read` to `change_sets`
+if clients query it directly. `change_set_deltas` holds full before and after row images, has no
+tenant column, and is not covered by the tracked tables' policies, so every API read of it
+(GraphQL, aggregates, joins, and the protocol adapters) is refused with `ACCESS_DENIED`
+("Access denied by authorization policy."), whatever transformers the host registers. The hook
+and the undo, release and review engines reach both tables with direct SQL, so neither the
+refusal nor table policy affects them.
 
-### Compensating review is not maker-checker approval
+- **`change_sets`** (`MetadataKeys.Deferred.ChangeSet.Column`): `id`, `state`,
+  `undo_window_expires_at`, `requester`, `tenant`, `tables`, `created_at`, `applied_at`,
+  and `reversed_at`. The `tables` column holds a JSON array of the `schema.name` values
+  the change set touched. `requester` is the writer's policy subject (`user_id`), the
+  identity `self-approve: false` compares the reviewer against.
+- **`change_set_deltas`** (`MetadataKeys.Deferred.ChangeSetDelta.Column`): `id`,
+  `change_set_id`, `table`, `pk`, `op`, `inverse_op`, `before_image`, `after_image`, and
+  `created_at`. Primary keys and images are JSON so composite keys and full inverse data
+  remain representable.
 
-An `until-approved` event hold adds a review queue to this live-data model; it does not
-turn the mutation into maker-checker approval. The requester's database write is already
-committed and visible to ordinary reads. Approval releases its parked outbox events.
-Rejection runs the stored inverse through the normal mutation pipeline as a compensating
-write, so concurrency drift can produce conflicts or a partial reversal.
+### Store table DDL
 
-Held rows are still live: deferred effects add no read filter. If a row is edited again
-inside an open undo window, the later change captures a newer concurrency token. Reversals
-therefore have LIFO semantics for overlapping rows: undo the newest change first; attempting
-an older overlapping undo after a newer reversal is an explicit conflict rather than a silent
-overwrite. Within one change set the inverses also replay newest first, so a child row
-written after its parent (a tree sync, a batch) is removed before the parent it references.
-Timed expiry never releases an `until-approved` hold; only an authorized approval
-does, while a rejection suppresses its parked events as part of the compensating undo.
+SQL Server:
 
-By contrast, maker-checker keeps a proposed write outside the authoritative tables until
-an approver accepts it. Its approval applies the proposal for the first time, and its
-rejection merely discards pending data. Applications that require unapproved values to
-remain invisible must use maker-checker approval rather than the deferred review queue.
+```sql
+CREATE TABLE dbo.change_sets (
+    id                     BIGINT IDENTITY(1,1) PRIMARY KEY,
+    state                  NVARCHAR(32)  NOT NULL,
+    undo_window_expires_at DATETIME2     NOT NULL,
+    requester              NVARCHAR(256) NULL,
+    tenant                 NVARCHAR(128) NULL,
+    tables                 NVARCHAR(MAX) NOT NULL,
+    created_at             DATETIME2     NOT NULL,
+    applied_at             DATETIME2     NULL,
+    reversed_at            DATETIME2     NULL
+);
+CREATE INDEX IX_change_sets_held_expiry
+    ON dbo.change_sets (state, undo_window_expires_at, id);
+CREATE INDEX IX_change_sets_held_tenant
+    ON dbo.change_sets (state, tenant);
 
-The GraphQL review surface is emitted when a table uses `hold-events: until-approved`:
-
-```graphql
-query {
-  deferredReviewQueue { changeSetId requester tenant tables createdAt }
-}
-
-mutation {
-  approveDeferredChangeSet(changeSetId: 42)
-}
+CREATE TABLE dbo.change_set_deltas (
+    id            BIGINT IDENTITY(1,1) PRIMARY KEY,
+    change_set_id BIGINT        NOT NULL REFERENCES dbo.change_sets (id),
+    [table]       NVARCHAR(256) NOT NULL,
+    pk            NVARCHAR(MAX) NOT NULL,
+    op            NVARCHAR(16)  NOT NULL,
+    inverse_op    NVARCHAR(16)  NOT NULL,
+    before_image  NVARCHAR(MAX) NULL,
+    after_image   NVARCHAR(MAX) NULL,
+    created_at    DATETIME2     NOT NULL
+);
+CREATE INDEX IX_change_set_deltas_change_set
+    ON dbo.change_set_deltas (change_set_id, id DESC);
 ```
 
-`rejectDeferredChangeSet(changeSetId: ID!)` returns `DeferredUndoResult`. Queue entries
-are tenant-scoped (a reviewer with no tenant claim sees the change sets recorded without a
-tenant, which is every change set on a host without tenants), require readable policy on
-every affected table, and are omitted when configuration or policy evaluation fails; each
-omission is logged as a warning with the change set id. Approval and rejection additionally require
-each table's approver role and honor `self-approve: false`.
+PostgreSQL:
 
-Bulk deferred-effects controls in the edit-db UI remain a follow-up. This guide documents
-server behavior only.
+```sql
+CREATE TABLE public.change_sets (
+    id                     BIGSERIAL   PRIMARY KEY,
+    state                  TEXT        NOT NULL,
+    undo_window_expires_at TIMESTAMPTZ NOT NULL,
+    requester              TEXT        NULL,
+    tenant                 TEXT        NULL,
+    tables                 TEXT        NOT NULL,
+    created_at             TIMESTAMPTZ NOT NULL,
+    applied_at             TIMESTAMPTZ NULL,
+    reversed_at            TIMESTAMPTZ NULL
+);
+CREATE INDEX ix_change_sets_held_expiry
+    ON public.change_sets (state, undo_window_expires_at, id);
+CREATE INDEX ix_change_sets_held_tenant
+    ON public.change_sets (state, tenant);
 
-## Metadata contract
+CREATE TABLE public.change_set_deltas (
+    id            BIGSERIAL   PRIMARY KEY,
+    change_set_id BIGINT      NOT NULL REFERENCES public.change_sets (id),
+    "table"       TEXT        NOT NULL,
+    pk            TEXT        NOT NULL,
+    op            TEXT        NOT NULL,
+    inverse_op    TEXT        NOT NULL,
+    before_image  TEXT        NULL,
+    after_image   TEXT        NULL,
+    created_at    TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX ix_change_set_deltas_change_set
+    ON public.change_set_deltas (change_set_id, id DESC);
+```
 
-A reversible table declares all required metadata:
+### Outbox columns for held events
+
+If any table also uses `hold-events`, add two nullable columns—`state` and
+`change_set_id`—to your CDC outbox table (in addition to the nine standard outbox columns).
+Model load fails when a table with `hold-events` emits events to an outbox that lacks either column:
+
+```sql
+-- SQL Server
+ALTER TABLE dbo.__outbox ADD
+    state         NVARCHAR(32) NULL,
+    change_set_id BIGINT       NULL;
+CREATE INDEX IX___outbox_change_set
+    ON dbo.__outbox (change_set_id, state);
+
+-- PostgreSQL
+ALTER TABLE public.__outbox
+    ADD COLUMN state         TEXT   NULL,
+    ADD COLUMN change_set_id BIGINT NULL;
+CREATE INDEX ix___outbox_change_set
+    ON public.__outbox (change_set_id, state);
+```
+
+## Metadata
+
+A reversible table declares `deferrable`, `undo-window`, `concurrency-token`, and
+`history`, and can optionally park outbound CDC events with `hold-events`:
 
 ```text
 dbo.orders {
-  deferrable: enabled
-  undo-window: 90d
-  hold-events: enabled
-  concurrency-token: version
-  history: enabled
+  deferrable: enabled;
+  undo-window: 90d;
+  hold-events: enabled;
+  concurrency-token: version;
+  history: enabled;
 }
 ```
 
-`undo-window` accepts a positive integer followed by `d` (days) or `h` (hours), for
-example `90d` or `12h`. There is no default window. `hold-events` is optional. `enabled`
-parks outbound events until undo-window finalization; `until-approved` parks them until
-an authorized reviewer approves the live change or rejects it with a compensating undo.
+To require human approval before parked CDC events release, set
+`hold-events: until-approved` alongside `approver-role` and (for separation of duties)
+`self-approve: false`. Ensure `:root` also declares `history-table` and `outbox-table`:
 
-`deferrable` requires both `concurrency-token` and `history`, and the `history` value
-must record `update` and `delete` (a bare `history: enabled` qualifies); model loading
-rejects a partial configuration, including a `history` subset such as
-`history: insert` — the undo path reconstructs reverse deltas from the history
-before-image, which is captured only for recorded operations.
+```text
+:root {
+  history-table: dbo.__history;
+  outbox-table: dbo.__outbox;
+}
 
-## Durable-store contract
+dbo.orders {
+  deferrable: enabled;
+  undo-window: 90d;
+  hold-events: until-approved;
+  approver-role: manager;
+  self-approve: false;
+  concurrency-token: version;
+  history: enabled;
+  emit-events: insert,update,delete;
+}
+```
 
-Both store tables must exist in the model before any table may declare `deferrable`.
-Model loading rejects a missing store table or a missing column.
+| Key | Required | Valid values | Default | Effect | Model-load error on invalid value |
+|---|---|---|---|---|---|
+| `deferrable` | To opt in | `enabled` | Off | Captures change sets and reverse deltas; emits `undo` | `'deferrable' on '<schema>.<table>' must be 'enabled'.` |
+| `undo-window` | Yes (when `deferrable` is set) | Positive integer + `d` (days) or `h` (hours), e.g. `90d`, `12h` | None | Sets `undo_window_expires_at` on each change set | `'undo-window' on '<schema>.<table>' has an invalid duration '<token>': <detail>. Use a positive integer followed by 'd' (days) or 'h' (hours), e.g. '90d' or '12h'.` |
+| `hold-events` | No | `enabled`, `until-window`, `until-approved` | None (events dispatch immediately) | `enabled` and `until-window` park CDC events until `undo_window_expires_at`; `until-approved` parks them until approved or rejected | `'hold-events' on '<schema>.<table>' must be 'until-window' or 'until-approved' when present.` |
+| `concurrency-token` | Yes (when `deferrable` is set) | Existing version column name | None | Prevents an undo from overwriting a newer write | `requires 'concurrency-token' so a reversal cannot overwrite a newer change` |
+| `history` | Yes (when `deferrable` is set) | `enabled`, or any operation list that includes both `update` and `delete` | None | Captures the full-row before-image used to build reverse deltas | `requires 'history' to record update and delete (configured: '<value>'); ...` (and combining with `history-columns` fails: `cannot combine with 'history-columns'; ...`) |
+| `approver-role` | Yes (when `hold-events` is `until-approved`) | Role or permission grant name | None | Grant required to call `approveDeferredChangeSet` or `rejectDeferredChangeSet` | `'hold-events: until-approved' on '<schema>.<table>' requires an 'approver-role': without one no reviewer can approve or reject the held change.` |
+| `self-approve` | No | `true`, `yes`, `on`, `1`, `enabled` or `false`, `no`, `off`, `0`, `disabled` | `true` | When `false`, refuses approval or rejection if the reviewer's `user_id` equals `change_sets.requester` | Not checked at model load without `approval: enabled`; only falsy tokens block self-approval |
 
-The `change_sets` store uses the constants in `MetadataKeys.Deferred.ChangeSet.Column`:
-`id`, `state`, `undo_window_expires_at`, `requester`, `tenant`, `tables`, `created_at`,
-`applied_at`, and `reversed_at`. The `tables` column holds a JSON array of the
-`schema.name` values the change set touched. `requester` is the writer's policy subject
-(`user_id`), the identity `self-approve: false` compares the reviewer against.
+`deferrable` requires `history` to record both `update` and `delete` (`history: enabled`
+qualifies) over all columns. Model loading rejects a partial operation subset such as
+`history: insert` and rejects combining `deferrable` with `history-columns`, because the
+undo path reconstructs reverse deltas from the history hook's full-row before-image.
 
-The `change_set_deltas` reverse store uses
-`MetadataKeys.Deferred.ChangeSetDelta.Column`: `id`, `change_set_id`, `table`, `pk`,
-`op`, `inverse_op`, `before_image`, `after_image`, and `created_at`. Primary keys and
-images are JSON so composite keys and full inverse data remain representable.
+## Undo a change set
 
-## Capture
+`undo` is emitted whenever any table is `deferrable`.
 
-`DeferredDeltaMutationHook` implements `IInTransactionMutationHook` and runs inside the
-mutation transaction, so a change set and its deltas commit atomically with the write they
-describe. The hook is registered unconditionally and returns immediately for a table that
-is not `deferrable`, so a deployment with no reversible table pays nothing.
+### Round trip: write, find the change set id, undo
 
-One change set covers one mutation transaction. A batch or a nested TreeSync write records
-several deltas against a single `change_sets` row, and every table it touches is appended
-to the `tables` column.
+Table mutations return only the affected key or row count, not the generated change set id.
+A client discovers the `changeSetId` either by querying the published `change_sets` table
+or, for `hold-events: until-approved` tables, by reading `deferredReviewQueue`.
 
-Each delta records the reverse of the write:
+1. Run a write against a `deferrable` table:
 
-| `op` | `inverse_op` | Inverse data |
-|---|---|---|
-| `insert` | `delete` | `after_image` |
-| `update` | `restore` | `before_image` |
-| `delete` | `restore` | `before_image` |
+```graphql
+mutation {
+  orders(update: { id: 1007, status: "cancelled", version: 3 })
+}
+```
 
-The before-image comes from the history hook, which is why `deferrable` requires
-`history: enabled` over all columns. For a write that leaves a row in place, the hook
-re-reads the stored row to record a true `after_image`, so defaults, triggers, and
-generated concurrency tokens are part of the undo contract. A write whose before-image is
-missing throws rather than storing a delta it cannot reverse.
+```json
+{
+  "data": {
+    "orders": 1007
+  }
+}
+```
 
-## Undo
+2. Read the change set created for that transaction from `change_sets`. This query takes the newest `held` one; on a busy system also filter on `requester`:
 
-`undo` is emitted whenever any table is `deferrable`:
+```graphql
+query {
+  change_sets(filter: { state: { _eq: "held" } }, sort: [id_desc], limit: 1) {
+    data {
+      id
+      state
+      tables
+      created_at
+      undo_window_expires_at
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "change_sets": {
+      "data": [
+        {
+          "id": 42,
+          "state": "held",
+          "tables": "[\"dbo.orders\"]",
+          "created_at": "2026-07-11T22:04:11Z",
+          "undo_window_expires_at": "2026-10-09T22:04:11Z"
+        }
+      ]
+    }
+  }
+}
+```
+
+3. Reverse the change set with `undo`:
 
 ```graphql
 mutation {
@@ -145,6 +254,21 @@ mutation {
 }
 ```
 
+```json
+{
+  "data": {
+    "undo": {
+      "changeSetId": "42",
+      "undoneRows": 1,
+      "conflictRows": 0,
+      "alreadyUndone": false
+    }
+  }
+}
+```
+
+### Reversal rules and concurrency
+
 Undo reverses a whole change set. Each delta routes its inverse through
 `IMutationIntentExecutor`, so tenant scoping, policy, soft delete, audit columns, and
 field encryption apply to the reversal exactly as they applied to the original write.
@@ -152,28 +276,137 @@ field encryption apply to the reversal exactly as they applied to the original w
 The change set itself is tenant-scoped too. The engine loads and claims it only when its
 `tenant` equals the caller's tenant claim (under the model's `tenant-context-key`), and a
 caller with no tenant claim reaches only change sets recorded without one. A change set of
-another tenant answers "The deferred change set was not found.", the same as an id that does
-not exist, and its state never moves, so ids cannot be used to probe or disturb other tenants.
+another tenant answers `"The deferred change set was not found."`, the same as an id that
+does not exist, and its state never moves, so ids cannot be used to probe or disturb other
+tenants.
 
 The captured concurrency token travels with each inverse. A row that changed since capture
 fails its optimistic-concurrency check and counts in `conflictRows` instead of being
-overwritten. This is the mechanism behind the LIFO rule above: reverse the newest change
-first, and an older overlapping undo reports a conflict.
+overwritten.
 
-A change set moves through `held` while its window is open, `undoing` while a reversal is
-in flight, and then `undone` when every delta reversed or `partial` when any conflicted.
-Undoing an already-undone set returns `alreadyUndone: true` and changes nothing, so a
-retried client request is safe. An interrupted undo resumes: the engine probes each delta
-and skips inverses already applied. A change set whose window expired can no longer be
-undone, while a resumed `undoing` set and a rejected approval hold both proceed.
+### Change set states and transitions
+
+| State | Meaning | Valid transitions |
+|---|---|---|
+| `held` | Written inside the mutation transaction; undo window is open (or awaiting approval) | `held -> undoing` (by `undo` before `undo_window_expires_at`, or by `rejectDeferredChangeSet` at any time); `held -> released` (by timed release after `undo_window_expires_at` for non-approval holds, or by `approveDeferredChangeSet`) |
+| `released` | Parked CDC events were moved to `pending` and `applied_at` was stamped | `released -> undoing` (by `undo`; already-dispatched events receive `compensate` events) |
+| `undoing` | An undo runner holds the lease in `reversed_at` and is replaying inverses newest first | `undoing -> undone` (when `conflictRows == 0`); `undoing -> partial` (when `conflictRows > 0`) |
+| `undone` | Terminal; every delta reversed | None. Calling `undo` again returns `undoneRows: 0`, `conflictRows: 0`, `alreadyUndone: true` without changing state |
+| `partial` | Terminal; at least one delta conflicted or affected zero rows | None. Calling `undo` again fails with `"The deferred change set is not available for undo."` |
+
+Timed release runs only when the model declares an `outbox-table` and that table has the `state` column. Without one, a change set stays `held` after its window passes, and `undo` then fails as expired.
+
+An interrupted undo resumes: the engine probes each delta and skips inverses already
+applied. A `held` change set whose `undo_window_expires_at` has passed fails `undo` with
+`"The deferred change set undo window has expired."`, while a resumed `undoing` set, a
+`released` set, and a rejected approval hold all proceed.
 
 Only one request runs an undo at a time. While a set is `undoing`, its `reversed_at` column
 holds the running undo's claim stamp, renewed before each delta and before the final state
 write. A resume takes the set over only when that stamp is older than five minutes, the
 lease an interrupted undo leaves behind. A second request that arrives while an undo is
-live fails with `CONFLICT` ("The deferred change set undo is already in progress."), and
+live fails with `CONFLICT` (`"The deferred change set undo is already in progress."`), and
 a runner whose claim was taken over stops with the same error instead of writing the final
 state. After the undo settles, `reversed_at` is the time it finished.
+
+## Review queue
+
+When any table uses `hold-events: until-approved`, BifrostQL emits `deferredReviewQueue`,
+`approveDeferredChangeSet`, and `rejectDeferredChangeSet`:
+
+```graphql
+query {
+  deferredReviewQueue { changeSetId requester tenant tables createdAt }
+}
+
+mutation {
+  approveDeferredChangeSet(changeSetId: 42)
+}
+```
+
+Example responses:
+
+```json
+{
+  "data": {
+    "deferredReviewQueue": [
+      {
+        "changeSetId": "42",
+        "requester": "user-19",
+        "tenant": "acme",
+        "tables": ["dbo.orders"],
+        "createdAt": "2026-07-11T22:04:11Z"
+      }
+    ]
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "approveDeferredChangeSet": true
+  }
+}
+```
+
+To reject a held change set, call `rejectDeferredChangeSet(changeSetId: ID!)`, which runs
+the compensating undo and suppresses its parked events:
+
+```graphql
+mutation {
+  rejectDeferredChangeSet(changeSetId: 42) {
+    changeSetId
+    undoneRows
+    conflictRows
+    alreadyUndone
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "rejectDeferredChangeSet": {
+      "changeSetId": "42",
+      "undoneRows": 1,
+      "conflictRows": 0,
+      "alreadyUndone": false
+    }
+  }
+}
+```
+
+Queue entries are tenant-scoped (a reviewer with no tenant claim sees the change sets
+recorded without a tenant, which is every change set on a host without tenants), require
+`PolicyAction.Read` on every affected table, and are omitted when configuration or policy
+evaluation fails; each omission is logged as a warning with the change set id.
+
+`approveDeferredChangeSet` and `rejectDeferredChangeSet` require `PolicyAction.Read`,
+`PolicyAction.Update`, and the table's `approver-role` grant on every affected table, and
+honor `self-approve: false`. When any check fails—or when the change set does not exist,
+belongs to another tenant, or is no longer `held`—`approveDeferredChangeSet` returns
+`false` and `rejectDeferredChangeSet` returns `null` rather than throwing an error.
+
+The edit-db editor does not expose undo or review controls; call the GraphQL fields
+directly.
+
+### GraphQL surface and error reference
+
+| Field | Kind | Arguments | Return type | Emitted when |
+|---|---|---|---|---|
+| `undo` | Mutation | `changeSetId: ID!` | `DeferredUndoResult!` | Any table sets `deferrable: enabled` |
+| `deferredReviewQueue` | Query | None | `[DeferredReviewItem!]!` | Any table sets `hold-events: until-approved` |
+| `approveDeferredChangeSet` | Mutation | `changeSetId: ID!` | `Boolean!` | Any table sets `hold-events: until-approved` |
+| `rejectDeferredChangeSet` | Mutation | `changeSetId: ID!` | `DeferredUndoResult` | Any table sets `hold-events: until-approved` |
+
+| Condition | `undo` | `approveDeferredChangeSet` | `rejectDeferredChangeSet` |
+|---|---|---|---|
+| Not found or belongs to another tenant | Error `"The deferred change set was not found."` (default code `BIFROST_EXECUTION_ERROR`) | Returns `false` | Returns `null` |
+| Undo already in progress (live 5-minute lease) | Error `"The deferred change set undo is already in progress."` (`extensions.code`: `CONFLICT`) | Returns `false` (state is `undoing`, not `held`) | Returns `null` (state is `undoing`, not `held`); error `"The deferred change set undo is already in progress."` (`extensions.code`: `CONFLICT`) if the undo started after authorization |
+| Undo window expired on a `held` set | Error `"The deferred change set undo window has expired."` (default code `BIFROST_EXECUTION_ERROR`) | Proceeds (releases events) | Proceeds (runs compensating undo) |
+| State is `partial` or claim raced | Error `"The deferred change set is not available for undo."` (default code `BIFROST_EXECUTION_ERROR`) | Returns `false` | Returns `null` (or error if raced after authorization) |
+| Missing `PolicyAction.Read`, `PolicyAction.Update`, or `approver-role`; or `self-approve: false` refused | Not checked by `undo` (inverse writes enforce each table's own mutation policy) | Returns `false` | Returns `null` |
 
 ## Held CDC events and their release
 
@@ -196,11 +429,75 @@ invisible to subscribers until the change set settles.
 The release service resolves its model per pass and logs and retries on failure, so a bad
 pass never stops the host.
 
+## How apply-then-reverse works
+
+Deferred changes use apply-then-reverse. The original mutation applies through the normal
+mutation pipeline immediately, while a durable `change_sets` row and its
+`change_set_deltas` reverse data are stored atomically with it. An undo applies the named
+inverse operation from the stored pre-image, subject to the undo window and concurrency
+checks.
+
+Apply-then-reverse avoids the parallel pending-state read model that stage-then-apply
+requires, where normal reads would diverge from the database's committed state. It keeps
+the existing write, audit, authorization, and history semantics authoritative.
+
+### Delta capture
+
+`DeferredDeltaMutationHook` implements `IInTransactionMutationHook` and runs inside the
+mutation transaction, so a change set and its deltas commit atomically with the write they
+describe. The hook is registered unconditionally and returns immediately for any table
+that is not `deferrable`.
+
+One change set covers one mutation transaction. A batch or a nested TreeSync write records
+several deltas against a single `change_sets` row, and every table it touches is appended
+to the `tables` column.
+
+Each delta records the reverse of the write:
+
+| `op` | `inverse_op` | Inverse data |
+|---|---|---|
+| `insert` | `delete` | `after_image` |
+| `update` | `restore` | `before_image` |
+| `delete` | `restore` | `before_image` |
+
+The before-image comes from the history hook, which is why `deferrable` requires `history`
+to record `update` and `delete` over all columns (no `history-columns` subset). For a
+write that leaves a row in place, the hook re-reads the stored row to record a true
+`after_image`, so defaults, triggers, and generated concurrency tokens are part of the
+undo contract. A write whose before-image is missing throws rather than storing a delta it
+cannot reverse.
+
+### Compensating review versus maker-checker approval
+
+An `until-approved` event hold adds a review queue to this live-data model; it does not
+turn the mutation into maker-checker approval. The requester's database write is already
+committed and visible to ordinary reads. Approval releases its parked outbox events.
+Rejection runs the stored inverse through the normal mutation pipeline as a compensating
+write, so concurrency drift can produce conflicts or a partial reversal.
+
+Held rows are still live: deferred effects add no read filter. If a row is edited again
+inside an open undo window, the later change captures a newer concurrency token. Reversals
+therefore have LIFO semantics for overlapping rows: undo the newest change first; attempting
+an older overlapping undo after a newer reversal is an explicit conflict rather than a silent
+overwrite. Within one change set the inverses also replay newest first, so a child row
+written after its parent (a tree sync, a batch) is removed before the parent it references.
+Timed expiry never releases an `until-approved` hold; only an authorized approval
+does, while a rejection suppresses its parked events as part of the compensating undo.
+
+By contrast, maker-checker keeps a proposed write outside the authoritative tables until
+an approver accepts it. Approval applies the proposal for the first time; rejection
+discards pending data. Applications that require unapproved values to remain invisible must
+use maker-checker approval rather than the deferred review queue.
+
 ## Related
 
 - [Emitting Change Events from Tables](/BifrostQL/guides/cdc-events/) — configuring the
   outbox these holds park events in.
-- [Maker-Checker Approval for Row Edits](/BifrostQL/guides/approval-workflows/) — the
-  model to use when unapproved values must stay invisible.
+- [GraphQL Insert, Update, Upsert, Delete](/BifrostQL/guides/mutations/#optimistic-concurrency) —
+  configuring the `concurrency-token` column deferred undo requires.
 - [Recording Row Change History](/BifrostQL/guides/change-history/) — the before-image
   trail capture depends on.
+- [Maker-Checker Approval for Row Edits](/BifrostQL/guides/approval-workflows/) — the
+  model to use when unapproved values must stay invisible.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) — configuring
+  the `policy-actions` grants checked on review and undo.

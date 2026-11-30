@@ -1,6 +1,6 @@
 ---
-title: "Drag-and-Drop Pivot Table Designer"
-description: "A drag-and-drop pivot table designer over the server pivot surface: Rows, Columns and Values wells, debounced re-queries, and table or saved-query sources."
+title: "Drag-and-Drop SQL Pivot Table Designer"
+description: "Cross-tabulate SQL tables or single-table saved queries with Rows, Columns, and Values wells, 250 ms debounced server queries, and CSV export."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
@@ -13,34 +13,148 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
 
 The **pivot UI** is a drag-and-drop pivot table designer over the server
 [pivot](/BifrostQL/concepts/pivot/) surface — the table's `<table>Pivot` root
-field. The server does all cross-tabbing; the UI never groups fetched rows
-itself. A pivot configuration saves as a
-[saved object](/BifrostQL/concepts/saved-objects/).
+field. The server computes the cross-tabulation and returns only the aggregated
+matrix. A pivot configuration saves as a
+[saved object](/BifrostQL/concepts/saved-objects/) of `type: query` (with
+definition `kind: "bifrost.pivot"` and `version: 1`).
 
 ## Field wells
 
-- **Rows** — one or more row-key columns (a functional multi-field well; all
-  selected keys go in one request).
-- **Columns** — a single pivot column.
-- **Values** — a column plus an aggregate op (`count`, `sum`, `avg`, `min`,
-  `max`).
+- **Rows** — one or more row-key columns; all selected keys are sent together in
+  one query.
+- **Columns** — a single pivot column. A column placed in **Columns** cannot
+  also appear in **Rows**; picking it as the pivot column removes it from
+  **Rows**, and a definition that repeats it fails with
+  `A pivot column cannot also be a row field.`
+- **Values** — one value column paired with one aggregate function (`count`,
+  `sum`, `avg`, `min`, or `max`; default `count`).
 
-The field list is the schema-derived columns for the chosen source. Moving a
-field between wells triggers exactly **one** re-query after a debounce interval
-(a debounce regression is caught by test).
+The field list shows the schema-derived columns for the chosen source; you can
+drag fields into a well or pick them from each well's dropdown. Until **Rows**,
+**Columns**, and **Values** each have a selection, the pane shows `Choose rows,
+a pivot column, and a value to preview a server pivot.` Moving a field between
+wells waits 250 ms before sending a single pivot query.
+
+## Build, save, and export a pivot
+
+Using the Blog Quick Start `posts` table loaded with the **Full dataset** option (the default **Sample data** option gives smaller counts):
+
+1. Open the **Pivot** pane, set **Source** to **Table**, and pick `posts` in
+   **Table**.
+2. Drag `category_id` into **Rows** (or choose it from **Add a column**).
+3. Drag `status` into **Columns**.
+4. Drag `post_id` into **Values** and keep the default aggregate `count`.
+5. Wait 250 ms for the server pivot to return. The result grid displays two
+   header rows — `Row keys` over `category_id`, and `status` over the distinct
+   column values:
+
+```text
+Row keys    | status
+category_id | archived | draft | published
+1           | 3        | 0     | 16
+2           | 4        | 5     | 14
+3           | 0        | 6     | 24
+```
+
+6. Enter a name in **Pivot name** (for example, `Posts by category and status`)
+   and click **Save pivot**. Reopen a saved pivot from the **Open saved pivot**
+   dropdown; clicking **Save pivot** again updates it in place using its
+   existing `id` and `version`.
+7. Click **Export CSV** to download the displayed matrix as `pivot-export.csv`.
+
+### Query, response, and saved definition
+
+For that configuration, the UI sends one `postsPivot` GraphQL query:
+
+```graphql
+query Pivot {
+  postsPivot(
+    rowKeys: [category_id],
+    pivotColumn: status,
+    valueColumn: post_id,
+    aggregate: count
+  )
+}
+```
+
+The server returns the cross-tab matrix as a JSON payload (trimmed to the first
+three rows):
+
+```json
+{
+  "data": {
+    "postsPivot": {
+      "pivotColumn": "status",
+      "rowKeys": ["category_id"],
+      "columns": ["archived", "draft", "published"],
+      "rows": [
+        { "category_id": 1, "cells": { "archived": 3, "draft": 0, "published": 16 } },
+        { "category_id": 2, "cells": { "archived": 4, "draft": 5, "published": 14 } },
+        { "category_id": 3, "cells": { "archived": 0, "draft": 6, "published": 24 } }
+      ],
+      "truncated": false
+    }
+  }
+}
+```
+
+Saving the pivot stores a `type: query` saved object whose `definition` has this
+shape:
+
+```json
+{
+  "kind": "bifrost.pivot",
+  "version": 1,
+  "source": {
+    "kind": "table",
+    "table": "posts"
+  },
+  "rowKeys": ["category_id"],
+  "pivotColumn": "status",
+  "valueColumn": "post_id",
+  "aggregate": "count"
+}
+```
 
 ## Sources, results, and errors
 
-- The same configuration works against a **table** source and a **saved-query**
-  source, producing identical results for equivalent data.
-- The result grid renders dynamic pivot-value columns against a fixed row-key
-  column group; `NULL` pivot values appear as an explicitly labeled category.
-- When a later pivot request returns the server
-  [cardinality-guard](/BifrostQL/concepts/pivot/#cardinality-cap) error, the UI
-  surfaces a message naming the offending column and suggesting a filter — the
-  previous grid stays visible rather than blanking.
+- **Table and saved-query sources.** A pivot reads from a **Table** source or a
+  **Saved query** source. A saved-query source must reference one backing table
+  with no joins; multi-table or joined saved queries fail with
+  `Pivoting a saved query requires one backing table and no joins.`
+- **Filtering.** The pivot pane has no inline filter editor. To pivot a filtered
+  subset of rows, build and save a single-table, join-free query with criteria
+  in [Saved queries](/BifrostQL/guides/workbench/saved-queries/) and select it as
+  a **Saved query** source; the pane passes that query's filter as the `$filter`
+  variable on `<table>Pivot`.
+- **Result grid and empty vs. `NULL` categories.** The result grid renders
+  dynamic pivot-value columns next to the fixed row-key column group. An
+  empty-string pivot value (`""`) renders as `(empty string)`, distinct from
+  `NULL` pivot categories (labeled `_null_` by the server, or `(null)` if a
+  column entry arrives as JSON `null`).
+- **Cardinality guard.** The server caps distinct pivot values at
+  `PivotSurface.DefaultMaxPivotColumns` (100) and rejects a column with more
+  than 100 values in scope with:
 
-Export uses the shared [export](/BifrostQL/guides/workbench/export/) utility.
+  ```text
+  Pivot column '<pivotColumn>' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column.
+  ```
+
+  When a later pivot request fails with that
+  [cardinality-guard](/BifrostQL/concepts/pivot/#cardinality-cap) error, the UI
+  appends `Add a filter or choose a lower-cardinality column.` and keeps the
+  previous grid visible.
+
+- **Row limit.** The server returns pivot rows up to its
+  [`max-query-rows`](/BifrostQL/concepts/pivot/) ceiling and sets
+  `truncated: true` when more exist. The pane then shows `Showing the first <n>
+  rows: the server's row limit was reached and more rows exist.` above the grid.
+- **Saving a saved-query source.** A pivot over a saved query stores the saved
+  query's backing table with its `savedQueryRef`; you do not pick a table.
+
+Export uses the shared [export](/BifrostQL/guides/workbench/export/) utility and
+supports CSV only (not JSON), writing the displayed matrix with its formatted
+column headers to `pivot-export.csv`.
 
 ## Related
 
@@ -48,8 +162,9 @@ Export uses the shared [export](/BifrostQL/guides/workbench/export/) utility.
   this UI drives.
 - [Chart panel](/BifrostQL/guides/workbench/charts/) — one dimension, plotted
   instead of tabulated.
-- [Dashboards](/BifrostQL/guides/workbench/dashboards/) — pin a saved pivot
-  source to a tile.
-- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — the other pivot
-  source kind.
+- [Dashboards](/BifrostQL/guides/workbench/dashboards/) — assemble chart,
+  count-card, and table tiles from saved objects (saved pivots cannot be pinned
+  as dashboard tiles).
+- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — single-table,
+  join-free saved queries that act as filtered pivot sources.
 - [Data workbench overview](/BifrostQL/guides/workbench/)

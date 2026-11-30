@@ -1,6 +1,6 @@
 ---
-title: "Schema-Aware SQL Editor"
-description: "A schema-aware SQL editor in the desktop shell: dialect-aware highlighting, table and column autocomplete, and execution confined to the Photino bridge."
+title: "Schema-Aware SQL Editor in BifrostQL Desktop"
+description: "Run multi-statement SQL and DDL in BifrostQL Desktop with CodeMirror 6 dialect highlighting, schema autocomplete, and local bridge execution."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
@@ -11,45 +11,111 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
   description="A GROUP BY over the connected database, executed on the in-process bridge and returned as a result grid."
 />
 
-The desktop shell's SQL console is a **schema-aware SQL editor** built on
-CodeMirror 6: dialect-aware highlighting, plus autocomplete fed from the
-introspected schema the shell already loads.
+The desktop SQL console is built on CodeMirror 6 with dialect-aware highlighting
+and autocomplete fed from the active connection's introspected schema.
 
 ## What it does
 
-- **Autocomplete** offers table names after `FROM` and column names after an
-  alias dot, scoped to the tables in the `FROM` clause where derivable, plus SQL
-  keywords. The dialect (`@codemirror/lang-sql`) follows the active connection
-  profile (SQLite / SQL Server / PostgreSQL / MySQL).
-- **Execution** runs the whole buffer or the current selection. Statements are
-  split on `;` using the language tree (not a regex), so semicolons inside
-  strings, quoted identifiers, comments and Postgres `$$` bodies are respected.
-  A `BEGIN … END` block (trigger and procedure bodies) stays one statement, and
-  on SQL Server a `GO` line ends the batch: `CREATE PROCEDURE`/`FUNCTION`/
-  `TRIGGER`/`VIEW` runs to the end of its batch, and `GO` itself is never sent.
-  Each statement produces its own result block. The batch stops at the first
-  error: that block shows the error with the statement's offset in the editor
-  buffer, and the statements after it are reported as not run.
-- **DDL** (`CREATE TABLE`, `DROP`, …) still works — full parity with the old
-  console.
-- Executed statements can be kept as saved-object `query` entries flagged as
-  SQL, plus a lightweight recent-history ring.
+- **Autocomplete** offers table names after `FROM` and `JOIN`, column names
+  after an alias dot scoped to tables in the `FROM` clause, and uppercase SQL
+  keywords. The dialect (`@codemirror/lang-sql`) matches the active connection
+  provider (SQLite, SQL Server, PostgreSQL, or MySQL), defaulting to SQLite
+  before a provider is known. The console fetches the schema once on mount; if
+  that fetch fails, the editor falls back to keyword-only completion and
+  execution still works.
+- **Execution** runs the selected text when a selection is active, or the whole
+  buffer otherwise. Trigger a run with **Run (Ctrl+Enter)** or press
+  `Ctrl+Enter` (`Cmd+Enter` on macOS).
+- **Results, limits, and timeouts.** Each statement produces its own result
+  block with elapsed time in milliseconds. Queries render a scrollable grid with
+  **Export CSV** and **Export JSON** buttons; non-query statements (`INSERT`,
+  `UPDATE`, `DELETE`, and DDL such as `CREATE TABLE`, `ALTER`, and `DROP`)
+  report `<n> row(s) affected`. Result sets cap at 1,000 rows by default
+  (cancelling the command and marking the header `(truncated)` when more rows
+  exist). Default timeouts are 30 seconds for the database command and 60
+  seconds for the bridge request.
+- **Transactions and error handling.** Each split statement runs in its own
+  `exec-sql` call on a fresh connection with no wrapping transaction
+  (autocommit per the database provider). The batch stops at the first error:
+  earlier statements stay committed, the failing block shows the error with the
+  statement's character offset in the buffer, and remaining statements are
+  reported as not run.
+- **Recent history.** Each executed statement is recorded in the browser's
+  `localStorage` (`bifrostql_sql_history`, newest-first, up to 50 entries,
+  de-duplicating consecutive repeats of the head entry). There is no history
+  recall UI yet, and the SQL console does not save statements to
+  `/_saved-objects`.
 
-## Security boundary (unchanged)
+### How statements are split
 
-The editor executes **only through the desktop Photino `exec-sql` bridge** — a
-local user against their own connection string. It does **not** open a
-server-side arbitrary-SQL execution path. The server's raw-SQL resolver keeps
-its SELECT-only gate and read-only transaction; the desktop bridge is intentionally unvalidated
-local SQL and stays desktop-only. The completion cache is read-only and never
-mutates schema.
+The console splits statements by walking the leaf tokens of the
+`@codemirror/lang-sql` Lezer parse tree and tracking block depth:
+
+| Construct | Splitting behaviour |
+|---|---|
+| Strings, quoted identifiers, comments, Postgres `$$` bodies | Treated as single tokens; semicolons inside them do not end a statement. Comments between statements are omitted. |
+| `BEGIN … END` and `CASE … END` blocks | Increase and decrease nesting depth so semicolons inside trigger or procedure bodies stay in one statement. Transaction openers (`BEGIN;`, `BEGIN TRANSACTION`, `BEGIN IMMEDIATE`, and similar) do not increase depth, and MySQL `END IF` / `END LOOP` / `END WHILE` / `END REPEAT` do not decrease it. |
+| SQL Server `GO` and batch-scoped DDL | A standalone `GO` line ends the current batch and is not sent to the server. `CREATE [OR ALTER]` and `ALTER` for `PROCEDURE`/`PROC`, `FUNCTION`, `TRIGGER`, or `VIEW` run to the end of their batch. |
+
+### Multi-statement example
+
+On SQL Server, this buffer runs a batch-scoped procedure definition followed by
+three `SELECT` statements:
+
+```sql
+CREATE PROCEDURE dbo.ArchiveClosedOrders AS
+UPDATE dbo.Orders SET Status = 'archived' WHERE Status = 'closed';
+SELECT @@ROWCOUNT AS Archived;
+GO
+SELECT Id, Status FROM dbo.Orders WHERE Status = 'open';
+SELECT * FROM dbo.MissingTable;
+SELECT COUNT(*) AS Total FROM dbo.Orders;
+```
+
+The semicolons inside the procedure stay in Statement 1 until `GO` ends the
+batch, and `GO` itself is omitted. When Statement 3 fails, execution stops and
+Statement 4 is skipped:
+
+```text
+Statement 1 · -1 row(s) affected · 12 ms
+Statement 2 · 42 row(s) · 6 ms
+(result grid with Export CSV and Export JSON)
+Statement 3 · error at offset 202 · 4 ms
+Invalid object name 'dbo.MissingTable'.
+Stopped at the error: 1 later statement(s) were not run.
+```
+
+## Availability
+
+The SQL console requires a reachable desktop bridge. In a plain browser (such as
+the hosted SPA or `bifrostui --headless` without `--enable-http-bridge`), the
+**SQL** pane button is hidden from the editor header. If the component is
+rendered without a bridge, it shows `The raw SQL console is only available in
+the BifrostQL desktop app.`
+
+## Where SQL runs
+
+By default, the editor executes through the in-process Photino `exec-sql`
+bridge for a local user against their active connection, with no network socket
+involved. Full DML and DDL are permitted on this bridge, and handler errors are
+scrubbed before returning to the UI.
+
+Starting `bifrostui --enable-http-bridge` (for automated testing, off by
+default) also exposes the same bridge handlers over loopback HTTP at
+`GET /_bridge` and `POST /_bridge/{kind}` (including `POST /_bridge/exec-sql`),
+and the console probes and uses that transport when Photino is absent. The HTTP
+bridge runs arbitrary SQL with no authentication and prints a startup warning.
+Every `POST` must include `X-Bifrost-Bridge: 1` (403 if missing) and
+`Content-Type: application/json` (415 otherwise). Combining
+`--enable-http-bridge` with `--expose` is refused and exits with code 2.
+
+The server's GraphQL `_rawQuery` resolver is separate and keeps its
+`SELECT`-only validation, role check, and read-only transaction scope.
 
 ## Related
 
-- [Export](/BifrostQL/guides/workbench/export/) — export console result sets.
-- [ER diagram](/BifrostQL/guides/workbench/erd/) — read the schema the
-  autocomplete draws on.
-- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — keep an executed
-  statement as a saved object.
-- [Desktop app](/BifrostQL/guides/desktop-app/)
+- [Export](/BifrostQL/guides/workbench/export/) — export console result sets to CSV or JSON.
+- [ER diagram](/BifrostQL/guides/workbench/erd/) — inspect the schema the autocomplete draws on.
+- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — save and reopen queries built in the visual query builder.
+- [Desktop app](/BifrostQL/guides/desktop-app/) — CLI flags including `--headless`, `--expose`, and `--enable-http-bridge`.
 - [Data workbench overview](/BifrostQL/guides/workbench/)

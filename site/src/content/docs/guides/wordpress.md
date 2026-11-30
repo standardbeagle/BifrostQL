@@ -1,13 +1,30 @@
 ---
-title: "GraphQL API for a WordPress Database"
-description: "Serve a WordPress MySQL database as a GraphQL API, with schema auto-detection, ten injected foreign keys, postmeta flattening, and friendly table labels."
+title: "WordPress GraphQL API with BifrostQL (MySQL)"
+description: "Expose a WordPress MySQL database as a GraphQL API with BifrostQL: auto-detected wp_ prefix, ten synthetic foreign keys, _meta EAV flattening, and examples."
 ---
 
-BifrostQL auto-detects WordPress databases and configures the GraphQL API to match WordPress's data model. Connect to the database and the API is ready — no mapping files, no manual FK definitions.
+BifrostQL auto-detects WordPress databases and configures the GraphQL API to match WordPress's data model. BifrostQL adds the ten foreign keys WordPress does not declare, so joins work without extra metadata.
 
 ## Quick start
 
-Point BifrostQL at your WordPress database, and set the `Provider` explicitly:
+In a custom ASP.NET Core host, install `BifrostQL.Server` and the `BifrostQL.MySql` dialect package (backed by `MySqlConnector`, supporting both MySQL and MariaDB), then register the MySQL factory before building the host:
+
+```bash
+dotnet add package BifrostQL.Server
+dotnet add package BifrostQL.MySql
+```
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.MySql;
+using BifrostQL.Server;
+
+DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
+```
+
+If you run `BifrostQL.Host` (`dotnet run --project src/BifrostQL.Host --framework net10.0`) or the CLI (`bifrost serve`), all four dialect factories are already registered. See [Connect a Database](/BifrostQL/getting-started/connect-a-database/) for full host setup.
+
+Point BifrostQL at your WordPress database in `appsettings.json`, and set `Provider` explicitly:
 
 ```json
 {
@@ -15,20 +32,44 @@ Point BifrostQL at your WordPress database, and set the `Provider` explicitly:
     "bifrost": "Server=localhost;Database=wordpress;Uid=wp_user;Pwd=xxx;"
   },
   "BifrostQL": {
-    "Provider": "mysql"
+    "Provider": "mysql",
+    "DisableAuth": true
   }
 }
 ```
 
-Always set `Provider` (`mysql` or `mariadb`) for a WordPress database. When the key is absent, BifrostQL infers the provider from the connection string, and that inference is narrow for MySQL: it matches on `Uid=`, on `Pwd=` without `User Id=`, or on `SslMode=` together with `Port=3306`. A conventional string like `Server=localhost;Database=wordpress;User Id=wp;Password=xxx;` is inferred as SQL Server, and you get T-SQL generated against MySQL.
+Always set `Provider` (`mysql` or `mariadb`, which both map to `BifrostQL.MySql`) for a WordPress database. When the key is absent, BifrostQL infers the provider from the connection string, and that inference is narrow for MySQL: it matches on `Uid=`, on `Pwd=` without `User Id=`, on any `Port=` key, or on `Server=` plus `SslMode=` without `Initial Catalog=` or `Host=`. A conventional string like `Server=localhost;Database=wordpress;User Id=wp;Password=xxx;` is inferred as SQL Server, and you get T-SQL generated against MySQL.
 
-BifrostQL detects the WordPress schema, applies the configuration, and publishes the API. Open the GraphQL playground and query immediately.
+`DisableAuth` defaults to `false`, which requires a `JwtSettings` section at startup; set `"DisableAuth": true` only for a local first run, and configure authentication before exposing the endpoint.
+
+Start the server (`dotnet run` for your host, `dotnet run --project src/BifrostQL.Host --framework net10.0`, or `bifrost serve --config appsettings.json`). By default, the GraphQL endpoint is `/graphql` and the GraphiQL playground is `/` (`bifrost serve` serves GraphiQL at `http://127.0.0.1:5000/graphiql`, and `BifrostQL.Host` sets `Playground` to `/edit`).
+
+### Verify detection applied
+
+Run a query that uses a synthetic foreign key and `_meta` flattening:
+
+```graphql
+{
+  wp_posts(limit: 1) {
+    data {
+      iD
+      post_title
+      _meta
+      wp_users {
+        display_name
+      }
+    }
+  }
+}
+```
+
+You can also inspect `_dbSchema(graphQlName: "wp_posts")` to confirm the injected `singleJoins` and `multiJoins` report `relationshipKind: "foreign-key"` (admin callers also see the `label` pair in `metadata`; the `eav-*` pairs are on `wp_postmeta`). In host code, `model.GetMetadataValue("detected-app")` returns `"wordpress"` and `model.GetMetadataValue("detection-confidence")` returns a score between `0.6` and `1.0`.
 
 ## What auto-detection does
 
 ### Prefix detection
 
-BifrostQL identifies the WordPress prefix by scanning for `{prefix}users`, `{prefix}posts`, and `{prefix}options`. The standard prefix is `wp_`, but any custom prefix is detected automatically.
+BifrostQL identifies the WordPress prefix by scanning for `{prefix}users`, `{prefix}posts`, and `{prefix}options`. The standard prefix is `wp_`, and any custom underscore-terminated prefix is detected the same way — for example, if your installation uses `mysite_`, BifrostQL finds `mysite_users`, `mysite_posts`, and `mysite_options` and applies the rules with `mysite_` as the prefix. A prefix whose group name (the prefix without its trailing `_`) collides with an existing database schema name is skipped.
 
 ### Foreign key injection
 
@@ -47,37 +88,69 @@ WordPress doesn't declare foreign keys in its DDL. BifrostQL injects the followi
 | `wp_term_taxonomy.term_id` | `wp_terms` | `term_id` |
 | `wp_term_relationships.term_taxonomy_id` | `wp_term_taxonomy` | `term_taxonomy_id` |
 
-These injected FKs enable join navigation in GraphQL without any manual configuration.
+Each injected foreign key becomes a nested relationship field, such as `wp_posts { wp_users { display_name } }`.
 
-### Hidden tables
+### Action Scheduler tables
 
-Four Action Scheduler tables are hidden automatically: `wp_actionscheduler_actions`, `wp_actionscheduler_claims`, `wp_actionscheduler_groups`, and `wp_actionscheduler_logs`. They are matched by exact name against the detected prefix, not by wildcard, so a plugin table named `wp_actionscheduler_something_else` stays visible.
+`WordPressDetector` attaches `visibility: hidden` table metadata to four Action Scheduler tables by exact prefixed name: `wp_actionscheduler_actions`, `wp_actionscheduler_claims`, `wp_actionscheduler_groups`, and `wp_actionscheduler_logs`. Matching is exact rather than wildcard, so a plugin table named `wp_actionscheduler_something_else` is not tagged.
 
-Hidden tables don't appear in the GraphQL schema but remain accessible in the database.
+Those four tables are left out of the generated GraphQL schema, exactly as if each carried a `visibility: hidden` rule. To publish one anyway, give it a `visibility` of your own; a value you set wins over the detector's:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "wordpress.wp_actionscheduler_actions { visibility: visible; }"
+    ]
+  }
+}
+```
+
+Replace `wordpress` with your MySQL database name (or use `*` to match any schema). Other plugin tables, including WooCommerce `wc_*` tables, are exposed as ordinary GraphQL tables with any declared database foreign keys and standard name-based linking within the prefix group; `WordPressDetector` does not add synthetic foreign keys, labels, or EAV rules for them.
 
 ### Friendly labels
 
-The twelve core tables receive human-readable labels: `wp_posts` becomes "Posts", `wp_postmeta` becomes "Post Meta", `wp_term_taxonomy` becomes "Term Taxonomy", and so on. Columns are not labeled — column names appear as-is (subject to the naming rule below).
+The twelve core tables receive human-readable `label` metadata:
+
+| Table | Label |
+|-------|-------|
+| `wp_posts` | Posts |
+| `wp_postmeta` | Post Meta |
+| `wp_users` | Users |
+| `wp_usermeta` | User Meta |
+| `wp_comments` | Comments |
+| `wp_commentmeta` | Comment Meta |
+| `wp_options` | Options |
+| `wp_terms` | Terms |
+| `wp_termmeta` | Term Meta |
+| `wp_term_taxonomy` | Term Taxonomy |
+| `wp_term_relationships` | Term Relationships |
+| `wp_links` | Links |
+
+Columns are not labeled — column names appear as-is (subject to the naming rule below).
 
 ### Column naming: `ID` becomes `iD`
 
 GraphQL field names for columns pass through a sanitizer that lowercases the first character. `post_title` survives unchanged, but the WordPress `ID` column becomes `iD` in every query and response. Querying `ID` returns an error: `Cannot query field 'ID' on type 'wp_posts'. Did you mean 'iD'?` Table names such as `wp_posts` start lowercase already and are unaffected.
 
-## Multisite support
+## Multiple prefixes and multisite
 
-WordPress multisite uses a shared `wp_users` table with per-site content tables under distinct prefixes:
+`WordPressDetector` detects multiple prefixes in the same database when each prefix has all three signature tables (`{prefix}users`, `{prefix}posts`, and `{prefix}options`) — for example, multiple standalone WordPress installations sharing one database. Each detected prefix becomes its own prefix group, and its ten synthetic foreign keys, labels, and EAV rules are scoped strictly within that prefix.
 
-- `wp_` — site 1 (and shared tables like `wp_users`)
-- `wp_2_` — site 2
-- `wp_3_` — site 3
+In a standard WordPress multisite network, secondary sites (`wp_2_`, `wp_3_`) share `wp_users` and do not create `wp_2_users`. Because `users` is required for detection, `WordPressDetector` detects only the primary `wp_` prefix. Secondary-site prefixes still form standard prefix groups when three or more tables share the prefix, scoping name-based auto-linking inside each site (so `wp_2_` tables do not auto-link to `wp_3_` tables).
 
-BifrostQL detects each prefix as a separate group. Auto-links are scoped within each group, so `wp_2_posts` links to `wp_2_postmeta` but not to `wp_3_postmeta`.
-
-Cross-group relationships work through the injected FKs. `wp_2_posts.post_author` correctly joins to the shared `wp_users.ID` table because explicit FKs cross prefix boundaries.
+`WordPressDetector` only injects a synthetic foreign key when both the child and parent tables exist under the same detected prefix, so it does not create cross-prefix joins such as `wp_2_posts.post_author` to `wp_users.ID`. Foreign keys declared in the database DDL still cross prefix boundaries.
 
 ## EAV meta flattening
 
-WordPress stores extensible data in Entity-Attribute-Value (EAV) meta tables: `wp_postmeta`, `wp_usermeta`, `wp_commentmeta`, and `wp_termmeta`. Each row is a key-value pair linked to a parent record.
+WordPress stores extensible data in four Entity-Attribute-Value (EAV) meta tables. `WordPressDetector` injects `eav-parent`, `eav-fk`, `eav-key`, and `eav-value` metadata for each pair when both tables exist under the detected prefix:
+
+| Meta table | Parent table (`eav-parent`) | FK column (`eav-fk`) | Key column (`eav-key`) | Value column (`eav-value`) |
+|------------|-----------------------------|----------------------|------------------------|----------------------------|
+| `wp_postmeta` | `wp_posts` | `post_id` | `meta_key` | `meta_value` |
+| `wp_usermeta` | `wp_users` | `user_id` | `meta_key` | `meta_value` |
+| `wp_termmeta` | `wp_terms` | `term_id` | `meta_key` | `meta_value` |
+| `wp_commentmeta` | `wp_comments` | `comment_id` | `meta_key` | `meta_value` |
 
 BifrostQL flattens these into a `_meta` field on the parent type. Instead of querying a separate meta table and pivoting the results yourself, you get a JSON object with all meta keys as properties:
 
@@ -119,7 +192,7 @@ The `_meta` field is available on posts, users, comments, and terms.
 
 ## PHP serialized values are returned as stored
 
-WordPress stores structured data using PHP's `serialize()` format in meta values and options. BifrostQL returns these values **as stored** — no deserialization happens on the read path today:
+WordPress stores structured data using PHP's `serialize()` format in meta values and options. BifrostQL returns these values as stored, without deserialization:
 
 ```graphql
 {
@@ -136,12 +209,20 @@ Returns the raw serialized string:
 
 ```json
 {
-  "option_name": "active_plugins",
-  "option_value": "a:2:{i:0;s:19:\"akismet/akismet.php\";i:1;s:33:\"classic-editor/classic-editor.php\";}"
+  "data": {
+    "wp_options": {
+      "data": [
+        {
+          "option_name": "active_plugins",
+          "option_value": "a:2:{i:0;s:19:\"akismet/akismet.php\";i:1;s:33:\"classic-editor/classic-editor.php\";}"
+        }
+      ]
+    }
+  }
 }
 ```
 
-Plan to decode these client-side. The detector does mark the affected columns — `wp_options.option_value` plus the `meta_value` column of the four meta tables — with `type: php_serialized` and `format: php`, so a consumer can find them from the schema metadata instead of hard-coding a list. BifrostQL does not decode them server-side.
+Plan to decode these client-side. BifrostQL does not decode PHP serialized values server-side; the GraphQL field stays a `String`. The detector does mark the columns that usually hold serialized PHP (`meta_value` on `wp_postmeta`, `wp_usermeta`, `wp_termmeta` and `wp_commentmeta`, and `wp_options.option_value`) with `type: php_serialized` and `format: php` column metadata, which an admin caller sees in `_dbSchema`. A `type` or `format` you set on one of those columns wins over the detector's.
 
 ## Example queries
 
@@ -163,6 +244,28 @@ Plan to decode these client-side. The detector does mark the affected columns �
 }
 ```
 
+Example response:
+
+```json
+{
+  "data": {
+    "wp_posts": {
+      "data": [
+        {
+          "iD": 1,
+          "post_title": "Hello world!",
+          "post_date": "2026-01-15T12:00:00",
+          "wp_users": {
+            "display_name": "admin",
+            "user_email": "admin@example.com"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
 ### Posts with meta rows
 
 ```graphql
@@ -173,8 +276,10 @@ Plan to decode these client-side. The detector does mark the affected columns �
       post_title
       _meta
       wp_postmeta(filter: { meta_key: { _eq: "_thumbnail_id" } }) {
-        meta_key
-        meta_value
+        data {
+          meta_key
+          meta_value
+        }
       }
     }
   }
@@ -200,6 +305,29 @@ Plan to decode these client-side. The detector does mark the affected columns �
 }
 ```
 
+Example response:
+
+```json
+{
+  "data": {
+    "wp_term_relationships": {
+      "data": [
+        {
+          "object_id": 1,
+          "wp_term_taxonomy": {
+            "taxonomy": "category",
+            "wp_terms": {
+              "name": "Uncategorized",
+              "slug": "uncategorized"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
 ### Users with meta
 
 ```graphql
@@ -215,31 +343,70 @@ Plan to decode these client-side. The detector does mark the affected columns �
 }
 ```
 
+## Securing the API
+
+By default, BifrostQL exposes every non-hidden table and column and generates mutations for every table. On a WordPress database, that includes sensitive fields such as `wp_users.user_pass`, `wp_users.user_activation_key`, session tokens in `wp_usermeta`, and plugin credentials or salts in `wp_options`. In addition, GraphQL mutations write directly to MySQL and bypass WordPress hooks, validation, and object caches.
+
+Before exposing a WordPress GraphQL endpoint:
+
+1. Connect with a read-only MySQL user (`SELECT`-only grants) when clients only need reads.
+2. Keep authentication enabled (`DisableAuth: false`; see [Authentication](/BifrostQL/guides/authentication/)).
+3. Deny tables by default and allow only the tables and columns your clients need in `BifrostQL:Metadata` (in MySQL, the schema segment of a selector is the database name):
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { policy-default: deny; }",
+      "wordpress.wp_posts, wordpress.wp_postmeta, wordpress.wp_terms, wordpress.wp_term_taxonomy, wordpress.wp_term_relationships { policy-actions: read; }",
+      "wordpress.wp_users { policy-actions: read; policy-read-deny: user_pass, user_activation_key, user_email; }",
+      "wordpress.wp_users.user_pass, wordpress.wp_users.user_activation_key { visibility: hidden; }",
+      "wordpress.wp_usermeta { visibility: hidden; }"
+    ]
+  }
+}
+```
+
+`visibility: hidden` removes the listed tables and columns from the GraphQL schema entirely, while `policy-actions: read` blocks `create`, `update`, and `delete` at the policy layer. `wp_options` has no rule, so `policy-default: deny` denies every action on it. Hiding `wp_options`, `wp_users` or `wp_posts` does not stop BifrostQL detecting WordPress: detection reads hidden tables too. A hidden table gets no synthetic foreign keys or `_meta` field of its own, because it is not in the schema. Hiding or denying `wp_usermeta` also prevents `_meta` from resolving on `wp_users`. See [Authorization Policies](/BifrostQL/guides/authorization/) for role-scoped rules and column masking.
+
 ## Manual override
 
-### Force WordPress detection
+App-schema settings are `:root` metadata rules placed in the `BifrostQL:Metadata` array of `appsettings.json`.
 
-If auto-detection doesn't trigger (e.g., tables were renamed), force it:
+### Restrict detection to WordPress
 
+To run only `WordPressDetector` and skip other built-in detectors (such as `DrupalDetector`), set `app-schema: wordpress`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { app-schema: wordpress; }"
+    ]
+  }
+}
 ```
-app-schema: wordpress
-```
+
+`app-schema: wordpress` does not bypass table scanning: `WordPressDetector` still requires `{prefix}users`, `{prefix}posts`, and `{prefix}options` to exist under a single prefix with a confidence score of at least `0.5`. If those signature tables are missing or renamed, nothing is applied.
 
 ### Disable detection entirely
 
-To use standard BifrostQL behavior without WordPress-specific configuration:
+To use standard BifrostQL behavior without WordPress-specific configuration (this also overrides `app-schema`):
 
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { auto-detect-app: disabled; }"
+    ]
+  }
+}
 ```
-auto-detect-app: disabled
-```
-
-### Custom prefixes
-
-No special configuration needed. BifrostQL detects any prefix, not just `wp_`. If your WordPress installation uses `mysite_` as the prefix, detection works the same way — it finds `mysite_users`, `mysite_posts`, and `mysite_options`, then applies the configuration with `mysite_` as the prefix.
 
 ## See also
 
-- [Application Schema Detection](/docs/concepts/app-schema-detection) — How auto-detection works
-- [App Schema Detection Framework](/docs/app-schema-detection) — Framework architecture and API
-- [Creating Custom Detectors](/docs/creating-custom-detectors) — Build your own detectors
-- [WordPress Schema Bundle](/docs/wordpress-schema-bundle) — Complete bundle documentation
+- [Application Schema Detection](/BifrostQL/concepts/app-schema-detection/) — How auto-detection, confidence scoring, and prefix groups work
+- [EAV & the `_meta` Field](/BifrostQL/concepts/eav-meta/) — How `eav-*` metadata flattens meta tables into `_meta` and `_metaTruncated`
+- [Authorization Policies](/BifrostQL/guides/authorization/) — Table actions, row scoping, and column read/write restrictions
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/) — Every accepted model, table, and column metadata key
+- [Configuration Reference](/BifrostQL/reference/configuration/#metadata-rule-syntax) — `BifrostQL:Metadata` rule syntax

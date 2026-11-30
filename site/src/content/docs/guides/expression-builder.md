@@ -1,17 +1,15 @@
 ---
-title: "Portable SQL Expression Builder"
-description: "Build parameterized column expressions with the SqlExprBuilder fluent API: one tree that lowers to correct SQL on SQL Server, Postgres, MySQL, and SQLite."
+title: "SqlExprBuilder: Portable SQL Expressions in C#"
+description: "Build parameterized column expressions once with SqlExprBuilder and lower them to correct SQL on SQL Server, PostgreSQL, MySQL, and SQLite."
 ---
 
 BifrostQL represents a column-level SQL expression — the kind a computed column or a custom
-projection needs — as an immutable `SqlExpr` tree. The tree is **pure data**: it carries no dialect
-knowledge and emits no SQL itself. Each shipped dialect *lowers* the same tree into its own
-parameterized SQL, so you describe an expression **once** and it renders correctly on SQL Server,
-PostgreSQL, MySQL, and SQLite.
+projection needs — as an immutable `SqlExpr` tree. The tree holds no dialect knowledge and emits no
+SQL. Each shipped dialect lowers the same tree into its own parameterized SQL, so you describe an
+expression once and it renders on SQL Server, PostgreSQL, MySQL, and SQLite.
 
-This guide is for module authors. Everything here is **public** — the builder, the nodes, and the
-lowering entry point are reachable from an external assembly with no `InternalsVisibleTo` grant from
-`BifrostQL.Core`.
+This guide is for module authors. The builder, the nodes, and the lowering entry point are public
+and reachable from an external assembly with no `InternalsVisibleTo` grant from `BifrostQL.Core`.
 
 ## The node set
 
@@ -56,49 +54,70 @@ Expr expr = b.Case(b.Col("customerName").Upper())
     .End();
 ```
 
-Every leaf constructor lives on the builder (`Col`, `Lit`, `Param`, `Fn`, `Concat`, `Cast`, `Case`,
-`DateAdd`, `DateDiff`, `DatePart`, `JsonGet`) and each returns an `Expr` you can chain from —
-`.Upper()`, `.Lower()`, `.Len()`, `.Abs()`, `.Round(digits)`, `.Coalesce(…)`, `.Concat(…)`,
-`.Cast(type)`, `.DateAdd(unit, amount)`, `.DatePart(unit)`, `.JsonGet(…path)`. A `Case` is
-accumulated through `CaseBuilder` (`.When(…)`, `.Else(…)`, `.End()`). The underlying tree is on
-`Expr.Node`, and `Expr` implicitly converts to `SqlExpr`, so you can pass a built expression
-straight into anything that takes a node.
+`SqlExprBuilder` members:
+
+| Method | Returns | Notes |
+|--------|---------|-------|
+| `SqlExprBuilder.For(IDbTable table)` | `SqlExprBuilder` | Binds the builder to the table schema. |
+| `Col(string name)` | `Expr` | Resolves by GraphQL name first, then DB column name. |
+| `Lit(object? value)` | `Expr` | Binds as a SQL parameter during lowering. |
+| `Param(object? value, string? dbType = null)` | `Expr` | Explicitly bound parameter with optional provider DB type. |
+| `Fn(string name, params Expr[] args)` | `Expr` | Exact case-sensitive allow-list lookup and arity check. |
+| `Upper(Expr value)` / `Lower(Expr value)` / `Len(Expr value)` / `Abs(Expr value)` | `Expr` | Fluent shortcuts for single-argument allow-list functions. |
+| `Round(Expr value, Expr digits)` | `Expr` | Portable two-argument `ROUND`. |
+| `Coalesce(params Expr[] values)` | `Expr` | Requires at least two arguments. |
+| `Concat(params Expr[] parts)` | `Expr` | Requires at least two parts. |
+| `Cast(Expr value, SqlExprType targetType)` | `Expr` | Portable `CAST` to `Text` or `Int`. |
+| `Case(Expr operand)` | `CaseBuilder` | Call `.When(when, then)` at least once, optional `.Else(value)`, then `.End()`. |
+| `DateAdd(Expr source, DateUnit unit, Expr amount)` | `Expr` | Adds a signed `amount` of `unit` to `source`. |
+| `DateDiff(DateUnit unit, Expr start, Expr end)` | `Expr` | Whole-unit difference `end - start`. |
+| `DatePart(DateUnit unit, Expr source)` | `Expr` | Extracts `unit` from `source` as an integer. |
+| `JsonGet(Expr source, params string[] path)` | `Expr` | Extracts a scalar along validated identifier segments. |
+
+Each `Expr` also offers chaining methods: `.Upper()`, `.Lower()`, `.Len()`, `.Abs()`,
+`.Round(digits)`, `.Coalesce(…)`, `.Concat(…)`, `.Cast(type)`, `.DateAdd(unit, amount)`,
+`.DatePart(unit)`, and `.JsonGet(…path)`. `BYTE_LEN` has no fluent shortcut on `SqlExprBuilder` or
+`Expr`; call it with `b.Fn("BYTE_LEN", value)`. The underlying tree is on `Expr.Node`, and `Expr`
+implicitly converts to `SqlExpr`, so you can pass a built expression straight into anything that
+takes a node.
 
 ### Eager, build-time validation
 
-The builder validates **at the point of construction**, not at SQL-execution time. You get a public
-`SqlExprBuildException` naming the offending symbol:
+The builder validates each call at construction and throws `SqlExprBuildException` naming the
+offending symbol:
 
 ```csharp
-b.Col("no_such_column");                 // throws: names "no_such_column" and the table
-b.Fn("BOGUS_FN", b.Col("customerName")); // throws: names "BOGUS_FN"
-b.Fn("UPPER", a, b);                     // throws: "UPPER expects exactly 1 argument(s)…"
+b.Col("no_such_column");                              // throws: names "no_such_column" and the table
+b.Fn("BOGUS_FN", b.Col("customerName"));              // throws: names "BOGUS_FN"
+b.Fn("UPPER", b.Col("customerName"), b.Lit(1));       // throws: "SQL function 'UPPER' expects exactly 1 argument(s)..."
 ```
 
 - **Columns** resolve through the same authority the query path uses: GraphQL name first, then DB
   name (matching `ComputedColumnDefinition.ResolveDependencyColumn`). The resolved DB column name is
   stored in the node, so a tree built once lowers on every dialect without re-resolution.
-- **Functions** are checked against `SqlExprFunctions` — the closed name + arity allow-list. Use
-  `SqlExprFunctions.Names`, `SqlExprFunctions.IsKnown`, and `SqlExprFunctions.ValidateCall` to
+- **Functions** are checked against `SqlExprFunctions` — the closed name + arity allow-list. Function
+  names are case-sensitive (`SqlExprFunctions.IsKnown` uses exact `StringComparer.Ordinal` matching).
+  Use `SqlExprFunctions.Names`, `SqlExprFunctions.IsKnown`, and `SqlExprFunctions.ValidateCall` to
   inspect it. `ROUND` requires the two-argument `(value, digits)` form and `COALESCE` requires at
   least two arguments, so a tree built once stays valid on all four dialects.
 
 ### JSON paths are validated too
 
 `JsonGet` takes a `JsonPath` of identifier segments. Each segment must be a simple identifier
-(`[A-Za-z_][A-Za-z0-9_]*`); anything else — quotes, brackets, dots, `$`, whitespace — is rejected at
-construction, so client text can never inject SQL or JSON-path syntax:
+(`[A-Za-z_][A-Za-z0-9_]*`); an empty path or any segment containing quotes, brackets, dots, `$`, or
+whitespace throws `BifrostExecutionError` (from `BifrostQL.Core.Resolvers`, distinct from
+`SqlExprBuildException`) at construction, so client text can never inject SQL or JSON-path syntax:
 
 ```csharp
 b.JsonGet(b.Col("payload"), "customer", "id");   // ok  -> $.customer.id
-b.JsonGet(b.Col("payload"), "id'); DROP TABLE");  // throws at construction
+b.JsonGet(b.Col("payload"), "id'); DROP TABLE");  // throws BifrostExecutionError at construction
 ```
 
 ## Per-dialect support matrix
 
-Every node lowers to each engine's **native** form. `Col`, `Param`, `Lit`, `Case`, and every
-allow-listed `Fn` are supported everywhere; the rows below capture where the spelling differs or a
-node is genuinely unsupported.
+Every node lowers to each engine's native form. `Col`, `Param`, `Lit`, `Case`, and every
+allow-listed `Fn` are supported everywhere; the rows below show where the spelling differs or a
+node is unsupported.
 
 | Node / case | SQL Server | PostgreSQL | MySQL | SQLite |
 |-------------|-----------|-----------|-------|--------|
@@ -113,10 +132,9 @@ node is genuinely unsupported.
 | `DateDiff` **month / year** | supported | **NotSupported** | supported | **NotSupported** |
 | `JsonGet` | `JSON_VALUE` | `->>` (jsonb) | `JSON_UNQUOTE(JSON_EXTRACT(…))` | `json_extract` |
 
-A dialect that genuinely cannot lower a node throws `SqlExprLoweringNotSupportedException` — a typed
-error naming **both** the node and the dialect — rather than emitting a silently-wrong
-approximation. It derives from `BifrostExecutionError`, so it travels the normal error channel while
-still being catchable as a distinct not-supported condition.
+A dialect that cannot lower a node throws `SqlExprLoweringNotSupportedException`, which names the
+node and the dialect. It derives from `BifrostExecutionError`, so it travels the normal error
+channel while still being catchable as a distinct not-supported condition.
 
 ### DateDiff: cross-engine semantics differ
 
@@ -163,26 +181,34 @@ string sql = dialect.LowerExpression(expr, table, parameters);
 // `sql` is a parameterized fragment; every Lit/Param value is bound into `parameters`.
 ```
 
-`ISqlDialect.LowerExpression(SqlExpr, IDbTable, SqlParameterCollection, string? tableAlias = null)`
-is the **public lowering surface** — the extension point a third-party dialect implements. The concrete Template-Method
-implementation lives on `SqlDialectBase`: an exhaustive switch over the closed node set that binds
-every value node as a parameter and validates every identifier. A new dialect derives from
-`SqlDialectBase` and overrides its hooks:
+`SqlParameterCollection` lives in namespace `BifrostQL.Core.QueryModel` (defined in
+`BifrostQL.Abstractions` and type-forwarded from `BifrostQL.Core`). In module and host code, obtain
+the active `ISqlDialect` and `IDbTable` from the context already in scope:
+
+- Inside an `IComputedColumnProvider`: `context.Table` and `context.ConnFactory?.Dialect`.
+- Inside an `IMutationTransformer`: `table`, `context.Model.GetTableFromDbName(schema, dbName)`, and `context.Dialect`.
+- Inside a custom `ResolverBase`: `var bifrost = new BifrostContextAdapter(context);` exposes `bifrost.Model` and `bifrost.ConnFactory.Dialect`.
+- In programmatic reads via `IQueryIntentExecutor`: `await executor.GetModelAsync()` returns the endpoint's `IDbModel`.
+
+Call `ISqlDialect.LowerExpression(SqlExpr, IDbTable, SqlParameterCollection, string? tableAlias = null)`
+to render a tree. To add a dialect, derive from `SqlDialectBase` and override the hooks below.
+`SqlDialectBase` implements `LowerExpression` as an exhaustive switch over the closed node set,
+binding every value node as a parameter and validating every identifier:
 
 - `MapFunctionName`, `RenderCastType`, `LowerConcat` — the ANSI-ish defaults are correct for most
   engines, so override only where yours differs (as SQL Server and MySQL do).
-- `LowerDateAdd`, `LowerDateDiff`, `LowerDatePart`, `LowerJsonGet` — **abstract on purpose**. The
-  four engines' date/JSON facilities share no portable spelling, so every dialect must supply its
-  own. A dialect that cannot express a requested unit throws `SqlExprLoweringNotSupportedException`
-  rather than emit a wrong approximation. Each hook receives the node and a `lowerOperand`
-  callback; lower every operand through it, so column references keep the table alias and values
-  stay bound as parameters.
+- `LowerDateAdd`, `LowerDateDiff`, `LowerDatePart`, and `LowerJsonGet` are abstract because the four
+  engines share no spelling for date or JSON functions, so every dialect must supply its own. A
+  dialect that cannot express a requested unit throws `SqlExprLoweringNotSupportedException`. Each
+  hook receives the node and a `lowerOperand` callback; lower every operand through it, so column
+  references keep the table alias and values stay bound as parameters.
 
 Pass `tableAlias` when the fragment lands in a query that joins other tables: every column is then
 written `"alias"."column"`, so a name the joined tables share cannot be ambiguous.
 
-Because the switch is exhaustive over a closed hierarchy, adding a node type is a compile-time
-obligation on every dialect — never a silent runtime fall-through.
+Any new dialect-specific hook declared `abstract` on `SqlDialectBase` must be implemented by every
+derived dialect at compile time, and the default arm in `LowerExpression` throws
+`BifrostExecutionError` for any unrecognized node type.
 
 ## Worked module example
 
@@ -212,8 +238,74 @@ var parameters = new SqlParameterCollection();
 string fragment = dialect.LowerExpression(OrderLabelExpression.Build(ordersTable), ordersTable, parameters);
 ```
 
+Lowering `OrderLabelExpression.Build(ordersTable)` with a fresh `SqlParameterCollection` binds two
+parameters — `@p0 = "UNKNOWN"` and `@p1 = " #"` in `parameters.Parameters` — and produces:
+
+| Dialect | Lowered SQL fragment |
+|---------|----------------------|
+| SQL Server | `COALESCE(UPPER([status]), @p0) + @p1 + CAST([id] AS NVARCHAR(MAX))` |
+| PostgreSQL | `COALESCE(UPPER("status"), @p0) \|\| @p1 \|\| CAST("id" AS TEXT)` |
+| MySQL | ``CONCAT(COALESCE(UPPER(`status`), @p0), @p1, CAST(`id` AS CHAR))`` |
+| SQLite | `COALESCE(UPPER("status"), @p0) \|\| @p1 \|\| CAST("id" AS TEXT)` |
+
 If `status` or `id` is not a real column, `SqlExprBuilder` throws `SqlExprBuildException` naming the
-column the moment `Build` runs — you find out at construction, not when a query executes. This is the
-same `SqlExpr` seam the structured computed-column feature (`ComputedColumnDefinition` with
-`ComputedColumnKind.Expression`) is built on; see [Computed Columns &
-Validation](/BifrostQL/concepts/computed-columns-and-validation/).
+column the moment `Build` runs.
+
+### Projecting the expression in a query
+
+To run a `SqlExprBuilder` tree through BifrostQL's query pipeline (with tenant isolation,
+soft-delete, and policy guards applied), wrap it in a `ComputedColumnDefinition` with
+`ComputedColumnKind.Expression` and project it on a `GqlObjectQuery` via `IQueryIntentExecutor`:
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.ComputedColumns;
+using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Resolvers;
+
+IDbModel model = await queryIntentExecutor.GetModelAsync();
+IDbTable ordersTable = model.GetTableFromDbName("dbo", "orders");
+
+var orderLabel = new ComputedColumnDefinition(
+    Name: "orderLabel",
+    GraphQlType: "String",
+    Kind: ComputedColumnKind.Expression,
+    ExpressionOrProvider: "",
+    Dependencies: new[] { "status", "id" })
+{
+    Expression = OrderLabelExpression.Build(ordersTable),
+};
+
+var query = new GqlObjectQuery
+{
+    DbTable = ordersTable,
+    SchemaName = ordersTable.TableSchema,
+    TableName = ordersTable.DbName,
+    GraphQlName = ordersTable.GraphQlName,
+    ScalarColumns =
+    {
+        new GqlObjectColumn("id"),
+        new GqlObjectColumn(orderLabel, "orderLabel"),
+    },
+};
+
+QueryIntentResult result = await queryIntentExecutor.ExecuteAsync(new QueryIntent
+{
+    Query = query,
+    UserContext = userContext,
+});
+```
+
+List every column the tree reads in `Dependencies`. The column read guards and masks check the declared dependencies, not the expression tree, so a column left out is not checked against `policy-read-deny`.
+
+To expose a declarative expression column directly on a table's generated GraphQL type (for
+expressions that only need columns, literals, `||`, and the allow-listed functions), declare it with
+`computed-expr` table metadata; see [Expression computed
+columns](/BifrostQL/concepts/computed-columns-and-validation/#expression-computed-columns).
+
+## Related
+
+- [Computed Columns and Server Validation](/BifrostQL/concepts/computed-columns-and-validation/)
+- [Cross-Database SQL Dialect Support](/BifrostQL/reference/dialects/)
+- [BifrostQL Modules: Tenancy, Soft Delete & Audit Columns](/BifrostQL/guides/modules/)
+- [Extending the Pipeline with C# Hooks](/BifrostQL/guides/extensibility/)

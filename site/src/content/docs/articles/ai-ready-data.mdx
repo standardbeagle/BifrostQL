@@ -1,6 +1,6 @@
 ---
-title: "The Fastest Way to Bring Intelligence to Your Data"
-description: "Give Claude Code, OpenCode, or any MCP agent live, permission-scoped access to your SQL database in minutes: no export, no embedding pipeline, no second copy of the truth."
+title: "SQL to MCP Server for AI Agents with BifrostQL"
+description: "Connect Claude Code, OpenCode, or any MCP client directly to your live SQL database with BifrostQL: fail-closed auth, SQL aggregates, and zero ETL pipelines."
 template: splash
 hero:
   title: ""
@@ -11,7 +11,7 @@ import DemoVideo from '../../../components/DemoVideo.astro';
 
 <div class="hero-container">
 
-<h1 class="hero-headline">The fastest way to give an AI agent your data<br/>is to stop moving your data.</h1>
+<h1 class="hero-headline">Give an AI agent live access to your SQL database without exporting it.</h1>
 
 <p class="hero-sub">
 Most "AI on your data" plans start with a pipeline: export the tables, sync the copies, embed the text, keep it all fresh forever. BifrostQL skips the pipeline. It presents your live SQL database to any Model Context Protocol client — Claude Code, OpenCode, your own agent — as a small set of tools for mapping the schema, querying rows, aggregating, and searching. The agent works the real tables, under the caller's real permissions, and its first useful answer is minutes away.
@@ -33,18 +33,49 @@ Most "AI on your data" plans start with a pipeline: export the tables, sync the 
   description="OpenCode (DeepSeek v4 Flash via OpenRouter) answers a data question using only the bifrost tools — schema overview, server-side aggregate, filtered query — and the recording closes by asking sqlite the same question: the answers match."
 />
 
-## Minutes, not a migration
+In the recording, OpenCode (using DeepSeek v4 Flash via OpenRouter) answers a data question with `bifrost_schema_overview`, `bifrost_aggregate`, and `bifrost_query`. At the end of the clip, the same question runs directly against SQLite and returns the same result.
 
-The server side is one registration on an existing BifrostQL host:
+## Register the MCP server and connect a client
 
-```csharp
-builder.Services.AddSingleton(new McpAuthOptions { Mode = McpAuthMode.AnonymousDev }); // or Bearer
-builder.Services.AddBifrostQL(o => o
-    .BindStandardConfig(builder.Configuration)
-    .AddProtocolAdapter<BifrostMcpAdapter>());   // stdio hosting for local agents
+Install the MCP adapter package on an existing BifrostQL host (SQL Server, PostgreSQL, MySQL, or SQLite):
+
+```bash
+dotnet add package BifrostQL.Mcp
 ```
 
-The client side is one config file. The repo's own `opencode.json` is the whole thing:
+Register Streamable HTTP hosting with bearer authentication (`McpAuthMode.FailClosed` is the default when omitted; use `McpAuthMode.AnonymousDev` for local demos only, as it runs with an empty user context and logs a startup warning):
+
+```csharp
+using BifrostQL.Mcp;
+using BifrostQL.Server;
+
+builder.Services.AddBifrostQL(o => o
+    .BindStandardConfig(builder.Configuration));
+
+builder.Services.AddBifrostMcpHttp(new McpAuthOptions
+{
+    Mode = McpAuthMode.Bearer,
+    ValidateBearerToken = token => ValidateJwt(token), // or set CredentialStore for OIDC token exchange
+});
+
+var app = builder.Build();
+app.UseBifrostQL();
+app.MapBifrostMcp(); // serves Streamable HTTP at /mcp
+```
+
+To try the sample locally with the repository's reference host on port 5302 (the command passes `--BifrostQL:DisableAuth=true`, so `BifrostQL.Host` serves `/mcp` in `AnonymousDev` mode and logs a startup warning; without that flag the host requires a `JwtSettings` section and a bearer token on every MCP request):
+
+```bash
+sqlite3 blog.db < src/BifrostQL.UI/Schemas/blog.sql
+sqlite3 blog.db < src/BifrostQL.UI/Schemas/blog-seed-sample.sql
+dotnet run --project src/BifrostQL.Host --framework net10.0 --no-launch-profile -- \
+  --urls http://127.0.0.1:5302 \
+  "--ConnectionStrings:bifrost=Data Source=$PWD/blog.db" \
+  --BifrostQL:Provider=sqlite --BifrostQL:Mcp:Http:Enabled=true \
+  --BifrostQL:DisableAuth=true
+```
+
+The client side is one config file. The repo's own `opencode.json`, less its `$schema` line, is the whole thing:
 
 ```json
 {
@@ -57,7 +88,35 @@ The client side is one config file. The repo's own `opencode.json` is the whole 
 opencode run "Using the bifrost MCP tools, how many posts exist per status?"
 ```
 
-A typical session chains `bifrost_schema_overview` → `bifrost_describe_table` → `bifrost_aggregate` or `bifrost_query`. The agent never writes SQL and never sees a connection string. For remote or multi-user hosting, the same adapter runs over Streamable HTTP with bearer authentication (`AddBifrostMcpHttp` + `MapBifrostMcp`).
+The agent calls `bifrost_schema_overview`, `bifrost_describe_table` on `posts`, and `bifrost_aggregate` (`groupBy: ["status"]`, `measures: [{"fn": "count"}]`). Against the seeded blog database (50 posts), `bifrost_aggregate` returns:
+
+```json
+{
+  "table": "posts",
+  "groups": [
+    { "group": { "status": "archived" }, "measures": { "count": 2 } },
+    { "group": { "status": "draft" }, "measures": { "count": 3 } },
+    { "group": { "status": "published" }, "measures": { "count": 45 } }
+  ],
+  "returnedCount": 3,
+  "truncated": false
+}
+```
+
+A typical session chains `bifrost_schema_overview` → `bifrost_describe_table` → `bifrost_aggregate`, `bifrost_query`, `bifrost_row_context` (one row by primary key with its foreign-key parents and child summaries), or `bifrost_search` (case-insensitive substring search across string columns). The agent never writes SQL and never sees a connection string.
+
+For local single-caller stdio hosting, register `.AddProtocolAdapter<BifrostMcpAdapter>()` inside `AddBifrostQL(...)` with a `McpAuthOptions` singleton (`McpAuthMode.Bearer` with `McpCredentialSources.FromEnvironment(...)`, or `McpAuthMode.AnonymousDev` for local demos only) and point Claude Code at your host in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "bifrost": {
+      "command": "dotnet",
+      "args": ["run", "--project", "src/YourApp.Host"]
+    }
+  }
+}
+```
 
 <a href="/BifrostQL/guides/mcp-server/" class="cta-button">Read the MCP Server Guide</a>
 
@@ -65,27 +124,27 @@ A typical session chains `bifrost_schema_overview` → `bifrost_describe_table` 
 
 <div class="value-card">
 <h3>Zero pipeline to start</h3>
-<p>No export job, no vector store, no nightly sync. The tools answer from the live tables, so the agent's numbers are this morning's numbers — and there is no shadow copy to secure separately.</p>
+<p>The tools answer from the live tables, so there is no export job or vector store to maintain. The agent reads current data directly, and there is no shadow copy to secure separately.</p>
 </div>
 
 <div class="value-card">
 <h3>The agent sees what the caller may see</h3>
-<p>Identity is resolved fail-closed per request, and every read runs the same pipeline as GraphQL: tenant isolation, authorization policy, soft-delete. An agent acting for user A structurally cannot read tenant B.</p>
+<p>Identity is resolved fail-closed per request (<code>McpAuthMode.Bearer</code> with <code>ValidateBearerToken</code> or <code>CredentialStore</code> for production; <code>AnonymousDev</code> is local-dev only, leaves tables without tenant metadata open, and logs a startup warning), and every read runs the same pipeline as GraphQL: tenant isolation, authorization policy, and soft-delete. On tables that declare <code>tenant-filter</code>, an agent acting for user A receives user A's tenant filter, so tenant B's rows never match.</p>
 </div>
 
 <div class="value-card">
 <h3>Aggregation happens in the database</h3>
-<p><code>bifrost_aggregate</code> runs GROUP BY server-side. The model asks for "count by status" and gets five numbers back — it never pages ten thousand rows through its context window to count them.</p>
+<p><code>bifrost_aggregate</code> runs GROUP BY server-side. A count by status returns five numbers instead of ten thousand rows for the model to count.</p>
 </div>
 
 <div class="value-card">
-<h3>Writes are a decision, not a default</h3>
-<p>The write tools ship disabled: they are not even listed to the agent and build zero intent until a deployment opts in — and opting in logs a startup warning. Enabled writes run the full mutation pipeline: audit, soft-delete, change history.</p>
+<h3>Write tools are off by default</h3>
+<p><code>bifrost_insert</code>, <code>bifrost_update</code>, and <code>bifrost_delete</code> are not listed and build zero intent until a deployment sets <code>McpAuthOptions.EnableWrites = true</code>, which logs a startup warning. Enabled writes run the full mutation pipeline: tenant scoping, audit, soft-delete, and change history.</p>
 </div>
 
 <div class="value-card">
 <h3>Errors an agent can act on</h3>
-<p>Tool failures return stable machine-readable codes that distinguish "fix your input and retry" from "denied, stop" — and never leak table names, schema internals, or driver text to the model.</p>
+<p>Denials and execution failures return stable codes (<code>access_denied</code>, <code>execution_error</code>, and the <code>OPERATION_ID_*</code> refusals). Input mistakes return a plain-language prompt the agent can fix and retry from, such as did-you-mean names or allowed values. Driver text and tables outside the caller's visible schema never reach the model.</p>
 </div>
 
 <div class="value-card">
@@ -96,3 +155,9 @@ A typical session chains `bifrost_schema_overview` → `bifrost_describe_table` 
 </div>
 
 </div>
+
+## Next steps
+
+- [MCP Server guide](/BifrostQL/guides/mcp-server/) — full setup for stdio and Streamable HTTP, auth modes, and tool schemas.
+- [Authoring MCP tools](/BifrostQL/guides/mcp-tool-authoring/) — define consolidated declarative tools on top of the built-in surface.
+- [Authentication](/BifrostQL/guides/authentication/) — configure local login, OIDC claim mappers, and JWT bearer tokens shared across transports.

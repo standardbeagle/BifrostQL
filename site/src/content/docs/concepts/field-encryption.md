@@ -1,13 +1,11 @@
 ---
-title: "Database Column Encryption at Rest"
-description: "Encrypt database columns at rest with AES-256-GCM envelope encryption, search them by equality through a blind index, and mask the value per role on every read."
+title: "AES-256-GCM Column Encryption and Blind Indexes"
+description: "Encrypt SQL columns at rest with BifrostQL AES-256-GCM envelope encryption, role-based unmasking and masking, and HMAC blind-index equality search."
 ---
 
 Database column encryption at rest lets BifrostQL protect sensitive columns and
 reveal them only to authorized roles, masking or redacting the value for everyone
-else. This page covers the design and the key hierarchy behind it: how a value is
-encrypted on write, how it is decrypted or masked on read, and how an equality
-search still works through a blind index.
+else.
 
 ## Key hierarchy (envelope encryption)
 
@@ -20,9 +18,9 @@ root key (KMS or config)      ← wraps DEKs; never encrypts field data directly
         └─ blind-index key (HKDF-derived from the DEK)   ← keyed hash for search
 ```
 
-- The **root key** is 32 bytes, supplied by a provider (`config` today — a base64
-  secret injected at deploy; `kms` is a provider seam for later). It only ever
-  wraps (encrypts) DEKs.
+- The **root key** is 32 bytes, supplied by an `IRootKeyProvider`
+  (`ConfigRootKeyProvider` reads a base64 secret injected at deploy; a custom
+  implementation can back onto a KMS or HSM). It only ever wraps (encrypts) DEKs.
 - A **DEK** is a random 32-byte key, generated on first use of a `key-ref`,
   stored **wrapped** (AES-256-GCM, with the key-ref bound as AAD) so the plaintext
   DEK never touches disk. Rotating the root key re-wraps DEKs; it does not touch
@@ -33,26 +31,35 @@ root key (KMS or config)      ← wraps DEKs; never encrypts field data directly
 ## Algorithm
 
 Field values are encrypted with **AES-256-GCM** (authenticated encryption). Each
-value gets a fresh random 12-byte nonce, so **equal plaintexts produce different
-ciphertext** — there is no equality oracle in the stored ciphertext.
+value gets a fresh random 12-byte nonce, so equal plaintexts produce different
+ciphertext — there is no equality oracle in the stored ciphertext.
 
 ### Cell binding (AAD)
 
 GCM authenticates *Additional Authenticated Data* without encrypting it. Each
 field's AAD binds the ciphertext to its **column** (length-prefixed
 `schema`, `table`, `column`). Because the AAD is authenticated, a ciphertext
-**cannot be relocated to another column or table** — decryption fails — closing
+cannot be relocated to another column or table — decryption fails — closing
 the "paste an admin's encrypted SSN into another column" attack.
 
 The binding is column-scoped, not per-row: the primary key is not known at
 encrypt time for a database-generated key (encryption runs before the INSERT that
-mints the id), so binding to it would make write and read asymmetric. Per-row
-binding is a planned enhancement (a post-insert re-encrypt, or an AAD-kind flag in
-the envelope).
+mints the id), so binding to it would make write and read asymmetric.
 
-The stored envelope is base64 of `[version:1][nonce:12][tag:16][ciphertext:n]` —
-the format version, nonce (IV), and tag travel with the ciphertext in one column,
-so no separate IV/version columns are needed.
+The stored envelope is a base64 string whose leading byte is the envelope format
+byte (not the key version):
+
+| Format byte | Layout (before base64) | Raw overhead | Used for |
+|---|---|---|---|
+| `1` (`FormatLegacy`) | `[1][nonce:12][tag:16][ciphertext:n]` | 29 bytes + UTF-8 plaintext | Pre-rotation rows; decrypts under DEK version 1 |
+| `2` (`FormatVersioned`) | `[2][keyVersion:4 LE][nonce:12][tag:16][ciphertext:n]` | 33 bytes + UTF-8 plaintext | All new writes; embeds the 4-byte little-endian DEK version |
+
+All new writes produce format `2`, and readers accept both formats by inspecting
+the format byte first. Because the format byte, key version, nonce (IV), and tag
+travel with the ciphertext in one column, no separate IV or version columns are
+needed. Size the database text column for the base64 output: `4 * ceil((n + 33) / 3)`
+characters for an `n`-byte UTF-8 plaintext (for example, an 11-byte SSN encodes
+to 60 characters).
 
 ## Encrypting on write
 
@@ -68,17 +75,37 @@ registering an `IRootKeyProvider` (e.g. `ConfigRootKeyProvider`) and an
 `IDataEncryptionKeyStore` in DI; BifrostQL composes the `EnvelopeKeyManager` from
 them.
 
+Generate a 32-byte base64 root key and store it in your secret manager or
+environment:
+
+```bash
+openssl rand -base64 32
+```
+
+Register the root-key provider and a durable DEK store in `Program.cs`:
+
+```csharp
+using BifrostQL.Core.Crypto;
+
+builder.Services.AddSingleton<IRootKeyProvider>(
+    ConfigRootKeyProvider.FromBase64(builder.Configuration["Encryption:RootKey"]!));
+builder.Services.AddSingleton<IDataEncryptionKeyStore>(
+    new FileDataEncryptionKeyStore("/var/lib/bifrost/keys"));
+```
+
 `IDataEncryptionKeyStore` is asynchronous (`LoadAsync` / `StoreAsync`), so a store
 backed by a table or a KMS awaits its round trip instead of blocking a request thread.
 A read request loads the DEK versions it needs before it projects rows, then decrypts
 each row from the in-process cache. A DEK version that another process minted is
-picked up within about a second; until then, a value written under it reads as redacted.
+picked up within about a second;
+until then, a value written under it reads as redacted.
 
 :::danger
 The `InMemoryDataEncryptionKeyStore` loses its wrapped DEKs on restart, which makes
 all data encrypted under them **permanently unreadable**. Use it only for tests or
-throwaway dev. Production must register a durable `IDataEncryptionKeyStore` (a DB
-table or the KMS). BifrostQL deliberately does not auto-register an in-memory store.
+throwaway dev. Production must register a durable `IDataEncryptionKeyStore` (such
+as `FileDataEncryptionKeyStore`, or a custom store backed by a database table or
+KMS). BifrostQL does not auto-register an in-memory store.
 :::
 
 Encryption runs early (priority 40) and server-side validation runs late (199), so the
@@ -99,6 +126,58 @@ the projector redacts, so a misconfiguration hides the value rather than leaking
 ciphertext. `last4`/`email` masking decrypts server-side to derive the masked form;
 only the masked value leaves the process.
 
+`NULL` values always return `null` regardless of role or mask mode. Decrypt
+failures return `••••••` and log a warning once per column per read.
+
+| Mask mode | Sample plaintext | Returned value | Edge cases |
+|---|---|---|---|
+| `redact` (default) | `123-45-6789` | `••••••` | Fixed six-bullet token; does not decrypt |
+| `last4` | `123-45-6789` | `••••6789` | Values of 4 characters or fewer (e.g. `1234`) return `••••••` so short plaintexts are not exposed in full |
+| `email` | `ann@example.com` | `a••••@example.com` | Values with no `@` after the first character return `••••••` |
+
+Given a `customers` table with `ssn` configured with `mask: last4` and
+`unmask-role: compliance`:
+
+```graphql
+query {
+  customers {
+    data {
+      id
+      ssn
+    }
+  }
+}
+```
+
+A caller holding the `compliance` role (or `policy-admin-role`) receives the
+plaintext:
+
+```json
+{
+  "data": {
+    "customers": {
+      "data": [
+        { "id": 1, "ssn": "123-45-6789" }
+      ]
+    }
+  }
+}
+```
+
+A caller without that role receives the masked value:
+
+```json
+{
+  "data": {
+    "customers": {
+      "data": [
+        { "id": 1, "ssn": "••••6789" }
+      ]
+    }
+  }
+}
+```
+
 ## No plaintext oracle
 
 An encrypted column may be **selected** for output (it is decrypted or masked as
@@ -113,12 +192,39 @@ and so is any filter that a blind index cannot serve.
 Equality search runs through a **blind index**: a sibling column holding a
 deterministic keyed hash (HMAC-SHA-256 under the blind-index key) of the
 plaintext. The hash is one-way, so the sibling column never exposes plaintext.
+Because equal plaintexts in the same column produce the same hash, anyone with
+direct database access to the table can observe equality and frequency across
+rows. Folding `(schema, table, column)` into the HKDF derivation gives each
+column its own index key, preventing cross-column correlation even when two
+columns share a `key-ref`.
 
-Query-side routing is in place. When a filter names an encrypted column that
+When a filter names an encrypted column that
 declares a `blind-index` sibling, BifrostQL rewrites the predicate onto the
 sibling column before the query runs, hashing each supplied value with the same
 derivation used on write. The rewrite walks nested `and` / `or` groups and joined
 single-link filters, so a blind-index equality works wherever a normal filter does.
+Tokens are computed from the value as written, with no case or whitespace
+normalization.
+
+Blind-index shadow columns are hidden from GraphQL object types, filter inputs,
+sort enums, and mutation inputs. Programmatic or adapter calls that select,
+filter, sort, aggregate, or write a blind-index column directly are rejected
+(direct reads and filters fail with `ACCESS_DENIED`). A `policy-read-deny` on the
+encrypted source column also blocks routed `_eq` and `_in` filters.
+
+The blind-index token is a 64-character lowercase hex string (`HMAC-SHA-256`).
+Define the sibling column as `CHAR(64)` or `VARCHAR(64)` (nullable when the
+encrypted column is nullable) and index it for lookups:
+
+```sql
+CREATE TABLE dbo.customers (
+    id INT PRIMARY KEY,
+    ssn NVARCHAR(256) NULL,
+    ssn_bidx CHAR(64) NULL
+);
+
+CREATE INDEX IX_customers_ssn_bidx ON dbo.customers (ssn_bidx);
+```
 
 Two operators are routed:
 
@@ -127,14 +233,49 @@ Two operators are routed:
 | `_eq` (non-null value) | Rewritten to `_eq` on the blind-index column. |
 | `_in` | Rewritten to `_in` on the blind-index column, one token per value. |
 
+```graphql
+query {
+  customers(filter: { ssn: { _eq: "123-45-6789" } }) {
+    data {
+      id
+      ssn
+    }
+  }
+}
+```
+
 Everything else is refused. `_contains`, ranges, `_eq: null`, sorts, aggregates,
 an encrypted column with no `blind-index` sibling, and a configuration whose key
 manager or `key-ref` is missing all fail closed with an `ACCESS_DENIED` error
-rather than falling through to the raw column. A blind index answers "is this
-value present", never "which values are near it".
+rather than falling through to the raw column.
 
-For the operational side — rotating the data key and re-encrypting live rows —
-see [rotating field-encryption keys](/BifrostQL/guides/field-encryption/).
+For example, a `_contains` filter on `ssn`:
+
+```graphql
+query {
+  customers(filter: { ssn: { _contains: "6789" } }) {
+    data {
+      id
+      ssn
+    }
+  }
+}
+```
+
+returns:
+
+```json
+{
+  "errors": [
+    {
+      "message": "A requested column may not be used in a filter, sort, or aggregate.",
+      "extensions": {
+        "code": "ACCESS_DENIED"
+      }
+    }
+  ]
+}
+```
 
 ## Metadata
 
@@ -143,7 +284,7 @@ Configure encryption at the column level:
 ```text
 dbo.customers.ssn {
   encrypt: aes-256-gcm;
-  key-ref: kms:pii;
+  key-ref: config:pii;
   mask: last4;
   unmask-role: compliance;
   blind-index: ssn_bidx
@@ -152,15 +293,17 @@ dbo.customers.ssn {
 
 | Key | Meaning |
 |-----|---------|
-| `encrypt` | Algorithm; enables encryption. Only `aes-256-gcm` today. |
-| `key-ref` | Which DEK, as `provider:id` (`kms:pii`, `config:pii`). Required. The id must not end in `v` followed by a number of 2 or more (`config:piiv2`): DEK version 2 of `config:pii` is stored under that name, so the two would share a key. |
+| `encrypt` | Algorithm; enables encryption. The only supported value is `aes-256-gcm`. |
+| `key-ref` | Which DEK, as `provider:id` (`config:pii`; `kms:` is accepted by validation for custom `IRootKeyProvider` implementations). Required. The id must not end in `v` followed by a number of 2 or more (`config:piiv2`): DEK version 2 of `config:pii` is stored under that name, so the two would share a key. |
 | `mask` | What non-unmask-role callers see: `redact` (default), `last4`, `email`. |
 | `unmask-role` | Role that may read plaintext. Absent ⇒ only the model's `policy-admin-role`, and nobody when the model names none. |
-| `blind-index` | Sibling column holding the deterministic hash for equality search. Must exist. |
+| `blind-index` | Sibling column holding the deterministic 64-character hex hash for equality search. Must exist on the same table and must be nullable when the encrypted source column is nullable. |
 
 Misconfiguration fails fast at model load: an unsupported algorithm, a missing or
-malformed `key-ref` (or one that is another key-ref's version slot), an unknown `mask` mode, a `blind-index` naming a non-existent
-column, or any encryption key set on a column without `encrypt`.
+malformed `key-ref` (or one that is another key-ref's version slot), an unknown
+`mask` mode, a `blind-index` naming a non-existent column, a `NOT NULL`
+`blind-index` column whose encrypted source is nullable, or any encryption key
+set on a column without `encrypt`.
 
 ## Key rotation
 
@@ -172,3 +315,30 @@ column, or any encryption key set on a column without `encrypt`.
 
 For the rotation procedure and the online re-encryption sweep, see
 [rotating field-encryption keys](/BifrostQL/guides/field-encryption/).
+
+### Migrating existing plaintext rows
+
+If you enable `encrypt` on a column that already holds plaintext rows, reads
+redact those rows (`••••••`) and log a warning because the stored text is not a
+valid ciphertext envelope. `CryptoReEncryptionSweep` only re-encrypts values
+already stored in a format `1` or format `2` envelope and throws on unencrypted
+plaintext. To migrate existing data, read the plaintext rows directly (before
+enabling `encrypt` or outside the BifrostQL read path) and write each row back
+through GraphQL or `IMutationIntentExecutor` with encryption enabled so
+`EncryptOnWriteMutationTransformer` writes the ciphertext envelope and
+blind-index token.
+
+## Current limits
+
+- **No built-in KMS provider.** `ConfigRootKeyProvider` is the only shipped
+  `IRootKeyProvider`. `kms:` is accepted by `key-ref` validation, but backing
+  onto a KMS or HSM requires a custom `IRootKeyProvider` (and, if needed, a
+  custom `IDataEncryptionKeyStore`).
+- **Column-scoped AAD only.** Ciphertext is authenticated against
+  `(schema, table, column)` rather than the row primary key.
+- **Equality search only.** Blind-index routing supports only non-null `_eq` and
+  `_in` on exact values; substring, prefix, range, `_eq: null`, sort, and
+  aggregate queries on encrypted columns are rejected.
+- **No built-in root-key rotation API.** `EnvelopeKeyManager.RotateAsync` rotates
+  DEKs only; re-wrapping stored DEKs under a new root key is implemented directly
+  against your `IDataEncryptionKeyStore`.

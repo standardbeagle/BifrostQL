@@ -100,6 +100,7 @@ export default defineConfig({
 						{ label: 'Full-Text Search', slug: 'guides/full-text-search' },
 						{ label: 'Mutations', slug: 'guides/mutations' },
 						{ label: 'Module System', slug: 'guides/modules' },
+						{ label: 'Request Profiles', slug: 'guides/profiles' },
 						{ label: 'Extending BifrostQL (Hooks & Providers)', slug: 'guides/extensibility' },
 						{ label: 'Mutation Hooks: Timing & Applicability', slug: 'guides/mutation-hooks' },
 						{ label: 'Building SQL Expressions (SqlExpr)', slug: 'guides/expression-builder' },
@@ -185,6 +186,10 @@ export default defineConfig({
 				{
 					label: 'Reference',
 					items: [
+						{ label: 'GraphQL API Contract', slug: 'reference/graphql-api' },
+						{ label: 'Sample Generated Schema', slug: 'reference/graphql-sample-schema' },
+						{ label: 'Metadata Key Reference', slug: 'reference/metadata-keys' },
+						{ label: 'Host Options Reference', slug: 'reference/host-options' },
 						{ label: 'Configuration', slug: 'reference/configuration' },
 						{ label: '_dbSchema Introspection', slug: 'reference/db-schema' },
 						{ label: 'SQL Dialects', slug: 'reference/dialects' },

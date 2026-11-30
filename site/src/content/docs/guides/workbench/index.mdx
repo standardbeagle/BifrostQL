@@ -1,6 +1,6 @@
 ---
-title: "Headless CRUD Admin Over Your Database"
-description: "A headless CRUD admin over your database: Access-style saved queries, forms and reports, a SQL editor and ER diagram, plus charts, pivots and dashboards."
+title: "Database Admin UI: the BifrostQL Workbench"
+description: "A ready-made admin UI for SQL Server, PostgreSQL, MySQL, and SQLite: data grid, saved queries, forms, reports, SQL editor, ER diagram, charts, pivots, and dashboards."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
@@ -12,70 +12,133 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
 />
 
 The BifrostQL desktop app (the [Desktop Navigator](/BifrostQL/guides/desktop-app/))
-is a **headless CRUD admin over your database**. Point it at a connection string
+is a ready-made CRUD admin UI for SQL Server, PostgreSQL, MySQL, and SQLite. Point it at a connection string
 and you get browse, search, edit, and report surfaces without writing a screen.
-Every pane reads the live schema at runtime, so a new column shows up on the next
-connect and your codebase stays free of scaffolded UI.
+Every pane reads the live schema at runtime, so a new column appears the next time
+you connect.
 
-The workbench blends three familiar tools over your existing database:
+## Launch the workbench
 
-- **Access parity** — [saved queries](/BifrostQL/guides/workbench/saved-queries/)
-  from the visual designer, [forms](/BifrostQL/guides/workbench/forms/) with
-  subforms, and [tabular reports](/BifrostQL/guides/workbench/printable-tables/).
-- **DBeaver parity** — a [CodeMirror SQL editor](/BifrostQL/guides/workbench/sql-editor/)
-  with schema autocomplete, a read-only
-  [ER diagram](/BifrostQL/guides/workbench/erd/), and
-  [export everywhere](/BifrostQL/guides/workbench/export/).
-- **BI slice** — a [chart panel](/BifrostQL/guides/workbench/charts/), a
-  [pivot UI](/BifrostQL/guides/workbench/pivot-ui/),
-  [dashboards](/BifrostQL/guides/workbench/dashboards/), and server-backed
-  [grid grouping](/BifrostQL/guides/workbench/grouping/).
+Build and install `bifrostui` from source (see [Desktop App](/BifrostQL/guides/desktop-app/)),
+then launch it against your database or open it with no arguments to pick a bundled
+[Quick Start schema](/BifrostQL/getting-started/app-schemas/):
 
-## Two foundations everything sits on
+```bash
+bifrostui "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
+# Or open the welcome screen and pick a Quick Start database:
+bifrostui
+# Or run from a repository checkout in dev mode:
+./dev-ui.sh
+```
+
+The embedded server defaults to `http://localhost:5000` (override with `--port`).
+When `--port` is omitted and port `5000` is in use, `bifrostui` binds a free port
+and prints the URL on stdout.
+
+## Panes and runtime support
+
+The workbench has the panes you know from Access (saved queries, forms, reports),
+DBeaver (SQL editor, ER diagram, export), and a BI tool (charts, pivots, dashboards,
+grid grouping), plus inline handling for JSON and binary columns.
+
+GraphQL-backed panes work in both the desktop window and a browser pointed at
+`bifrostui --headless`. Panes that run over the in-process Photino bridge require
+the desktop window (or `--enable-http-bridge` for local testing); in a browser
+without a bridge, **SQL** is hidden from the header and **Query builder** and
+**Form builder** display an unavailable notice.
+
+| Pane | What it does | Runtime | Page |
+|---|---|---|---|
+| **Saved queries** | Design multi-table joins and filters visually; save, reopen, and detect schema drift | Desktop bridge | [Saved Queries](/BifrostQL/guides/workbench/saved-queries/) |
+| **Forms & subforms** | Lay out single-record forms and run CRUD with FK-bound child subforms | Desktop bridge to design; GraphQL transport to run | [Forms & Subforms](/BifrostQL/guides/workbench/forms/) |
+| **Tabular reports** | Run saved reports with group bands, server subtotals, grand totals, and print CSS | Browser & desktop | [Tabular Reports](/BifrostQL/guides/workbench/printable-tables/) |
+| **SQL editor** | CodeMirror 6 SQL console with dialect highlighting, schema autocomplete, and DML/DDL | Desktop bridge | [SQL Editor](/BifrostQL/guides/workbench/sql-editor/) |
+| **ER diagram** | Read-only schema graph with FK and many-to-many edges, N-hop filter, and PNG export | Browser & desktop | [ER Diagram](/BifrostQL/guides/workbench/erd/) |
+| **Export** | Full-result CSV and JSON export across all pages (native save dialog in desktop) | Browser & desktop | [Export Everywhere](/BifrostQL/guides/workbench/export/) |
+| **Charts** | Bar, line, pie, area, and sankey charts backed by server aggregate queries | Browser & desktop | [Chart Panel](/BifrostQL/guides/workbench/charts/) |
+| **Pivot** | Drag-and-drop Rows, Columns, and Values cross-tabulation backed by server pivots | Browser & desktop | [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) |
+| **Dashboards** | Tile grid of chart, count-card, and table tiles that fetch independently | Browser & desktop | [Dashboards](/BifrostQL/guides/workbench/dashboards/) |
+| **Grid grouping** | Group table rows by a column with server-computed counts and sums | Browser & desktop | [Grid Grouping](/BifrostQL/guides/workbench/grouping/) |
+| **JSON & attachments** | Hover preview and side-panel editor for JSON; inline image preview and `/_blob` downloads | Browser & desktop | [JSON & Attachments](/BifrostQL/guides/workbench/content-and-attachments/) |
+
+## Server-side totals and saved objects
 
 **Server-side analytics.** Every total, series value, pivot cell, and group
-header comes from a server query — the
-[aggregate](/BifrostQL/guides/aggregate-queries/) and
-[pivot](/BifrostQL/concepts/pivot/) GraphQL surfaces — never from summing a
-fetched page in the browser. This keeps results correct on large tables and
-keeps tenant-isolation and soft-delete filters in force.
+header comes from an [aggregate](/BifrostQL/guides/aggregate-queries/) or
+[pivot](/BifrostQL/concepts/pivot/) query on the server. This keeps results
+correct on large tables and keeps tenant-isolation and soft-delete filters in
+force.
 
-**Saved objects.** Queries, forms, reports, and dashboards persist through the
-unified [saved-object store](/BifrostQL/concepts/saved-objects/) — a dedicated
-`/_saved-objects` pipeline, separate from schema metadata and from the
-app-metadata overlay.
+**Saved objects.** Saved queries, charts, pivots, reports, and dashboards
+persist through the unified [saved-object store](/BifrostQL/concepts/saved-objects/)
+— a dedicated `/_saved-objects` REST endpoint, separate from schema metadata and
+from the app-metadata overlay. **Form builder** currently writes forms to browser
+`localStorage` (`bifrostql_saved_forms`); on connect, a one-time per-browser boot
+migration imports pre-existing local forms into `/_saved-objects`, while new and
+edited forms continue saving to `localStorage`.
 
-Every workbench data path routes through the editor's `useFetcher()` /
-`QueryTransport` seam, so the HTTP ↔ binary transport toggle covers all of them.
+**Transports.** The GraphQL panes (data grid, charts, pivot, dashboards, ER
+diagram, report runner, and the live form runner launched from **Form builder**)
+route through the editor's configured transport, so switching between HTTP and
+[binary transport](/BifrostQL/guides/binary-transport/) in the header covers all
+of them. The SQL editor and visual query builder run over the in-process desktop
+bridge (`exec-sql`, `build-and-exec`, `get-builder-schema`), **Form builder**
+loads its schema over that same bridge, and saved-object CRUD sends REST requests
+to `/_saved-objects`.
 
 ## End-to-end: from a table to a dashboard
 
-A minimal round-trip against a sample sales database, using the panes in order:
+This walkthrough uses the bundled **E-commerce** Quick Start schema. Launch
+`bifrostui`, click **Try It Now**, select **E-commerce**, and click **Launch**.
 
-1. **Design a query.** In the visual query builder, pick `orders`, join
-   `customers`, choose columns and a filter, and **save** it as a
+1. **Design a query.** Open **Query builder**, add `orders` and `customers`
+   (auto-join links `orders.customer_id` to `customers.customer_id`), choose
+   columns and filter `status` to `pending`, then save it as a
    [saved query](/BifrostQL/guides/workbench/saved-queries/) named
-   `Open orders`.
-2. **Build a form.** Point the [form runner](/BifrostQL/guides/workbench/forms/)
-   at `orders`, add an `order_lines` subform bound by the foreign key, and
-   enter or edit records with child rows.
-3. **Define a report.** Create a [report](/BifrostQL/guides/workbench/printable-tables/)
-   over `Open orders` grouped by `region` with a `sum(amount)` subtotal band and
-   grand total; print or export it.
-4. **Chart it.** Click **Visualize** on the grid (or open the
-   [chart panel](/BifrostQL/guides/workbench/charts/)) to bar-chart
-   `sum(amount)` by `region` — the chart issues a server aggregate query, not a
-   client sum.
-5. **Assemble a dashboard.** Drop the chart, two count cards, and a table tile
-   onto a [dashboard](/BifrostQL/guides/workbench/dashboards/); save it; reopen
-   it — every tile restores and refetches its own data.
+   `Pending orders`.
+2. **Build and run a form.** Open **Form builder** and pick `orders`. The builder
+   populates fields from `orders` and lists `order_items` under **Related
+   records** from its foreign key. Choose **Grid** or **Stacked** for
+   `order_items`, click **Save** (stored in browser `localStorage`), and click
+   **Run form** to open the [form runner](/BifrostQL/guides/workbench/forms/)
+   and enter or edit an order with its child items.
+3. **Run a saved report.** The **Reports** pane lists and runs existing saved
+   reports; it does not include a report-authoring UI or a CSV export button.
+   Store a [report](/BifrostQL/guides/workbench/printable-tables/) definition
+   over `orders` (cancelled orders filtered out), grouped by `status` with a `sum` subtotal on `total` and a
+   grand total:
 
-Each artifact you save is a [saved object](/BifrostQL/concepts/saved-objects/)
-you can reopen, rename, or delete.
+   ```bash
+   curl -X PUT http://localhost:5000/_saved-objects/report/orders-by-status \
+     -H 'Content-Type: application/json' \
+     -d '{
+       "id": "orders-by-status",
+       "type": "report",
+       "name": "Orders by status",
+       "version": 0,
+       "definition": {
+         "source": { "kind": "table", "table": "orders", "filterType": "TableFilterordersInput", "filter": { "status": { "_neq": "cancelled" } } },
+         "columns": [
+           { "column": "order_id" },
+           { "column": "status" },
+           { "column": "total" }
+         ],
+         "groupBands": [
+           { "column": "status", "sortDir": "asc", "totals": [{ "column": "total", "op": "sum" }] }
+         ],
+         "grandTotals": [{ "column": "total", "op": "sum" }]
+       }
+     }'
+   ```
 
-:::note[Runnable sample]
-A packaged, downloadable end-to-end example project (seed database plus the
-saved query, form, report, and dashboard definitions) is planned as a follow-up.
-The walkthrough above is the current authoritative reference; each linked page
-documents the exact surface it drives.
-:::
+   Open **Reports**, select **Orders by status**, and click **Print**.
+4. **Chart it.** Open **Charts** (or click **Visualize** on the `orders` grid),
+   pick `orders`, set **Dimension** to `status`, choose **Sum** on `total`, and
+   click **Save chart**. The chart runs an `ordersAggregate` query on the server.
+5. **Assemble a dashboard.** Open **Dashboards**, click **Add chart**, **Add
+   count**, and **Add table**, bind the chart tile to your saved chart in the
+   tile's saved-chart picker, and click **Save dashboard**. Reopen the dashboard
+   from the list. Each tile restores and refetches its own data.
+
+Each query, chart, pivot, report, and dashboard you save is a
+[saved object](/BifrostQL/concepts/saved-objects/) you can reopen. Saved queries and dashboards can also be renamed and deleted in their panes; charts, pivots, and reports have no delete button. Forms created in **Form builder** are saved in browser `localStorage`.

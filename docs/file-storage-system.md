@@ -19,7 +19,7 @@ The file storage system provides:
 Mark a column as a file storage column using the `file` metadata tag:
 
 ```
-"dbo.users.avatar { file: type:image;maxSize:5242880;accept:image/* }"
+"dbo.users.avatar { file: `type:image;maxSize:5242880;accept:image/*` }"
 ```
 
 Available file configuration options:
@@ -37,17 +37,17 @@ Configure storage buckets at different levels:
 
 **Database level** (applies to all tables):
 ```
-":root { storage: bucket:my-app-files;provider:local;maxSize:10485760 }"
+":root { storage: `bucket:my-app-files;provider:local;maxSize:10485760` }"
 ```
 
 **Table level** (applies to all file columns in the table):
 ```
-"dbo.documents { storage: bucket:documents;prefix:docs/2024 }"
+"dbo.documents { storage: `bucket:documents;prefix:docs/2024` }"
 ```
 
 **Column level** (highest priority):
 ```
-"dbo.users.avatar { storage: bucket:avatars;provider:s3;region:us-east-1 }"
+"dbo.users.avatar { storage: `bucket:avatars;provider:s3;region:us-east-1` }"
 ```
 
 Storage configuration options:
@@ -232,19 +232,19 @@ var url = await service.GetFileUrlAsync(metadata, model, expirationMinutes: 30);
 ### Basic Image Upload
 
 ```
-"dbo.users.avatar { file: type:image;accept:image/png,image/jpeg }"
-"dbo.users { storage: bucket:uploads;prefix:avatars }"
+"dbo.users.avatar { file: `type:image;accept:image/png,image/jpeg` }"
+"dbo.users { storage: `bucket:uploads;prefix:avatars` }"
 ```
 
 ### Documents with Size Limit
 
 ```
-"dbo.documents.file_path { file: type:document;maxSize:10485760 }"
-"dbo.documents { storage: bucket:documents;maxSize:20971520 }"
+"dbo.documents.file_path { file: `type:document;maxSize:10485760` }"
+"dbo.documents { storage: `bucket:documents;maxSize:20971520` }"
 ```
 
 ### S3-Compatible Storage
 
 ```
-"dbo.media.file_path { storage: bucket:media;provider:s3;region:us-west-2;endpoint:https://minio.example.com }"
+"dbo.media.file_path { storage: `bucket:media;provider:s3;region:us-west-2;endpoint:https://minio.example.com` }"
 ```

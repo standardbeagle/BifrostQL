@@ -1,11 +1,15 @@
 ---
-title: "React Hooks for a GraphQL Database API"
-description: "Query and mutate a BifrostQL API from React with typed hooks for reads, writes, infinite scroll, and subscriptions, plus a headless TanStack Query table."
+title: "React Hooks for BifrostQL (@bifrostql/react)"
+description: "Query and mutate a BifrostQL GraphQL API in React with experimental TanStack Query hooks for reads, idempotent writes, batches, diffs, and tables."
 ---
 
-`@bifrostql/react` is an **experimental** React client for BifrostQL APIs. It is not the client used by the shipped editor — the desktop app's editor is built on `@standardbeagle/edit-db`, which has its own data layer. The companion `@bifrostql/app-shell` package is experimental too, and currently has no importers. Use `@bifrostql/react` for standalone experiments; expect its API to change. It's built on [TanStack Query](https://tanstack.com/query), so you get caching, background refetching, and optimistic updates for free — you just describe the table, fields, filter, and sort.
+`@bifrostql/react` provides React hooks and table components for BifrostQL GraphQL endpoints. It wraps [TanStack Query](https://tanstack.com/query), which handles caching, background refetching, and cache invalidation.
 
-## Install
+:::caution[Experimental package]
+`@bifrostql/react` is experimental and is not used by the shipped BifrostQL desktop editor (which is built on `@standardbeagle/edit-db`). `@bifrostql/react` and `@bifrostql/types` are published to npm as a matched version pair (currently `0.4.0`). Peer dependencies are `react` `^18.0.0 || ^19.0.0`, `react-dom` `^18.0.0 || ^19.0.0`, and `@tanstack/react-query` `^5.0.0`. While the major version is `0`, breaking changes may land in any release and are documented under `Breaking changes` in the package changelog.
+:::
+
+## Install and configure
 
 ```bash
 npm install @bifrostql/react @tanstack/react-query react react-dom
@@ -30,15 +34,51 @@ export default function App() {
 }
 ```
 
-## Querying
+`BifrostProvider` reuses an enclosing `QueryClientProvider`, accepts an explicit `queryClient` prop, or creates an internal `QueryClient` if neither is provided.
 
-`useBifrostQuery` is the table-oriented hook — pass the table name and what you want back:
+### `BifrostConfig` options
+
+| Option | Type | Default | Purpose |
+|--------|------|---------|---------|
+| `endpoint` | `string` | Required | BifrostQL GraphQL endpoint URL |
+| `headers` | `Record<string, string>` | `{}` | Static HTTP headers sent with every request |
+| `getToken` | `() => string \| null \| Promise<string \| null>` | — | Bearer token provider; sent as `Authorization: Bearer <token>` |
+| `refreshToken` | `() => string \| null \| void \| Promise<string \| null \| void>` | — | Called on HTTP `401` or a GraphQL auth error; retries the request once with the returned token or a fresh `getToken()` call |
+| `onSessionExpired` | `(error: Error) => void` | — | Called with a `BifrostAuthError` when authentication cannot be recovered |
+| `defaultQueryOptions` | `{ retry?: number \| false; staleTime?: number; gcTime?: number }` | `{ retry: 3 }` | Applied when `BifrostProvider` creates its own internal `QueryClient` |
+| `onError` | `(error: Error) => void` | — | Global mutation error handler when `BifrostProvider` creates its own internal `QueryClient` |
+
+## Hook overview
+
+| Hook | Purpose | Return shape |
+|------|---------|--------------|
+| `useBifrost` | Raw GraphQL queries; all other read hooks build on it | TanStack `UseQueryResult<T>` + `invalidate()` |
+| `useBifrostQuery` | Table reads with declarative filter, sort, and pagination | TanStack `UseQueryResult<T>` + `total` + `invalidate()` |
+| `useBifrostInfinite` | Infinite scroll with offset or cursor pagination | TanStack `UseInfiniteQueryResult` + `invalidate()` |
+| `useBifrostMutation` | Insert, update, upsert, or delete with idempotency keys and cache invalidation | TanStack `UseMutationResult` (with `reset()` clearing the pending key) |
+| `useBifrostDiff` | Preview and submit only changed fields, with three-way conflict detection | TanStack `UseMutationResult` + `preview()` + `setLastKnown()` |
+| `useBifrostBatch` | Multi-operation writes through `<table>_batch`: one transaction per document, dependency-ordered | TanStack `UseMutationResult<BatchResult>` + `getProgress()` |
+| `usePolicy` | Read the server's `_grants` and per-table `_dbSchema` permissions | `{ can, hasColumn, readable, writable, grants, isLoading, isError, error, refresh }` |
+| `useBifrostTable` | Headless table state: sort, filter, paginate, select, expand, columns, URL sync, aggregates, inline editing | `{ data, totalRows, sorting, filters, pagination, selection, expansion, columnManagement, editing, policy, rowCan, isColumnMasked, ... }` |
+| `useBifrostSubscription` | **Deprecated (unsupported).** No BifrostQL server serves GraphQL subscriptions, WebSocket transport, or subscription SSE; poll with `refetchInterval` instead | `{ data, connectionState, isConnected, error }` (never delivers data) |
+
+## Query tables with `useBifrostQuery`
+
+`useBifrostQuery` builds a parameterized table query inside BifrostQL's paged envelope (`{ total data { ... } }`), unwraps `data` to the row array, and returns `total` for the unpaged match count.
+
+Pass a row type argument (hand-written or generated by `@bifrostql/codegen` into `@bifrostql/types/generated`) so `data` is typed and `fields` and `sort[].field` are checked against `keyof` that row type. Without a type argument, `data` defaults to `unknown` and field names accept any string.
 
 ```tsx
 import { useBifrostQuery } from '@bifrostql/react';
 
+interface User {
+  id: number;
+  name: string;
+  email: string;
+}
+
 function UserList() {
-  const { data, isLoading, error } = useBifrostQuery('users', {
+  const { data, total, isLoading, error } = useBifrostQuery<User[]>('users', {
     fields: ['id', 'name', 'email'],
     filter: { active: true, age: { _gte: 18 }, role: { _in: ['admin', 'editor'] } },
     sort: [{ field: 'name', direction: 'asc' }],
@@ -47,28 +87,75 @@ function UserList() {
 
   if (isLoading) return <div>Loading…</div>;
   if (error) return <div>{error.message}</div>;
-  return <ul>{data?.map((u) => <li key={u.id}>{u.name}</li>)}</ul>;
+  return (
+    <>
+      <p>{total ?? 0} users</p>
+      <ul>{data?.map((u) => <li key={u.id}>{u.name}</li>)}</ul>
+    </>
+  );
 }
 ```
 
-Filter operators mirror the API: `_eq`, `_neq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`, `_nin`, `_contains`, `_ncontains`, `_starts_with`, `_ends_with`, `_null`, `_nnull`.
+Options accept `fields`, `filter`, `sort`, `pagination` (`{ limit?, offset? }`), and TanStack Query options (`enabled` defaulting to `true`, `staleTime`, `gcTime`, `refetchInterval`, `refetchOnWindowFocus`, `retry`, `retryDelay`).
 
-## The hook toolbox
+### Filter operators
 
-| Hook | Use it for |
-|------|-----------|
-| `useBifrost` | Low-level raw GraphQL — everything else builds on it |
-| `useBifrostQuery` | Table reads with filter / sort / pagination |
-| `useBifrostMutation` | Insert / update / upsert / delete with auto-invalidation |
-| `useBifrostInfinite` | Infinite scroll (offset or cursor) |
-| `useBifrostSubscription` | Real-time via `graphql-transport-ws` WebSocket **or** SSE (`transport: 'auto'`) |
-| `useBifrostDiff` | Send only changed fields, with conflict detection |
-| `useBifrostBatch` | Many writes through `<table>_batch`: one transaction per document, dependency-ordered |
-| `useBifrostTable` | Headless table state: sort, filter, paginate, select, columns, URL sync, aggregates |
+`FieldFilter` types these operators: `_eq`, `_neq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`, `_nin`, `_contains`, `_ncontains`, `_starts_with`, `_ends_with`, `_between`, `_null`, and `_nnull`.
 
-### Mutations
+- Bare values (`{ active: true }`) serialize as `{ _eq: value }`; bare `null` serializes as `{ _null: true }`.
+- `_between: [low, high]` is translated to `_gte: low` and `_lte: high`.
+- `_nnull` is a client-only shorthand translated to `_null: !value` (the server schema exposes only `_null: Boolean`).
+- Combine filters with `CompoundFilter` using `_and` and `_or` arrays (serialized as `and` and `or` in the `$filter` variable).
+- Server operators `_nstarts_with`, `_nends_with`, `_like`, `_nlike`, `_nbetween`, and table-scoped `_search` are not declared on `FieldFilter`. At runtime, `buildFilterInput` accepts those five column operators, but TypeScript rejects them on typed `FieldFilter` objects, and `buildFilterInput` has no `_search` form: as a column operator it throws, and a top-level `_search` key is serialized as a column filter (`{ _search: { _eq: … } }`), which the server rejects. See the server's [Filter operators](/BifrostQL/guides/queries/#filter-operators) table for the full GraphQL vocabulary.
 
-Mutation builders generate the right GraphQL for each operation and invalidation keeps the cache fresh:
+### Raw queries and polling with `useBifrost`
+
+Use `useBifrost<T>(query, variables?, options?)` for custom GraphQL queries, joins, aggregates, or server operations. Pass `queryKeySuffix` to isolate session-sensitive cache entries, and pass `refetchInterval` to poll for fresh data in place of the deprecated `useBifrostSubscription` hook:
+
+```tsx
+import { useBifrost } from '@bifrostql/react';
+
+const { data, isLoading, invalidate } = useBifrost<{
+  orders: { total: number; data: Array<{ id: number; status: string }> };
+}>(
+  'query ($status: String) { orders(filter: { status: { _eq: $status } }, limit: 20) { total data { id status } } }',
+  { status: 'open' },
+  { refetchInterval: 10_000 },
+);
+```
+
+### Infinite scroll with `useBifrostInfinite`
+
+`useBifrostInfinite<TData, TPageParam>(query, buildVariables, options)` wraps TanStack Query's `useInfiniteQuery`. Required options are `initialPageParam` and `getNextPageParam`; optional options include `getPreviousPageParam`, `maxPages`, `enabled` (default `true`), `retry` (default `3`), `retryDelay` (default `1000`), `staleTime`, `gcTime`, and `refetchOnWindowFocus`.
+
+```tsx
+import { useBifrostInfinite } from '@bifrostql/react';
+import type { PagedResult } from '@bifrostql/types';
+
+interface User {
+  id: number;
+  name: string;
+}
+
+const PAGE_SIZE = 20;
+
+const { data, fetchNextPage, hasNextPage, isFetchingNextPage } =
+  useBifrostInfinite<{ users: PagedResult<User> }, number>(
+    'query ($limit: Int, $offset: Int) { users(limit: $limit, offset: $offset) { total data { id name } } }',
+    (offset) => ({ limit: PAGE_SIZE, offset }),
+    {
+      initialPageParam: 0,
+      getNextPageParam: (lastPage, allPages) => {
+        const loaded = allPages.length * PAGE_SIZE;
+        return lastPage.users.data.length < PAGE_SIZE ? undefined : loaded;
+      },
+    },
+  );
+```
+
+## Mutate rows with `useBifrostMutation`
+
+Each mutation builder returns the parameterized GraphQL document for one verb, and `invalidateQueries` refetches matching cached queries on success:
 
 ```tsx
 import { useBifrostMutation, buildInsertMutation } from '@bifrostql/react';
@@ -79,16 +166,79 @@ const insert = useBifrostMutation(buildInsertMutation('users'), {
 insert.mutate({ detail: { name: 'Alice', email: 'alice@example.com' } });
 ```
 
-`buildInsertMutation`, `buildUpdateMutation`, `buildUpsertMutation`, and `buildDeleteMutation` cover the four mutation shapes.
+`buildInsertMutation`, `buildUpdateMutation`, `buildUpsertMutation`, and `buildDeleteMutation` all declare a single `$detail` variable (`mutation <Verb>($detail: <Verb>_<table>) { <table>(<verb>: $detail) }`). Pass the row fields—including every primary-key column for update, upsert, and delete—inside `{ detail }`:
 
-Every call sends an `Idempotency-Key` header, a fresh `crypto.randomUUID()`, so a server that [records operation ids](/guides/mutations/#operation-ids) applies one intent once. When a call ends with no GraphQL answer (the fetch failed, or the status was not 2xx), the hook instance remembers its key, and its next call sends it again, even with corrected variables. The server answers an unchanged retry with the first result, runs a changed one when the first rolled back, and refuses it with `OPERATION_ID_REUSED` when the first applied. The memory is the instance's alone: other instances' calls neither use nor end it, so a form's unsettled save keeps its key while other controls write. Only a GraphQL answer, `reset()` (which also clears `error`) or unmount forget it; call `reset()` when the control moves on to another intent.
+```tsx
+import {
+  useBifrostMutation,
+  buildUpdateMutation,
+  buildUpsertMutation,
+  buildDeleteMutation,
+} from '@bifrostql/react';
 
-### Efficient writes
+const update = useBifrostMutation(buildUpdateMutation('users'), {
+  invalidateQueries: ['users'],
+});
+update.mutate({ detail: { id: 1, name: 'Alice Smith' } });
 
-- **`useBifrostDiff`** previews and submits only the fields that actually changed, and flags conflicts if the server row drifted since you loaded it.
-- **`useBifrostBatch`** sends many operations through the server's [`<table>_batch` field](/guides/mutations/#batch-mutations), sorted into insert → upsert → update → delete order. Each document is one transaction and takes the [set-based fast path](/reference/bulk-batch-performance/#when-the-fast-path-runs) when the table is eligible. See [Batch transactions and limits](#batch-transactions-and-limits).
+const upsert = useBifrostMutation(buildUpsertMutation('users'), {
+  invalidateQueries: ['users'],
+});
+upsert.mutate({ detail: { id: 1, name: 'Alice', email: 'alice@example.com' } });
 
-### Batch transactions and limits
+const remove = useBifrostMutation(buildDeleteMutation('users'), {
+  invalidateQueries: ['users'],
+});
+remove.mutate({ detail: { id: 1 } });
+```
+
+`useBifrostMutation` accepts `{ invalidateQueries?, onSuccess?, onError? }`. In `invalidateQueries`, a plain table name such as `'users'` invalidates every cached query on that provider's endpoint whose query text references `users` as a word; a string containing `{` matches as an exact query-key prefix.
+
+### Idempotency keys
+
+1. Every call sends an `Idempotency-Key` header with a fresh `crypto.randomUUID()`, so a server that [records operation ids](/BifrostQL/guides/mutations/#operation-ids) applies one intent once.
+2. When a call ends with no GraphQL answer (the fetch failed or the HTTP status was not 2xx), the hook instance remembers that key and resends it on its next call, even with changed variables.
+3. On a retried key, the server replies with the first result if the input is unchanged, runs a changed input if the first attempt rolled back, or refuses a changed input with `OPERATION_ID_REUSED` if the first attempt applied.
+4. Key memory belongs to that hook instance alone: calls on other hook instances neither reuse nor clear it, so a form's unsettled save keeps its key while other controls write.
+5. A GraphQL answer (data or GraphQL errors), calling `reset()` (which also clears `error`), or unmounting clears the key. Call `reset()` when the control moves on to a new intent.
+
+## Patch changed fields with `useBifrostDiff`
+
+`useBifrostDiff` computes the changed fields between `original` and `updated`, checks for three-way conflicts against a stored server snapshot, and submits an update mutation containing only the key columns and changed fields.
+
+Options: `{ table, idField, strategy?, invalidateQueries?, onSuccess?, onError? }`. `strategy` defaults to `'deep'` (or `'shallow'`). For a composite primary key, pass `idField` as an array of key columns in order (for example `['order_id', 'line_no']`) and pass `id` as an object naming every key column; passing a scalar for a composite key throws. Attempting to modify a key column rejects without sending a request.
+
+```tsx
+import { useBifrostDiff } from '@bifrostql/react';
+
+const diffMutation = useBifrostDiff({
+  table: 'users',
+  idField: 'id',
+  strategy: 'deep',
+  invalidateQueries: ['users'],
+});
+
+// Store the server snapshot (pass a second `id` argument when one hook tracks multiple rows).
+diffMutation.setLastKnown(serverRow, serverRow.id);
+
+const { diff, conflicts } = diffMutation.preview({
+  id: serverRow.id,
+  original: initialRow,
+  updated: editedRow,
+});
+
+if (diff.hasChanges && conflicts.length === 0) {
+  diffMutation.mutate({ id: serverRow.id, original: initialRow, updated: editedRow });
+}
+```
+
+If no fields changed, the mutation resolves to `null` without sending a request. If `setLastKnown` was called and a field changed on both the server and the client to different values, the mutation rejects with a plain `Error`.
+
+## Batch writes with `useBifrostBatch`
+
+`useBifrostBatch` sends operations through the server's [`<table>_batch` field](/BifrostQL/guides/mutations/#batch-mutations), grouped into documents in `insert` → `upsert` → `update` → `delete` order. Each document runs in one transaction and uses the [set-based fast path](/BifrostQL/reference/bulk-batch-performance/#when-the-fast-path-runs) when the table is eligible.
+
+Options: `{ invalidateQueries?, onProgress?, onSuccess?, onError? }`. The hook returns a TanStack Query mutation result plus `getProgress()`.
 
 ```tsx
 import { useBifrostBatch } from '@bifrostql/react';
@@ -104,51 +254,172 @@ const { results } = await batch.mutateAsync([
 // results: [{ table: 'users', indices: [0, 1, 2], affected: 3 }]
 ```
 
-- **Operations on one table share one transaction**, unless operations on another table have to run between them. Inserts on `users` and `orders`, then deletes on `orders` and `users`, send three documents: `users` inserts, `orders` inserts and deletes, `users` deletes.
-- **BifrostQL has no transaction across tables for this.** A batch over several tables is several transactions, sent one after another. If a later document fails, earlier ones stay committed. For one transaction over rows linked by foreign keys, write a [`save` graph mutation](/guides/mutations/#explicit-ops-graph-saves-save) with `useBifrostMutation`.
-- **No partial success inside a document.** The batch stops at the first failed document and rejects with a `BatchError`: `results` lists the documents that committed, `failed` holds the table, the operations' original `indices` and the `error`, and `notAttempted` lists the original indices never sent. The server reports no failing row index. A lost connection cannot tell whether the document committed.
-- **`affected` counts rows, not operations.** It is the only per-document result the server returns. An update or delete that matches no row adds 0 and does not fail, and no inserted keys come back. If you need a generated key, insert that row with `useBifrostMutation`.
-- **`onProgress` moves a document at a time.** `completed` and `failed` count operations, but a document settles whole, so a single-table batch goes from none to all in one step. `documents` and `documentsSettled` give the document counts.
-- **Server limits apply per document.** A document over the table's `batch-max-size` (default 100) is refused whole. The hook does not split it, because that would make it several transactions, so raise `batch-max-size` on tables that take bulk writes. `batch-duplicate-policy` applies too: several updates or deletes of one key collapse to their net effect or are refused, and an upsert sharing a key with an update, delete or another upsert is always refused. That includes a delete-then-upsert replace; use delete-then-insert.
-- **Order is yours within a verb.** Tables run in the order you first mention them for that verb, so list parents first for inserts and children first for deletes. A delete followed by an insert or upsert on the same table keeps your order across the whole batch, so the hook doesn't invert the replace, and the server applies the document in that order on both its paths, so `[insert x, delete y, insert y]` works.
-- **`invalidateQueries` fires once anything has committed**, including when a later document fails.
-
-### Telling errors apart
-
-When the server refuses a request, hooks reject with a `BifrostGraphQLError`. Read its `code`, the server's `extensions.code`, rather than matching message text:
+Each `BatchOperation` has `{ type, table, data?, id?, key? }`. `id` is shorthand for a single primary-key column literally named `id`. For a renamed or composite primary key (and for `upsert`), pass `key` instead:
 
 ```tsx
-import { BatchError, BifrostGraphQLError, useBifrostMutation } from '@bifrostql/react';
-
-const stopTimer = useBifrostMutation(STOP_TIMER, {
-  onError: (error) => {
-    if (error instanceof BifrostGraphQLError && error.code === 'CONFLICT') {
-      showNotice('Someone else changed this entry. Reload and try again.');
-    }
+await batch.mutateAsync([
+  {
+    type: 'update',
+    table: 'order_lines',
+    key: { order_id: 42, line_no: 1 },
+    data: { quantity: 3 },
   },
-});
-
-// A batch rejects with a BatchError, which carries the same code.
-batch.mutateAsync(operations).catch((error) => {
-  if (error instanceof BatchError && error.code === 'ACCESS_DENIED') showDenied();
-});
+  {
+    type: 'delete',
+    table: 'order_lines',
+    key: { order_id: 42, line_no: 2 },
+  },
+]);
 ```
 
-- `code` is the first error's `extensions.code` that has one. `ACCESS_DENIED`, `CONFLICT` and `PENDING_APPROVAL` come from the engine, and a [server operation](/BifrostQL/guides/server-operations/) can raise its own. An error the engine gives no code to has `BIFROST_EXECUTION_ERROR`.
-- `errors` is every error the server sent, unchanged, with `message`, `path`, `locations` and `extensions`. `message` is their messages joined, as it was before.
-- The same error reaches a hook's `onError`, its `error` result (`useBifrost`, `useBifrostQuery`, `useBifrostInfinite`, `useBifrostMutation`, `useBifrostSubscription`) and `executeGraphQL`. On a `BatchError` it is `failed.error`.
+### Batch transactions and limits
+
+- **One table's operations share one transaction** unless operations on another table must run between them.
+- **No transaction spans multiple tables.** Each document is its own transaction, sent sequentially; for one transaction over parent and child rows linked by foreign keys, send a [`save` graph mutation](/BifrostQL/guides/mutations/#explicit-ops-graph-saves-save) with `useBifrostMutation`.
+- **No partial success inside a document.** The batch stops at the first failed document and rejects with a `BatchError`.
+- **`affected` counts rows, not operations.** No per-row results or generated keys are returned; use `useBifrostMutation` when you need a generated key.
+- **`invalidateQueries` runs once anything has committed**, even if a later document fails.
+
+| Situation | What happens |
+|-----------|--------------|
+| Inserts on `users` and `orders`, then deletes on `orders` and `users` | Sent as three documents in order: `users` inserts, `orders` inserts and deletes, `users` deletes. |
+| A later document fails | Earlier documents stay committed. `BatchError` exposes `results` (committed documents), `failed` (`{ table, indices, error }`), `notAttempted` (original indices never sent), and `code`. The server reports no failing row index, and a dropped connection cannot tell whether the in-flight document committed. |
+| An `update` or `delete` matches no row | Adds `0` to `affected` and does not fail. |
+| Tracking progress with `onProgress` or `getProgress()` | `completed` and `failed` count operations, moving one whole document at a time (`documents` and `documentsSettled` track documents). A single-table batch jumps from `0` to `total` in one step. |
+| Document exceeds `batch-max-size` (default `100`) | The server refuses the document whole. The hook does not split it, because splitting would create multiple transactions; raise `batch-max-size` on tables that take bulk writes. |
+| Duplicate keys in one document | Server `batch-duplicate-policy` applies: multiple updates or deletes on one key collapse to their net effect or are refused. An `upsert` sharing a key with an `update`, `delete`, or another `upsert` is always refused (use delete-then-insert instead of delete-then-upsert). |
+| Ordering within a verb, or delete-then-insert replace | Tables run in the order first mentioned for each verb (list parents before children for inserts, children before parents for deletes). A `delete` followed by an `insert` or `upsert` on the same table preserves your input order across the entire batch so the replace is not inverted (`[insert x, delete y, insert y]` stays in order on both server paths). |
+| Missing `id`/`key` on `update`/`delete`, or empty columns | Throws a plain `Error` naming the operation index before sending any document. |
+
+## Handle errors
+
+When the server returns GraphQL errors, hooks reject with a `BifrostGraphQLError`. Inspect `error.code` (from `extensions.code`) instead of matching message text:
+
+```tsx
+import {
+  BatchError,
+  BifrostGraphQLError,
+  buildUpdateMutation,
+  useBifrostBatch,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+function UserEditor() {
+  const updateUser = useBifrostMutation(buildUpdateMutation('users'), {
+    onError: (error) => {
+      if (error instanceof BifrostGraphQLError && error.code === 'CONFLICT') {
+        alert('Another edit conflicted with this row. Reload and try again.');
+      }
+    },
+  });
+
+  const batch = useBifrostBatch();
+
+  async function saveBatch() {
+    try {
+      await batch.mutateAsync([
+        { type: 'update', table: 'users', id: 1, data: { name: 'Alice' } },
+      ]);
+    } catch (error) {
+      if (error instanceof BatchError && error.code === 'ACCESS_DENIED') {
+        alert('You do not have permission to update users.');
+      }
+    }
+  }
+
+  return (
+    <>
+      <button onClick={() => updateUser.mutate({ detail: { id: 1, name: 'Alice' } })}>
+        Save user
+      </button>
+      <button onClick={saveBatch}>Save batch</button>
+    </>
+  );
+}
+```
+
+- `code` is the first entry's `extensions.code` that has one. `ACCESS_DENIED`, `CONFLICT`, and `PENDING_APPROVAL` come from the engine (see [Error codes](/BifrostQL/reference/graphql-api/#error-codes)), and a [server operation](/BifrostQL/guides/server-operations/) can set its own. Field execution errors with no explicit code carry `BIFROST_EXECUTION_ERROR`.
+- `errors` holds every error entry returned by the server (`message`, `path`, `locations`, `extensions`). `message` joins their messages with `", "`.
+- The same `BifrostGraphQLError` reaches `onError`, the hook `error` property (`useBifrost`, `useBifrostQuery`, `useBifrostInfinite`, `useBifrostMutation`), and `executeGraphQL`. On a `BatchError`, it is available at `failed.error` and its code is forwarded to `error.code`.
 
 Three failures carry no `code`:
 
-- **`BifrostAuthError`** takes the [session flow](/BifrostQL/guides/react-native/) and has no `code`. An HTTP 401 is one, and so is a GraphQL error whose `extensions.code` is `UNAUTHENTICATED` or `UNAUTHORIZED`. A GraphQL error with any other code is a `BifrostGraphQLError`, whatever its message says, so a server operation's `NOT_TIMER_OWNER` refusal reading "You are unauthorized…" never logs anyone out. Only an error with no code is judged by its message, `unauthorized` or `unauthenticated`. BifrostQL's own errors always carry a code on the wire (`BIFROST_EXECUTION_ERROR` when nothing named one), so a server operation that means "sign in again" has to set `ErrorCode = "UNAUTHENTICATED"`.
-- **A non-2xx response** is a plain `Error` naming the status. The server's request-level refusals, such as an HTTP 400 or 403 from the endpoint itself, land here.
-- **Errors the client raises itself**, such as `useBifrostDiff`'s conflict error, are plain `Error`s.
+- **`BifrostAuthError`** triggers the [session flow](/BifrostQL/guides/react-native/) (`refreshToken` / `onSessionExpired`) and has no `code`:
+  - Raised on HTTP `401` or on a GraphQL error whose `extensions.code` is `UNAUTHENTICATED` or `UNAUTHORIZED`.
+  - Any GraphQL error carrying another `extensions.code` stays a `BifrostGraphQLError` regardless of message text (so a server operation returning `NOT_TIMER_OWNER` with "You are unauthorized…" does not log the user out).
+  - Only a GraphQL error with no `extensions.code` is checked by message for `unauthorized` or `unauthenticated`.
+  - Errors raised while executing a field carry a code (`BIFROST_EXECUTION_ERROR` by default), so a server operation that requires re-authentication must set `ErrorCode = "UNAUTHENTICATED"`. Request-setup errors—such as an unknown profile, a profile role refusal, a failed profile load, or a missing connection—carry no `extensions.code` and are judged by message (see [Request Profiles errors](/BifrostQL/guides/profiles/#errors)).
+- **A non-2xx HTTP response** (other than `401`) throws a plain `Error` naming the status, such as HTTP `400` or `403` from the endpoint.
+- **Client-raised errors**, such as a `useBifrostDiff` conflict or a malformed batch operation, throw plain `Error` instances.
 
-### Headless tables
+## Read server permissions with `usePolicy`
 
-`useBifrostTable` is a complete table engine without any markup — sorting, multi-column filtering, pagination, row selection, expandable rows, column show/hide and reorder, optional `urlSync`, client `computed` columns, and built-in `count`/`sum`/`avg`/`min`/`max` aggregates. Bring your own UI, or drop in the pre-built `BifrostTable` component (theming, inline editing, CSV export, row actions).
+`usePolicy(tableGraphQlName?, { identity?, enabled? })` fetches the caller's `_grants` and, when a table name is given, that table's `allowedActions` and per-column `readable`/`writable` flags from `_dbSchema`.
 
-#### Editing follows the server's policy
+- The query is cached per `identity` with `staleTime: Infinity`; it refetches only when `identity` changes or you call `refresh()`. Omit `identity` for anonymous callers.
+- While loading, on error, or for a table the server does not project, `can()`, `readable()`, and `writable()` all return `false`.
+
+```tsx
+import { usePolicy } from '@bifrostql/react';
+
+function MemberToolbar({ userId }: { userId: string }) {
+  const policy = usePolicy('members', { identity: userId });
+
+  return (
+    <div>
+      {policy.can('create') && <button>New member</button>}
+      {policy.writable('role') && <button>Change roles</button>}
+    </div>
+  );
+}
+```
+
+## Build tables with `useBifrostTable` and `BifrostTable`
+
+`useBifrostTable` manages table state without rendering markup: sorting, multi-column filtering, pagination, row selection, expandable rows, column visibility and order, URL sync (`urlSync`, on by default; pass `urlSync: false` to turn it off), client `computed` columns, and `count`/`sum`/`avg`/`min`/`max` aggregates. Use it with your own markup, or render the pre-built `BifrostTable` component (theming, inline editing, CSV export, row actions).
+
+Key options: `table`, `columns`, `fields` (defaults to non-computed column fields), `rowKey` (defaults to `'id'`; pass every column in key order such as `['order_id', 'line_no']` for composite primary keys; a `rowKey` you pass is always selected, even when no column shows it, while the `'id'` default is selected only when a column or `fields` names it), `pagination` (`{ pageSize: 25, pageSizeOptions }`), `defaultSort`, `defaultFilter`, `filter` (controlled), `multiSort` (default `false`), `urlSync`, `editable` (default `'auto'`), `identity`, `onRowUpdate`, `onBatchSave`, `aggregates`, `expandable`, and `childQuery`.
+
+```tsx
+import { useBifrostTable } from '@bifrostql/react';
+
+interface OrderLine {
+  order_id: number;
+  line_no: number;
+  sku: string;
+  quantity: number;
+}
+
+function OrderLinesGrid() {
+  const table = useBifrostTable<OrderLine>({
+    table: 'order_lines',
+    rowKey: ['order_id', 'line_no'],
+    // The key columns are not display columns here, so select them explicitly.
+    fields: ['order_id', 'line_no', 'sku', 'quantity'],
+    columns: [
+      { field: 'sku', header: 'SKU', sortable: true, filterable: true },
+      { field: 'quantity', header: 'Qty', sortable: true },
+    ],
+    pagination: { pageSize: 25 },
+    defaultSort: [{ field: 'line_no', direction: 'asc' }],
+  });
+
+  if (table.loading) return <div>Loading…</div>;
+  if (table.error) return <div>{table.error.message}</div>;
+
+  return (
+    <div>
+      <p>
+        Showing {table.data.length} of {table.totalRows ?? 0}
+      </p>
+      <button onClick={() => table.sorting.toggleSort('sku')}>Sort by SKU</button>
+      <button onClick={table.pagination.nextPage}>Next page</button>
+    </div>
+  );
+}
+```
+
+### Editing follows the server's policy
 
 Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projection for the caller (the same document `usePolicy` reads, fetched once per `identity` and shared through the query cache) and shape themselves from it:
 
@@ -163,7 +434,9 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
   table="members"
   columns={columns}
   identity={session.userId}
-  onRowUpdate={(row, changes) => update.mutateAsync({ id: row.id, ...changes })}
+  onRowUpdate={async (row, changes) => {
+    await update.mutateAsync({ detail: { id: row.id, ...changes } });
+  }}
   rowActions={[
     { label: 'Delete', permission: 'delete', onClick: remove },
     { label: 'View', onClick: open },
@@ -171,6 +444,16 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
 />
 ```
 
-## Want a whole admin UI instead of hooks?
+## A ready-made editor
 
-If you don't want to assemble screens by hand, the [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/) gives you a complete, schema-driven CRUD navigator as a single `<Editor>` component.
+If you want a pre-built admin UI instead of assembling screens from hooks, use the [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/), which renders a schema-driven CRUD interface from a single `<Editor>` component.
+
+## Related
+
+- [GraphQL Filtering, Sorting, and Paging](/BifrostQL/guides/queries/)
+- [GraphQL Insert, Update, Upsert, Delete](/BifrostQL/guides/mutations/)
+- [GraphQL API Contract](/BifrostQL/reference/graphql-api/)
+- [Bulk Batch Performance](/BifrostQL/reference/bulk-batch-performance/)
+- [Server Operations](/BifrostQL/guides/server-operations/)
+- [React Native Client Support](/BifrostQL/guides/react-native/)
+- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/)

@@ -1,17 +1,19 @@
 ---
-title: "Database to GraphQL API in Five Minutes"
-description: "Install BifrostQL, point it at a database, and run your first GraphQL query in five minutes. One connection string turns any SQL database into a GraphQL API."
+title: "Quickstart: SQL Database to GraphQL API in 5 Minutes"
+description: "Turn SQL Server, PostgreSQL, MySQL, or SQLite into a GraphQL API in five minutes with BifrostQL: install two NuGet packages, configure, and query."
 ---
 
 import DemoVideo from '../../../components/DemoVideo.astro';
 
 BifrostQL turns a database into a GraphQL API in about five minutes. You install
-two packages, put a connection string in `appsettings.json`, and wire four lines
-of `Program.cs`. There is no schema file to write and no code to generate — the
-database is the contract.
+two packages, put a connection string in `appsettings.json`, and wire a minimal
+`Program.cs`. You write no schema file and run no code generator; BifrostQL
+builds the GraphQL schema directly from your database metadata.
 
-This page uses SQL Server. For the other three engines, see
-[connect a database](/BifrostQL/getting-started/connect-a-database/).
+This walkthrough uses SQL Server. For PostgreSQL, MySQL, or SQLite, see
+[connect a database](/BifrostQL/getting-started/connect-a-database/). The video
+below runs queries in GraphiQL against a SQLite copy of the `blog` sample
+schema from [ready-made schemas](/BifrostQL/getting-started/app-schemas/).
 
 <DemoVideo
   scene="quickstart"
@@ -21,13 +23,16 @@ This page uses SQL Server. For the other three engines, see
 
 ## Install
 
+You need the .NET 9, 10, or 11 SDK and a running SQL Server instance with an
+existing database and login credentials.
+
 Create a new ASP.NET Core project and add the BifrostQL packages:
 
 ```bash
 dotnet new web -n MyBifrostApi
 cd MyBifrostApi
 dotnet add package BifrostQL.Server
-dotnet add package BifrostQL.SqlServer  # or BifrostQL.Ngsql, BifrostQL.MySql
+dotnet add package BifrostQL.SqlServer  # or BifrostQL.Ngsql (PostgreSQL), BifrostQL.MySql, BifrostQL.Sqlite
 ```
 
 ## Configure
@@ -37,7 +42,7 @@ Add your connection string and BifrostQL settings to `appsettings.json`:
 ```json
 {
   "ConnectionStrings": {
-    "bifrost": "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
+    "bifrost": "Server=localhost;Database=mydb;User Id=sa;Password=xxx;TrustServerCertificate=True"
   },
   "BifrostQL": {
     "Path": "/graphql",
@@ -49,6 +54,10 @@ Add your connection string and BifrostQL settings to `appsettings.json`:
 ```
 
 Replace `sqlserver` with `postgres`, `mysql`, or `sqlite` if you're using a different database. `Provider` is optional; BifrostQL infers the engine from the connection string when it is absent, and fails fast when it cannot.
+
+`Microsoft.Data.SqlClient` 7 encrypts connections by default and validates the server certificate. `TrustServerCertificate=True` lets a local SQL Server instance with a self-signed certificate connect during development; remove it in production and see [TrustServerCertificate](/BifrostQL/reference/configuration/#trustservercertificate).
+
+`"DisableAuth": true` is for local development only. Authentication is enabled by default, and `BindStandardConfig` requires a `JwtSettings` section when `DisableAuth` is false or omitted. Configure [authentication](/BifrostQL/guides/authentication/) before exposing the endpoint.
 
 ## Wire up
 
@@ -64,19 +73,15 @@ DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerD
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
-builder.Services.AddCors();
 
 var app = builder.Build();
-app.UseCors(x => x.AllowAnyMethod().AllowAnyHeader().AllowAnyOrigin());
 app.UseBifrostQL();
 await app.RunAsync();
 ```
 
-That's the entire application. BifrostQL reads your database schema at startup and generates the complete GraphQL API.
+BifrostQL reads your database schema once, in the background as the host starts or on the first GraphQL request if that comes first, caches it, and serves the generated API. The same-origin GraphiQL playground does not require CORS; if a browser client calls `/graphql` from another origin, configure an explicit origin allow-list in production rather than `AllowAnyOrigin()`.
 
-The `DbConnFactoryResolver.Register` call is required. Without it, startup fails
-with `No factory registered for provider …`. Each engine has its own factory
-type — see [connect a database](/BifrostQL/getting-started/connect-a-database/).
+The `DbConnFactoryResolver.Register` call is required. Without it, the schema load fails with `InvalidOperationException`: `No factory registered for provider 'SqlServer'`. The error appears in the server log soon after startup, and GraphQL requests fail until you add the call. Each engine has its own factory type; see [connect a database](/BifrostQL/getting-started/connect-a-database/).
 
 ## Run
 
@@ -84,11 +89,31 @@ type — see [connect a database](/BifrostQL/getting-started/connect-a-database/
 dotnet run
 ```
 
-Open `http://localhost:5000/graphiql` for the GraphQL playground. The API endpoint is at `http://localhost:5000/graphql`.
+`dotnet new web` writes a random port into `Properties/launchSettings.json`. Open `<url>/graphiql` using the listening URL printed by `dotnet run` (or pin port 5000 with `dotnet run --urls http://localhost:5000`). The API endpoint is at `/graphql` on the same URL.
 
 ## Your first query
 
-If your database has a `users` table, you can query it immediately:
+Run a schema-level check first. This query works on any database:
+
+```graphql
+{
+  _maxQueryRows
+}
+```
+
+With default settings, the server returns the default row ceiling:
+
+```json
+{
+  "data": {
+    "_maxQueryRows": 10000
+  }
+}
+```
+
+To list the generated GraphQL field names for your database's tables, query `{ _dbSchema { graphQlName } }`.
+
+If your database has a `users` table, query it:
 
 ```graphql
 {
@@ -102,7 +127,31 @@ If your database has a `users` table, you can query it immediately:
 }
 ```
 
-Every query uses the paged format: the table name takes `limit`, `offset`, `sort`, and `filter` arguments, and results are nested inside a `data` field.
+Expected response shape:
+
+```json
+{
+  "data": {
+    "users": {
+      "data": [
+        {
+          "userId": 1,
+          "name": "Alice",
+          "email": "alice@example.com"
+        }
+      ]
+    }
+  }
+}
+```
+
+Table row queries use the paged format: each table field accepts `limit`, `offset`, `sort`, and `filter` arguments and returns rows inside a `data` array. Other root fields have different shapes: `<tableName>Aggregate` returns a list of groups, `<tableName>Pivot` returns `JSON`, `_dbSchema` returns table metadata, and `_maxQueryRows` returns an integer.
+
+If the request fails, check the server console:
+
+- `No factory registered for provider 'SqlServer'`: add `DbConnFactoryResolver.Register(...)` before `builder.Build()`.
+- A TLS or certificate validation error from SQL Server: verify `TrustServerCertificate=True` is present for your local development server, or configure a trusted certificate.
+- Connection refused on port 5000: use the listening URL printed by `dotnet run`, or pass `--urls http://localhost:5000`.
 
 ## CLI tool
 
@@ -115,20 +164,17 @@ bifrost schema --connection-string "..."
 bifrost config-generate --connection-string "..."
 ```
 
-`bifrost serve` starts a local GraphQL server without writing any project files. Useful for exploring a database schema before committing to a project structure. It has no authentication, so it binds `127.0.0.1` (widen with `--host`, which prints a warning), answers only `localhost` / `127.0.0.1` / `[::1]` Host headers on that bind, and sends no CORS headers: only the playground it serves can call it from a browser.
+`bifrost serve` starts a local GraphQL server without writing any project files. Use it to explore a database schema before creating a project. It has no authentication, so it binds `127.0.0.1` (widen with `--host`, which prints a warning), answers only `localhost` / `127.0.0.1` / `[::1]` Host headers on that bind, and sends no CORS headers: only the playground it serves can call it from a browser.
 
 ## Next steps
 
-- [Connect a Database](/BifrostQL/getting-started/connect-a-database/) -- SQL Server, PostgreSQL, MySQL, and SQLite wiring
-- [Ready-Made Schemas](/BifrostQL/getting-started/app-schemas/) -- eight sample databases to explore
-- [Example Projects](/BifrostQL/getting-started/examples/) -- runnable samples in the repository
-- [Case Studies](/BifrostQL/case-studies/) -- end-to-end walkthroughs of complete deployments
-- [Schema Generation](/BifrostQL/concepts/schema-generation/) -- how BifrostQL maps database types to GraphQL
-- [Queries](/BifrostQL/guides/queries/) -- filtering, sorting, and pagination
-- [Joins](/BifrostQL/guides/joins/) -- automatic and explicit table joins
-- [Mutations](/BifrostQL/guides/mutations/) -- insert, update, upsert, delete
-- [Module System](/BifrostQL/guides/modules/) -- tenant isolation, auto filters, soft delete, audit columns
-- [Extending BifrostQL](/BifrostQL/guides/extensibility/) -- custom filters, mutation transformers, before-commit hooks, async validation
-- [React Hooks & Components](/BifrostQL/guides/react-hooks/) -- query and mutate from React
-- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/) -- a full admin UI in one component
-- [Desktop App](/BifrostQL/guides/desktop-app/) -- explore any database with `bifrostui`
+- [Connect a Database](/BifrostQL/getting-started/connect-a-database/): SQL Server, PostgreSQL, MySQL, and SQLite wiring
+- [Queries](/BifrostQL/guides/queries/): filtering, sorting, and pagination
+- [Mutations](/BifrostQL/guides/mutations/): insert, update, upsert, and delete
+- [Authentication](/BifrostQL/guides/authentication/): local login, OIDC, and JWT bearer tokens before deploying
+
+### Explore further
+
+- **Schema & relationships**: [Ready-Made Schemas](/BifrostQL/getting-started/app-schemas/), [Joins](/BifrostQL/guides/joins/), [Schema Generation](/BifrostQL/concepts/schema-generation/)
+- **Security & pipeline**: [Module System](/BifrostQL/guides/modules/), [Extending BifrostQL](/BifrostQL/guides/extensibility/), [Case Studies](/BifrostQL/case-studies/)
+- **UI & tooling**: [Desktop App](/BifrostQL/guides/desktop-app/), [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/), [Example Projects](/BifrostQL/getting-started/examples/)

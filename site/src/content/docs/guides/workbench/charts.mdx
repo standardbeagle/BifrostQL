@@ -1,6 +1,6 @@
 ---
-title: "Charts from SQL Aggregate Queries"
-description: "Charts from SQL aggregate queries: bar, line, pie, area and sankey panels bound to a server GROUP BY query, with theme-aware colors and a hard 100-category guard."
+title: "SQL Aggregate Charts in BifrostQL Workbench"
+description: "Build bar, line, pie, area and sankey charts from a server GROUP BY query in the BifrostQL workbench, with grid filters carried over and drill-through."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
@@ -11,35 +11,138 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
   description="Table and dimension pick the GROUP BY, the chart type changes only the drawing, and the saved chart reopens with its configuration intact."
 />
 
-The **chart panel** (recharts) builds charts from SQL aggregate queries: bar,
-line, pie, area, and sankey charts bound to the server
-[aggregate](/BifrostQL/guides/aggregate-queries/) surface. A chart's
-configuration saves as a [saved object](/BifrostQL/concepts/saved-objects/) of
-`type: query`.
+The chart panel plots bar, line, pie, area, and sankey charts from a table's
+server-side [aggregate](/BifrostQL/guides/aggregate-queries/)
+(`<table>Aggregate`) query. All plotted values come from that server query; the
+panel performs no client-side summation over fetched grid rows.
+
+The panel is part of the `BifrostQL.UI` frontend and works in both the desktop
+window (`bifrostui`) and browser sessions against `bifrostui --headless` — it
+only calls GraphQL and `/_saved-objects`, with no dependency on the desktop SQL
+bridge. The standalone `samples/HostedSpa` app does not include it.
+
+A chart configuration saves as a
+[saved object](/BifrostQL/concepts/saved-objects/) of `type: query`. Charts,
+pivots, and saved visual queries share `type: query` and are distinguished by
+their definition's `kind` (`bifrost.chart`, `bifrost.pivot`, or
+`bifrost.visual-query`).
+
+## Create a chart
+
+1. Select **Charts** in the editor header.
+2. Pick a table in **Table**.
+3. Pick a grouping column in **Dimension**. For a sankey chart, set **Type** to
+   **Sankey** first so the **Flow to** picker appears, then choose a different
+   target column.
+4. Set **Measure** to **Count**, **Sum**, **Average**, **Min**, or **Max** (pick
+   a numeric column for any operation other than **Count**). Click **Add
+   measure** to add more series.
+5. Choose **Type** (**Bar**, **Line**, **Pie**, **Area**, or **Sankey**). The
+   preview runs `<table>Aggregate` automatically once a table and required
+   dimension(s) are selected.
+6. Enter a **Chart name** and click **Save chart**. Re-saving an opened chart
+   updates the same saved object instead of creating a duplicate; click
+   **New chart** to start over,
+   or pick a chart from **Open saved chart** to verify that it reloads with the
+   same table, dimensions, measures, and chart type.
 
 ## How a chart is built
 
-A chart configuration is JSON: `{ source, dimensions, measures: [{ column, op }],
-chartType }`. The panel translates it into a **grouped aggregate GraphQL query**
-against the table's `<table>Aggregate` root field, through the query-builder
-helpers (schema-derived names only — no user string is interpolated into
-GraphQL). Dimension values map to the category axis and measures to series.
+A chart definition is a versioned JSON document. The panel validates it with
+`parseChartDefinition` and translates it into a grouped aggregate GraphQL query
+against the table's `<table>Aggregate` root field. Identifiers come only from
+schema-derived selections (validated as GraphQL names) and filter values travel
+as GraphQL variables — no user string is interpolated into the query document.
+Dimension values map to the category axis and measures map to series.
+
+```json
+{
+  "kind": "bifrost.chart",
+  "version": 1,
+  "source": {
+    "kind": "table",
+    "table": "orders",
+    "filter": { "status": { "_eq": "paid" } },
+    "filterType": "TableFilterordersInput"
+  },
+  "dimensions": ["region"],
+  "measures": [{ "op": "sum", "column": "amount" }],
+  "chartType": "bar",
+  "limit": 100
+}
+```
+
+That definition produces the following GraphQL document (formatted here; the
+panel sends it on one line) and variable payload
+(`{"filter": {"status": {"_eq": "paid"}}}`):
+
+```graphql
+query ChartAggregate($filter: TableFilterordersInput) {
+  ordersAggregate(filter: $filter, groupBy: [region]) {
+    region
+    _sum {
+      amount
+    }
+  }
+}
+```
+
+Sample server response:
+
+```json
+{
+  "data": {
+    "ordersAggregate": [
+      { "region": "north", "_sum": { "amount": "12450.00" } },
+      { "region": "south", "_sum": { "amount": "8310.50" } }
+    ]
+  }
+}
+```
+
+### `ChartDefinition` fields
+
+| Field | Type | Required | Valid values and validation behavior |
+|---|---|---|---|
+| `kind` | `"bifrost.chart"` | Yes | Discriminator separating charts from `bifrost.pivot` and `bifrost.visual-query` under `type: query`. Any other value fails validation (`Invalid chart definition.`). |
+| `version` | `1` | Yes | Schema version; any other value fails validation (`Invalid chart definition.`). |
+| `source.kind` | `"table" \| "saved-query"` | Yes | Source kind accepted by the parser. The **Charts** UI sets `"table"` when you pick a table; `"saved-query"` definitions still require `source.table` (and any pre-resolved `filter`/`filterType`) because query generation targets `<table>Aggregate` directly and does not resolve `savedQueryRef`. |
+| `source.table` | `string` | Yes | Schema-derived GraphQL table name (`/^[_A-Za-z][_0-9A-Za-z]*$/`). |
+| `source.filter` | `object` | No | Table filter object passed as the `$filter` variable. |
+| `source.filterType` | `string` | When `filter` is set | Schema-derived filter input type (for example `TableFilterordersInput`). Missing it with a filter set raises `Chart filter is missing its schema-derived type.`. |
+| `source.savedQueryRef` | `string` | No | Optional saved-object id when `source.kind` is `"saved-query"`. |
+| `dimensions` | `string[]` | Yes | Array of GraphQL column names. Saving allows an empty array, but building a query requires at least one column (two distinct columns for `sankey`). |
+| `measures` | `Array<{ op, column? }>` | Yes | Each `op` is `"count"`, `"sum"`, `"avg"`, `"min"`, or `"max"`. Any `op` other than `"count"` requires a GraphQL `column` name. |
+| `chartType` | `string` | Yes | `"bar"`, `"line"`, `"pie"`, `"area"`, or `"sankey"`. Pie and sankey charts plot only the first measure. |
+| `sort` | `"asc" \| "desc"` | No | Accepted on the definition type; not currently emitted in the aggregate query or applied during mapping. |
+| `limit` | `number` | No | Initialized to `100` on new charts; not currently emitted as a `limit` argument on `<table>Aggregate`. |
 
 ### One dimension per chart — two for a sankey
 
 `dimensions` is an array in the stored JSON. Bar, line, pie, and area charts
-group by exactly **one** column (the query builder reads `dimensions[0]`; extra
-slots are ignored, so a saved sankey switched to a bar chart degrades cleanly).
-Save a chart with an empty `dimensions` and the builder raises `Choose a chart
-dimension.`
+group by one column (`dimensions[0]`; extra slots are ignored, so a saved sankey
+switched to a bar chart degrades cleanly). `saveChart` validates through
+`parseChartDefinition`, which accepts an empty `dimensions` array;
+`buildChartAggregateQuery` raises `Choose a chart dimension.` when `dimensions`
+is empty, and `ChartPane` waits until a table and dimension are selected before
+issuing a query (showing `Choose a table and dimension to preview a server
+aggregate.`).
 
-A **sankey** is the two-dimension exception: it draws the flow between a source
-and a target category (the builder's **Flow to** picker), and the aggregate
-query groups by **both** columns. The source and target sides get separate
-nodes even when a category name appears on both — collapsing them would draw a
-cycle a sankey cannot lay out. Flow width comes from the first measure; null or
-non-positive flow values are dropped, and a `NULL` target category renders as
-the explicit null node, so unconverted flows stay visible.
+A sankey chart is the two-dimension exception: it draws the flow between a
+source and a target category (the builder's **Flow to** picker), and the
+aggregate query groups by both columns. `buildChartAggregateQuery` validates the
+pair and raises:
+
+- `A sankey chart needs a source and a target dimension.` when fewer than two
+  dimensions are supplied.
+- `Choose two different sankey dimensions.` when the source and target columns
+  are the same.
+
+The source and target sides get separate nodes even when a category name appears
+on both — collapsing them would draw a cycle a sankey cannot lay out. Flow width
+comes from the first measure; null or non-positive flow values are dropped, and
+a `NULL` target category renders as the explicit `(null)` node, so unconverted
+flows stay visible.
 
 <DemoVideo
   scene="workbench-sankey"
@@ -48,24 +151,28 @@ the explicit null node, so unconverted flows stay visible.
 />
 
 Each measure selects `_count` or a `_sum` / `_avg` / `_min` / `_max` group over
-one column. The aggregate surface takes `filter` and `groupBy` only — it has no
-pagination arguments, so a chart query carries no `limit`.
+one column. The chart query sends `filter`, `groupBy`, and `limit: 101`: one
+group past the 100-category cap, so the client can tell a chart that fits from
+one the server would otherwise cut at its default 100-group window.
 
 ## From the grid to a chart — and back
 
-Exploration and charting are one loop, in both directions:
+The grid and query builder can open a chart, and supported chart types can
+filter the grid:
 
 - **Grid → chart.** The grid toolbar's **Visualize** button opens the chart
   panel already pointed at the current table, and the chart's aggregate query
-  carries the grid's **active column filters** — the totals match the filtered
-  grid you just left. The query builder has the same button for one-table,
-  join-free designs, carrying the designer's criteria.
+  carries the grid's active column filters so the totals match the filtered grid
+  you just left. Changing **Table** in the chart panel clears the seeded filter.
+  The visual query builder has the same **Visualize** button; it is enabled
+  once you have run the query and the design has one table with no joins, and
+  it carries the designer's criteria as GraphQL filter variables.
 - **Chart → grid (drill-through).** Click a bar, a pie slice, or a sankey band
   and the data grid opens at `/<table>?cf=…` filtered to what you clicked — the
-  same `cf` URL parameter the grid already treats as its filter source of
-  truth. A sankey band drills to **both** dimensions at once; the `(null)` node
-  drills to the grid's `_null` operator, since it is a label for SQL `NULL`,
-  not a text value.
+  same `cf` URL parameter the grid already treats as its filter source of truth.
+  Line and area charts do not have click drill-through handlers. A sankey band
+  drills to both dimensions at once; the `(null)` node drills to the grid's
+  `_null` operator, since it is a label for SQL `NULL`, not a text value.
 
 <DemoVideo
   scene="workbench-visualize"
@@ -73,29 +180,25 @@ Exploration and charting are one loop, in both directions:
   description="Filter the posts grid from the column menu, click Visualize, and the chart builder opens pre-populated — the aggregate carries the grid's filter, nothing is retyped."
 />
 
-## Server-side values only
-
-Every value a chart renders comes from a server grouped-aggregate query; the
-panel performs **no client-side summation** over fetched page rows. Clicking
-**Visualize** on the grid with an active column filter produces a chart whose
-aggregate query carries that same filter, so the rendered totals match the
-filtered SQL.
-
 ## Edge handling
 
-- **High cardinality.** A dimension with thousands of distinct values does not
-  freeze the UI. The result-mapping step caps categories at
-  `MAX_CHART_CATEGORIES` (100) and raises `Too many categories (maximum 100).
-  Refine the chart filter.` before any renderer receives a row. The guard raises
-  a hard error; tighten the filter to bring the group count under the cap.
-- **NULL dimensions** render with an explicit label, distinct from the empty
-  string.
-- **Empty result** renders a friendly empty state, not a blank canvas.
+- **High cardinality.** The chart asks for 101 groups. When more than 100 come
+  back, the chart shows `Too many categories (maximum 100). Refine the chart
+  filter.` (or `Too many flows (maximum 100). Refine the chart filter.` for
+  sankey charts) instead of drawing the first 100. A model whose
+  [`max-query-rows`](/BifrostQL/reference/metadata-keys/) ceiling is 100 or
+  lower clamps the request, and the chart then shows at most that many groups
+  without the error.
+- **NULL dimensions.** `NULL` group keys render with the `(null)` label,
+  distinct from the empty string (`""`).
+- **Empty result.** Displays `No data matches this chart.`
 
 ## Theming
 
-Chart colors resolve from theme tokens, so charts render correctly in both light
-and dark themes rather than from hard-coded hex values.
+Chart series take their colors from CSS theme tokens (`--accent-action`,
+`--accent-success`, `--accent-warning`, and `--text-secondary`), with
+`--ui-border` for cartesian grid lines and `--text-secondary` for axes and
+sankey labels, so charts follow the active light or dark theme.
 
 ## Related
 

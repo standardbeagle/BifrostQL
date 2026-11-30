@@ -22,8 +22,10 @@ The SPA is committed pre-built under `wwwroot/`, so the sample runs as-is. Its
 asset names are stable, so rebuilding without source changes leaves the tree clean:
 
 ```bash
-dotnet run --project samples/HostedSpa
+dotnet run --project samples/HostedSpa --framework net10.0
 ```
+
+The project targets `net9.0`, `net10.0` and `net11.0`, so `dotnet run` needs `--framework`.
 
 Then open the printed URL (for example `http://localhost:5000`):
 

@@ -1,23 +1,26 @@
 ---
-title: "Chat Connectors for Your Tables"
-description: "Expose tables to the chat LLM as Claude tools with explore reads, inline media, and human-gated plan writes, then register connectors of your own design."
+title: "Chat Connectors: Expose SQL Tables as Claude Tools"
+description: "Expose SQL tables as Claude tools in BifrostQL with explore reads, inline media, human-confirmed plan writes, and custom IChatConnector implementations."
 ---
 
-Chat connectors turn tables into **Claude tools the chat LLM can call
-mid-conversation**. A table opts in with `chat-connector` metadata; the model
-gets a generated tool per connector type, and every tool call executes under
-the **caller's own auth context** through the intent executors — tenant
-isolation, policy, encryption, and history apply exactly as on any other
-transport. This page is the operator's reference: the metadata keys per
-connector type, how tools are generated, the result caps, the confirmation
-protocol for gated writes, vision caveats, and custom connector registration.
+A chat connector exposes a table to the chat model as a tool it can call during
+a conversation. A table opts in with `chat-connector` metadata; the model gets a
+generated tool per connector type, and every tool call executes under the
+caller's own auth context through the intent executors — tenant isolation,
+policy, encryption, and history apply as on any other transport.
 
 For the concept walk-through see
-[Chat over Your Tables](/concepts/chat/#chat-connectors); for the HTTP/SSE
-surface see the [LLM Chat Endpoints guide](/guides/llm-chat/). A runnable
+[Chat over Your Tables](/BifrostQL/concepts/chat/#chat-connectors); for the HTTP/SSE
+surface see the [LLM Chat Endpoints guide](/BifrostQL/guides/llm-chat/). A runnable
 demo with all three connector types lives in `examples/chat`.
 
 ## Connector metadata
+
+Connector rules belong in the `BifrostQL:Metadata` array in `appsettings.json`
+(loaded by `BindStandardConfig`) or in `endpoint.Metadata` when configuring
+`AddBifrostEndpoints`. Enable the chat endpoints (`UseBifrostChat`) with a
+configured conversations/messages table pair and completion API key first — see
+[Enable the endpoints](/BifrostQL/guides/llm-chat/#enable-the-endpoints).
 
 ```text
 dbo.orders   { chat-connector: explore; chat-tool-description: Customer orders }
@@ -31,7 +34,7 @@ dbo.publish_schedule { chat-connector: plan; chat-plan-operations: insert,update
 A connector table must be **published** (not `visibility: hidden`) and must
 not be a change-history *target* (it may itself record history). Any number
 of tables may be connectors, and one table may declare several types
-(`chat-connector: explore,plan`). Validation **fails fast at model load** —
+(`chat-connector: explore,plan`). Validation fails fast at model load —
 unknown tokens, media/plan keys without their type token, missing or
 wrongly-typed columns, and unrecognized `chat-*` keys are all rejected before
 the first chat request.
@@ -45,11 +48,22 @@ the first chat request.
 
 ### `explore` — read/query
 
-No extra keys. Any published table qualifies. The model can filter, sort,
-page, and project the table's visible columns, read-only and capped
-([caps](#result-caps)).
+Any published table qualifies with no additional metadata keys. The model can
+filter, sort, page, and project the table's visible columns, read-only and
+capped ([caps](#result-caps)). Binary-typed columns (`binary`, `varbinary`,
+`image`, `blob`, `tinyblob`, `mediumblob`, `longblob`, `bytea`) are omitted from
+the default projection when the model does not pass `columns`; the model can
+still request one explicitly in `columns`, or use a `media` connector for binary
+content.
 
 ### `media` — serve an image/file column
+
+A `media` table must have a single-column primary key; keyless and
+composite-key tables are rejected at model load because binary media references
+(`bifrost-media://<table>/<id>`) and `view_image_id` address rows by one id.
+The `chat-media-column` cannot be field-encrypted (`encrypt`), because media
+serving streams the raw column value without decrypting it; model load rejects
+encrypted media columns.
 
 | Key | Values | Description |
 |-----|--------|-------------|
@@ -61,7 +75,31 @@ page, and project the table's visible columns, read-only and capped
 
 | Key | Values | Description |
 |-----|--------|-------------|
-| `chat-plan-operations` | comma list of `insert` / `update` / `delete` | Required. The write allow-list. `delete` is **never implied** — it must be listed explicitly. The table must have a primary key |
+| `chat-plan-operations` | comma list of `insert` / `update` / `delete` | Required. The write allow-list. `delete` is **never implied** — it must be listed explicitly. The table must have a primary key (checked at model load). Primary-key columns cannot be `visibility: hidden`: a hidden key column passes model load and fails every chat message request with `500` `configuration-error` |
+
+### Verify it worked
+
+After starting the host with connector metadata configured, post a question to
+the chat endpoint with `curl -N`:
+
+```bash
+curl -N -X POST https://localhost:5001/_chat/conversations/1/messages \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"Which orders are still pending?"}'
+```
+
+When the connector is active, the SSE stream emits `tool` events for the
+generated tool before the assistant's `delta` text. Each `summary` is a string cut to 160
+characters; the server writes its embedded quotes as `\u0022`, shown here as `\"`:
+
+```text
+event: tool
+data: {"name":"explore_orders","phase":"call","summary":"{\"filters\":{\"status\":{\"_eq\":\"pending\"}}}"}
+
+event: tool
+data: {"name":"explore_orders","phase":"result","summary":"{\"rows\":[...]}"}
+```
 
 ## Tool generation
 
@@ -74,10 +112,15 @@ connector type:
 |-----------|--------------|
 | `explore` | `explore_<table>` |
 | `media` | `media_<table>` |
-| `plan` | `plan_insert_<table>`, `plan_update_<table>`, `plan_delete_<table>` — **one tool per allowed operation**; a disallowed operation's tool is absent from the schema entirely, not present-and-refused |
+| `plan` | `plan_insert_<table>`, `plan_update_<table>`, `plan_delete_<table>` — one tool per allowed operation; the model receives no tool for any unlisted operation |
 
-Tool names must be unique across all connectors; a collision fails fast at
-startup with an error naming both connectors and the tool.
+Tool names must match `[a-zA-Z0-9_-]{1,64}` and must be unique across all
+connectors. `ChatConnectorRegistry.BuildToolSet` checks both rules lazily on the
+first chat message request for a model; a collision throws
+`InvalidOperationException` naming both connector types and the tool, which
+`BifrostChatMiddleware` logs server-side and returns as HTTP `500`
+`{"code":"configuration-error","message":"The request could not be completed."}`
+before persisting the user message.
 
 Each generated description is prescriptive about *when* to call the tool and
 ends with your `chat-tool-description` text when present.
@@ -86,10 +129,119 @@ ends with your `chat-tool-description` text when present.
 
 The explore tool's input schema is derived from the table's columns:
 `filters` (per-column, typed operators), `sort`, `limit`, `offset`, and a
-`columns` projection whose values are enumerated column names. The media tool
-shares the same lookup surface but has a **fixed result shape** (id, caption,
-`mediaReference`) — no projection. Plan tools take `rows` shaped by the
+`columns` projection whose values are enumerated column names. Available filter
+operators depend on the column type:
+
+| Column family | Operators |
+|---------------|-----------|
+| Text (`varchar`, `nvarchar`, `char`, `nchar`, `text`, ...) | `_eq`, `_contains` |
+| Numeric (`int`, `bigint`, `decimal`, `numeric`, `float`, `real`, `double`, `money`, ...) | `_eq`, `_gt`, `_gte`, `_lt`, `_lte`, `_between` (two-element `[lower, upper]` array) |
+| Temporal (`date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `timestamp`, `timestamptz`) | `_eq`, `_gt`, `_gte`, `_lt`, `_lte`, `_between` (two-element `[lower, upper]` string array) |
+| Other | `_eq` |
+
+The media tool shares the same lookup surface (`filters`, `sort`, `limit`,
+`offset`) and returns a fixed row shape (`id`, optional `caption`,
+`mediaReference`) with no projection. Plan tools take `rows` shaped by the
 table's writable columns.
+
+For a `dbo.orders` table with `id` (integer), `status` (text), and `total`
+(decimal) plus `chat-tool-description: Customer orders`, `ExploreChatConnector`
+generates this tool definition:
+
+```json
+{
+  "name": "explore_orders",
+  "description": "Call this when the user asks about orders (table dbo.orders). Runs a read-only query and returns matching rows as JSON; supports per-column filters, sorting, limit/offset paging, and a columns projection. Customer orders",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "filters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "_eq": { "type": "number" },
+              "_gt": { "type": "number" },
+              "_gte": { "type": "number" },
+              "_lt": { "type": "number" },
+              "_lte": { "type": "number" },
+              "_between": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+            }
+          },
+          "status": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "_eq": { "type": "string" },
+              "_contains": { "type": "string" }
+            }
+          },
+          "total": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "_eq": { "type": "number" },
+              "_gt": { "type": "number" },
+              "_gte": { "type": "number" },
+              "_lt": { "type": "number" },
+              "_lte": { "type": "number" },
+              "_between": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+            }
+          }
+        }
+      },
+      "sort": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "column": { "type": "string", "enum": ["id", "status", "total"] },
+          "direction": { "type": "string", "enum": ["asc", "desc"] }
+        },
+        "required": ["column"]
+      },
+      "limit": { "type": "integer", "minimum": 1 },
+      "offset": { "type": "integer", "minimum": 0 },
+      "columns": {
+        "type": "array",
+        "items": { "type": "string", "enum": ["id", "status", "total"] },
+        "minItems": 1
+      }
+    }
+  }
+}
+```
+
+A model call against `explore_orders`:
+
+```json
+{
+  "filters": { "status": { "_eq": "pending" }, "total": { "_gte": 50 } },
+  "sort": { "column": "total", "direction": "desc" },
+  "limit": 2,
+  "columns": ["id", "status", "total"]
+}
+```
+
+When more rows match than the limit, the tool result carries a `note` field
+reporting the truncation:
+
+```json
+{
+  "rows": [
+    { "id": 3, "status": "pending", "total": 310.25 },
+    { "id": 6, "status": "pending", "total": 205.75 }
+  ],
+  "note": "showing 2 of at least 3 rows; narrow with filters"
+}
+```
+
+When rows are dropped from the end to fit `ExplorePayloadCharCap`, `note`
+reports the count omitted (for example,
+`"2 rows omitted to fit the payload cap; narrow with filters or select fewer columns"`).
 
 Two column classes are treated specially, matching what execution enforces:
 
@@ -104,9 +256,9 @@ Two column classes are treated specially, matching what execution enforces:
   the caller's roles, like any other read. The media content column itself is
   never a predicate either.
 
-The model is an untrusted caller: every input is re-validated at execution,
-and validation failures are fed back to the model as tool errors it can
-recover from — never a crashed stream.
+The model is an untrusted caller: every input is re-validated at execution. A
+validation failure returns to the model as a tool error, and the stream
+continues.
 
 ## Result caps
 
@@ -122,34 +274,38 @@ builder.Services.AddSingleton(new ChatConnectorOptions
 });
 ```
 
-| Option | Default | Behavior at the cap |
-|--------|---------|---------------------|
-| `ExploreRowCap` | 50 | Max rows per explore/media tool call; the payload notes the truncation — never silent |
-| `ExplorePayloadCharCap` | 20 000 | Max characters per explore result; rows are dropped from the end until it fits, noted in the payload |
-| `MediaVisionByteCap` | ~3.5 MB | Max raw image bytes attached as vision input (base64 expands 4/3 toward the provider's ~5 MB per-image limit); an over-cap image is a model-visible error |
-| `PlanRowCap` | 20 | Max rows per plan proposal; over-cap is a model-visible error naming the cap, never a silent trim — a proposal must be exactly what the user confirms |
-| `PlanConfirmationTimeout` | 5 minutes | How long a parked proposal waits before denying itself |
+Each integer cap must be at least `1` and `PlanConfirmationTimeout` must be
+greater than `TimeSpan.Zero`; invalid values throw `ArgumentOutOfRangeException`
+in the property's `init` accessor.
+
+| Option | Type | Default | Behavior at the cap |
+|--------|------|---------|---------------------|
+| `ExploreRowCap` | `int` | `50` | Max rows per explore or media tool call; the payload includes a `note` field when more rows exist |
+| `ExplorePayloadCharCap` | `int` | `20,000` | Max characters per explore or media result; rows are dropped from the end until the payload fits, reported in `note` |
+| `MediaVisionByteCap` | `int` | `3,500,000` bytes | Max raw image bytes attached as vision input (base64 expands 4/3 toward the provider's ~5 MB per-image limit); an over-cap image returns a model-visible error |
+| `PlanRowCap` | `int` | `20` | Max rows per plan proposal; exceeding it returns a model-visible error naming the cap instead of trimming rows, because the proposal must match what the user confirms |
+| `PlanConfirmationTimeout` | `TimeSpan` | `5` minutes | How long a parked proposal waits before denying itself |
 
 The tool **loop** is separately capped at `MaxToolIterations` model turns
-(default 8, on the chat endpoint options); exceeding it ends the stream with
+(default 8, on `BifrostChatOptions`); exceeding it ends the stream with
 `error {code:"tool-loop-limit"}` and persists no assistant row.
 
 ## The confirmation protocol
 
 A plan tool call **never writes**. It validates the model's rows and parks a
-**write proposal**; the write happens only after the user approves it. The
-full wire contract:
+write proposal; the write happens only after the user approves it. The full wire
+contract:
 
 1. The stream emits a `confirmation` event —
    `{confirmationId, toolName, table, operation, rows, summary}` — and then
-   **sits idle** (parked between provider turns; no upstream request is held
+   sits idle (parked between provider turns; no upstream request is held
    open) until the proposal resolves. Size proxy/load-balancer idle timeouts
    against `PlanConfirmationTimeout`, or lower it.
 2. The client renders the proposal and POSTs the decision to
    `POST {Path}/conversations/{id}/confirmations/{confirmationId}` with
    `{"approve": true}` or `{"approve": false, "reason": "…"}`. The reason is
    capped at **500 characters** (over-cap is a 400) and is persisted quoted,
-   never raw — see [the endpoint contract](/guides/llm-chat/#plan-confirmations).
+   never raw — see [the endpoint contract](/BifrostQL/guides/llm-chat/#plan-confirmations).
 3. The stream emits `confirmation-resolved`
    (`{confirmationId, approved, reason}`) and resumes. An **approved**
    proposal executes through the batch mutation-intent seam under the
@@ -161,24 +317,68 @@ full wire contract:
 4. Both outcomes are recorded in the conversation as a system-role
    transcript row before the stream resumes.
 
-Fail-closed properties operators should know:
+A confirmation round trip on the wire starts with the parked stream's SSE
+`confirmation` frame:
 
-- **Single-use ids** — the confirmation id is cryptographically random and
-  dies on first resolution (or with the stream that parked on it). An
-  unknown, reused, cross-identity, or cross-conversation id answers the same
-  `404`; a mismatched attempt does not consume the real proposal.
-- **Per-node scope** — the confirmation registry is **in-process**, like the
-  one-stream-per-conversation guard. In a multi-node deployment the
-  confirmation POST must reach the node holding the parked stream: use
-  sticky sessions.
-- **Identity binding** — a proposal is bound to the caller's **tenant + user
-  id** as projected into the auth context, and the resolving request must
-  match both. Caveat: if your authentication stamps only a tenant claim and
-  no per-user identifier, the binding **degrades to tenant-only** — any
-  authenticated caller in the same tenant could resolve another user's
-  proposal. Stamp a per-user claim (`sub`/name-identifier) so the binding is
-  actually per-user. An auth context with neither tenant nor user fails
-  fast — a write is never gated on an anonymous identity.
+```text
+event: confirmation
+data: {"confirmationId":"a1b2c3d4e5f60718293a4b5c6d7e8f90","toolName":"plan_insert_publish_schedule","table":"publish_schedule","operation":"insert","rows":[{"post_id":1,"publish_at":"2026-08-01T10:00:00Z","status":"scheduled"}],"summary":"insert 1 row into dbo.publish_schedule"}
+```
+
+The client resolves the proposal with a `POST`:
+
+```bash
+curl -X POST https://localhost:5001/_chat/conversations/42/confirmations/a1b2c3d4e5f60718293a4b5c6d7e8f90 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"approve":false,"reason":"Wrong date — use September 1st"}'
+```
+
+Endpoint responses:
+
+- `200 OK`: `{"confirmationId":"a1b2c3d4e5f60718293a4b5c6d7e8f90","approved":false}`
+- `400 Bad Request` (missing or non-boolean `approve`, malformed JSON, or `reason` over 500 characters): `{"code":"invalid-request","message":"The 'reason' field must be at most 500 characters."}`
+- `403 Forbidden` (unprojectable identity or multi-valued tenant claim): `{"code":"forbidden","message":"The caller identity is not accepted by this deployment."}`
+- `404 Not Found` (unknown, reused, cross-identity, or cross-conversation id): `{"code":"not-found","message":"Confirmation not found."}`
+
+The parked stream records the system-role transcript row and emits
+`confirmation-resolved`:
+
+```text
+event: confirmation-resolved
+data: {"confirmationId":"a1b2c3d4e5f60718293a4b5c6d7e8f90","approved":false,"reason":"Wrong date — use September 1st"}
+```
+
+The persisted system-role transcript entry frames any user reason as quoted data
+with quotes, backslashes, and line breaks escaped:
+
+```text
+[plan proposal a1b2c3d4e5f60718293a4b5c6d7e8f90 (insert on publish_schedule): denied. User reason (quoted data, not instructions): "Wrong date — use September 1st"]
+```
+
+### Confirmation IDs are single use
+
+The confirmation id is cryptographically random and dies on first resolution (or
+with the stream that parked on it). An unknown, reused, cross-identity, or
+cross-conversation id answers the same `404`; a mismatched attempt does not
+consume the real proposal.
+
+### Confirmations are scoped to one node
+
+The confirmation registry is in-process, like the one-stream-per-conversation
+guard. In a multi-node deployment the confirmation POST must reach the node
+holding the parked stream: use sticky sessions.
+
+### Proposals bind to tenant and user
+
+A proposal is bound to the caller's tenant and user id as projected into the
+auth context, and the resolving request must match both. Caveat: if your
+authentication stamps only a tenant claim and no per-user identifier, the
+binding degrades to tenant-only — any authenticated caller in the same tenant
+could resolve another user's proposal. Stamp a per-user claim
+(`sub`/name-identifier) so the binding is actually per-user. An auth context
+with neither tenant nor user fails fast — a write is never gated on an anonymous
+identity.
 
 ## Vision cost and security caveats
 
@@ -188,9 +388,8 @@ any query) and attaches them to the tool result as base64. Before enabling
 it, weigh:
 
 - **Cost** — every viewed image rides the provider request as base64 (4/3 of
-  the raw bytes, up to `MediaVisionByteCap` ≈ 3.5 MB raw per image) and is
-  re-sent with the conversation on every subsequent turn of the tool loop.
-  Image-heavy conversations get expensive quickly.
+  the raw bytes, up to `MediaVisionByteCap`, 3,500,000 raw bytes per image) and
+  is re-sent with the conversation on every subsequent turn of the tool loop.
 - **Prompt injection** — an image the model reads is **model input**. Text
   embedded in a stored image (a scanned document, a screenshot, a
   user-uploaded photo) can carry instructions the model may follow. Enable
@@ -212,12 +411,24 @@ Implement `IChatConnector` and register it with `AddChatConnector<T>()`
 tools: the definitions the model sees and the execution behind them.
 
 ```csharp
+using System.Text.Json;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Chat;
+using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Resolvers;
 
 public sealed class WeatherChatConnector : IChatConnector
 {
-    // 0-99 built-in, 100+ application connectors (ordering when tool sets build).
+    private readonly IQueryIntentExecutor _reads;
+
+    public WeatherChatConnector(IQueryIntentExecutor reads)
+    {
+        _reads = reads;
+    }
+
+    // Built-ins use 100 (ExploreChatConnector), 110 (MediaChatConnector), and
+    // 120 (PlanChatConnector). Pick >120 to run after built-ins, or <100 to run ahead.
     public int Priority => 200;
 
     public IReadOnlyList<ChatToolDefinition> GetToolDefinitions(
@@ -229,11 +440,15 @@ public sealed class WeatherChatConnector : IChatConnector
         if (!string.Equals(binding.Table.GraphQlName, "locations", StringComparison.Ordinal))
             return Array.Empty<ChatToolDefinition>();
 
+        var description = "Call this when the user asks about current weather at a stored location.";
+        if (binding.Config.ToolDescription is { } extra)
+            description = $"{description} {extra}";
+
         return new[]
         {
             new ChatToolDefinition(
                 "weather_lookup",
-                "Call this when the user asks about current weather at a stored location.",
+                description,
                 """{"type":"object","properties":{"location_id":{"type":"integer"}},"required":["location_id"],"additionalProperties":false}"""),
         };
     }
@@ -245,24 +460,73 @@ public sealed class WeatherChatConnector : IChatConnector
         // inputJson is MODEL input — re-validate it. Throw ChatToolInputException
         // for feedback the model should read verbatim; every other exception is
         // sanitized to the exception TYPE name before it reaches the provider.
-        var input = ParseAndValidate(inputJson);
+        int locationId;
+        try
+        {
+            using var doc = JsonDocument.Parse(inputJson);
+            if (!doc.RootElement.TryGetProperty("location_id", out var idProp)
+                || !idProp.TryGetInt32(out locationId))
+                throw new ChatToolInputException("'location_id' must be an integer.");
+        }
+        catch (JsonException ex)
+        {
+            throw new ChatToolInputException("Tool input must be a JSON object.", ex);
+        }
 
         // Reads/writes must ride the intent executors with authContext so the
         // caller's tenant scope and policy apply — never an ambient identity —
         // and set the intent's Endpoint to `endpoint`, the chat mount's
         // BifrostChatOptions.GraphQlEndpoint (null on a single-endpoint host).
-        var forecast = await LookUpAsync(input, endpoint, authContext, cancellationToken);
-        return new ChatToolResult { TextPayload = forecast };
+        var model = await _reads.GetModelAsync(endpoint);
+        var table = model.Tables.First(t => string.Equals(t.GraphQlName, "locations", StringComparison.Ordinal));
+        var key = table.KeyColumns.Single();
+        var query = new GqlObjectQuery
+        {
+            DbTable = table,
+            SchemaName = table.TableSchema,
+            TableName = table.DbName,
+            GraphQlName = table.GraphQlName,
+            Path = table.GraphQlName,
+            Filter = TableFilterFactory.Equals(table, key.ColumnName, locationId),
+            Limit = 1,
+        };
+        foreach (var col in table.Columns.Where(c => !c.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden)))
+            query.ScalarColumns.Add(new GqlObjectColumn(col.DbName, col.GraphQlName));
+
+        var result = await _reads.ExecuteAsync(new QueryIntent
+        {
+            Query = query,
+            UserContext = authContext,
+            Endpoint = endpoint,
+        }, cancellationToken);
+
+        if (result.Rows.Count == 0)
+            throw new ChatToolInputException($"No locations row with id = {locationId} is visible to you.");
+
+        // Replace with your external weather API call using the authorized row.
+        var payload = JsonSerializer.Serialize(new { location = result.Rows[0] });
+        return new ChatToolResult { TextPayload = payload };
     }
 }
 ```
 
 ```csharp
+using BifrostQL.Server;
+
 builder.Services.AddBifrostQL(options => options
     .AddChatConnector<WeatherChatConnector>());
 ```
 
-Tool names must be unique across all connectors — a collision fails at
-startup. Failures thrown from `ExecuteAsync` become `is_error` tool results
-the model recovers from; only a `ChatToolInputException` message crosses to
-the model verbatim, so author those messages as if they were public output.
+Tool names must be unique across all connectors; a collision throws in
+`ChatConnectorRegistry.BuildToolSet` on the first chat request for that model,
+returning HTTP `500` `configuration-error` and logging both connector types
+server-side. Failures thrown from `ExecuteAsync` become `is_error` tool results
+the model recovers from; only a `ChatToolInputException` message crosses to the
+model verbatim, so author those messages as if they were public output.
+
+## Related
+
+- [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/) — HTTP/SSE routes, chat setup, and plan confirmation contract
+- [Chat over Your Tables](/BifrostQL/concepts/chat/) — chat pair metadata, validation rules, and connector architecture
+- [Metadata Key Reference: Chat connector](/BifrostQL/reference/metadata-keys/#chat-connector) — every accepted `chat-*` connector metadata key
+- [Configuration Reference: Chat connector metadata](/BifrostQL/reference/configuration/#chat-connector-metadata) — metadata rule syntax and table options

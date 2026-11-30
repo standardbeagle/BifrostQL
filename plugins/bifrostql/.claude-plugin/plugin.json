@@ -1,0 +1,12 @@
+{
+  "name": "bifrostql",
+  "description": "Skills for BifrostQL consumers: the generated GraphQL contract, host setup and metadata, and a feature-verification workflow backed by CI-checked reference pages.",
+  "version": "0.4.32",
+  "author": {
+    "name": "Standard Beagle",
+    "url": "https://github.com/standardbeagle"
+  },
+  "homepage": "https://dev.standardbeagle.com/BifrostQL/",
+  "repository": "https://github.com/standardbeagle/BifrostQL",
+  "license": "MIT"
+}

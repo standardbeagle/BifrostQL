@@ -1,20 +1,20 @@
 ---
-title: "Mutation Hooks: Timing, Applicability, and Soft-Delete"
-description: "When before-commit and in-transaction mutation hooks run, how to read a generated insert id inside the transaction, how AppliesTo decides which tables a hook is called for, and how soft-delete's DELETE-to-UPDATE rewrite changes what later code sees."
+title: "BifrostQL Mutation Hooks: Timing, AppliesTo & Soft Delete"
+description: "Write C# before-commit and in-transaction mutation hooks in BifrostQL: read generated insert IDs, scope tables with AppliesTo, and handle soft-delete rewrites."
 ---
 
-BifrostQL gives host code three places to act on a write. Three of their behaviours are easy to misread, and each one costs either correctness or performance when it is. This page states them from the code.
+Use a mutation hook to write a dependent row in the same transaction as an insert, veto a write before SQL runs, or react after commit. BifrostQL gives host code four seams to act on a write. Three of their behaviours are easy to misread, and each one costs correctness or performance when it is.
 
 | Seam | Interface | Runs | Can abort? |
 |------|-----------|------|-----------|
 | Mutation transformer | `IMutationTransformer` | Before any SQL, in priority order | Yes (returned `Errors`) |
 | Before-commit hook | `IBeforeCommitMutationHook` | Inside the transaction, immediately **before** the write | Yes (returned errors or a throw) |
-| In-transaction hook | `IInTransactionMutationHook` | Inside the transaction, immediately **after** the write | Yes (a throw) |
-| Mutation observer | `IMutationObserver` | After commit | No (failures are logged and swallowed) |
+| In-transaction hook | `IInTransactionMutationHook` (`IInTransactionSetMutationHook` for set writes) | Inside the transaction, immediately **after** the write | Yes (a throw) |
+| Mutation observer | `IMutationObserver` | After commit | No (failures are swallowed) |
 
-All four interfaces live in `BifrostQL.Core.Modules`.
+All of these interfaces live in `BifrostQL.Core.Modules`.
 
-## 1. Insert ids are knowable inside the transaction
+## Read a generated insert id inside the transaction
 
 A before-commit hook cannot see a generated id: it runs before the `INSERT`, and the pipeline passes it `Result = null`. A post-commit observer can see the id, but the transaction has already committed, so anything it writes is not atomic with the row.
 
@@ -38,7 +38,7 @@ The ambient state in this phase:
 | `MutationState` | Per-action scratchpad shared with the same action's before-commit phase |
 | `TransactionState` | Scratchpad shared by every action of the transaction (a batch's rows, a tree's nodes) |
 
-The hook runs on every write path that executes a per-row write: single-row insert, update and delete (soft and hard); every row of a batch mutation; and every node of a nested tree mutation. It does **not** run when the approval gate diverts a write into a pending change (no write happened), or on a path that refuses or skips per-row hooks (see section 2).
+The hook runs on every write path that executes a per-row write: single-row insert, update and delete (soft and hard); every row of a batch mutation; and every node of a nested tree mutation. It does **not** run when the approval gate diverts a write into a pending change (no write happened), or on a path that refuses or skips per-row hooks (see [Limit a hook to specific tables with AppliesTo](#limit-a-hook-to-specific-tables-with-appliesto)).
 
 ### Example: create a dependent row with the new id
 
@@ -92,47 +92,82 @@ public sealed class OrderTimelineHook : IInTransactionMutationHook
 
 **A throw rolls the write back.** The hook composite does not catch, so the exception leaves the transaction scope and the pipeline rolls back the `INSERT` together with anything the hook already wrote. Throw `BifrostExecutionError` to choose the message; any other exception type is wrapped as a database error.
 
-**Set `ErrorCode` to give the refusal a code.** A `BifrostExecutionError` thrown by a hook, or a
-transformer result carrying `Errors` and `ErrorCode`, reaches a `/graphql` client with that code
-in `errors[].extensions.code` and the message unchanged, on single-row writes and `_batch` alike.
-When several transformers refuse one write, the message joins their errors with `; ` and the code
-is the first refuser's.
-A client branches on the code instead of matching message text:
+**Set `ErrorCode` to give the refusal a code.** A `BifrostExecutionError` thrown by a hook, or a transformer result carrying `Errors` and `ErrorCode`, reaches a `/graphql` client with that code in `errors[].extensions.code` and the message unchanged, on single-row writes and `_batch` alike. Set `ErrorCode` on a refusing `MutationTransformResult` directly:
+
+```csharp
+return new MutationTransformResult
+{
+    MutationType = mutationType,
+    Data = data,
+    Errors = new[] { "The booking was refused." },
+    ErrorCode = "BOOKING_REFUSED",
+};
+```
+
+`MutationTransformersWrap.TransformAsync` stops at the first transformer that returns non-empty `Errors`; later transformers do not run. The error message joins that single transformer's `Errors` array with `; `, and `extensions.code` carries its `ErrorCode`. A client branches on the code instead of matching message text:
 
 ```json
 { "errors": [ { "message": "The booking was refused.",
                 "extensions": { "code": "BOOKING_REFUSED" } } ] }
 ```
 
-A `BifrostExecutionError` without a code answers `BIFROST_EXECUTION_ERROR`. Any other exception a
-hook throws answers `DATABASE_ERROR` with a generic message.
+A `BifrostExecutionError` without a code answers `BIFROST_EXECUTION_ERROR`. Any other exception a hook throws answers `DATABASE_ERROR` with a generic message.
 
-### Registration
+## One call per write: IInTransactionSetMutationHook
 
-Register hooks as DI services. The pipeline resolves the composites `BeforeCommitMutationHooks` and `InTransactionMutationHooks`, which `AddBifrostQL` registers as **singletons** built from every registered `IBeforeCommitMutationHook` / `IInTransactionMutationHook`. Register yours as a singleton too, so the singleton composite does not capture a scoped instance:
+Available since NuGet `0.4.819` (`v0.4.29`). A hook that writes a sibling row per written row costs one statement per row when it is called once per row. Implement `IInTransactionSetMutationHook` instead and it is called **once per write**, after the write and before commit, on the write's connection and transaction, with every written row in row order. Each `MutationSetRow` carries the row's own `MutationType` (a batch can mix verbs), its `Data` as written, its `Key` (the generated identity on an insert, the key value(s) otherwise) and its own `MutationState`. A throw rolls the whole write back.
 
-```csharp
-builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
-builder.Services.AddSingleton<IInTransactionMutationHook, OrderTimelineHook>();
-```
-
-The composite collects the hooks the first time it is resolved, so a hook registered after `AddBifrostQL` is still picked up. Hooks run in DI registration order: registered after `AddBifrostQL`, yours run after the built-ins it adds (change history, deferred effects, CDC outbox).
-
-### One call per write: `IInTransactionSetMutationHook`
-
-A hook that writes a sibling row per written row costs one statement per row when it is called once per row. Implement `IInTransactionSetMutationHook` instead and it is called **once per write**, after the write and before commit, on the write's connection and transaction, with every written row in row order. Each `MutationSetRow` carries the row's own `MutationType` (a batch can mix verbs), its `Data` as written, its `Key` (the generated identity on an insert, the key value(s) otherwise) and its own `MutationState`. A single-row write calls it with one row; a `<table>_batch`, a `delta` or an operation's `DeltaAsync` calls it once with every row it changed; a `save` or `sync` calls it once per level, with one table's rows at one depth of the tree; a write that changed no row does not call it. A throw rolls the whole write back.
+| Write path | How `AfterSetWriteInTransactionAsync` is called |
+|---|---|
+| Single-row write | Once with a one-row `Rows` list |
+| `<table>_batch`, `delta`, or `DeltaAsync` | Once with every row the write changed, in row order |
+| `save` or `sync` | Once per level, with one table's rows at one depth of the tree |
+| Any write that changed zero rows | Not called |
 
 ```csharp
+using System.Data.Common;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+using BifrostQL.Core.Resolvers;
+
 public sealed class ActivityHook : IInTransactionSetMutationHook
 {
-    public bool AppliesTo(IDbTable table) => table.DbName == "time_entries";
+    public bool AppliesTo(IDbTable table) =>
+        string.Equals(table.DbName, "time_entries", StringComparison.OrdinalIgnoreCase);
 
     public async ValueTask AfterSetWriteInTransactionAsync(MutationSetContext context)
     {
+        if (context.Dialect is null)
+            throw new BifrostExecutionError("Activity events could not be recorded.");
+
+        var dialect = context.Dialect;
+        var p = dialect.ParameterPrefix;
         await using var cmd = context.Connection.CreateCommand();
         cmd.Transaction = context.Transaction;
-        // One INSERT … VALUES (…),(…) built from context.Rows: one event per entry.
+
+        var tuples = new List<string>(context.Rows.Count);
+        for (var i = 0; i < context.Rows.Count; i++)
+        {
+            var row = context.Rows[i];
+            tuples.Add($"({p}k{i}, {p}op{i})");
+            AddParameter(cmd, $"{p}k{i}", row.Key);
+            AddParameter(cmd, $"{p}op{i}", row.MutationType.ToString().ToLowerInvariant());
+        }
+
+        cmd.CommandText =
+            $"INSERT INTO {dialect.TableReference("dbo", "activity_log")} " +
+            $"({dialect.EscapeIdentifier("entry_id")}, {dialect.EscapeIdentifier("op")}) " +
+            $"VALUES {string.Join(", ", tuples)}";
+
         await cmd.ExecuteNonQueryAsync(context.CancellationToken);
+    }
+
+    private static void AddParameter(DbCommand cmd, string name, object? value)
+    {
+        var parameter = cmd.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value ?? DBNull.Value;
+        cmd.Parameters.Add(parameter);
     }
 }
 
@@ -141,7 +176,119 @@ builder.Services.AddSingleton<IInTransactionMutationHook, ActivityHook>();
 
 Register it as an `IInTransactionMutationHook`, like any in-transaction hook: the composite sees the set form and never also calls it per row. A hook that implements only `IInTransactionMutationHook` keeps one call per row on every path, each before the next row's statement. A table whose applying in-transaction hooks are all set-aware keeps a run of inserts in one statement on PostgreSQL; one per-row hook on the table sends its rows one by one.
 
-## 2. Hooks apply to every table unless you say otherwise
+## Before-commit hooks and post-commit observers
+
+### Before-commit veto hook: `IBeforeCommitMutationHook`
+
+`IBeforeCommitMutationHook` runs inside the transaction immediately before the write executes:
+
+```csharp
+public interface IBeforeCommitMutationHook
+{
+    ValueTask<IReadOnlyList<string>> BeforeCommitAsync(MutationObserverContext context);
+    bool AppliesTo(IDbTable table) => true;
+}
+```
+
+In this phase `context.Result` and `context.AffectedRows` are `null`. `Connection`, `Transaction` (`null` on tree-sync), `Dialect`, `Model`, `ConnFactory`, `MutationState` and `TransactionState` are populated.
+
+`BeforeCommitMutationHooks` runs every applying hook in registration order and aggregates returned errors; when any hook returns a non-empty list, the pipeline throws a `BifrostExecutionError` joining them with `; ` and rolls back the transaction. Throw `BifrostExecutionError` directly when you need a custom `ErrorCode`.
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+
+public sealed class NonNegativeOrderTotalHook : IBeforeCommitMutationHook
+{
+    public bool AppliesTo(IDbTable table) =>
+        string.Equals(table.DbName, "orders", StringComparison.OrdinalIgnoreCase);
+
+    public ValueTask<IReadOnlyList<string>> BeforeCommitAsync(MutationObserverContext context)
+    {
+        if (context.MutationType is MutationType.Insert or MutationType.Update
+            && context.Data.TryGetValue("total", out var raw)
+            && raw is not null
+            && Convert.ToDecimal(raw) < 0m)
+        {
+            return ValueTask.FromResult<IReadOnlyList<string>>(
+                new[] { "Order total cannot be negative." });
+        }
+
+        return ValueTask.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+    }
+}
+```
+
+### Post-commit observer: `IMutationObserver`
+
+`IMutationObserver` runs after the transaction commits and cannot abort the write:
+
+```csharp
+public interface IMutationObserver
+{
+    ValueTask OnMutationAsync(MutationObserverContext context);
+}
+```
+
+Observers are notified only when a write changed at least one row (and not while workflow-trigger suppression is active). `IMutationObserver` has no `AppliesTo` method; filter on `context.Table` inside `OnMutationAsync`.
+
+Because the transaction has already committed, `Connection`, `Transaction`, `Dialect` and `ConnFactory` are `null`, and `MutationState` is an empty bag. `Table`, `MutationType`, `Data`, `Result`, `AffectedRows` (`null` on tree `save`/`sync`), `UserContext` and `Model` are populated. Any exception an observer throws is swallowed so other observers still run; the default host does not log it, so catch and log inside the observer.
+
+```csharp
+using BifrostQL.Core.Modules;
+using Microsoft.Extensions.Logging;
+
+public sealed class OrderMutationLogger : IMutationObserver
+{
+    private readonly ILogger<OrderMutationLogger> _logger;
+
+    public OrderMutationLogger(ILogger<OrderMutationLogger> logger) => _logger = logger;
+
+    public ValueTask OnMutationAsync(MutationObserverContext context)
+    {
+        if (string.Equals(context.Table.DbName, "orders", StringComparison.OrdinalIgnoreCase))
+            _logger.LogInformation("Committed {MutationType} on {Table} ({Rows} rows)",
+                context.MutationType, context.Table.DbName, context.AffectedRows);
+
+        return ValueTask.CompletedTask;
+    }
+}
+```
+
+## Register hooks and observers
+
+Register hooks and observers as DI services. The pipeline resolves the composites `BeforeCommitMutationHooks`, `InTransactionMutationHooks` and `MutationObservers`, which `AddBifrostQL` registers as **singletons** built from every registered `IBeforeCommitMutationHook`, `IInTransactionMutationHook` and `IMutationObserver`. Register yours as singletons too, so the singleton composites do not capture scoped instances:
+
+```csharp
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+builder.Services.AddSingleton<IBeforeCommitMutationHook, NonNegativeOrderTotalHook>();
+builder.Services.AddSingleton<IInTransactionMutationHook, OrderTimelineHook>();
+builder.Services.AddSingleton<IMutationObserver, OrderMutationLogger>();
+```
+
+The composites collect the services the first time they are resolved, so a hook or observer registered after `AddBifrostQL` is still picked up. Hooks run in DI registration order: registered after `AddBifrostQL`, yours run after the built-ins it adds (change history, approval, deferred effects, CDC outbox). `MutationObserverContext` carries no `IServiceProvider` (unlike `MutationTransformContext.Services`); keep per-action data in `MutationState` and per-transaction data in `TransactionState`.
+
+### Unit-testing a hook
+
+Construct `MutationObserverContext` directly with its six `required` members, using `MutationObserverContext.NewMutationState()` for `MutationState` (`TransactionState` defaults to a fresh bag):
+
+```csharp
+var context = new MutationObserverContext
+{
+    Table = ordersTable,
+    MutationType = MutationType.Insert,
+    Data = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["total"] = -5m },
+    Result = null,
+    UserContext = new Dictionary<string, object?>(),
+    MutationState = MutationObserverContext.NewMutationState(),
+};
+
+var errors = await new NonNegativeOrderTotalHook().BeforeCommitAsync(context);
+```
+
+To test composite filtering (`AppliesTo`) and error aggregation, wrap hook instances directly in `new BeforeCommitMutationHooks(hooks)`, `new InTransactionMutationHooks(hooks)` or `new MutationObservers(observers)`.
+
+## Limit a hook to specific tables with AppliesTo
 
 Both hook interfaces carry a default method:
 
@@ -154,13 +301,17 @@ Every write path reads it. The composites call a hook only for a table its `Appl
 - **Bulk batch fast path.** If any registered hook applies to the table, the batch runs row by row instead. The [bulk-batch reference](/BifrostQL/reference/bulk-batch-performance/) lists this among the fast-path gates.
 - **Filtered update (`updateWhere`).** If any registered hook applies to the table, the request is refused with "Filtered update ... is not available while a mutation hook (approval, history, CDC) applies to this table".
 
-The gate asks *applicability*, never *registration*. Every host registers the built-in hooks, and each one overrides `AppliesTo` to answer `true` only for tables carrying its own metadata (`emit-events`, history, approval, deferred). So in a host with only built-ins, the fast path stays open for every table that did not opt in.
+The gate asks whether a hook applies to the table. Registering a hook does not close the fast path by itself. Every host registers the built-in hooks, and each one overrides `AppliesTo` to answer `true` only for tables carrying its own metadata (`emit-events`, history, approval, deferred). So in a host with only built-ins, the fast path stays open for every table that did not opt in.
 
-**A host hook that does not override `AppliesTo` applies to every table.** One such hook turns off the bulk fast path, and refuses `updateWhere`, on every table in the model. That is fail-closed by design: running a hook on the slow path is only slower, while skipping a hook that should have run is a correctness bug (a missing audit row, a missing event).
+**A host hook that does not override `AppliesTo` applies to every table.** One such hook turns off the bulk fast path, and refuses `updateWhere`, on every table in the model. The default is fail-closed: running a hook on the slow path is only slower, while skipping a hook that should have run is a correctness bug (a missing audit row, a missing event).
 
 ### Narrowing correctly
 
-Override `AppliesTo` with the table predicate the hook acts on, as `OrderTimelineHook` does above with `IsOrders`. That one predicate decides both whether the hook is called and whether the table can take the bulk fast path, so the per-row and set-based paths agree: a table where `AppliesTo` returns `false` gets no hook call on either. Through NuGet 0.4.740 the per-row path called every hook whatever `AppliesTo` said, so hooks had to repeat the check in their bodies; that check is now redundant but harmless.
+Override `AppliesTo` with the table predicate the hook acts on, as `OrderTimelineHook` does in [Read a generated insert id inside the transaction](#read-a-generated-insert-id-inside-the-transaction) with `IsOrders`. That one predicate decides both whether the hook is called and whether the table can take the bulk fast path, so the per-row and set-based paths agree: a table where `AppliesTo` returns `false` gets no hook call on either.
+
+:::note[Changed in NuGet 0.4.819 (v0.4.29)]
+Through NuGet `0.4.740` (`v0.4.28`), the per-row path called every registered hook regardless of what `AppliesTo` returned, so hooks had to repeat the table check in their bodies. Starting in NuGet `0.4.819` (`v0.4.29`), the composites filter per-row calls by `AppliesTo`; repeating the check inside the body is harmless but no longer needed.
+:::
 
 Keep the predicate per **table**, not per operation. Applicability is asked once for a whole batch, which can mix inserts, updates and deletes. The built-in CDC writer follows this rule:
 
@@ -170,7 +321,7 @@ public bool AppliesTo(IDbTable table) => CdcEventConfig.FromTable(table).EmitsEv
 
 Its body no-ops on that same `EmitsEvents` check, then decides per operation.
 
-## 3. Soft-delete rewrites DELETE to UPDATE inside the transformer chain
+## Soft delete: hooks see Update, not Delete
 
 On a table with `soft-delete` metadata, `SoftDeleteMutationTransformer` (priority **100**) turns a `Delete` into an `Update` that stamps the soft-delete column (and `soft-delete-by`, when configured, with the `user-audit-key` actor) and adds a "not already deleted" filter. The one exception is a permitted `_hardDelete`, which stays a real `DELETE`.
 
@@ -181,12 +332,14 @@ On a table with `soft-delete` metadata, `SoftDeleteMutationTransformer` (priorit
 
 A transformer that must observe the original delete has to sit **strictly below 100**. Equal priorities have no guaranteed order. The built-in `AuditMutationTransformer` sits at 50 for this reason.
 
+`ModulePriorityFloorGuard` reserves priorities `0–99` for built-in security transformers and throws `InvalidOperationException`, the first time the host composes its transformers, for any consumer-registered `IMutationTransformer` with `Priority < 100` unless it also implements `IAllowSecurityBandPriority`.
+
 ```csharp
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.QueryModel;
 
-public sealed class NoDeleteOfPostedInvoices : IMutationTransformer
+public sealed class NoDeleteOfPostedInvoices : IMutationTransformer, IAllowSecurityBandPriority
 {
     // Below SoftDeleteMutationTransformer (100): this sees MutationType.Delete
     // before the rewrite to Update.
@@ -218,7 +371,17 @@ builder.Services.AddBifrostQL(o => o
     .AddMutationTransformer<NoDeleteOfPostedInvoices>());
 ```
 
-Do not cross the 100 line casually. The band below 100 is the security band (tenant at 0, policy and state machine at 1–2, encryption at 40, audit at 50, concurrency at 60). A transformer there runs before soft-delete and before the data-filtering band. Keep it to the decision that needs the original verb.
+Put a transformer below priority 100 only when it needs the original verb. A transformer in the security band runs before soft-delete and before the data-filtering band (`100–199`); keep it to the decision that needs the original verb.
+
+| Built-in mutation transformer | Priority | Band |
+|---|---|---|
+| `PolicyMutationTransformer` | 0 | Security (`0–99`) |
+| `TenantMutationTransformer` | 1 | Security (`0–99`) |
+| `StateMachineMutationTransformer` | 2 | Security (`0–99`) |
+| `EncryptOnWriteMutationTransformer` | 40 | Security (`0–99`) |
+| `AuditMutationTransformer` | 50 | Security (`0–99`) |
+| `ConcurrencyMutationTransformer` | 60 | Security (`0–99`) |
+| `SoftDeleteMutationTransformer` | 100 | Data filtering (`100–199`) |
 
 ### No public "logical verb" for hooks
 

@@ -1,18 +1,18 @@
 ---
-title: "Contributing to BifrostQL"
-description: "Set up a local BifrostQL development loop: the build and test commands, debugging entry points, logging switches, and the conventions a pull request must meet."
+title: "Contributing to BifrostQL: Build, Test and Debug"
+description: "Set up a BifrostQL development environment: .NET 10 and pnpm prerequisites, build and test scripts, CLI tool debugging, logging switches, and PR conventions."
 ---
 
-This guide covers what you need before contributing to BifrostQL: the local development loop, debugging techniques, and the practices the codebase expects.
+Build with `dotnet build BifrostQL.sln`, test with `scripts/test-epic.sh`, and read the conventions below before opening a pull request.
 
 ## Development Setup
 
 ### Prerequisites
 
-- .NET 8.0 SDK or later
+- .NET 11 SDK (pinned in `global.json`) and the .NET 9 and 10 runtimes (the libraries target `net9.0`, `net10.0` and `net11.0`; test projects default to `net10.0`)
 - pnpm 11.1.1 for JavaScript workspaces
+- Docker (for the SQL Server, PostgreSQL, and MySQL test containers in `docker-compose.test.yml`)
 - Visual Studio 2022, VS Code, or JetBrains Rider
-- SQL Server (LocalDB, Express, or full), PostgreSQL, or MySQL for testing
 
 ### Clone and Build
 
@@ -24,6 +24,19 @@ dotnet build
 ```
 
 The root `pnpm-lock.yaml` is the only JavaScript lockfile. Do not add package-specific `package-lock.json` or nested `pnpm-lock.yaml` files for workspace packages.
+
+### Solution Layout
+
+- `src/BifrostQL.Abstractions/` — shared contracts (`MetadataKeys`, `BifrostExecutionError`, SQL primitives)
+- `src/BifrostQL.Core/` — GraphQL engine, schema model, SQL generation, and modules (`net9.0`, `net10.0`, `net11.0`)
+- `src/BifrostQL.Server/` — ASP.NET Core hosting and protocol adapters (`net9.0`, `net10.0`, `net11.0`)
+- `src/BifrostQL.Mcp/` — MCP server adapter (`net9.0`, `net10.0`, `net11.0`)
+- `src/BifrostQL.Aws/` — AWS S3 storage provider (`net9.0`, `net10.0`, `net11.0`)
+- `src/BifrostQL.Host/` — reference ASP.NET Core host (`net9.0`, `net10.0`, `net11.0`)
+- `src/BifrostQL.Tool/` — `bifrost` CLI tool (`net10.0`)
+- `src/BifrostQL.UI/` — Photino desktop app and workbench (`net10.0`)
+- `src/data/` — database dialects (`BifrostQL.SqlServer`, `BifrostQL.Ngsql`, `BifrostQL.MySql`, `BifrostQL.Sqlite`, all targeting `net9.0`, `net10.0`, `net11.0`)
+- `tests/` — test suites and shared helpers (see [Testing](#testing))
 
 ### JavaScript workspace commands
 
@@ -37,8 +50,8 @@ pnpm --dir examples/edit-db test
 pnpm --dir examples/edit-db ts
 
 # documentation site
-pnpm --dir docs dev
-pnpm --dir docs build
+pnpm --dir site dev
+pnpm --dir site build
 ```
 
 ### Desktop UI frontend
@@ -51,12 +64,42 @@ The Photino desktop app serves files from `src/BifrostQL.UI/wwwroot`, but that d
 
 The script also builds the workspace packages the SPA imports, and skips when nothing changed. `scripts/test-epic.sh` runs it before the tests, because `BifrostQL.UI.Tests` serves the built SPA; a bare `dotnet test` does not, and those tests then fail naming the script.
 
-### Running Tests
+### Running the Web Host and Desktop UI
+
+Start the reference web server host:
 
 ```bash
-# Run all tests
-dotnet test
+dotnet run --project src/BifrostQL.Host --framework net10.0
+```
 
+The host targets `net9.0`, `net10.0` and `net11.0`, so `dotnet run` needs `--framework`.
+
+Start the desktop UI in dev mode (watches `examples/edit-db`, runs `src/BifrostQL.UI` with `dotnet watch run --no-hot-reload -- --headless`, and starts the Vite dev server on `http://localhost:5173`):
+
+```bash
+./dev-ui.sh --port 5000
+```
+
+### Running Tests
+
+The repository defines two test tiers:
+
+```bash
+# Epic tier: net10.0 only, excludes Category=Fuzz
+./scripts/test-epic.sh
+
+# Single project through the epic script
+./scripts/test-epic.sh tests/BifrostQL.Server.Test
+
+# Release tier: net9.0, net10.0, net11.0 plus Category=Fuzz (-p:ReleaseTests=true)
+./scripts/test-release.sh
+```
+
+Both scripts start `docker-compose.test.yml` (loopback ports `51433` for SQL Server, `55440` for PostgreSQL, and `53306` for MySQL) and run `scripts/build-ui-spa.sh` before invoking `dotnet test`. Outside CI, `BifrostQL.Integration.Test` reads the local container connection strings from `tests/BifrostQL.Integration.Test/local-databases.runsettings`.
+
+A bare `dotnet test` skips container startup and the SPA build, so env-gated database tests skip or fail when the containers are down and `BifrostQL.UI.Tests` fails when `src/BifrostQL.UI/wwwroot` is missing. Once the containers and SPA are up, you can target individual projects or tests directly:
+
+```bash
 # Run specific test project
 dotnet test tests/BifrostQL.Core.Test
 
@@ -71,30 +114,17 @@ dotnet test --filter "FullyQualifiedName~GqlObjectQueryEdgeCaseTest"
 
 ### Recommended Extensions
 
-The repository includes `.vscode/extensions.json` with recommended extensions:
-
-- **C# Dev Kit** - Full C# development support
-- **.NET Test Explorer** - Run and debug tests from the sidebar
-- **GitLens** - Enhanced Git integration
-- **GraphQL** - Syntax highlighting for GraphQL files
+`.vscode/extensions.json` recommends C# Dev Kit, .NET Test Explorer, GitLens and GraphQL; VS Code offers to install them when you open the folder.
 
 ### Launch Configurations
 
-The `.vscode/launch.json` includes configurations for:
+The `.vscode/launch.json` file defines five configurations:
 
-- **BifrostQL.Host** - Run the web API server
-- **BifrostQL.Tool** - Debug CLI commands
-- **BifrostQL.UI** - Run the desktop application
-- **Run Tests** - Execute test suite
-
-### Keyboard Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `F5` | Start debugging (BifrostQL.Host) |
-| `Ctrl+F5` | Run without debugging |
-| `Ctrl+Shift+B` | Build solution |
-| `Ctrl+Shift+T` | Run tests |
+- `BifrostQL.Host (web)` — Run the web API server
+- `BifrostQL.Tool (CLI)` — Debug CLI commands
+- `BifrostQL.UI (Desktop)` — Run the desktop application
+- `Run Tests` — Execute the test suite
+- `.NET Core Attach` — Attach to a running .NET process
 
 ## CLI Tool Development
 
@@ -108,7 +138,7 @@ dotnet pack src/BifrostQL.Tool --configuration Release
 ### Installing Locally for Testing
 
 ```bash
-dotnet tool install --global --add-source src/BifrostQL.Tool/nupkg BifrostQL.Tool
+dotnet tool install --global --add-source src/BifrostQL.Tool/bin/Release BifrostQL.Tool
 ```
 
 ### Uninstalling
@@ -141,30 +171,56 @@ In VS Code, use the "BifrostQL.Tool (CLI)" launch configuration. Modify the `arg
 "args": ["doctor", "--connection-string", "Server=localhost;..."]
 ```
 
+### Adding New CLI Commands
+
+1. Create a class implementing `ICommand` in `src/BifrostQL.Tool/Commands/`
+2. Register it on `CommandRouter` in `src/BifrostQL.Tool/Program.cs`
+3. Update `WriteHelp` in `src/BifrostQL.Tool/Commands/CommandRouter.cs` if the command belongs under Developer Commands
+4. Add tests in `tests/BifrostQL.Tool.Test/`
+
 ## Logging and Debugging
 
-### Log Levels
+BifrostQL logs through Microsoft.Extensions.Logging. Its loggers use the type's full name as the category, so every BifrostQL category starts with `BifrostQL.` and one `Logging:LogLevel` entry covers them all.
 
-BifrostQL uses standard Microsoft.Extensions.Logging with the following event IDs:
+### What the query logger writes
 
-| Event ID | Level | Description |
-|----------|-------|-------------|
-| 1000 | Debug | Schema loading started |
-| 1001 | Info | Schema loaded successfully |
-| 1002 | Error | Schema loading failed |
-| 2000 | Debug | Query parsing started |
-| 2001 | Debug | Query parsed |
-| 2002 | Debug | SQL generated |
-| 2003 | Info | Query executed |
-| 2004 | Warning | Slow query detected |
-| 3000 | Debug | Mutation started |
-| 3001 | Info | Mutation completed |
-| 4000 | Debug | Filter transformer applied |
-| 4001 | Debug | Module observer notified |
+`QueryLoggingObserver` is on by default and logs each table query read through GraphQL, under the category `BifrostQL.Server.Logging.QueryLoggingObserver`:
 
-### Enabling Debug Logging
+| Level | Message template | When |
+|-------|------------------|------|
+| Debug | `Query parsed: Table={Table} Type={QueryType} Path={Path} CorrelationId={CorrelationId}` | The query node is matched to its table |
+| Debug | `Query transformed: Table={Table} FilterApplied={FilterApplied} CorrelationId={CorrelationId}` | Filter transformers (tenant, soft delete, policy) have run |
+| Debug | `Query executing: Table={Table} Sql={Sql} CorrelationId={CorrelationId}` | Only with `LogSql` on: the statement is built and about to run |
+| Information | `Query completed: Table={Table} Duration={Duration}ms RowCount={RowCount} CorrelationId={CorrelationId}` | The query finished under the slow-query threshold |
+| Warning | `Slow query: Table={Table} Duration={Duration}ms RowCount={RowCount} CorrelationId={CorrelationId}` | The query took longer than `SlowQueryThresholdMs` |
 
-**In appsettings.json:**
+With `LogSql` on, two entries carry the statement: the Debug `Query executing` entry above, and the slow-query warning, which becomes `Slow query: Table={Table} Duration={Duration}ms RowCount={RowCount} Sql={Sql} CorrelationId={CorrelationId}`. With `LogSql` off, no query log entry includes SQL text.
+
+### Configure the query logger
+
+Set the options under `BifrostQL:Logging`, which `BindStandardConfig` reads:
+
+```json
+{
+  "BifrostQL": {
+    "Logging": {
+      "EnableQueryLogging": true,
+      "SlowQueryThresholdMs": 1000,
+      "LogSql": false
+    }
+  }
+}
+```
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `EnableQueryLogging` | `true` | `false` removes the query logger |
+| `SlowQueryThresholdMs` | `1000` | Queries that take this long or longer log the `Slow query` warning instead of `Query completed` |
+| `LogSql` | `false` | Logs the SQL text in a Debug `Query executing` entry and adds it to the slow-query warning. The text names your tables and columns, so consider who reads the logs before turning it on |
+
+A `BifrostLoggingConfiguration` instance you register before `AddBifrostQL` is the starting point: the keys present in `BifrostQL:Logging` override it, and the settings the section leaves out keep your values. `AddBifrostLogging(o => ...)` called after `AddBifrostQL` runs its callback on those settings.
+
+### Turn on Debug output
 
 ```json
 {
@@ -177,50 +233,38 @@ BifrostQL uses standard Microsoft.Extensions.Logging with the following event ID
 }
 ```
 
-**In code:**
+Or in code:
 
 ```csharp
 builder.Logging.SetMinimumLevel(LogLevel.Debug);
 builder.Logging.AddConsole();
-builder.Logging.AddDebug();
 ```
 
-### SQL Query Logging
-
-To log generated SQL queries, enable Debug level logging:
-
-```csharp
-// The SQL will be logged at Debug level with correlation IDs
-_logger.LogSqlDetail(correlationId, sql, parameters);
-```
+To see the SQL of every query while developing, set `LogSql` to `true` and turn on Debug output for `BifrostQL`: each query then logs a `Query executing` entry with its statement. Without Debug output, lowering `SlowQueryThresholdMs` to `0` gets the statement into the Warning-level slow-query entry instead.
 
 ### Correlation IDs
 
-All operations include a correlation ID for tracing:
-
-```csharp
-var correlationId = CorrelationIdGenerator.Generate();
-_logger.SchemaLoadingStarted(correlationId, connectionHash);
-```
+Each query log entry carries a `CorrelationId`, assigned once per GraphQL request, so every table query in one request logs the same value. Filter your log store on it to follow one request through parsing, transformation and execution.
 
 ## Error Handling
 
 ### Error Codes
 
-BifrostQL uses structured error codes for programmatic handling:
+`BifrostExecutionError` exposes these error codes in `extensions.code`. See [GraphQL API Contract — Error codes](/BifrostQL/reference/graphql-api/#error-codes) for the full generated list.
 
 | Code | Description |
 |------|-------------|
-| `CONNECTION_FAILED` | Database connection error |
-| `DB_LOGIN_FAILED` | Authentication failure |
-| `DB_NOT_FOUND` | Database doesn't exist |
-| `DB_OBJECT_NOT_FOUND` | Table/view not found |
-| `DB_CONSTRAINT_VIOLATION` | Foreign key/unique constraint violation |
-| `SCHEMA_ERROR` | Schema loading/parsing error |
-| `QUERY_ERROR` | Query validation error |
-| `INVALID_OPERATION` | Invalid operation attempted |
-| `INVALID_ARGUMENT` | Invalid argument provided |
-| `INTERNAL_ERROR` | Unexpected internal error |
+| `ACCESS_DENIED` | Read rejected by an authorization transformer (tenant scoping, row/column policy) |
+| `CONFLICT` | Unique or primary-key violation, or other conflict with stored rows |
+| `DATABASE_ERROR` | Database failure no narrower code describes; raw text is hidden unless `BIFROST_EXPOSE_DB_ERRORS` is set |
+| `EXCLUSION_VIOLATION` | Exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`) |
+| `FOREIGN_KEY_VIOLATION` | Foreign-key violation (SQLSTATE `23503`) |
+| `INVALID_VALUE` | Value the database could not read as its column's type |
+| `NOT_FOUND` | Unknown table or key, malformed address, or row scoped away by the read pipeline |
+| `STATEMENT_TIMEOUT` | Statement cancelled by the database or driver at its time limit |
+| `CONNECTION_FAILED` | Database connection error (raised by the `ConnectionFailed` factory) |
+| `SCHEMA_ERROR` | Schema loading or parsing error (raised by the `SchemaError` factory) |
+| `QUERY_ERROR` | Query validation error (raised by the `QueryError` factory) |
 
 ### Using the Doctor Command
 
@@ -260,55 +304,23 @@ When changes are detected, restart your BifrostQL server to pick them up.
 
 ### Slow Query Detection
 
-BifrostQL automatically logs slow queries at Warning level:
-
-```
-[2004] Slow query detected: orders, 2500ms (threshold: 1000ms)
-```
-
-Configure the threshold:
-
-```csharp
-services.AddSingleton(new BifrostLoggingConfiguration
-{
-    SlowQueryThresholdMs = 500
-});
-```
-
-### Query Timing
-
-Enable detailed timing logs:
-
-```csharp
-_logger.QueryExecuted(correlationId, tableName, rowCount, durationMs);
-```
+Slow queries log at Warning with their table, duration and row count; see [What the query logger writes](#what-the-query-logger-writes) for the format and [Configure the query logger](#configure-the-query-logger) for the threshold. To find what makes a query slow, turn on `LogSql`, copy the statement from the warning, and run it with your database's plan tool (`EXPLAIN ANALYZE` on PostgreSQL, `SET STATISTICS PROFILE ON` on SQL Server).
 
 ## Testing
 
-### Unit Tests
+| Project | Scope | Command |
+|---------|-------|---------|
+| `tests/BifrostQL.Core.Test` | Core unit tests, SQL validation, reference-doc checks | `dotnet test tests/BifrostQL.Core.Test` |
+| `tests/BifrostQL.Server.Test` | ASP.NET Core middleware, auth, and protocol adapter tests | `dotnet test tests/BifrostQL.Server.Test` |
+| `tests/BifrostQL.Integration.Test` | Live SQL Server, PostgreSQL, MySQL, and SQLite tests (uses `docker-compose.test.yml`) | `./scripts/test-epic.sh tests/BifrostQL.Integration.Test` |
+| `tests/BifrostQL.AdapterConformance` | Shared security-conformance suite for protocol adapters | Run via adapter test projects |
+| `tests/BifrostQL.Mcp.Test` | MCP server adapter tests | `dotnet test tests/BifrostQL.Mcp.Test` |
+| `tests/BifrostQL.Host.Test` | Reference host tests | `dotnet test tests/BifrostQL.Host.Test` |
+| `tests/BifrostQL.Tool.Test` | `bifrost` CLI tests | `dotnet test tests/BifrostQL.Tool.Test` |
+| `tests/BifrostQL.UI.Tests` | Desktop UI host tests (requires `scripts/build-ui-spa.sh`) | `./scripts/test-epic.sh tests/BifrostQL.UI.Tests` |
+| `tests/BifrostQL.PublicApi.Test` | Public API surface tests | `dotnet test tests/BifrostQL.PublicApi.Test` |
 
-Located in `tests/BifrostQL.Core.Test/`:
-
-```bash
-dotnet test tests/BifrostQL.Core.Test
-```
-
-### Integration Tests
-
-Located in `tests/BifrostQL.Integration.Test/`:
-
-```bash
-# Requires Docker for test databases
-dotnet test tests/BifrostQL.Integration.Test
-```
-
-### Server Tests
-
-Located in `tests/BifrostQL.Server.Test/`:
-
-```bash
-dotnet test tests/BifrostQL.Server.Test
-```
+Shared test helpers live in `tests/BifrostQL.Testing/`.
 
 ### Writing Tests
 
@@ -333,61 +345,27 @@ public class MyTests : IClassFixture<DbModelTestFixture>
 }
 ```
 
-## Debugging Tips
-
-### Common Issues
-
-**"No database connection configured"**
-- Check connection string format
-- Verify database server is running
-- Use `bifrost doctor` to diagnose
-
-**"Schema not loaded"**
-- Check database permissions
-- Verify user can read INFORMATION_SCHEMA
-- Look for schema loading errors in logs
-
-**Slow queries**
-- Check for missing indexes
-- Review query execution plans
-- Adjust slow query threshold for debugging
-
-### Using the Debugger
-
-1. Set breakpoints in resolver code
-2. Use F5 to start debugging
-3. Inspect the `IBifrostFieldContext` for query details
-4. Check `UserContext` for authentication/tenant data
-
-### Logging to File
-
-```csharp
-builder.Logging.AddFile("logs/bifrostql-{Date}.txt");
-```
-
-## Best Practices
-
-### Development Workflow
-
-1. Use `bifrost doctor` to verify setup
-2. Start with `bifrost serve` for quick testing
-3. Use `bifrost watch` during schema changes
-4. Export schema with `bifrost export markdown` for documentation
-
-### Code Organization
-
-- Core logic in `BifrostQL.Core`
-- Server-specific in `BifrostQL.Server`
-- CLI commands in `BifrostQL.Tool`
-- Database dialects in `data/` folder
-
-### Adding New CLI Commands
-
-1. Create class implementing `ICommand`
-2. Register in `Program.cs`
-3. Add to help text in `CommandRouter.cs`
-4. Write tests in `tests/BifrostQL.Tool.Test/`
-
 ## Contributing
 
-See the main [README](https://github.com/standardbeagle/BifrostQL) for contribution guidelines.
+Meet these conventions before opening a pull request:
+
+- **Test stack:** Write tests with xUnit, NSubstitute, and FluentAssertions.
+- **Fuzz tests:** Tag fuzz tests with `[Trait("Category", "Fuzz")]` and use pinned seeds so `scripts/test-epic.sh` excludes them and `scripts/test-release.sh` runs them deterministically.
+- **Multi-TFM build:** Run `dotnet build BifrostQL.sln` before finishing when touching `BifrostQL.Abstractions`, `BifrostQL.Core`, `BifrostQL.Server`, `BifrostQL.Mcp`, `BifrostQL.Aws`, `BifrostQL.Host`, or `src/data/*`. The epic test tier builds `net10.0` only, so `net10.0`/`net11.0`-only APIs pass epic and break `net9.0`, and code that compiles on `net10.0` can still break on `net11.0`.
+- **Changelog:** Add notable changes under the top `## Unreleased` heading in `CHANGELOG.md`.
+- **Generated reference docs:** Never hand-edit inside `<!-- generated:begin ... -->` / `<!-- generated:end ... -->` markers. After changing XML summaries, metadata keys, schema generation, or options, regenerate and commit the updated pages with:
+  ```bash
+  BIFROST_UPDATE_REFERENCE=1 dotnet test tests/BifrostQL.Core.Test --filter Category=ReferenceDocs
+  ```
+- **Desktop UI assets:** Edit `src/BifrostQL.UI/frontend`, never `src/BifrostQL.UI/wwwroot`, and rebuild with `./scripts/build-ui-spa.sh`.
+
+Report bugs or propose changes on the [BifrostQL GitHub repository](https://github.com/standardbeagle/BifrostQL) and [issue tracker](https://github.com/standardbeagle/BifrostQL/issues).
+
+## Related
+
+- [Installation & Setup](/BifrostQL/getting-started/)
+- [Configuration Reference](/BifrostQL/reference/configuration/)
+- [GraphQL API Contract](/BifrostQL/reference/graphql-api/)
+- [Host Options Reference](/BifrostQL/reference/host-options/)
+- [Desktop App](/BifrostQL/guides/desktop-app/)
+- [Extending BifrostQL](/BifrostQL/guides/extensibility/)

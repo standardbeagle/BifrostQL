@@ -1,52 +1,187 @@
 ---
-title: "Building Database Dashboards"
-description: "Building database dashboards from chart, count-card and table tiles: each tile fetches independently and fails soft, and edit mode is split from view mode."
+title: "Building Database Dashboards in BifrostQL"
+description: "Build a database dashboard in the BifrostQL workbench from chart, count-card and table tiles that each query the server and fail independently."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
-Building database dashboards takes three tile kinds and a grid. A **dashboard**
-is a tile grid of saved-object references — chart, count-card, and table tiles —
-persisted as a [saved object](/BifrostQL/concepts/saved-objects/) of
+A dashboard arranges chart, count-card, and table tiles on a 12-column grid and
+saves as a [saved object](/BifrostQL/concepts/saved-objects/) of
 `type: dashboard`.
 
 <DemoVideo
   scene="workbench-sankey-dashboard"
-  title="A saved sankey becomes a dashboard tile — and a navigation surface"
-  description="Switch the flow's measure from count to revenue, save it, bind a dashboard tile to the saved chart, then click a band to drill into the grid filtered to that exact category pair."
+  title="A saved sankey becomes a dashboard tile"
+  description="Switch the flow's measure from count to revenue, save it, and bind a dashboard tile to the saved chart. Reopen the saved chart and click a band to open the data grid filtered to that category pair; dashboard chart tiles render as read-only previews."
 />
 
 ## Tiles
 
-- **Chart** — reuses the [chart panel](/BifrostQL/guides/workbench/charts/) in
-  read-only mode. In edit mode every chart tile carries a **saved-chart
-  picker**: binding points the tile at a saved chart by reference (the tile
-  re-renders whenever the chart is re-saved) and renames the tile after the
-  chart, so a dashboard cannot mislabel what it shows. Clearing the binding
-  falls back to the tile's built-in configuration.
-- **Count card** — a single aggregate value plus a label. The value comes from a
-  server [aggregate](/BifrostQL/guides/aggregate-queries/) query, never a
-  client-side count.
-- **Table** — the first N rows of a saved query, linking to the full grid.
+- **Chart** — renders a [chart](/BifrostQL/guides/workbench/charts/) as a
+  read-only preview (click-to-drill works in the chart panel; dashboard chart
+  tiles do not drill into the grid). In edit mode each chart tile shows a
+  saved-chart picker: selecting a saved chart points the tile at it by reference
+  and updates the tile title to match the chart name. When the dashboard reloads
+  after that chart is re-saved, the tile renders the updated definition.
+  Selecting **Built-in config** clears the reference and falls back to the
+  tile's inline configuration.
+- **Count card** — displays a single row count computed by a server
+  [aggregate](/BifrostQL/guides/aggregate-queries/) query
+  (`<table>Aggregate { _count }`). A count tile accepts an optional `label` (shown
+  under the number and used as the card's accessible name) and
+  an optional `filter` paired with its schema-derived `filterType` (for example,
+  `TableFilterordersInput`), either in its inline `config` or through a `ref` to
+  a single-table, join-free saved query.
+- **Table** — displays the first N rows of a table (configured with `table`,
+  `columns`, and `limit`, defaulting to 10 rows and capped at 100) or of a
+  single-table, join-free saved query referenced by `ref`. Each table tile
+  renders an **Open full grid** button that opens the backing table in the data
+  grid.
 
-Each tile fetches **independently** through the `useFetcher()` seam (no direct
-`fetch`), with its own loading and error state and an optional per-tile refresh
-interval.
+In edit mode, only chart tiles expose a saved-object picker in the UI. Count and
+table tiles added from the toolbar start with inline configurations seeded from
+the first table in the loaded schema; references (`ref`), filters, and per-tile
+refresh intervals are loaded from saved dashboard definitions.
+
+Each tile queries the server on its own through the shell's configured
+`GraphQLFetcher` transport (following the active HTTP/JSON or binary WebSocket
+setting), with its own loading and error state and an optional per-tile
+`refreshSeconds` interval.
+
+## Build a dashboard
+
+1. Select **Dashboards** in the editor header.
+2. Click **New dashboard** in the sidebar to start with an empty 12-column grid,
+   or select an existing dashboard and click **Edit dashboard**.
+3. Enter a dashboard name in the **Name** field.
+4. Once the schema finishes loading and the add buttons enable, click
+   **Add chart**, **Add count**, or **Add table** to place tiles on the grid.
+5. For a chart tile, choose a saved chart from the tile's dropdown to bind it by
+   reference, or leave **Built-in config** selected to use the seeded bar chart.
+6. Drag a tile onto another tile to move it to that tile's grid position, click
+   the resize handle (`↘`) to increase width (up to the grid column count) and
+   height by one unit, or click **Remove** to delete a tile.
+7. Click **Save dashboard** to persist the dashboard as a `type: dashboard`
+   saved object. Once saved, **Rename dashboard** and **Delete dashboard** also
+   appear in the toolbar.
+8. Click **View dashboard** to switch to read-only view mode.
+9. To verify persistence, select another dashboard (or **New dashboard**) and
+   reopen your saved dashboard from the **Dashboards** sidebar: it opens in view
+   mode with every tile's `{ x, y, w, h }` coordinates restored and refetches
+   each tile's data.
 
 ## Edit vs view mode
 
-Edit mode allows drag, resize, add, and remove; **view mode exposes none of
-these affordances** — no editable name, no Save/Rename/Delete, no drag handles,
-and no "New dashboard" control. Drag and resize persist to the definition, so
-reopening restores each tile's `{ x, y, w, h }` exactly.
+Opening a saved dashboard from the sidebar starts in view mode. View mode is
+read-only: tiles cannot be dragged, resized, added, bound, or removed, and the
+**Name** input and **New dashboard**, **Save dashboard**, **Rename dashboard**,
+and **Delete dashboard** buttons are hidden.
 
-## Fail-soft and no cascade
+Click **Edit dashboard** to unlock tile controls and dashboard management
+actions; click **View dashboard** to return to read-only mode. Drag and resize
+update each tile's `{ x, y, w, h }` coordinates in the definition, and saving
+persists those exact coordinates.
 
-- A tile whose query throws does not unmount or blank the dashboard — sibling
-  tiles survive.
-- A tile whose referenced saved object was **deleted** renders a tile-level
-  error naming the missing id, and every other tile still loads. Deleting a
-  saved object performs **no cascade delete** of dashboards referencing it.
+## Dashboard definition schema
+
+Persisted dashboards are validated before rendering. The top-level definition
+requires `kind: "bifrost.dashboard"`, `version: 1`, `grid: { cols }` (positive
+number; defaults to `12` for a new dashboard), and a `tiles` array.
+
+Each tile accepts these fields:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string` | Yes | Non-empty unique identifier for the tile. |
+| `kind` | `"chart" \| "count" \| "table"` | Yes | Tile renderer and query mode. |
+| `title` | `string` | Yes | Heading displayed at the top of the tile. |
+| `layout` | `{ x, y, w, h }` | Yes | 0-based grid coordinates (`x`, `y`) and positive spans (`w > 0`, `h > 0`). |
+| `ref` | `string` | Conditional | Saved-object `id` to resolve. Takes precedence over `config`. A tile must provide `ref` or `config`. |
+| `config` | `object` | Conditional | Inline chart (`bifrost.chart`), count (`{ table, label?, filter?, filterType? }`), or table (`{ table, columns, limit?, filter?, filterType? }`) configuration. |
+| `refreshSeconds` | `number` | No | Positive polling interval in seconds. Re-runs the tile query on that timer. |
+
+All GraphQL table, column, and filter-type names must match schema-derived
+identifiers (`^[_A-Za-z][_0-9A-Za-z]*$`). Table tiles default `limit` to `10`
+and clamp values to `1`–`100`. The dashboard toolbar does not yet expose inputs
+for `refreshSeconds`, count/table `ref`, or count/table filters; set those
+fields in the saved definition via
+[`/_saved-objects`](/BifrostQL/concepts/saved-objects/).
+
+```json
+{
+  "kind": "bifrost.dashboard",
+  "version": 1,
+  "grid": {
+    "cols": 12
+  },
+  "tiles": [
+    {
+      "id": "tile-chart-1",
+      "kind": "chart",
+      "ref": "chart-revenue-by-region",
+      "title": "Revenue by region",
+      "layout": { "x": 0, "y": 0, "w": 6, "h": 6 },
+      "refreshSeconds": 60
+    },
+    {
+      "id": "tile-count-1",
+      "kind": "count",
+      "title": "Open orders",
+      "layout": { "x": 6, "y": 0, "w": 3, "h": 4 },
+      "config": {
+        "table": "orders",
+        "label": "Open orders",
+        "filter": { "status": { "_eq": "open" } },
+        "filterType": "TableFilterordersInput"
+      }
+    },
+    {
+      "id": "tile-table-1",
+      "kind": "table",
+      "title": "Recent orders",
+      "layout": { "x": 0, "y": 6, "w": 12, "h": 4 },
+      "config": {
+        "table": "orders",
+        "columns": ["id", "region", "status"],
+        "limit": 10
+      }
+    }
+  ]
+}
+```
+
+## When a tile fails
+
+- A tile whose query or request builder throws displays an inline alert inside
+  that tile without unmounting or blanking sibling tiles.
+- Deleting a referenced saved object does not cascade-delete dashboards that
+  reference it. The affected tile renders a tile-level error naming the missing
+  id while every other tile loads normally.
+- If schema introspection fails in edit mode, the pane displays
+  `Schema failed to load, so new tiles cannot be added: <message>` and keeps the
+  add-tile buttons disabled.
+
+Common tile-level error messages:
+
+- `Missing saved object: <id>` — `tile.ref` points to a deleted or absent saved object.
+- `Saved object <id> is not a chart.` — a chart tile's `ref` does not hold a valid `bifrost.chart` definition.
+- `Saved object <id> cannot be rendered as a <kind> tile.` — a count or table tile's `ref` is neither a single-table, join-free saved query nor an object with a string `table` field.
+- `Tile has no configuration.` — neither `ref` nor `config` is set on the tile.
+- `Invalid chart tile configuration.` / `Invalid tile configuration.` — inline `config` failed validation.
+- `Table failed: Table tile has no columns to show.` — a table tile resolved to an empty `columns` array.
+- `Count failed: Count filter is missing its schema-derived type.` / `Table failed: Table filter is missing its schema-derived type.` — `filter` was provided without `filterType`.
+- `Chart failed: <message>`, `Count failed: <message>`, or `Table failed: <message>` — GraphQL request or identifier validation error for that tile.
+
+## Ownership and access
+
+Dashboards are stored through `/_saved-objects` and follow its
+[owner partitions and tenancy](/BifrostQL/concepts/saved-objects/#owner-partitions-and-tenancy)
+rules. When authentication is active, each signed-in user lists and opens only
+the dashboards in their own `(user_id, tenant)` partition; `/_saved-objects` has
+no cross-user sharing parameter. When authentication is disabled (such as on the
+unauthenticated loopback desktop host), all callers share the single `anon`
+partition. Every tile query still runs against the GraphQL endpoint under the
+active caller's session and row-level filters.
 
 ## Related
 
@@ -55,6 +190,6 @@ reopening restores each tile's `{ x, y, w, h }` exactly.
   server aggregate.
 - [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) — cross-tab designer over
   the same sources.
-- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — what a table
-  tile reads.
+- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — single-table,
+  join-free queries that count and table tiles can reference.
 - [Data workbench overview](/BifrostQL/guides/workbench/)

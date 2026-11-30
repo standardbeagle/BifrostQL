@@ -1,6 +1,6 @@
 ---
-title: "Storing Files in Database Columns"
-description: "Attach uploads to a table by marking a column as a file column, then keep the bytes on local disk or in a real S3 bucket while the row holds a JSON pointer."
+title: "GraphQL File Uploads to Local Disk and S3 in BifrostQL"
+description: "Configure BifrostQL file columns to store uploads on local disk or AWS S3 while keeping JSON pointers in SQL rows with full policy and concurrency checks."
 ---
 
 A file column stores an upload's metadata in the row and the bytes in a storage bucket.
@@ -8,8 +8,8 @@ Mark the column with `file` metadata, point the table at a bucket, and BifrostQL
 upload, download, and delete operations to the schema. The bytes go to local disk by
 default, or to a real S3 bucket with the `BifrostQL.Aws` package.
 
-This is the **outbound** direction: BifrostQL is the client of an object store. For the
-opposite direction — object-store clients reading your file columns over the S3 wire — see
+Here BifrostQL is the client of an object store. For the opposite direction — object-store
+clients reading your file columns over the S3 wire — see
 [S3-Compatible Object Storage over SQL](/BifrostQL/guides/s3/).
 
 ## Declare a bucket and a file column
@@ -20,28 +20,59 @@ Storage configuration lives in metadata rules, like every other BifrostQL table 
 {
   "BifrostQL": {
     "Metadata": [
-      ":root { storage: bucket:my-app-files;provider:local;maxSize:10485760 }",
-      "dbo.users { storage: bucket:uploads;prefix:avatars }",
-      "dbo.users.avatar { file: type:image;maxSize:5242880;accept:image/* }"
+      ":root { storage: `bucket:my-app-files;provider:local;maxSize:10485760` }",
+      "dbo.users { storage: `bucket:uploads;prefix:avatars` }",
+      "dbo.users.avatar { file: `type:image;maxSize:5242880;accept:image/*` }"
     ]
   }
 }
 ```
 
-A bucket config resolves from the column, then the table, then the host default, so a
+A value with more than one setting is wrapped in backticks. The metadata parser ends a
+property at a bare `;`, so without them `provider:local` would be read as a metadata key of
+its own and refused at load.
+
+A bucket config resolves from the column, then the table, then the model (`:root`), so a
 table can override the model and a column can override its table.
 
-`storage` accepts `bucket`, `provider`, `prefix`, `region`, `endpoint`, `pathstyle`,
-`maxsize`, `mimetypes`, and `maxurlexpiry` (the longest presigned-URL lifetime in
-minutes that `_fileDownload` will mint, default 60). An unknown key or a malformed segment fails model load rather
-than being ignored — a typo in a size cap is a security setting that silently stops
-applying.
+### `storage` settings
 
-`file` accepts `type`, `maxSize`, `accept`, `thumbnails`, `sizes`, `public`, and `path`.
-Where both the bucket and the column cap size, the smaller cap wins.
+Settings are semicolon-separated `key:value` pairs (keys are case-insensitive). An unknown
+key, a malformed segment without `:`, or a missing `bucket` fails model load rather than
+being ignored, so a typo in a size cap or MIME list cannot silently stop applying.
 
-A column counts as a file column when it carries a `file` tag or when a bucket config
-resolves for it. (`file-storage` exists as a legacy marker and no current code path reads
+| Setting (alias) | Type | Default | Valid values / behavior |
+|---|---|---|---|
+| `bucket` (`bucketname`) | string | *required* | Local directory path or S3 bucket name. Omitting it fails model load. |
+| `provider` (`providertype`) | string | `local` | Built-in `local`; register `BifrostQL.Aws` to enable `s3`. |
+| `prefix` (`pathprefix`) | string | none | Path prefix prepended to every object key inside the bucket. |
+| `region` | string | none | AWS region name (for example `us-east-1`). Ignored when `endpoint` is set. |
+| `endpoint` (`endpointurl`) | string | none | Custom endpoint URL for S3-compatible services such as MinIO. |
+| `pathstyle` (`usepathstyle`) | boolean switch | `false` | `true`/`false`, `on`/`off`, `yes`/`no`, `enabled`/`disabled`, `1`/`0`. Forces S3 path-style addressing. |
+| `maxsize` (`maxfilesize`) | positive integer | `10485760` (10 MiB) | Maximum upload size in bytes. |
+| `mimetypes` (`allowedmimetypes`) | comma-separated list | empty (all types allowed) | Exact MIME types (case-insensitive) or type wildcards ending in `/*` (such as `image/*`). When set, uploads without `contentType` are refused. |
+| `maxurlexpiry` (`maxpresignedurlexpirationminutes`) | positive integer | `60` | Maximum presigned-URL lifetime in minutes that `_fileDownload` will mint. |
+
+### `file` settings
+
+A bare token such as `file: json` only marks the column. When `key:value` segments are
+present, keys are case-insensitive and an unknown key fails model load. Only `maxSize` and
+`accept` are enforced by the upload service; the remaining keys are parsed at load and
+validated for type, with no current runtime effect on upload or download.
+
+| Setting (alias) | Type | Default | Valid values / runtime status |
+|---|---|---|---|
+| `maxSize` (`maxfilesize`) | positive integer | none (uses bucket `maxsize`) | **Enforced at upload.** Maximum upload size in bytes. Where both the bucket and the column cap size, the smaller cap wins. |
+| `accept` (`acceptmimetypes`) | comma-separated list | none (bucket `mimetypes` still applies) | **Enforced at upload.** Exact MIME types (case-insensitive) or `type/*` wildcards (such as `image/*`). When set, uploads without `contentType` are refused. |
+| `type` (`filetype`) | string | none | **Not enforced at upload.** Parsed for HTML input hints (`image`, `document`, `video`, `audio`, `archive`). |
+| `thumbnails` (`generatethumbnails`) | boolean switch | `false` | **No runtime effect.** Parsed and validated at load, but no current code path reads it or generates thumbnails. |
+| `sizes` (`thumbnailsizes`) | comma-separated list | none | **No runtime effect.** Parsed at load, but no current code path reads it. |
+| `public` (`publicaccess`) | boolean switch | `false` | **No runtime effect.** Parsed and validated at load, but no current code path reads it or bypasses authentication. |
+| `path` (`custompath`) | string | none | **No runtime effect.** Parsed at load, but no current code path reads it; storage keys are always generated per upload. |
+
+A column counts as a file column when it carries a `file` tag, or when its own column or
+its table declares `storage`. A model-wide bucket only says where file columns store: it does
+not turn every column into one. (`file-storage` exists as a legacy marker and no current code path reads
 it. Use `file`.)
 
 ## What the column holds
@@ -71,22 +102,91 @@ CDC and audit row. `_fileDownload` mints the URL at read time.
 
 ## The GraphQL surface
 
-Three fields appear once any table declares storage or a file column:
+Three fields appear once the model (`:root`), a table, or a column declares `storage`, or
+any column declares `file`:
+
+```graphql
+type database {
+  _fileDownload(
+    table: String!
+    column: String!
+    recordId: String!
+    expirationMinutes: Int
+  ): FileDownloadResult
+}
+
+type databaseInput {
+  _fileUpload(
+    table: String!
+    column: String!
+    recordId: String!
+    file: Upload!
+    filename: String
+    contentType: String
+    concurrencyToken: String
+  ): FileUploadResult
+
+  _fileDelete(
+    table: String!
+    column: String!
+    recordId: String!
+    concurrencyToken: String
+  ): Boolean
+}
+
+type FileUploadResult {
+  success: Boolean!
+  fileKey: String
+  originalName: String
+  contentType: String
+  size: Int
+  uploadedAt: DateTime
+}
+
+type FileDownloadResult {
+  fileKey: String
+  originalName: String
+  contentType: String
+  size: Int
+  accessUrl: String
+  uploadedAt: DateTime
+  expiresAt: DateTime
+}
+```
+
+Pass `filename` and `contentType` on `_fileUpload`. Without `filename`, `OriginalName` is
+`null` and the generated storage key has no file extension. Without `contentType`, any
+column or bucket that sets `accept` or `mimetypes` refuses the upload.
+
+`uploadedAt` is the UTC time the object was stored, and `expiresAt` is the UTC time the
+`accessUrl` stops working (now plus the clamped `expirationMinutes`). Both are `DateTime`
+values, serialized as ISO 8601 strings.
 
 ```graphql
 mutation Upload($f: Upload!) {
-  _fileUpload(table: "users", column: "avatar", recordId: "42", file: $f) {
+  _fileUpload(
+    table: "users"
+    column: "avatar"
+    recordId: "42"
+    file: $f
+    filename: "portrait.png"
+    contentType: "image/png"
+  ) {
     success
     fileKey
+    originalName
+    contentType
     size
   }
 }
 
 query {
   _fileDownload(table: "users", column: "avatar", recordId: "42", expirationMinutes: 15) {
+    fileKey
+    originalName
     accessUrl
     contentType
-    expiresAt
+    size
   }
 }
 
@@ -95,11 +195,66 @@ mutation {
 }
 ```
 
-`Upload` carries the file's bytes as a **base64-encoded string**, inline or (better) in a JSON
+`Upload` carries the file's bytes as a base64-encoded string, inline or (better) in a JSON
 variable: `{"query": "...", "variables": {"f": "iVBORw0KGgo..."}}`. The GraphQL endpoint accepts
 `application/json` bodies only; the GraphQL multipart request format (`multipart/form-data` with
 `operations`/`map`) is not supported, so a client library's file-upload mode will not work. The
 whole request, base64 included (a third larger than the file), counts against the host's request body limit (Kestrel's default is 30,000,000 bytes).
+
+Example HTTP upload using `curl`:
+
+```bash
+B64=$(base64 < portrait.png | tr -d '\n')
+
+curl -sS http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d "{
+    \"query\": \"mutation Upload(\$f: Upload!) { _fileUpload(table: \\\"users\\\", column: \\\"avatar\\\", recordId: \\\"42\\\", file: \$f, filename: \\\"portrait.png\\\", contentType: \\\"image/png\\\") { success fileKey originalName contentType size } }\",
+    \"variables\": { \"f\": \"$B64\" }
+  }"
+```
+
+Sample responses for each operation:
+
+```json
+{
+  "data": {
+    "_fileUpload": {
+      "success": true,
+      "fileKey": "users/avatar/42_20260817142233123_9f3ac1b7.png",
+      "originalName": "portrait.png",
+      "contentType": "image/png",
+      "size": 184320
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "_fileDownload": {
+      "fileKey": "users/avatar/42_20260817142233123_9f3ac1b7.png",
+      "originalName": "portrait.png",
+      "accessUrl": "local://avatars/users/avatar/42_20260817142233123_9f3ac1b7.png",
+      "contentType": "image/png",
+      "size": 184320
+    }
+  }
+}
+```
+
+`_fileDownload` returns `null` when the column holds no file, or when the row does not
+exist or is hidden by tenant, soft-delete, or row-scope filters.
+
+```json
+{
+  "data": {
+    "_fileDelete": true
+  }
+}
+```
 
 `recordId` addresses one row. A composite primary key is passed as its key values joined
 by `-`, in declared key order, and the count must match exactly.
@@ -120,57 +275,139 @@ file mutations have no fieldset, so it is a named argument instead. The guard it
 the same one every write path runs: a stale token matches zero rows and fails with
 `ErrorCode: CONFLICT`, leaving the stored object untouched (an upload's just-written blob
 is removed). Omitting the token on a token table is rejected, and supplying one for a
-table that declares none is rejected too — silently ignoring it would leave a client
-believing it had guarded a write that it had not. See
-[Mutations](/BifrostQL/guides/mutations/#optimistic-concurrency).
+table that declares none is rejected too, so a client never believes an unguarded write
+was guarded. See [Mutations](/BifrostQL/guides/mutations/#optimistic-concurrency).
 
 ## How an upload stays safe
 
-The upload path orders its steps so that no failure can destroy content, and the write
-gate is the mutation pipeline — the same one every other write in the product runs:
+The upload path orders its steps so that no failure can destroy content. The pointer write
+goes through the mutation pipeline, like every other write:
 
-1. **Reachability.** The row is read through the query-intent seam, so tenant scope, soft
-   delete, row scope and column read guards decide whether the caller can see it at all.
-   A caller who cannot is refused here, having uploaded nothing.
+1. **Reachability.** The row is read through the query pipeline, so
+   [tenant isolation](/BifrostQL/guides/modules/#tenant-isolation), soft delete, and
+   [row and column authorization policies](/BifrostQL/guides/authorization/) decide whether
+   the caller can see it at all. A caller who cannot is refused here, having uploaded
+   nothing.
 2. **Size and type checks**, against the smaller of the bucket and column caps and against
    the configured MIME allow-list. A configured allow-list with no supplied content type
    is refused.
 3. **Upload to a fresh random key.** The upload API exposes no key parameter, so no caller
    can direct a write at a chosen address.
-4. **Write the pointer** through `TableMutationPipeline`: policy, validation, tenant pin,
-   the concurrency token, audit stamps, the approval gate, change history, and the CDC
-   outbox — all inside one transaction. On failure, or when the update affects zero rows,
-   the just-written blob is deleted and the call fails.
+4. **Write the pointer** through the mutation pipeline:
+   [authorization policies](/BifrostQL/guides/authorization/), validation,
+   [tenant isolation](/BifrostQL/guides/modules/#tenant-isolation),
+   [optimistic concurrency](/BifrostQL/guides/mutations/#optimistic-concurrency), audit
+   stamps, [approval workflows](/BifrostQL/guides/approval-workflows/),
+   [change history](/BifrostQL/guides/change-history/), and the
+   [CDC outbox](/BifrostQL/guides/cdc-events/) all run inside one transaction. On failure,
+   or when the update affects zero rows, the just-written blob is deleted and the call
+   fails.
 
-Step 3 is what makes step 4's cleanup safe. Because the storage key is random rather than
-derived from the caller's arguments, the compensating delete can only remove the blob this
-call created. A deterministic key would make the same cleanup delete another row's
-content — the failure mode recorded as invariant 8 in
-`.claude/rules/protocol-adapter-security.md`.
+### Why uploads use random keys
 
-One outcome is deliberately not compensated: on an **approval-gated** table the pipeline
-does not reject the write, it enqueues it as a pending change whose payload points at the
-uploaded object. The object therefore stays, so the approver's replay has something to
-point at.
+Because the storage key is random rather than derived from the caller's arguments, the
+compensating delete in step 4 can only remove the blob this call created. With a
+deterministic key derived from the row's address, an unauthorized caller who can read the
+row could overwrite its existing blob before the mutation pipeline rejected the write, and
+the compensating delete would then remove that blob.
 
-`_fileDelete` runs the mirror order: the pointer is cleared through the pipeline **first**,
+### Pending approvals and superseded blobs
+
+One outcome is deliberately not compensated: on an
+[approval-gated](/BifrostQL/guides/approval-workflows/) table the pipeline does not reject
+the write, it enqueues it as a pending change (`PENDING_APPROVAL`) whose payload points at
+the uploaded object. The object stays so the approver's replay has something to point at.
+If that pending change is later rejected, the uploaded object remains in storage as
+unreferenced residue for out-of-band garbage collection.
+
+Re-uploading over a column that already holds a file also leaves the superseded blob in
+storage: `_fileUpload` commits the new pointer without deleting the prior blob, leaving
+superseded objects for out-of-band storage cleanup.
+
+### Delete ordering and key safety
+
+`_fileDelete` runs the mirror order: the pointer is cleared through the pipeline first,
 and the object is removed only once that write has committed. The pipeline is the
 authorization gate and may veto or defer, so removing the object before it ran would
 destroy content the veto existed to protect. If the object delete then fails, the call
 reports the storage key of the now-unreferenced object rather than swallowing it.
 
-Storage keys are also checked for traversal. A `..` segment, an absolute path, or a key
-resolving outside the bucket and prefix is refused by both providers.
+Storage keys are also checked for traversal. Both providers refuse a key with a `..` segment.
+The local provider also refuses an absolute path or a key resolving outside the bucket and
+prefix. The S3 provider does not refuse an absolute path: it removes leading `/` from the
+key, so the object still lands inside the bucket.
 
 ## Local storage
 
 The default provider writes under the bucket name as a filesystem path, with the bucket's
-`prefix` and then the file key beneath it. Downloads stream from a real `FileStream`
+`prefix` and then the file key beneath it. With `bucket:uploads;prefix:avatars` and the
+pointer key `users/avatar/42_20260817142233123_9f3ac1b7.png`, the file is written to:
+
+```text
+./uploads/avatars/users/avatar/42_20260817142233123_9f3ac1b7.png
+```
+
+Relative bucket names resolve against the host's working directory; use an absolute path
+such as `/var/lib/myapp/uploads` in production. Downloads stream from a real `FileStream`
 rather than buffering the whole file.
 
-Presigned URLs from the local provider are opaque `local://<key>` values. Serve local
-files through your own authorized endpoint; the local provider deliberately does not hand
-out a filesystem path as a URL.
+Presigned URLs from the local provider are opaque `local://<prefixed-key>` values (for
+example `local://avatars/users/avatar/42_20260817142233123_9f3ac1b7.png`), which no browser
+can fetch directly; the local provider deliberately does not hand out a filesystem path as
+a URL. Serve local files through your own authorized endpoint using `FileObjectSeam`, which
+runs the caller through the same read pipeline before streaming bytes (or enable the
+[S3-compatible endpoint](/BifrostQL/guides/s3/) for S3 clients):
+
+```csharp
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Storage;
+using BifrostQL.Server;
+
+app.MapGet("/files/{table}/{column}/{recordId}", async (
+    HttpContext httpContext,
+    string table,
+    string column,
+    string recordId,
+    IQueryIntentExecutor reads,
+    IMutationIntentExecutor writes,
+    CancellationToken ct) =>
+{
+    IDictionary<string, object?> userContext;
+    try
+    {
+        userContext = await httpContext.GetBifrostUserContextAsync();
+    }
+    catch (BifrostIdentityRejectedException)
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+
+    var seam = new FileObjectSeam(reads, writes);
+    FileObjectSeam.ResolvedFileObject? file;
+    try
+    {
+        file = await seam.ResolveAsync(table.ToLowerInvariant(), $"{column}/{recordId}", userContext, ct);
+    }
+    catch (BifrostExecutionError ex) when (ex.ErrorCode == BifrostExecutionError.NotFoundCode)
+    {
+        return Results.NotFound();
+    }
+
+    if (file is null)
+        return Results.NotFound();
+
+    httpContext.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    httpContext.Response.Headers.ContentDisposition = "attachment";
+    httpContext.Response.ContentType = file.ContentType ?? "application/octet-stream";
+    httpContext.Response.ContentLength = file.ContentLength;
+    await seam.CopyContentToAsync(file, httpContext.Response.Body, 0, file.ContentLength, ct);
+    return Results.Empty;
+}).RequireAuthorization();
+```
+
+For composite primary keys or keys containing characters outside `[A-Za-z0-9_-]`, build the
+object key passed to `ResolveAsync` with `S3ObjectKeyMap.KeyFor(column, primaryKey)` so
+each component is percent-encoded in declared key order.
 
 ## S3 as the backing store
 
@@ -185,7 +422,7 @@ AwsStorageRegistration.Register();
 That call adds `s3` to the provider registry. Buckets then select it in metadata:
 
 ```text
-:root { storage: bucket:my-app-files;provider:s3;region:us-east-1;prefix:uploads }
+:root { storage: `bucket:my-app-files;provider:s3;region:us-east-1;prefix:uploads` }
 ```
 
 All S3 settings come from the bucket config, so different tables can target different
@@ -196,8 +433,7 @@ variables, and profiles all work as they do for any AWS SDK client.
 
 `_fileDownload` returns a presigned GET URL, expiring in 15 minutes by default. The
 caller's `expirationMinutes` can only narrow: it is clamped down to the bucket's
-`maxurlexpiry` (default 60 minutes), and a non-positive value is rejected. `expiresAt`
-reports the clamped lifetime. `_fileUpload` returns no URL at all — fetch one with
+`maxurlexpiry` (default 60 minutes), and a non-positive value is rejected. `_fileUpload` returns no URL at all — fetch one with
 `_fileDownload` after the upload.
 
 ## Virtual folder columns
@@ -209,8 +445,96 @@ objects filed under it:
 dbo.projects { file-folder: assets:JSON:local:folder=project-assets/{Id},depends=Id }
 ```
 
-The placeholder is rendered from the row, `depends` names the columns needed to render it,
-and `recursive` walks subfolders. Both the local and S3 providers can list a folder.
+Each entry has four colon-separated segments: `fieldName:GraphQlType:provider:options` (a
+three-segment form `fieldName:provider:options` defaults the GraphQL type to `JSON`).
+Separate multiple virtual folder columns on one table with `;` and wrap the value in
+backticks.
+
+- `provider` is `local` (`file-folder-local`) or `s3` (`file-folder-s3`); both folder
+  column providers are registered automatically, and `s3` also needs the `BifrostQL.Aws`
+  storage provider registered (see [S3 as the backing store](#s3-as-the-backing-store)).
+- `folder` is the path template rendered from the row using `{ColumnName}` placeholders
+  (defaults to `fieldName` when omitted).
+- `depends` lists the columns projected from the row so placeholders can read them.
+- `recursive` (boolean switch, default `false`) walks subfolders when enabled.
+- Inline bucket overrides (`storage`, `bucket`, `prefix`, `region`, `endpoint`,
+  `pathstyle`) override the table or `:root` `storage` bucket when present.
+
+Query the virtual column like any other field on the table:
+
+```graphql
+query {
+  projects(_primaryKey: ["42"]) {
+    data {
+      id
+      assets
+    }
+  }
+}
+```
+
+Entries come back as a JSON array sorted folders first, then by `Key`. Property names are
+PascalCase:
+
+```json
+{
+  "data": {
+    "projects": {
+      "data": [
+        {
+          "id": 42,
+          "assets": [
+            {
+              "Name": "renders",
+              "Key": "project-assets/42/renders",
+              "IsFolder": true,
+              "Size": null,
+              "LastModified": "2026-08-17T14:20:00+00:00",
+              "ContentType": null,
+              "Url": "local://project-assets/42/renders"
+            },
+            {
+              "Name": "spec.pdf",
+              "Key": "project-assets/42/spec.pdf",
+              "IsFolder": false,
+              "Size": 245760,
+              "LastModified": "2026-08-17T14:22:33+00:00",
+              "ContentType": null,
+              "Url": "local://project-assets/42/spec.pdf"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+On the S3 provider, `Url` uses the `s3://<bucket>/<key>` form and folder entries leave
+`LastModified` as `null`. On local disk, a folder that does not yet exist returns `[]`.
+
+## Errors
+
+Rows marked *(default GraphQL error)* carry `extensions.code` `BIFROST_EXECUTION_ERROR`.
+
+| Condition | Code (`extensions.code`) | Message / behavior |
+|---|---|---|
+| Table unknown or ambiguous | *(default GraphQL error)* | `The requested table was not found.` |
+| Column not found or not a file column | *(default GraphQL error)* | `Column '<column>' was not found on the requested table` or `Column '<column>' is not configured for file storage` |
+| Composite `recordId` arity mismatch | *(default GraphQL error)* | `recordId '<id>' does not address a row of '<table>': its composite primary key expects <N> value(s) (<columns>) joined by '-', but received <M>.` |
+| Invalid base64 in `file` | `INVALID_VALUE` (variable) or `ARGUMENTS_OF_CORRECT_TYPE` (inline literal) | `Variable '$f' is invalid. Unable to convert '<value>' to 'Upload'` for a variable; `Argument 'file' has invalid value. Expected type 'Upload', found "<value>".` for an inline literal |
+| File exceeds effective `maxSize` | `FILE_TOO_LARGE` | `File size (<N> bytes) exceeds maximum allowed (<M> bytes)` |
+| MIME type not in allow-list | `CONTENT_TYPE_NOT_ALLOWED` | `MIME type '<type>' is not allowed by the <storage bucket\|column> configuration. Allowed types: <list>` |
+| Missing `contentType` when allow-list is set | `CONTENT_TYPE_REQUIRED` | `Content type is required by the <storage bucket\|column> configuration but was not provided.` |
+| Record not found or not visible (`_fileUpload`, `_fileDelete`) | *(default GraphQL error)* | `Record not found or not accessible on the requested table.` (On `_fileDownload`, returns `null` when filtered out or empty; throws `ACCESS_DENIED` when a policy denies the table or column.) |
+| Stale `concurrencyToken` | `CONFLICT` | `The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.` |
+| Missing `concurrencyToken` on a token table | *(default GraphQL error)* | `The update must include the concurrency token column '<column>' (the version the row was read at).` |
+| `concurrencyToken` supplied on a table without one | *(default GraphQL error)* | `Table '<schema>.<table>' does not use a concurrency token, so 'concurrencyToken' must not be supplied.` |
+| Write diverted by approval gate | `PENDING_APPROVAL` | `Change to '<schema>.<table>' requires approval: it was submitted as a pending change (state 'pending') and is pending approval — it is not applied until approved.` |
+| Non-positive `expirationMinutes` | *(default GraphQL error)* | `expirationMinutes must be a positive number of minutes; got <value>.` |
+| Corrupt stored JSON pointer | *(default GraphQL error)* | `File metadata for '<table>.<column>' record '<id>' could not be parsed; …` |
+| Key traversal or path outside bucket/prefix | `INVALID_STORAGE_KEY` | Local: `Storage key must not contain '..' path segments.`, `File key must be relative to the storage bucket.`, or `Storage key resolves outside the storage bucket.` S3: `S3 key must not contain parent directory traversal.` |
+| Storage delete fails after pointer cleared | *(default GraphQL error)* | `The file pointer for '<table>.<column>' was cleared, but the backing object at storage key '<fileKey>' could not be deleted: it is now unreferenced residue and must be reclaimed manually.` |
 
 ## Related
 
@@ -218,5 +542,7 @@ and `recursive` walks subfolders. Both the local and S3 providers can list a fol
   columns to AWS CLI and rclone clients.
 - [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) — the checks the
   file mutations run, on the read that resolves the row and on the pipeline write.
-- [BifrostQL Configuration Reference](/BifrostQL/reference/configuration/) — the full
-  metadata key list.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/) — every built-in metadata
+  key and the scopes model load accepts.
+- [BifrostQL Configuration Reference](/BifrostQL/reference/configuration/) — `appsettings.json`
+  options and metadata rule syntax.

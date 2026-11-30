@@ -1,6 +1,6 @@
 ---
-title: "Change Data Capture from SQL Tables"
-description: "Capture insert, update, and delete events from SQL tables through a transactional outbox, so webhooks, queues, and search indexers stay in sync without polling."
+title: "Change Data Capture with a Transactional Outbox"
+description: "BifrostQL writes an outbox event in the same transaction as each insert, update, or delete, then delivers it at least once to webhooks or NATS as CloudEvents."
 ---
 
 Change data capture from SQL tables lets BifrostQL emit a **domain event**
@@ -11,33 +11,31 @@ stay in sync without polling the database.
 Events are written through a **transactional outbox**: the event row is written
 in the *same database transaction* as the data change. Either both commit or
 neither does, so an event can never be lost or fabricated relative to the write
-it describes (the correct pattern versus lossy triggers or app-level dual-writes).
+it describes.
 
 :::note
-The full pipeline ships: the **metadata contract**, the **transactional writer**
-(across all write paths — single-row, batch, and nested TreeSync mutations each
-write an event row **in the same transaction** as the data change), the
-background **dispatcher** that drains the outbox, and two delivery **sinks**
-(HTTP webhook and NATS). Each drained row is emitted as a
-[CloudEvents 1.0](https://cloudevents.io/) envelope. See
-[Emitting Change Events](/guides/cdc-events) for the sink configuration and the
-envelope shape.
+The feature consists of three components:
+
+- **Outbox writer** — inserts an outbox row inside the mutation's transaction across single-row, batch, and nested writes.
+- **Dispatcher** — drains the outbox in the background and wraps each row in a [CloudEvents 1.0](https://cloudevents.io/) envelope.
+- **Sinks** — delivers each envelope to an HTTP webhook or NATS JetStream target.
+
+See [Emitting Change Events](/BifrostQL/guides/cdc-events/) for sink configuration and the envelope fields.
 :::
 
 :::caution[Only mutations through the Bifrost pipeline are captured]
-Events are emitted **only** for writes that flow through Bifrost's mutation
+Events are emitted only for writes that flow through Bifrost's mutation
 pipeline — GraphQL mutations and protocol adapters routed through the mutation
-executor. Bifrost is **not** log-based CDC:
+executor. Bifrost is not log-based CDC:
 
-- **Out-of-band SQL writes emit nothing.** Direct database writes from other
-  applications, bulk loads, and manual SQL do **not** produce events — they never
-  touch the pipeline that writes the outbox row.
+- **Out-of-band SQL writes emit nothing.** Writes from other applications, bulk
+  loads, and manual SQL produce no events.
 - **DB-native triggers and log-based replication are out of scope.** Bifrost does
   not read the transaction log (SQL Server CDC, Postgres logical replication / WAL)
   and does not install database triggers.
 
-A consumer that assumes *every* row change produces an event will silently miss
-every change made outside Bifrost. If a table is written both through Bifrost and
+A consumer that assumes every row change produces an event will silently miss
+changes made outside Bifrost. If a table is written both through Bifrost and
 out-of-band, only the Bifrost writes are captured.
 :::
 
@@ -59,6 +57,13 @@ dbo.orders {
 }
 ```
 
+Metadata alone only writes rows to the outbox table. `AddBifrostQL` registers the
+background `OutboxDispatcher` automatically, but the dispatcher stays idle until
+you configure a delivery sink (`Cdc:WebhookUrl` or `Cdc:NatsUrl`, with NATS taking
+precedence if both are set) or register a custom `IEventSink` in DI before
+`AddBifrostQL`. See [Delivery](/BifrostQL/guides/cdc-events/#delivery) for sink
+configuration.
+
 ### Table-level keys
 
 - **`emit-events`** — comma-separated list of operations that emit an event:
@@ -76,47 +81,45 @@ dbo.orders {
   already exist in the database and carry the [outbox column contract](#outbox-table-schema).
 - **`webhook-secret`** — comma-separated signing secret(s) the webhook sink uses
   to HMAC-sign deliveries. Multiple values enable zero-downtime
-  [secret rotation](/guides/cdc-events#secret-rotation).
+  [secret rotation](/BifrostQL/guides/cdc-events/#secret-rotation).
 
 ### Payload modes
 
 | Mode | Captured in `payload` |
 |------|-----------------------|
-| `full` | The entire post-image of the row. |
-| `changed` | Only the columns that changed, plus the primary key. |
+| `full` | The columns the mutation wrote plus the primary key (same as `changed` today). |
+| `changed` | Only the columns the mutation wrote plus the primary key. |
 | `keys` | Primary key columns only (consumer re-reads the row). |
 
-`keys` is the smallest and safest for sensitive tables; `full` is the most
-convenient for consumers that cannot re-query. `changed` is a middle ground for
-audit-style feeds.
+`keys` is the smallest and safest for sensitive tables; `changed` and `full`
+capture the mutation's written columns plus the primary key. For an `INSERT` that
+includes the database-generated primary key; for an `UPDATE` it includes only the
+updated columns plus the key.
 
 :::caution
-The writer runs **after the write but inside the same transaction**, so its event
-commits atomically with the change and captures the database-generated primary key
-on an INSERT. It reflects the mutation's *write inputs* (plus that generated key),
-not a re-read of every stored column. In practice: `keys` captures the primary
-key; `changed` captures the columns the mutation writes plus the key; and `full`
-currently equals `changed` (for an INSERT that is the whole new row including its
-generated key; for an UPDATE it is the changed columns). A true full post-image
-re-read of DB-defaulted columns is a planned refinement.
+The writer runs after the write inside the same transaction, so its event commits
+atomically with the change and captures database-generated primary keys on an
+`INSERT` without re-reading the stored row. A full post-image re-read of
+database-defaulted columns for `full` mode is a planned refinement.
 :::
 
 ## Outbox table schema
 
 Because BifrostQL publishes an existing database, you create the outbox table
-yourself. It must expose this column contract (validated at model load):
+yourself. Model load validates that all nine contract columns exist by name; the
+writer and dispatcher expect these runtime types:
 
-| Column | Purpose |
-|--------|---------|
-| `id` | Surrogate primary key, monotonic — defines drain order. |
-| `aggregate` | Qualified source table, e.g. `dbo.orders`. |
-| `op` | `insert` / `update` / `delete`. |
-| `payload` | JSON event body per the payload mode. |
-| `tenant` | Tenant id captured from the user context (nullable). |
-| `created_at` | Write timestamp. |
-| `dispatched_at` | Set by the dispatcher on successful delivery (nullable = undelivered). |
-| `attempts` | Delivery attempt counter. |
-| `dead` | Dead-letter flag once attempts are exhausted. |
+| Column | Expected type | Purpose |
+|--------|---------------|---------|
+| `id` | Auto-increment integer primary key | Surrogate primary key, monotonic — defines drain order. |
+| `aggregate` | Non-null string | Qualified source table, e.g. `dbo.orders`. |
+| `op` | Non-null string | `insert` / `update` / `delete`. |
+| `payload` | Non-null JSON or text | JSON event body per the payload mode. |
+| `tenant` | Nullable string | Tenant id captured from the user context. |
+| `created_at` | Non-null UTC timestamp (or ISO-8601 text on SQLite) | Write timestamp. |
+| `dispatched_at` | Nullable UTC timestamp (or text on SQLite) | Set by the dispatcher on delivery or subscription filtering (`NULL` = undelivered). |
+| `attempts` | Non-null integer (default `0`) | Delivery attempt counter. |
+| `dead` | Non-null boolean or 0/1 integer (default `false`/`0`) | Dead-letter flag once attempts are exhausted. |
 
 ### DDL
 
@@ -155,10 +158,44 @@ CREATE TABLE public.__outbox (
 CREATE INDEX ix___outbox_undispatched ON public.__outbox (id) WHERE dispatched_at IS NULL AND dead = false;
 ```
 
-## Event envelope
+MySQL:
 
-Each outbox row is one event. Consumers see this shape (the `payload` column
-holds the row body; the surrounding columns are the envelope):
+```sql
+CREATE TABLE __outbox (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    aggregate      VARCHAR(256) NOT NULL,
+    op             VARCHAR(16)  NOT NULL,
+    payload        JSON         NOT NULL,
+    tenant         VARCHAR(128) NULL,
+    created_at     DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    dispatched_at  DATETIME(6)  NULL,
+    attempts       INT          NOT NULL DEFAULT 0,
+    dead           TINYINT(1)   NOT NULL DEFAULT 0
+);
+CREATE INDEX ix___outbox_undispatched ON __outbox (dead, dispatched_at, id);
+```
+
+SQLite:
+
+```sql
+CREATE TABLE __outbox (
+    id             INTEGER PRIMARY KEY,
+    aggregate      TEXT    NOT NULL,
+    op             TEXT    NOT NULL,
+    payload        TEXT    NOT NULL,
+    tenant         TEXT    NULL,
+    created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    dispatched_at  TEXT    NULL,
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    dead           INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX ix___outbox_undispatched ON __outbox (id) WHERE dispatched_at IS NULL AND dead = 0;
+```
+
+## Outbox row and CloudEvents envelope
+
+Each outbox row stores one captured change in the database (`payload` holds the
+row body; the surrounding columns are the outbox metadata):
 
 ```json
 {
@@ -177,6 +214,32 @@ holds the row body; the surrounding columns are the envelope):
 The example uses `event-payload: changed`, so `payload` carries only the changed
 column (`status`) plus the key (`id`).
 
+Webhook and NATS consumers do not receive the raw outbox row. `OutboxDispatcher`
+transforms each row into a [CloudEvents 1.0](https://cloudevents.io/) JSON
+envelope before handing it to the sink:
+
+```json
+{
+  "specversion": "1.0",
+  "id": "4821",
+  "source": "dbo.orders",
+  "type": "bifrostql.dbo.orders.update",
+  "subject": "1007",
+  "time": "2026-07-11T22:04:11.0000000Z",
+  "datacontenttype": "application/json",
+  "tenant": "acme",
+  "data": {
+    "id": 1007,
+    "status": "shipped"
+  }
+}
+```
+
+`subject` is the row's primary key (composite keys are joined with `:`), and the
+`tenant` extension attribute is omitted when the outbox row has no tenant. See
+[The CloudEvents envelope](/BifrostQL/guides/cdc-events/#the-cloudevents-envelope)
+for the complete field mapping.
+
 ## Delivery guarantees
 
 The dispatcher drains undelivered, non-dead outbox rows in `id` order and stamps
@@ -184,43 +247,72 @@ The dispatcher drains undelivered, non-dead outbox rows in `id` order and stamps
 
 - **At-least-once.** A crash after a sink accepts an event but before
   `dispatched_at` is stamped causes that event to be redelivered on the next pass.
-  Consumers **dedupe on the CloudEvents `id`** (the outbox row `id`), which is
+  Consumers dedupe on the CloudEvents `id` (the outbox row `id`), which is
   stable across redeliveries.
 - **Per-key ordering.** Events for the same `(aggregate, primary key)` are
-  delivered in `id` order. A transient failure head-of-line-blocks **only that
-  key** — other keys keep flowing, so one slow row never stalls the whole stream.
-- **Dead-letter.** After the delivery-attempt budget (default **5**) a row is
+  delivered in `id` order. A transient failure head-of-line-blocks only that
+  key — other keys keep flowing, so one slow row never stalls the whole stream.
+- **Dead-letter.** After the delivery-attempt budget (default 5) a row is
   flagged `dead`: never re-dispatched, never deleted. It stays in the outbox for
   operator inspection. `aggregate`, `op`, and attempt count are logged; the
-  payload and secrets never are.
+  payload and secrets never are. To replay a dead-lettered row after fixing the
+  downstream failure, reset `dead` to `0` (`false` on Postgres) and `attempts` to
+  `0` in SQL; to clear it, delete or archive the row in SQL.
 - **Backoff.** Between retry passes the dispatcher waits a bounded exponential
-  backoff with equal jitter (floor 1s, ceiling 5m).
+  backoff with equal jitter: the cap starts at 1s, doubles per attempt up to 5m, and
+  each wait is drawn between half the cap and the full cap (so the first retry waits
+  0.5-1s).
 - **Cadence.** A pass reads up to 100 rows. When it delivers a full batch with no
   failure, the next pass starts at once, so a backlog drains as fast as the sink
   accepts events. Once a pass comes back short, the dispatcher polls every 5 seconds.
+- **Configurability.** Only the attempt budget (`maxAttempts`) is configurable —
+  it is a constructor parameter on `OutboxDispatcher` (values below `1` fall back
+  to `5`), which you can override by registering an `OutboxDispatcher` singleton
+  before `AddBifrostQL`. Batch size (100), poll interval (5s), and backoff bounds
+  (1s–5m) are fixed constants.
+- **Outbox retention.** The dispatcher never deletes rows — neither dispatched
+  rows nor dead-lettered rows. Pruning rows where `dispatched_at IS NOT NULL` is
+  an operator maintenance task.
+
+:::caution[Single-endpoint dispatcher]
+On a multi-database host, `OutboxDispatcher` drains only the first registered
+endpoint's outbox and `WebhookEventSink` reads `webhook-secret` from that same
+first endpoint. When more than one endpoint is registered, the dispatcher logs a
+warning once and leaves other endpoints' outboxes undrained.
+:::
 
 ## Subscription routing
 
 A model-level **subscription** filters what the sink receives. Filtering happens
-in routing, **before** any sink sees the event.
+in routing, before any sink sees the event.
 
-- **Opt-in.** With **no** `subscription-*` key, every event is delivered
-  (deliver-all — the default, unchanged). Declaring any `subscription-*` key
-  activates the subscription.
-- **Fail-closed table allow-list.** When a subscription is active, an event is
-  delivered only if its `aggregate` is listed in `subscription-tables`. An
-  **empty** allow-list (with a subscription otherwise active) delivers
-  **nothing** — never everything.
-- **Tenant scoping.** A subscription bound with `subscription-tenant` receives
-  only rows whose outbox `tenant` equals that id. A null- or unknown-tenant row is
-  **never** delivered to a tenant-bound subscription.
-- **Redaction.** Columns named in `subscription-redact` are stripped from the
-  payload before the sink sees them. A **primary-key column is never stripped**,
-  even if listed — removing it would corrupt the CloudEvents `subject` and
-  consumer identity.
+```text
+:root {
+  subscription-tables: dbo.orders,dbo.invoices;
+  subscription-tenant: acme;
+  subscription-redact: card_number
+}
+```
 
-Unknown `subscription-*` keys and a `subscription-tables` entry naming a
-non-existent table fail at **model load**, not at delivery time.
+- **Opt-in.** With no `subscription-*` key, every event is delivered. Declaring
+  any `subscription-*` key activates the subscription.
+- **Fail-closed table allow-list (`subscription-tables`).** Comma-separated list
+  of qualified source-table names (`schema.table`). When a subscription is active,
+  an event is delivered only if its `aggregate` is listed in `subscription-tables`.
+  An empty allow-list (with a subscription otherwise active) delivers nothing.
+- **Tenant scoping (`subscription-tenant`).** Single tenant id, compared
+  ordinally after trimming. A subscription bound with `subscription-tenant`
+  receives only rows whose outbox `tenant` equals that id. A null- or
+  unknown-tenant row is never delivered to a tenant-bound subscription.
+- **Redaction (`subscription-redact`).** Comma-separated list of column names
+  (matched case-insensitively) stripped from the payload before the sink sees
+  them. A primary-key column is never stripped, even if listed — removing it
+  would corrupt the CloudEvents `subject` and consumer identity.
+
+Rows excluded by an active subscription are stamped `dispatched_at` immediately
+so they are consumed and do not recirculate on later passes. Unknown
+`subscription-*` keys and a `subscription-tables` entry naming a non-existent
+table fail at model load, not at delivery time.
 
 ## Validation
 

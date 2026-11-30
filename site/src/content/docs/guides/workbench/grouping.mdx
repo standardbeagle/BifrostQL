@@ -1,6 +1,6 @@
 ---
-title: "Grouping Rows in the Data Grid"
-description: "Grouping rows in the data grid by a column, with server-computed group counts and totals, URL-persisted state, and per-group member expansion."
+title: "Server-Side Row Grouping in the BifrostQL Grid"
+description: "Group SQL table rows by column with server-computed counts and sums, URL-persisted gb and gs state, cap+1 truncation, and per-group expansion."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
@@ -11,44 +11,114 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
   description="Server-computed group counts: 399 published, 65 draft, 36 archived, with inline editing switched off while grouping is active."
 />
 
-Grouping rows in the data grid works by one column, with group header
-rows whose counts and totals are computed **on the server**, not by summing the
-rows currently on the page. This keeps totals correct on large tables.
+The data grid groups rows by one column and fetches each group's count and optional sum from the server. Totals cover every matching row in the table rather than only the current page.
+
+While grouping is active, inline cell editing, row selection, row edit and delete actions, and bulk mutations are disabled. Clear grouping to return to editing.
+
+## Grouping rows in the toolbar
+
+1. Open the grouping dropdown in the grid toolbar (it reads **No grouping** until you choose a column) and pick a column. Grouping is available on unscoped table grids; relationship drill grids and by-key lookups do not show the control.
+2. Optionally pick a numeric column (`Int`, `Short`, `Byte`, `BigInt`, `Float`, or `Decimal`) in the second dropdown that appears once grouping is on (its options read **Sum** plus the column label) to show a server-computed sum beside each group count. Leave it on **Count only** to omit sums.
+3. Use **Group order** above the group list to sort groups by key (ascending or descending) or by count (high to low or low to high).
+4. Click a group key to expand its member rows, and click it again to collapse. Only one group expands at a time.
+5. Select **No grouping** in the grouping dropdown to clear grouping and return to the flat grid.
 
 ## Two-tier fetch
 
-- **Collapsed view** issues one grouped
-  [aggregate](/BifrostQL/guides/aggregate-queries/) query returning group keys, a
-  count, and an optional sum over one numeric column (any numeric scalar,
-  `BigInt` and `Decimal` included). It reads at most 1,000 groups, taken in key
-  order, or fewer when the operator's
-  [`max-query-rows`](/BifrostQL/reference/configuration/) is lower: the grid
-  reads the ceiling from the root `_maxQueryRows` field when it loads the
-  schema, shows at most one group fewer than the ceiling, and asks for one group
-  more than it shows. A cut is detected under any ceiling: when that extra group
-  comes back, the summary says how many are shown and notes that a count sort
-  ranks only those.
-- **Expanding a group** fetches only that group's member rows, with the group
-  key merged into the active filter through the query-builder helpers. A `NULL`
-  group key is its own labeled group, fetched with a `_null` filter (not
-  `_eq: null`).
+### Collapsed view
 
-No total anywhere is computed client-side; TanStack's client aggregation is not
-used for header values.
+The collapsed view issues one grouped [aggregate](/BifrostQL/guides/aggregate-queries/) query returning group keys, `_count`, and an optional `_sum` over one numeric column.
 
-## URL is the source of truth
+- The grid shows at most 1,000 groups in key order.
+- When the server's [`max-query-rows`](/BifrostQL/reference/configuration/) ceiling is lower than 1,001, the grid reads `_maxQueryRows` with the schema and shows at most `_maxQueryRows - 1` groups.
+- Every grouping query asks for one extra group (`page + 1`) as a truncation sentinel. For example, with `max-query-rows` set to `500`, the grid requests `limit: 500` and shows up to `499` groups.
+- When that extra group comes back, the header shows `First <N> groups` with a note that only the first `<N>` groups by key are shown and ordered, and that narrowing the filter reveals the rest.
 
-Grouping state round-trips through a `gb` URL parameter, mirroring the `cf`
-column-filter parameter: setting grouping updates the URL, and loading that URL
-restores the same grouping. There is no parallel component state driving the
-query, so **switching tables clears grouping** — no `gb` value from the previous
-table leaks into the new table's query.
+Group headers page locally using the grid's current page size (**Previous groups** / **Next groups**).
 
-With an active column filter or header filter and grouping, the filters
-compose first and then the grouping, so totals match the filtered SQL. The
-group query uses the same filter builder as the grid; a filter the grid can't
-apply shows its error and no grouping request is sent. A relationship drill
-grid ignores the main grid's filters and grouping.
+For `/posts?gb=status&gs=views` with the default ceiling, the grid sends:
+
+```graphql
+query GridGrouping {
+  postsAggregate(groupBy: [status], limit: 1001) {
+    status
+    _count
+    _sum {
+      views
+    }
+  }
+}
+```
+
+Example response:
+
+```json
+{
+  "data": {
+    "postsAggregate": [
+      { "status": "archived", "_count": 36, "_sum": { "views": 1420 } },
+      { "status": "draft", "_count": 65, "_sum": { "views": 210 } },
+      { "status": "published", "_count": 399, "_sum": { "views": 18450 } }
+    ]
+  }
+}
+```
+
+### Sorting groups
+
+**Group order** sorts the returned group window by key or by count. Count ties break by group key ascending, and `NULL` keys sort before non-null keys. Keys typed as `BigInt` or `Decimal` arrive as decimal strings and compare numerically rather than lexicographically, avoiding IEEE-754 rounding past 53 bits; text columns containing digits keep text order.
+
+When the group list is truncated, a count sort ranks only the returned key-order window. Group sort order lives in component state and resets to key ascending when you switch tables.
+
+### Expanding a group
+
+Clicking a group key fetches that group's member rows with the group key merged into the active filter through the query-builder helpers. Each expansion requests up to 50 rows (`limit: 50`, `offset: 0`) ordered by the active flat-grid sort, and shows the matching total (`N matching members`) above the returned rows, which render as formatted JSON rather than a grid. Member expansion has no next-page control; narrow the filter or clear grouping to inspect rows beyond the first 50.
+
+A `NULL` group key is labeled `(null)` and queried with `{_null: true}` rather than `{_eq: null}`. Empty strings remain `{_eq: ""}`.
+
+Expanding the `published` group on `/posts?gb=status` sends:
+
+```graphql
+query GridGroupMembers($member: String, $sort: [postsSortEnum!], $limit: Int, $offset: Int) {
+  posts(filter: {status: {_eq: $member}} sort: $sort limit: $limit offset: $offset) {
+    total
+    offset
+    limit
+    data {
+      id
+      title
+      status
+      views
+    }
+  }
+}
+```
+
+With variables:
+
+```json
+{
+  "member": "published",
+  "sort": ["id_asc"],
+  "limit": 50,
+  "offset": 0
+}
+```
+
+## Grouping in the URL
+
+Grouping state round-trips through URL query parameters alongside the grid's filter parameters. Loading a URL such as `/posts?gb=status&gs=views` restores the same grouping and sum column.
+
+| Parameter | Value | Behavior |
+| --- | --- | --- |
+| `gb` | Column GraphQL name (e.g. `status`) | Turns grouping on for that column. Unknown column names are ignored. Clearing `gb` also removes `gs`. |
+| `gs` | Numeric column GraphQL name (e.g. `views`) | Adds `_sum` for that column when `gb` is set. Non-numeric or unknown columns are ignored. |
+| `cf` | Serialized column filters | Composes with `gb` before grouping; preserved when `gb` or `gs` changes. |
+| `filter` | Header quick-filter JSON tuple | Composes with `gb` before grouping; preserved when `gb` or `gs` changes. |
+
+Group sort order (`Group order`) is not stored in the URL. Switching tables removes `gb` and `gs` from the URL so a previous table's grouping does not carry into the new table's query.
+
+With an active column filter or header filter and grouping, the filters compose first and then the grouping, so totals match the filtered SQL. The group query uses the same filter builder as the grid; a filter the grid can't apply shows its error and no grouping request is sent. A relationship drill grid ignores the main grid's filters and grouping.
 
 ## Related
 

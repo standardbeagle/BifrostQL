@@ -1,21 +1,19 @@
 ---
-title: "JSON Documents & File Attachments"
-description: "Working with JSON documents and in-database files in the grid: hover preview, side-panel and full-screen editing with Format, inline image preview, and real-file downloads for PDFs and blobs."
+title: "JSON Documents and SQL Blob Attachments in BifrostQL"
+description: "View and edit JSON cells in the BifrostQL grid, preview blob images inline, and stream Range-capable downloads over /_blob with GraphQL auth."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
-Database cells are not always short scalars. The grid's **content pipeline**
-detects what a value actually is — a JSON document, XML, a long text, or a
-binary file — and gives each its own viewing and editing surface, without
-leaving the table you were exploring.
+The grid detects JSON, XML, long text, and binary files in a cell and opens
+each in its own viewer and editor without leaving the table.
 
 ## JSON documents
 
 A cell is treated as JSON when its column is a native `json`/`jsonb` type, maps
-to the `JSON` GraphQL scalar, **or when its text content parses as JSON** — so
-JSON stored in ordinary `TEXT` columns (the common SQLite/PostgreSQL pattern)
-gets the same treatment.
+to the `JSON` GraphQL scalar, or when text in an ordinary string column (such
+as a SQLite or PostgreSQL `TEXT` column) parses as a JSON object (`{...}`) or
+array (`[...]`).
 
 <DemoVideo
   scene="workbench-json"
@@ -24,23 +22,42 @@ gets the same treatment.
 />
 
 - **Hover** a JSON cell and the document pretty-prints in a preview card.
-- **Expand** opens the side panel (480px), with a one-click full-screen mode
-  for large documents; Up/Down walks the same column across rows.
-- **Edit** in place: **Format** pretty-prints, and Save writes back through the
-  same mutation path as any other cell edit — no special JSON endpoint.
+- **Expand** opens the side panel (480px), with a full-screen dialog toggle for
+  large documents; Up/Down arrow keys walk the same column across rows while
+  viewing.
+- **Edit** in place: **Format** re-indents without altering numeric literals,
+  and **Save** writes back through the table's GraphQL update mutation — no
+  separate JSON endpoint.
+
+## XML and long text
+
+- **XML** is detected from the value: a string that starts with `<?xml`, or
+  that starts with `<`, ends with `>`, and contains `</`. In an ordinary string
+  column the cell truncates at 80 characters with a hover preview card.
+  Expanding opens the 480px side panel with line breaks between tags (`>\n<`),
+  and **Edit** offers **Format** (the record form editor also offers
+  **Minify**).
+- **Long text.** Columns the server flags as large values are omitted from the
+  grid page query, display a `content` placeholder, and load on demand when
+  expanded into the 480px side panel for reading, copying, and editing. The
+  server decides the flag per database: PostgreSQL and SQLite `text` is an
+  ordinary string type and renders inline in the grid.
 
 ## Images and documents stored in the database
 
-Blob columns are fetched **on demand** (the grid never selects large values
-into the page query), and an expanded binary value is **sniffed by its magic
-bytes** — never by a column name or a stored mime string, so a mislabeled blob
-can only downgrade to the generic rendering, never masquerade as an image:
+Blob columns (`binary`, `varbinary`, `image`, `blob`, `tinyblob`, `mediumblob`,
+`longblob`, and `bytea`) are excluded from the grid page query and fetched on
+demand when expanded. An expanded binary value is sniffed by its magic bytes —
+never by a column name or a stored MIME string — so a blob that is not a
+supported image renders as a size card:
 
-- PNG, JPEG, GIF, and WebP render **inline** in the content panel and in the
-  record form's binary field.
+- PNG, JPEG, GIF, and WebP render inline in the content panel and in the record
+  form's binary field.
 - PDFs and unknown blobs show a typed size card.
-- Every binary value has a **Download** button that saves a real file with the
-  sniffed extension.
+- Binary columns cannot be edited in the content panel or the record form.
+- Every binary value has a **Download** button in the content panel that saves
+  the file with the extension its magic bytes indicate (`.png`, `.jpg`, `.gif`,
+  `.webp`, `.pdf`, or `.bin`).
 
 <DemoVideo
   scene="workbench-attachments"
@@ -50,50 +67,138 @@ can only downgrade to the generic rendering, never masquerade as an image:
 
 ## Binary links — the second encoding
 
-Blob content is available two ways, and both share **one read path and one
-security model**:
+Blob content is available two ways, and both share one read path and one
+security model:
 
 - **Base64 through GraphQL** — what the grid and content panel consume. Every
   read path materializes blob columns as base64 at a single conversion point.
-- **Direct binary links** — `GET /_blob/{table}/{column}?k.<pkColumn>=…`
-  streams the raw bytes. The identity projects through the same shared gate as
-  every other transport, and the read runs a query intent through the same
-  executor, so tenant isolation, soft-delete, and policy guards apply
-  identically; a pipeline denial answers the **same 404** as a missing row.
-  Composite keys are addressed in full — one `k.<column>` parameter per
-  primary-key column.
+- **Direct binary links** — `GET` and `HEAD` requests to
+  `/_blob/{table}/{column}?k.<graphQlName>=…` stream the raw bytes (or response
+  headers only for `HEAD`). The endpoint applies the same authentication,
+  tenant filter, soft-delete filter, and row or column authorization policy as
+  a GraphQL read of that row; a pipeline denial answers the same `404` as a
+  missing row. Pass every primary-key column using its GraphQL name
+  (`k.<graphQlName>`) — a database column name that differs from its GraphQL
+  name, a missing composite-key column, or a duplicated key parameter returns
+  `404`.
 
-The link endpoint advertises `Accept-Ranges: bytes` and serves single-range
-requests as `206 Partial Content`, so large files download in **resumable
-windows** — something base64-in-JSON cannot offer. Inline rendering is limited
-to a magic-byte-verified image allowlist served with `nosniff`; everything
-else, PDFs included, downloads as an attachment so stored markup can never
-execute on the app origin. Responses are capped by `MaxBlobBytes`
-(default 32 MiB) — over the cap is an explicit `413`, never a truncated body.
-The stored size is measured in the database first (`DATALENGTH` on SQL Server,
-`LENGTH` elsewhere), so an oversized value is refused without being read into
-server memory.
+### Range requests
+
+The endpoint advertises `Accept-Ranges: bytes` and answers single-range
+requests (`bytes=a-b`, `bytes=a-`, `bytes=-n`) with `206 Partial Content` and a
+`Content-Range` header for resumable downloads. A malformed or multi-range
+`Range` header serves the full `200 OK` body; a syntactically valid range
+outside the blob's length returns `416 Range Not Satisfiable` with
+`Content-Range: bytes */<total>`. `HEAD` requests run the same auth, size-cap,
+sniffing, and range checks and return headers without a body.
 
 ```bash
-# The photo stored in attachments row 1, as a plain URL:
-curl -O 'http://127.0.0.1:5000/_blob/attachments/content?k.attachment_id=1'
-# Resume a large download from byte 1048576:
-curl -H 'Range: bytes=1048576-' '…/_blob/attachments/content?k.attachment_id=1'
+# Download row 1's photo to a file:
+curl -o photo.png 'http://127.0.0.1:5000/_blob/attachments/content?k.attachment_id=1'
+
+# Inspect headers without transferring the body:
+curl -I 'http://127.0.0.1:5000/_blob/attachments/content?k.attachment_id=1'
+
+# Resume a large download from byte 1048576 and write the range to a file:
+curl -D - -o chunk.bin -H 'Range: bytes=1048576-' \
+  'http://127.0.0.1:5000/_blob/attachments/content?k.attachment_id=1'
+
+# Address a composite primary key (every key column by GraphQL name):
+curl -o attachment.bin \
+  'http://127.0.0.1:5000/_blob/order_attachments/content?k.order_id=7&k.line_no=2'
 ```
 
-Mount it with `app.UseBifrostBlobs(...)` after `UseBifrostQL()` /
-`UseBifrostEndpoints()`; the workbench desktop host serves it by default. The
-mount takes the auth requirement of the GraphQL endpoint it reads from
-(`Endpoint`, or the single registered one), so a blob URL is gated exactly like
-the rows it serves. It requires a signed-in caller when no endpoint is
-registered, and `RequireAuth` overrides the inherited value. With several
-endpoints registered and `Endpoint` unset, or set to a path no endpoint is
-registered under, `UseBifrostBlobs` refuses to mount rather than start and fail
-every request.
+Expected response headers for a satisfiable range request on a 2 MiB PNG:
+
+```text
+HTTP/1.1 206 Partial Content
+Accept-Ranges: bytes
+Cache-Control: private, no-store
+Content-Disposition: inline; filename="attachments-content.png"
+Content-Length: 1048576
+Content-Range: bytes 1048576-2097151/2097152
+Content-Type: image/png
+X-Content-Type-Options: nosniff
+```
+
+### Inline vs attachment
+
+Content types and dispositions come only from magic-byte sniffing, never from a
+column name or stored MIME value. Every response sets
+`X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`.
+
+- PNG (`image/png`, `.png`), JPEG (`image/jpeg`, `.jpg`), GIF (`image/gif`,
+  `.gif`), and WebP (`image/webp`, `.webp`) render inline with
+  `Content-Disposition: inline; filename="{table}-{column}{ext}"`.
+- PDFs are served as `application/pdf` (`.pdf`) and all other blobs as
+  `application/octet-stream` (`.bin`), both with
+  `Content-Disposition: attachment; filename="{table}-{column}{ext}"` so stored
+  markup can never execute on the app origin.
+
+### Size cap
+
+Responses are capped by `MaxBlobBytes` (default `33554432`, 32 MiB). Values
+over the cap return `413 Payload Too Large`, never a truncated body. The stored
+byte length is measured in the database first (`DATALENGTH` on SQL Server,
+`LENGTH` on PostgreSQL, MySQL, and SQLite), so an oversized value is refused
+without being read into server memory. A second check verifies the decoded byte
+length before base64 decoding in case the row changed between the probe and the
+read.
+
+### Mount the endpoint
+
+Mount the endpoint with `app.UseBifrostBlobs(...)` after `UseBifrostQL()` or
+`UseBifrostEndpoints()` so the authentication middleware runs before it. The
+workbench desktop host serves it by default.
+
+```csharp
+using BifrostQL.Server;
+
+app.UseBifrostQL();
+app.UseBifrostBlobs(options =>
+{
+    options.MaxBlobBytes = 8 * 1024 * 1024; // 8 MiB
+});
+```
+
+- **Auth inheritance:** When `RequireAuth` is `null` (default), `UseBifrostBlobs`
+  inherits the auth requirement of the GraphQL endpoint it reads from
+  (`Endpoint`, or the single registered endpoint). When no endpoint options are
+  registered, it requires authentication. Setting `RequireAuth` overrides the
+  inherited value, though an unprojectable credential is still refused with
+  `401`.
+- **Multi-endpoint startup check:** When multiple GraphQL endpoints are
+  registered and `Endpoint` is unset, or when `Endpoint` names a path no
+  endpoint is registered under, `UseBifrostBlobs` throws
+  `InvalidOperationException` at startup rather than starting and failing every
+  request.
+
+### BifrostBlobOptions
+
+| Option | Type | Default | Behavior |
+|---|---|---|---|
+| `Path` | `string` | `"/_blob"` | Base URL path prefix intercepted by the middleware. |
+| `RequireAuth` | `bool?` | `null` | Overrides whether callers must present a projected Bifrost user context. `null` inherits from the served GraphQL endpoint and fails closed when no endpoint options are registered. |
+| `Endpoint` | `string?` | `null` | Registered GraphQL endpoint path used to resolve the model and connection. `null` selects the single registered endpoint; required when multiple endpoints are registered. |
+| `MaxBlobBytes` | `int` | `33554432` (32 MiB) | Maximum decoded blob size in bytes. Values above this limit return `413 Payload Too Large`. |
+
+### HTTP status codes
+
+| Status | Cause |
+|---|---|
+| `200 OK` | Full blob response (or headers only for `HEAD`). Also returned when a `Range` header is malformed or requests multiple ranges. |
+| `206 Partial Content` | Satisfiable single-range request; includes `Content-Range: bytes <start>-<end>/<total>`. |
+| `401 Unauthorized` | Caller lacks a projected identity when auth is required, or presented an unprojectable credential (even when `RequireAuth` is `false`). |
+| `404 Not Found` | Wrong URL path shape, unknown or read-denied table or column, non-binary column, table without a primary key, missing/duplicated/unparseable `k.<graphQlName>` parameter (including a DB column name that differs from the GraphQL name), absent row, `NULL` or masked value, invalid base64, or pipeline denial. |
+| `405 Method Not Allowed` | HTTP method is not `GET` or `HEAD`; sets `Allow: GET, HEAD`. |
+| `413 Payload Too Large` | Stored or decoded blob exceeds `MaxBlobBytes`. |
+| `416 Range Not Satisfiable` | Syntactically valid `Range` header falls outside the blob's byte length; sets `Content-Range: bytes */<total>`. |
+| `500 Internal Server Error` | Unexpected failure while reading the blob (for example, a database fault mid-read). |
+| `503 Service Unavailable` | `IQueryIntentExecutor` is not registered, or the target endpoint's model failed to load. |
 
 The **IoT Sensors** Quick Start schema ships with both: JSON documents in its
-`specifications`, `metadata`, and `configuration` columns, and real PNG photos
-and PDF documents in its `attachments` table.
+`specifications`, `metadata`, and `configuration` columns, and PNG photos and
+PDF documents in its `attachments` table.
 
 ## Related
 

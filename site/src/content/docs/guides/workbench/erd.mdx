@@ -1,6 +1,6 @@
 ---
-title: "Automatic ER Diagram from a Database"
-description: "An automatic ER diagram from a database, laid out for you: foreign keys, many-to-many pairs, name-based links, and polymorphic edges each drawn distinctly."
+title: "Automatic SQL ER Diagrams in BifrostQL Workbench"
+description: "Generate read-only ER diagrams from your live SQL schema with ELK layout, distinct foreign-key and M2M edges, N-hop filters, and PNG export."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
@@ -11,42 +11,176 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
   description="Six tables laid out from the introspected schema: foreign keys, the posts–tags pair with its junction collapsed, an expanded column list, and the N-hop neighbourhood filter."
 />
 
-The workbench draws an **automatic ER diagram from a database** as soon as you
-connect: a read-only diagram built with React Flow and an ELK layered layout over
-the same introspected relationship data the editor already consumes — it adds no schema-mutating call
-and no new server endpoint.
+The workbench draws a read-only ER diagram of the connected database using the
+[`_dbSchema`](/BifrostQL/reference/db-schema/) relationship metadata the editor
+already loads. It renders with React Flow and an ELK layered layout, and works
+in both the desktop app and headless browser mode (`bifrostui --headless`)
+because it queries `_dbSchema` over the active GraphQL transport without using
+the desktop bridge.
 
 ## What it renders
 
-- **Nodes** are tables (name, primary-key badge, column list collapsed by
-  default and expandable on click).
-- **Edges** distinguish relationship kinds: one directed edge per foreign key;
-  exactly one edge per many-to-many pair with the junction table collapsed
-  (not drawn as its own node); name-based links as a visually distinct edge
-  kind; and polymorphic relationships as an **annotated** edge (never silently
-  dropped).
-- Hovering an edge reveals its join columns.
+- **Nodes** represent non-junction tables, including tables with no
+  relationships. Each card shows the table's humanized name, a primary-key badge
+  (`PK <columns>`, or `PK —` when the table has no primary key), and a
+  **Columns** button that expands or collapses its column list. Tables from all
+  schemas appear together by default.
+- **Edges** map `singleJoins`, polymorphic `multiJoins`, and `manyToManyJoins`
+  from `_dbSchema` into four visual styles:
+
+| Relationship kind | Edge style | Arrowhead | Hover / focus tooltip |
+|---|---|---|---|
+| Foreign key | Solid line | Closed arrow (`source` → `target`) | `Join columns: <source> → <destination>` |
+| [Name-based link](/BifrostQL/guides/joins/#automatic-joins) (inferred from matching column names when no foreign key exists) | Short-dashed line (`5 4`) | Closed arrow (`source` → `target`) | `Join columns: <source> → <destination>` |
+| Many-to-many | Long-dashed line (`8 4`), one edge per table pair with the junction table collapsed, labelled `M2M via <junction>` | None | `Join columns: <junctionSource> → <junctionTarget>` |
+| Polymorphic (listed under the parent table's `multiJoins`) | Animated line from the child to each parent it maps to, labelled `polymorphic: <typeColumn> = <typeValue>` | Closed arrow (child → parent) | `Join columns: <childId> → <parentKey>` |
+- **Self-referencing foreign keys** (such as `categories.parentCategoryId`
+  referencing `categories.id`) route in a loop `90` px above the table card so
+  the line and its hover target stay outside the node box.
+- Hovering an edge or focusing it with the keyboard (`Tab`) opens a tooltip
+  showing its join columns.
+
+### How `_dbSchema` maps to nodes and edges
+
+The diagram queries `_dbSchema` for each table's `singleJoins` and
+`manyToManyJoins`:
+
+```json
+[
+  {
+    "dbName": "users",
+    "graphQlName": "users",
+    "primaryKeys": ["id"],
+    "singleJoins": [],
+    "manyToManyJoins": []
+  },
+  {
+    "dbName": "posts",
+    "graphQlName": "posts",
+    "primaryKeys": ["id"],
+    "singleJoins": [
+      {
+        "sourceColumnNames": ["authorId"],
+        "destinationTable": "users",
+        "destinationColumnNames": ["id"],
+        "relationshipKind": "foreign-key",
+        "isPolymorphic": false
+      }
+    ],
+    "manyToManyJoins": [
+      {
+        "targetTable": "tags",
+        "junctionTable": "post_tags",
+        "junctionSourceColumnNames": ["postId"],
+        "junctionTargetColumnNames": ["tagId"]
+      }
+    ]
+  },
+  {
+    "dbName": "tags",
+    "graphQlName": "tags",
+    "primaryKeys": ["id"],
+    "singleJoins": [],
+    "manyToManyJoins": [
+      {
+        "targetTable": "posts",
+        "junctionTable": "post_tags",
+        "junctionSourceColumnNames": ["tagId"],
+        "junctionTargetColumnNames": ["postId"]
+      }
+    ]
+  },
+  {
+    "dbName": "post_tags",
+    "graphQlName": "post_tags",
+    "primaryKeys": ["postId", "tagId"],
+    "singleJoins": [
+      {
+        "sourceColumnNames": ["postId"],
+        "destinationTable": "posts",
+        "destinationColumnNames": ["id"],
+        "relationshipKind": "foreign-key",
+        "isPolymorphic": false
+      },
+      {
+        "sourceColumnNames": ["tagId"],
+        "destinationTable": "tags",
+        "destinationColumnNames": ["id"],
+        "relationshipKind": "foreign-key",
+        "isPolymorphic": false
+      }
+    ],
+    "manyToManyJoins": []
+  },
+  {
+    "dbName": "comments",
+    "graphQlName": "comments",
+    "primaryKeys": ["id"],
+    "singleJoins": [
+      {
+        "sourceColumnNames": ["postId"],
+        "destinationTable": "posts",
+        "destinationColumnNames": ["id"],
+        "relationshipKind": "name-based",
+        "isPolymorphic": false
+      }
+    ],
+    "manyToManyJoins": []
+  }
+]
+```
+
+From this payload (trimmed to the fields the mapping reads), the diagram draws
+`users`, `posts`, `tags`, and `comments` as nodes, leaves the `post_tags`
+junction and its two foreign keys out, and draws three edges: a solid arrow
+from `posts` to `users` (`authorId → id`), a short-dashed arrow from `comments`
+to `posts` (`postId → id`), and one long-dashed edge between `posts` and `tags`
+(`postId → tagId`).
 
 ## Large schemas
 
-For schemas with many tables, **schema-name clustering** and an **N-hop
-neighborhood filter** reduce the rendered node count so a large schema stays
-legible; the layout of a 100-table schema completes well within interactive
-time.
+ELK lays out the graph using its `layered` algorithm flowing left to right,
+sizing each table box to `220×90` px with `36` px spacing between nodes and
+`80` px between layers. Two toolbar filters reduce the visible node count on
+large schemas:
+
+- **Table** and **N-hop** — pick a center table in the **Table** selector
+  (default: **All tables**) and set **N-hop** to an integer from `1` to `10`
+  (default `1`). For example, pick `orders` and set **N-hop** to `2` to show
+  `orders` and every table within two joins in either direction.
+- **Schema cluster** — appears when the diagram has more than `100` nodes. It
+  groups tables by the `schema` field `_dbSchema` reports for each table
+  (`dbo`, `public`, ...); choosing a schema shows only its tables and the edges
+  between them.
 
 ## Interactions
 
-- **Clicking a table node** switches the shell to the editor view with that
-  table's grid loaded.
-- A minimap and zoom aid navigation; the diagram can be exported to PNG
-  client-side.
+- **Opening the diagram** — click **ER diagram** in the top pane switcher to
+  view the whole schema, or choose **Open in ERD** from any table's kebab menu
+  in the editor sidebar to open the diagram pre-filtered to that table's 1-hop
+  neighborhood. Choosing **Open in ERD** on a collapsed many-to-many junction
+  table opens the unfiltered diagram.
+- **Opening a table in the editor** — click a table node's header (name and
+  primary-key badge) to switch to the GraphQL editor pane with that table's grid
+  loaded.
+- **Inspecting columns and joins** — click **Columns** on a table card to
+  expand its column list, and hover or tab-focus any edge to view its join
+  columns.
+- **Panning, zooming, and exporting** — use the minimap and zoom controls to
+  move around the canvas. **Export PNG** downloads `bifrostql-erd.png`, built
+  client-side from the tables and relationship lines currently shown (after the
+  **Table**, **N-hop**, and **Schema cluster** filters). Each table appears as a
+  box with its name and primary-key badge; expanded column lists and edge labels
+  are not part of the image.
 
 ## Related
 
 - [Schema generation](/BifrostQL/concepts/schema-generation/) — where the
   relationship data comes from.
-- [SQL editor](/BifrostQL/guides/workbench/sql-editor/) — the other
-  DBeaver-style pane.
+- [Automatic Table Joins](/BifrostQL/guides/joins/) — foreign-key, name-based,
+  many-to-many, and polymorphic join discovery rules.
+- [SQL editor](/BifrostQL/guides/workbench/sql-editor/) — run SQL against the
+  schema shown here.
 - [Forms and subforms](/BifrostQL/guides/workbench/forms/) — the relationships
   the diagram shows are the ones subforms bind to.
 - [Data workbench overview](/BifrostQL/guides/workbench/)

@@ -11,14 +11,14 @@ dotnet build BifrostQL.sln
 dotnet test                                   # epic tier
 dotnet test --filter "FullyQualifiedName=TestName"
 scripts/test-epic.sh                          # epic tier, excludes Category=Fuzz
-scripts/test-release.sh                       # release tier: net8/9/10 + Fuzz (-p:ReleaseTests=true)
+scripts/test-release.sh                       # release tier: net9/10/11 + Fuzz (-p:ReleaseTests=true)
 ./dev-ui.sh [--port 5000]                     # desktop UI dev mode (edit-db watch + backend + Vite)
-dotnet run --project src/BifrostQL.Host       # web server
+dotnet run --project src/BifrostQL.Host --framework net10.0       # web server
 ./scripts/kill-dev-processes.sh [--kill]      # stray dev processes for this checkout (dry-run default)
 ```
 
 - Both test scripts start `docker-compose.test.yml` (loopback ports 51433/55440/53306, `restart: unless-stopped`) and run `scripts/build-ui-spa.sh`, because `BifrostQL.UI.Tests` serves the SPA; a bare `dotnet test` skips both. `tests/BifrostQL.Integration.Test/local-databases.runsettings` is the one copy of the `BIFROST_TEST_*` connection strings; a bare `dotnet test` reads it outside CI. An env-gated skip locally means the containers are down.
-- Epic tier builds net10.0 only. If you touch `src/BifrostQL.Server/`, `src/BifrostQL.Core/` or `src/BifrostQL.Abstractions/` (multi-TFM), run `dotnet build BifrostQL.sln` before finishing: net9+-only BCL APIs pass epic and break release.
+- Epic tier builds net10.0 only. If you touch `src/BifrostQL.Server/`, `src/BifrostQL.Core/` or `src/BifrostQL.Abstractions/` (multi-TFM), run `dotnet build BifrostQL.sln` before finishing: net10- or net11-only BCL APIs pass epic and break release.
 - Tag fuzz tests `[Trait("Category", "Fuzz")]` with pinned `InlineData` seeds.
 - Tests: xUnit + NSubstitute + FluentAssertions; SQL validation via `Microsoft.SqlServer.TransactSql.ScriptDom`.
 - Writing a test: `.claude/rules/regression-test-non-vacuous.md` loads when you touch `tests/**`.
@@ -110,7 +110,13 @@ The new-front-door checklist is in `.claude/rules/protocol-adapter-security.md`.
 - New `CHANGELOG.md` entries go only under the single top `## Unreleased` heading.
 - At tag time, rename that section to `## 0.4.N — <date> (<theme>)` with a ``Tag `v0.4.N` · NuGet `0.4.<run>` `` line, add a row to `## Versions`, and open a fresh `## Unreleased`. A failed publish's changes roll into the next successful tag's section. Mirror all of it in `site/src/content/docs/reference/changelog.md`.
 - After a tag, bump the package pins in `templates/bifrost/BifrostQLProject.csproj`.
+- At tag time, set `version` in `plugins/bifrostql/.claude-plugin/plugin.json` to the tag (`0.4.N`), so `/plugin` users get the updated skills.
 
 ## Docs
 
-Canonical user docs: `site/src/content/docs`. `docs-research` is exploratory and may be stale. When a change retires a mechanism, follow `.claude/rules/steering-docs-follow-mechanism-changes.md`.
+Canonical user docs: `site/src/content/docs`. `docs-research` is exploratory and may be stale.
+
+- Consumer-facing material goes in `site/` and `plugins/bifrostql/` (Claude Code skills). `docs/` is internal; never link consumers to it.
+- `site/src/content/docs/reference/{graphql-api,graphql-sample-schema,metadata-keys,host-options}.md` carry `<!-- generated:begin X -->` regions written by `tests/BifrostQL.Core.Test/ReferenceDocs/`. Never hand-edit inside a region. Fix the source (XML `<summary>`, allow-list, options default) and run `BIFROST_UPDATE_REFERENCE=1 dotnet test tests/BifrostQL.Core.Test --filter Category=ReferenceDocs`. Text outside the regions is hand-written.
+- Those pages render `<summary>` first paragraphs. Write them for a consumer (what it does, what the caller sees), and put maintainer detail in a `<para>` after.
+- A new metadata key needs a `<summary>` on its constant: the test fails on a key with no description. When a change retires a mechanism, follow `.claude/rules/steering-docs-follow-mechanism-changes.md`.

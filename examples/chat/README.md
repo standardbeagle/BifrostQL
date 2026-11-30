@@ -37,6 +37,11 @@ committed `ChatDemo` configuration profile — no host edits needed.
 sqlite3 chat-demo.db < examples/chat/sample/chat-demo.sql
 ```
 
+The run command below passes this file by absolute path. The profile's own
+`Data Source=chat-demo.db` is relative to the host process's working
+directory, which need not be the repo root; SQLite then creates and opens an
+empty database there.
+
 The chat pair is `conversations(id, title)` and
 `messages(id, conversation_id, role, content, created_at)` — integer identity
 keys (the chat module orders by them). The demo config skips tenancy; to demo
@@ -64,10 +69,17 @@ key:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...   # required
-ASPNETCORE_ENVIRONMENT=ChatDemo dotnet run --project src/BifrostQL.Host
+ASPNETCORE_ENVIRONMENT=ChatDemo dotnet run --project src/BifrostQL.Host \
+  --framework net10.0 --no-launch-profile -- \
+  --urls http://localhost:5077 \
+  "--ConnectionStrings:bifrost=Data Source=$PWD/chat-demo.db"
 ```
 
-The host listens on `http://localhost:5077` (see its `launchSettings.json`).
+`--no-launch-profile` matters: the host's launch profile sets
+`ASPNETCORE_ENVIRONMENT=Development`, which would replace `ChatDemo` and load
+none of the chat configuration. `--framework` is needed because the host
+targets `net9.0`, `net10.0` and `net11.0`. The host listens on
+`http://localhost:5077`, the address the Vite dev server proxies to.
 Model and token ceiling come from the profile's `BifrostQL:Chat` section
 (`Model`, `MaxTokens`); the api key can also be set as
 `BifrostQL:Chat:ApiKey`. To let the model **look at** the product images

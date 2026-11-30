@@ -26,7 +26,7 @@ from the barrel, so a misspelt or retired capability is a compile error in
 bifrostql-codegen --proto-file schema.proto --grants response.json --out generated
 ```
 
-`--grants` always rides a proto source (`--proto-file` or `--endpoint`); on
+`--grants` always rides `--proto-file`; on
 its own it exits 2 naming the flag. The response file is a saved GraphQL
 response carrying `_policyGrants` (and `_grants`), for example the output of
 `{ _policyGrants _grants }`. An empty catalogue emits `type Grant = never`

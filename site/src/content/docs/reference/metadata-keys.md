@@ -1,0 +1,403 @@
+---
+title: Metadata Key Reference
+description: Every metadata key BifrostQL model load accepts, with the scopes it is valid at — generated from the validator's allow-lists and checked in CI.
+---
+
+Metadata turns BifrostQL features on per model, table or column. It is written as rules in
+`BifrostQL:Metadata` (syntax: [Configuration Reference](/BifrostQL/reference/configuration/#metadata-rule-syntax)):
+
+```json
+"Metadata": [
+  ":root { max-query-rows: 5000 }",
+  "dbo.orders { soft-delete: deleted_at; tenant-filter: tenant_id }",
+  "dbo.users.password_hash { visibility: hidden }"
+]
+```
+
+This page lists every key model load accepts, generated from the validator's own allow-lists, with
+the description from the key's definition. A key used at a scope not listed for it, or a key not on
+this page at all, fails model load. A deliberate custom key opts out by starting with `x-`. The rule
+parser also accepts the spellings `min-length` and `max-length` for `minlength` and `maxlength`. A
+rule whose selector matches no table or column is not checked, because no object receives its keys.
+`bifrost config-validate --connection-string <connection>` runs the same check without starting a host; without a connection string it only checks that each rule parses.
+
+**Applies to:** `model` keys go in the `:root` rule, `table` keys in a `schema.table` rule, and
+`column` keys in a `schema.table.column` rule.
+
+<!-- generated:begin key-count -->
+Model load accepts **172** built-in keys: 45 at model scope, 102 at table scope and 43 at column scope (a key can be valid at more than one scope).
+<!-- generated:end key-count -->
+
+## Keys by feature
+
+<!-- generated:begin metadata-keys -->
+### App schema
+
+| Key | Applies to | Description |
+|---|---|---|
+| `app-schema` | model | Model-level name of the one application detector to run (`wordpress` or `drupal`) instead of trying them all; absent means every detector runs and the most confident match wins. |
+| `auto-detect-app` | model | Model-level switch for application-schema detection (WordPress, Drupal), which adds synthetic relationships and prefix groups for a recognised app; detection runs unless this is `disabled`. |
+| `detected-app` | model | Set by detection, not by hand: model build writes the name of the detected application (for example `wordpress`) here so hosts can inspect it. |
+| `detection-confidence` | model | Set by detection, not by hand: model build writes the matching detector's confidence score (0 to 1, at least 0.5) here alongside `detected-app`. |
+| `prefix-groups` | model | Model-level comma-separated `prefix=group` list naming the table-name prefixes used to infer relationships by name, e.g. `prefix-groups: wp_=wordpress,shop_=shop`; when absent, every prefix shared by three or more tables is used. |
+
+### Approval
+
+| Key | Applies to | Description |
+|---|---|---|
+| `approval` | table | Table-level switch holding the table's writes for approval: each write is stored as a pending change instead of being applied. The value must be `enabled`; any other value, including an empty one, fails model load. Requires `approver-role`. |
+| `approver-role` | table | Table-level role name whose holder may approve a pending change on this table. REQUIRED when `approval` is present: an approval gate with no approver is fail-open (nobody can approve, or worse, anybody can) and must not load. There is no implicit/default approver role ever. |
+| `self-approve` | table | Table-level flag controlling whether the change's requester may approve their own pending change (when they also hold the `approver-role`). Defaults to `true`. Accepts `true`, `yes`, `on`, `1`, `enabled` or `false`, `no`, `off`, `0`, `disabled` (case-insensitive); any other value refuses model load. |
+
+### Audit
+
+| Key | Applies to | Description |
+|---|---|---|
+| `audit-table` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. Audit columns are stamped through `populate`; change history is configured with `history`. |
+| `user-audit-key` | model | Model-level metadata key naming the user-context claim used to populate created-by / updated-by / deleted-by columns. |
+
+### Auto populate
+
+| Key | Applies to | Description |
+|---|---|---|
+| `populate` | column | Column-level marker tagging a column for auto-population by an audit or system module. The value names the populator (e.g. "created-on", "updated-by"). When set, the field is excluded from form rendering and treated as read-only. |
+
+### Batch
+
+| Key | Applies to | Description |
+|---|---|---|
+| `batch-duplicate-policy` | table | How a batch containing multiple update/delete actions for the SAME key resolves. Duplicates are always handled deterministically in the pipeline, before any SQL: `last-wins` (default) collapses them to their sequential net effect (update+update merges per column with the later action winning; a delete absorbs updates on its key); `reject` refuses the batch with a clean error. Any other value fails model load. |
+| `batch-max-size` | table | Per-table override for the maximum batch size. |
+| `bulk-batch-threshold` | table | Minimum action count at which a batch takes the dialect's set-based bulk fast path (staging-table load + set-based DML) instead of the per-row loop, on dialects that provide a bulk executor. Default 50; zero or a negative value disables the fast path for the table. |
+
+### CDC (outbound events)
+
+| Key | Applies to | Description |
+|---|---|---|
+| `emit-events` | table | Table-level comma-separated list of mutation operations that emit an event. Tokens are the `MutationType` names: `insert`, `update`, `delete` (case-insensitive). Presence of this key is what opts a table into event emission. |
+| `event-payload` | table | Table-level payload mode controlling how much of the row is captured in the event: `full` (entire post-image), `changed` (only the changed columns plus keys), or `keys` (primary key only). Defaults to `full`. Any other value refuses model load. |
+| `event-sink` | table | Table-level durable event sink. The only value is `outbox` (a transactional outbox row written in the same transaction as the data change). Defaults to `outbox` when `emit-events` is present and this key is omitted. Any other value refuses model load. |
+| `outbox-table` | model | Model-level qualified name of the transactional outbox table events are written to (e.g. `dbo.__outbox`). Required once any table sets `emit-events`. The named table must exist and carry the columns `id`, `aggregate`, `op`, `payload`, `tenant`, `created_at`, `dispatched_at`, `attempts` and `dead`, or model load is refused. |
+| `subscription-redact` | model | Model-level comma-separated list of column names stripped from every event `payload` BEFORE it reaches any `IEventSink` (redaction happens in routing, not in the sink). A primary-key column is never stripped even if listed — removing it would corrupt the CloudEvents subject and consumer identity. |
+| `subscription-tables` | model | Model-level comma-separated allow-list of qualified source-table names (e.g. `dbo.orders, dbo.widgets`) a subscription delivers events for. Presence of any `subscription-*` key ACTIVATES the subscription, and an active subscription routes FAIL-CLOSED: a drained outbox row is delivered only when its `aggregate` is on this list, so an empty allow-list (while a subscription is active) delivers NOTHING — never everything. A host that declares no `subscription-*` key is unaffected (deliver-all preserved). Every entry must name a table that exists in the model; an unknown table is a model-load error (`ModelConfigValidator`). |
+| `subscription-tenant` | model | Model-level single tenant id the subscription is bound to. When set, only outbox rows whose `tenant` ordinally equals this value are delivered; a row with a null/unknown tenant is NEVER delivered to a tenant-bound subscription. Omitted ⇒ no tenant restriction. |
+| `webhook-secret` | model | Model-level shared secret that signs webhook deliveries of outbox events. Each delivery carries an `X-Bifrost-Signature` header of the form `sha256=<hex>`, the HMAC-SHA256 of the request body keyed on the secret. For rotation the value may be a comma-separated list of secrets; the delivery then carries one signature per secret. With no secret set, no webhook delivery is sent. |
+
+### Chat
+
+| Key | Applies to | Description |
+|---|---|---|
+| `chat-content` | table | Column on the messages table holding the message content. Must be string-typed. |
+| `chat-conversation-fk` | table | Column on the messages table referencing the conversations table's single-column primary key. The reference must be a real relationship: a declared foreign key or a name-matched link. |
+| `chat-conversations` | table | Table-level marker declaring the chat conversations table. The value must be `enabled`. Exactly one conversations table is allowed per model, paired with exactly one `chat-messages` table. |
+| `chat-created-at` | table | Column on the messages table holding the message timestamp. Must be date/time-typed (message ordering within a conversation). |
+| `chat-messages` | table | Table-level marker declaring the chat messages table. The value must be `enabled`. Requires the full column mapping (`chat-role`, `chat-content`, `chat-conversation-fk`, `chat-created-at`) — a partial mapping is rejected at model load. |
+| `chat-role` | table | Column on the messages table holding the message role (e.g. user/assistant). Must be string-typed. |
+| `chat-title` | table | Optional column on the conversations table holding the conversation title. Valid only alongside `chat-conversations`. |
+
+### Chat connector
+
+| Key | Applies to | Description |
+|---|---|---|
+| `chat-connector` | table | Table-level comma-separated list of connector type tokens (`explore` / `media` / `plan`). Presence of this key is what opts a table into the chat-connector surface. |
+| `chat-media-caption` | table | Optional string-typed column carrying a caption/alt-text for the media column's content. Valid only alongside the `media` token. |
+| `chat-media-column` | table | The image/file column a `media` connector serves. Required when the media token is present. The serving mode is derived from the column's type — a binary-typed column serves bytes (binary mode), a string-typed column serves URLs (URL mode) — so there is no explicit mode key to fall out of sync with the schema. |
+| `chat-media-vision` | table | Opt-in flag sending the media content to the model as vision input. The only valid value is `enabled`. Valid only alongside the `media` token. |
+| `chat-plan-operations` | table | Comma-separated allow-list of write operations a `plan` connector may perform: `insert`, `update`, `delete` (the `MutationType` names, case-insensitive). Required when the plan token is present — a plan connector allowing nothing gates nothing. `delete` is NEVER implied; it must be listed explicitly. |
+| `chat-tool-description` | table | Optional free-text feeding the generated Claude tool description for any connector type. Present-but-empty is rejected: a blank description is worse than the schema-derived default. |
+
+### Computed
+
+| Key | Applies to | Description |
+|---|---|---|
+| `computed-expr` | table | Table-level structured-expression computed columns — the safe successor to the deprecated raw-SQL `computed-sql` kind. Format: `name:GraphQlType:expr` where `expr` is a small, parameterizing grammar: column references (bare identifiers, resolved as dependencies), string literals (`'...'`), numeric literals, allow-listed function calls (`UPPER(x)`, `COALESCE(a, b)`, …), and `\|\|` concatenation. Lowered to parameterized, dialect-specific SQL — no verbatim-SQL path, no lexical blocklist. |
+| `computed-plugin` | table | Table-level provider computed columns. Format: `name:GraphQlType:provider:depends=id,email`. |
+| `computed-sql` | table | Table-level SQL computed columns. Format: `name:GraphQlType:{column} + {other}; other:String:{first} \|\| ' ' \|\| {last}`. |
+
+### Concurrency
+
+| Key | Applies to | Description |
+|---|---|---|
+| `concurrency-token` | table | Table-level version-token column. An update must carry the token value it read; the mutation pipeline ANDs `token = @clientVersion` into the UPDATE WHERE and bumps the token in SET, raising a CONFLICT when the guarded update affects zero rows (a concurrent write moved the token). |
+
+### Crypto
+
+| Key | Applies to | Description |
+|---|---|---|
+| `blind-index` | column | Column-level name of a sibling column that stores a deterministic blind-index (keyed HMAC) of the plaintext, so equality search remains possible on an otherwise non-deterministically encrypted column. The named column must exist on the same table. |
+| `encrypt` | column | Column-level marker enabling envelope encryption of the column's values at rest. The value is the algorithm (only `aes-256-gcm` today). Presence opts the column into encryption. |
+| `key-ref` | column | Column-level reference to the data-encryption key (DEK) used for this column, in `provider:id` form (e.g. `kms:pii`, `config:pii`). Required when `encrypt` is present so multiple columns can share or separate keys deliberately. |
+| `mask` | column | Column-level mask mode applied to the plaintext for callers WITHOUT the `unmask-role`: `redact` (fully hidden), `last4` or `email`. Defaults to `redact` when omitted. Any other value refuses model load. |
+| `unmask-role` | column | Column-level role name that may read the decrypted plaintext. Callers without it receive the masked value. The holder of the model's `policy-admin-role` also reads plaintext. When this key is omitted, only that admin role does; a model that names no `policy-admin-role` then shows plaintext to no caller. |
+
+### Data type
+
+| Key | Applies to | Description |
+|---|---|---|
+| `default` | column | Default value for a column. |
+| `format` | column | Data format hint (e.g., "php", "json", "xml"). |
+| `php_serialized` | column | Indicates PHP serialized data. |
+| `title` | column | Display title; also serves as a fallback for pattern-message. |
+| `type` | table, column | Override the detected data type. |
+
+### Deferred
+
+| Key | Applies to | Description |
+|---|---|---|
+| `deferrable` | table | Table-level opt-in enabling deferred/reversible changes. |
+| `hold-events` | table | Optional table-level switch holding the table's outbound events until the change is final. `until-window` (or `enabled`) releases them when the undo window closes; `until-approved` releases them when a reviewer approves the change and requires `approver-role`. Any other value fails model load. The model's `outbox-table` must carry the `change_set_id` and `state` columns. |
+| `undo-window` | table | Required positive undo window, such as `90d` or `12h`. |
+
+### EAV
+
+| Key | Applies to | Description |
+|---|---|---|
+| `eav-fk` | table | The foreign key column linking to the parent table. |
+| `eav-key` | table | The column containing the attribute/key name. |
+| `eav-parent` | table | The parent table name for an EAV meta table. |
+| `eav-value` | table | The column containing the attribute value. |
+
+### Enum
+
+| Key | Applies to | Description |
+|---|---|---|
+| `enum` | table | Table metadata: marks a lookup table as a GraphQL enum source. Value is `true` (auto-detect the value column), `code` (explicit value column) or `code:label` (value and label columns). |
+| `enum-labels` | table, column | Comma-separated list of display labels for enum values. |
+| `enum-ref` | table, column | Column metadata: forces the column to render as a lookup-table enum, e.g. "enum-ref: dbo.status". |
+| `enum-values` | table, column | Comma-separated list of enum values. |
+
+### Feed
+
+| Key | Applies to | Description |
+|---|---|---|
+| `feed-body` | table | Column containing the feed item's body. |
+| `feed-link` | table | Optional safe `{column}` link template. |
+| `feed-timestamp` | table | Required date/time column that opts a table into feed publication. |
+| `feed-title` | table | Title column or a safe `{column}` title template. |
+
+### File storage
+
+| Key | Applies to | Description |
+|---|---|---|
+| `accept` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Set accepted types as `accept` inside the `file` value. |
+| `content-type-column` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
+| `file` | column | Column-level tag marking a column as a file column. Carries an optional inline configuration blob. |
+| `file-folder` | table | Table-level virtual folder columns for CMS/DAM-style file listings. Format: `field:JSON:local:folder=assets/{Id},depends=Id`. |
+| `file-name-column` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
+| `file-storage` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Mark a file column with `file`. |
+| `max-size` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Set the size limit as `maxSize` inside the `file` value. |
+
+### Filtered update
+
+| Key | Applies to | Description |
+|---|---|---|
+| `filtered-update` | table | Table-level opt-in; the only valid value is `enabled`. |
+| `filtered-update-max-affected` | table | Cap on rows one filtered update may affect (default 100, aligned with batch-max-size). Enforced by a COUNT precheck inside the update's own transaction; exceeding it throws and rolls back. |
+
+### Full-text search
+
+| Key | Applies to | Description |
+|---|---|---|
+| `search` | table | Table-level comma-separated list of columns the `_search` operator matches against. Presence of this key is what opts a table into full-text search. Every named column must exist on the table and be a string type (a search over a non-text column is meaningless), and a duplicate is rejected rather than silently deduped. |
+| `search-language` | table | Optional table-level text-search configuration name, e.g. `english`. Used on PostgreSQL only, where it is the configuration for `to_tsvector` and the query functions; when absent the server's default text-search configuration applies. SQL Server, MySQL and SQLite ignore it. Model load rejects a value that is not an unquoted identifier, optionally schema-qualified (`english`, `pg_catalog.simple`). Whether the configuration exists is not checked: on PostgreSQL an unknown configuration name fails each `_search` query. |
+
+### Generic table
+
+| Key | Applies to | Description |
+|---|---|---|
+| `generic-table` | model | Model-level switch that publishes the `_table(name, limit, offset, filter)` root query, which reads any allowed table by name for callers holding `generic-table-role`. Off when absent; set it to `enabled` (or any on switch such as `true`) to turn it on. A value that is not a switch fails model load. |
+| `generic-table-allowed` | model | Model-level comma-separated list of the table names `_table` may read; when absent, every table not in `generic-table-denied` is readable. |
+| `generic-table-denied` | model | Model-level comma-separated list of table names `_table` refuses; checked before, and winning over, `generic-table-allowed`. No table is denied when absent. |
+| `generic-table-max-rows` | model | Model-level positive integer capping the rows one `_table` call returns; defaults to 1000. |
+| `generic-table-role` | model | Model-level role a caller must hold to run `_table`; defaults to `bifrost-admin`. |
+
+### History
+
+| Key | Applies to | Description |
+|---|---|---|
+| `history` | table | Table-level comma-separated list of mutation operations recorded into history. Tokens are the `MutationType` names — `insert`, `update`, `delete` (case-insensitive) — or the single token `enabled` meaning all three. Presence of this key is what opts a table into history. |
+| `history-columns` | table | Table-level comma-separated allow-list of columns whose changes are recorded. Omitted means every column of the table is tracked. Narrowing keeps noisy or sensitive columns out of the trail. Every named column must exist on the table. |
+| `history-table` | model, table | Qualified name of the table history rows are written to. Valid at BOTH levels: model-level it is the shared default for every history-enabled table (e.g. `dbo.__history`); table-level it overrides that default with a per-table history table (e.g. `dbo.orders_history`). Either way the target carries the same columns: `id`, `entity`, `entity_id`, `op`, `actor`, `changed_at`, `before`, `after` and `changed_columns`. With the built-in `table` writer, a history-enabled table with neither level set is rejected at model load. A plugin `history-writer` needs no history table, and a table-level `history-table` on such a table fails model load because nothing writes to it. |
+| `history-writer` | model, table | Name of the history writer plugin that stores each recorded change. Valid at BOTH levels: model-level it is the default for every history-enabled table, table-level it overrides that default. Omitted means `table`, which writes the `history-table` contract. Any other name selects a host-registered `IHistoryWriter` with that `Name`; such a table has no `history-table` and no generated trail read field, because the writer owns where the change goes. |
+
+### LDAP
+
+| Key | Applies to | Description |
+|---|---|---|
+| `ldap-attributes` | table | Table-level comma-separated attribute→column mappings the directory returns (e.g. `uid=username,cn=full_name,mail=email`). Each entry is `attribute=column`; the column must exist and its type must be compatible with the attribute's LDAP syntax. The naming attribute from `ldap-dn-template` must appear here so a search can return it. Required on a mapped table. |
+| `ldap-base-dn` | model | Model-level base DN under which every mapped entry is published (e.g. `dc=example,dc=com`). Required once any table opts into the directory; a mapped model with no base DN has nowhere to root its entries. |
+| `ldap-credential` | table | Table-level column holding the credential verifier (a password hash) used by simple bind. It is used for bind verification ONLY and is NEVER exposed as a searchable or returned attribute — the mapping is rejected at model load if this column also appears as a source in `ldap-attributes`. |
+| `ldap-dn-template` | table | Table-level DN template, RELATIVE to `ldap-base-dn`, naming each entry (e.g. `uid={username},ou=people`). The first (leftmost) component is the RDN: `attr={column}`, whose attribute is the entry's naming attribute and whose `{column}` placeholder supplies the RDN value. Every remaining component is a static `attr=value` path. Required on a mapped table. |
+| `ldap-member` | table | Table-level name of the relationship whose target rows are the entry's group members (a multi-link or many-to-many named on this table). The members are surfaced as the `member` attribute, each value the member entry's DN. The target table must itself be LDAP-mapped so its DN can be constructed. A composite-key relationship is not supported and refuses model load. |
+| `ldap-object-class` | table | Table-level comma-separated list of objectClasses the table's rows present as (e.g. `inetOrgPerson`, `groupOfNames`). Presence of this key is what opts a table into the directory; a present-but-empty value is rejected. |
+
+### Metrics
+
+| Key | Applies to | Description |
+|---|---|---|
+| `metric-count` | table | Table-level count source. The only supported value is `enabled`, which counts every row (`COUNT(*)`); a column name fails model load, because a per-column non-null count is not supported. A metric must declare a count and/or a `metric-sum` source. |
+| `metric-help` | table | Table-level human-readable HELP text emitted alongside the metric. Optional, but a present-but-empty value is rejected (a blank HELP is worse than none). |
+| `metric-labels` | table | Table-level comma-separated list of label columns. Each names a column that must exist and must not be field-encrypted — metric labels are cleartext exposition, so exposing an encrypted column as a label would leak it. Label names are normalized deterministically; two labels that normalize to the same exported name are a rejected collision. |
+| `metric-max-cardinality` | table | Optional table-level bounded cardinality override — the maximum number of distinct label-value series this metric may produce before collection caps it. Must be a positive integer. |
+| `metric-name` | table | Table-level Prometheus metric name (the exposition series name). Presence of this key is what opts a table into the metric surface. Must match the Prometheus metric-name grammar (`[a-zA-Z_:][a-zA-Z0-9_:]*`); it is normalized deterministically to the exported name. |
+| `metric-security-mode` | table | Table-level scrape-security mode: `aggregate` or `per-tenant`. Required when the table also carries `tenant-filter` or `policy-row-scope`; a missing or unrecognized value refuses model load. `aggregate` computes the metric under the scrape's configured service identity, so it covers the rows that identity can see. `per-tenant` does the same but needs the table's tenant-filter column listed in `metric-labels`, so every series carries its tenant. A metric that cannot meet its mode (no service identity configured, or `per-tenant` without the tenant column as a label) is left out of the scrape. |
+| `metric-sum` | table | Table-level sum source: names a numeric column summed into the metric (`SUM(column)`). The column must exist and be numeric. A metric must declare a `metric-count` and/or a sum source. |
+
+### Model
+
+| Key | Applies to | Description |
+|---|---|---|
+| `de-pluralize` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
+| `default-limit` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. An omitted `limit` returns 100 rows, capped by `max-query-rows`. |
+| `max-query-rows` | model | Model-level ceiling on rows a single query may return, set in the `:root` rule of the host's `BifrostQL:Metadata`: `:root { max-query-rows: 10000 }`. Clamps the no-limit sentinel (`limit: -1`) and any explicit limit above the ceiling, on the root query and on every nested collection (per parent for paged collections), so no client can materialize an unbounded table read. The value must be an integer of at least 2; anything else, including 1, refuses model load. The ceiling is 10000 when the key is absent or its value is blank. |
+| `mutation-forms` | model | Model-level list of the write forms every table's generated mutation surface offers, among `insert`, `update`, `upsert`, `delete`, `sync`, `save`, `delta`, `_primaryKey` and `batch`. An unlisted form's argument, field and input types are not in the schema. Absent, every form is offered. Server-side writes are not affected. |
+
+### Operation id
+
+| Key | Applies to | Description |
+|---|---|---|
+| `operation-id` | model, table | Table-level opt-in. `optional` records a write that carries an operation id and runs a write without one exactly as before. `required` records a write that carries one and refuses every write that does not. On `:root` the same values set the mode of every mutation server operation (`IBifrostOperation`), which is recorded under the request's `Idempotency-Key` header. |
+| `operation-id-store` | model | Model-level qualified name of the store table operation records are written to (e.g. `public.operation_ids`). Required once any table sets `operation-id` to `optional` or `required`, or `:root` sets it for server operations; without it model load is refused. The table must exist, be declared `visibility: hidden` and carry the columns `tenant`, `caller`, `operation_id`, `field_name`, `table_name`, `action`, `target_key`, `input_hash`, `result` and `created_at`. |
+
+### Operations
+
+| Key | Applies to | Description |
+|---|---|---|
+| `operations` | model | Comma-separated operation names this endpoint exposes, each with an optional `[grant,list]` bracket (the `policy-actions` grammar). A registered operation that is not listed is not in the schema. |
+| `operations-tenant` | model | `required` or `optional`. Absent: required when any table declares `tenant-filter`, optional otherwise. |
+
+### Policy
+
+| Key | Applies to | Description |
+|---|---|---|
+| `deny-mode` | table, column | How a read-denied column is enforced: `null` (mask the value to null in selections) or `refuse` (reject the query). Valid on a column selector or on the table (the column value wins). Default: `null` for `read-requires`-gated columns, `refuse` for `policy-read-deny` columns (shipped behaviour). Masked columns are refused as filter/sort/aggregate inputs under either mode. |
+| `policy-actions` | table | Table-level comma-separated list of the actions callers may perform: `read`, `create`, `update`, `delete` (case-insensitive). An action may carry a bracketed grant list, as in `read,delete[projects.manage,invoices.manage]`; the caller must then hold one of the listed grants. An unknown action, an empty bracket (`delete[]`) or a malformed bracket refuses model load. |
+| `policy-admin-role` | model, table | Model-level (`:root`) name of the role that bypasses policy grants. Absent means no role does: a claim spelled `admin` is an ordinary grant unless the model names it here. Declare it on `:root` only: a table-level value that differs from the `:root` value refuses model load. |
+| `policy-default` | model, table | Makes a table with no other policy key deny every action: `deny` refuses read, create, update and delete to every caller except the holder of `policy-admin-role`; `allow` (the default when absent) leaves such a table unrestricted. |
+| `policy-read-deny` | table | Table-level comma-separated list of columns that may not be read. |
+| `policy-read-deny-roles` | table | Optional table-level comma-separated list of role names the `policy-read-deny` column list applies to. When present, the read-deny columns are blocked only for a caller holding one of these roles; every other non-admin caller may read them. When absent, the read-deny columns are blocked for every non-admin caller (the original unconditional behavior). Mirrors `policy-row-scope-roles`: it role-qualifies a restriction so a finance field can be hidden from officer/member while remaining readable by finance_manager. |
+| `policy-row-scope` | table | Table-level row filter of the form `column = {context-key}`, e.g. `owner_id = {user_id}`: a non-admin caller reads, updates and deletes only rows whose column equals that key's value in their user context. Any other form, or a column that is not on the table, refuses model load. A request from a caller whose user context has no value for the key is refused. |
+| `policy-row-scope-exempt` | table | Optional table-level comma-separated list of grants that bypass the `policy-row-scope` expression. It is checked before `policy-row-scope-roles`, so an exempt caller is never narrowed. |
+| `policy-row-scope-roles` | table | Optional table-level comma-separated list of role names the `policy-row-scope` expression applies to. When present, the row-scope filter narrows only callers holding one of these roles; every other non-admin caller is left unscoped (still subject to the tenant filter and the action grants). When absent, the row-scope filter narrows every non-admin caller. A caller holding a `policy-row-scope-exempt` grant is never narrowed, whether or not this list is set. |
+| `policy-self-column` | table | Table-level name of the column holding the row owner's user id, compared with the caller's `user_id` by `policy-self-deny`; defaults to a column named `user_id`. |
+| `policy-self-deny` | table | Table-level comma-separated list of columns a caller may not change on their own row: an update that writes any listed column only matches rows whose `policy-self-column` differs from the caller's `user_id`. |
+| `policy-write-deny` | table | Table-level comma-separated list of columns that may not be written. |
+| `policy-write-deny-roles` | table | Optional table-level comma-separated list of role names the `policy-write-deny` column list applies to. When present, the write-deny columns are blocked only for a caller holding one of these roles; every other non-admin caller may write them. When absent, the write-deny columns are blocked for every non-admin caller. Mirrors `policy-read-deny-roles`. |
+| `read-requires` | column | Column-level comma-separated list of grants, any one of which a caller must hold to READ the column. Configured via column selectors, mirroring `write-requires`: "public.members.cost_rate { read-requires: rates.view_cost }" A caller holding none of the listed grants gets the column MASKED to null in selections (the default deny mode); the column is still refused as a filter, sort, or aggregate input. |
+| `writable-values` | column | Column-level comma-separated literal values permitted on write. |
+| `write-requires` | column | Column-level comma-separated list of grants, any one of which a caller must hold to write the column. Configured via column selectors, mirroring the audit `populate` rules: "public.users.cost_rate { write-requires: team.manage }" "public.*.cost_rate { write-requires: team.manage }" Presence-keyed: an update that does not send the column is unaffected; sending it — even with the currently stored value — is a write. Never applies to DELETE (a delete carries no writable columns). |
+
+### Raw SQL
+
+| Key | Applies to | Description |
+|---|---|---|
+| `raw-sql` | model | Model-level switch that adds the `_rawQuery` field to the schema. It is on for `enabled`, `enable`, `true`, `on`, `yes`, `1`, `active` or `activate` (case-insensitive) and off when absent or set to an off token (`disabled`, `false`, `off`, `no`, `0`, ...). Any other value fails model load. |
+| `raw-sql-max-rows` | model | Model-level maximum rows returned by raw SQL. |
+| `raw-sql-role` | model | Model-level role required for raw SQL execution. |
+| `raw-sql-timeout` | model | Model-level raw SQL timeout in seconds. |
+
+### Relationships
+
+| Key | Applies to | Description |
+|---|---|---|
+| `auto-join` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. Relationships come from foreign keys, name matching, and `many-to-many` / `polymorphic-*` declarations. |
+| `foreign-joins` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. Relationships come from foreign keys, name matching, and `many-to-many` / `polymorphic-*` declarations. |
+| `join` | table, column | Accepted by model load (values accumulate across rules) but has no effect: no relationship is built from it. Declare relationships with foreign keys, `many-to-many` or `polymorphic-*`. |
+| `many-to-many` | table | Table-level many-to-many declaration. Format: `"TargetTable:JunctionTable[, TargetTable:JunctionTable...]"`. |
+| `polymorphic-id-column` | table | Table-level id column for a polymorphic child table — holds the referenced parent's primary-key value (e.g. `entity_id`). |
+| `polymorphic-map` | table | Table-level polymorphic parent map. Format: `"typeValue=parentTableDbName[, typeValue=parentTableDbName...]"` where `typeValue` is the literal stored in the discriminator column and `parentTableDbName` is the referenced table. Pairs are separated by `,`, and each type value from its table by `=`. |
+| `polymorphic-type-column` | table | Table-level discriminator column for a polymorphic child table (e.g. `entity_type` on a shared `notes` table). |
+
+### Retention
+
+| Key | Applies to | Description |
+|---|---|---|
+| `retain` | table | Table-level hard-purge window for ALREADY-soft-deleted rows. The value is a duration (`90d`, `12h`); the anchor is always the table's `soft-delete` (which must be configured and timestamp-typed), so a purge only ever removes a row that was soft-deleted longer ago than the window. Presence of this key opts the table into retention purging. It takes NO `after` clause — live-row expiry is the separate `ttl` key. The purge is a hard delete, so the table must also set `soft-delete-hard-role` and have a primary key; model load fails otherwise. |
+| `ttl` | table | Table-level time-to-live window for LIVE rows — the explicit, separate, destructive live-row expiry. The value is a duration followed by an explicit anchor: `<duration> after <column>` (e.g. `30d after created_at`), where `<column>` must exist on the table and be a timestamp type. A row is eligible once the anchor timestamp is older than the window, regardless of soft-delete state. Kept distinct from `retain` so purging live data always requires this deliberate opt-in. The table must have a primary key, and on SQL Server the anchor cannot be a `timestamp` (rowversion) column; model load fails otherwise. |
+
+### Schema
+
+| Key | Applies to | Description |
+|---|---|---|
+| `schema-default` | model | Accepted by model load but not read by BifrostQL; reserved for the default schema of the unshipped `schema-display``field` mode. |
+| `schema-display` | model | Accepted by model load but not read by BifrostQL; reserved for a schema display mode (`flat`, `prefix` or `field`) that the served GraphQL schema does not yet honour. |
+| `schema-excluded` | model | Model-level comma-separated list of database schemas to leave out of the API, such as `:root { schema-excluded: audit, staging }`. Every table in a listed schema is hidden, as if it carried `visibility: hidden`; schema names match case-insensitively. |
+| `schema-prefix` | model | Model-level switch that prefixes the GraphQL name of every table outside the default schema with its schema name (`sales.orders` becomes `sales_orders`); only the value `enabled` turns it on, and it is off when absent. |
+| `schema-prefix-default` | model | Model-level name of the schema whose tables keep unprefixed GraphQL names when `schema-prefix` is `enabled`; defaults to `dbo`. |
+| `schema-prefix-format` | model | Model-level joining style for `schema-prefix`: `camelcase` gives `salesOrders`; anything else, or absent, gives the default underscore form `sales_orders`. |
+
+### Security
+
+| Key | Applies to | Description |
+|---|---|---|
+| `auto-filter` | table | Table-level mappings from context claims to filter columns. |
+| `auto-filter-bypass-role` | model | Model-level role name that bypasses auto filters. |
+| `tenant-context-key` | model | Model-level user-context key for resolving tenant IDs. |
+| `tenant-filter` | table | Table-level column used for tenant isolation. |
+
+### Soft delete
+
+| Key | Applies to | Description |
+|---|---|---|
+| `delete-type` | table | Accepted by model load but has no effect: nothing in BifrostQL reads it. A delete becomes a soft delete whenever `soft-delete` is set on the table. |
+| `soft-delete` | table | Table-level column set when records are soft deleted. |
+| `soft-delete-by` | table | Optional table-level column set to the deleting user ID. |
+| `soft-delete-hard-role` | table | Optional table-level role that turns on the `_hardDelete` mutation argument and is required to use it. When unset, the table's schema has no `_hardDelete` argument and hard delete is refused for every caller. |
+
+### State machine
+
+| Key | Applies to | Description |
+|---|---|---|
+| `initial-state` | table | The state a new row must start in; it must be one of `states`. An insert that supplies the state column with any other value is refused. An insert that omits the state column is not checked and no state is assigned, so give the column a database default equal to this value. |
+| `state-column` | table | Table-level column that stores the entity state. |
+| `states` | table | Comma-separated list of valid state names. |
+| `transition-not-by` | table | Comma-separated `from->to:column` rules: the caller whose audit actor (`user-audit-key`) equals the row's `column` may not take that transition — the "approver is not the author" rule. The transition must be declared in `transitions`; an unknown author or caller is refused. |
+| `transitions` | table | Semicolon- or pipe-separated transition list. Format: `from->to[role1,role2]@event`. Roles and event are optional. |
+
+### Storage
+
+| Key | Applies to | Description |
+|---|---|---|
+| `storage` | model, table, column | Storage bucket configuration for file columns, set on a column, a table or the model. It has no connection to `file-storage`, which model load accepts and nothing reads. |
+
+### UI
+
+| Key | Applies to | Description |
+|---|---|---|
+| `display-format` | column | Preferred client display format for a column's values. Consumed by the edit-db client to render values concisely in the user's locale instead of raw DB strings (e.g. SQL Server `datetime2` "2026-05-11T22:17:47.7636626"). Recognized values: `date`, `datetime`, `time`, `relative` (humanized "4 hours ago", hover reveals the exact value), `number`, `percent`, `raw`. When unset the client infers date/datetime from the column type. |
+| `display-format-preview` | column | Column-level display format for compact previews, such as the record popover the edit-db client shows when you hover a foreign key. Takes the same values as `display-format`; when unset, the preview uses `display-format`. |
+| `hidden` | table, column | Hide this table or column from the UI. |
+| `label` | table, column | Column label for display. |
+| `readonly` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. It reaches clients only as a raw pair in admin-only `_dbSchema` metadata. |
+| `visibility` | table, column | Visibility marker for tables, columns, and schema artifacts. |
+
+### Validation
+
+| Key | Applies to | Description |
+|---|---|---|
+| `input-type` | column | HTML5 input type override. |
+| `max` | column | Maximum value for numeric types. |
+| `maxlength` | column | Maximum length for strings. |
+| `min` | column | Minimum value for numeric types. |
+| `minlength` | column | Minimum length for strings. |
+| `pattern` | column | Regex pattern for validation. |
+| `pattern-message` | column | Error message for pattern validation. |
+| `required` | column | Whether the field is required. |
+| `server-validation` | table, column | Opt-out switch for server-side validation enforcement. Validation runs by default on Insert/Update; set this to off/false/disabled/none/no/0 (at the table or column level) to turn it off. Legacy enable values (true/enabled/server) are honoured as no-ops since validation is on. |
+| `step` | column | Step value for numeric inputs. |
+| `validation-plugin` | table, column | Comma-separated server validation provider names. |
+
+### gRPC
+
+| Key | Applies to | Description |
+|---|---|---|
+| `grpc-write` | table | Table-level opt-in marking a table writable through the gRPC Insert/Update/Delete RPCs. The value must be `enabled`. Presence-with-that-value is what exposes the mutation RPCs for the table (and only when the global `GrpcWireOptions.EnableWrites` switch is also on). |
+<!-- generated:end metadata-keys -->
+
+## Retired keys
+
+<!-- generated:begin renamed-keys -->
+| Retired key | Use instead |
+|---|---|
+| `audit-user-key` | `user-audit-key` |
+<!-- generated:end renamed-keys -->

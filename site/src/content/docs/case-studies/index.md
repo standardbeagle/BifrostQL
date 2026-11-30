@@ -1,39 +1,38 @@
 ---
-title: "BifrostQL Deployment Patterns in Practice"
-description: "Walkthroughs of real BifrostQL deployment shapes: a legacy desktop app given a web admin, a two-tier admin portal, and a multi-tenant SaaS back office."
+title: "BifrostQL Case Studies: Admin, Multi-Tenant, Legacy"
+description: "Three end-to-end BifrostQL walkthroughs: a web admin beside a legacy WPF app, a curated admin with a raw SQL console, and a multi-tenant SaaS back office."
 ---
 
-The guides section documents each BifrostQL feature in isolation. This section shows BifrostQL deployment patterns instead: each page takes a **realistic, simulated scenario** — a company, a legacy database, a set of constraints — and walks it end to end, showing how the features compose into a shipped system.
+Each case study takes an invented company and database and walks through a BifrostQL deployment from server setup to client code. The companies and schemas are simulated, and each walkthrough combines ASP.NET Core configuration, metadata rules, and React UI code to illustrate one deployment pattern.
 
-The companies and databases are invented, but every configuration block, metadata rule, query, and component in these pages is real and runnable against the current release.
+If you have not installed BifrostQL yet, start with [Installation & Setup](/BifrostQL/getting-started/). For runnable projects in this repository, see [Example Projects](/BifrostQL/getting-started/examples/).
+
+## Prerequisites
+
+All three walkthroughs target ASP.NET Core on .NET 9, 10, or 11 (`BifrostQL.Server`) and a React front end using [`@standardbeagle/edit-db`](/BifrostQL/guides/embedded-editor/).
+
+## Compare the case studies
+
+| Case study | Database | Auth model | Key metadata rules | Client stack |
+|---|---|---|---|---|
+| [Web admin for a WPF LOB app](/BifrostQL/case-studies/wpf-lob-admin/) | SQL Server | Local auth (`AddBifrostLocalAuth` + TOTP MFA) | `visibility: hidden`, `policy-actions: read`, `populate`, `label`, `raw-sql: disabled` | `@standardbeagle/edit-db` |
+| [Curated admin + raw SQL console](/BifrostQL/case-studies/two-tier-admin/) | SQL Server | Local auth (`app_users.roles`) | `soft-delete`, `soft-delete-by`, `populate`, `raw-sql`, `raw-sql-role`, `raw-sql-timeout`, `raw-sql-max-rows` | `@standardbeagle/edit-db` + custom SQL console |
+| [Multi-tenant SaaS back office](/BifrostQL/case-studies/multi-tenant-saas/) | PostgreSQL | Local auth (`tenant_id` + `roles`) | `tenant-filter`, `soft-delete`, `soft-delete-by`, `populate` | `@standardbeagle/edit-db` + custom React screens |
 
 ## The case studies
 
 ### [Adding a web admin to an existing WPF LOB app](/BifrostQL/case-studies/wpf-lob-admin/)
 
-*Meridian Supply Co.* has a ten-year-old WPF order-management app over SQL Server. The desktop app stays exactly as it is; BifrostQL puts a browser-based admin surface next to it — schema-driven UI, audit columns, and hidden internals — without a single stored procedure or migration.
-
-**Features exercised:** metadata rules, `visibility: hidden`, audit `populate` columns, the embeddable `@standardbeagle/edit-db` editor, local-user auth.
+*Meridian Supply Co.* runs a ten-year-old WPF order-management app against SQL Server. The desktop client stays untouched. BifrostQL adds a browser admin beside it with a schema-driven UI, server-populated audit columns, read-only history tables, and hidden internal tables, with no stored procedures and no changes to the existing tables.
 
 ### [Two admin sections: application API vs. raw SQL](/BifrostQL/case-studies/two-tier-admin/)
 
-*Brightline Bookings* runs one admin portal with two very different rooms in it. Support staff get a **curated admin** built on the application-shaped GraphQL API — soft deletes, guarded mutations, tenant rules all enforced server-side. The two on-call engineers get an **ops console** with the raw SQL escape hatch — role-gated, row-capped, and time-boxed.
-
-**Features exercised:** `_rawQuery` and `raw-sql-*` metadata, roles, soft delete, mutation guardrails, custom fetcher auth, building both surfaces in one React app.
+*Brightline Bookings* serves one SQL Server database through one admin portal with two sections. Support staff work in a curated admin backed by the generated GraphQL API, where soft deletes (`soft-delete`, `soft-delete-by`) and audit columns (`populate`) are enforced on the server. On-call engineers get an ops console powered by `_rawQuery` that is role-gated, row-capped, and time-boxed.
 
 ### [Multi-tenant field-service SaaS back office](/BifrostQL/case-studies/multi-tenant-saas/)
 
-*Fieldstone* sells field-service management to landscaping companies. Every customer's data lives in one database, separated by a `tenant_id` column. This walkthrough builds the customer-facing back office where tenant isolation, soft delete, and audit columns are enforced by the server — the client code never mentions a tenant.
+*Fieldstone* stores every customer's data in one PostgreSQL database, keyed by `tenant_id`. The walkthrough covers tenant scoping with `tenant-filter`, role-gated cross-tenant support access, soft delete with `soft-delete-by`, and server-populated audit columns so client code does not pass a tenant ID.
 
-**Features exercised:** `tenant-filter`, `auto-filter` with bypass roles, soft delete with `deleted-by`, local auth with tenant + roles columns, per-table page-size defaults.
+## Walkthrough structure and related guides
 
-## How to read these
-
-Each case study follows the same arc:
-
-1. **The situation** — the fictional company, its database, and its constraints.
-2. **The plan** — which BifrostQL features map to which constraint.
-3. **The walkthrough** — server setup, metadata configuration, and client code, in the order you'd actually build it.
-4. **What we didn't have to build** — a checklist of the code the approach avoided.
-
-If a step uses a feature you haven't met, each page links back to the relevant guide the first time it appears.
+Each walkthrough covers the company and its constraints, the BifrostQL features chosen for them, the server and client setup in build order, and the boilerplate the setup avoids. Every page links to the matching guide or [Configuration Reference](/BifrostQL/reference/configuration/) the first time a feature appears.

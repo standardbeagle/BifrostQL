@@ -104,7 +104,7 @@ Dialect packages do not register themselves. Call `DbConnFactoryResolver.Registe
 | `BifrostQL.Sqlite` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Sqlite)](https://www.nuget.org/packages/BifrostQL.Sqlite) | SQLite dialect |
 | `BifrostQL.Tool` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Tool)](https://www.nuget.org/packages/BifrostQL.Tool) | `bifrost` CLI (`dotnet tool`) |
 
-The libraries target net8.0, net9.0 and net10.0.
+The libraries target net9.0, net10.0 and net11.0.
 
 `BifrostQL.Mcp` (MCP server) and `BifrostQL.Aws` (S3 storage provider) are packable but **not published to NuGet yet**. Reference them from source (`src/BifrostQL.Mcp`, `src/BifrostQL.Aws`) until they are.
 
@@ -398,14 +398,14 @@ The most common properties:
 | `auto-filter-bypass-role` | role name | Role that bypasses auto filters |
 | `soft-delete` | column name | Soft-delete timestamp column |
 | `soft-delete-by` | column name | Column to record who deleted: the claim `user-audit-key` names, as the audit columns get it (model load fails without `user-audit-key`) |
-| `delete-type` | `soft` | Mark table for soft-delete behavior |
+| `delete-type` | `soft` | Accepted, no effect; use `soft-delete` |
 | `populate` | `created-by`, `updated-by`, `created-on`, `updated-on`, `deleted-on`, `deleted-by` | Auto-populate from user context |
 | `visibility` | `hidden` | Hide from GraphQL schema |
 | `label` | column name | Display label column for the table |
-| `auto-join` | `true`/`false` | Enable automatic join inference |
-| `default-limit` | number | Default page size |
+| `auto-join` | `true`/`false` | Accepted, no effect; joins come from foreign keys and relationship declarations |
+| `default-limit` | number | Accepted, no effect; `max-query-rows` sets the row ceiling |
 | `max-query-rows` | number | Server-side row ceiling on every read (default 10000) |
-| `de-pluralize` | `true`/`false` | De-pluralize table names in schema |
+| `de-pluralize` | `true`/`false` | Accepted, no effect |
 | `raw-sql` | `enabled`/`disabled` | Expose guarded `_rawQuery` |
 | `generic-table` | `enabled`/`disabled` | Expose guarded `_table` query |
 | `schema-prefix` | `enabled`/`disabled` | Prefix table names with schema names |
@@ -418,7 +418,7 @@ Policies, history, retention, encryption, state machines, events, chat, feeds an
 BifrostQL.sln
   src/
     BifrostQL.Abstractions/  # Module/dialect contracts (NuGet)
-    BifrostQL.Core/          # GraphQL engine (NuGet; net8.0, net9.0, net10.0)
+    BifrostQL.Core/          # GraphQL engine (NuGet; net9.0, net10.0, net11.0)
     BifrostQL.Server/        # ASP.NET Core hosting + protocol adapters (NuGet)
     BifrostQL.Mcp/           # MCP server adapter (not yet on NuGet)
     BifrostQL.Aws/           # AWS S3 storage provider (not yet on NuGet)
@@ -461,7 +461,7 @@ docker run \
 # API at http://localhost:5000/graphql, playground at http://localhost:5000/edit
 ```
 
-The .NET 8+ base images listen on port 8080. Drop `BifrostQL__DisableAuth` and pass `JwtSettings__Authority` / `JwtSettings__Audience` to run with auth.
+The .NET base images (the Dockerfile uses 10.0) listen on port 8080. Drop `BifrostQL__DisableAuth` and pass `JwtSettings__Authority` / `JwtSettings__Audience` to run with auth.
 
 ## License
 

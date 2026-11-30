@@ -57,7 +57,7 @@ frontend `lib/visual-query.ts`) is assembled by the React designer and turned
 into parameterized SQL server-side by `VisualQueryBuilder` using the active
 `ISqlDialect`. It runs over the in-process Photino bridge (`build-sql`,
 `build-and-exec`, `get-builder-schema`) — never HTTP/GraphQL — reusing
-`RawSqlExecutor`. FK auto-join comes from `FkAutoJoin`. Full design: the
+`RawSqlExecutor`. FK auto-join runs in the designer (`autoJoinCandidates` in `frontend/src/designer/designer-state.ts`). Full design: the
 *Visual Query Builder* concept doc. Note: `wwwroot` is git-ignored; run
 `pnpm build` in `src/BifrostQL.UI/frontend` to ship UI changes.
 
@@ -76,7 +76,7 @@ into parameterized SQL server-side by `VisualQueryBuilder` using the active
 ```
 BifrostQL.sln
 ├── src/
-│   ├── BifrostQL.Core/          # Core library (net8.0, net9.0, net10.0)
+│   ├── BifrostQL.Core/          # Core library (net9.0, net10.0, net11.0)
 │   │   ├── Forms/               # Form builder and validation
 │   │   ├── Model/               # Database model classes
 │   │   │   └── Relationships/   # Strategy classes for relationship detection
@@ -264,7 +264,7 @@ public sealed class MyDbResolver : DatabaseResolverBase
 ### C# Style
 
 - **Language version**: C# 12+ with nullable reference types enabled
-- **Target frameworks**: .NET 8.0, 9.0, 10.0 (Core); .NET 10.0 for the UI, Tool, and Host apps
+- **Target frameworks**: .NET 9.0, 10.0, 11.0 (Core); .NET 10.0 for the UI, Tool, and Host apps
 - **File-scoped namespaces**: Always use `namespace X.Y.Z;` (no braces)
 - **Implicit usings**: Enabled; don't duplicate common usings
 
@@ -543,7 +543,7 @@ dotnet test --filter "FullyQualifiedName=GqlObjectQuerySqlTest.TestJoinWithCompo
 ./bifrostui "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
 
 # Run the Host web server
-dotnet run --project src/BifrostQL.Host
+dotnet run --project src/BifrostQL.Host --framework net10.0
 
 # Reap this checkout's stray dev processes (E2E server, dotnet watch, Vite
 # watchers, orphaned Playwright browsers). Dry run by default.

@@ -1,87 +1,65 @@
 ---
-title: "Row and Column Authorization Policies"
-description: "Restrict which tables, rows, and columns a role may read or write using table metadata alone, enforced by one evaluator every query, mutation, and adapter uses."
+title: "BifrostQL Authorization: Row Scope and Column Permissions"
+description: "Set table actions, limit rows to the caller and mask sensitive columns with BifrostQL metadata. Check effective grants before issuing a query or mutation."
 ---
 
 Authorization policies decide what an authenticated caller may do. You declare them in
-table metadata, and one evaluator enforces them on every read, every write, and every
-schema surface — GraphQL, MCP, pgwire, gRPC, OData, S3, and your own endpoints alike.
+`BifrostQL:Metadata`, and one policy evaluator enforces them on table reads, mutations,
+`_dbSchema`, and protocol-adapter schema catalogs across GraphQL, MCP, pgwire, gRPC,
+OData, and S3. Two surfaces sit outside table policies: the opt-in `_rawQuery` field uses
+its own role check (`raw-sql-role`, default `bifrost-raw-sql`) and read-only executor,
+and host-written HTTP endpoints must opt into enforcement by calling `IPolicyGateAccessor`
+or routing through the protected data path.
 
 Authentication and authorization are separate jobs here.
 [Authentication](/BifrostQL/guides/authentication/) establishes *who* the caller is and
 projects it into a user context. This guide covers what that identity is then allowed to
-touch. Authorization reads the identity; it never establishes one.
+touch.
 
 The default is `allow`: a table with no `policy-*` metadata is unrestricted. For production,
 prefer `:root { policy-default: deny }`; undeclared tables then deny all actions and disappear
-from schema descriptions. Selector rules count as declarations, so a rule such
+from per-caller schema descriptions. Selector rules count as declarations, so a rule such
 as `public.*|has(account_id) { policy-actions: read,create,update,delete }` can establish the
 common default and individual tables can narrow it.
 
-## The admin role
+Rules live in the `BifrostQL:Metadata` string array in `appsettings.json` (see
+[Metadata rule syntax](/BifrostQL/reference/configuration/#metadata-rule-syntax)). A minimal
+closed-by-default policy takes three lines:
 
-No role bypasses policy unless the model names one:
-
+```json
+{
+  "BifrostQL": {
+    "Path": "/graphql",
+    "Metadata": [
+      ":root { policy-default: deny }",
+      "main.orders { policy-actions: read,update }",
+      "main.orders.cost_cents { read-requires: finance.view }"
+    ]
+  }
+}
 ```
-:root { policy-admin-role: ops }
+
+With those rules in place, an authenticated caller without `finance.view` can read
+`orders` (with `cost_cents` returned as `null`), while querying any undeclared table or
+deleting from `orders` fails with `ACCESS_DENIED`:
+
+```json
+{
+  "data": { "orders": null },
+  "errors": [
+    {
+      "message": "Access denied by authorization policy.",
+      "extensions": { "code": "ACCESS_DENIED" }
+    }
+  ]
+}
 ```
-
-A caller holding the named role bypasses policy *grants* — never an absent allow-list entry
-(see "The allow-list is a product surface" below). Without the key, a claim spelled `admin`
-is an ordinary grant: identity providers issue that word for their own administrators, and
-it opens nothing your metadata does not grant it.
-
-The load stamps the root value onto every table, so each seam that reads a table's policy
-(reads, writes, `_dbSchema`, `_can`, state-machine role checks, the MCP, LDAP, gRPC, S3 and
-pgwire catalogues) and the two that read the model's (server operations, encrypted-column
-unmasking) all answer from the one declaration. The key is model-wide: a table that declares
-a different `policy-admin-role` fails model load.
-
-The engine's own bookkeeping writes (the state-transition audit row) pass policy grants as
-the engine, through an in-process marker no request can supply, not through any role.
-
-Through NuGet 0.4.740 the role was a hard-coded `admin` at every seam, and constructor
-arguments on the policy transformers changed only the two seams that read them. Upgrading a
-model that relied on `admin` bypassing policy: add `:root { policy-admin-role: admin }`.
 
 ## Grants
 
 **Grants** are the case-insensitive union of the caller's roles and permissions.
 Every `-roles` policy key accepts any grant, so a permission can satisfy these
 keys exactly like a role.
-
-## From application guards to metadata
-
-The Track membership-manager audit (worktrack epic `01M2A1TGXQKJZJ85F7D17WT69Z`)
-counted seven guards the application hand-wrote in endpoint code. The HostedSpa
-sample (`samples/HostedSpa/appsettings.json`) carries each one as a metadata line;
-the table quotes those lines, and a test holds the two in step.
-
-| Track hand-written rule | Metadata line |
-|---|---|
-| Closed application baseline | `policy-default: deny` on `:root` |
-| Role-backed grants — roles resolve to permissions | `main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.event_attendance { policy-actions: read,create,update,delete }` |
-| Officer-only content deletion | `main.events { policy-actions: read,create,update,delete[events.manage] }` |
-| Finance-only money writes | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
-| Masked salary-like reads | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |
-| Own-member rows, with officer exemption | `main.members { policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: members.manage }` |
-| Constrained status and self-protected role | `main.dues_invoices.status { writable-values: open,paid,void }` and `main.app_users { policy-actions: read,update[members.manage]; policy-self-deny: roles }` |
-
-The permissions those lines name come from the grant resolver: `Program.cs`
-registers `AddBifrostGrantResolver` with a role-to-permission catalogue (`officer`
-resolves to `members.manage` and `events.manage`, `finance` to `dues.manage`, and
-`admin` — the role the sample's `:root { policy-admin-role: admin }` names — to every
-permission the catalogue names), the
-place a production app queries its `role_permissions` table instead. Grants are the
-union of the login's roles and those permissions, and `_grants` reports that set.
-The admin mapping changes nothing the evaluator decides; it keeps `_grants` honest
-for a client that shapes its controls from the discovery query.
-
-Clients discover these decisions through `_dbSchema`, `_grants`, and `_can`
-(see [Ask first](#ask-first)); they do not recreate the guards in UI or endpoint
-code. The sample's sidecar workflow endpoints ask the request's `IPolicyGate`
-(awaited from `IPolicyGateAccessor`) before their first write, so REST and GraphQL
-share one evaluator.
 
 ## Declare a policy
 
@@ -92,16 +70,28 @@ main.orders { policy-write-deny: secret }
 main.documents { policy-read-deny: body }
 ```
 
-| Key | Meaning |
-|---|---|
-| `policy-actions` | Comma list of `read`, `create`, `update`, `delete`, each optionally followed by one grant bracket: `update[projects.manage]`. Anything absent is denied. |
-| `policy-read-deny` | Columns this table never returns. |
-| `policy-read-deny-roles` | Grants the read-deny applies to. Omit it to deny every non-admin. |
-| `policy-write-deny` | Columns no mutation may write. |
-| `policy-write-deny-roles` | Grants the write-deny applies to. Omit it to deny every non-admin. |
-| `policy-row-scope` | A predicate binding a column to a context value. |
-| `policy-row-scope-roles` | Grants the row scope applies to. Omit it to scope every non-admin. |
-| `policy-row-scope-exempt` | Grants that remove the row scope for holders; tenant filtering remains. |
+Every policy key used in this guide is listed below; see the
+[Policy metadata key reference](/BifrostQL/reference/metadata-keys/#policy) for the full
+generated allow-list.
+
+| Key | Scope | Value syntax | Default / when omitted |
+|---|---|---|---|
+| `policy-default` | `:root`, table | `allow` \| `deny` | `allow`; undeclared tables are unrestricted. On `:root`, `deny` applies to every table and cannot be overridden to `allow` on a table. |
+| `policy-admin-role` | `:root` | Single role name | None; no role bypasses policy grants. |
+| `policy-actions` | table | Comma list of `read`, `create`, `update`, `delete`, each optionally followed by `[grant,...]` | Empty allow-list; if any other policy key is set on the table, every non-admin action is denied. |
+| `policy-read-deny` | table | Comma list of column names | None; all columns are readable unless another rule restricts them. |
+| `policy-read-deny-roles` | table | Comma list of grants | Applies `policy-read-deny` to every non-admin caller. |
+| `policy-write-deny` | table | Comma list of column names | None; all columns are writable unless another rule restricts them. |
+| `policy-write-deny-roles` | table | Comma list of grants | Applies `policy-write-deny` to every non-admin caller. |
+| `read-requires` | column | Comma list of grants (any one satisfies) | None; no read grant is required. Default `deny-mode` is `null`. |
+| `write-requires` | column | Comma list of grants (any one satisfies) | None; no write grant is required. |
+| `deny-mode` | table, column | `null` \| `refuse` | `null` for `read-requires`, `refuse` for `policy-read-deny`. Column overrides table. |
+| `writable-values` | column | Comma list of literal values | None; any value of the column's type is accepted. |
+| `policy-row-scope` | table | `column = {context-key}` | None; rows are not filtered by a row-scope predicate. |
+| `policy-row-scope-roles` | table | Comma list of grants | Applies `policy-row-scope` to every non-admin caller. |
+| `policy-row-scope-exempt` | table | Comma list of grants | None; no non-admin grant bypasses `policy-row-scope`. |
+| `policy-self-deny` | table | Comma list of column names | None; callers may update listed columns on their own row if otherwise allowed. |
+| `policy-self-column` | table | Single column name | `user_id` (used only when `policy-self-deny` is set on the table). |
 
 A grant bracket lists the grants that unlock that action; a caller holding ANY listed
 grant passes, and a bracketless token is unconditional:
@@ -110,13 +100,12 @@ grant passes, and a bracketless token is unconditional:
 main.projects { policy-actions: read, create, update[projects.manage], delete[projects.manage,invoices.manage] }
 ```
 
-Two consequences follow from the shape of `policy-actions`:
+`policy-actions` is an allow-list. Because `main.documents` above declares column denials
+with no `policy-actions`, every non-admin read of it is denied.
 
-- It is an allow-list. `main.documents` above declares column denials with no
-  `policy-actions`, so **every read of it is denied** — the grant is missing.
-- An unknown token or a malformed bracket fails model load with the valid action names
-  in the message. Dropping a typo silently would leave an empty allow-list, which reads
-  as "no policy" and grants everything.
+An unknown token or a malformed bracket fails model load with the valid action names in
+the message. Dropping a typo silently would leave an empty allow-list, which reads as
+"no policy" and grants everything.
 
 **The allow-list is a product surface.** The admin bypass covers the *grant*
 requirement only — a bracketed action, a `-roles` list, a row scope. It does not cover
@@ -139,10 +128,12 @@ main.households { policy-row-scope: household_id = {household_id} }
 ```
 
 For example, time entries can be self-scoped while allowing holders of
-`time.edit_others` to edit colleagues' entries:
+`time.edit_others` to edit colleagues' entries. Separate properties in a rule block with
+`;`, not `,`, and include `policy-actions` so ordinary callers can read and update their
+own rows:
 
 ```text
-main.time_entries { policy-row-scope: user_id = {user_id}, policy-row-scope-exempt: time.edit_others }
+main.time_entries { policy-actions: read,update; policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: time.edit_others }
 ```
 
 The exemption wins over `policy-row-scope-roles`, applies to reads, updates, and
@@ -151,8 +142,8 @@ filtering remains.
 
 The compiler turns that into a filter the pipeline ANDs alongside the tenant filter, so
 the predicate is parameterized and composes with every other transformer. Equality is the
-only operator. There are no functions, no `AND`, and no `OR` — a policy language rich
-enough to be interesting is rich enough to be wrong in a way nobody notices.
+only operator. There are no functions, no `AND`, and no `OR`, so a row scope can be
+checked by reading it.
 
 Both failure modes are fail-closed and answer with a generic message:
 
@@ -163,18 +154,51 @@ Both failure modes are fail-closed and answer with a generic message:
 Row scope applies to reads, updates, and deletes. An insert has no existing row to scope,
 so the scope is skipped there — constrain inserts with `policy-actions` instead.
 
+## The admin role
+
+No role bypasses policy unless the model names one:
+
+```text
+:root { policy-admin-role: ops }
+```
+
+A caller holding the named role bypasses policy *grants* — never an absent allow-list entry
+(see [Declare a policy](#declare-a-policy)). Without the key, a claim spelled `admin`
+is an ordinary grant: identity providers issue that word for their own administrators, and
+it opens nothing your metadata does not grant it.
+
+The load stamps the root value onto every table, so each seam that reads a table's policy
+(reads, writes, `_dbSchema`, `_can`, state-machine role checks, the MCP, LDAP, gRPC, S3 and
+pgwire catalogues) and the two that read the model's (server operations, encrypted-column
+unmasking) all answer from the one declaration. The key is model-wide: a table that declares
+a different `policy-admin-role` fails model load.
+
+The engine's own bookkeeping writes (the state-transition audit row and a declarative
+workflow's `audit` step) pass policy grants as the engine, through an in-process marker no
+request can supply, not through any role. They also pass an action that `policy-actions`
+omits, so `audit_log { policy-actions: read }` refuses client inserts and still records them.
+
+:::note[Upgrading]
+Through NuGet 0.4.740, `admin` was a hard-coded bypass role at every seam, and constructor
+arguments on the policy transformers changed only the two seams that read them. When
+upgrading a model that relied on `admin` bypassing policy, add
+`:root { policy-admin-role: admin }`.
+:::
+
 ## Rules the admin cannot bypass
 
 `policy-self-deny` prevents a caller from changing listed columns on their own
 row, including callers with the administrator role. Its predicate is added to
 the mutation `WHERE` clause, not evaluated by a pre-read, and is combined with
-any row scope. The default `policy-self-column` is `user_id`, the fixed context
-key containing the caller's user id. It is not `user-audit-key`, which identifies
-the audit claim used for created-by/updated-by stamps. The admin bypass is not
-consulted for this rule because allowing an administrator to change their own
-permissions would defeat the self-protection decision. A caller with no `user_id`
-in context is refused with the same generic message as a missing row-scope value.
-Inserts and deletes are unaffected: there is no existing row to protect.
+any row scope. `policy-self-column` names the table column that holds the row
+owner's user id (defaulting to a column named `user_id`); BifrostQL compares
+that column to the caller's fixed `user_id` user-context key. That context key
+is not `user-audit-key`, which identifies the audit claim used for
+created-by/updated-by stamps. The admin bypass is not consulted for this rule
+because allowing an administrator to change their own permissions would defeat
+the self-protection decision. A caller with no `user_id` in context is refused
+with the same generic message as a missing row-scope value. Inserts and deletes
+are unaffected: there is no existing row to protect.
 
 ```text
 public.users {
@@ -216,8 +240,12 @@ set on the column selector or on the table (the column value wins):
 
 The default depends on the gate's source: `read-requires` masks by default;
 `policy-read-deny` refuses by default, so configurations shipped before
-`deny-mode` existed behave exactly as they did. Set `deny-mode: null` on a
+`deny-mode` existed behave as they did. Set `deny-mode: null` on a
 read-deny column to convert its throw into a mask.
+
+Setting both `policy-read-deny` and `read-requires` on the same column is
+rejected at model load; remove one key. (On the write side, `write-requires`
+and `policy-write-deny` may coexist on the same column.)
 
 ```text
 main.members { policy-actions: read,update }
@@ -242,21 +270,26 @@ naming the grants, any one of which the caller must hold to write the column.
 The gate is **presence-keyed** — sending the column at all is a write, even
 sending the value already stored; an update that does not touch the column is
 unaffected. It never applies to a delete (a delete carries no writable columns;
-`policy-actions` is the delete tool). A two-row example:
+`policy-actions` is the delete tool). Include `policy-actions` on each table so
+callers can reach the table before column rules are evaluated:
 
 ```text
-main.dues_invoices { policy-read-deny: amount_cents }
-main.dues_invoices { policy-read-deny-roles: officer,event_manager,member,read_only }
+main.dues_invoices { policy-actions: read; policy-read-deny: amount_cents; policy-read-deny-roles: officer,event_manager,member,read_only }
+main.users { policy-actions: read,update }
 main.users.cost_rate { write-requires: team.manage }
 ```
 
-Here `amount_cents` is hidden from the listed roles but readable by finance,
-while `cost_rate` is writable only by a `team.manage` holder and readable by
-everyone. When both gates name the same column, precedence is requires first,
-then deny: holding the grant lets the caller past `write-requires`, but a
-matching `policy-write-deny` entry still refuses the write.
+Here a caller with the `finance` role reads `dues_invoices` including
+`amount_cents`, while a `member` caller can read other columns of
+`dues_invoices` but is refused when selecting `amount_cents`. On `users`,
+`cost_rate` is readable by any caller and writable only by a `team.manage`
+holder. When both `write-requires` and `policy-write-deny` name the same
+column, precedence is requires first, then deny: holding the grant lets the
+caller past `write-requires`, but a matching `policy-write-deny` entry still
+refuses the write.
 
-Two schema consequences follow from the write side:
+On the write side, schema generation shapes input types by whether the denial is
+unconditional or grant-conditional:
 
 - A column write-denied for **every** caller (unconditional `policy-write-deny`,
   no roles) leaves the table's insert/update input types entirely, so a NOT NULL
@@ -281,14 +314,91 @@ Each literal is coerced to the column type at model load; a literal that
 cannot be coerced (`false` on an integer column) fails load naming the key,
 the column and the literal.
 
+## Worked example: seven application guards as metadata
+
+A membership-manager application typically hand-writes seven authorization checks
+in endpoint code. The HostedSpa sample (`samples/HostedSpa/appsettings.json`)
+expresses each one as a metadata line:
+
+| Rule | Metadata line |
+|---|---|
+| Closed application baseline | `policy-default: deny` on `:root` |
+| Role-backed grants — roles resolve to permissions | `main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.event_attendance { policy-actions: read,create,update,delete }` |
+| Officer-only content deletion | `main.events { policy-actions: read,create,update,delete[events.manage] }` |
+| Finance-only money writes | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
+| Masked salary-like reads | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |
+| Own-member rows, with officer exemption | `main.members { policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: members.manage }` |
+| Constrained status and self-protected role | `main.dues_invoices.status { writable-values: open,paid,void }` and `main.app_users { policy-actions: read,update[members.manage]; policy-self-deny: roles }` |
+
+The permissions those lines name come from the grant resolver: `Program.cs`
+registers `AddBifrostGrantResolver` with a role-to-permission catalogue (`officer`
+resolves to `members.manage` and `events.manage`, `finance` to `dues.manage`, and
+`admin` — the role the sample's `:root { policy-admin-role: admin }` names — to every
+permission the catalogue names), the
+place a production app queries its `role_permissions` table instead. Grants are the
+union of the login's roles and those permissions, and `_grants` reports that set.
+The admin mapping changes nothing the evaluator decides; it keeps `_grants` honest
+for a client that shapes its controls from the discovery query.
+
+Clients discover these decisions through `_dbSchema`, `_grants`, and `_can`
+(see [Ask first](#ask-first)); they do not recreate the guards in UI or endpoint
+code. The sample's sidecar workflow endpoints ask the request's `IPolicyGate`
+(awaited from `IPolicyGateAccessor`) before their first write, so REST and GraphQL
+share one evaluator.
+
 ## What the caller sees
 
-Denials are deliberately uninformative. A denied read or write answers
-`Access denied by authorization policy.` with the `ACCESS_DENIED` code and no table,
-column, or action name. A referenced-but-denied field answers
-`The query references a field that is not permitted by authorization policy.` Both codes
-map to the same wire status on every protocol adapter, so a caller cannot tell a denial
-from a miss by watching status codes.
+A denial names no table, column, or action:
+
+- A denied table read or write answers `Access denied by authorization policy.`
+- A read referencing a refused column answers `The query references a field that is not permitted by authorization policy.`
+- A mutation writing a denied column or a disallowed `writable-values` literal answers `The mutation writes a field that is not permitted by authorization policy.`
+
+All three messages carry `extensions.code: "ACCESS_DENIED"` and map to the same wire
+status on every protocol adapter, so a caller cannot tell a denial from a miss by
+watching status codes.
+
+A denied read returns a standard GraphQL error envelope:
+
+```json
+{
+  "data": { "events": null },
+  "errors": [
+    {
+      "message": "Access denied by authorization policy.",
+      "extensions": { "code": "ACCESS_DENIED" }
+    }
+  ]
+}
+```
+
+A masked column succeeds and returns `null` for callers without the required grant. With
+`main.members.cost_rate { read-requires: rates.view_cost }`, a member running:
+
+```graphql
+query {
+  members(limit: 1) {
+    data {
+      id
+      cost_rate
+    }
+  }
+}
+```
+
+receives:
+
+```json
+{
+  "data": {
+    "members": {
+      "data": [
+        { "id": 1, "cost_rate": null }
+      ]
+    }
+  }
+}
+```
 
 Tables with `policy-row-scope` also expose the per-row computed field
 `_can { update delete }`. It reports the caller's effective capability after
@@ -300,6 +410,32 @@ included, while `delete` is unaffected. Tables with
 both row scope and `history` are rejected at model load, so `_can` never shares
 an audit trail.
 
+```graphql
+query {
+  members(limit: 2) {
+    data {
+      id
+      _can {
+        update
+        delete
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "members": {
+      "data": [
+        { "id": 1, "_can": { "update": true, "delete": true } }
+      ]
+    }
+  }
+}
+```
+
 ### Ask first
 
 A client should not discover authorization by trying and failing. Three root fields let it
@@ -310,40 +446,93 @@ its roles and permissions); and `_policyGrants` returns the sorted catalogue of 
 grant name the model's policy metadata references, which is what a profile editor lists
 when assigning capabilities. The compatibility field `isEditable` only means "the table
 has a key" — it is not an authorization answer. See
-[`_dbSchema` introspection](../../reference/db-schema/).
+[`_dbSchema` introspection](/BifrostQL/reference/db-schema/).
+
+```graphql
+query {
+  _grants
+  _policyGrants
+  _dbSchema(graphQlName: "app_users") {
+    graphQlName
+    allowedActions
+    columns {
+      graphQlName
+      readable
+      writable
+    }
+  }
+}
+```
+
+For a `member` caller against the HostedSpa rules above, `roles` is masked (`read-requires: members.manage; deny-mode: null`), so it remains listed with `readable: false` (the other columns are left out of this sample):
+
+```json
+{
+  "data": {
+    "_grants": ["member"],
+    "_policyGrants": ["dues.manage", "events.manage", "members.manage"],
+    "_dbSchema": [
+      {
+        "graphQlName": "app_users",
+        "allowedActions": ["read"],
+        "columns": [
+          { "graphQlName": "user_id", "readable": true, "writable": true },
+          { "graphQlName": "email", "readable": true, "writable": true },
+          { "graphQlName": "roles", "readable": false, "writable": true }
+        ]
+      }
+    ]
+  }
+}
+```
 
 ## The schema surface hides denied tables
 
-Every introspection surface projects the model through the same evaluator before
-describing anything. A table the caller may not read is absent from the description; a
-column the caller may not read is absent from its table; and a foreign-key edge is
-published only when both end tables and all key columns are visible.
+The standard GraphQL schema (`__schema` introspection) is generated from the database
+model and cached per profile, so it is shared across callers on that profile. Per-caller
+discovery surfaces — `_dbSchema`, the MCP schema tools, the pgwire catalog, gRPC
+reflection, the OData `$metadata` document, and the app-metadata overlay — project the
+model through `SchemaReadVisibility` using the same policy evaluator before describing
+anything.
 
-Three properties are worth knowing:
+In those per-caller projections:
 
-- **A policy that fails to evaluate hides the table, including from admins.** The parse
-  throws before the admin bypass runs, so a broken policy costs visibility rather than
-  leaking data.
-- **Denied and nonexistent look identical.** A lookup returns nothing in both cases, so
-  the schema surface is no existence oracle.
-- **Visibility governs description, not enforcement.** Hiding a table from a catalog does
-  not authorize the data path. Adapters still route the request through the transformer
-  pipeline for the authoritative answer.
+- A table the caller may not read is absent (and in `_dbSchema`, a readable table with no
+  visible columns is also absent).
+- A refused column (`policy-read-deny` with default `deny-mode: refuse`, or
+  `read-requires` with `deny-mode: refuse`) is omitted from its table.
+- A masked column (`read-requires` with default `deny-mode: null`, or `policy-read-deny`
+  with `deny-mode: null`) stays listed so callers can select it; `_dbSchema` marks it
+  `readable: false`.
+- A foreign-key edge is published only when both end tables and all key columns are
+  visible.
 
-This is why the adapters share one evaluator instead of each checking metadata their own
-way — see the fourth invariant in `.claude/rules/protocol-adapter-security.md`. The MCP
-schema tools, the pgwire catalog, gRPC reflection, the OData `$metadata` document, and the
-app-metadata overlay all call it.
+A policy that fails to evaluate hides the table, including from admins. Because parsing
+throws before the admin bypass runs, a broken policy costs visibility rather than leaking
+data.
+
+Denied and nonexistent tables look identical. A lookup returns nothing in both cases, so
+the per-caller schema surface is not an existence oracle.
+
+Visibility governs description, not enforcement. Hiding a table from a catalog does not
+authorize the data path; protocol adapters still route every data request through the
+transformer pipeline for the authoritative answer.
+
+Because every adapter delegates to the same evaluator, `_dbSchema`, the MCP schema tools,
+the pgwire catalog, gRPC reflection, the OData `$metadata` document, and the app-metadata
+overlay agree on what a caller can see (see
+[Protocol Adapters](/BifrostQL/concepts/protocol-adapters/)).
 
 ## Gate a state transition by role
 
-A state machine's transitions can require a role, checked through the same evaluator:
+A state machine's transitions can require a role, checked through the same evaluator.
+Separate transitions with `|` because `;` separates metadata properties inside `{ ... }`:
 
 ```text
 main.orders { state-column: status }
 main.orders { initial-state: draft }
 main.orders { states: draft,submitted,approved }
-main.orders { transitions: draft->submitted; submitted->approved[manager] }
+main.orders { transitions: draft->submitted|submitted->approved[manager] }
 ```
 
 A transition with no role list is open to any caller who passes the table's policy. The
@@ -354,11 +543,18 @@ transition syntax.
 ## Where enforcement happens, and your own endpoints
 
 Two transformers carry the policy, both in the security band ahead of every
-application-level module. The read transformer runs at priority 1, after the tenant filter
-at priority 0. The write transformer runs first, at priority 0, before the tenant pin at
-priority 1, so its column checks judge the columns the client wrote, never the tenant value
-the server stamps. A table with `tenant-filter: tenant_id` and `policy-write-deny: tenant_id`
-stays writable; a client that sends `tenant_id` itself is refused.
+application-level module. All filter transformers are ANDed together:
+
+| Pipeline | Order (priority) |
+|---|---|
+| Reads | `tenant-filter` (0) → `policy` (1) and `auto-filter` (1) → `soft-delete` (100) |
+| Writes | `policy` (0) → `tenant-filter` (1) and `auto-filter` (1) → `soft-delete` (100) |
+
+On reads, the policy transformer runs at priority 1, after the tenant filter at priority 0.
+On writes, it runs first, at priority 0, before the tenant pin at priority 1, so its column
+checks judge the columns the client wrote, never the tenant value the server stamps. A
+table with `tenant-filter: tenant_id` and `policy-write-deny: tenant_id` stays writable; a
+client that sends `tenant_id` itself is refused.
 
 - The **read** transformer refuses a denied table, injects the row-scope filter, and
   asserts every requested column is readable.
@@ -370,7 +566,7 @@ Neither can be skipped. A protocol adapter reaches data through `IQueryIntentExe
 `IMutationIntentExecutor`, and both run the full transformer chain, so no front door has an
 API that bypasses policy.
 
-Application endpoints can ask the same evaluator:
+Application endpoints can ask the same evaluator through `IPolicyGateAccessor`:
 
 ```csharp
 app.MapPost("/payments", async (IPolicyGateAccessor policyGates, HttpContext http) =>
@@ -381,18 +577,30 @@ app.MapPost("/payments", async (IPolicyGateAccessor policyGates, HttpContext htt
 });
 ```
 
-This checks table and column policy only; row-level answers come from the data path or `_can`.
+`IPolicyGate` checks table and column policy only; row-level answers come from the data
+path or `_can`. Its members are:
 
-`IPolicyGateAccessor` is scoped. `GetAsync` builds the gate on its first call and reuses it for
-the rest of the request. Building it projects the caller, which awaits your grant resolver, and
-loads the endpoint's database model. Both steps are asynchronous and run only when an endpoint
-awaits the accessor, so health checks and static routes never trigger a schema load. A caller
-with no projectable identity gets a gate that refuses everything, and the model is not loaded.
-`GetAsync` throws `InvalidOperationException` when there is no active request, when more than
-one GraphQL endpoint is registered and the request path names none of them, or when the accessor
-was resolved from the root service provider (a singleton that captured it): such an accessor's gate
-would be shared by every caller, so it refuses instead. `IPolicyGate` itself
-is not registered in DI: resolving it there could only block on those two steps.
+| Method | Return / behavior |
+|---|---|
+| `CanAct(string qualifiedTable, PolicyAction action)` | Returns `PolicyDecision` (`Allowed`, `Reason`) for `Read`, `Create`, `Update`, or `Delete`. |
+| `CanReadColumn(string qualifiedTable, string column)` | Returns `PolicyDecision.Allow` only when the column's read disposition is `Allow`; masked or refused columns return `PolicyDecision.Deny`. |
+| `CanWriteColumn(string qualifiedTable, string column)` | Returns `PolicyDecision` for writing the column (accepts DB or GraphQL column name). |
+| `Require(string qualifiedTable, PolicyAction action)` | Throws `BifrostExecutionError` with message `Access denied by authorization policy.` and `ErrorCode = "ACCESS_DENIED"` when `CanAct` denies. |
+
+`IPolicyGateAccessor` is registered scoped (`IPolicyGate` itself is not registered in DI,
+so resolving a gate never blocks on async work):
+
+- **Lazy per-request build:** `GetAsync` projects the caller (awaiting your grant
+  resolver) and loads the endpoint's database model on its first call, then reuses the
+  gate for the rest of the request. Health checks and static routes that never await the
+  accessor trigger no schema load.
+- **Unauthenticated or unprojectable callers:** a caller with no projectable identity
+  (or an empty supplied user context) receives `PolicyGate.Refused`, which denies every
+  check without loading the database model.
+- **When `GetAsync` throws `InvalidOperationException`:** when there is no active HTTP
+  request; when more than one GraphQL endpoint is registered and the request path matches
+  none of them; or when the accessor was resolved from the root service provider (for
+  example, captured by a singleton, which would share one caller's gate across requests).
 
 An endpoint that also runs writes under the caller's context should build the gate from that
 same context, so the pre-flight and the write answer for one identity and the resolver runs once:
@@ -403,11 +611,40 @@ var policy = await policyGates.GetAsync(userContext, http.RequestAborted);
 // ... run the workflow under userContext
 ```
 
-The gate answers for the identity the context holds when you call `GetAsync`: its user id, roles
-and permissions are read at the call, so a change you make to the dictionary afterwards does not
-change what that gate answers. Consecutive calls with the same identity share one gate (the accessor holds only its latest build); a call after you
-changed the identity (say, you removed a permission) gets a new gate for the new contents, never
-the earlier one. An empty context gets the gate that refuses everything.
+The gate snapshots the identity's user id, roles, and permissions when `GetAsync` is
+called, so mutating the dictionary afterward does not change an existing gate's answers.
+Consecutive calls with the same identity reuse the latest build; a call after changing the
+identity (such as removing a permission) builds a new gate for the updated contents.
+
+## Verify your policy
+
+Test a policy by running the same discovery and data queries under two different roles
+(for example, in GraphiQL or with `curl` against `/graphql` using two session cookies or
+bearer tokens):
+
+```bash
+curl -sS -X POST http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $MEMBER_TOKEN" \
+  -d '{"query":"{ _grants _dbSchema(graphQlName: \"members\") { allowedActions columns { graphQlName readable writable } } }"}'
+```
+
+1. Confirm `_grants` lists the roles and permissions you expect for each caller.
+2. Confirm `_dbSchema` omits denied tables and refused columns, marks masked columns
+   `readable: false`, and lists the expected `allowedActions`.
+3. Run a table query and a mutation as each role and confirm that allowed calls return
+   rows (with masked columns as `null`) while disallowed calls return `ACCESS_DENIED`.
+
+### Common pitfalls
+
+- **Every read on a table is denied:** adding any policy key (such as `policy-read-deny`,
+  `policy-row-scope`, `policy-self-deny`, `read-requires`, or `write-requires`) makes the
+  table policy-bearing. Without `policy-actions`, the allow-list is empty and every
+  non-admin action is denied. Add `policy-actions: read,...` to the table.
+- **A table vanished from `_dbSchema` and adapter catalogs:** when `:root { policy-default: deny }`
+  is set, any table without `policy-actions` containing `read` is hidden from non-admin
+  callers. A table whose policy fails to parse is also hidden from every caller, including
+  admins.
 
 ## Related
 

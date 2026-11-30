@@ -1,6 +1,6 @@
 ---
-title: "Database MCP Server for AI Agents"
-description: "Expose a database to Claude Code and other agents over the Model Context Protocol, with stdio or HTTP bearer hosting, a fixed tool set, and opt-in write tools."
+title: "BifrostQL Database MCP Server for Claude Code & AI Agents"
+description: "Host a BifrostQL MCP server over stdio or Streamable HTTP with bearer auth, fixed read/aggregate tools, opt-in writes, and full tenant and policy enforcement."
 ---
 
 import DemoVideo from '../../../components/DemoVideo.astro';
@@ -32,29 +32,38 @@ tenant isolation, soft-delete hiding, policy column guards, and the full
 mutation pipeline are enforced on the wire exactly as they are for GraphQL —
 the adapter has no API that could bypass them.
 
+Install the NuGet package in your ASP.NET Core host:
+
+```bash
+dotnet add package BifrostQL.Mcp
+```
+
 There are two ways to host it:
 
 - **stdio** — the host process speaks MCP on its stdin/stdout. This is the
   local / single-caller mode: Claude Code launches the process, and the caller
   is whoever launched it. Registered with
   `AddProtocolAdapter<BifrostMcpAdapter>()`.
-- **Streamable HTTP + bearer** — the MCP server is mounted on an HTTP route and
-  each session's identity comes from the `Authorization: Bearer` header of the
-  request that initiates it. This is the hosted / multi-caller mode. Registered
-  with `AddBifrostMcpHttp` + `MapBifrostMcp`. The reference host
-  (`BifrostQL.Host`) mounts it with one configuration flag:
-  `BifrostQL:Mcp:Http:Enabled = true` (route override:
-  `BifrostQL:Mcp:Http:Path`), with writes off. The reference host carries its own
-  auth posture onto the route: with auth on (the shipped default) the route
-  requires an authenticated bearer caller and answers `401` otherwise, and the
-  validated principal of the request is what the MCP session runs as. With
-  `BifrostQL:DisableAuth = true` — which the host now sets only in
-  `appsettings.Development.json` — the route is anonymous, declared as
-  `AnonymousDev` so it logs a startup warning.
+- **Streamable HTTP + bearer** — the MCP server is mounted on an HTTP route
+  for hosted, multi-caller deployments. Registered with `AddBifrostMcpHttp` and
+  `MapBifrostMcp`; each session binds to the `Authorization: Bearer` token on
+  `initialize` and re-validates that token on every request.
 
 Both hosts build the identical tool surface from
 `BifrostMcpServerFactory.CreateServerOptions`; they differ only in transport and
 in how a session establishes identity.
+
+## Run it with BifrostQL.Host
+
+The reference host (`src/BifrostQL.Host`) mounts Streamable HTTP MCP with one
+configuration flag: `BifrostQL:Mcp:Http:Enabled=true` (route override:
+`BifrostQL:Mcp:Http:Path`, default `/mcp`), with writes off.
+
+`BifrostQL.Host` inherits its own auth posture on the route. With auth enabled
+(the default), requests without a valid bearer token receive `401`, and valid
+sessions run as the validated principal. With `BifrostQL:DisableAuth=true` — set
+in `appsettings.Development.json` — the route runs in `AnonymousDev` mode and
+logs a startup warning.
 
 ## Try it with a coding agent (OpenCode)
 
@@ -66,15 +75,21 @@ Flash through OpenRouter — swap `model` for any provider OpenCode supports):
 # 1. a database + the host with MCP enabled (any BifrostQL host works)
 sqlite3 blog.db < src/BifrostQL.UI/Schemas/blog.sql
 sqlite3 blog.db < src/BifrostQL.UI/Schemas/blog-seed-sample.sql
-dotnet run --project src/BifrostQL.Host --no-launch-profile -- \
+dotnet run --project src/BifrostQL.Host --framework net10.0 --no-launch-profile -- \
   --urls http://127.0.0.1:5302 \
-  "--ConnectionStrings:bifrost=Data Source=blog.db" \
-  --BifrostQL:Provider=sqlite --BifrostQL:Mcp:Http:Enabled=true
+  "--ConnectionStrings:bifrost=Data Source=$PWD/blog.db" \
+  --BifrostQL:Provider=sqlite --BifrostQL:Mcp:Http:Enabled=true \
+  --BifrostQL:DisableAuth=true
 
 # 2. an agent session over the database (key for your chosen model provider)
 export OPENROUTER_API_KEY=...
 opencode run "Using the bifrost MCP tools, how many posts exist per status?"
 ```
+
+Passing `--no-launch-profile` drops `ASPNETCORE_ENVIRONMENT=Development`, so
+`appsettings.Development.json` (which sets `BifrostQL:DisableAuth: true`) is not
+loaded. Without `--BifrostQL:DisableAuth=true` or a configured `JwtSettings`
+section, `BindStandardConfig` refuses to start the host.
 
 A typical session chains `bifrost_schema_overview` →
 `bifrost_describe_table` → `bifrost_aggregate` / `bifrost_query` — the agent
@@ -84,8 +99,8 @@ as GraphQL.
 ## Setup: stdio (Claude Code / local)
 
 Register the adapter alongside your BifrostQL endpoint, and register a
-`McpAuthOptions` naming the identity posture. A stdio MCP session has no
-per-request principal — the caller is whoever launched the process — and the
+`McpAuthOptions` instance naming the identity posture. A stdio MCP session has
+no per-request principal — the caller is whoever launched the process — and the
 default `FailClosed` mode refuses every request, so a stdio server declares
 either `Bearer` (credential read from the environment) or the explicit
 `AnonymousDev` opt-in (empty user context; logs a startup warning):
@@ -96,12 +111,26 @@ builder.Services.AddBifrostQL(o => o
     .AddProtocolAdapter<BifrostMcpAdapter>());
 ```
 
+To authenticate a stdio session with a bearer token read from an environment
+variable instead:
+
+```csharp
+builder.Services.AddSingleton(new McpAuthOptions
+{
+    Mode = McpAuthMode.Bearer,                       // validate a token before minting identity
+    CredentialSource = McpCredentialSources           // read the token from a process env var
+        .FromEnvironment("BIFROST_MCP_TOKEN"),
+    ValidateBearerToken = token => MyJwt.Validate(token), // your handler → ClaimsPrincipal or null
+    EnableWrites = false,                             // keep the write surface off (default)
+});
+```
+
 On a host with several GraphQL endpoints, name the one the tools run against with
 `McpAuthOptions.Endpoint` (for example `Endpoint = "/graphql"`). Null selects the
 single registered endpoint; unset on a multi-endpoint host, or a path no endpoint is
 registered under, fails host startup.
 
-Because the host process now speaks MCP JSON-RPC on stdout, **nothing else in
+Because the host process speaks MCP JSON-RPC on stdout, **nothing else in
 the process may write to stdout**. Configure logging to stderr or a file.
 
 To register it as an MCP server for Claude Code, point the client at the command
@@ -118,28 +147,11 @@ that starts your host — for example in `.mcp.json`:
 }
 ```
 
-The auth posture and the write opt-in are carried by `McpAuthOptions`, an
-optional dependency the adapter resolves from DI. Absent, it defaults to
-fail-closed with writes off — and fail-closed refuses every request, so a stdio
-server must declare either a credential (`Bearer`) or anonymous access
-(`AnonymousDev`). Register one to choose:
-
-```csharp
-builder.Services.AddSingleton(new McpAuthOptions
-{
-    Mode = McpAuthMode.Bearer,                       // validate a token before minting identity
-    CredentialSource = McpCredentialSources           // read the token from a process env var
-        .FromEnvironment("BIFROST_MCP_TOKEN"),
-    ValidateBearerToken = token => MyJwt.Validate(token), // your handler → ClaimsPrincipal or null
-    EnableWrites = false,                             // keep the write surface off (default)
-});
-```
-
 ## Setup: HTTP + bearer (hosted)
 
-For a shared deployment, mount the MCP server on an HTTP route. Each session's
-identity is resolved from the bearer token on the request that initiates the
-session, projected through the same shared identity factory:
+For a shared deployment, mount the MCP server on an HTTP route. Register
+`AddBifrostMcpHttp` with your `McpAuthOptions` and map the route with
+`MapBifrostMcp`:
 
 ```csharp
 var mcpAuth = new McpAuthOptions
@@ -157,39 +169,132 @@ builder.Services.AddBifrostMcpHttp(mcpAuth, endpoint: "/graphql");
 app.MapBifrostMcp("/mcp");   // default route is /mcp
 ```
 
-On the initialize request the bearer is extracted from the `Authorization`
-header, the (async) credential exchange / validation is awaited on the ASP.NET
-request path, and the resolved principal is projected once through the shared
-factory and snapshotted for the session. Identity is then re-derived on every
-subsequent request, so a revoked or expired token loses access at the next call.
-An absent or invalid token mints **no** identity, and a request with no identity
-is refused — on the stdio path too.
+In a full ASP.NET Core host, register `AddBifrostQL` and JWT bearer
+authentication before calling `AddBifrostMcpHttp`, and map `/mcp` after
+`UseBifrostQL` and `UseAuthorization` so unauthenticated requests receive `401`
+before an MCP session is created:
 
-:::caution[Behaviour change: no identity now means no service]
-`FailClosed` used to run a caller with an *empty* user context. That only
-stopped reads of tables carrying tenant metadata; every other table stayed
-readable by a caller who presented nothing. It now refuses the request, on both
-transports. A deployment that relied on anonymous MCP access must set
-`Mode = McpAuthMode.AnonymousDev` deliberately (it logs a startup warning), and
-`BifrostQL.Host` no longer disables auth outside `appsettings.Development.json`:
-a production host must configure `JwtSettings` — or opt out explicitly with
-`BifrostQL:DisableAuth = true` — and it refuses to start rather than serving
-anonymously by accident.
+```csharp
+using BifrostQL.Mcp;
+using BifrostQL.Server;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o => builder.Configuration.Bind("JwtSettings", o));
+builder.Services.AddAuthorization();
+
+IServiceProvider? hostServices = null;
+builder.Services.AddBifrostMcpHttp(new McpAuthOptions
+{
+    Mode = McpAuthMode.Bearer,
+    ValidateBearerToken = _ =>
+    {
+        var user = hostServices?.GetService<IHttpContextAccessor>()?.HttpContext?.User;
+        return user?.Identity?.IsAuthenticated == true ? user : null;
+    },
+});
+
+var app = builder.Build();
+hostServices = app.Services;
+
+app.UseBifrostQL();
+app.UseAuthorization();
+app.MapBifrostMcp("/mcp").RequireAuthorization(new AuthorizeAttribute
+{
+    AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme,
+});
+
+await app.RunAsync();
+```
+
+On the `initialize` request, the server extracts the bearer string from the
+`Authorization` header only to bind the session to that credential; it does not
+validate, exchange, or snapshot a principal during `initialize`. Before every
+request handler runs, the server extracts the presented bearer token from the
+current request, compares it against the bound session credential in constant
+time, validates or exchanges it asynchronously, and builds a fresh user context
+through `IBifrostAuthContextFactory` in the current request's service scope. A
+revoked, expired, missing, or swapped token loses access on the next call. An
+absent or invalid token establishes **no** identity, and a request with no
+identity is refused — on the stdio path too.
+
+### Connect Claude Code and verify with curl
+
+Register a hosted Streamable HTTP endpoint in `.mcp.json` with a bearer header:
+
+```json
+{
+  "mcpServers": {
+    "bifrost": {
+      "type": "http",
+      "url": "https://api.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${BIFROST_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Or add it from the CLI:
+
+```bash
+claude mcp add --transport http bifrost https://api.example.com/mcp \
+  --header "Authorization: Bearer $BIFROST_MCP_TOKEN"
+```
+
+Verify the route with `curl` by posting an MCP `initialize` request:
+
+```bash
+# Without a bearer token on a JWT-protected route → HTTP 401
+curl -i -X POST http://127.0.0.1:5302/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
+
+# With a valid bearer token → HTTP 200 with Mcp-Session-Id header and ServerInfo ("BifrostQL")
+curl -i -X POST http://127.0.0.1:5302/mcp \
+  -H "Authorization: Bearer $BIFROST_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
+```
+
+When `/mcp` is mapped without ASP.NET `RequireAuthorization` (for example on a
+custom host using only `McpAuthOptions`), `initialize` returns `200`, and any
+subsequent `tools/list` or `tools/call` without a valid bearer token fails with
+`"Authentication failed: this request did not present a valid identity for the session."`.
+
+:::caution[Default posture: no identity means no service]
+`McpAuthMode.FailClosed` (the default) refuses every request on both transports
+rather than running with an empty user context. A deployment that wants
+anonymous MCP access must set `Mode = McpAuthMode.AnonymousDev` explicitly (it
+logs a startup warning). In `BifrostQL.Host`, `BifrostQL:DisableAuth` is set
+only in `appsettings.Development.json`: a production host must configure
+`JwtSettings` — or set `BifrostQL:DisableAuth=true` explicitly — or startup
+fails. Earlier releases served a `FailClosed` caller with an empty user context,
+which left tables without tenant metadata readable; a deployment that relied on
+that must now opt in to `AnonymousDev`.
 :::
 
 ### Config flags (`McpAuthOptions`)
 
-| Flag | Default | Meaning |
-|------|---------|---------|
-| `Mode` | `FailClosed` | `FailClosed`: no identity source, so no request can establish an identity and every request is **refused** (sanitized "Authentication failed"); silent. `AnonymousDev`: the only mode that serves a caller presenting no identity — empty context, tenant reads still fail closed in the pipeline, logs a deliberate-opt-in startup warning. `Bearer`: validate the presented token **before** minting identity; a valid token's principal is handed to the factory, and an absent or invalid one is refused like `FailClosed`. |
-| `EnableWrites` | `false` | Master gate for the write tools (`bifrost_insert`, `bifrost_update`, `bifrost_delete`). Off by default: the write tools are never listed and build zero intent. Enabling it logs a startup warning. |
-| `BearerToken` | `null` | A single static token for the session (used only in `Bearer` mode when `CredentialSource` is unset). Null/empty presents no credential → fail closed. |
-| `CredentialSource` | `null` | Per-transport delegate that reads *where* the raw credential lives — build one with `McpCredentialSources.FromEnvironment(...)` (stdio) or `.FromAuthorizationHeader(...)` (HTTP). Returns null → fail closed. |
-| `ValidateBearerToken` | `null` | Host-supplied JWT handler: a token → `ClaimsPrincipal` (valid) or `null` (invalid). The adapter reads no claims itself; it hands the whole principal to the factory. |
-| `Endpoint` | `null` | stdio only: the registered GraphQL endpoint path the tools run against; null = the single registered endpoint. Checked at host startup. MCP over HTTP takes `AddBifrostMcpHttp(..., endpoint:)` instead and refuses options that set this. |
-| `CredentialStore` | `null` | Optional OIDC / token-exchange store (`IMcpCredentialStore`). When set, the extracted upstream token is exchanged for a candidate principal instead of using `ValidateBearerToken`. A failed/unknown exchange resolves to `null` — never an ambient identity. Off unless configured. |
+| Flag | Type | Default | Meaning |
+|------|------|---------|---------|
+| `Mode` | `McpAuthMode` | `FailClosed` | `FailClosed`: no identity source, so no request can establish an identity and every request is **refused** (sanitized "Authentication failed"); silent. `AnonymousDev`: the only mode that serves a caller presenting no identity — empty context, tenant reads still fail closed in the pipeline, logs a deliberate-opt-in startup warning. `Bearer`: validate the presented token **before** minting identity; a valid token's principal is converted into a user context by `IBifrostAuthContextFactory`, and an absent or invalid one is refused like `FailClosed`. |
+| `EnableWrites` | `bool` | `false` | Master gate for the write tools (`bifrost_insert`, `bifrost_update`, `bifrost_delete`). Off by default: the write tools are never listed and cannot execute writes. Enabling it logs a startup warning. |
+| `BearerToken` | `string?` | `null` | A single static token for the session (used only in `Bearer` mode when `CredentialSource` is unset). Null/empty presents no credential → fail closed. |
+| `CredentialSource` | `Func<string?>?` | `null` | Per-transport delegate that reads *where* the raw credential lives — build one with `McpCredentialSources.FromEnvironment(...)` (stdio) or `.FromAuthorizationHeader(...)` (HTTP). Returns null → fail closed. |
+| `ValidateBearerToken` | `Func<string, ClaimsPrincipal?>?` | `null` | Host-supplied JWT handler: a token → `ClaimsPrincipal` (valid) or `null` (invalid). The adapter reads no claims itself; it hands the whole principal to `IBifrostAuthContextFactory`. |
+| `Endpoint` | `string?` | `null` | stdio only: the registered GraphQL endpoint path the tools run against; null = the single registered endpoint. Checked at host startup. MCP over HTTP takes `AddBifrostMcpHttp(..., endpoint:)` instead and refuses options that set this. |
+| `CredentialStore` | `IMcpCredentialStore?` | `null` | Optional OIDC / token-exchange store (`IMcpCredentialStore`). When set, the extracted upstream token is exchanged for a candidate principal instead of using `ValidateBearerToken`. A failed/unknown exchange resolves to `null` — never an ambient identity. Off unless configured. |
+| `ToolPolicy` | `McpToolPolicyOptions` | `new()` | Governs the tool-count budget (`Budget.WarnThreshold` default `12`, `Budget.HardCap` default `24`) and optional per-role tool gating (`RoleToolAllowList`, empty by default — tools named in any role's list are visible and callable only by identities holding a matching role). See [Authoring MCP Tools](/BifrostQL/guides/mcp-tool-authoring/). |
 
-## Security posture (as implemented)
+## Security posture
 
 Every tool inherits the protocol-adapter security guarantee — nothing is
 re-implemented on the MCP side:
@@ -208,30 +313,38 @@ re-implemented on the MCP side:
   pipeline decides hard-vs-soft.
 - **The mutation surface defaults OFF.** The three write tools are exposed only
   when a deployment sets `EnableWrites = true` *and* an `IMutationIntentExecutor`
-  is available. When disabled they are never listed, so a disabled surface builds
-  zero intent and cannot even be probed for behavior. There is no per-tool
-  toggle: `EnableWrites` is the single master gate.
+  is available. When disabled they are never listed, and calling one by name
+  returns a constant disabled-surface error without running a model load or
+  mutation. There is no per-tool toggle: `EnableWrites` is the single master
+  gate.
 
-  > **Per-row scope is the pipeline's, not an allow-list.** The MCP layer holds
+  > **Per-row scope is enforced by the pipeline.** The MCP layer holds
   > no per-table allow-list. Write authorization and row scoping are the
   > pipeline's job: tenant scope is ANDed onto every write, so a row outside your
   > scope matches nothing and affects zero rows, and any client-supplied tenant
-  > value on an insert is overridden. "Caller A cannot write caller B's row"
-  > holds structurally, not because the adapter remembered to filter.
+  > value on an insert is overridden. The pipeline enforces it; the adapter has
+  > no filter of its own to forget.
 
-- **Identity is projected through `IBifrostAuthContextFactory`** — the same
-  fail-closed seam the GraphQL, binary, pgwire, and RESP gates use. The adapter
-  parses no claims of its own. A token from an OIDC issuer this deployment has no
-  claim mapper for **fails closed on projection**; the MCP layer catches that and
-  returns a *sanitized* tool error ("Authentication failed: the presented token
-  could not be resolved to an identity."), logging the specific issuer
-  server-side only — never a degraded or anonymous context.
+- **Identity uses `IBifrostAuthContextFactory`** — the same fail-closed identity
+  factory that GraphQL, binary, pgwire, and RESP use. The adapter parses no
+  claims of its own. A token from an OIDC issuer this deployment has no claim
+  mapper for fails closed; the MCP layer catches that and returns a *sanitized*
+  tool error ("Authentication failed: the presented token could not be resolved
+  to an identity."), logging the specific issuer server-side only — never a
+  degraded or anonymous context.
 
 ## The tool surface
 
-The server exposes a fixed set of tools. The four read tools plus the two schema
-tools are always present; the three write tools appear only when writes are
-enabled. Every argument name below matches the tool's input schema verbatim.
+The server exposes a fixed set of built-in tools. The four read tools plus the
+two schema tools are always present; the three write tools appear only when
+writes are enabled. Every argument name below matches the tool's input schema
+verbatim.
+
+You can also register domain-specific declarative read and write tools with
+`AddBifrostMcpTools`. Declared tools compile against the live model, run through
+the same intent executors, and count against the same tool budget (`WarnThreshold`
+12, `HardCap` 24). See [Authoring MCP Tools](/BifrostQL/guides/mcp-tool-authoring/)
+and the [Declarative MCP Tool Document Reference](/BifrostQL/reference/mcp-declarative-tools/).
 
 Every `table` argument takes the table's DB name. When two schemas define a table
 with the same name and you can read both, send it as `schema.name`: the bare name is refused as
@@ -241,17 +354,129 @@ ambiguous, and the table lists in error prompts show the qualified form.
 
 | Tool | Arguments | Returns |
 |------|-----------|---------|
-| `bifrost_schema_overview` | `detail` (`"summary"` \| `"full"`, default `"summary"`) | Curated map of the whole database: every table with primary key, foreign-key edges (both directions), and behavior notes. `detail=full` inlines condensed per-table column lists. Row counts and sample values are never included. |
-| `bifrost_describe_table` | `table` (required) | Column-level detail for one table: columns with types and nullability, primary key, foreign keys in both directions, and behavior notes. A name two schemas share must be sent as `schema.name`; the bare name is then a miss. An unknown, ambiguous or read-denied table name returns the same prompt-style error with a nearest-name suggestion and the table list. |
+| `bifrost_schema_overview` | `detail` (`"summary"` \| `"full"`, optional, default `"summary"`) | Curated map of the whole database: every table with primary key, foreign-key edges (both directions), and behavior notes. `detail=full` inlines condensed per-table column lists. Row counts and sample values are never included. |
+| `bifrost_describe_table` | `table` (`string`, required) | Column-level detail for one table: columns with types and nullability, primary key, foreign keys in both directions, and behavior notes. A name two schemas share must be sent as `schema.name`; the bare name is then a miss. An unknown, ambiguous or read-denied table name returns the same prompt-style error with a nearest-name suggestion and the table list. |
 
 ### Read tools
 
-| Tool | Arguments | Returns |
-|------|-----------|---------|
-| `bifrost_query` | `table`, `filter`, `fields`, `sort`, `page` (`{ limit, cursor }`), `detail` (`"summary"` \| `"full"`) | Rows from one table with a structured filter, sort, field selection, and opaque-cursor pagination (default 25 rows/page; follow `nextCursor`). `table` is required unless `page.cursor` is set. |
-| `bifrost_row_context` | `table`, `id` | One row by primary key, plus each FK parent resolved to its key and display name, and each child collection summarized as a total count and its first rows. |
-| `bifrost_aggregate` | `table`, `groupBy`, `measures` (`[{ fn, column }]`, `fn` ∈ count/sum/avg/min/max), `filter` | GROUP BY aggregation over one table. `measures` is required; `column` is required for sum/avg/min/max and omitted for count. The filter is applied before grouping. Returns at most 100 groups — the cap is the query's limit, so the database never groups more than that — with `truncated: true` and a steering `message` when more groups match. |
-| `bifrost_search` | `term` (min 2 chars), `tables` | Case-insensitive substring search across the string columns of every table (or the supplied `tables`). Returns up to 5 ranked rows per table — id (usable as a `bifrost_row_context` id), display name, matched columns — plus per-table match totals. |
+Each tool returns its JSON payload as `structuredContent` (and serialized as
+text in `content[0].text`).
+
+#### `bifrost_query`
+
+Reads rows from one table with a structured filter, sort, field selection, and
+opaque-cursor pagination.
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `table` | `string` | Required unless `page.cursor` is set | Database table name as listed by `bifrost_schema_overview`. |
+| `filter` | `object` | Optional | Structured filter object (syntax below). |
+| `fields` | `string[]` | Optional | Exact columns to return; overrides `detail`. |
+| `sort` | `string[]` | Optional | Sort tokens `'<column>_asc'` / `'<column>_desc'`. Default: primary key ascending. |
+| `page` | `object` | Optional | `{ limit?: integer, cursor?: string }`. `limit` is `1`–`200` (default `25`). `cursor` is the opaque `nextCursor` from a previous call; it carries the whole query, so other arguments are ignored (if `table` is also given, it must match). |
+| `detail` | `"summary"` \| `"full"` | Optional | Default `"summary"` (primary key + display column + short bounded string columns); `"full"` returns every readable column. |
+
+Example `tools/call` parameters:
+
+```json
+{
+  "name": "bifrost_query",
+  "arguments": {
+    "table": "posts",
+    "filter": { "status": { "_eq": "published" } },
+    "sort": ["post_id_asc"],
+    "page": { "limit": 2 },
+    "detail": "summary"
+  }
+}
+```
+
+Example result payload (`structuredContent`):
+
+```json
+{
+  "table": "posts",
+  "detail": "summary",
+  "rows": [
+    { "post_id": 1, "title": "Getting Started with GraphQL in .NET" },
+    { "post_id": 2, "title": "Why I Switched from REST to GraphQL" }
+  ],
+  "totalCount": 45,
+  "returnedCount": 2,
+  "offset": 0,
+  "nextCursor": "<opaque cursor>",
+  "message": "45 rows match; showing 2 starting at offset 0 — narrow with a filter, e.g. {\"status\":{\"_eq\":\"open\"}}, or pass page.cursor = nextCursor to continue."
+}
+```
+
+#### `bifrost_row_context`
+
+Fetches one row by primary key, plus each outgoing FK parent resolved to its key
+and display name (`found: false` when null or outside your access scope), and
+each incoming child collection summarized as a total count plus its first **5**
+rows.
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `table` | `string` | Required | Database table name as listed by `bifrost_schema_overview`. |
+| `id` | scalar \| array \| `string` | Required | Primary-key value. Composite keys take an array in key-column order or a `"v1\|v2"` delimited string. |
+
+#### `bifrost_aggregate`
+
+Runs a `GROUP BY` aggregation over one table, applying `filter` before grouping.
+Returns at most **100** groups — the cap is the query's limit, so the database
+never groups more than that — with `truncated: true` and a steering `message`
+when more groups match.
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `table` | `string` | Required | Database table name as listed by `bifrost_schema_overview`. |
+| `measures` | `object[]` | Required (min 1) | Array of `{ fn, column? }`, where `fn` is `"count"`, `"sum"`, `"avg"`, `"min"`, or `"max"`. `column` is required for `sum`/`avg`/`min`/`max` and omitted for `count`. |
+| `groupBy` | `string[]` | Optional | Columns to group by, in order. Omit for a single whole-table group. |
+| `filter` | `object` | Optional | Same structured filter as `bifrost_query`, applied before grouping. |
+
+Example `tools/call` parameters:
+
+```json
+{
+  "name": "bifrost_aggregate",
+  "arguments": {
+    "table": "posts",
+    "groupBy": ["status"],
+    "measures": [{ "fn": "count" }]
+  }
+}
+```
+
+Example result payload (`structuredContent`); when more than 100 groups match it also carries `truncated: true` and a `message`:
+
+```json
+{
+  "table": "posts",
+  "groups": [
+    { "group": { "status": "archived" }, "measures": { "count": 2 } },
+    { "group": { "status": "draft" }, "measures": { "count": 3 } },
+    { "group": { "status": "published" }, "measures": { "count": 45 } }
+  ],
+  "returnedCount": 3,
+  "truncated": false
+}
+```
+
+#### `bifrost_search`
+
+Runs a case-insensitive substring search across the string columns of every
+readable table (or the supplied `tables`). Returns up to **5** ranked rows per
+table and at most **50** rows overall — each with `id` (usable with
+`bifrost_row_context`), `displayName`, and `matchedColumns` — plus per-table
+match totals.
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `term` | `string` | Required (min 2 chars) | Substring to search for across string columns. |
+| `tables` | `string[]` | Optional | Restrict the search to these tables. Omit to search every readable table that has string columns. |
+
+#### Structured `filter` syntax
 
 The `filter` argument (shared by `bifrost_query` and `bifrost_aggregate`) is a
 structured `{column: {_op: value}}` object; sibling keys AND together, and
@@ -267,9 +492,9 @@ Present only when `EnableWrites = true`:
 
 | Tool | Arguments | Returns |
 |------|-----------|---------|
-| `bifrost_insert` | `table`, `values` (object of column values) | Inserts one row through the mutation pipeline (tenant id pinned to your identity; validation, encryption-on-write, and audit hooks apply). Returns the generated identity. |
-| `bifrost_update` | `table`, `id`, `set` (object of columns to change) | Updates one row by primary key. Your tenant scope is ANDed on, so an out-of-scope row affects zero rows. Returns the number of rows affected. |
-| `bifrost_delete` | `table`, `id` | Deletes one row by primary key. On a soft-delete table the pipeline marks it deleted rather than removing it. Returns the number of rows affected. |
+| `bifrost_insert` | `table` (`string`, required), `values` (`object`, required) | Inserts one row through the mutation pipeline (tenant id pinned to your identity; validation, encryption-on-write, and audit hooks apply). Returns `{ table, action: "insert", result }` with the generated identity. |
+| `bifrost_update` | `table` (`string`, required), `id` (required), `set` (`object`, required) | Updates one row by primary key. Your tenant scope is ANDed on, so an out-of-scope row affects zero rows. Returns `{ table, action: "update", result }` with the number of rows affected. |
+| `bifrost_delete` | `table` (`string`, required), `id` (required) | Deletes one row by primary key. On a soft-delete table the pipeline marks it deleted rather than removing it. Returns `{ table, action: "delete", result }` with the number of rows affected. |
 
 The `id` argument (shared by update, delete, and `bifrost_row_context`) is a
 primary-key value: a scalar, an array in key-column order, or a `"v1|v2"`
@@ -289,12 +514,67 @@ The same schema payloads are also served as MCP resources:
 - `bifrost://schema/overview` — the full-detail schema map.
 - `bifrost://schema/{table}` — one table's description (URL-escaped table name; `schema.name` when two schemas share the name, as `resources/list` lists it).
 
+## Errors
+
+Argument mistakes and execution-layer rejections (a missing tenant context, a
+policy-denied column, an unsupported filter shape, an out-of-range cursor)
+surface as **prompt-style tool errors** — the tool returns `isError: true` with
+a message the agent can act on, not a JSON-RPC protocol fault that tears down
+the session. An unknown table or column name comes back with a nearest-name
+"did you mean" suggestion and the list of valid names — the names this caller
+may read, never the whole schema:
+
+```json
+{
+  "isError": true,
+  "content": [
+    {
+      "type": "text",
+      "text": "Unknown table 'ordrs'. Did you mean 'orders'? Available tables: customers, orders, products."
+    }
+  ]
+}
+```
+
+A tampered or corrupted pagination cursor collapses to one clear invalid-cursor
+prompt rather than silently clamping (which would mask tampering).
+
+Errors the *adapter itself* authors are forwarded verbatim, because their text
+is the answer the agent needs and it is built from the agent's own arguments or
+from the schema it is already permitted to see. Errors raised *inside the
+server* are not: they can name a schema-qualified table, a tenant context-key, a
+policy-denied column, or raw driver text, and an agent needs none of that to
+recover. Those are answered with a stable code and the detail is logged
+server-side only:
+
+| Condition | Wire code | What the agent should do |
+|---|---|---|
+| A table the caller may not READ, named to any read tool | none — the `Unknown table '<name>'` prompt | Pick a table from the list the prompt gives; a denied table and a name that does not exist are deliberately indistinguishable. |
+| Authorization refusal reaching the pipeline — a tenant-less identity, a policy-denied column, a denied write | `access_denied` | Try a table it is permitted to read, or ask the user to supply the missing context. |
+| A write to an `operation-id: required` table (an MCP write cannot carry an [operation id](/BifrostQL/guides/mutations/#operation-ids)) | `OPERATION_ID_REQUIRED` | Not retryable; the table accepts writes only through GraphQL with an id. The other `OPERATION_ID_*` refusals are named the same way. |
+| Any other server-side execution failure | `execution_error` | Not retryable as-is; the identical call will fail the same way. |
+| Unmapped OIDC issuer | generic authentication error | Re-authenticate; the issuer name is never on the wire. |
+
+A read of a table the caller may not read is the one condition answered by the
+adapter before the pipeline runs. Every read tool — `bifrost_query`,
+`bifrost_row_context`, `bifrost_aggregate`, `bifrost_search`, and the schema
+tools — resolves the table name against the caller's readable schema, the
+projection the same policy evaluator produces for the data path. A table it may
+not read is therefore answered exactly like one that does not exist, down to the
+list of available tables: a distinguishable refusal would confirm the table
+exists, and confirming existence is the enumeration oracle this surface is built
+to deny. The same rule governs column names, so a read-denied column is
+"unknown" and never appears in a "did you mean" list. The write tools resolve
+against the full schema instead — read visibility is not a write gate — so a
+write to a table the caller cannot read still reaches the pipeline and is
+answered by its decision.
+
+The code is stable and identical across every MCP operation — tool calls,
+`tools/list`, and schema resources alike — so an agent can branch on it.
+
 ## Tool-design rationale
 
-The tool surface is shaped by three deliberate decisions, made for the whole
-surface rather than tool by tool.
-
-### 1. A chunky, fixed surface — not a generic query hole
+### Fixed tools instead of a raw query tool
 
 Rather than exposing one "run this GraphQL/SQL" tool, the server ships a small
 set of purpose-built tools, each of which compiles caller arguments to a
@@ -303,11 +583,10 @@ unskippable: because no tool accepts query text, there is nothing for a caller
 to concatenate and no path that reaches SQL without the tenant, soft-delete, and
 policy transformers having run. The fixed surface is also the security boundary —
 `bifrost_row_context`, for instance, is implemented as one intent per
-relationship rather than a hand-rolled join, so each sub-query independently
-passes the pipeline, a documented simplicity choice over re-deriving join SQL for
-a fixed access pattern.
+relationship rather than a hand-rolled join. It is simpler than hand-writing the
+join, and each sub-query passes the pipeline on its own.
 
-### 2. Densified payloads — earn the agent's context back
+### Compact payloads and server-side caps
 
 An agent pays for every token it reads, so the tools return dense, curated views
 instead of raw dumps. `bifrost_schema_overview` is a single call that maps the
@@ -323,54 +602,17 @@ narrow, instead of flooding its context. The aggregate cap is the query's own
 limit rather than a post-read truncation, so the cap bounds the database work
 too, and the groups an agent sees are the same on every identical call.
 
-### 3. Errors-as-prompts — every failure is actionable, none is a protocol fault
+### Actionable tool errors instead of protocol faults
 
-Argument mistakes and execution-layer rejections (a missing tenant context, a
-policy-denied column, an unsupported filter shape, an out-of-range cursor) surface
-as **prompt-style tool errors** — the tool returns `isError` with a message the
-agent can act on, not a JSON-RPC protocol fault that tears down the session. An
-unknown table or column name comes back with a nearest-name "did you mean"
-suggestion and the list of valid names — the names this caller may read, never
-the whole schema. A tampered or corrupted pagination cursor
-collapses to one clear invalid-cursor prompt rather than silently clamping (which
-would mask tampering).
-
-Errors the *adapter itself* authors are forwarded verbatim, because their text is
-the answer the agent needs and it is built from the agent's own arguments or from
-the schema it is already permitted to see. Errors raised *inside the server* are
-not: they can name a schema-qualified table, a tenant context-key, a policy-denied
-column, or raw driver text, and an agent needs none of that to recover. Those are
-answered with a stable code and the detail is logged server-side only:
-
-| Condition | Wire code | What the agent should do |
-|---|---|---|
-| A table the caller may not READ, named to any read tool | none — the `Unknown table '<name>'` prompt | Pick a table from the list the prompt gives; a denied table and a name that does not exist are deliberately indistinguishable. |
-| Authorization refusal reaching the pipeline — a tenant-less identity, a policy-denied column, a denied write | `access_denied` | Try a table it is permitted to read, or ask the user to supply the missing context. |
-| A write to an `operation-id: required` table (an MCP write cannot carry an [operation id](/BifrostQL/guides/mutations/#operation-ids)) | `OPERATION_ID_REQUIRED` | Not retryable; the table accepts writes only through GraphQL with an id. The other `OPERATION_ID_*` refusals are named the same way. |
-| Any other server-side execution failure | `execution_error` | Not retryable as-is; the identical call will fail the same way. |
-| Unmapped OIDC issuer | generic authentication error | Re-authenticate; the issuer name is never on the wire. |
-
-The first row is the one condition answered *before* the request reaches the
-server. Every read tool — `bifrost_query`, `bifrost_row_context`,
-`bifrost_aggregate`, `bifrost_search`, and the schema tools — resolves the table
-name against the caller's readable schema, the projection the same policy
-evaluator produces for the data path. A table it may not read is therefore
-answered exactly like one that does not exist, down to the list of available
-tables: a distinguishable refusal would confirm the table exists, and confirming
-existence is the enumeration oracle this surface is built to deny. The same rule
-governs column names, so a read-denied column is "unknown" and never appears in a
-"did you mean" list. The write tools resolve against the full schema instead —
-read visibility is not a write gate — so a write to a table the caller cannot
-read still reaches the pipeline and is answered by its decision.
-
-The code is stable and identical on every op class — tool calls, `tools/list`,
-and the schema resources alike — so an agent can branch on it. The result is a
-surface an agent can drive by trial and correction, where every recoverable
-failure teaches it what to send next, and no failure teaches it the shape of a
-database it was denied.
+Argument and validation errors return `isError: true` with nearest-name
+suggestions and valid value lists rather than tearing down the JSON-RPC session,
+while server-side authorization and database errors map to the stable wire codes
+in [Errors](#errors).
 
 ## See also
 
+- [Authoring MCP Tools](/BifrostQL/guides/mcp-tool-authoring/) — design consolidated declarative tools within the tool budget.
+- [Declarative MCP Tool Document Reference](/BifrostQL/reference/mcp-declarative-tools/) — the JSON DSL for declarative read and write tools.
 - [Protocol Adapters: One Pipeline, Many Front Doors](/BifrostQL/concepts/protocol-adapters/) — why every front door inherits these guarantees.
-- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/) — the seam these tools are built on.
+- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/) — how to build a protocol adapter on the same pipeline.
 - [Authentication](/BifrostQL/guides/authentication/) — how identity and claim mapping work across transports.

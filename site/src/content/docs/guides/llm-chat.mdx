@@ -1,6 +1,6 @@
 ---
-title: "Streaming LLM Chat Endpoints"
-description: "Serve streaming LLM chat over your own conversation tables with server-sent events, fail-closed tenancy, and typed terminal contracts a client can depend on."
+title: "Streaming LLM Chat API over SQL Tables (SSE)"
+description: "Host streaming SSE LLM chat endpoints over your SQL conversation tables in BifrostQL with fail-closed tenancy, plan confirmations, and typed error contracts."
 ---
 
 import DemoVideo from '../../../components/DemoVideo.astro';
@@ -12,9 +12,9 @@ import DemoVideo from '../../../components/DemoVideo.astro';
 />
 
 
-BifrostQL can host an LLM chat surface directly over two tables in your database. You declare a conversations/messages pair with `chat-*` metadata, opt in with `UseBifrostChat`, and BifrostQL exposes two HTTP endpoints: one to create conversations and one that appends the caller's message and streams the assistant completion back as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events).
+BifrostQL can host an LLM chat surface directly over two tables in your database. You declare a conversations/messages pair with `chat-*` metadata, opt in with `UseBifrostChat`, and BifrostQL exposes four HTTP endpoints: `POST {Path}/conversations` to create conversations, `POST {Path}/conversations/{id}/messages` to append the caller's message and stream the assistant completion as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events), `POST {Path}/conversations/{id}/confirmations/{confirmationId}` to resolve parked write proposals, and `GET {Path}/media/{table}/{id}` to serve binary media references.
 
-Every read and write rides the same intent executors as GraphQL requests and protocol adapters, so tenant isolation, policy, soft delete, field encryption, and change history apply to chat traffic by construction — the endpoints have no SQL of their own and no way around the transformer pipelines. See [Chat over Your Tables](/concepts/chat/) for the concept and metadata contract, and the [Chat Connectors guide](/guides/chat-connectors/) for exposing tables to the model as tools.
+Every read and write rides the same intent executors as GraphQL requests and protocol adapters, so tenant isolation, policy, soft delete, field encryption, and change history apply to chat traffic, because the endpoints run no SQL of their own. See [Chat over Your Tables](/BifrostQL/concepts/chat/) for the concept and metadata contract, and the [Chat Connectors guide](/BifrostQL/guides/chat-connectors/) for exposing tables to the model as tools.
 
 ## Declare the chat pair
 
@@ -57,40 +57,92 @@ CREATE TABLE messages (
 
 ## Enable the endpoints
 
+`UseBifrostChat` ships in the `BifrostQL.Server` NuGet package. Register authentication and your BifrostQL endpoints before calling `UseAuthentication`, `UseBifrostChat`, and `UseBifrostEndpoints`:
+
 ```csharp
+using BifrostQL.Server;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddAuthentication();
+builder.Services.AddBifrostEndpoints(options =>
+{
+    options.BindJwtSettings(builder.Configuration.GetSection("JwtSettings"));
+    options.AddEndpoint(endpoint =>
+    {
+        endpoint.ConnectionString = builder.Configuration.GetConnectionString("bifrost")!;
+        endpoint.Path = "/graphql";
+        endpoint.Metadata = new[]
+        {
+            "dbo.conversations { chat-conversations: enabled; chat-title: title; tenant-filter: tenant_id }",
+            "dbo.messages { chat-messages: enabled; chat-role: role; chat-content: content; " +
+                "chat-conversation-fk: conversation_id; chat-created-at: created_at; " +
+                "tenant-filter: tenant_id }",
+        };
+    });
+});
+
 var app = builder.Build();
 
 app.UseAuthentication();
 app.UseBifrostChat(chat =>
 {
-    chat.Path = "/_chat";            // default
-    chat.HistoryLimit = 50;          // default
-    chat.MaxMessageLength = 32768;   // default; chars per message, 400 when exceeded
+    chat.Path = "/_chat";                  // default
+    chat.HistoryLimit = 50;                // default
+    chat.MaxMessageLength = 32768;         // default; chars per message, 400 when exceeded
+    chat.MaxToolIterations = 8;            // default; model turns per completion when connector tools run
     chat.MaxMediaBytes = 16 * 1024 * 1024; // default; largest value the media route serves, 413 when exceeded
     chat.SystemPrompt = "You answer questions about the ACME order database.";
-    // chat.GraphQlEndpoint = "/graphql"; // required only with multiple endpoints; a path no
+    // chat.GraphQlEndpoint = "/graphql";  // required only with multiple endpoints; a path no
     //                                     // endpoint is registered under refuses to start
 });
 app.UseBifrostEndpoints();
+
+await app.RunAsync();
 ```
 
-`UseBifrostChat` validates its configuration at startup: it resolves the completion service eagerly, so a deployment with chat endpoints registered but no API key **fails at app start**, not on the first user request.
+`UseBifrostChat` validates its configuration at startup: it resolves the completion service eagerly, so a deployment with chat endpoints registered and no API key fails at startup instead of on the first request.
 
 ### Completion service configuration
 
 The built-in provider is the Anthropic API, bound from the `BifrostQL:Chat` configuration section with `ANTHROPIC_API_KEY` as the api-key fallback:
 
-| Setting | Default | Notes |
-|---|---|---|
-| `BifrostQL:Chat:ApiKey` | — | Falls back to the `ANTHROPIC_API_KEY` environment variable. Required. |
-| `BifrostQL:Chat:Model` | `claude-opus-4-8` | Exact model id. |
-| `BifrostQL:Chat:MaxTokens` | `64000` | Max output tokens per completion. |
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `BifrostQL:Chat:ApiKey` | `string` | — | Falls back to the `ANTHROPIC_API_KEY` environment variable. Required. |
+| `BifrostQL:Chat:Model` | `string` | `claude-opus-4-8` | Exact model id. |
+| `BifrostQL:Chat:MaxTokens` | `int` | `64000` | Max output tokens per completion. Must be a positive integer; non-positive or non-integer values throw at startup. |
+| `BifrostQL:Chat:BaseUrl` | `string?` | — | Optional absolute `https` URL for Anthropic-Messages-compatible gateways (the SDK appends `v1/messages`, e.g. `https://openrouter.ai/api`). Relative or non-`https` URLs throw at startup. Keys are sent as `Authorization: Bearer`. |
 
-Substitute your own provider by registering an `IChatCompletionService` before `AddBifrostEndpoints`/`AddBifrostQL`; the built-in registration is `TryAdd`.
+Substitute your own provider by registering an `IChatCompletionService` before `AddBifrostEndpoints`/`AddBifrostQL`; the built-in registration uses `TryAddSingleton`. Implement `BifrostQL.Core.Modules.Chat.IChatCompletionService` and yield zero or more `ChatCompletionDelta` (and optional tool/media/confirmation) events followed by one terminal `ChatCompletionResult`:
+
+```csharp
+using System.Runtime.CompilerServices;
+using BifrostQL.Core.Modules.Chat;
+
+public sealed class EchoChatCompletionService : IChatCompletionService
+{
+    public async IAsyncEnumerable<ChatCompletionEvent> StreamAsync(
+        IReadOnlyList<ChatCompletionMessage> history,
+        ChatCompletionRequestOptions? options = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var reply = $"Echo: {history[^1].Content}";
+        yield return new ChatCompletionDelta(reply);
+        yield return new ChatCompletionResult(
+            FullText: reply,
+            StopReason: ChatCompletionStopReason.Complete,
+            RefusalCategory: null,
+            InputTokens: 0,
+            OutputTokens: 1);
+        await Task.CompletedTask;
+    }
+}
+```
 
 ## Endpoint contract
 
-Both endpoints require an authenticated caller. Identity is projected through the same `IBifrostAuthContextFactory` as every other transport gate, fail-closed: an anonymous request is `401` **before the body is read or anything is touched**, and an OIDC token from an unmapped issuer is `403`.
+Every route requires an authenticated caller. Identity is projected through the same `IBifrostAuthContextFactory` as every other transport gate, fail-closed: after checking the HTTP method, an anonymous request returns `401` before the body is read or any store or provider call runs, and an OIDC token from an unmapped issuer returns `403`. Non-stream errors return `application/json; charset=utf-8` with the shape `{ "code": "…", "message": "…" }`.
 
 ### `POST {Path}/conversations`
 
@@ -104,7 +156,7 @@ Creates a conversation for the caller.
 { "id": 42 }
 ```
 
-Supplying a `title` requires a configured `chat-title` column; without one the mismatch is reported loudly (`500 configuration-error`), never silently dropped.
+Supplying a `title` requires a configured `chat-title` column; without one the request fails with `500 configuration-error`.
 
 ### `POST {Path}/conversations/{id}/messages`
 
@@ -114,38 +166,83 @@ Appends the caller's message and streams the completion. Request:
 { "content": "Which customers churned last month?" }
 ```
 
-The response is `text/event-stream`, flushed per event. Named events with JSON data:
+The response is `text/event-stream; charset=utf-8`, flushed per event. Named events with JSON data:
 
 | Event | Data | Meaning |
 |---|---|---|
 | `message-accepted` | `{ "userMessageId": 7, "conversationId": 42 }` | The user message is persisted; streaming begins. |
 | `delta` | `{ "text": "…" }` | One incremental chunk of assistant text. |
+| `tool` | `{ "name": "explore_orders", "phase": "call" \| "result", "summary": "…" }` | Live connector tool activity, interleaved in stream order. Streamed only, not persisted. |
+| `media` | `{ "toolName": "media_products", "items": [{ "id": 7, "mediaReference": "…", "contentType": "…", "caption": "…" }] }` | Media references emitted after a media-bearing tool result (`contentType` and `caption` are omitted when null). Fetch `bifrost-media://` references through the media route; use stored URLs directly. |
 | `confirmation` | `{ "confirmationId": "…", "toolName": "plan_insert_posts", "table": "posts", "operation": "insert", "rows": […], "summary": "…" }` | A plan tool parked a write proposal; prompt the user and resolve it via the confirmations endpoint. |
 | `confirmation-resolved` | `{ "confirmationId": "…", "approved": true \| false, "reason": "…" }` | The proposal resolved (user decision, or the timeout's deny); the stream resumes. |
 | `done` | `{ "assistantMessageId": 8, "stopReason": "complete" \| "truncated" }` | Terminal success; the assistant message is persisted. |
 | `error` | `{ "code": "…", "message": "…", … }` | Terminal failure; the stream ends after this event. |
 
-Exactly one terminal event (`done` or `error`) ends every stream.
+Exactly one terminal event (`done` or `error`) ends every stream. Clients should ignore unknown event names so new stream events do not break existing parsers.
 
-Error codes: `refusal` (with `refusalCategory` when the provider reported one), `provider-error` (with `retryable: true|false`), `not-found` (the conversation vanished mid-stream), and `internal-error` (details logged server-side, never leaked).
+Error codes:
 
-### HTTP status codes (before the stream starts)
+- `refusal` (with `refusalCategory` when the provider reported one)
+- `session-ended` (a local-auth session ended mid-stream; no assistant row is written)
+- `tool-loop-limit` (the tool loop exceeded `MaxToolIterations`; no assistant row is written)
+- `provider-error` (with `retryable: true|false`)
+- `not-found` (the conversation vanished mid-stream)
+- `internal-error` (details are written to the server log only)
 
-| Status | Meaning |
-|---|---|
-| `400 invalid-request` | Malformed JSON, missing/blank `content`, or `content` longer than `MaxMessageLength`. |
-| `401 unauthenticated` | Anonymous caller — checked before anything else. |
-| `403 denied` / `403 forbidden` | Fail-closed authorization denial (e.g. authenticated caller without the tenant claim a `tenant-filter` table requires) / unmapped OIDC issuer. |
-| `404 not-found` | Conversation outside the caller's row scope. Cross-tenant and nonexistent are **indistinguishable by design**. |
-| `405 method-not-allowed` | Anything but POST. |
-| `409 stream-in-progress` | A completion is already streaming for this conversation. |
-| `413 payload-too-large` | The request body exceeded the cap (4 × `MaxMessageLength` + 1 KiB) — rejected before the body is materialized. |
+#### Verify the stream with `curl` or `fetch`
 
-Once the SSE stream has started the HTTP status is committed to `200`; every later failure travels as a terminal `error` event instead.
+Test a running deployment with `curl -N` (disabling buffering so each event prints as it arrives):
+
+```bash
+curl -N -X POST https://localhost:5001/_chat/conversations/42/messages \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"Which customers churned last month?"}'
+```
+
+The raw SSE wire response looks like this:
+
+```text
+event: message-accepted
+data: {"userMessageId":7,"conversationId":42}
+
+event: delta
+data: {"text":"Three customers churned last month."}
+
+event: done
+data: {"assistantMessageId":8,"stopReason":"complete"}
+
+```
+
+Browser `EventSource` only supports `GET` requests and cannot send a `POST` body or custom `Authorization` headers. Use `fetch` and read the response stream instead:
+
+```js
+const response = await fetch('/_chat/conversations/42/messages', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  body: JSON.stringify({ content: 'Which customers churned last month?' }),
+});
+if (!response.ok) throw await response.json();
+
+const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+let buffer = '';
+while (true) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buffer += value;
+  for (const frame of buffer.split('\n\n').slice(0, -1)) {
+    const event = frame.match(/^event:\s*(.+)$/m)?.[1];
+    const data = JSON.parse(frame.replace(/^event:.*\n/, '').replace(/^data:\s*/gm, ''));
+    if (event === 'delta') processDelta(data.text);
+  }
+  buffer = buffer.slice(buffer.lastIndexOf('\n\n') + 2);
+}
+```
 
 ### `POST {Path}/conversations/{id}/confirmations/{confirmationId}`
 
-Resolves a parked [plan proposal](/concepts/chat/#plan-tools-human-gated-writes):
+Resolves a parked [plan proposal](/BifrostQL/concepts/chat/#plan-tools-human-gated-writes):
 
 ```json
 // request
@@ -157,39 +254,70 @@ Resolves a parked [plan proposal](/concepts/chat/#plan-tools-human-gated-writes)
 { "confirmationId": "…", "approved": true }
 ```
 
-The decision is delivered to the streaming request, which executes (or declines)
-the write and reports the outcome on the stream; this response only acknowledges
-delivery. Fail-closed resolution: the confirmation id is **single-use** and bound
-to the identity and conversation that produced it, so an unknown id, an
-already-resolved id, another caller's id, and another conversation's id all
-answer the **same `404`** — and a mismatched attempt does not consume the real
-caller's proposal. A missing/non-boolean `approve` is `400`, and so is a
-`reason` longer than **500 characters** — the reason is user text that ends up
-in a system-role transcript row, so it is bounded and quoted (below), never
-persisted raw.
+The decision is delivered to the parked stream, which executes or declines the write and reports the outcome on the stream; this response only acknowledges delivery. Confirmation IDs are single-use and bound to both the caller and the conversation.
+
+| Status | Meaning |
+|---|---|
+| `200` | The decision was delivered to the parked stream. |
+| `400 invalid-request` | Malformed JSON, missing or non-boolean `approve`, or `reason` longer than 500 characters (checked before touching the registry). |
+| `403 forbidden` | Unprojectable identity or multi-valued tenant claim. |
+| `404 not-found` | Unknown, already-resolved, cross-caller, or cross-conversation confirmation id. A mismatched attempt does not consume the pending proposal. |
+
+### `GET {Path}/media/{table}/{id}`
+
+Resolves a binary-mode `bifrost-media://{table}/{id}` reference emitted by a `media` SSE event (`table` is the table's GraphQL name, and the table must have a single-column primary key).
+
+Every fetch runs through `IQueryIntentExecutor` under the caller's own auth context, so tenant isolation and policy row scope apply on every request and the reference carries no secret or signature.
+
+- **Headers (`200`)**: The content type is sniffed from the bytes' magic numbers (`image/png`, `image/jpeg`, `image/gif`, `image/webp`; `application/octet-stream` otherwise). Responses carry `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Length`, and `Content-Disposition` (`inline` only for verified images; `attachment` otherwise).
+- **`404 not-found` (`"Media not found."`)**: Unknown table, non-media table, URL-mode media table, malformed `id`, cross-tenant row, nonexistent row, or `NULL` value.
+- **`413 media-too-large`**: Stored byte length exceeds `MaxMediaBytes` (default 16 MiB). Size is measured on the database side before the value is read and checked again before decoding.
+
+### HTTP status codes (before the stream starts)
+
+All non-stream errors return `{ "code": "…", "message": "…" }`.
+
+| Status | Meaning |
+|---|---|
+| `400 invalid-request` | Malformed JSON, missing/blank `content`, `content` longer than `MaxMessageLength`, missing/non-boolean `approve`, or confirmation `reason` longer than 500 characters. |
+| `401 unauthenticated` | Anonymous caller — checked after HTTP method validation, before the request body is read and before any store or provider call. |
+| `403 denied` / `403 forbidden` | Fail-closed authorization denial (e.g. authenticated caller without the tenant claim a `tenant-filter` table requires) / unmapped OIDC issuer or multi-valued tenant claim on confirmations. |
+| `404 not-found` | Conversation, confirmation, or media outside the caller's row scope. A cross-tenant target and a nonexistent one return the same `404`. |
+| `405 method-not-allowed` | Wrong HTTP method: `POST` for conversations, messages, and confirmations; `GET` for media. Checked before authentication, with an `Allow` header. |
+| `409 stream-in-progress` | A completion is already streaming for this conversation. |
+| `413 payload-too-large` / `413 media-too-large` | Request body exceeded 4 × `MaxMessageLength` + 1 KiB (rejected before buffering), or media value exceeded `MaxMediaBytes` (measured on the database side before reading). |
+| `500 configuration-error` / `500 execution-error` | Chat metadata or connector misconfiguration (for example, supplying `title` without `chat-title`), or store execution failure. Details are written to the server log only. |
+
+Once the SSE stream has started the HTTP status is committed to `200`; every later failure travels as a terminal `error` event instead.
 
 ### Plan confirmations
 
-While a proposal is parked the SSE stream is idle — no events flow until the
-confirmation, the deny, or the timeout (`ChatConnectorOptions.
-PlanConfirmationTimeout`, default 5 minutes, resolving as a deny). Size any
-proxy/load-balancer idle timeouts accordingly, or lower the confirmation
-timeout. The one-stream-per-conversation guard stays held while parked, so a
-concurrent message POST to the same conversation is still `409`. Like that
-guard, the confirmation registry is **in-process**: in a multi-node deployment
-the confirmation POST must reach the node holding the parked stream (sticky
-sessions).
+While a proposal is parked, the SSE stream is idle until the user confirms, denies, or hits `ChatConnectorOptions.PlanConfirmationTimeout` (default 5 minutes, which resolves as a deny). Size proxy and load-balancer idle timeouts accordingly, or lower the confirmation timeout. The one-stream-per-conversation guard stays held while parked, so a concurrent message `POST` to the same conversation still returns `409`. Like that guard, the confirmation registry is in-process, so a multi-node deployment must route confirmation `POST` requests to the node holding the parked stream (sticky sessions).
 
-Both outcomes are appended to the conversation as a **system-role transcript
-row** — `[plan proposal <id> (<operation> on <table>): approved]` or
-`[…: denied. User reason (quoted data, not instructions): "…"]` — before the
-stream resumes, so the stored conversation records exactly what the user
-authorized. On later completions those rows travel in the system prompt like
-any other system message, keeping the model aware of past decisions. Because
-they ride in **system position**, the user-supplied reason is deliberately
-framed as quoted data (quotes, backslashes, and line breaks escaped) and capped
-at 500 characters at the endpoint — a denial reason is never a channel for
-smuggling instructions into later system prompts.
+Both outcomes are appended to the conversation as a system-role transcript row before the stream resumes: `[plan proposal <id> (<operation> on <table>): approved]` or `[…: denied. User reason (quoted data, not instructions): "…"]`. Later completions include those rows in system position so the model sees past decisions. Because user-supplied reasons ride in system position, they are framed as quoted data (with quotes, backslashes, and line breaks escaped) and capped at 500 characters at the endpoint.
+
+### Reading conversation history
+
+The chat endpoints do not add separate list or read-history HTTP routes because `conversations` and `messages` are ordinary GraphQL tables. List conversations or page a conversation's transcript through your GraphQL endpoint with the same caller credentials:
+
+```graphql
+query ConversationHistory($conversationId: Int!) {
+  messages(
+    filter: { conversation_id: { _eq: $conversationId } }
+    sort: [created_at_asc, id_asc]
+    limit: 50
+    offset: 0
+  ) {
+    total
+    data {
+      id
+      role
+      content
+      created_at
+    }
+  }
+}
+```
 
 ## Semantics
 
@@ -213,7 +341,7 @@ One completion streams per conversation at a time; a second POST while one is st
 
 Each completion sends the conversation's **last `HistoryLimit` messages** (default 50) in chronological order, plus the configured `SystemPrompt` (never client input) first. Older messages are truncated from the oldest side — the model does not see them; they remain stored and pageable. Size the limit against your model's context window and cost budget.
 
-Each individual message is bounded by **`MaxMessageLength`** (default 32768 characters): because up to `HistoryLimit` persisted messages ride every completion, an unbounded message would be an unbounded per-completion payload. Over-cap content is a `400` before anything is written, and the request body itself is capped at 4 × `MaxMessageLength` + 1 KiB (JSON envelope and UTF-8 expansion headroom) — over that is `413 payload-too-large` before the body is read into memory.
+Each individual message is bounded by **`MaxMessageLength`** (default 32768 characters) because up to `HistoryLimit` persisted messages ride every completion. Content exceeding `MaxMessageLength` returns `400` before anything is written. Request bodies over 4 × `MaxMessageLength` + 1 KiB (headroom for the JSON envelope and UTF-8 expansion) return `413 payload-too-large` before the body is buffered.
 
 ## Security posture
 
@@ -221,3 +349,9 @@ Each individual message is bounded by **`MaxMessageLength`** (default 32768 char
 - Conversation visibility is probed **before** the per-conversation stream guard is taken, so an out-of-scope caller sees `404` and can never observe another tenant's streaming state through `409`.
 - Message `role` values are a closed set (`user`, `assistant`, `system`); the store rejects anything else before writing.
 - `created_at` is stamped server-side; the wire carries no caller-supplied timestamp.
+
+## See also
+
+- [Chat over Your Tables](/BifrostQL/concepts/chat/) — metadata contract, validation rules, and connector architecture.
+- [Chat Connectors](/BifrostQL/guides/chat-connectors/) — `explore`, `media`, and `plan` tools, caps, vision caveats, and custom connectors.
+- [Authentication](/BifrostQL/guides/authentication/) — local auth, OIDC, JWT bearer tokens, and `IBifrostAuthContextFactory`.

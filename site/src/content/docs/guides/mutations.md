@@ -1,18 +1,40 @@
 ---
-title: "GraphQL Insert, Update, Upsert, Delete"
-description: "Write rows through generated GraphQL mutations: single, batch, collection-diff delta, explicit-ops graph save, filtered set-update, and nested TreeSync reconcile."
+title: "BifrostQL GraphQL Mutations: Insert, Update, Batch & Save"
+description: "Insert, update, upsert and delete SQL rows with generated GraphQL mutations, plus batch saves, nested graph writes, idempotent retries and optimistic locking."
 ---
 
-BifrostQL exposes one mutation field per table that has a primary key, and is deliberately generous about save shapes: the common recipes each have a first-class, performant form.
+BifrostQL exposes one mutation field per table that has a primary key, plus a batch field. Together they cover six write shapes:
 
 | Recipe | Shape | When to use |
 |--------|-------|-------------|
 | Single row | `<t>(insert:/update:/upsert:/delete:)` | One row, one verb |
-| Entity list + ops | `<t>_batch(actions: [...])` | Mixed per-row operations, one transaction, [set-based fast path](/reference/bulk-batch-performance/) at scale |
+| Entity list + ops | `<t>_batch(actions: [...])` | Mixed per-row operations, one transaction, [set-based fast path](/BifrostQL/reference/bulk-batch-performance/) at scale |
 | Collection diff | `<t>(delta: { inserted, updated, deleted })` | A grid save or sync loop's computed diff, sent as one document — flattens onto the batch pipeline (same transaction, caps, duplicate policy, fast path) |
 | Explicit-ops graph | `<t>(save: { ..., _op, children })` | A nested document where every node states its own operation; unlisted children are untouched |
 | Inferred reconcile | `<t>(sync: { ... })` | Make the database match the submitted tree: ops inferred from key presence, orphans deleted |
 | Filtered set-update | `<t>(updateWhere: { set, where })` | `UPDATE ... SET ... WHERE` semantics — opt-in per table, capped |
+
+Model-level `mutation-forms` controls which generated write forms are exposed across all tables (`insert`, `update`, `upsert`, `delete`, `sync`, `save`, `delta`, `_primaryKey`, `batch`):
+
+```text
+":root { mutation-forms: insert, update, delete, batch }"
+```
+
+When `mutation-forms` is absent, all forms are offered. An unlisted form's argument, `<table>_batch` field (when `batch` is omitted), and input types are left out of the generated schema. Server-side writes are unaffected.
+
+## Return values
+
+Table mutation fields return scalar values, not row objects. The field's GraphQL scalar follows a single-column primary key (`Int`, `BigInt`, `Decimal`, `Float`, or `String`) and is `Int` for composite keys:
+
+- **Insert**: generated identity value when available, or the client-supplied key value for a single non-identity key
+- **Update**: on a single-column-key table, the primary-key value when a row matched or `0` when no row matched (missing or scoped away); on a composite-key table, the affected-row count (`0` or `1`)
+- **Upsert**: follows the insert or update return rule depending on which branch ran; returns `0` when an existing row is outside caller scope or when a key-only input matches an existing row
+- **Delete**: affected-row count
+- **Batch (`<table>_batch`)**: total rows affected across all actions
+- **Delta (`delta`)**: total rows affected across all actions (`0` for an empty delta)
+- **Save (`save`)**: root primary-key value (generated key on insert, submitted single-column key on update or delete; `null` for an empty input or a composite-key non-insert)
+- **Sync (`sync`)**: root primary-key value (generated key on insert, submitted single-column key on update; `null` for an empty input or a composite-key non-insert)
+- **Filtered set-update (`updateWhere`)**: affected-row count
 
 ## Insert
 
@@ -24,9 +46,31 @@ mutation {
 }
 ```
 
+Response:
+
+```json
+{
+  "data": { "products": 101 }
+}
+```
+
+You can pass inputs with GraphQL variables using the generated `Insert_<table>` input type:
+
+```graphql
+mutation CreateProduct($input: Insert_products!) {
+  products(insert: $input)
+}
+```
+
+```json
+{
+  "input": { "name": "Widget", "price": 9.99, "category": "hardware" }
+}
+```
+
 ## Update
 
-Update uses the table's `update` argument. The primary key can be supplied either inside the update input or through `_primaryKey` for composite-key workflows. Only non-key fields in the input are updated. The mutation returns the primary-key value for the updated row.
+Update uses the table's `update` argument. The primary key can be supplied either inside the update input or through `_primaryKey` for composite-key workflows. Only non-key fields in the input are updated. On a single-column-key table, the mutation returns the primary-key value when a row matched and `0` when no row matched; on a composite-key table, it returns the affected-row count (`0` or `1`).
 
 ```graphql
 mutation {
@@ -38,7 +82,15 @@ mutation {
 }
 ```
 
-BifrostQL uses the primary key value(s) to locate the row. If the row does not exist, no update occurs.
+Response:
+
+```json
+{
+  "data": { "products": 42 }
+}
+```
+
+BifrostQL uses the primary key value(s) to locate the row. If the row does not exist or is filtered out by tenant, policy, or soft-delete scope, no update occurs and the field returns `0`.
 
 ## Upsert
 
@@ -55,7 +107,15 @@ mutation {
 }
 ```
 
-On SQL Server, this uses `MERGE`. On PostgreSQL, `INSERT ... ON CONFLICT DO UPDATE`. On MySQL, `INSERT ... ON DUPLICATE KEY UPDATE`.
+Response:
+
+```json
+{
+  "data": { "products": 42 }
+}
+```
+
+On every dialect (SQL Server, PostgreSQL, MySQL, and SQLite), upsert probes row existence by primary key (`SELECT 1`) and dispatches to the ordinary insert or update path rather than issuing `MERGE`, `ON CONFLICT DO UPDATE`, or `ON DUPLICATE KEY UPDATE`. That keeps tenant, policy, soft-delete, audit, and state-machine transformers active on both branches. If the row physically exists but is outside your scope, the update branch affects no rows and returns `0`. Under a concurrent race, the database's primary-key or unique constraint remains the authority.
 
 ## Delete
 
@@ -67,11 +127,41 @@ mutation {
 }
 ```
 
+Response:
+
+```json
+{
+  "data": { "products": 1 }
+}
+```
+
 For composite primary keys, pass all key values in declaration order through `_primaryKey`:
 
 ```graphql
 mutation {
   orderItems(delete: {}, _primaryKey: ["42", "7"])
+}
+```
+
+## Batch mutations
+
+By default, every table also gets a `<table>_batch` field (unless `batch` is omitted from model-level `mutation-forms`). Each action can contain one operation. The actions run in one transaction, and the field returns the total number of rows affected.
+
+```graphql
+mutation {
+  products_batch(actions: [
+    { insert: { name: "Widget", price: 9.99 } },
+    { update: { productId: 42, price: 12.99 } },
+    { delete: { productId: 43 } }
+  ])
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "products_batch": 3 }
 }
 ```
 
@@ -89,11 +179,19 @@ mutation {
 }
 ```
 
+Response:
+
+```json
+{
+  "data": { "products": 3 }
+}
+```
+
 Sections apply in `inserted` → `updated` → `deleted` order inside ONE transaction — a failure anywhere applies nothing. The reply is the total affected count. Because the delta flattens onto the batch pipeline, `batch-max-size`, `batch-duplicate-policy`, and the set-based bulk fast path all apply unchanged.
 
 ## Explicit-ops graph saves (`save`)
 
-Where `sync` *infers* operations by diffing against database state (and deletes orphans), `save` executes exactly what the document says — nothing more:
+Where `sync` infers operations by diffing against database state and deletes orphans, `save` executes only the operations stated in the document:
 
 ```graphql
 mutation {
@@ -108,13 +206,62 @@ mutation {
 }
 ```
 
-Rules: a node's `_op` (`insert`/`update`/`delete`) wins; absent, a node carrying its full primary key updates and one without inserts. Unlisted children are untouched — `save` never infers deletes. Root delete is legal and returns the submitted key. The whole graph is one transaction; each node runs the full transformer chain (a soft-delete table's `_op: delete` becomes the soft-delete UPDATE), and a fresh parent's generated key flows to its children's foreign keys. A `save` skips `sync`'s current-state load entirely, so it is also the faster graph write.
+Response:
+
+```json
+{
+  "data": { "blogs": 1 }
+}
+```
+
+Rules:
+
+- `_op` (`insert`, `update`, or `delete`) takes precedence; when absent, a node carrying its full primary key updates and one without inserts.
+- Unlisted children are untouched; `save` never infers deletes.
+- Root delete is legal and returns the submitted key.
+- The whole graph runs in one transaction, and each node runs the full transformer chain (a soft-delete table's `_op: delete` becomes a soft-delete UPDATE).
+- A newly inserted parent's generated key flows into its children's foreign keys.
+- `save` skips `sync`'s current-state load, so it is the faster graph write.
 
 `save` and `sync` write level by level. On a database that returns a multi-row insert's keys in row order (PostgreSQL), the new nodes of one table at one depth are one `INSERT … RETURNING`, and each returned key goes to that node's own children, so a root with 20 children of 3 grandchildren each is 3 INSERTs. A table with an in-transaction hook that is not set-aware (history, CDC, deferred effects) writes its nodes one by one. Updates and deletes are one statement per node. The root table's `batch-max-size` (default 100) bounds a tree's writes as it bounds a batch's actions: a larger tree is refused before anything is written.
 
+## Reconcile a tree (`sync`)
+
+Use `sync` to make the stored subtree match a submitted nested document:
+
+```graphql
+mutation {
+  blogs(sync: {
+    id: 1,
+    name: "Engineering",
+    posts: [
+      { id: 11, title: "Updated post" },
+      { title: "New post" }
+    ]
+  })
+}
+```
+
+Response:
+
+```json
+{
+  "data": { "blogs": 1 }
+}
+```
+
+Rules:
+
+- When the root carries a primary key, BifrostQL loads the existing subtree inside the write transaction (taking update locks on read rows and retrying up to 3 attempts if chosen as a deadlock victim) and diffs the submitted tree against it. Without a root primary key, the whole tree is inserted.
+- Nodes matching an existing primary key are updated only when scalar columns changed; nodes without a key are inserted with parent foreign keys (and polymorphic discriminators, if configured) populated automatically.
+- Existing child rows absent from a submitted child collection are deleted as orphans; omitting a child collection field leaves that collection untouched.
+- Every inferred insert, update, and orphan delete runs through the mutation transformer chain inside one transaction, so soft-delete tables convert orphan deletes into soft-delete updates and policy, tenant, and audit rules apply.
+- A sync reconciles three levels: the root, its children, and their children. A deeper tree is refused before anything is written, with `Sync tree exceeds the maximum depth of 3.` (`save` answers `Save tree exceeds the maximum depth of 3.`), so send a deeper tree as separate mutations. The root table's `batch-max-size` (default 100) caps the total operations.
+- The mutation returns the root primary-key value (generated key on insert, or submitted single-column key on update).
+
 ## Filtered set-updates (`updateWhere`)
 
-SQL's `UPDATE ... SET ... WHERE` as a mutation — **opt-in per table**:
+Filtered set-updates run SQL `UPDATE ... SET ... WHERE` as a single mutation. Tables must opt in:
 
 ```
 "dbo.products { filtered-update: enabled; filtered-update-max-affected: 500 }"
@@ -129,21 +276,22 @@ mutation {
 }
 ```
 
-The `where` grammar is the table's read-side filter type; the reply is the affected-row count. Guard rails, all fail-closed: the argument only exists on opted-in tables; your filter ANDs into (never replaces) tenant/policy/soft-delete scope; filter columns clear the same column-permission guards as reads (a denied column errors, it is never stripped); an empty `where` is refused; a `COUNT` precheck inside the update's own transaction enforces `filtered-update-max-affected` (default 100) with rollback; and tables with approval/history/CDC hooks, state machines, or concurrency tokens refuse the set-based form outright — use `_batch` there.
+Response:
 
-## Batch mutations
-
-Every table also gets a `<table>_batch` field. Each action can contain one operation, and the field returns the number of operations applied.
-
-```graphql
-mutation {
-  products_batch(actions: [
-    { insert: { name: "Widget", price: 9.99 } },
-    { update: { productId: 42, price: 12.99 } },
-    { delete: { productId: 43 } }
-  ])
+```json
+{
+  "data": { "products": 4 }
 }
 ```
+
+The `where` grammar is the table's read-side filter type; the reply is the affected-row count. Every guard fails closed:
+
+- The `updateWhere` argument exists only on opted-in tables (`filtered-update: enabled`).
+- Your filter ANDs into (never replaces) tenant, policy, and soft-delete scope.
+- Filter columns clear the same column-permission guards as reads; a denied column errors and is never stripped.
+- An empty `where` or a relationship-traversing `where` is refused, and `set` must supply at least one non-key column.
+- A `COUNT` precheck inside the update's own transaction enforces `filtered-update-max-affected` (default 100) and rolls back if exceeded.
+- Tables with applicable approval, history, or CDC hooks, state machines, or concurrency tokens refuse the set-based form; use `_batch` instead.
 
 ## Required fields
 
@@ -154,13 +302,27 @@ BifrostQL determines required fields from database nullability and column defaul
 - **Upsert**: The primary key stays required (identity keys are optional when the database can generate them); the other fields follow the insert rule, since an upsert may insert. An upsert that supplies only the key of an existing row is insert-or-nothing: it changes nothing and returns `0`, without an error.
 - **Delete**: Primary-key fields are required unless `_primaryKey` supplies them.
 
+Example error response for a key-only update:
+
+```json
+{
+  "data": { "products": null },
+  "errors": [
+    {
+      "message": "An update must set at least one non-key column.",
+      "extensions": { "code": "NO_UPDATE_COLUMNS" }
+    }
+  ]
+}
+```
+
 Columns the database computes are never write inputs. Do not rely on a computed column being absent from (or required in) an input type to stop writes — use `policy-write-deny`, which the policy transformer enforces on every write path.
 
 ## Mutations with modules
 
 The module system can transform mutations before they hit the database.
 
-**Soft delete** converts DELETE operations into UPDATE operations that set a timestamp column:
+**Soft delete** converts DELETE operations into UPDATE operations that set a timestamp column (see [Soft delete](/BifrostQL/guides/modules/#soft-delete) and [`_hardDelete`](/BifrostQL/guides/modules/#hard-delete-is-off-by-default) for administrative purging):
 
 ```
 ":root { user-audit-key: user_id }"
@@ -231,6 +393,8 @@ id, the id, the field's response name (its alias, else its name), the table, the
 SHA-256 of the write's arguments and the field's result. A write the database refuses leaves no
 record. On an `optional` table a write without an id runs exactly as before.
 
+### Batch and save
+
 A `<table>_batch` field and a `save` take one id for the whole request:
 
 ```graphql
@@ -245,11 +409,13 @@ mutation {
 The claim, every action (or every node of the saved tree) and the record share one transaction:
 the batch commits with its record or rolls back with it, so a batch that fails leaves no record
 and the id stays free. The record's verb is `batch` or `save`. A batch's target key is `{}`; a
-save's is the root's key. A batch with an id always runs row by row, never on the set-based bulk
-path. A `save` whose tree reaches a table that requires `approval` is refused with
-`OPERATION_ID_UNSUPPORTED` and writes nothing, because a pending change cannot outlive a write
-whose record must commit with it. A retry of a batch or save passes the policy for every action
-or node it recorded.
+save's is the root's key.
+
+- **Bulk fast path disabled**: a batch with an id always runs row by row, never on the set-based bulk path.
+- **Approval tables refused**: a `save` whose tree reaches a table that requires `approval` is refused with `OPERATION_ID_UNSUPPORTED` and writes nothing, because a pending change cannot outlive a write whose record must commit with it.
+- **Per-item replay policy**: a retry of a batch or save passes the policy for every action or node it recorded.
+
+### Required mode
 
 A table that sets `operation-id: required` refuses every write that carries no id with
 `OPERATION_ID_REQUIRED`, and writes nothing. The check runs on every write path. Only a
@@ -300,6 +466,8 @@ The result is recorded as JSON: an object result replays as a map whose keys mat
 type's fields case-insensitively, a list as a list. A value JSON turns into text (a date, a
 GUID) replays as that text, and the field's scalar parses it again.
 
+### Retries and concurrent requests
+
 A retry that carries the same id and the same request (table, verb, target key and arguments)
 answers with the recorded result, generated key included. Nothing else runs: no SQL write, no
 transformer and no hook, so a retry leaves no second row and no second audit line. The retry
@@ -321,6 +489,8 @@ the first to commit, then answers as a retry would: the recorded result for the 
 writes, and any others answer from its record. On MySQL two requests waiting on a claim that rolls
 back can deadlock; the one the database rolls back runs once more and answers from the record too.
 
+### Caller identity and `Idempotency-Key` header
+
 Each tenant and user has its own id space: two users may send the same id without colliding.
 A write that carries an id from a caller without a user id is refused with
 `OPERATION_ID_ANONYMOUS` and writes nothing. Such callers cannot be told apart, so a shared id
@@ -333,6 +503,8 @@ is its own record, keyed by its response name (its alias, else its name), so a d
 such fields records both under one id, and a retry of the document replays each. The response
 name is part of the record's identity: a retry must keep the fields' aliases. A field whose
 `_operationId` differs from the header is refused with `INVALID_VALUE`.
+
+### Operation id error reference
 
 | Case | Answer |
 |------|--------|
@@ -349,6 +521,8 @@ name is part of the record's identity: a retry must keep the fields' aliases. A 
 
 A table that also sets `approval` cannot opt in, and the model fails to load. Model load also
 checks that the store exists, is hidden and carries every column.
+
+### Retention
 
 The store keeps every record until something removes it, so without retention it grows without
 bound. To bound it, give the store a [`ttl`](/BifrostQL/guides/retention/) anchored on
@@ -370,7 +544,7 @@ Optimistic concurrency prevents *lost updates* — two clients read the same row
 "dbo.orders { concurrency-token: row_version }"
 ```
 
-With this configured, every `update` **must carry the token value the row was read at**. BifrostQL ANDs `row_version = <the value you sent>` into the UPDATE's WHERE clause and, on success, advances the token in the same statement. Omitting the token (or sending `null`) is rejected — you cannot update a token-guarded row without declaring which version you are editing.
+With this configured, every `update` must carry the token value the row was read at. BifrostQL ANDs `row_version = <the value you sent>` into the UPDATE's WHERE clause and, on success, advances the token in the same statement. Omitting the token (or sending `null`) is rejected — you cannot update a token-guarded row without declaring which version you are editing.
 
 ```graphql
 mutation {
@@ -382,31 +556,31 @@ mutation {
 }
 ```
 
-If nobody else has written the row, the token still matches, the row updates, and `row_version` advances (to `8`, or to a fresh timestamp for a datetime token). If another writer got there first, the stored token has already moved, the guarded WHERE matches **zero rows**, and the write is rejected rather than silently lost — the row keeps the other writer's value.
+If nobody else has written the row, the token still matches, the row updates, and `row_version` advances (to `8`, or to a fresh timestamp for a datetime token). If another writer got there first, the stored token has already moved, the guarded WHERE matches zero rows, and the write is rejected; the row keeps the other writer's value.
 
-### The conflict shape
+### Conflict error response
 
-A stale-token write does not silently no-op and does not surface a generic error. It fails with a stable, branchable shape: a `BifrostExecutionError` whose **`ErrorCode` is `CONFLICT`**, which a GraphQL client reads as `errors[].extensions.code`. Detect it and prompt the user to reload and retry:
+A stale-token write fails with a `BifrostExecutionError` whose `ErrorCode` is `CONFLICT`, returned to GraphQL clients in `errors[].extensions.code`. Detect this code and prompt the user to reload and retry:
 
 > The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.
 
-The message is deliberately generic: it discloses no current column values, so a losing writer learns only *that* it lost, never *what* the winning value was.
+The message carries no current column values.
 
 ### Supported token types
 
 | Token type | On each write |
 |------------|---------------|
-| Numeric (`int`, `bigint`, `decimal`, …) | Incremented by 1 (checked arithmetic — an at-max token fails cleanly rather than wrapping) |
+| Numeric (`int`, `bigint`, `decimal`, …) | Incremented by 1 (checked arithmetic; an at-max token returns an overflow error instead of wrapping) |
 | Datetime (`datetime`, `datetimeoffset`) | Restamped to the current UTC time |
 | SQL Server `rowversion` (catalog type `timestamp`) | Advanced by the database; BifrostQL only guards |
 
 A SQL Server `rowversion` column (bare `timestamp` in SQL Server is the same type) is binary, not a date: it reads as a base64 string, it is read-only (absent from insert inputs), and it appears in the update input only when it is the table's `concurrency-token`. Send back the base64 value you read; BifrostQL compares it as binary in the WHERE and leaves the column out of the SET, because the database advances it on every write. On MySQL, PostgreSQL and SQLite, `timestamp` keeps its date-time meaning.
 
-PostgreSQL's `xmin` is **not supported** as a token: it is rejected with a clear error rather than silently left un-bumped.
+PostgreSQL's `xmin` is not supported as a token; naming it fails model load.
 
-### Batch upsert refuses token tables
+### Upserts and batch writes on token tables
 
-The single-statement batch upsert path (`ON CONFLICT DO UPDATE` / `MERGE`) always writes — it cannot express a "fail if the token moved" WHERE. Rather than silently bypass the guard, BifrostQL **refuses** to write a concurrency-token table through that path (also a `CONFLICT`). A stale token can therefore never degrade into an INSERT that resurrects a row you believed you were updating. Use a plain `update` (or a batch `update` action) for token-guarded tables.
+A batch containing any `upsert` action bypasses the set-based bulk fast path and runs row by row. Each upsert probes for the row by primary key inside the batch transaction: if the row exists, it delegates to the per-row update path, where `concurrency-token` is enforced and a stale token fails the batch with `CONFLICT` and rolls back; if the row does not exist, it delegates to insert. A batch of `update` actions on a token-guarded table enforces each action's token the same way, falling back to the per-row path whenever rows carry different token values.
 
 ## Constraint violations
 
@@ -498,12 +672,30 @@ limit."), and the caller may retry it. MySQL's server-side `max_execution_time` 
 SQLSTATE `HY000` with unrelated errors, so it stays `DATABASE_ERROR`. A timeout while the schema
 loads, on a server's first request, still answers "Database connection failed."
 
-## Return values
+## Error codes
 
-Table mutation fields return scalar values, not row objects:
+Common `errors[].extensions.code` values returned by mutations (see the full generated list in [GraphQL API Contract](/BifrostQL/reference/graphql-api/#error-codes)):
 
-- **Insert**: inserted identity value when available
-- **Update**: primary-key value
-- **Upsert**: inserted identity or updated primary-key value, depending on path
-- **Delete**: affected row count
-- **Batch**: applied action count
+| `extensions.code` | When it occurs |
+|-------------------|----------------|
+| `NO_UPDATE_COLUMNS` | An update supplied no non-key column |
+| `PARTIAL_PRIMARY_KEY` | A write supplied only part of a composite primary key |
+| `CONFLICT` | Unique/primary-key violation, stale `concurrency-token`, or concurrent state-machine change |
+| `EXCLUSION_VIOLATION` | PostgreSQL exclusion constraint violation (`23P01`) |
+| `FOREIGN_KEY_VIOLATION` | Foreign-key constraint violation (`23503` on PostgreSQL) |
+| `ACCESS_DENIED` | Refused by policy, tenant check, or read-only internal table guard |
+| `INVALID_VALUE` | Value cannot be converted to its column type, or invalid `_operationId` / header mismatch |
+| `PENDING_APPROVAL` | Write diverted to the approval queue on an approval-gated table |
+| `OPERATION_ID_*` | `OPERATION_ID_REQUIRED`, `OPERATION_ID_REUSED`, `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS` |
+| `DATABASE_ERROR` | Any other database error |
+| `STATEMENT_TIMEOUT` | Statement cancelled at database time limit (non-HTTP-GraphQL front doors) |
+
+## See also
+
+- [Bulk Batch Performance](/BifrostQL/reference/bulk-batch-performance/) — when the set-based batch fast path runs and how to tune it.
+- [Mutation Hooks: Timing, Applicability, and Soft-Delete](/BifrostQL/guides/mutation-hooks/) — before-commit, in-transaction, and post-commit write hooks.
+- [Module System](/BifrostQL/guides/modules/) — tenant isolation, soft delete, and audit columns.
+- [Authorization Policies](/BifrostQL/guides/authorization/) — table, row, and column write policies.
+- [State Machines](/BifrostQL/guides/state-machines/) — metadata-defined lifecycle transitions on writes.
+- [Server Operations](/BifrostQL/guides/server-operations/) — custom application-defined mutations sharing one transaction.
+- [Data Retention & Right-to-Erasure](/BifrostQL/guides/retention/) — `ttl` and `retain` policies for purging records such as `operation_ids`.

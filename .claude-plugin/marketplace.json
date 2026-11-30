@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "bifrostql",
+  "owner": {
+    "name": "Standard Beagle",
+    "url": "https://github.com/standardbeagle"
+  },
+  "description": "Claude Code skills for teams building on BifrostQL: write client specs against the generated GraphQL contract, configure a host, and verify a feature against the verified reference instead of the source.",
+  "plugins": [
+    {
+      "name": "bifrostql",
+      "source": "./plugins/bifrostql",
+      "description": "Skills for BifrostQL consumers: the generated GraphQL contract, host setup and metadata, and a feature-verification workflow backed by CI-checked reference pages.",
+      "category": "development",
+      "homepage": "https://dev.standardbeagle.com/BifrostQL/",
+      "repository": "https://github.com/standardbeagle/BifrostQL",
+      "license": "MIT",
+      "keywords": ["bifrostql", "graphql", "sql", "dotnet", "api-contract"]
+    }
+  ]
+}

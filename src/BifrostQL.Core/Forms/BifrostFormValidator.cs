@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using BifrostQL.Core.Model;
@@ -161,11 +162,11 @@ namespace BifrostQL.Core.Forms
 
             if (TypeMapper.IsNumericType(column.EffectiveDataType) && decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var numValue))
             {
-                if (metadata.Min.HasValue && numValue < (decimal)metadata.Min.Value)
+                if (metadata.Min.HasValue && numValue < DecimalConvert.FromDouble(metadata.Min.Value))
                     errors.Add(new ValidationError(column.ColumnName,
                         $"{label} must be at least {metadata.Min.Value.ToString(CultureInfo.InvariantCulture)}"));
 
-                if (metadata.Max.HasValue && numValue > (decimal)metadata.Max.Value)
+                if (metadata.Max.HasValue && numValue > DecimalConvert.FromDouble(metadata.Max.Value))
                     errors.Add(new ValidationError(column.ColumnName,
                         $"{label} must be at most {metadata.Max.Value.ToString(CultureInfo.InvariantCulture)}"));
             }

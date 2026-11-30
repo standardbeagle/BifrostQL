@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
@@ -195,7 +196,7 @@ public sealed class ExactDecimalGraphType : ScalarGraphType
         decimal d => d,
         string text => ParseText(text),
         sbyte or byte or short or ushort or int or uint or long or ulong or float or double
-            => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+            => DecimalConvert.ToDecimal(value),
         BigInteger big => (decimal)big,
         // A number token ExactNumberInputsJsonConverter kept as text because no decimal
         // or double holds it exactly: parsed to the nearest decimal, as before.

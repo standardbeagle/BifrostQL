@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using System.Globalization;
 using BifrostQL.Core.Model;
 
@@ -58,7 +59,7 @@ public static class MutationResultScalar
         return scalarName switch
         {
             "String" => value as string ?? Convert.ToString(value, CultureInfo.InvariantCulture),
-            "Decimal" => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+            "Decimal" => DecimalConvert.ToDecimal(value),
             "Float" => Convert.ToDouble(value, CultureInfo.InvariantCulture),
             // BigInt/Int accept the integral types the pipeline produces (a driver's
             // last-insert-id is commonly Int64) without conversion.

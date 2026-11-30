@@ -10,7 +10,7 @@
 	  is the compile-time guarantee that the expression-builder API needs no Core internals.
 	-->
 	<PropertyGroup>
-		<TargetFrameworks Condition="'$(ReleaseTests)'=='true'">net8.0;net9.0;net10.0</TargetFrameworks>
+		<TargetFrameworks Condition="'$(ReleaseTests)'=='true'">net9.0;net10.0;net11.0</TargetFrameworks>
 		<TargetFramework Condition="'$(ReleaseTests)'!='true'">net10.0</TargetFramework>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>

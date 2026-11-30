@@ -50,8 +50,8 @@ namespace BifrostQL.Server
         private readonly ConcurrentDictionary<string, Window> _windows = new(StringComparer.Ordinal);
         // The shared windows for keys the full map cannot track, keyed by axis ("s:"/"a:").
         private readonly ConcurrentDictionary<string, Window> _overflow = new(StringComparer.Ordinal);
-        // Plain object + Monitor rather than System.Threading.Lock: this assembly also targets
-        // net8.0, where that type does not exist.
+        // Plain object + Monitor: the sweep needs Monitor.TryEnter, so a skipped sweep never
+        // blocks an admission behind another thread's sweep.
         private readonly object _sweepGate = new();
         private DateTimeOffset _lastSweep = DateTimeOffset.MinValue;
 

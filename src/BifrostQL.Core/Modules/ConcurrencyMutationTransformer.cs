@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -152,7 +153,7 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
                 // checked long arithmetic so an at-max token surfaces as a clean error,
                 // not a silent wrap to a negative value or an unhandled OverflowException.
                 bumped = graphQlType == "Decimal"
-                    ? checked(Convert.ToDecimal(clientVersion) + 1m)
+                    ? checked(DecimalConvert.ToDecimal(clientVersion) + 1m)
                     : (object)checked(Convert.ToInt64(clientVersion) + 1);
             }
             catch (OverflowException)

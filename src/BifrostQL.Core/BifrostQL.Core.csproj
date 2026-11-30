@@ -1,7 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+		<!-- Ship XML docs in the package (IntelliSense) and feed the generated site reference. Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<PackageId>BifrostQL.Core</PackageId>
@@ -23,10 +26,6 @@
 		<PackAsTool>False</PackAsTool>
 	</PropertyGroup>
 
-	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net8.0|AnyCPU'">
-	  <DebugType>embedded</DebugType>
-	</PropertyGroup>
-
 	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net9.0|AnyCPU'">
 	  <DebugType>embedded</DebugType>
 	</PropertyGroup>
@@ -35,7 +34,7 @@
 	  <DebugType>embedded</DebugType>
 	</PropertyGroup>
 
-	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Release|net8.0|AnyCPU'">
+	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net11.0|AnyCPU'">
 	  <DebugType>embedded</DebugType>
 	</PropertyGroup>
 
@@ -44,6 +43,10 @@
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Release|net10.0|AnyCPU'">
+	  <DebugType>embedded</DebugType>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Release|net11.0|AnyCPU'">
 	  <DebugType>embedded</DebugType>
 	</PropertyGroup>
 	<ItemGroup>
@@ -85,7 +88,7 @@
 		<!-- NATS client for the CDC NATS IEventSink. Only NatsConnectionPublisher
 		     touches these wire types (namespace NATS.Client.Core); the sink itself
 		     depends on the broker-free INatsPublisher abstraction. 2.5.x is
-		     netstandard2.0-based so it is compatible across net8/9/10. -->
+		     netstandard2.0-based so it is compatible across net9/10. -->
 		<PackageReference Include="NATS.Net" Version="3.4.1" />
 		<PackageReference Include="Pluralize.NET.Core" Version="1.0.0" />
 	</ItemGroup>

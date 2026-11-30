@@ -48,11 +48,7 @@ namespace BifrostQL.Server.Ldap
             X509Certificate2 loaded;
             try
             {
-#if NET9_0_OR_GREATER
                 loaded = X509CertificateLoader.LoadPkcs12FromFile(options.TlsCertificatePath, options.TlsCertificatePassword);
-#else
-                loaded = new X509Certificate2(options.TlsCertificatePath, options.TlsCertificatePassword);
-#endif
             }
             catch (Exception ex)
             {

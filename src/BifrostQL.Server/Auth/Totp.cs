@@ -58,7 +58,7 @@ namespace BifrostQL.Server.Auth
         /// <summary>
         /// The highest step in [<paramref name="currentStep"/> - 1, <paramref name="currentStep"/> + 1]
         /// whose code equals <paramref name="code"/>, or null. All three candidates are computed and
-        /// compared with <see cref="CryptographicOperations.FixedTimeEquals"/>; a submitted code of the
+        /// compared with <see cref="CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>; a submitted code of the
         /// wrong length or with a non-digit matches nothing.
         /// </summary>
         public static long? Match(

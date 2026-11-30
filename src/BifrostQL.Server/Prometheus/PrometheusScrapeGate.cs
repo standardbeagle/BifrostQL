@@ -15,7 +15,7 @@ namespace BifrostQL.Server.Prometheus
     ///
     /// <para>Security posture:</para>
     /// <list type="bullet">
-    /// <item>The constant-time compare (<see cref="CryptographicOperations.FixedTimeEquals"/>) runs
+    /// <item>The constant-time compare (<see cref="CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>) runs
     /// UNCONDITIONALLY against a real or decoy digest — never gated behind a null/length/enabled
     /// check — and the armed/existence check is ANDed only AFTER it, so a disarmed surface does the
     /// same work as an armed one with a wrong credential (invariant 2).</item>

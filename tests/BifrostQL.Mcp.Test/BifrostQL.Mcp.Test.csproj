@@ -6,7 +6,7 @@
          consumers build against, matching the other test projects. -->
     <!-- Epic tier: single current TFM for the dev/PR loop. Release tier
          (-p:ReleaseTests=true) restores the full support matrix. -->
-    <TargetFrameworks Condition="'$(ReleaseTests)'=='true'">net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(ReleaseTests)'=='true'">net9.0;net10.0;net11.0</TargetFrameworks>
     <TargetFramework Condition="'$(ReleaseTests)'!='true'">net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -19,9 +19,9 @@
     <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.0.1" />
     <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
     <!-- TestHost must track the ASP.NET Core shared framework of each TFM. -->
-    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="8.0.34" Condition="'$(TargetFramework)'=='net8.0'" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" Condition="'$(TargetFramework)'=='net10.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="11.0.0" Condition="'$(TargetFramework)'=='net11.0'" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

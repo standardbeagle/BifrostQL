@@ -20,7 +20,7 @@ env:
 
 jobs:
   # Epic tier: the fast merge gate. Test projects build their single current
-  # TFM (net10.0) and the Fuzz category is excluded. The full net8/9/10
+  # TFM (net10.0) and the Fuzz category is excluded. The full net9/10/11
   # matrix and the fuzzers run in release-tests below, which gates
   # pack-publish on version tags and releases.
   build-test:
@@ -92,10 +92,6 @@ jobs:
         # wwwroot/** into bin. The script installs the workspace, builds the
         # packages the SPA imports, then the SPA (the same script local test runs use).
         run: ./scripts/build-ui-spa.sh
-      - name: Setup .NET 8.0
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 8.0.x
       - name: Setup .NET 9.0
         uses: actions/setup-dotnet@v6
         with:
@@ -106,6 +102,10 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - name: Setup .NET 11.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
       - name: Cache NuGet packages
         uses: actions/cache@v6
         with:
@@ -162,7 +162,7 @@ jobs:
         run: dotnet test tests/BifrostQL.Integration.Test/BifrostQL.Integration.Test.csproj --no-build --verbosity normal --configuration Release
 
   # Release tier: the pre-release gate. Runs only on version tags and
-  # releases, restores the full net8/net9/net10 target matrix
+  # releases, restores the full net9/net10/net11 target matrix
   # (-p:ReleaseTests=true), and runs the Fuzz category (pinned seeds —
   # deterministic). pack-publish will not run until this passes.
   release-tests:
@@ -230,10 +230,6 @@ jobs:
         # wwwroot/** into bin. The script installs the workspace, builds the
         # packages the SPA imports, then the SPA (the same script local test runs use).
         run: ./scripts/build-ui-spa.sh
-      - name: Setup .NET 8.0
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 8.0.x
       - name: Setup .NET 9.0
         uses: actions/setup-dotnet@v6
         with:
@@ -242,6 +238,10 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - name: Setup .NET 11.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
       - name: Cache NuGet packages
         uses: actions/cache@v6
         with:
@@ -255,6 +255,16 @@ jobs:
         run: dotnet build --no-restore --configuration Release -p:ReleaseTests=true
       - name: Configure MySQL (max_connections, local_infile)
         run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1;"
+      - name: Configure Postgres (max_connections)
+        # The net9/net10/net11 test hosts run in parallel and exhaust Postgres's
+        # default 100 connections ("sorry, too many clients already"). Service
+        # containers take no server args and max_connections needs a restart, so
+        # set it with ALTER SYSTEM and restart the container.
+        run: |
+          pg=$(docker ps -q --filter ancestor=postgres:16)
+          docker exec "$pg" psql -U postgres -c "ALTER SYSTEM SET max_connections = 500"
+          docker restart "$pg"
+          until docker exec "$pg" pg_isready -U postgres; do sleep 1; done
       - name: Test (full matrix, all engines, including Fuzz)
         env:
           BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"
@@ -287,10 +297,6 @@ jobs:
           node-version: 26
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - name: Setup .NET 8.0
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 8.0.x
       - name: Setup .NET 9.0
         uses: actions/setup-dotnet@v6
         with:
@@ -299,6 +305,10 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - name: Setup .NET 11.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
       - name: Cache NuGet packages
         uses: actions/cache@v6
         with:

@@ -70,7 +70,7 @@ alias "test-js" {
     max-time "20m"
 }
 
-// Release tier: the full net8.0/net9.0/net10.0 matrix plus the Fuzz category,
+// Release tier: the full net9.0/net10.0/net11.0 matrix plus the Fuzz category,
 // gated before pack-publish. The script brings up docker-compose.test.yml first;
 // the Integration project reads the connection strings from its runsettings.
 //

@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using System.Text.RegularExpressions;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
@@ -525,7 +526,7 @@ namespace BifrostQL.Server.Pgwire
                 switch (value)
                 {
                     case byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal:
-                        number = Convert.ToDecimal(value);
+                        number = DecimalConvert.ToDecimal(value);
                         return true;
                     default:
                         number = 0;

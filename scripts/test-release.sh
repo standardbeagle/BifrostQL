@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Release-tier test run: the full pre-release gate. Restores the complete
-# net8/net9/net10 target matrix (-p:ReleaseTests=true) and runs the Fuzz
+# net9/net10/net11 target matrix (-p:ReleaseTests=true) and runs the Fuzz
 # category (pinned seeds — deterministic), which the epic tier skips.
 # CI runs this in the release-tests job that gates pack-publish; run it
 # locally before cutting a release tag.

@@ -13,9 +13,9 @@ updates:
           - "*"
     # These packages' major version is the .NET release they ship with, so
     # it moves with the TargetFrameworks, not with a weekly bump. #53 tried
-    # to put the .NET 11 line on libraries that target net8.0/net9.0/net10.0
-    # (Data.Sqlite.Core 11 ships no net8.0/net9.0 build). It also rewrote the
-    # net8.0/net9.0-conditioned ASP.NET test hosts to 10.x, because Dependabot
+    # to put the .NET 11 line on libraries that target net9.0/net10.0
+    # (Data.Sqlite.Core 11 ships no net9.0 build). It also rewrote the
+    # net9.0-conditioned ASP.NET test hosts to 10.x, because Dependabot
     # can't follow per-framework conditions. Patch and minor updates still
     # arrive as usual.
     ignore:
@@ -32,11 +32,11 @@ updates:
       - dependency-name: "System.IO.Hashing"
         update-types: ["version-update:semver-major"]
       # Npgsql's major follows .NET too: 11.0.0 ships a net10.0 build only,
-      # and BifrostQL.Ngsql targets net8.0/net9.0/net10.0 (#70).
+      # and BifrostQL.Ngsql targets net9.0/net10.0 (#70).
       - dependency-name: "Npgsql"
         update-types: ["version-update:semver-major"]
       # AWSSDK.Core 4.1 depends on System.IO.Hashing 11.0.0 for every TFM,
-      # which does not support net8.0/net9.0 (the reason it is ignored
+      # which does not support net9.0 (the reason it is ignored
       # above) and collides with the 10.x pin in BifrostQL.Server. Hold the
       # SDK on 4.0.x until AWS ships a 4.1 that keeps 10.x for older TFMs.
       - dependency-name: "AWSSDK.*"
@@ -44,7 +44,7 @@ updates:
       # Microsoft.Data.SqlClient 8 ships runnable builds for net10.0 and
       # net462 only; its netstandard2.0 build throws
       # PlatformNotSupportedException ("not supported on this platform"),
-      # which is what BifrostQL.SqlServer's net8.0/net9.0 targets resolve.
+      # which is what BifrostQL.SqlServer's net9.0 target resolves.
       # 132 of 161 SQL Server integration tests failed on each (#75).
       - dependency-name: "Microsoft.Data.SqlClient"
         update-types: ["version-update:semver-major"]

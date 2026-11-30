@@ -1,0 +1,21 @@
+<Project>
+
+  <!--
+    SDK 11 adds a Blazor hot-reload browser-tools JS module to every Debug build of a
+    Microsoft.NET.Sdk.Web project that serves static web assets (Host, HostedSpa, UI, Tool).
+    Those builds then fail with "The following scoped css bundles do not have matching
+    endpoints: _framework/Microsoft.NET.Sdk.BlazorWeb.HotReload...", on every target framework.
+    None of these apps uses Blazor, so skip the browser-tools assets. They are build-only and
+    never reach publish output, and `dotnet watch` hot reload of C# code does not use them.
+    The hook sits before ResolveWebAssemblyProjectReferences, the first dependency of the SDK's
+    _DefineHotReloadBrowserToolsAssets, so the flag is cleared before the SDK target's condition
+    is checked. Remove this when the SDK stops failing on it.
+  -->
+  <Target Name="_BifrostSkipHotReloadBrowserTools"
+          BeforeTargets="ResolveWebAssemblyProjectReferences;_DefineHotReloadBrowserToolsAssets">
+    <PropertyGroup>
+      <_HotReloadBrowserToolsEnabled>false</_HotReloadBrowserToolsEnabled>
+    </PropertyGroup>
+  </Target>
+
+</Project>

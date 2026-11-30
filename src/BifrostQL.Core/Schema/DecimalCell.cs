@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using System.Globalization;
 using System.Numerics;
 
@@ -35,7 +36,7 @@ internal static class DecimalCell
             case double or float:
                 var asDouble = Convert.ToDouble(value, CultureInfo.InvariantCulture);
                 return double.IsFinite(asDouble) && Math.Abs(asDouble) < (double)decimal.MaxValue
-                    ? (decimal)asDouble
+                    ? DecimalConvert.FromDouble(asDouble)
                     : NotADecimal.Instance;
             default:
                 return Convert.ToDecimal(value, CultureInfo.InvariantCulture);

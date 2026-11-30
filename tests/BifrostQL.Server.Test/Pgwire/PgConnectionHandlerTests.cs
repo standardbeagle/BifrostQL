@@ -646,9 +646,7 @@ namespace BifrostQL.Server.Test.Pgwire
             using var cert = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
             // Re-import from PFX so the private key is usable by SslStream on every OS.
-#pragma warning disable SYSLIB0057 // portable across net8/9/10 target frameworks
-            return new X509Certificate2(cert.Export(X509ContentType.Pfx));
-#pragma warning restore SYSLIB0057
+            return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
         }
 
         /// <summary>Loopback socket pair with the handler pumping the server end.</summary>

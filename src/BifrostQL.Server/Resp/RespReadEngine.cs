@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -557,7 +558,7 @@ namespace BifrostQL.Server.Resp
             {
                 KeyColumnKind.Integer => Convert.ToInt64(value, CultureInfo.InvariantCulture)
                     .ToString(CultureInfo.InvariantCulture),
-                KeyColumnKind.Decimal => Convert.ToDecimal(value, CultureInfo.InvariantCulture)
+                KeyColumnKind.Decimal => DecimalConvert.ToDecimal(value)
                     .ToString(DecimalCanonicalFormat, CultureInfo.InvariantCulture),
                 _ => Convert.ToString(value, CultureInfo.InvariantCulture),
             };

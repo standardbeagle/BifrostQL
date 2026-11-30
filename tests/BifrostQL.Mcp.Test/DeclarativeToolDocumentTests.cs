@@ -114,6 +114,41 @@ namespace BifrostQL.Mcp.Test
                 .WithMessage("*get_customer_context*description*");
         }
 
+        private const string DetailParameter =
+            "\"detail\": { \"type\": \"enum\", \"values\": [\"summary\", \"full\"], \"default\": \"summary\" }";
+
+        // An unknown parameter type used to load, then skip the call-time type check and be
+        // advertised to the agent as a string.
+        [Theory]
+        [InlineData("integr")]
+        [InlineData("date")]
+        [InlineData("Int")]
+        public async Task Loader_RejectsUnknownParameterType(string type)
+        {
+            var json = ValidDocument.Replace(DetailParameter, $"\"limit\": {{ \"type\": \"{type}\" }}");
+
+            var act = () => LoadAsync(json);
+
+            await act.Should().ThrowAsync<InvalidOperationException>()
+                .WithMessage("*get_customer_context*parameter 'limit' type must be one of*");
+        }
+
+        [Theory]
+        [InlineData("string")]
+        [InlineData("int")]
+        [InlineData("integer")]
+        [InlineData("number")]
+        [InlineData("bool")]
+        [InlineData("boolean")]
+        public async Task Loader_AcceptsEveryDocumentedParameterType(string type)
+        {
+            var json = ValidDocument.Replace(DetailParameter, $"\"limit\": {{ \"type\": \"{type}\" }}");
+
+            var document = await LoadAsync(json);
+
+            document.Tools.Single().Params["limit"].Type.Should().Be(type);
+        }
+
         [Fact]
         public async Task Loader_WarnsWithToolAndParameterWhenParameterDescriptionIsMissing()
         {
@@ -183,7 +218,13 @@ namespace BifrostQL.Mcp.Test
                     .Version.Should().Be(1);
 
                 await using var stream = await new FileDeclarativeToolDocumentSource(path).OpenReadAsync(CancellationToken.None);
-                stream.Should().BeOfType<FileStream>().Which.IsAsync.Should().BeTrue(
+                // .NET 11 on Unix no longer reports FileOptions.Asynchronous through IsAsync, so
+                // compare with a stream the runtime opens with the flag: the source must request
+                // async I/O wherever the runtime honours it.
+                bool runtimeHonoursAsync;
+                await using (var control = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous))
+                    runtimeHonoursAsync = control.IsAsync;
+                stream.Should().BeOfType<FileStream>().Which.IsAsync.Should().Be(runtimeHonoursAsync,
                     "the document is read with async I/O, never a synchronous read on a pool thread");
             }
             finally

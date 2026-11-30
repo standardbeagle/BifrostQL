@@ -1,3 +1,4 @@
+using BifrostQL.Core.Utils;
 using System.Globalization;
 using BifrostQL.Core.Model;
 
@@ -261,8 +262,8 @@ namespace BifrostQL.Server.Ldap
                 switch (LdapMappingConfig.ColumnSyntax(column.DataType))
                 {
                     case LdapSyntax.Integer:
-                        return Convert.ToDecimal(stored, CultureInfo.InvariantCulture)
-                            .CompareTo(Convert.ToDecimal(asserted, CultureInfo.InvariantCulture));
+                        return DecimalConvert.ToDecimal(stored)
+                            .CompareTo(DecimalConvert.ToDecimal(asserted));
 
                     case LdapSyntax.GeneralizedTime:
                         return Convert.ToDateTime(stored, CultureInfo.InvariantCulture)

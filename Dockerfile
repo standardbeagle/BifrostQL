@@ -1,6 +1,6 @@
 #See https://aka.ms/containerfastmode to understand how Visual Studio uses this Dockerfile to build your images for faster debugging.
 
-# Projects multi-target net8.0/net9.0/net10.0; default the image build to the
+# Projects multi-target net9.0/net10.0/net11.0; default the image build to the
 # newest supported SDK/runtime rather than the long-EOL 6.0.
 ARG DOTNET_VERSION="10.0"
 

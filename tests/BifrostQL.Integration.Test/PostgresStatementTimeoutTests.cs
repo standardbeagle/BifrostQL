@@ -36,6 +36,8 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
     private readonly ConcurrentQueue<bool> _caughtWithResponseStarted = new();
     private PostgresGraphQlHost? _host;
 
+    private string? _ownConnection;
+
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
@@ -43,9 +45,44 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
             "bifrost_statement_timeout", Ddl, Array.Empty<string>(),
             services: s => s.AddSingleton<IInTransactionMutationHook>(new ReadsHookSide()),
             beforeBifrost: app => app.Use(CatchTimeout),
-            serverConnection: b => b.Options = "-c statement_timeout=200");
+            // statement_timeout also applies to the queries that open a connection (Npgsql's type
+            // loading) and to the schema load. Under the release tier's load (three frameworks at
+            // once) those overran 200 ms and setup failed with "Database connection failed". So
+            // the server connection skips type loading, the schema loads with no timeout, and
+            // only then does the database default apply to the server's new sessions. These
+            // tables use only built-in types.
+            serverConnection: b =>
+            {
+                // Npgsql 10 prefers this on its data-source builder, but BifrostQL's Postgres
+                // factory takes a connection string, and the setting still applies there.
+#pragma warning disable CS0618
+                b.ServerCompatibilityMode = ServerCompatibilityMode.NoTypeLoading;
+#pragma warning restore CS0618
+            });
         // Load the schema now: the first request loads it, and a held lock must meet execution.
         PostgresGraphQlHost.AssertNoErrors(await _host.PostAsync("{ items { data { id } } }"));
+
+        // The test's own connections (lock holders, waits) opt out of the database default.
+        _ownConnection = new NpgsqlConnectionStringBuilder(_host.ConnectionString)
+        {
+            Options = "-c statement_timeout=0",
+        }.ConnectionString;
+        var database = new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database;
+        await using (var conn = new NpgsqlConnection(_ownConnection))
+        {
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand($"ALTER DATABASE \"{database}\" SET statement_timeout = 200", conn);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        // Pooled server sessions opened before the ALTER keep no timeout; drop that pool (only
+        // the server's: other classes share this process) so the statements under test run on
+        // new sessions that carry it. The key is the server connection string StartAsync built.
+        var server = new NpgsqlConnectionStringBuilder(_host.ConnectionString);
+#pragma warning disable CS0618
+        server.ServerCompatibilityMode = ServerCompatibilityMode.NoTypeLoading;
+#pragma warning restore CS0618
+        await using (var serverPool = new NpgsqlConnection(server.ConnectionString))
+            NpgsqlConnection.ClearPool(serverPool);
     }
 
     public async Task DisposeAsync()
@@ -58,7 +95,7 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
-        await using (await LockAsync(_host!.ConnectionString, "items"))
+        await using (await LockAsync(_ownConnection!, "items"))
         {
             using var response = await _host.PostRawAsync("{ items { data { id name } } }", CancellationToken.None);
 
@@ -73,7 +110,7 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
-        await using (await LockAsync(_host!.ConnectionString, "items"))
+        await using (await LockAsync(_ownConnection!, "items"))
         {
             using var response = await _host.PostRawAsync("""mutation { items(insert: { name: "late" }) }""", CancellationToken.None);
 
@@ -90,7 +127,7 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
         // The write's own table is free; the in-transaction hook's read of hook_side waits.
-        await using (await LockAsync(_host!.ConnectionString, "hook_side"))
+        await using (await LockAsync(_ownConnection!, "hook_side"))
         {
             using var response = await _host.PostRawAsync("""mutation { plain(insert: { name: "hooked" }) }""", CancellationToken.None);
 

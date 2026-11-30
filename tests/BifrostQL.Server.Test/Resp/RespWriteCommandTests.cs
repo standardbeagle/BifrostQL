@@ -95,6 +95,26 @@ namespace BifrostQL.Server.Test.Resp
             executor.Row("users", 999).Should().BeNull("SET must not insert a missing row");
         }
 
+        // A zero-row SET answered the RESP2 null bulk ($-1) even after HELLO 3.
+        [Fact]
+        public async Task Set_Resp3Session_ZeroAffected_RepliesResp3Null_MissingAndHiddenAlike()
+        {
+            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
+            session.Protocol = RespProtocol.Resp3;
+
+            var missing = await new RespSetCommandHandler().HandleAsync(
+                Ctx(services, session, "SET", "users:999", "{\"name\":\"ghost\"}"), CancellationToken.None);
+            var hidden = await new RespSetCommandHandler().HandleAsync(
+                Ctx(services, session, "SET", "users:3", "{\"name\":\"hacked\"}"), CancellationToken.None);
+            var wrote = await new RespSetCommandHandler().HandleAsync(
+                Ctx(services, session, "SET", "users:1", "{\"name\":\"alice2\"}"), CancellationToken.None);
+
+            missing.Should().BeOfType<RespNull>("a RESP3 session gets the RESP3 Null for a zero-row write");
+            hidden.Should().Be(missing, "a scoped-away write must answer exactly like a missing row");
+            wrote.Should().BeOfType<RespSimpleString>().Which.Value.Should().Be(RespProtocol.Ok);
+            executor.Row("users", 3)!["name"].Should().Be("carol");
+        }
+
         [Fact]
         public async Task Set_OnAnotherTenantsRow_IsZeroAffected_RepliesNil_IndistinguishableFromMissing()
         {

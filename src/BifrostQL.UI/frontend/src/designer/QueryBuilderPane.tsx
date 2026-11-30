@@ -33,6 +33,7 @@ import {
   toSpec,
   toFilter,
   tableRef,
+  setRowLimit,
   m2mJoinPlans,
   applyM2mJoinPlan,
   type DesignerState,
@@ -472,6 +473,21 @@ export function QueryBuilderPane({
 
         <span style={styles.spacer} />
 
+        <label style={styles.status}>
+          Row limit{" "}
+          <input
+            type="number"
+            min={1}
+            placeholder="server cap"
+            aria-label="Row limit"
+            value={state.rowLimit ?? ""}
+            onChange={(e) => {
+              const text = e.target.value;
+              setState((s) => setRowLimit(s, text));
+            }}
+            style={styles.limit}
+          />
+        </label>
         <button type="button" onClick={() => void onViewSql()} disabled={degraded} style={styles.btn}>View SQL</button>
         <button type="button" onClick={() => void onRun()} disabled={running || degraded} style={styles.runBtn}>
           {running ? "Running…" : "Run"}
@@ -537,6 +553,7 @@ const styles: Record<string, React.CSSProperties> = {
   btn: { border: "1px solid currentColor", background: "transparent", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
   runBtn: { background: "#2563eb", color: "#fff", border: "none", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
   status: { fontSize: 12, color: "#6b7280" },
+  limit: { width: 88, font: "inherit", padding: "4px 6px" },
   sql: { margin: "0 12px 12px", padding: 12, background: "#f8fafc", border: "1px solid var(--border, #d1d5db)", borderRadius: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", overflow: "auto" },
   error: { color: "#b91c1c", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 6, padding: 12, margin: "0 12px 12px", fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap" },
   unavailable: { padding: 24, color: "#6b7280" },

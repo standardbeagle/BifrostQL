@@ -95,7 +95,7 @@ public enum DateUnit
 /// Every segment must be a simple identifier (<c>[A-Za-z_][A-Za-z0-9_]*</c>); anything else —
 /// quotes, brackets, dots, dollar signs, whitespace, SQL/JSON-path metacharacters — is rejected
 /// at construction. This is the single trust boundary for <see cref="SqlExpr.JsonGet"/>: because
-/// a <see cref="JsonGet"/> can only ever hold an already-validated path, each dialect can splice
+/// a <see cref="SqlExpr.JsonGet"/> can only ever hold an already-validated path, each dialect can splice
 /// the segments into its native path literal (<c>$.user.name</c> / <c>-&gt;&gt; 'name'</c>)
 /// without the segment text ever being able to break out of the string or path grammar.
 /// </summary>

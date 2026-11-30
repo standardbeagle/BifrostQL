@@ -384,7 +384,8 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// carry any characters without breaking out. Terms are ANDed at the SQL level to honor
     /// the pinned multi-term AND semantic (rather than <c>websearch_to_tsquery</c>, whose
     /// operator handling differs); a phrase term uses <c>phraseto_tsquery</c> so its words
-    /// must be adjacent. The optional language is bound and cast to <c>regconfig</c>; when
+    /// must be adjacent. The optional language is written as a <c>regconfig</c> constant, so
+    /// the planner can match an index on <c>to_tsvector('english', ...)</c>; when
     /// absent the server's default text-search config applies. to_tsvector lower-cases via
     /// the config, so matching is case-insensitive.
     /// </remarks>
@@ -398,9 +399,15 @@ public sealed class PostgresDialect : StandardConcatDialectBase
         var doc = string.Join(" || ' ' || ",
             request.ColumnNames.Select(c => $"coalesce({SearchColumnRef(request, c)}, '')"));
 
+        // The configuration is a constant, not a bound parameter: a GIN index built on
+        // to_tsvector('english', ...) matches only a query whose configuration is the same
+        // constant. A bound value cast to regconfig is a run-time text-to-regconfig coercion
+        // the planner never folds, so a bound configuration always scans the whole table.
+        // FtsConfig accepts only an unquoted (optionally schema-qualified) identifier; the
+        // quote doubling keeps the literal closed for any other caller of this public seam.
         string? langRef = null;
         if (!string.IsNullOrWhiteSpace(request.Language))
-            langRef = $"{request.Parameters.AddParameter(request.Language).Name}::regconfig";
+            langRef = $"'{request.Language.Trim().Replace("'", "''")}'::regconfig";
 
         var tsvector = langRef == null ? $"to_tsvector({doc})" : $"to_tsvector({langRef}, {doc})";
 

@@ -88,6 +88,40 @@ public class FtsConfigTests
         config.Language.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("english')::regconfig, title) || '")]
+    [InlineData("eng lish")]
+    [InlineData("\"English\"")]
+    [InlineData("a.b.c")]
+    [InlineData("1english")]
+    public void FromTable_LanguageThatIsNotAConfigurationName_Throws(string language)
+    {
+        // The PostgreSQL dialect writes the language into SQL text as a regconfig constant
+        // (so a GIN index on to_tsvector('english', ...) is usable), so only an unquoted,
+        // optionally schema-qualified identifier is accepted.
+        var table = TableWithMetadata(
+            (MetadataKeys.Fts.Search, "title"),
+            (MetadataKeys.Fts.SearchLanguage, language));
+
+        var act = () => FtsConfig.FromTable(table);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*search-language*not a text-search configuration name*");
+    }
+
+    [Theory]
+    [InlineData("english")]
+    [InlineData("pg_catalog.simple")]
+    [InlineData("my_cfg2")]
+    public void FromTable_ConfigurationName_IsAccepted(string language)
+    {
+        var table = TableWithMetadata(
+            (MetadataKeys.Fts.Search, "title"),
+            (MetadataKeys.Fts.SearchLanguage, language));
+
+        FtsConfig.FromTable(table).Language.Should().Be(language);
+    }
+
     [Fact]
     public void FromTable_MissingColumn_Throws()
     {

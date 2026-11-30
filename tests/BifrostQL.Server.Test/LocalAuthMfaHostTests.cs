@@ -414,7 +414,7 @@ namespace BifrostQL.Server.Test
         {
             var client = await StartAsync(o =>
             {
-                o.MaxMfaAttemptsPerAccount = 4; // the enrollment confirm spends one
+                o.MaxMfaAttemptsPerAccount = 5; // the enrollment start and confirm spend two
                 o.MaxMfaAttemptsPerSource = 100;
                 o.LockoutThreshold = 100;
             });
@@ -426,6 +426,54 @@ namespace BifrostQL.Server.Test
             var right = await VerifyAsync(client, await ChallengeAsync(client, Alice), code: Code(enrolled.Secret), ip: "10.0.1.99");
 
             right.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "even the right code is not checked once the account window is full");
+        }
+
+        [Fact]
+        public async Task RateLimitedCodeAttempts_AreAudited_OnVerify_AndOnASignedInEndpoint()
+        {
+            var client = await StartAsync(o =>
+            {
+                o.MaxMfaAttemptsPerAccount = 3; // enrollment start, confirm, then one verify
+                o.MaxMfaAttemptsPerSource = 100;
+                o.LockoutThreshold = 100;
+            });
+            var enrolled = await EnrollAsync(client, Alice);
+            (await VerifyAsync(client, await ChallengeAsync(client, Alice), code: "000000"))
+                .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await AuditAsync()).Should().NotContain(e => e.Reason == AuthAuditReasons.RateLimited, "no refusal yet");
+
+            var verify = await VerifyAsync(client, await ChallengeAsync(client, Alice), code: Code(enrolled.Secret), ip: "10.0.2.1");
+            var disable = await SendAsync(client, HttpMethod.Post, "/auth/mfa/disable", enrolled.Cookie,
+                new { code = Code(enrolled.Secret) }, ip: "10.0.2.2");
+
+            verify.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+            disable.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+            var refusals = (await AuditAsync()).Where(e => e.Reason == AuthAuditReasons.RateLimited).ToList();
+            refusals.Should().HaveCount(2, "each 429 is an invalid access attempt (PCI DSS 10.2.1.4)");
+            refusals.Should().OnlyContain(e => e.Kind == AuthAuditKind.MfaFailed && e.Outcome == AuthAuditOutcome.Failure
+                                               && e.SubjectId == "user-1");
+            refusals.Select(e => e.SourceIp).Should().BeEquivalentTo(new[] { "10.0.2.1", "10.0.2.2" });
+        }
+
+        [Fact]
+        public async Task EnrollmentStarts_AreRateLimitedPerAccount_AndTheRefusalIsAudited()
+        {
+            var client = await StartAsync(o =>
+            {
+                o.MaxMfaAttemptsPerAccount = 3;
+                o.MaxMfaAttemptsPerSource = 100;
+            });
+            var cookie = Cookie(await LoginAsync(client, Alice));
+
+            for (var i = 0; i < 3; i++)
+                (await SendAsync(client, HttpMethod.Post, "/auth/mfa/enroll", cookie, new { }))
+                    .StatusCode.Should().Be(HttpStatusCode.OK);
+            var over = await SendAsync(client, HttpMethod.Post, "/auth/mfa/enroll", cookie, new { });
+
+            over.StatusCode.Should().Be(HttpStatusCode.TooManyRequests, "each enrollment start writes a fresh pending secret");
+            (await over.Content.ReadAsStringAsync()).Should().NotContain("secret");
+            (await AuditAsync()).Count(e => e.Kind == AuthAuditKind.MfaEnrollmentStarted).Should().Be(3);
+            (await AuditAsync()).Should().ContainSingle(e => e.Reason == AuthAuditReasons.RateLimited && e.SubjectId == "user-1");
         }
 
         [Fact]

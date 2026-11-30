@@ -73,9 +73,10 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<BifrostQL.Server.Auth.LocalAuthAudit>(),
                 sp.GetService<TimeProvider>() ?? TimeProvider.System));
 
-            services
-                .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-                .AddCookie(cookieOptions =>
+            // One cookie scheme, shared with AddBifrostQL's OIDC login (either call order).
+            BifrostServiceRegistrar.AddCookieScheme(services);
+            services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme);
+            services.Configure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, cookieOptions =>
                 {
                     cookieOptions.LoginPath = options.LoginPath;
                     cookieOptions.LogoutPath = options.LogoutPath;
@@ -129,10 +130,10 @@ namespace BifrostQL.Server
         /// <c>permissions</c> context key before any security module reads it. A
         /// database read per assembly is the expected shape (a permission change
         /// takes effect on the next request, not at token expiry); caching is the
-        /// application's business. Two transport-shape exceptions: pgwire, RESP and
-        /// LDAP assemble identity once per CONNECTION at login (a permission change
-        /// takes effect on the next connection), and the Prometheus scrape identity
-        /// never runs the resolver. The resolver is awaited on the request path; no
+        /// application's business. Transport shape: pgwire, RESP and LDAP assemble
+        /// identity once per CONNECTION at login (a permission change takes effect on
+        /// the next connection), and the Prometheus scrape service identity runs it once
+        /// per scrape. The resolver is awaited on the request path; no
         /// thread blocks on it. Fail closed: a throwing
         /// resolver empties the permission set for that request and logs a Warning;
         /// a null result is treated as empty.

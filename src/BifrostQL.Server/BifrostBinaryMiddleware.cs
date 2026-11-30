@@ -177,6 +177,12 @@ namespace BifrostQL.Server
             _engine = engine ?? throw new ArgumentNullException(nameof(engine));
             _endpointPath = endpointPath ?? throw new ArgumentNullException(nameof(endpointPath));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            // Checked here, at mount, so a bad value fails startup instead of every connection's
+            // ChunkSender construction.
+            if (chunkThreshold <= 0)
+                throw new ArgumentOutOfRangeException(nameof(chunkThreshold), chunkThreshold, "chunkThreshold must be positive.");
+            if (ackWindow <= 0)
+                throw new ArgumentOutOfRangeException(nameof(ackWindow), ackWindow, "ackWindow must be positive.");
             _chunkThreshold = chunkThreshold;
             _ackWindow = ackWindow;
             if (ackTimeout <= TimeSpan.Zero && ackTimeout != ChunkSender.NoAckTimeout)
@@ -222,7 +228,7 @@ namespace BifrostQL.Server
 
             // Admission slot at ACCEPT, before the upgrade and before the identity gate below.
             // A cap applied after authentication would bound admitted SESSIONS but not the work
-            // an unauthenticated peer can force (each connection costs a 4 MB receive buffer and
+            // an unauthenticated peer can force (each connection costs a 64 KiB receive buffer and
             // a reassembly budget), which is not a cap on the resource.
             if (!_limiter.TryAcquire())
             {
@@ -308,13 +314,6 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// The per-connection primitives that are created once in
-        /// <see cref="HandleConnectionAsync"/> and always travel together through message
-        /// processing: the socket, its owning HTTP context, the shared receive buffer, and
-        /// the connection-scoped chunk receiver/sender/buffer. Bundled so the processing
-        /// methods take one context instead of a six-argument parameter list.
-        /// </summary>
-        /// <summary>
         /// Most requests one connection executes at once. A request past the cap is refused
         /// with an Error frame coded <see cref="BinaryErrorCode.TooManyConcurrentRequests"/>, never queued: the reader must stay free to route the
         /// acks that let running transfers finish. The HTTP endpoint's counterpart is Kestrel's
@@ -329,7 +328,7 @@ namespace BifrostQL.Server
         public static readonly TimeSpan CloseHandshakeTimeout = TimeSpan.FromSeconds(5);
 
         /// <summary>
-        /// One binary connection's runtime. A single reader (<see cref="HandleConnectionAsync"/>)
+        /// One binary connection's runtime. A single reader (<see cref="HandleConnectionAsync(WebSocket, HttpContext, byte[])"/>)
         /// owns the socket's receive side; every request runs as its own task and every frame
         /// goes out through <see cref="SendAsync"/>, which serializes writes. A chunked response
         /// is a <see cref="ChunkTransfer"/> registered under its request id, so the reader hands

@@ -177,6 +177,81 @@ describe("forms-storage", () => {
     ]);
   });
 
+  // Subforms were dropped by the load-side sanitizer, so a saved form reopened
+  // after a reload had lost its Related records section.
+  it("round-trips subforms through save and reload", () => {
+    const withSubforms: FormDefinition = {
+      ...def,
+      subforms: [
+        {
+          relationship: "dbo.orders:customer_id",
+          childTable: "dbo.orders",
+          parentColumns: ["id"],
+          childColumns: ["customer_id"],
+          label: "Orders",
+          mode: "stacked",
+        },
+        {
+          relationship: "dbo.order_lines:tenant_id,user_id",
+          childTable: "dbo.order_lines",
+          parentColumns: ["tenant_id", "id"],
+          childColumns: ["tenant_id", "user_id"],
+          label: "Order Lines",
+          mode: "grid",
+        },
+      ],
+    };
+    const saved = upsertForm([], { id: "f1", name: "Customers", definition: withSubforms }, "t");
+    const loaded = loadForms();
+    expect(loaded).toEqual(saved);
+    expect(loaded[0].definition.subforms).toEqual(withSubforms.subforms);
+  });
+
+  it("drops malformed subforms and keeps the valid ones", () => {
+    const good = {
+      relationship: "dbo.orders:customer_id",
+      childTable: "dbo.orders",
+      parentColumns: ["id"],
+      childColumns: ["customer_id"],
+      label: "Orders",
+      mode: "grid",
+    };
+    localStorage.setItem(
+      "bifrostql_saved_forms",
+      JSON.stringify([
+        {
+          id: "form",
+          name: "Form",
+          updatedAt: "t",
+          definition: {
+            ...def,
+            subforms: [
+              good,
+              null,
+              "junk",
+              { ...good, relationship: 7 },
+              { ...good, childTable: undefined },
+              { ...good, parentColumns: [] },
+              { ...good, childColumns: "customer_id" },
+              { ...good, parentColumns: ["id", 3], childColumns: ["a", "b"] },
+              { ...good, parentColumns: ["a", "b"], childColumns: ["a"] },
+              { ...good, relationship: "x", label: 42, mode: "carousel" },
+            ],
+          },
+        },
+        { id: "not-array", name: "Form", updatedAt: "t", definition: { ...def, subforms: { 0: good } } },
+      ]),
+    );
+
+    const [form, notArray] = loadForms();
+    expect(form.definition.subforms).toEqual([
+      good,
+      { ...good, relationship: "x", label: "dbo.orders", mode: "grid" },
+    ]);
+    expect(notArray.definition.subforms).toBeUndefined();
+    expect(notArray.definition.fields).toEqual(def.fields);
+  });
+
   it("tolerates non-JSON garbage", () => {
     localStorage.setItem("bifrostql_saved_forms", "{not json");
     expect(loadForms()).toEqual([]);

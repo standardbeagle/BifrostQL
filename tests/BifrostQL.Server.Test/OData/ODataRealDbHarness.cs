@@ -79,6 +79,17 @@ namespace BifrostQL.Server.Test.OData
 
         public Task<IDbModel> ModelAsync() => Reads.GetModelAsync(EndpointPath);
 
+        /// <summary>The same stack's write seam, composed by the production registrar.</summary>
+        public IMutationIntentExecutor Writes => _host.Services.GetRequiredService<IMutationIntentExecutor>();
+
+        /// <summary>Reads one value straight from the seeded database, bypassing the pipeline.</summary>
+        public async Task<object?> ScalarAsync(string sql)
+        {
+            await using var cmd = _keepAlive.CreateCommand();
+            cmd.CommandText = sql;
+            return await cmd.ExecuteScalarAsync();
+        }
+
         public async ValueTask DisposeAsync()
         {
             if (_host is not null)

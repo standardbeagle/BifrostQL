@@ -63,7 +63,54 @@ public sealed class VisualQueryEndToEndTests : IDisposable
     private async Task<RawSqlResult> BuildAndRunAsync(IDbModel model, VisualQuerySpec spec)
     {
         var built = VisualQueryBuilder.Build(spec, model, SqliteDialect.Instance);
-        return await RawSqlExecutor.ExecuteAsync(_factory, built.Sql, built.Parameters, 30, 1000);
+        // The cap VisualQueryBridgeHandlers' build-and-exec passes.
+        return await RawSqlExecutor.ExecuteAsync(_factory, built.Sql, built.Parameters, 30, VisualQueryBuilder.MaxRows);
+    }
+
+    private async Task<IDbModel> SeedWideAsync(int rows)
+    {
+        await using (var conn = _factory.GetConnection())
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                "CREATE TABLE wide (id INTEGER PRIMARY KEY); " +
+                $"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows}) " +
+                "INSERT INTO wide (id) SELECT i FROM n;";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        return await new DbModelLoader(_factory, new MetadataLoader(Array.Empty<string>())).LoadAsync();
+    }
+
+    private static VisualQuerySpec WideSpec(int? rowLimit) => new(
+        [new VisualTable("wide", null)],
+        [new VisualColumn("wide", "id", null, true, VisualSort.Asc, 1)],
+        [], Filter: null, RowLimit: rowLimit);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(5000)]
+    public async Task A_result_clipped_by_the_row_cap_reports_truncated(int? rowLimit)
+    {
+        // Regression: the built SQL asked for exactly MaxRows rows and the executor was capped
+        // at MaxRows, so the reader never saw a row past the cap and truncated was always false.
+        var model = await SeedWideAsync(VisualQueryBuilder.MaxRows + 5);
+
+        var result = await BuildAndRunAsync(model, WideSpec(rowLimit));
+
+        result.Rows.Should().HaveCount(VisualQueryBuilder.MaxRows);
+        result.Truncated.Should().BeTrue("the table holds more rows than the cap returned");
+    }
+
+    [Fact]
+    public async Task A_caller_row_limit_under_the_cap_is_not_truncation()
+    {
+        var model = await SeedWideAsync(20);
+
+        var result = await BuildAndRunAsync(model, WideSpec(5));
+
+        result.Rows.Should().HaveCount(5);
+        result.Truncated.Should().BeFalse("the caller asked for five rows and got them");
     }
 
     [Fact]

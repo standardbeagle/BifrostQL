@@ -57,12 +57,18 @@ public sealed class RetentionMultiEndpointPurgeTests : IAsyncLifetime
     }
 
     // Two endpoints over the SAME database, each with its own metadata rules.
-    private static (RetentionPurgeEngine Engine, QueryIntentExecutor Reader) Build(string[] rulesA, string[] rulesB)
+    private static (RetentionPurgeEngine Engine, QueryIntentExecutor Reader) Build(string[] rulesA, string[] rulesB,
+        Microsoft.Extensions.Logging.ILogger? logger = null)
     {
         var pathCache = new PathCache<Inputs>();
         AddEndpoint(pathCache, "/a", rulesA);
         AddEndpoint(pathCache, "/b", rulesB);
+        return BuildOn(pathCache, logger);
+    }
 
+    private static (RetentionPurgeEngine Engine, QueryIntentExecutor Reader) BuildOn(PathCache<Inputs> pathCache,
+        Microsoft.Extensions.Logging.ILogger? logger = null, TimeSpan? pollInterval = null)
+    {
         var reader = new QueryIntentExecutor(pathCache, new QueryTransformerService(new FilterTransformersWrap
         {
             Transformers = new IFilterTransformer[]
@@ -84,7 +90,8 @@ public sealed class RetentionMultiEndpointPurgeTests : IAsyncLifetime
             },
         });
 
-        return (new RetentionPurgeEngine(reader, writer, pathCache, clock: () => Now), reader);
+        return (new RetentionPurgeEngine(reader, writer, pathCache, clock: () => Now, logger: logger,
+            pollInterval: pollInterval), reader);
     }
 
     private static void AddEndpoint(PathCache<Inputs> pathCache, string path, string[] rules)
@@ -168,5 +175,76 @@ public sealed class RetentionMultiEndpointPurgeTests : IAsyncLifetime
         outcome.TablesSkipped.Should().Be(1);
         outcome.RowsPurged.Should().Be(0);
         (await ScalarAsync("SELECT COUNT(*) FROM sessions")).Should().Be("2", "a table the endpoints disagree about is never purged");
+    }
+
+    [Fact]
+    public async Task RunAsync_ReportsEachPassOutcome_OnTheLog()
+    {
+        // The background loop has no caller to return the outcome to. It used to discard it, so
+        // an operator could not see what a pass purged; each pass now logs its counts.
+        var logger = new Microsoft.Extensions.Logging.Testing.FakeLogger<RetentionPurgeEngine>();
+        var (engine, _) = Build(
+            new[] { "*.sessions { ttl: 1d after expires_at }" },
+            new[] { "*.sessions { ttl: 1d after expires_at }" },
+            logger);
+        using var cts = new CancellationTokenSource();
+
+        var run = engine.RunAsync(cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline
+               && !logger.Collector.GetSnapshot().Any(r => r.Message.StartsWith("Retention purge pass finished")))
+            await Task.Delay(50);
+        cts.Cancel();
+        await run;
+
+        logger.Collector.GetSnapshot().Should().ContainSingle(r => r.Message.StartsWith("Retention purge pass finished"))
+            .Which.Message.Should().Contain("1 tables swept, 1 rows purged, 0 tables skipped, 0 rows failed, 0 sweeps failed");
+        (await ScalarAsync("SELECT COUNT(*) FROM sessions WHERE id = 1")).Should().Be("0");
+    }
+
+    [Fact]
+    public async Task RunAsync_ModelWithoutRetention_KeepsPolling_AndPurgesAfterAReloadAddsTtl()
+    {
+        // The first model the host resolves declares no retain/ttl. A later reload (schema or
+        // metadata change resets the path cache) adds a ttl. The loop must still be running to
+        // purge; it used to return for good on the first retention-less pass.
+        var loads = 0;
+        var firstLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pathCache = new PathCache<Inputs>();
+        pathCache.AddLoader("/a", async () =>
+        {
+            var rules = Interlocked.Increment(ref loads) == 1
+                ? Array.Empty<string>()
+                : new[] { "*.sessions { ttl: 1d after expires_at }" };
+            var factory = new SqliteDbConnFactory(ConnString);
+            var model = await new DbModelLoader(factory, new MetadataLoader(rules)).LoadAsync();
+            firstLoad.TrySetResult();
+            return new Inputs(new Dictionary<string, object?>
+            {
+                ["model"] = model,
+                ["dbSchema"] = DbSchema.FromModel(model),
+                ["connFactory"] = factory,
+            });
+        });
+        var (engine, _) = BuildOn(pathCache, pollInterval: TimeSpan.FromMilliseconds(50));
+        using var cts = new CancellationTokenSource();
+
+        var run = engine.RunAsync(cts.Token);
+        await firstLoad.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        pathCache.ResetAll(); // the reload: the next pass resolves the ttl-bearing model
+
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline && !run.IsCompleted
+               && await ScalarAsync("SELECT COUNT(*) FROM sessions WHERE id = 1") != "0")
+            await Task.Delay(50);
+        var stoppedOnItsOwn = run.IsCompleted;
+        cts.Cancel();
+        await run;
+
+        stoppedOnItsOwn.Should().BeFalse("the loop must survive a model that declares no retention");
+        (await ScalarAsync("SELECT COUNT(*) FROM sessions WHERE id = 1")).Should().Be("0",
+            "the ttl a reload adds is purged on a later pass");
+        (await ScalarAsync("SELECT COUNT(*) FROM sessions WHERE id = 2")).Should().Be("1");
+        loads.Should().BeGreaterThan(1, "the engine re-resolved the model after the reset");
     }
 }

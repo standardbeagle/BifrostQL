@@ -29,17 +29,22 @@ namespace BifrostQL.Server.Pgwire
     internal static class PgTypeMap
     {
         public const int OidBool = 16;       // bool, 1 byte
+        public const int OidBytea = 17;      // bytea, variable
         public const int OidInt8 = 20;       // bigint, 8 bytes
         public const int OidInt2 = 21;       // smallint, 2 bytes
         public const int OidInt4 = 23;       // int, 4 bytes
         public const int OidText = 25;       // text, variable
+        public const int OidJson = 114;      // json, variable
         public const int OidFloat4 = 700;    // real, 4 bytes
         public const int OidFloat8 = 701;    // double precision, 8 bytes
         public const int OidVarchar = 1043;  // varchar, variable
         public const int OidDate = 1082;     // date, 4 bytes
+        public const int OidTime = 1083;     // time without time zone, 8 bytes
         public const int OidTimestamp = 1114; // timestamp without time zone, 8 bytes
+        public const int OidTimestamptz = 1184; // timestamp with time zone, 8 bytes
         public const int OidNumeric = 1700;  // numeric/decimal, variable
         public const int OidUuid = 2950;     // uuid, 16 bytes
+        public const int OidJsonb = 3802;    // jsonb, variable
 
         /// <summary>The typmod advertised for every column in slice 2 (no modifier).</summary>
         public const int NoTypeModifier = -1;
@@ -51,6 +56,10 @@ namespace BifrostQL.Server.Pgwire
         /// <c>"bigint"</c>, <c>"uniqueidentifier"</c>). The name is lower-cased and any
         /// <c>(length)</c>/<c>(precision,scale)</c> suffix is stripped before matching, so
         /// dialect-decorated types map the same as their bare form. Unknown types → text.
+        /// <para>A Postgres backing database reports <c>information_schema.data_type</c>, so
+        /// its spellings are the long forms (<c>character varying</c>,
+        /// <c>timestamp with time zone</c>); both those and the short <c>udt_name</c> forms
+        /// (<c>varchar</c>, <c>timestamptz</c>) are matched.</para>
         /// </summary>
         public static PgType Map(string? dataType)
         {
@@ -71,11 +80,19 @@ namespace BifrostQL.Server.Pgwire
                 "uuid" or "uniqueidentifier" or "guid" => new PgType(OidUuid, 16),
 
                 "date" => new PgType(OidDate, 4),
-                "datetime" or "datetime2" or "smalldatetime" or "timestamp" => new PgType(OidTimestamp, 8),
+                "time" or "time without time zone" => new PgType(OidTime, 8),
+                "datetime" or "datetime2" or "smalldatetime" or "timestamp"
+                    or "timestamp without time zone" => new PgType(OidTimestamp, 8),
+                "timestamptz" or "timestamp with time zone" or "datetimeoffset" => new PgType(OidTimestamptz, 8),
 
-                "varchar" or "nvarchar" or "char" or "nchar" => new PgType(OidVarchar, Variable),
+                "varchar" or "nvarchar" or "char" or "nchar"
+                    or "character varying" or "character" or "bpchar" => new PgType(OidVarchar, Variable),
 
-                // text/ntext/clob/xml/json and everything unrecognized: text.
+                "json" => new PgType(OidJson, Variable),
+                "jsonb" => new PgType(OidJsonb, Variable),
+                "bytea" => new PgType(OidBytea, Variable),
+
+                // text/ntext/clob/xml and everything unrecognized: text.
                 _ => new PgType(OidText, Variable),
             };
         }

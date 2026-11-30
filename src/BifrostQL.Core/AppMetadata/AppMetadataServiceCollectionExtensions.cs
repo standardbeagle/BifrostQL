@@ -5,7 +5,7 @@ namespace BifrostQL.Core.AppMetadata
     /// <summary>
     /// Dependency-injection registration for the app-metadata overlay.
     ///
-    /// <see cref="AddBifrostAppMetadata"/> registers the overlay as a separate,
+    /// <see cref="AddBifrostAppMetadata(IServiceCollection, IReadOnlyList{IAppMetadataSource})"/> registers the overlay as a separate,
     /// coexisting service: it adds a lazily-loaded <see cref="AppMetadataModel"/>
     /// (as <c>Lazy&lt;Task&lt;AppMetadataModel&gt;&gt;</c>, loaded once off the
     /// request thread) and the <see cref="AppMetadataLoader"/> that builds it,

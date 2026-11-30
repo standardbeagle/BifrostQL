@@ -148,6 +148,30 @@ public class PolicyEvaluatorTests
     }
 
     [Fact]
+    public void CanAct_EngineIdentity_PassesAnActionTheAllowListOmits_ButAForgedMarkerDoesNot()
+    {
+        // `audit_log { policy-actions: read }` keeps clients from writing audit rows. The engine's
+        // own audit writes (transition observer, workflow audit step) must still land; they were
+        // refused like any caller's. An admin role (the control) and a claim spelled like the
+        // engine key are still refused.
+        var policy = new TablePolicy(
+            allowedActions: new[] { PolicyAction.Read }) { AdminRole = "admin" };
+        var evaluator = new PolicyEvaluator();
+        var engine = PolicyIdentity.FromUserContext(new Dictionary<string, object?>
+        {
+            [PolicyIdentity.EngineContextKey] = PolicyIdentity.EngineMarker,
+        });
+        var forged = PolicyIdentity.FromUserContext(new Dictionary<string, object?>
+        {
+            [PolicyIdentity.EngineContextKey] = "bifrost.policy.engine-write",
+        });
+
+        evaluator.CanAct(policy, PolicyAction.Create, engine).Allowed.Should().BeTrue();
+        evaluator.CanAct(policy, PolicyAction.Create, Identity("admin")).Allowed.Should().BeFalse();
+        evaluator.CanAct(policy, PolicyAction.Create, forged).Allowed.Should().BeFalse();
+    }
+
+    [Fact]
     public void CanAct_AdminRole_AllowedWhenPolicyListsNoActions()
     {
         // D7 carve-out: an empty-actions policy (deny columns only, or

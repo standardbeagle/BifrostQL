@@ -23,9 +23,10 @@ namespace BifrostQL.Server
     /// foreign-key fields) is filtered against the same set. A relationship whose target entity is
     /// not visible is omitted, so the overlay never advertises an unreachable endpoint.</para>
     ///
-    /// <para>Workflows are carried through unchanged: they are deployment-authored definitions
-    /// with no table-keyed shape to filter here. Gating them is a separate concern from this
-    /// entity/field projection.</para>
+    /// <para>Workflows are never served: a definition names tables, columns and step logic the
+    /// caller may not be able to read, and nothing here can project it per caller. The client
+    /// endpoint always answers <c>workflows: []</c>; the server reads workflows from the cached
+    /// overlay directly.</para>
     /// </summary>
     internal static class AppMetadataVisibility
     {
@@ -58,7 +59,7 @@ namespace BifrostQL.Server
                 entities[key] = ProjectEntity(entity, table, readable.Keys);
             }
 
-            return overlay with { Entities = entities };
+            return overlay with { Entities = entities, Workflows = Array.Empty<BifrostQL.Core.Workflows.WorkflowDefinition>() };
         }
 
         private static EntityMetadata ProjectEntity(
@@ -92,7 +93,7 @@ namespace BifrostQL.Server
                 Grid = entity.Grid is null ? null : entity.Grid with
                 {
                     DefaultColumns = Filter(entity.Grid.DefaultColumns, table),
-                    DefaultFilters = Filter(entity.Grid.DefaultFilters, table),
+                    DefaultFilters = FilterExpressions(entity.Grid.DefaultFilters, table),
                     DefaultSort = FilterSort(entity.Grid.DefaultSort, table),
                 },
                 Relationships = relationships,
@@ -113,6 +114,55 @@ namespace BifrostQL.Server
         /// </summary>
         private static IReadOnlyList<string> FilterSort(IReadOnlyList<string> sorts, VisibleTable table)
             => sorts.Count == 0 ? sorts : sorts.Where(s => table.HasColumn(SortColumn(s))).ToList();
+
+        /// <summary>
+        /// Filters default-filter expressions. An entry is an opaque, client-interpreted expression
+        /// such as "<c>status = active</c>", so the whole string is never a column name — testing it
+        /// verbatim (the previous behaviour) dropped every expression for every caller. An entry is
+        /// kept when its leading identifier is a column the caller may read AND no identifier in it
+        /// names a column of the table the caller may not read, so a denied column is never
+        /// disclosed by a filter that mentions it anywhere.
+        /// </summary>
+        private static IReadOnlyList<string> FilterExpressions(IReadOnlyList<string> filters, VisibleTable table)
+        {
+            if (filters.Count == 0)
+                return filters;
+
+            var denied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var column in table.Table.Columns)
+            {
+                if (table.HasColumn(column.DbName))
+                    continue;
+                denied.Add(column.DbName);
+                denied.Add(column.GraphQlName);
+            }
+
+            return filters.Where(f =>
+            {
+                var identifiers = Identifiers(f);
+                return identifiers.Count > 0
+                    && table.HasColumn(identifiers[0])
+                    && !identifiers.Any(denied.Contains);
+            }).ToList();
+        }
+
+        private static List<string> Identifiers(string expression)
+        {
+            var result = new List<string>();
+            var start = -1;
+            for (var i = 0; i <= expression.Length; i++)
+            {
+                var isPart = i < expression.Length && (char.IsLetterOrDigit(expression[i]) || expression[i] == '_');
+                if (isPart && start < 0)
+                    start = i;
+                else if (!isPart && start >= 0)
+                {
+                    result.Add(expression[start..i]);
+                    start = -1;
+                }
+            }
+            return result;
+        }
 
         private static string SortColumn(string directive)
         {

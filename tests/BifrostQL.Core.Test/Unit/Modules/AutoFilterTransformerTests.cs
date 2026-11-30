@@ -314,7 +314,13 @@ public class AutoFilterTransformerTests
     [Fact]
     public void GetAdditionalFilter_StringClaim_CreatesEqualityNotIn()
     {
-        var model = CreateModelWithAutoFilter("org_id:organization_id");
+        var model = DbModelTestFixture.Create()
+            .WithTable("Orders", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("Id")
+                .WithColumn("org_id", "nvarchar")
+                .WithMetadata("auto-filter", "org_id:organization_id"))
+            .Build();
         var transformer = new AutoFilterTransformer();
         var table = model.GetTableFromDbName("Orders");
         var context = CreateContext(model, new Dictionary<string, object?>
@@ -327,6 +333,83 @@ public class AutoFilterTransformerTests
         Assert.NotNull(filter);
         Assert.Equal("_eq", filter!.Next!.RelationName);
         Assert.Equal("acme-corp", filter.Next.Value);
+    }
+
+    #endregion
+
+    #region Claim Coercion Tests
+
+    // Claims usually arrive as strings (a raw principal claim lands as a one-element
+    // string[]). The filter value must be the column's type, as tenant-filter binds it,
+    // so the parameter is typed like the column rather than as text.
+
+    [Fact]
+    public void GetAdditionalFilter_StringClaimOnIntColumn_IsCoercedToInt()
+    {
+        var model = CreateModelWithAutoFilter("org_id:organization_id");
+        var table = model.GetTableFromDbName("Orders");
+        var context = CreateContext(model, new Dictionary<string, object?> { ["organization_id"] = "42" });
+
+        var filter = new AutoFilterTransformer().GetAdditionalFilter(table, context);
+
+        Assert.Equal("_eq", filter!.Next!.RelationName);
+        Assert.IsType<int>(filter.Next.Value);
+        Assert.Equal(42, filter.Next.Value);
+    }
+
+    [Fact]
+    public void GetAdditionalFilter_RawClaimShape_OneElementStringArray_IsCoercedToInt()
+    {
+        var model = CreateModelWithAutoFilter("org_id:organization_id");
+        var table = model.GetTableFromDbName("Orders");
+        var context = CreateContext(model, new Dictionary<string, object?> { ["organization_id"] = new[] { "42" } });
+
+        var filter = new AutoFilterTransformer().GetAdditionalFilter(table, context);
+
+        Assert.Equal("_in", filter!.Next!.RelationName);
+        var values = Assert.IsAssignableFrom<System.Collections.IEnumerable>(filter.Next.Value).Cast<object?>().ToList();
+        Assert.Equal(new object?[] { 42 }, values);
+        Assert.All(values, v => Assert.IsType<int>(v));
+    }
+
+    [Fact]
+    public void GetAdditionalFilter_StringArrayClaimOnIntColumn_CoercesEveryElement()
+    {
+        var model = CreateModelWithAutoFilter("org_id:organization_ids");
+        var table = model.GetTableFromDbName("Orders");
+        var context = CreateContext(model, new Dictionary<string, object?> { ["organization_ids"] = new[] { "1", "2" } });
+
+        var filter = new AutoFilterTransformer().GetAdditionalFilter(table, context);
+
+        var values = Assert.IsAssignableFrom<System.Collections.IEnumerable>(filter!.Next!.Value).Cast<object?>().ToList();
+        Assert.Equal(new object?[] { 1, 2 }, values);
+    }
+
+    [Fact]
+    public void GetAdditionalFilter_UncoercibleClaim_IsAccessDenied()
+    {
+        var model = CreateModelWithAutoFilter("org_id:organization_id");
+        var table = model.GetTableFromDbName("Orders");
+        var context = CreateContext(model, new Dictionary<string, object?> { ["organization_id"] = "acme-corp" });
+
+        var ex = Assert.Throws<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => new AutoFilterTransformer().GetAdditionalFilter(table, context));
+
+        Assert.Equal(BifrostQL.Core.Resolvers.BifrostExecutionError.AccessDeniedCode, ex.ErrorCode);
+        Assert.Equal("Tenant context value is invalid for the target column.", ex.Message);
+    }
+
+    [Fact]
+    public void GetAdditionalFilter_OneUncoercibleArrayElement_IsAccessDenied()
+    {
+        var model = CreateModelWithAutoFilter("org_id:organization_ids");
+        var table = model.GetTableFromDbName("Orders");
+        var context = CreateContext(model, new Dictionary<string, object?> { ["organization_ids"] = new[] { "1", "acme-corp" } });
+
+        var ex = Assert.Throws<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => new AutoFilterTransformer().GetAdditionalFilter(table, context));
+
+        Assert.Equal(BifrostQL.Core.Resolvers.BifrostExecutionError.AccessDeniedCode, ex.ErrorCode);
     }
 
     #endregion

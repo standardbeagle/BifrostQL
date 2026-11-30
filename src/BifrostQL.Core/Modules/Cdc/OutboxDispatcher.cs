@@ -31,13 +31,14 @@ namespace BifrostQL.Core.Modules.Cdc
     /// <para>Fail-safe: a per-row sink exception is caught, logged server-side, and
     /// converted to a transient failure; the loop never lets an exception escape to the
     /// host, and honours the shutdown <see cref="CancellationToken"/>. A non-CDC host
-    /// (no <see cref="MetadataKeys.Cdc.OutboxTable"/> configured) starts and then idles
-    /// without polling.</para>
+    /// (no <see cref="MetadataKeys.Cdc.OutboxTable"/> configured) idles: each pass reads
+    /// only the cached model, never the database, so a reload that adds an outbox is
+    /// drained.</para>
     /// </summary>
     public sealed class OutboxDispatcher
     {
         // Base cadence between drain passes when the queue is empty or fully drained.
-        private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(5);
         // Exponential-backoff floor/ceiling applied after a transient sink failure.
         private static readonly TimeSpan BaseBackoff = TimeSpan.FromSeconds(1);
         private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
@@ -53,6 +54,12 @@ namespace BifrostQL.Core.Modules.Cdc
         private readonly Func<double> _jitter;
         private readonly ILogger? _logger;
         private readonly int _maxAttempts;
+        // True while the endpoint model keeps failing to load, so a failure is logged once per
+        // streak rather than every pass.
+        private bool _modelLoadFailing;
+
+        /// <summary>The wait between passes when there is nothing to drain (tests shorten it).</summary>
+        internal TimeSpan PollInterval { get; init; } = DefaultPollInterval;
 
         /// <param name="pathCache">The endpoint cache the GraphQL middleware populates; its
         /// first value carries the resolved <c>model</c> and <c>connFactory</c>.</param>
@@ -78,8 +85,9 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         /// <summary>
-        /// The polling loop. Resolves the model/connection lazily each pass, no-ops (stops)
-        /// when no outbox is configured, drains one batch per pass in monotonic id order,
+        /// The polling loop. Resolves the model/connection lazily each pass, idles (without
+        /// database access) while the current model configures no outbox, so a reload that
+        /// adds one is picked up on the next pass. Stops when no sink is registered. Drains one batch per pass in monotonic id order,
         /// and backs off after a transient failure. Runs until <paramref name="cancellationToken"/>
         /// is signalled; never throws to the caller.
         /// </summary>
@@ -96,14 +104,14 @@ namespace BifrostQL.Core.Modules.Cdc
                         var outboxName = model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
                         if (string.IsNullOrWhiteSpace(outboxName))
                         {
-                            // No table opts into CDC on this host: stop the loop entirely so a
-                            // non-CDC host pays nothing (no polling, no further DB access).
+                            // No table opts into CDC on the CURRENT model: idle this pass without
+                            // touching the database, but keep the loop alive. A schema or metadata
+                            // reload can add an outbox later, and the next pass must see it; a
+                            // non-CDC host pays one cached model lookup per poll interval.
                             _logger?.LogDebug("CDC outbox dispatcher idle: no '{Key}' configured.",
                                 MetadataKeys.Cdc.OutboxTable);
-                            return;
                         }
-
-                        if (_sink is null)
+                        else if (_sink is null)
                         {
                             _logger?.LogWarning(
                                 "CDC outbox is configured ('{Key}') but no IEventSink is registered; " +
@@ -111,9 +119,11 @@ namespace BifrostQL.Core.Modules.Cdc
                                 MetadataKeys.Cdc.OutboxTable);
                             return;
                         }
-
-                        var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize, _maxAttempts, cancellationToken);
-                        delay = NextDelay(outcome, BatchSize, _jitter);
+                        else
+                        {
+                            var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize, _maxAttempts, cancellationToken);
+                            delay = NextDelay(outcome, BatchSize, _jitter);
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -148,7 +158,9 @@ namespace BifrostQL.Core.Modules.Cdc
         {
             if (outcome.FailedAttempts is int attempts)
                 return ComputeBackoff(attempts, jitter(), BaseBackoff, MaxBackoff);
-            return outcome.Delivered >= batchSize ? TimeSpan.Zero : PollInterval;
+            // Rows the subscription routed to nobody were stamped too: they used up batch
+            // slots, so a batch full of them still means more rows are queued.
+            return outcome.Delivered + outcome.Consumed >= batchSize ? TimeSpan.Zero : DefaultPollInterval;
         }
 
         private bool _warnedMultiEndpoint;
@@ -182,6 +194,26 @@ namespace BifrostQL.Core.Modules.Cdc
                 _logger?.LogDebug("CDC outbox dispatcher idle: no database connection configured yet.");
                 return (null, null);
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The endpoint's model did not load (a database provider not registered, the
+                // database down). That is not a drain failure, and this loop runs on every host,
+                // CDC or not: name the cause once per failing streak, then retry quietly. The
+                // GraphQL endpoint reports the same failure on each request.
+                if (!_modelLoadFailing)
+                {
+                    _modelLoadFailing = true;
+                    _logger?.LogError(ex,
+                        "CDC outbox dispatcher could not load the endpoint's model; it retries every " +
+                        "pass and logs again only after a load succeeds.");
+                }
+                else
+                {
+                    _logger?.LogDebug(ex, "CDC outbox dispatcher: the endpoint's model still does not load.");
+                }
+                return (null, null);
+            }
+            _modelLoadFailing = false;
             if (inputs is null)
                 return (null, null);
 
@@ -245,6 +277,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // recirculates on the next poll, then dropped from this pass. Redaction of the
             // delivered rows' payloads happens per-row in the delivery loop below.
             var subscription = CdcSubscription.FromModel(model);
+            var consumed = 0;
             if (subscription.Active)
             {
                 var routable = new List<Dictionary<string, object?>>(rows.Count);
@@ -256,6 +289,7 @@ namespace BifrostQL.Core.Modules.Cdc
                     if (!subscription.Delivers(aggregate, rowTenant))
                     {
                         await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                        consumed++;
                         continue;
                     }
                     routable.Add(row);
@@ -366,7 +400,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // Feed the SOONEST-eligible failing key into the backoff so the loop retries as
             // soon as the least-delayed key is due; null when the pass had no failures.
             var failedAttempts = failedAttemptCounts.Count == 0 ? (int?)null : failedAttemptCounts.Min();
-            return new DrainOutcome(delivered, failedAttempts);
+            return new DrainOutcome(delivered, failedAttempts, consumed);
         }
 
         /// <summary>
@@ -548,11 +582,12 @@ namespace BifrostQL.Core.Modules.Cdc
 
     /// <summary>
     /// The result of one <see cref="OutboxDispatcher.DrainOnceAsync"/> pass. <see cref="Delivered"/>
-    /// counts stamped rows; <see cref="FailedAttempts"/> is the post-increment attempt count of
+    /// counts rows delivered to the sink; <see cref="Consumed"/> counts rows the subscription
+    /// routed to nobody (stamped without delivery); <see cref="FailedAttempts"/> is the post-increment attempt count of
     /// the row that hit a transient failure (null when the pass had none), which the loop feeds
     /// into <see cref="OutboxDispatcher.ComputeBackoff"/>.
     /// </summary>
-    internal readonly record struct DrainOutcome(int Delivered, int? FailedAttempts)
+    internal readonly record struct DrainOutcome(int Delivered, int? FailedAttempts, int Consumed = 0)
     {
         public static readonly DrainOutcome Idle = new(0, null);
     }

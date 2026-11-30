@@ -21,9 +21,10 @@ namespace BifrostQL.Server.Resp
         /// Adds the RESP front door. The host must separately register an
         /// <see cref="IRespCredentialStore"/> (the identity source AUTH authenticates against) —
         /// a hard requirement, resolved fail-fast at startup, so an auth-required port can never
-        /// come up without an identity source. Data command handlers
-        /// (<see cref="IRespCommandHandler"/>) are registered separately by later slices and are
-        /// picked up automatically by the connection handler's dispatch table.
+        /// come up without an identity source. It also registers the built-in command handlers: GET,
+        /// MGET, EXISTS, TYPE, HGETALL, HGET, SCAN, and the SET, HSET, DEL and MSET write commands.
+        /// Any other <see cref="IRespCommandHandler"/> registered in DI joins the connection
+        /// handler's dispatch table.
         /// </summary>
         public static IServiceCollection AddBifrostResp(this IServiceCollection services, Action<RespWireOptions> configure)
         {
@@ -66,7 +67,7 @@ namespace BifrostQL.Server.Resp
             // through IQueryIntentExecutor under the session identity so only visible PKs are emitted.
             services.AddSingleton<IRespCommandHandler, RespScanCommandHandler>();
 
-            // Slice-5 WRITE commands (SET/HSET/DEL) route through IMutationIntentExecutor under the
+            // Slice-5 WRITE commands (SET/MSET/HSET/DEL) route through IMutationIntentExecutor under the
             // session identity, so the full mutation transformer chain (tenant scoping, audit actor,
             // soft-delete, field-encryption-on-write, CDC/history hooks) is unskippable. They are gated
             // OFF BY DEFAULT: each handler refuses with a clean -ERR and executes nothing unless the

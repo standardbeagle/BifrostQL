@@ -5,6 +5,7 @@ namespace BifrostQL.Mcp
 {
     public static class DeclarativeToolServiceCollectionExtensions
     {
+        /// <summary>Registers a declarative MCP tool document read from <paramref name="filePath"/> at host start.</summary>
         public static IServiceCollection AddBifrostMcpTools(
             this IServiceCollection services,
             string filePath)
@@ -20,6 +21,10 @@ namespace BifrostQL.Mcp
             string description = "stream")
             => services.AddBifrostMcpTools(new StreamDeclarativeToolDocumentSource(openStream, description));
 
+        /// <summary>
+        /// Registers a declarative MCP tool document from <paramref name="source"/>. Nothing is read at
+        /// registration; the document loads at host start.
+        /// </summary>
         public static IServiceCollection AddBifrostMcpTools(
             this IServiceCollection services,
             IDeclarativeToolDocumentSource source)

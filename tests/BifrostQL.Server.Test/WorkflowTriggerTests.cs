@@ -157,6 +157,27 @@ public class WorkflowTriggerTests
         runner.Runs[0].Inputs.Should().ContainKey("scheduledAt");
     }
 
+    [Fact]
+    public async Task Scheduler_IntervalWorkflow_RunsOnlyOncePerInterval_WhileRunOnTickRunsEveryTick()
+    {
+        // intervalSeconds used to only mark a workflow as scheduled: every tick ran it, so a host
+        // ticking each minute ran an hourly job sixty times an hour.
+        var runner = new CapturingWorkflowRunner();
+        var workflows = WorkflowMap(
+            Workflow("hourly", "scheduled", """{ "intervalSeconds": 3600 }"""),
+            Workflow("every-tick", "scheduled", """{ "runOnTick": true }"""));
+        var scheduler = new WorkflowScheduler(new WorkflowTriggerHost(workflows, runner));
+        var start = new DateTimeOffset(2026, 5, 16, 12, 0, 0, TimeSpan.Zero);
+
+        await scheduler.TickAsync(start);                    // first tick: both run
+        await scheduler.TickAsync(start.AddMinutes(1));      // inside the hour: only every-tick
+        await scheduler.TickAsync(start.AddMinutes(59));     // still inside
+        await scheduler.TickAsync(start.AddHours(1));        // interval elapsed: hourly runs again
+
+        runner.Runs.Count(r => r.Workflow.Name == "hourly").Should().Be(2);
+        runner.Runs.Count(r => r.Workflow.Name == "every-tick").Should().Be(4);
+    }
+
     private static IReadOnlyDictionary<string, WorkflowDefinition> WorkflowMap(params WorkflowDefinition[] workflows)
         => workflows.ToDictionary(w => w.Name, StringComparer.OrdinalIgnoreCase);
 

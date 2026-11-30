@@ -64,11 +64,11 @@ public sealed record VisibleTable
 /// an introspection surface must be filtered by the SAME authorization as its data path,
 /// fail-closed).
 ///
-/// <para><b>It decides nothing itself.</b> It calls <see cref="PolicyEvaluator.CanAct"/> with
+/// <para><b>It decides nothing itself.</b> It calls <see cref="PolicyEvaluator.CanAct(TablePolicy, PolicyAction, AppIdentity)"/> with
 /// <see cref="PolicyAction.Read"/> over <see cref="PolicyConfigCollector.FromTable"/> for tables,
 /// and <see cref="PolicyEvaluator.IsColumnAllowed"/> with <see cref="PolicyDirection.Read"/> for
 /// columns, under the identity reconstructed by the shared
-/// <see cref="PolicyIdentity.FromUserContext"/> — the same evaluator, over the same policy, that
+/// <see cref="PolicyIdentity.FromUserContext(IDictionary{string, object?})"/> — the same evaluator, over the same policy, that
 /// the query path enforces. It is a single funnel, never a second, weaker "it's just metadata"
 /// rule. Adapters render the result into their own catalog/proto/EDMX/tool-document/overlay
 /// shape; no wire formatting lives here.</para>
@@ -210,7 +210,10 @@ public static class SchemaReadVisibility
         return Find(candidates, link.ChildTable) is { } child
             && Find(candidates, link.ParentTable) is { } parent
             && child.HasColumns(link.ChildIds)
-            && parent.HasColumns(link.ParentIds);
+            && parent.HasColumns(link.ParentIds)
+            // A polymorphic link also names its discriminator column (on the child), which
+            // _dbSchema publishes as polymorphicTypeColumn.
+            && (link.TypePredicate is not { } discriminator || child.HasColumn(discriminator.Column.DbName));
     }
 
     /// <summary>

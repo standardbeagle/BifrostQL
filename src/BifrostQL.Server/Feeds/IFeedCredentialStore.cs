@@ -15,7 +15,7 @@ namespace BifrostQL.Server.Feeds
     /// <item>An unknown, revoked-at-source, or otherwise unresolvable token resolves to <c>null</c>
     /// (auth fails closed). It NEVER returns an ambient/anonymous identity to stand in for a failed
     /// lookup.</item>
-    /// <item>The <paramref name="token"/> value must never be logged, echoed, or used as a cache key
+    /// <item>The <c>token</c> value must never be logged, echoed, or used as a cache key
     /// by an implementation (token values never leave this boundary).</item>
     /// </list>
     /// </summary>

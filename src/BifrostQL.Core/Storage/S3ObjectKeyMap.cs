@@ -16,13 +16,17 @@ public sealed record FileObjectAddress(ColumnDto Column, IReadOnlyList<object?> 
 /// and Bifrost (table, file column, row) coordinates.
 ///
 /// <para><b>Bucket = table.</b> The bucket name is the table's database name
-/// lowercased, because S3 bucket names are lowercase. Lowercasing is the ONLY
-/// normalization applied, and its collisions are <i>detected, not collapsed</i>:
-/// two tables differing only by case make that bucket ambiguous and
-/// <see cref="ResolveBucket"/> throws rather than silently exposing one of them.
-/// A table whose lowercased name is not a legal bucket name is honestly rejected
-/// (it is simply not addressable over S3) rather than rewritten into some other
-/// name that could collide with a different table.</para>
+/// lowercased, because S3 bucket names are lowercase, with each <c>_</c> written as
+/// <c>-</c>, because <c>_</c> is not legal in a bucket name (<c>order_items</c> is
+/// bucket <c>order-items</c>). Those are the ONLY normalizations applied, and their
+/// collisions are <i>detected, not collapsed</i>: two tables that translate to the same
+/// bucket (<c>Docs</c> and <c>docs</c>, or <c>a_b</c> and <c>A_B</c>) make that bucket
+/// ambiguous and <see cref="ResolveBucket"/> throws rather than silently exposing one of
+/// them. A table whose lowercased name is already exactly the bucket
+/// (<c>order-items</c>) keeps it: the <c>_</c>-translated table (<c>order_items</c>) is
+/// then not addressable, so a bucket that resolved before still resolves to the same
+/// table. A table whose translated name is still not a legal bucket name is honestly
+/// rejected (it is simply not addressable over S3).</para>
 ///
 /// <para><b>Key = <c>{column}/{pk0}/{pk1}/…</c></b>, each component escaped with
 /// <see cref="Escape"/>. Injectivity: <see cref="Escape"/> is a standard
@@ -51,14 +55,16 @@ public static class S3ObjectKeyMap
     private const int MaxBucketNameLength = 63;
 
     /// <summary>
-    /// The bucket name addressing <paramref name="table"/>. Throws when the
-    /// table's name is not a legal S3 bucket name once lowercased.
+    /// The bucket name addressing <paramref name="table"/>: its name lowercased with
+    /// <c>_</c> written as <c>-</c>. Throws when that is not a legal S3 bucket name.
+    /// Whether the table actually holds the bucket in a given model (another table may
+    /// own the same name exactly) is <see cref="ResolveBucket"/>'s answer.
     /// </summary>
     public static string BucketNameFor(IDbTable table)
     {
         ArgumentNullException.ThrowIfNull(table);
 
-        var bucket = table.DbName.ToLowerInvariant();
+        var bucket = TranslatedBucketName(table.DbName);
         if (!IsLegalBucketName(bucket))
             throw new InvalidOperationException(
                 $"Table '{table.DbName}' is not addressable as an S3 bucket: '{bucket}' is not a legal bucket name " +
@@ -67,6 +73,8 @@ public static class S3ObjectKeyMap
 
         return bucket;
     }
+
+    private static string TranslatedBucketName(string dbName) => dbName.ToLowerInvariant().Replace('_', '-');
 
     /// <summary>
     /// Resolves the table a bucket addresses. Unknown buckets and buckets made
@@ -80,9 +88,16 @@ public static class S3ObjectKeyMap
         if (string.IsNullOrWhiteSpace(bucket) || !IsLegalBucketName(bucket))
             throw new InvalidOperationException($"'{bucket}' is not a legal S3 bucket name.");
 
+        // A table whose own lowercased name is the bucket owns it; only when none does is
+        // the '_'-translated name consulted, so the translation never re-routes a bucket
+        // that already resolved.
         var matches = model.Tables
             .Where(t => string.Equals(t.DbName.ToLowerInvariant(), bucket, StringComparison.Ordinal))
             .ToList();
+        if (matches.Count == 0)
+            matches = model.Tables
+                .Where(t => string.Equals(TranslatedBucketName(t.DbName), bucket, StringComparison.Ordinal))
+                .ToList();
 
         if (matches.Count > 1)
             throw new InvalidOperationException(

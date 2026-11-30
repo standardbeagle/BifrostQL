@@ -140,9 +140,10 @@ namespace BifrostQL.Core.Modules.Retention
         }
 
         /// <summary>
-        /// The polling loop. Resolves every endpoint's model/connection lazily each pass, stops
-        /// entirely when no endpoint opts any table into retention (a non-retention host pays
-        /// nothing), and runs one bounded purge pass per interval. Runs until <paramref name="cancellationToken"/> is signalled;
+        /// The polling loop. Resolves every endpoint's model/connection lazily each pass, idles
+        /// (without database access) while no endpoint opts any table into retention, so a reload
+        /// that adds <c>retain</c>/<c>ttl</c> is picked up on the next pass, and runs one bounded
+        /// purge pass per interval. Runs until <paramref name="cancellationToken"/> is signalled;
         /// never throws to the caller.
         /// </summary>
         public async Task RunAsync(CancellationToken cancellationToken)
@@ -156,13 +157,17 @@ namespace BifrostQL.Core.Modules.Retention
                         var plan = PlanPhysicalTables(await LoadEndpointsAsync(_pathCache));
                         if (!plan.Any(p => p.DeclaresRetention))
                         {
-                            // No endpoint opts any table into retain/ttl on this host: stop the loop
-                            // so a non-retention host does no further work.
+                            // No endpoint opts any table into retain/ttl on the CURRENT models: idle
+                            // this pass without touching the database, but keep the loop alive. A
+                            // schema or metadata reload can add retention later, and the next pass
+                            // must see it; a non-retention host pays one cached model lookup per
+                            // poll interval.
                             _logger?.LogDebug("Retention purge idle: no table declares 'retain' or 'ttl'.");
-                            return;
                         }
-
-                        await SweepAsync(plan, cancellationToken, dryRun: false);
+                        else
+                        {
+                            LogPassSummary(await SweepAsync(plan, cancellationToken, dryRun: false));
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -184,6 +189,19 @@ namespace BifrostQL.Core.Modules.Retention
                     break;
                 }
             }
+        }
+
+        // The background loop has no caller to hand the outcome to, so each pass reports it on
+        // the log: Information normally, Warning when a row or a sweep failed this pass.
+        private void LogPassSummary(RetentionPurgeOutcome outcome)
+        {
+            if (_logger is null)
+                return;
+            var level = outcome.RowsFailed > 0 || outcome.SweepsFailed > 0 ? LogLevel.Warning : LogLevel.Information;
+            _logger.Log(level,
+                "Retention purge pass finished: {TablesSwept} tables swept, {RowsPurged} rows purged, " +
+                "{TablesSkipped} tables skipped, {RowsFailed} rows failed, {SweepsFailed} sweeps failed.",
+                outcome.TablesSwept, outcome.RowsPurged, outcome.TablesSkipped, outcome.RowsFailed, outcome.SweepsFailed);
         }
 
         /// <summary>
@@ -445,8 +463,8 @@ namespace BifrostQL.Core.Modules.Retention
             {
                 var deleteContext = BuildTenantContext(model, tenantColumn, tenantValue);
                 // Grant EXACTLY the table's declared hard-delete role (nothing broader) so the
-                // pipeline's role gate authorizes the system purge; a table with no declared role
-                // needs none.
+                // pipeline's role gate authorizes the system purge. A table with no declared role
+                // refuses every hard delete, so model load requires the role on a retain table.
                 if (!string.IsNullOrWhiteSpace(hardRole))
                     deleteContext["roles"] = new[] { hardRole };
                 // Mark this delete an erasure so the change-history writer tombstones the trail

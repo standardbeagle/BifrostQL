@@ -2,7 +2,8 @@ namespace BifrostQL.Server.Auth
 {
     /// <summary>
     /// The local-auth second-factor subtype of <see cref="ProtocolAuthAttemptLimiter"/>. Every code or
-    /// recovery code presented (login step two, enrollment confirm, disable, regenerate) is counted
+    /// recovery code presented (login step two, enrollment confirm, disable, regenerate), and every
+    /// enrollment start, is counted
     /// against its client IP and the account it targets BEFORE the code is checked. Its own instance
     /// and budget, separate from <see cref="LocalLoginRateLimiter"/>, so password guessing cannot
     /// spend the code budget and the reverse. Wrong codes also count toward the account lockout.

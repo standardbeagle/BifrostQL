@@ -233,7 +233,7 @@ public sealed class OperationIdConfigValidationTests : IAsyncLifetime
     // would refuse them on every pass.
     [Theory]
     [InlineData("ttl", "main.ledger { operation-id: required; ttl: 1d after created_at }")]
-    [InlineData("retain", "main.ledger { operation-id: required; soft-delete: deleted_at; retain: 30d }")]
+    [InlineData("retain", "main.ledger { operation-id: required; soft-delete: deleted_at; soft-delete-hard-role: purger; retain: 30d }")]
     [InlineData("deferrable", "main.ledger { operation-id: required; deferrable: enabled; undo-window: 1h }")]
     [InlineData("encrypt", "main.ledger { operation-id: required }", "main.ledger.secret { encrypt: aes-256-gcm; key-ref: config:pii }")]
     [InlineData("chat-conversations", "main.ledger { operation-id: required; chat-conversations: enabled }")]
@@ -250,7 +250,7 @@ public sealed class OperationIdConfigValidationTests : IAsyncLifetime
 
     [Theory]
     [InlineData("main.ledger { operation-id: optional; ttl: 1d after created_at }")]
-    [InlineData("main.ledger { operation-id: optional; soft-delete: deleted_at; retain: 30d }")]
+    [InlineData("main.ledger { operation-id: optional; soft-delete: deleted_at; soft-delete-hard-role: purger; retain: 30d }")]
     [InlineData("main.ledger { operation-id: optional }", "main.ledger.secret { encrypt: aes-256-gcm; key-ref: config:pii }")]
     [InlineData("main.ledger { operation-id: optional; deferrable: enabled; undo-window: 1h }")]
     [InlineData("main.ledger { operation-id: optional; chat-conversations: enabled }")]

@@ -6,7 +6,7 @@ namespace BifrostQL.Server.S3
     /// maps it to the matching S3 XML error envelope (<see cref="Code"/>/<see cref="HttpStatus"/>);
     /// every other exception is treated as internal and mapped to a generic sanitized
     /// "InternalError" response instead of being forwarded verbatim (see
-    /// .claude/rules/protocol-adapter-security.md invariants 1 and 3). <see cref="Message"/>
+    /// .claude/rules/protocol-adapter-security.md invariants 1 and 3). <see cref="Exception.Message"/>
     /// on instances of this type is therefore curated to never carry credentials, canonical
     /// strings, request paths, or tenant data.
     /// </summary>

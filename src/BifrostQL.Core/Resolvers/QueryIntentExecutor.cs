@@ -173,7 +173,11 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
         // Engine self-metrics (Prometheus slice-5): resolve the singleton when a scrape surface is
         // registered so intent (adapter) reads record their outcome + transformer duration; null
         // otherwise (no scrape surface configured) and the manager records nothing.
-        var manager = new SqlExecutionManager(model, schema, _transformerService, _observers, _engineMetrics.Value);
+        // The same module set a GraphQL read gets: the stamped profile, or the system default
+        // profile when the transport stamped none (application-band modules off).
+        var transformers = _transformerService.ForProfile(
+            BifrostProfile.FromUserContext(intent.UserContext) ?? BifrostProfile.SystemDefault);
+        var manager = new SqlExecutionManager(model, schema, transformers, _observers, _engineMetrics.Value);
         // The key manager (when registered) lets the seam's decrypt/mask projector
         // resolve encrypted columns per the caller's roles — same policy as GraphQL
         // reads. Absent, encrypted values redact; ciphertext never leaves the seam.

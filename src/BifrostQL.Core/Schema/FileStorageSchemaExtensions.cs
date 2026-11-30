@@ -21,18 +21,20 @@ type FileUploadResult {
     originalName: String
     contentType: String
     size: Int
-    uploadedAt: String
+    uploadedAt: DateTime
 }
 
-# File download result type
+# File download result type. uploadedAt and expiresAt are DateTime (UTC): the
+# resolvers hold DateTime values, which the String scalar refused to serialize,
+# so selecting either field answered null with INVALID_OPERATION.
 type FileDownloadResult {
     fileKey: String
     originalName: String
     contentType: String
     size: Int
     accessUrl: String
-    uploadedAt: String
-    expiresAt: String
+    uploadedAt: DateTime
+    expiresAt: DateTime
 }
 
 # File metadata stored in database columns
@@ -43,7 +45,7 @@ type FileMetadata {
     size: Int!
     bucketName: String
     providerType: String
-    uploadedAt: String!
+    uploadedAt: DateTime!
 }
 
 # Storage bucket configuration

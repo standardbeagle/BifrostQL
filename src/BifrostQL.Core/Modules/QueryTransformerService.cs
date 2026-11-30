@@ -26,6 +26,13 @@ public interface IQueryTransformerService
         GqlObjectQuery query,
         IDbModel model,
         IDictionary<string, object?> userContext);
+
+    /// <summary>
+    /// This service narrowed to <paramref name="profile"/>'s module set
+    /// (<see cref="BifrostProfileRegistry.FilterBy(IFilterTransformers, BifrostProfile)"/>).
+    /// An implementation with no profile-toggleable modules returns itself.
+    /// </summary>
+    IQueryTransformerService ForProfile(BifrostProfile profile) => this;
 }
 
 public sealed class QueryTransformerService : IQueryTransformerService
@@ -43,6 +50,9 @@ public sealed class QueryTransformerService : IQueryTransformerService
         _filterTransformers = filterTransformers;
         _keyManager = keyManager;
     }
+
+    public IQueryTransformerService ForProfile(BifrostProfile profile)
+        => new QueryTransformerService(BifrostProfileRegistry.FilterBy(_filterTransformers, profile), _keyManager);
 
     /// <summary>
     /// Loads the original (version 1) DEK of every key-ref a blind-indexed column names, so
@@ -571,9 +581,9 @@ public sealed class QueryTransformerService : IQueryTransformerService
                 { ErrorCode = BifrostExecutionError.AccessDeniedCode };
         }
 
-        // Computed columns: a computed column whose declared inputs include a
-        // masked column is itself masked; one whose inputs cannot be named (no
-        // declared dependencies) is refused outright whenever its table masks
+        // Computed columns: a computed column whose inputs (declared dependencies
+        // and expression-tree columns) include a masked column is itself masked;
+        // one whose inputs cannot be named is refused outright whenever its table masks
         // anything — projecting it could evaluate over the denied value.
         if (query.DbTable is not null
             && maskedByTable.TryGetValue(query.DbTable, out var tableMask)
@@ -584,11 +594,10 @@ public sealed class QueryTransformerService : IQueryTransformerService
             {
                 if (column.ComputedColumn is null)
                     continue;
-                if (column.ComputedColumn.Dependencies.Count == 0)
+                var inputs = column.ComputedColumn.InputColumns(query.DbTable);
+                if (inputs.Count == 0)
                     throw new BifrostExecutionError(maskedPredicateMessage)
                     { ErrorCode = BifrostExecutionError.AccessDeniedCode };
-                var inputs = column.ComputedColumn.Dependencies
-                    .Select(d => ComputedColumnDefinition.ResolveDependencyColumn(query.DbTable, d));
                 if (inputs.Any(expanded.Contains))
                     expanded.Add(column.DbDbName);
             }
@@ -612,7 +621,7 @@ public sealed class QueryTransformerService : IQueryTransformerService
     /// Recursively walks a filter tree collecting the columns it references,
     /// attributing each to the table it actually lives on. The leaf-vs-traversal
     /// decision uses <see cref="TableFilter.IsLeafColumnPredicate"/> — the SAME
-    /// predicate <see cref="TableFilter.RenderParts"/> uses to decide whether to
+    /// predicate <see cref="TableFilter.RenderParts(IDbModel, ISqlDialect, SqlParameterCollection, string?)"/> uses to decide whether to
     /// emit a WHERE comparison or a relationship INNER JOIN. A leaf names a column
     /// on <paramref name="table"/>; anything else means <c>ColumnName</c> is a
     /// <see cref="IDbTable.SingleLinks"/> relationship name into another table, so
@@ -655,7 +664,7 @@ public sealed class QueryTransformerService : IQueryTransformerService
 
     /// <summary>
     /// Resolves a filter/sort column reference to its DB name, tolerant of both
-    /// name spaces exactly like <see cref="TableFilter.RenderParts"/>: user
+    /// name spaces exactly like <see cref="TableFilter.RenderParts(IDbModel, ISqlDialect, SqlParameterCollection, string?)"/>: user
     /// filters/sorts key by GraphQL name, but security transformers build
     /// filters keyed by the raw DB column name.
     /// </summary>
@@ -691,9 +700,12 @@ public sealed class QueryTransformerService : IQueryTransformerService
         if (column.ComputedColumn == null)
             yield break;
 
-        var dependencies = column.ComputedColumn.Dependencies.Count == 0
+        // Declared dependencies plus every column an expression tree reads: a tree column left
+        // out of Dependencies is still guarded.
+        var inputs = column.ComputedColumn.InputColumns(table);
+        var dependencies = inputs.Count == 0
             ? table.KeyColumns.Select(c => c.DbName)
-            : column.ComputedColumn.Dependencies.Select(d => ComputedColumnDefinition.ResolveDependencyColumn(table, d));
+            : inputs;
 
         foreach (var dependency in dependencies)
             yield return dependency;

@@ -30,7 +30,11 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
     /// </summary>
     public static class VisualQueryBuilder
     {
-        /// <summary>Hard cap on returned rows; mirrors RawSqlExecutor's default.</summary>
+        /// <summary>
+        /// Hard cap on returned rows. Pass it as the executor's <c>maxRows</c>: when the spec's
+        /// row limit is absent or above the cap, the built SQL asks for <c>MaxRows + 1</c> rows so
+        /// the executor sees the sentinel row and reports the result as truncated.
+        /// </summary>
         public const int MaxRows = 1000;
 
         public static VisualQueryResult Build(VisualQuerySpec spec, IDbModel model, ISqlDialect dialect)
@@ -261,9 +265,13 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
                 orderExprs.Add(ctx.ColumnRef(c.Table, c.Column) + dir);
             }
 
-            var limit = ctx.Spec.RowLimit is int r
-                ? (r <= 0 ? MaxRows : Math.Min(r, MaxRows))
-                : MaxRows;
+            // A row limit under the cap is the caller's own window: exactly that many rows, and
+            // reaching it is not truncation. With no limit (or one the cap clamps), fetch one row
+            // past the cap: the executor, capped at MaxRows, reads that sentinel row and reports
+            // truncated. Querying exactly MaxRows would make truncation undetectable.
+            var limit = ctx.Spec.RowLimit is int r && r > 0 && r <= MaxRows
+                ? r
+                : MaxRows + 1;
 
             // The dialect owns ORDER BY + OFFSET/FETCH vs LIMIT/OFFSET differences,
             // and (for SQL Server) supplies a default ORDER BY when none is given.

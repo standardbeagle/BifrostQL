@@ -2,7 +2,7 @@ namespace BifrostQL.Core.QueryModel;
 
 /// <summary>
 /// The portable column kinds a dialect maps to its concrete storage type when
-/// provisioning an internal table (see <see cref="ISqlDialect.CreateTableIfNotExistsSql"/>).
+/// provisioning an internal table (see <c>ISqlDialect.CreateTableIfNotExistsSql</c>).
 /// Deliberately minimal — only what Bifrost's own bookkeeping tables need.
 /// </summary>
 public enum SqlColumnKind

@@ -62,7 +62,7 @@ public sealed class S3ObjectKeyMapTests
     }
 
     [Theory]
-    [InlineData("order_items")]  // '_' is not legal in an S3 bucket name
+    [InlineData("__x")]          // '_' becomes '-', and a name must still start alphanumeric
     [InlineData("ab")]           // shorter than the 3-character minimum
     [InlineData("-leading")]     // must start alphanumeric
     [InlineData("trailing-")]    // must end alphanumeric
@@ -92,6 +92,42 @@ public sealed class S3ObjectKeyMapTests
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*ambiguous*");
+    }
+
+    [Fact]
+    public void A_table_with_underscores_is_addressable_with_dashes()
+    {
+        // Regression: '_' is not legal in a bucket name and lowercasing was the only
+        // normalization, so order_items (the commonest table-name shape) could not be
+        // addressed over S3 at all.
+        var table = Table("Order_Items", Column("id", isPrimaryKey: true, dataType: "int"), FileColumn);
+        var model = Model(table);
+
+        S3ObjectKeyMap.BucketNameFor(table).Should().Be("order-items");
+        S3ObjectKeyMap.ResolveBucket(model, "order-items").Should().BeSameAs(table);
+    }
+
+    [Fact]
+    public void A_table_already_named_with_dashes_keeps_its_bucket()
+    {
+        // The translation must never re-route a bucket that resolved before it existed.
+        var dashed = Table("order-items", Column("id", isPrimaryKey: true, dataType: "int"), FileColumn);
+        var underscored = Table("order_items", Column("id", isPrimaryKey: true, dataType: "int"), FileColumn);
+        var model = Model(underscored, dashed);
+
+        S3ObjectKeyMap.ResolveBucket(model, "order-items").Should().BeSameAs(dashed);
+    }
+
+    [Fact]
+    public void Two_underscored_tables_on_one_bucket_are_ambiguous()
+    {
+        var model = Model(
+            Table("order_items", Column("id", isPrimaryKey: true, dataType: "int"), FileColumn),
+            Table("Order_Items", Column("id", isPrimaryKey: true, dataType: "int"), FileColumn));
+
+        var act = () => S3ObjectKeyMap.ResolveBucket(model, "order-items");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*ambiguous*");
     }
 
     [Fact]

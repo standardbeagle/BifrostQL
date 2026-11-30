@@ -51,17 +51,18 @@ public class NamedProfileWriteFilterTests
     }
 
     [Fact]
-    public void NoProfileStamped_RetainsEveryTransformer()
+    public void NoProfileStamped_RunsUnderTheSystemDefaultProfile()
     {
-        // A transport that never stamped a profile (no key present) must leave the full
-        // set active — fail-closed for writes: keeping a guard can only tighten a mutation.
+        // A transport that never stamped a profile (the protocol adapters) runs under the
+        // system default profile, like a GraphQL request that names none: every guard below
+        // the application floor stays, and the opt-in application module is off.
         var filtered = BifrostProfileRegistry.FilterBy(MutationSource(), UserContextWith(null));
 
         filtered.Should().Contain(t => t is TenantMutationTransformer);
         filtered.Should().Contain(t => t is SoftDeleteMutationTransformer);
         filtered.Should().Contain(t => t is ExtendedServerValidationTransformer);
-        filtered.Should().Contain(t => t is AppMutationTransformer,
-            "with no profile the write path must not strip anything");
+        filtered.Should().NotContain(t => t is AppMutationTransformer,
+            "an unstamped write gets the same module set as a GraphQL write that names no profile");
     }
 
     [Fact]

@@ -897,7 +897,7 @@ namespace BifrostQL.Server
 
         /// <summary>
         /// Reads the request body as JSON, bounded at <paramref name="maxBytes"/> —
-        /// an over-cap declared or actual body is <paramref name="tooLarge"/> (413 at
+        /// an over-cap declared or actual body is <c>TooLarge</c> (413 at
         /// the endpoint) and is never fully materialized. An empty body reads as a
         /// null body (the create route's title is optional); malformed JSON reports
         /// the caller error.

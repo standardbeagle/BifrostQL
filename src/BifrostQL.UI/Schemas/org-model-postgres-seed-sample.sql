@@ -14,11 +14,11 @@
 -- roles, permissions.
 --
 --   Tenant-scoped tables (carry tenant-filter + auto-filter):
---     app_users                { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     organization_memberships { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     invitations              { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     audit_log                { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     tenants                  { auto-filter: tenant_id:tenant_ids }   -- row is the tenant itself, filter on its own id
+--     *.app_users                { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.organization_memberships { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.invitations              { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.audit_log                { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.tenants                  { auto-filter: tenant_id:tenant_ids }   -- row is the tenant itself, filter on its own id
 --
 --   Global lookup tables (un-scoped — do NOT add tenant-filter/auto-filter):
 --     roles
@@ -33,7 +33,7 @@
 -- the other application tables, so audit entries are queryable through Bifrost
 -- and filtered to the caller's organizations. Recommend also write-denying it
 -- to clients so only server-side workflow endpoints can append rows:
---     audit_log { policy-actions: read }   -- read-only through generated CRUD
+--     *.audit_log { policy-actions: read }   -- read-only through generated CRUD
 
 CREATE TABLE tenants (
     tenant_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

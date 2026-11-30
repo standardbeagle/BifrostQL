@@ -243,7 +243,8 @@ public sealed class VisualQueryBuilderTests
 
         var result = VisualQueryBuilder.Build(spec, TwoTableModel(), SqliteDialect.Instance);
 
-        result.Sql.Should().Contain($"LIMIT {VisualQueryBuilder.MaxRows}");
+        // One row past the cap: the sentinel the executor needs to report truncation.
+        result.Sql.Should().MatchRegex($@"\bLIMIT {VisualQueryBuilder.MaxRows + 1}\b");
         result.Sql.Should().NotContain("99999");
     }
 

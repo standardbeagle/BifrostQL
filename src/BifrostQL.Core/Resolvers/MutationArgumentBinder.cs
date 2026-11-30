@@ -93,12 +93,12 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// <see cref="ErrorCode"/> for a write whose primary key is incomplete.
+        /// <see cref="BifrostExecutionError.ErrorCode"/> for a write whose primary key is incomplete.
         /// </summary>
         public const string PartialPrimaryKeyCode = "PARTIAL_PRIMARY_KEY";
 
         /// <summary>
-        /// <see cref="ErrorCode"/> for an update that supplies no non-key column.
+        /// <see cref="BifrostExecutionError.ErrorCode"/> for an update that supplies no non-key column.
         /// </summary>
         public const string NoUpdateColumnsCode = "NO_UPDATE_COLUMNS";
 

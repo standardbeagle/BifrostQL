@@ -88,12 +88,6 @@ importers:
       radix-ui:
         specifier: ^1.8.1
         version: 1.8.1(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      react:
-        specifier: ^18.3.1
-        version: 18.3.1
-      react-dom:
-        specifier: ^18.3.1
-        version: 18.3.1(react@18.3.1)
       tailwind-merge:
         specifier: ^3.7.1
         version: 3.7.1
@@ -149,6 +143,12 @@ importers:
       jsdom:
         specifier: ^31.0.1
         version: 31.0.1
+      react:
+        specifier: ^18.3.1
+        version: 18.3.1
+      react-dom:
+        specifier: ^18.3.1
+        version: 18.3.1(react@18.3.1)
       storybook:
         specifier: ^10.6.9
         version: 10.6.9(@types/react@18.3.31)(prettier@3.10.1)(react@18.3.1)

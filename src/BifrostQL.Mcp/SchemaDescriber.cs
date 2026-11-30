@@ -73,7 +73,7 @@ namespace BifrostQL.Mcp
 
         /// <summary>
         /// Builds the <c>bifrost_describe_table</c> payload for
-        /// <paramref name="table"/>: columns with types/keys, foreign keys in both
+        /// <paramref name="visibleTable"/>: columns with types/keys, foreign keys in both
         /// directions, and metadata-derived behavior notes.
         /// </summary>
         public static JsonObject BuildTableDescription(

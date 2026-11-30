@@ -4,7 +4,7 @@ namespace BifrostQL.Core.QueryModel
     /// The single canonical set of BifrostQL filter-operator tokens (the GraphQL
     /// <c>_eq</c>, <c>_in</c>, <c>_contains</c>, … names). Both SQL builders consume
     /// these constants instead of scattering raw string literals: the query-filter
-    /// path (<see cref="TableFilter.GetSingleFilterParameterized"/>) and the visual
+    /// path (<see cref="TableFilter.GetSingleFilterParameterized(ISqlDialect, SqlParameterCollection, TableFilter.FilterColumnRef, string, object?)"/>) and the visual
     /// query path (<c>VisualQueryBuilder</c>). The negated / pattern variants that
     /// only the query-filter path uses live here too so there is one home for the
     /// whole vocabulary.
@@ -83,8 +83,8 @@ namespace BifrostQL.Core.QueryModel
         public const string Search = "_search";
 
         /// <summary>
-        /// <see cref="Resolvers.BifrostExecutionError.ErrorCode"/> a dialect attaches
-        /// when asked to lower an operator outside this vocabulary. Programmatic
+        /// <see cref="Resolvers.BifrostExecutionError.ErrorCode"/> for a filter that names an operator
+        /// outside this vocabulary; the dialect attaches it instead of guessing. Programmatic
         /// <see cref="TableFilter"/> callers (protocol adapters) classify on it as
         /// retry-with-different-input; a silent fallback to <c>=</c> would match
         /// the wrong rows.

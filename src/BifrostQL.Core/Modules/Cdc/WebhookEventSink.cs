@@ -30,7 +30,7 @@ namespace BifrostQL.Core.Modules.Cdc
     /// one verifiable signature — no downtime, no restart, no dropped deliveries while old and new
     /// secrets overlap.</para>
     ///
-    /// <para><b>Idempotency.</b> The CloudEvents <c>id</c> (<paramref name="idempotencyKey"/>) is
+    /// <para><b>Idempotency.</b> The CloudEvents <c>id</c> (<c>idempotencyKey</c>) is
     /// sent as the <see cref="IdempotencyHeader"/> so at-least-once redelivery is de-dupable at the
     /// receiver.</para>
     ///

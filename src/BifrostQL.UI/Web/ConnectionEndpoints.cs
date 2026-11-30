@@ -12,11 +12,19 @@ namespace BifrostQL.UI.Web
     /// </summary>
     public static class ConnectionEndpoints
     {
+        private static IResult LoopbackOnly() =>
+            Results.Json(new { error = "Database servers can only be listed from this machine.", databases = Array.Empty<string>() },
+                statusCode: StatusCodes.Status403Forbidden);
+
         public static void MapConnectionEndpoints(this WebApplication app, ConnectionState state)
         {
-            // POST /api/databases - Lists available databases on the server
-            app.MapPost("/api/databases", async (ListDatabasesRequest request, CancellationToken ct) =>
+            // POST /api/databases - Lists available databases on the server.
+            // Loopback callers only: it opens a connection to any server a caller names
+            // (or shells out to psql), so under --expose a LAN peer could use the host as
+            // a network prober and credential tester.
+            app.MapPost("/api/databases", async (ListDatabasesRequest request, HttpContext http, CancellationToken ct) =>
             {
+                if (!SqliteEndpoints.IsLoopback(http)) return LoopbackOnly();
                 if (string.IsNullOrWhiteSpace(request.ConnectionString))
                     return Results.BadRequest(new { error = "Connection string is required", databases = Array.Empty<string>() });
 
@@ -50,9 +58,11 @@ namespace BifrostQL.UI.Web
             // GET /api/databases/peer-users - The OS users the peer-auth gate
             // permits, so the connection form defaults to the current user and
             // never offers a value the gate would refuse. Read-only, no state
-            // change — same loopback posture as its siblings.
-            app.MapGet("/api/databases/peer-users", () =>
+            // change. Loopback callers only, like the lister it feeds: the OS user
+            // names are not for the LAN.
+            app.MapGet("/api/databases/peer-users", (HttpContext http) =>
             {
+                if (!SqliteEndpoints.IsLoopback(http)) return LoopbackOnly();
                 var permitted = PsqlDatabaseLister.GetPermittedPsqlUsers();
                 return Results.Ok(new { current = Environment.UserName, permitted });
             });

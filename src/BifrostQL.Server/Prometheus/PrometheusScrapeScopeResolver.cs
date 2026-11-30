@@ -44,15 +44,24 @@ namespace BifrostQL.Server.Prometheus
         private readonly PrometheusScrapeSecurityOptions _options;
         private readonly IBifrostAuthContextFactory _authFactory;
         private readonly ILogger _logger;
+        private readonly IServiceProvider? _services;
 
+        /// <param name="options">The scrape security options holding the service identity.</param>
+        /// <param name="authFactory">The identity projection; the shared default when null.</param>
+        /// <param name="logger">Logs refused projections.</param>
+        /// <param name="services">The host's services. Each projection of the service identity runs
+        /// in its own scope of this provider, so a registered <see cref="IGrantResolver"/> grants the
+        /// scrape identity exactly what it grants that identity on every other front door.</param>
         public PrometheusScrapeScopeResolver(
             PrometheusScrapeSecurityOptions options,
             IBifrostAuthContextFactory? authFactory = null,
-            ILogger<PrometheusScrapeScopeResolver>? logger = null)
+            ILogger<PrometheusScrapeScopeResolver>? logger = null,
+            IServiceProvider? services = null)
         {
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _authFactory = authFactory ?? BifrostAuthContextFactory.Instance;
             _logger = logger ?? (ILogger)NullLogger.Instance;
+            _services = services;
         }
 
         /// <summary>
@@ -79,9 +88,9 @@ namespace BifrostQL.Server.Prometheus
             // Row-scoped from here on: an explicit mode AND a fixed service identity are required.
             var mode = config.SecurityMode;
             if (string.IsNullOrEmpty(mode))
-                // Slice-1 validation already rejects the tenant-filter case at model load; keep the
-                // runtime fail-closed (and covering the policy case, which model-load validation
-                // does not yet check) so a row-scoped metric can never run without an explicit mode.
+                // ModelConfigValidator already rejects both row-scoped spellings (tenant-filter and
+                // policy row-scope) with no mode at model load; keep the runtime fail-closed too, so
+                // a model that skipped validation can never run a row-scoped metric without a mode.
                 return PrometheusMetricScope.Excluded(
                     "row-scoped metric declares no metric-security-mode");
 
@@ -175,7 +184,8 @@ namespace BifrostQL.Server.Prometheus
         /// Projects the configured fixed service principal through the shared auth seam. Returns
         /// null when no service identity is configured, or when the host factory's projection
         /// throws, is null, or holds keys that differ only in case; an authenticated principal
-        /// otherwise yields its full claim projection (tenant/roles/policy keys).
+        /// otherwise yields its full claim projection (tenant/roles/policy keys), with the host's
+        /// <see cref="IGrantResolver"/> grants unioned in as on every other front door.
         /// </summary>
         private async ValueTask<IDictionary<string, object?>?> ProjectServiceIdentityAsync(
             CancellationToken cancellationToken)
@@ -184,9 +194,16 @@ namespace BifrostQL.Server.Prometheus
             if (principal?.Identity?.IsAuthenticated != true)
                 return null;
 
-            var carrier = new DefaultHttpContext { User = principal };
             try
             {
+                // A fresh scope per projection: the grant resolver is scoped, runs afresh on every
+                // scrape (invariant 13), and must not be resolved from the root provider.
+                await using var scope = _services is null
+                    ? (Microsoft.Extensions.DependencyInjection.AsyncServiceScope?)null
+                    : Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.CreateAsyncScope(_services);
+                var carrier = new DefaultHttpContext { User = principal };
+                if (scope is { } s)
+                    carrier.RequestServices = s.ServiceProvider;
                 var projected = await _authFactory.CreateUserContextAsync(
                     carrier, carrier.RequestServices, cancellationToken);
                 // A null projection is no scoping authority, refused like a missing service identity.

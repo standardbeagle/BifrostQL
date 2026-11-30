@@ -169,8 +169,12 @@ public sealed class WorkflowRunner : IWorkflowRunner
                 new WorkflowStepTrace(step.Name, step.Type, false, Error: ex.Message),
                 ex.Code);
         }
-        catch (Exception ex) when (ex is not (ArgumentException or OperationCanceledException))
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // An ArgumentException from the executor (a `values` column the table does not
+            // have, a transition on a table without a single-column key) is a step failure like
+            // any other. It used to escape RunAsync and, from a trigger, the write's observer
+            // notification.
             // Classify server-side against the full exception chain: the CONFLICT
             // error, or the raw driver error with its duplicate-key code, lives on
             // the InnerException because the client-facing message is sanitized.
@@ -320,7 +324,13 @@ public sealed class WorkflowRunner : IWorkflowRunner
         if (payload.TryGetProperty("createdAt", out var createdAt))
             values["created_at"] = ResolveValue(createdAt, context);
 
-        await _executor.InsertAsync("audit_log", values, context.UserContext, context.CancellationToken);
+        // The audit row is the engine's bookkeeping, written as the engine (the same identity the
+        // state-transition audit observer uses), so `audit_log { policy-actions: read }` keeps
+        // clients out of the table without blocking the workflow's own audit step. The copy keeps
+        // the caller's tenant, so the tenant filter still pins the row to the caller's tenant.
+        var auditContext = Auth.UserContexts.Copy(context.UserContext);
+        auditContext[Auth.PolicyIdentity.EngineContextKey] = Auth.PolicyIdentity.EngineMarker;
+        await _executor.InsertAsync("audit_log", values, auditContext, context.CancellationToken);
         return values;
     }
 

@@ -69,7 +69,7 @@ namespace BifrostQL.UI.NativeBridge
             var factory = DbConnFactoryResolver.Create(active.ConnectionString, active.Provider);
             var result = await RawSqlExecutor.ExecuteAsync(
                 factory, built.Sql, built.Parameters,
-                RawSqlQueryResolver.DefaultTimeoutSeconds, RawSqlQueryResolver.DefaultMaxRows, ct);
+                RawSqlQueryResolver.DefaultTimeoutSeconds, VisualQueryBuilder.MaxRows, ct);
 
             return new
             {

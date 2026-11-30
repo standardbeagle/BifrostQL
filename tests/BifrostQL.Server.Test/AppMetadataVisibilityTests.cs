@@ -84,6 +84,9 @@ namespace BifrostQL.Server.Test
                         // A direction-suffixed sort on a VISIBLE column must survive; one on a
                         // read-denied column (salary) must be dropped like any other reference.
                         DefaultSort = new[] { "first_name desc", "salary asc" },
+                        // Free-form filter expressions: one on a visible column survives; one
+                        // led by, and one merely mentioning, the read-denied column are dropped.
+                        DefaultFilters = new[] { "first_name = bob", "salary > 10", "first_name = salary" },
                     },
                     Relationships = new Dictionary<string, RelationshipMetadata>
                     {
@@ -94,7 +97,40 @@ namespace BifrostQL.Server.Test
                 // An overlay entry for a table this deployment does not expose at all.
                 ["main.ghost"] = new EntityMetadata { Label = "Ghost" },
             },
+            // A workflow naming a table a plain caller cannot read.
+            Workflows = new[]
+            {
+                new BifrostQL.Core.Workflows.WorkflowDefinition
+                {
+                    Name = "post-ledger",
+                    Trigger = new BifrostQL.Core.Workflows.WorkflowTrigger { Type = "manual" },
+                    Steps = new[]
+                    {
+                        new BifrostQL.Core.Workflows.WorkflowStep
+                        {
+                            Name = "post", Type = "mutation",
+                            Payload = System.Text.Json.JsonDocument.Parse("""{ "table": "ledger", "values": {} }""").RootElement.Clone(),
+                        },
+                    },
+                },
+            },
         };
+
+        [Fact]
+        public async Task Workflow_definitions_are_never_served_on_the_overlay_endpoint()
+        {
+            // The loader now carries the overlay's workflows. A definition names tables and step
+            // logic the caller may not read, and nothing projects it per caller, so the client
+            // endpoint never serves it, not even to an admin.
+            var client = await StartAsync();
+
+            var plain = await GetOverlay(client, user: "plain-user");
+            var admin = await GetOverlay(client, user: "root", role: "admin");
+
+            plain.Entities.Should().ContainKey("main.members", "control: the overlay is served");
+            plain.Workflows.Should().BeEmpty();
+            admin.Workflows.Should().BeEmpty();
+        }
 
         [Fact]
         public async Task An_anonymous_caller_is_rejected_when_the_overlay_requires_auth()
@@ -162,6 +198,33 @@ namespace BifrostQL.Server.Test
             // A direction-suffixed sort on a visible column is preserved intact, while the
             // sort on the read-denied 'salary' column is dropped.
             grid.DefaultSort.Should().Equal(new[] { "first_name desc" });
+        }
+
+        [Fact]
+        public async Task A_free_form_default_filter_on_a_visible_column_survives()
+        {
+            // Regression: the visibility filter tested the whole expression ("first_name = bob")
+            // as a column name, so every free-form default filter was dropped for every caller.
+            var client = await StartAsync();
+
+            var overlay = await GetOverlay(client, user: "plain-user");
+
+            overlay.Entities["main.members"].Grid!.DefaultFilters.Should().Equal(
+                new[] { "first_name = bob" },
+                "a filter naming the read-denied 'salary' anywhere must still drop");
+        }
+
+        [Fact]
+        public async Task An_admin_caller_sees_every_default_filter()
+        {
+            // Control for the fact above: the two salary filters are dropped by policy, not by
+            // a parser that rejects them.
+            var client = await StartAsync();
+
+            var overlay = await GetOverlay(client, user: "root", role: "admin");
+
+            overlay.Entities["main.members"].Grid!.DefaultFilters.Should().Equal(
+                "first_name = bob", "salary > 10", "first_name = salary");
         }
 
         [Fact]
@@ -281,6 +344,8 @@ namespace BifrostQL.Server.Test
             public Task<IDictionary<string, EntityMetadata>> LoadEntityMetadataAsync()
                 => Task.FromResult<IDictionary<string, EntityMetadata>>(
                     _model.Entities.ToDictionary(kv => kv.Key, kv => kv.Value));
+            public Task<IReadOnlyList<BifrostQL.Core.Workflows.WorkflowDefinition>> LoadWorkflowsAsync()
+                => Task.FromResult(_model.Workflows);
         }
     }
 

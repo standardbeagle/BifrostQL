@@ -132,7 +132,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                         throw BifrostErrorSink.Sanitized(
                             "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.",
                             $"Lost update on '{plan.TableSchema}.{plan.TableDbName}'; concurrency token no longer matches.",
-                            nameof(StagedBulkBatchExecutorBase), "CONFLICT");
+                            nameof(StagedBulkBatchExecutorBase), BifrostExecutionError.ConflictCode);
                     }
                 }
 

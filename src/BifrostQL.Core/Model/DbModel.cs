@@ -131,7 +131,7 @@ namespace BifrostQL.Core.Model
 
         /// <summary>
         /// The SQL dialect of the connection this model was read from, set by
-        /// <see cref="DbModelLoader"/>. Null for a model built by hand without one; a surface
+        /// <see cref="BifrostQL.Model.DbModelLoader"/>. Null for a model built by hand without one; a surface
         /// that needs the dialect's answers (such as which key types it renders in SQL)
         /// fails fast on null.
         /// </summary>
@@ -565,9 +565,17 @@ namespace BifrostQL.Core.Model
             var prefixedTables = DeduplicateTableGraphQlNames(
                 tables.Select(t => t.WithSchemaPrefix(schemaPrefixOptions)).ToList());
 
-            static bool IsHiddenTable(IDbTable t) =>
+            // Application schema detection (WordPress, Drupal, ...) runs over EVERY table, before
+            // the visible/hidden split: the detector's `visibility: hidden` must move a table out of
+            // the schema, and a signature table the user hid must still count towards detection.
+            // Detector metadata never overwrites a key the user set, so a user's `visibility` wins.
+            var appResult = DetectAppSchema(prefixedTables, dbMetadata);
+
+            var excludedSchemas = SchemaFieldConfig.ParseExcludedSchemas(dbMetadata);
+            bool IsHiddenTable(IDbTable t) =>
                 t.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden)
-                || BifrostSystemTables.IsAlwaysHidden(t.DbName);
+                || BifrostSystemTables.IsAlwaysHidden(t.DbName)
+                || excludedSchemas.Contains(t.TableSchema);
 
             var model =
                 new DbModel()
@@ -590,11 +598,16 @@ namespace BifrostQL.Core.Model
                 prefixGroups = DetectPrefixGroups(model.Tables);
             }
 
-            // Run application schema detection (WordPress, Drupal, etc.), folding any
-            // detected prefix groups and synthetic foreign keys into the link inputs.
-            IReadOnlyCollection<DbForeignKey> allForeignKeys;
-            (prefixGroups, allForeignKeys) = ApplyAppSchemaDetection(
-                model, prefixedTables, dbMetadata, prefixGroups, foreignKeys);
+            // Fold the detected application schema's prefix groups and synthetic foreign keys
+            // into the link inputs.
+            IReadOnlyCollection<DbForeignKey> allForeignKeys = foreignKeys;
+            if (appResult != null)
+            {
+                prefixGroups = MergePrefixGroups(prefixGroups, appResult);
+                var syntheticFks = BuildSyntheticForeignKeys(appResult, model);
+                if (syntheticFks.Count > 0)
+                    allForeignKeys = foreignKeys.Concat(syntheticFks).ToList();
+            }
 
             model.EavConfigs = CollectEavConfigs(model.Tables);
 
@@ -653,38 +666,43 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
-        /// Runs application-schema detection (WordPress, Drupal, …) against the model
-        /// and, when a schema is detected, folds its results into the relationship
-        /// link inputs: merges its prefix groups, applies its additional metadata, and
-        /// appends its synthetic foreign keys. Returns the (possibly augmented) prefix
-        /// groups and foreign keys unchanged when nothing is detected.
+        /// Runs application-schema detection (WordPress, Drupal, ...) over every table, hidden or
+        /// not, and applies the detected schema's table and column metadata. A key the user's
+        /// metadata already set on a table or column is kept: detector metadata is only a default.
+        /// Returns null when nothing is detected.
         /// </summary>
-        private static (List<PrefixGroup> prefixGroups, IReadOnlyCollection<DbForeignKey> foreignKeys) ApplyAppSchemaDetection(
-            DbModel model,
-            List<DbTable> prefixedTables,
-            IDictionary<string, object?> dbMetadata,
-            List<PrefixGroup> prefixGroups,
-            IReadOnlyCollection<DbForeignKey> foreignKeys)
+        private static AppSchema.AppSchemaResult? DetectAppSchema(
+            List<DbTable> tables,
+            IDictionary<string, object?> dbMetadata)
         {
-            var existingSchemas = model.Tables.Select(t => t.TableSchema).Distinct(StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var existingSchemas = tables.Select(t => t.TableSchema).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var appResult = AppSchema.AppSchemaDetectionService.Default.Detect(
-                model.Tables.ToList(), dbMetadata, existingSchemas);
-
+                tables.Cast<IDbTable>().ToList(), dbMetadata, existingSchemas);
             if (appResult == null)
-                return (prefixGroups, foreignKeys);
+                return null;
 
-            var mergedGroups = MergePrefixGroups(prefixGroups, appResult);
+            var tableMetadata = new Dictionary<string, IDictionary<string, object?>>(
+                appResult.AdditionalMetadata, StringComparer.OrdinalIgnoreCase);
+            var columnMetadata = new Dictionary<string, IDictionary<string, object?>>(
+                appResult.ColumnMetadata, StringComparer.OrdinalIgnoreCase);
+            foreach (var table in tables)
+            {
+                var qualifiedName = $"{table.TableSchema}.{table.DbName}";
+                if (tableMetadata.TryGetValue(qualifiedName, out var tableExtra))
+                    foreach (var (key, value) in tableExtra)
+                        table.Metadata.TryAdd(key, value);
 
-            // Apply additional metadata from detector
-            if (appResult.AdditionalMetadata.Count > 0)
-                ApplyAdditionalMetadata(prefixedTables, appResult.AdditionalMetadata);
-
-            var syntheticFks = BuildSyntheticForeignKeys(appResult, model);
-            var allForeignKeys = syntheticFks.Count > 0
-                ? (IReadOnlyCollection<DbForeignKey>)foreignKeys.Concat(syntheticFks).ToList()
-                : foreignKeys;
-
-            return (mergedGroups, allForeignKeys);
+                if (columnMetadata.Count == 0)
+                    continue;
+                foreach (var column in table.Columns)
+                {
+                    if (columnMetadata.TryGetValue($"{qualifiedName}.{column.ColumnName}", out var columnExtra)
+                        || columnMetadata.TryGetValue($"{table.DbName}.{column.ColumnName}", out columnExtra))
+                        foreach (var (key, value) in columnExtra)
+                            column.Metadata.TryAdd(key, value);
+                }
+            }
+            return appResult;
         }
 
         /// <summary>

@@ -147,7 +147,20 @@ public sealed class CompiledDeclarativeQueryTool
     public string Name { get; }
     public string IdParameterName { get; }
 
+    /// <summary>
+    /// Binds the root query with every applicable include attached (collection includes
+    /// as connected joins, aggregate includes as aggregate columns), for SQL inspection.
+    /// <see cref="ExecuteAsync"/> runs the root without the collection joins: those
+    /// collections are read by <see cref="ExecuteCollectionIncludesAsync"/>.
+    /// </summary>
     public GqlObjectQuery Bind(IReadOnlyDictionary<string, JsonElement> arguments)
+    {
+        var query = BindRoot(arguments, includeCollections: true);
+        query.ConnectLinks(_model);
+        return query;
+    }
+
+    private GqlObjectQuery BindRoot(IReadOnlyDictionary<string, JsonElement> arguments, bool includeCollections)
     {
         if (!arguments.TryGetValue(IdParameterName, out var id))
             throw new ToolPromptException($"Missing required parameter '{IdParameterName}' for tool '{Name}'.");
@@ -161,8 +174,7 @@ public sealed class CompiledDeclarativeQueryTool
         if (detail is not ("summary" or "full"))
             throw new ToolPromptException($"Invalid detail '{detail}'. Allowed values: summary, full.");
         foreach (var include in _includes.Where(include => include.Definition.DetailGate != "full" || detail == "full"))
-            include.Apply(query);
-        query.ConnectLinks(_model);
+            include.Apply(query, includeCollections);
         return query;
     }
 
@@ -171,13 +183,10 @@ public sealed class CompiledDeclarativeQueryTool
         IDictionary<string, object?> userContext,
         CancellationToken cancellationToken = default)
     {
-        var query = Bind(arguments);
-
-        // Bind exposes the fully connected tree for SQL inspection, while the
-        // intent seam also connects Links before applying security transforms.
-        // Remove the already-materialized source links so that handoff remains
-        // idempotent and cannot execute each declared include twice.
-        query.Links.Clear();
+        // The root carries the aggregate includes only. Collection includes are read
+        // by ExecuteCollectionIncludesAsync, each as its own scoped, row-bounded query;
+        // joining them here too ran every collection twice and threw the first result away.
+        var query = BindRoot(arguments, includeCollections: false);
         return _executor.ExecuteAsync(new QueryIntent
         {
             Query = query,
@@ -455,9 +464,9 @@ internal sealed record CompiledInclude(
     IReadOnlyList<ColumnDto> Fields,
     string? Sort)
 {
-    public void Apply(GqlObjectQuery root)
+    public void Apply(GqlObjectQuery root, bool includeCollection = true)
     {
-        if (Definition.Fields is not null)
+        if (includeCollection && Definition.Fields is not null)
         {
             var child = QueryToolCompiler.BuildQuery(RelatedTable, Fields);
             child.GraphQlName = Definition.Relation;

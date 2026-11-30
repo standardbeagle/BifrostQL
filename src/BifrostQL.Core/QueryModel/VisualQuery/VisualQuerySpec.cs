@@ -37,33 +37,33 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
     /// <summary>A selected/criteria column. <paramref name="Show"/> controls
     /// whether it appears in the SELECT list (a column can participate in sorting
     /// or filtering without being shown, exactly like the Access grid).</summary>
+    /// <param name="Sort">One of <see cref="VisualSort"/>.</param>
+    /// <param name="SortOrder">Ordinal among sorted columns; lower sorts first. Null when not sorted.</param>
     public sealed record VisualColumn(
         string Table,
         string Column,
         string? Alias,
         bool Show,
-        /// <summary>One of <see cref="VisualSort"/>.</summary>
         string Sort,
-        /// <summary>Ordinal among sorted columns; lower sorts first. Null when not sorted.</summary>
         int? SortOrder);
 
     /// <summary>A join between two tables. Column lists are parallel arrays so a
     /// composite foreign key joins on multiple column pairs (LeftColumns[i] =
     /// RightColumns[i]).</summary>
+    /// <param name="Type">One of <see cref="VisualJoinType"/>.</param>
     public sealed record VisualJoin(
         string LeftTable,
         IReadOnlyList<string> LeftColumns,
         string RightTable,
         IReadOnlyList<string> RightColumns,
-        /// <summary>One of <see cref="VisualJoinType"/>.</summary>
         string Type);
 
     /// <summary>A node in the filter tree. A node is either a group
     /// (<see cref="VisualFilterOp.And"/>/<see cref="VisualFilterOp.Or"/> with
     /// <paramref name="Children"/>) or a leaf (<see cref="VisualFilterOp.Leaf"/>
     /// with a <paramref name="Criterion"/>). The unused arm is null.</summary>
+    /// <param name="Op">One of <see cref="VisualFilterOp"/>.</param>
     public sealed record VisualFilter(
-        /// <summary>One of <see cref="VisualFilterOp"/>.</summary>
         string Op,
         IReadOnlyList<VisualFilter>? Children,
         VisualCriterion? Criterion);

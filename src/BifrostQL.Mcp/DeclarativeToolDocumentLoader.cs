@@ -10,6 +10,11 @@ namespace BifrostQL.Mcp
         private static readonly HashSet<string> DocumentKeys = ["version", "tools"];
         private static readonly HashSet<string> ToolKeys = ["name", "description", "params", "root", "include", "policy", "mutation"];
         private static readonly HashSet<string> ParameterKeys = ["type", "table", "description", "values", "default"];
+
+        // The kinds the call-time binder and the input schema understand
+        // (DeclarativeMutationTool.ValidateArgument, DeclarativeToolSurface). Any other spelling
+        // used to load and then skip type checking, advertised as a string.
+        private static readonly string[] ParameterTypes = ["id", "string", "int", "integer", "number", "bool", "boolean", "enum"];
         private static readonly HashSet<string> RootKeys = ["table", "byId", "fields"];
         private static readonly HashSet<string> IncludeKeys = ["relation", "as", "filter", "fields", "sort", "limit", "aggregate", "detailGate"];
         private static readonly HashSet<string> AggregateKeys = ["count", "sum", "avg", "min", "max"];
@@ -75,6 +80,10 @@ namespace BifrostQL.Mcp
                         throw new JsonException($"Tool '{label}' parameter '{parameter.Name}' must be an object.");
                     RejectUnknown(parameter.Value, ParameterKeys, $"tool '{label}' parameter '{parameter.Name}'");
                     RequireString(parameter.Value, "type", $"tool '{label}' parameter '{parameter.Name}'");
+                    var parameterType = parameter.Value.GetProperty("type").GetString();
+                    if (!ParameterTypes.Contains(parameterType!))
+                        throw new JsonException(
+                            $"Tool '{label}' parameter '{parameter.Name}' type must be one of {string.Join(", ", ParameterTypes)}.");
                     if (!parameter.Value.TryGetProperty("description", out var parameterDescription) ||
                         parameterDescription.ValueKind != JsonValueKind.String ||
                         string.IsNullOrWhiteSpace(parameterDescription.GetString()))

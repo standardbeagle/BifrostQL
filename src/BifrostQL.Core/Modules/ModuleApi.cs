@@ -228,7 +228,7 @@ public static class ModuleApiRegistry
 
     /// <summary>
     /// True when the flag is set for this table — either via the table-scoped
-    /// key written by <see cref="CaptureQueryArguments"/> or via the bare
+    /// key written by <see cref="CaptureQueryArguments(IBifrostFieldContext, IDbTable, IDictionary{string, object?})"/> or via the bare
     /// global key set server-side in the user context.
     /// </summary>
     public static bool GetFlag(IDictionary<string, object?> userContext, string contextKey, IDbTable table)

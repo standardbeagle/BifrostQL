@@ -43,8 +43,9 @@ namespace BifrostQL.Core.Modules.Fts
         public IReadOnlyList<string> SearchColumns { get; }
 
         /// <summary>
-        /// The <c>search-language</c> hint, or null when omitted. Advisory in this slice —
-        /// consumed by the per-dialect lowering sub-task.
+        /// The <c>search-language</c> configuration name, or null when omitted. When set it is an
+        /// unquoted identifier, optionally schema-qualified (checked at parse), because the
+        /// PostgreSQL dialect writes it into the SQL text as a <c>regconfig</c> constant.
         /// </summary>
         public string? Language { get; }
 
@@ -122,7 +123,40 @@ namespace BifrostQL.Core.Modules.Fts
                     "column; provide a comma-separated list of string columns to search.");
 
             var language = table.GetMetadataValue(MetadataKeys.Fts.SearchLanguage);
-            return new FtsConfig(columns, string.IsNullOrWhiteSpace(language) ? null : language.Trim());
+            language = string.IsNullOrWhiteSpace(language) ? null : language.Trim();
+
+            // The PostgreSQL dialect writes the configuration into the SQL text as a constant
+            // ('english'::regconfig) so the planner can match a GIN index built on
+            // to_tsvector('english', ...); a bound parameter never matches one. That makes
+            // this value SQL text, so only an unquoted identifier, optionally schema-qualified,
+            // is accepted.
+            if (language is not null && !IsConfigurationName(language))
+                throw new InvalidOperationException(
+                    $"'{MetadataKeys.Fts.SearchLanguage}' on '{table.TableSchema}.{table.DbName}' is '{language}', " +
+                    "which is not a text-search configuration name; use a name such as 'english' or " +
+                    "'pg_catalog.simple' (letters, digits and underscores, optionally schema-qualified).");
+
+            return new FtsConfig(columns, language);
+        }
+
+        /// <summary>
+        /// True when <paramref name="value"/> is an unquoted PostgreSQL identifier
+        /// (<c>[A-Za-z_][A-Za-z0-9_]*</c>), optionally qualified by one schema identifier.
+        /// </summary>
+        internal static bool IsConfigurationName(string value)
+        {
+            var parts = value.Split('.');
+            if (parts.Length > 2)
+                return false;
+            foreach (var part in parts)
+            {
+                if (part.Length == 0 || !(char.IsAsciiLetter(part[0]) || part[0] == '_'))
+                    return false;
+                foreach (var c in part)
+                    if (!(char.IsAsciiLetterOrDigit(c) || c == '_'))
+                        return false;
+            }
+            return true;
         }
 
         private static IEnumerable<string> SplitList(string? raw) =>

@@ -14,7 +14,8 @@ namespace BifrostQL.Core.Auth;
 ///      metadata) imposes no restriction. This opt-in default mirrors the
 ///      tenant-filter and soft-delete modules: no metadata means no gating.
 ///   2. An action the allow-list omits is denied for everyone — admins
-///      included — when the policy lists any actions at all (D7).
+///      included — when the policy lists any actions at all (D7). The engine's
+///      own unforgeable identity is the one exception: its audit writes pass.
 ///   3. Admin bypass — an identity holding the policy's admin role
 ///      (<see cref="TablePolicy.AdminRole"/>, the model's
 ///      <c>:root { policy-admin-role }</c>; none when the model names none), or the
@@ -49,7 +50,9 @@ public sealed class PolicyEvaluator
     /// admins too — the allow-list is a product surface. An empty-actions
     /// policy (deny columns only, or <c>policy-default: deny</c>) keeps the
     /// historical admin behavior so the mutation transformer's admin probe
-    /// keeps working. For a listed action, an admin always passes; a non-admin
+    /// keeps working. The engine identity passes an unlisted action, so an
+    /// <c>audit_log { policy-actions: read }</c> table still records the engine's
+    /// audit rows. For a listed action, an admin always passes; a non-admin
     /// passes when the action's grant set is empty (unconditional) or the
     /// caller holds ANY listed grant.
     /// </summary>
@@ -65,10 +68,13 @@ public sealed class PolicyEvaluator
         var isAdmin = IsAdmin(policy, identity);
         if (!policy.AllowedActions.TryGetValue(action, out var requiredGrants))
         {
-            // An unlisted action is denied for everyone when the policy lists
+            // An unlisted action is denied for every caller when the policy lists
             // any actions at all (D7); only the empty-actions policy keeps the
-            // admin bypass.
-            return isAdmin && policy.AllowedActions.Count == 0
+            // admin bypass. The engine's own bookkeeping writes (the transition and
+            // workflow audit rows) still pass: `policy-actions: read` on audit_log
+            // keeps clients from writing audit rows, not the engine. The engine
+            // identity comes only from the internal EngineMarker, never a claim.
+            return (isAdmin && policy.AllowedActions.Count == 0) || identity.IsEngine
                 ? PolicyDecision.Allow
                 : PolicyDecision.Deny;
         }

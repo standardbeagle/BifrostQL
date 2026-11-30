@@ -13,6 +13,11 @@ namespace BifrostQL.Server
     /// </summary>
     public static partial class BifrostServiceCollectionExtensions
     {
+        /// <summary>
+        /// Registers BifrostQL for a host: <paramref name="optionSetter"/> names the configuration
+        /// section, auth, modules and protocol adapters on <see cref="BifrostSetupOptions"/>. Pair it with
+        /// <see cref="UseBifrostQL(IApplicationBuilder)"/> to mount the endpoint.
+        /// </summary>
         public static IServiceCollection AddBifrostQL(this IServiceCollection services, Action<BifrostSetupOptions> optionSetter)
         {
             var options = new BifrostSetupOptions();
@@ -21,6 +26,10 @@ namespace BifrostQL.Server
             return services;
         }
 
+        /// <summary>
+        /// Mounts the GraphQL endpoint and playground with the login gate covering every route
+        /// (<see cref="BifrostAuthGateScope.AllRoutes"/>). Requires <c>AddBifrostQL</c>.
+        /// </summary>
         public static IApplicationBuilder UseBifrostQL(this IApplicationBuilder app)
             => app.UseBifrostQL(BifrostAuthGateScope.AllRoutes);
 

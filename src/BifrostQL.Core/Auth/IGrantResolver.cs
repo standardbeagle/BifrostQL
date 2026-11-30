@@ -9,8 +9,8 @@ namespace BifrostQL.Core.Auth;
 /// Transport shape: HTTP mounts (GraphQL, MCP-HTTP, gRPC) project once per request and the
 /// binary WebSocket mount once per message; the connection-oriented adapters (pgwire, RESP,
 /// LDAP) project once per CONNECTION at login, so there a permission change takes effect on
-/// the client's next connection; the Prometheus scrape identity never runs it (no request
-/// service provider exists for a scoped resolver). A host SignalR hub projects from the
+/// the client's next connection; the Prometheus scrape service identity runs it once per
+/// scrape, in a scope of its own. A host SignalR hub projects from the
 /// connection's <c>RequestServices</c>, so a scoped resolver there lives for the connection
 /// and anything it caches in its own state is the host's concern.
 ///

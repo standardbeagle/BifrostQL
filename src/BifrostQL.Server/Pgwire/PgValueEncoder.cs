@@ -26,6 +26,9 @@ namespace BifrostQL.Server.Pgwire
 
                 // ISO-8601 without a 'T' separator matches pg's timestamp text output and
                 // round-trips through Npgsql/psql. Preserve sub-second precision.
+                // A UTC DateTime is how the driver reads a timestamptz column, which is advertised
+                // as timestamptz, so it carries the zone pg's own timestamptz text output does.
+                DateTime { Kind: DateTimeKind.Utc } utc => utc.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture) + "+00",
                 DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
                 DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture),
                 DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

@@ -452,8 +452,9 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
 
         var act = async () => await service.UploadFileAsync(table, column, model, "1", new byte[] { 1, 2, 3 }, contentType: null);
 
-        await act.Should().ThrowAsync<InvalidOperationException>(
-            "an absent client content-type hint must not bypass a configured MIME allow-list");
+        (await act.Should().ThrowAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            "an absent client content-type hint must not bypass a configured MIME allow-list"))
+            .Which.ErrorCode.Should().Be(FileStorageErrors.ContentTypeRequiredCode);
     }
 
     [Fact]
@@ -489,8 +490,9 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
         // the column's tighter 5-byte cap.
         var act = async () => await service.UploadFileAsync(table, column, model, "1", new byte[10]);
 
-        await act.Should().ThrowAsync<InvalidOperationException>(
-            "the more restrictive of the bucket-level and column-level max size must be enforced");
+        (await act.Should().ThrowAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            "the more restrictive of the bucket-level and column-level max size must be enforced"))
+            .Which.ErrorCode.Should().Be(FileStorageErrors.FileTooLargeCode);
     }
 
     #endregion

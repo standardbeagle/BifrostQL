@@ -9,7 +9,7 @@ using BifrostQL.Core.Auth;
 namespace BifrostQL.Server.Resp
 {
     /// <summary>
-    /// Base for the RESP key-space WRITE commands (SET/HSET/DEL) — the front door's opt-in row
+    /// Base for the RESP key-space WRITE commands (SET/MSET/HSET/DEL) — the front door's opt-in row
     /// mutation surface. Owns the machinery every write command shares, and it is deliberately
     /// fail-closed at three layers before any database work happens:
     ///
@@ -128,7 +128,7 @@ namespace BifrostQL.Server.Resp
 
             // Reply from the REAL affected-row count, never the intent's Value (which is the primary KEY
             // on a single-key table). A zero-affected write — missing row OR scoped away — replies nil.
-            return RespWriteEngine.WroteRow(result) ? RespValue.Simple(RespProtocol.Ok) : RespValue.NullBulk;
+            return RespWriteEngine.WroteRow(result) ? RespValue.Simple(RespProtocol.Ok) : RespValue.NullFor(context.Session.Protocol);
         }
     }
 

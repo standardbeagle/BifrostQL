@@ -117,7 +117,7 @@ namespace BifrostQL.Server.Resp
                 executor, model, keys, context.Session.UserContext, context.Endpoint, cancellationToken);
             var row = rows[0];
             return row is null
-                ? RespValue.NullBulk
+                ? RespValue.NullFor(context.Session.Protocol)
                 : RespValue.Bulk(RespReadEngine.RowToJson(row, keys[0].Table));
         }
     }
@@ -142,7 +142,7 @@ namespace BifrostQL.Server.Resp
             for (var i = 0; i < rows.Count; i++)
                 items[i] = rows[i] is { } row
                     ? RespValue.Bulk(RespReadEngine.RowToJson(row, keys[i].Table))
-                    : RespValue.NullBulk;
+                    : RespValue.NullFor(context.Session.Protocol);
             return RespValue.Arr(items);
         }
     }

@@ -35,7 +35,7 @@ namespace BifrostQL.Core.Modules.Cdc
     /// (<c>bifrostql.&lt;schema&gt;.&lt;table&gt;.&lt;op&gt;</c>, already a valid NATS subject).
     /// <see cref="SubjectFor"/> is a pure function of the envelope — no connection needed.</para>
     ///
-    /// <para><b>Idempotency.</b> The CloudEvents <c>id</c> (<paramref name="idempotencyKey"/> on
+    /// <para><b>Idempotency.</b> The CloudEvents <c>id</c> (<c>idempotencyKey</c> on
     /// <see cref="DeliverAsync"/>) becomes the JetStream message id (<c>Nats-Msg-Id</c>) on
     /// the real adapter, so at-least-once redelivery de-dupes in the stream.</para>
     ///

@@ -54,6 +54,34 @@ describe('useTableResponsive resize handling', () => {
     vi.unstubAllGlobals();
   });
 
+  it('mounts under a React Native-style window global with no DOM event API', () => {
+    // React Native defines `window` as the JS global: no addEventListener,
+    // no innerWidth. Gating on `typeof window` alone crashed the mount.
+    const addEventListener = window.addEventListener;
+    const removeEventListener = window.removeEventListener;
+    (window as unknown as Record<string, unknown>).addEventListener = undefined;
+    (window as unknown as Record<string, unknown>).removeEventListener = undefined;
+    setWidth(undefined as unknown as number);
+    try {
+      const { result, unmount } = renderHook(() =>
+        useTableResponsive({
+          breakpointsProp: undefined,
+          responsiveColumns: undefined,
+          visibleColumns,
+          columns,
+          rowKey: 'id',
+          data,
+        }),
+      );
+      // The 1024px fallback width, not a NaN-derived bucket.
+      expect(result.current.currentBreakpoint).toBe('lg');
+      unmount();
+    } finally {
+      window.addEventListener = addEventListener;
+      window.removeEventListener = removeEventListener;
+    }
+  });
+
   it('coalesces a burst of resize events into a single frame', () => {
     // Arrange
     renderHook(() =>

@@ -133,10 +133,7 @@ namespace BifrostQL.Core.Model
                     ? defaultVal!.ToString()!
                     : "dbo";
 
-            var excluded = ParseStringList(
-                metadata.TryGetValue(MetadataKeys.Schema.Excluded, out var excVal)
-                    ? excVal?.ToString()
-                    : null);
+            var excluded = ParseExcludedSchemas(metadata).ToList();
 
             return new SchemaFieldConfig
             {
@@ -144,6 +141,20 @@ namespace BifrostQL.Core.Model
                 DefaultSchema = defaultSchema,
                 ExcludedSchemas = excluded,
             };
+        }
+
+        /// <summary>
+        /// The schemas listed in the model-level <c>schema-excluded</c> key (comma-separated,
+        /// case-insensitive). Read in every display mode: model build moves each table in a listed
+        /// schema to the hidden tables, so it is withheld from every surface.
+        /// </summary>
+        public static IReadOnlySet<string> ParseExcludedSchemas(IDictionary<string, object?> metadata)
+        {
+            var list = ParseStringList(
+                metadata.TryGetValue(MetadataKeys.Schema.Excluded, out var excVal)
+                    ? excVal?.ToString()
+                    : null);
+            return new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
         }
 
         private bool IsDefaultSchema(string schemaName)

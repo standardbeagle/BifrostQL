@@ -160,7 +160,7 @@ namespace BifrostQL.Core.Resolvers
         /// True when the user context carries the workflow-trigger suppression marker,
         /// placed by the workflow runner while a workflow-triggered mutation runs so
         /// mutation observers don't recursively re-fire workflow triggers. The value
-        /// under the key must BE the engine's <see cref="WorkflowTriggerSuppression"/>
+        /// under the key must BE the engine's <see cref="Workflows.WorkflowTriggerSuppression"/>
         /// instance (reference equality) — a claim, wire entry, or any other scalar
         /// under the same key is external input and never suppresses.
         /// </summary>

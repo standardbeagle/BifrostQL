@@ -24,7 +24,7 @@ public static class MetadataSchemaGenerator
         // Per-caller actions resolved via PolicyEvaluator.CanAct (S3). isEditable only
         // means "the table has a key" — authorization lives here.
         sb.AppendLine("\t\"Actions the caller may perform on this table, resolved per caller from its policy.\"\n\tallowedActions: [String!]!");
-        sb.AppendLine("\t\"Raw metadata pairs — served to admin callers only; empty for everyone else.\"\n\tmetadata: [dbMetadataSchema!]!");
+        sb.AppendLine("\t\"Raw metadata pairs. Admin callers get every pair; other callers get only the display-format and display-format-preview pairs, when configured.\"\n\tmetadata: [dbMetadataSchema!]!");
         sb.AppendLine("\tmultiJoins: [dbJoinSchema!]!");
         sb.AppendLine("\tsingleJoins: [dbJoinSchema!]!");
         sb.AppendLine("\tmanyToManyJoins: [dbManyToManyJoinSchema!]!");
@@ -65,7 +65,7 @@ public static class MetadataSchemaGenerator
         // Provenance is deliberately part of the introspection contract: UI
         // consumers must not guess whether a link was inferred by naming.
         sb.AppendLine("\trelationshipKind: String!");
-        sb.AppendLine("\tmetadata: [dbMetadataSchema!]!");
+        sb.AppendLine("\t\"Always an empty list: a join carries no metadata pairs.\"\n\tmetadata: [dbMetadataSchema!]!");
         // Polymorphic child links (e.g. a shared notes table joined via a
         // discriminator). Null on ordinary joins.
         sb.AppendLine("\tisPolymorphic: Boolean");
@@ -115,7 +115,9 @@ public static class MetadataSchemaGenerator
         sb.AppendLine("type dbMetadataSchema { key: String! value: String! }");
 
         sb.AppendLine("enum AggregateOperations {");
-        sb.AppendLine(string.Join(',', Enum.GetNames(typeof(AggregateOperationType))));
+        // None is the query model's "not an aggregate" marker, not an operation a client can ask for.
+        sb.AppendLine(string.Join(',', Enum.GetNames(typeof(AggregateOperationType))
+            .Where(name => name != nameof(AggregateOperationType.None))));
         sb.AppendLine("}");
 
         return sb.ToString();

@@ -214,7 +214,7 @@ public class FileStorageServiceTests
     }
 
     [Fact]
-    public async Task UploadFileAsync_WithFileExceedingMaxSize_ThrowsInvalidOperationException()
+    public async Task UploadFileAsync_WithFileExceedingMaxSize_ThrowsFileTooLarge()
     {
         var service = new FileStorageService();
         var column = CreateColumn("avatar", "nvarchar", new Dictionary<string, object?>
@@ -224,12 +224,12 @@ public class FileStorageServiceTests
         var table = CreateTable("users", column);
         var model = new DbModel { Tables = new[] { table }, Metadata = new Dictionary<string, object?>() };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             service.UploadFileAsync(table, column, model, "123", new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }));
     }
 
     [Fact]
-    public async Task UploadFileAsync_WithInvalidMimeType_ThrowsInvalidOperationException()
+    public async Task UploadFileAsync_WithInvalidMimeType_ThrowsContentTypeNotAllowed()
     {
         var service = new FileStorageService();
         var column = CreateColumn("avatar", "nvarchar", new Dictionary<string, object?>
@@ -239,7 +239,7 @@ public class FileStorageServiceTests
         var table = CreateTable("users", column);
         var model = new DbModel { Tables = new[] { table }, Metadata = new Dictionary<string, object?>() };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             service.UploadFileAsync(table, column, model, "123", new byte[] { 1, 2, 3 }, contentType: "application/pdf"));
     }
 

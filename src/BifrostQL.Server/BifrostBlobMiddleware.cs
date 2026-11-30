@@ -65,9 +65,10 @@ namespace BifrostQL.Server
     /// content, so large files download in resumable windows — something the base64
     /// GraphQL encoding cannot offer. Inline rendering is restricted to a fixed
     /// magic-byte image allowlist (PNG/JPEG/GIF/WebP) served with
-    /// <c>X-Content-Type-Options: nosniff</c>; everything else — PDFs included — is
-    /// <c>application/octet-stream</c> with an attachment disposition, so a stored
-    /// HTML/SVG payload can never execute on this origin.</para>
+    /// <c>X-Content-Type-Options: nosniff</c>. Everything else is served with an
+    /// attachment disposition: a PDF (<c>%PDF</c> magic) as <c>application/pdf</c>, any
+    /// other payload as <c>application/octet-stream</c>, so a stored HTML/SVG payload
+    /// can never execute on this origin.</para>
     /// </summary>
     public sealed class BifrostBlobMiddleware
     {

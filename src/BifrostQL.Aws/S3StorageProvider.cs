@@ -239,7 +239,7 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
         if (normalized.Contains("../", StringComparison.Ordinal)
             || normalized == ".."
             || normalized.EndsWith("/..", StringComparison.Ordinal))
-            throw new InvalidOperationException("S3 key must not contain parent directory traversal.");
+            throw FileStorageErrors.InvalidStorageKey("S3 key must not contain parent directory traversal.");
         return normalized;
     }
 

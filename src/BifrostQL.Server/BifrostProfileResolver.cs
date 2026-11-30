@@ -48,8 +48,7 @@ namespace BifrostQL.Server
         /// application modules are stripped). The empty array is deliberate — a null module
         /// list would short-circuit the filter and activate every application-band opt-in.
         /// </summary>
-        public static readonly BifrostProfile DefaultProfile =
-            new() { Name = ProfileNames.System.Default, Modules = Array.Empty<string>() };
+        public static readonly BifrostProfile DefaultProfile = BifrostProfile.SystemDefault;
 
         /// <summary>
         /// Resolves the active profile for a request, enforcing any <see cref="BifrostProfile.RequireRole"/>.

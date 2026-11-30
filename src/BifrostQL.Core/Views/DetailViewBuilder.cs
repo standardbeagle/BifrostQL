@@ -80,7 +80,7 @@ namespace BifrostQL.Core.Views
                 if (referencedTable != null)
                 {
                     var displayValue = Encode(value.ToString() ?? "");
-                    return $"<a href=\"{Encode(_basePath)}/view/{Encode(referencedTable.DbName)}/{Encode(value.ToString() ?? "")}\">{displayValue}</a>";
+                    return $"<a href=\"{Encode(_basePath)}/view/{Encode(RowKeyRoute.Segment(referencedTable.DbName))}/{Encode(RowKeyRoute.Segment(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? ""))}\">{displayValue}</a>";
                 }
             }
 
@@ -131,23 +131,17 @@ namespace BifrostQL.Core.Views
 
             if (recordId != null)
             {
-                sb.Append($"<a href=\"{Encode(_basePath)}/edit/{Encode(tableName)}/{Encode(recordId)}\" class=\"btn-primary\">Edit</a>");
-                sb.Append($"<a href=\"{Encode(_basePath)}/delete/{Encode(tableName)}/{Encode(recordId)}\" class=\"btn-danger\">Delete</a>");
+                sb.Append($"<a href=\"{Encode(_basePath)}/edit/{Encode(RowKeyRoute.Segment(tableName))}/{Encode(recordId)}\" class=\"btn-primary\">Edit</a>");
+                sb.Append($"<a href=\"{Encode(_basePath)}/delete/{Encode(RowKeyRoute.Segment(tableName))}/{Encode(recordId)}\" class=\"btn-danger\">Delete</a>");
             }
 
-            sb.Append($"<a href=\"{Encode(_basePath)}/list/{Encode(tableName)}\" class=\"btn-secondary\">Back to List</a>");
+            sb.Append($"<a href=\"{Encode(_basePath)}/list/{Encode(RowKeyRoute.Segment(tableName))}\" class=\"btn-secondary\">Back to List</a>");
             sb.Append("</div>");
         }
 
+        // Every key column, in declared order, each percent-encoded (RowKeyRoute).
         private static string? GetPrimaryKeyValue(IDbTable table, IReadOnlyDictionary<string, object?> recordData)
-        {
-            var keyColumn = table.KeyColumns.FirstOrDefault();
-            if (keyColumn == null) return null;
-
-            return recordData.TryGetValue(keyColumn.ColumnName, out var value)
-                ? value?.ToString()
-                : null;
-        }
+            => RowKeyRoute.KeyPath(table, recordData);
 
         private static string FormatTableTitle(string tableName)
         {

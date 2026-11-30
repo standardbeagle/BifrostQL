@@ -9,7 +9,7 @@
  * try/catch, and a tolerant load that drops anything that no longer parses.
  */
 
-import type { FormControlType, FormDefinition, FormField } from "./form-state";
+import type { FormControlType, FormDefinition, FormField, FormSubform } from "./form-state";
 
 const FORMS_KEY = "bifrostql_saved_forms";
 const MAX_LAYOUT_COLUMNS = 4;
@@ -130,12 +130,47 @@ function parseFormDefinition(value: unknown): FormDefinition | null {
     .map(parseFormField)
     .filter((field): field is FormField => field !== null);
 
-  return {
+  const definition: FormDefinition = {
     table: def.table,
     title: def.title,
     columns: parseLayoutColumns(def.columns),
     fields,
   };
+  if (Array.isArray(def.subforms)) {
+    definition.subforms = def.subforms
+      .map(parseSubform)
+      .filter((subform): subform is FormSubform => subform !== null);
+  }
+  return definition;
+}
+
+/**
+ * A subform binds parent columns to child columns pairwise, so an entry whose
+ * column lists are missing, empty, non-string or of different lengths is dropped
+ * rather than repaired: a guessed binding would filter the child grid wrongly.
+ */
+function parseSubform(value: unknown): FormSubform | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const s = value as Record<string, unknown>;
+  if (typeof s.relationship !== "string" || typeof s.childTable !== "string") return null;
+  const parentColumns = parseColumnList(s.parentColumns);
+  const childColumns = parseColumnList(s.childColumns);
+  if (!parentColumns || !childColumns || parentColumns.length !== childColumns.length) return null;
+
+  return {
+    relationship: s.relationship,
+    childTable: s.childTable,
+    parentColumns,
+    childColumns,
+    label: typeof s.label === "string" ? s.label : s.childTable,
+    mode: s.mode === "stacked" ? "stacked" : "grid",
+  };
+}
+
+function parseColumnList(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  return value.every((c): c is string => typeof c === "string") ? value : null;
 }
 
 function parseFormField(value: unknown): FormField | null {

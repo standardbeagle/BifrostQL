@@ -22,8 +22,11 @@ namespace BifrostQL.Server.Prometheus
     /// </summary>
     public sealed class PrometheusServerOptions
     {
+        /// <summary>The scrape credential gate and the scope business metrics are read under. Off by default.</summary>
         public PrometheusScrapeSecurityOptions Security { get; set; } = new();
+        /// <summary>The route, backing GraphQL endpoint, response cache, series cap and request bounds.</summary>
         public PrometheusExpositionOptions Exposition { get; set; } = new();
+        /// <summary>Per-metric aggregate query timeout.</summary>
         public PrometheusCollectionOptions Collection { get; set; } = new();
     }
 
@@ -43,6 +46,12 @@ namespace BifrostQL.Server.Prometheus
     /// </summary>
     public static class BifrostPrometheusExtensions
     {
+        /// <summary>
+        /// Registers the opt-in Prometheus <c>/metrics</c> front door: the credential gate, scope
+        /// resolver, collectors and engine self-metrics. Business metrics stay off until
+        /// <see cref="PrometheusServerOptions.Security"/> enables them and sets a credential. Mount it with
+        /// <see cref="UseBifrostPrometheus"/>.
+        /// </summary>
         public static IServiceCollection AddBifrostPrometheus(
             this IServiceCollection services, Action<PrometheusServerOptions> configure)
         {
@@ -65,7 +74,7 @@ namespace BifrostQL.Server.Prometheus
                 options.Security, sp.GetService<ILogger<PrometheusScrapeGate>>()));
             services.TryAddSingleton(sp => new PrometheusScrapeScopeResolver(
                 options.Security, sp.GetService<IBifrostAuthContextFactory>(),
-                sp.GetService<ILogger<PrometheusScrapeScopeResolver>>()));
+                sp.GetService<ILogger<PrometheusScrapeScopeResolver>>(), sp));
             services.TryAddSingleton(sp => new PrometheusSeriesCollector(
                 sp.GetRequiredService<IQueryIntentExecutor>(), options.Collection));
 

@@ -72,7 +72,7 @@ public static class ComputedColumnConfigCollector
         if (rawColumn is null)
             return;
 
-        if (Utils.MetadataSwitch.Parse(model.GetMetadataValue(MetadataKeys.RawSql.Enabled), defaultValue: false))
+        if (Schema.SchemaGenerator.IsRawSqlEnabled(model))
             return;
 
         throw new BifrostExecutionError(

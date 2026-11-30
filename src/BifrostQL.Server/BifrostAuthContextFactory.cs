@@ -129,7 +129,7 @@ namespace BifrostQL.Server
         /// after the identity mapping (which ran inside <see cref="BifrostContext"/>) and
         /// before any transformer sees the context. Runs for authenticated principals
         /// only; the identity handed to the resolver is the canonical
-        /// <see cref="PolicyIdentity.FromUserContext"/> projection of the just-assembled
+        /// <see cref="PolicyIdentity.FromUserContext(IDictionary{string, object?}, string?, IReadOnlyDictionary{string, object?})"/> projection of the just-assembled
         /// context, so the resolver sees the id, roles and permissions the security modules
         /// will see. The tenant is the gap: this runs before any endpoint's model is
         /// resolved, so no <c>tenant-context-key</c> is known and <c>TenantId</c> is the

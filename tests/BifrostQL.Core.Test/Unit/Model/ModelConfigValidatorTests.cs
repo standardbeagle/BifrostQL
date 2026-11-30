@@ -272,6 +272,7 @@ public class ModelConfigValidatorTests
                 .WithColumn("deleted_at", "datetime2", isNullable: true)
                 .WithColumn("created_at", "datetime2")
                 .WithMetadata(MetadataKeys.SoftDelete.Column, "deleted_at")
+                .WithMetadata(MetadataKeys.SoftDelete.HardDeleteRole, "purger")
                 .WithMetadata(MetadataKeys.Retention.Retain, "90d"))
             .WithTable("Sessions", t => t
                 .WithSchema("dbo")

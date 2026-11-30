@@ -12,7 +12,7 @@ namespace BifrostQL.Server
     /// can never succeed. Each wire leads with the stable <see cref="BifrostExecutionError.ErrorCode"/>
     /// the GraphQL wire carries in <c>extensions.code</c>. The description is a constant per code
     /// and names no table, column or key: invariant 3 forbids forwarding
-    /// <see cref="BifrostExecutionError.Message"/> itself.</para>
+    /// <see cref="Exception.Message"/> itself.</para>
     /// </summary>
     internal static class OperationIdWireRefusal
     {

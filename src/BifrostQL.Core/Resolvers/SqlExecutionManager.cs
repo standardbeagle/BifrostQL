@@ -205,7 +205,9 @@ namespace BifrostQL.Core.Resolvers
             var conFactory = bifrost.ConnFactory;
 
             var sw = Stopwatch.StartNew();
-            var (data, sql) = await LoadDataParameterizedAsync(table, conFactory, context.CancellationToken);
+            var (data, sql) = await LoadDataInScopeAsync(table, conFactory, scope: null, context.CancellationToken,
+                beforeExecute: builtSql => NotifyAsync(QueryPhase.BeforeExecute, dbTable, context, graphqlName, userContext,
+                    table.QueryType, filter: table.Filter, sql: builtSql));
             await ApplyProviderComputedColumnsAsync(table, data, context, conFactory);
             sw.Stop();
 
@@ -295,6 +297,10 @@ namespace BifrostQL.Core.Resolvers
                     $"The trail read of '{trackedTable.TableSchema}.{trackedTable.DbName}' targets " +
                     $"'{query.DbTable.TableSchema}.{query.DbTable.DbName}', but its configured history table is " +
                     $"'{targetName}'.");
+
+            // The trail holds the tracked table's rows: a caller its policy denies read
+            // is refused the trail too.
+            Modules.PolicyFilterTransformer.AssertTrailReadable(trackedTable, context.UserContext);
 
             // The entity discriminator: a shared history table holds many tables'
             // trails, and this field exposes exactly ONE of them. ANDed with the
@@ -820,7 +826,9 @@ namespace BifrostQL.Core.Resolvers
             await NotifyIntentAsync(QueryPhase.Transformed, query, scopedContext, filter: query.Filter);
 
             var sw = Stopwatch.StartNew();
-            var (data, sql) = await LoadDataInScopeAsync(query, connFactory, scope, cancellationToken);
+            var (data, sql) = await LoadDataInScopeAsync(query, connFactory, scope, cancellationToken,
+                beforeExecute: builtSql => NotifyIntentAsync(QueryPhase.BeforeExecute, query, scopedContext,
+                    filter: query.Filter, sql: builtSql));
             sw.Stop();
 
             await NotifyIntentAsync(QueryPhase.AfterExecute, query, scopedContext,
@@ -860,10 +868,49 @@ namespace BifrostQL.Core.Resolvers
             // links are flattened — collection (one-to-many), composite, and m2m joins
             // are not row-flat and are rejected upstream.
             FlattenSingleLinkJoins(query, data, rows, cryptoRead);
+            FlattenAggregateColumns(query, data, tableData, rows);
 
             var total = query.IncludeResult ? ReadTotalCount(data, query.KeyName) : null;
 
             return new QueryIntentResult { Rows = rows, TotalCount = total, Sql = sql };
+        }
+
+        /// <summary>
+        /// Writes each root aggregate column (<see cref="GqlObjectQuery.AggregateColumns"/>)
+        /// into its root row under <see cref="GqlAggregateColumn.FinalColumnGraphQlName"/>.
+        /// Each aggregate ran as its own result set (<c>srcId</c> plus the value, grouped
+        /// per parent row); it is matched to the root row by the column it joined on, the
+        /// same correlation the GraphQL <c>_agg</c> reader uses. A row with no related rows
+        /// gets null, as on <c>_agg</c>. Without this the statement ran and its value was
+        /// dropped, so an intent caller (MCP declared aggregate includes) never saw it.
+        /// </summary>
+        private static void FlattenAggregateColumns(
+            GqlObjectQuery query,
+            IDictionary<string, (IDictionary<string, int> index, IList<object?[]> data)> data,
+            (IDictionary<string, int> index, IList<object?[]> data) tableData,
+            List<IReadOnlyDictionary<string, object?>> rows)
+        {
+            foreach (var aggregate in query.AggregateColumns)
+            {
+                if (aggregate.SqlKey is null || !data.TryGetValue(aggregate.SqlKey, out var aggregateData))
+                    continue;
+                if (!aggregateData.index.TryGetValue(aggregate.FinalColumnGraphQlName, out var valueIndex)
+                    || !aggregateData.index.TryGetValue("srcId", out var keyIndex)
+                    || !tableData.index.TryGetValue(aggregate.ParentKeyColumnDbName, out var parentKeyIndex))
+                    throw new BifrostExecutionError(
+                        $"Aggregate '{aggregate.FinalColumnGraphQlName}' could not be correlated to its parent rows.");
+
+                var byParent = JoinRowIndex.Build(aggregateData.data, new[] { keyIndex });
+                for (var i = 0; i < rows.Count && i < tableData.data.Count; i++)
+                {
+                    var parentKey = tableData.data[i][parentKeyIndex];
+                    var value = ReaderEnum.DbConvert(byParent.First(new[] { parentKey })?[valueIndex]);
+                    ((Dictionary<string, object?>)rows[i])[aggregate.FinalColumnGraphQlName] =
+                        aggregate.ResultScalar is { } resultScalar
+                            ? Schema.AggregateNumberGraphType.Coerce(value, resultScalar)
+                            : value;
+                }
+            }
         }
 
         /// <summary>
@@ -1118,7 +1165,8 @@ namespace BifrostQL.Core.Resolvers
         // A separate name rather than an overload or optional parameter: tests invoke the
         // three-parameter form by reflection, by name.
         private async Task<(IDictionary<string, (IDictionary<string, int> index, IList<object?[]> data)> results, string sql)> LoadDataInScopeAsync(
-            GqlObjectQuery query, IDbConnFactory connFactory, OperationWriteScope? scope, CancellationToken cancellationToken)
+            GqlObjectQuery query, IDbConnFactory connFactory, OperationWriteScope? scope, CancellationToken cancellationToken,
+            Func<string, ValueTask>? beforeExecute = null)
         {
             scope?.ThrowIfFaulted();
             var dialect = connFactory.Dialect;
@@ -1133,6 +1181,11 @@ namespace BifrostQL.Core.Resolvers
             var sqlList = sqlByName.ToList();
             var resultNames = sqlList.Select(p => p.Key).ToArray();
             string sql = string.Join(";\r\n", sqlList.Select(p => p.Value.Sql));
+
+            // QueryPhase.BeforeExecute: observers see the exact statement text about to run.
+            // They receive a string, so they cannot change what executes.
+            if (beforeExecute is not null)
+                await beforeExecute(sql);
 
             // An operation's read runs on its shared connection, inside its transaction; the
             // scope owns that connection, so it is neither opened nor disposed here.

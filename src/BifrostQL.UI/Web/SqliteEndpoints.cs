@@ -104,7 +104,9 @@ namespace BifrostQL.UI.Web
             return builder.ToString();
         }
 
-        private static bool IsLoopback(HttpContext http) =>
+        /// <summary>True when the request came from this machine (the loopback-only gate of the desktop host's
+        /// file and server-probing routes, which an <c>--expose</c> bind would otherwise publish to the LAN).</summary>
+        internal static bool IsLoopback(HttpContext http) =>
             http.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
 
         private static IResult LoopbackOnly() =>

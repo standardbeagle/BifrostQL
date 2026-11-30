@@ -11,6 +11,10 @@ namespace BifrostQL.Server.Logging
 {
     public static class BifrostGraphQLBuilderExtensions
     {
+        /// <summary>
+        /// Logs GraphQL execution errors through Bifrost's logging module on a GraphQL.NET builder.
+        /// Calls <see cref="BifrostLoggingExtensions.AddBifrostLogging"/>.
+        /// </summary>
         public static IGraphQLBuilder AddBifrostErrorLogging(
             this IGraphQLBuilder builder,
             Action<BifrostLoggingConfiguration>? configureOptions = null)

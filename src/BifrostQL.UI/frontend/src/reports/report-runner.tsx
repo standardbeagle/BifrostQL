@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { exportAllRows, DEFAULT_ROW_CAP, type GraphQLFetcher } from '@standardbeagle/edit-db';
+import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { parseReportDefinition, reportTotalKey, type ReportDefinition, type ReportTotal } from './report-definition';
 
 export interface ReportData {
@@ -53,18 +53,28 @@ function pageQuery(definition: ReportDefinition): string {
   return `query ReportPage($offset: Int!, $limit: Int!${filter.params ? `, ${filter.params}` : ''}) { ${source.table}(${filter.args}${sort}offset: $offset, limit: $limit) { total data { ${fields.join(' ')} } } }`;
 }
 
-function aggregateQuery(definition: ReportDefinition): string {
+/**
+ * The totals document, or null when the report has no bands and no grand
+ * totals (nothing to aggregate). Empty argument lists and empty selection sets
+ * are GraphQL syntax errors, so each part is emitted only when it has content.
+ * `groupLimit` is sent on every band: `<table>Aggregate` is row-windowed like a
+ * table field, and without it the server returns only the first 100 groups.
+ */
+function aggregateQuery(definition: ReportDefinition, groupLimit: number): string | null {
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
+  const filterArg = filter.args.replace(/, $/, '');
   const bands = definition.groupBands ?? [];
   const aggregates = bands.map((band, index) => {
     const groupColumns = bands.slice(0, index + 1).map((item) => item.column);
-    const args = [filter.args.replace(/, $/, ''), `groupBy: [${groupColumns.join(', ')}]`].filter(Boolean).join(', ');
+    const args = [`limit: ${groupLimit}`, filterArg, `groupBy: [${groupColumns.join(', ')}]`].filter(Boolean).join(', ');
     return `band${index}: ${source.table}Aggregate(${args}) { ${[...groupColumns, aggregateSelection(band.totals ?? [])].filter(Boolean).join(' ')} }`;
   });
   const grandSelection = aggregateSelection(definition.grandTotals ?? []);
+  if (grandSelection) aggregates.push(`grand: ${source.table}Aggregate${filterArg ? `(${filterArg})` : ''} { ${grandSelection} }`);
+  if (aggregates.length === 0) return null;
   const variables = filter.params ? `(${filter.params})` : '';
-  return `query ReportTotals${variables} { ${aggregates.join(' ')} grand: ${source.table}Aggregate(${filter.args.replace(/, $/, '')}) { ${grandSelection} } }`;
+  return `query ReportTotals${variables} { ${aggregates.join(' ')} }`;
 }
 
 export interface RunReportOptions {
@@ -115,7 +125,13 @@ export async function runReport(fetcher: GraphQLFetcher, definitionInput: Report
   const definition = parseReportDefinition(definitionInput);
   if (!definition) throw new Error('Invalid report definition.');
   const filter = filterArgs(definition);
-  const aggregate = await fetcher.query<Record<string, Record<string, unknown>[]>>(aggregateQuery(definition), filter.variables, { signal: options.signal });
+  // A band can hold at most as many groups as the detail rows it prints, so the
+  // group window matches the row cap (the server still clamps it to its own
+  // max-query-rows ceiling; a group past that renders "subtotal unavailable").
+  const totalsQuery = aggregateQuery(definition, (options.rowCap ?? DEFAULT_ROW_CAP) + 1);
+  const aggregate = totalsQuery
+    ? await fetcher.query<Record<string, Record<string, unknown>[]>>(totalsQuery, filter.variables, { signal: options.signal })
+    : {};
   const bands = definition.groupBands ?? [];
   const bandTotals = bands.map((band, index) => {
     const columns = bands.slice(0, index + 1).map((item) => item.column);
@@ -134,26 +150,50 @@ export async function runReport(fetcher: GraphQLFetcher, definitionInput: Report
   return { rows: detail.rows, truncated: detail.truncated, bandTotals, groupTotals, grandTotals };
 }
 
-/** Full-result CSV export; the shared exporter owns paging and RFC4180 escaping. */
-export async function buildReportCsv(fetcher: GraphQLFetcher, definitionInput: ReportDefinition, pageSize = definitionInput.pageSize ?? 500): Promise<string> {
+async function exportReportCsv(fetcher: GraphQLFetcher, definitionInput: ReportDefinition, pageSize: number, options: RunReportOptions = {}): Promise<ExportResult> {
   const definition = parseReportDefinition(definitionInput);
   if (!definition) throw new Error('Invalid report definition.');
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
-  const result = await exportAllRows({
+  return exportAllRows({
     headers: definition.columns.map((column) => column.label ?? column.column), format: 'csv', pageSize,
+    rowCap: options.rowCap, signal: options.signal,
     fetchPage: async (offset, limit) => {
-      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition), { offset, limit, ...filter.variables });
+      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition), { offset, limit, ...filter.variables }, { signal: options.signal });
       const page = response[source.table];
       return { total: page.total, rows: page.data.map((row) => definition.columns.map((column) => row[column.column])) };
     },
   });
-  return result.content;
 }
+
+/** Full-result CSV export; the shared exporter owns paging and RFC4180 escaping. */
+export async function buildReportCsv(fetcher: GraphQLFetcher, definitionInput: ReportDefinition, pageSize = definitionInput.pageSize ?? 500): Promise<string> {
+  return (await exportReportCsv(fetcher, definitionInput, pageSize)).content;
+}
+
+const reportFileBase = (definition: ReportDefinition) =>
+  (definition.pageHeader?.title ?? definition.source.table).trim().replace(/[^0-9A-Za-z_-]+/g, '-').replace(/^-+|-+$/g, '') || 'report';
 
 export function ReportRunner({ definition, fetcher, now = new Date() }: { definition: ReportDefinition; fetcher: GraphQLFetcher; now?: Date }) {
   const [data, setData] = useState<ReportData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const exportCsv = async () => {
+    setExporting(true);
+    setExportStatus(null);
+    try {
+      // The UI export is bounded like the on-screen run; the programmatic
+      // buildReportCsv helper keeps paging every matching row.
+      const result = await exportReportCsv(fetcher, definition, definition.pageSize ?? 500, { rowCap: DEFAULT_ROW_CAP });
+      downloadTextFile(result.content, `${reportFileBase(definition)}.csv`, 'text/csv;charset=utf-8;');
+      if (result.truncated) setExportStatus(`CSV export stopped at the first ${result.rowCount} rows (row cap reached).`);
+    } catch (reason) {
+      setExportStatus(`CSV export failed: ${reason instanceof Error ? reason.message : String(reason)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -168,8 +208,11 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   const groupKey = (row: Record<string, unknown>, depth: number) => bands.slice(0, depth + 1).map((band) => String(row[band.column] ?? '')).join('\0');
   const subtotal = (row: Record<string, unknown>, depth: number): ReactNode => {
     const band = bands[depth];
-    const values = data.bandTotals[depth]?.get(groupKey(row, depth)) ?? {};
-    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{band.column}: {String(row[band.column] ?? '')} subtotal {Object.entries(values).map(([key, value]) => `${key}: ${String(value ?? '')}`).join(' ')}</th></tr>;
+    const values = data.bandTotals[depth]?.get(groupKey(row, depth));
+    // A group the server's group window cut off has no aggregate row: say so
+    // rather than print a subtotal line with no numbers.
+    const text = values ? Object.entries(values).map(([key, value]) => `${key}: ${String(value ?? '')}`).join(' ') : 'unavailable (server group limit reached)';
+    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{band.column}: {String(row[band.column] ?? '')} subtotal {text}</th></tr>;
   };
   const body: ReactNode[] = [];
   let previous: Record<string, unknown> | null = null;
@@ -182,7 +225,7 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   }
   if (previous) for (let depth = bands.length - 1; depth >= 0; depth--) body.push(subtotal(previous, depth));
   return <section className="bifrost-report">
-    <header className="bifrost-report__page-header"><ReportPageFields fields={definition.pageHeader} now={now} heading /><button type="button" onClick={() => window.print()}>Print</button></header>
+    <header className="bifrost-report__page-header"><ReportPageFields fields={definition.pageHeader} now={now} heading /><button type="button" onClick={() => window.print()}>Print</button><button type="button" disabled={exporting} onClick={() => void exportCsv()}>Export CSV</button>{exportStatus && <span role="status">{exportStatus}</span>}</header>
     <table><thead><tr>{definition.columns.map((column) => <th key={column.column}>{column.label ?? column.column}</th>)}</tr></thead><tbody>
       {body}
     </tbody></table>

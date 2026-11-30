@@ -287,6 +287,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Ui.Hidden,
             MetadataKeys.Ui.ReadOnly,
             MetadataKeys.Ui.DisplayFormat,
+            MetadataKeys.Ui.DisplayFormatPreview,
             MetadataKeys.DataType.Format,
             MetadataKeys.DataType.Default,
             MetadataKeys.DataType.Title,
@@ -314,6 +315,9 @@ namespace BifrostQL.Core.Model
         // cross-check against the model-level Metadata dictionary).
         internal static readonly HashSet<string> KnownDatabaseKeys = new(StringComparer.OrdinalIgnoreCase)
         {
+            // The model-wide default bucket: a file column on a table with no storage
+            // of its own stores into it, and a file-folder column lists from it.
+            MetadataKeys.Storage.Config,
             MetadataKeys.Audit.Table,
             MetadataKeys.Audit.UserKey,
             MetadataKeys.Relationships.AutoJoin,

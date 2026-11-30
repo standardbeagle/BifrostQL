@@ -84,11 +84,13 @@ namespace BifrostQL.Mcp
             // A declared table is validated against the model at load; an unresolvable name keeps
             // the non-splitting reading and is rejected downstream by the pipeline — the split is
             // never invented for a table this could not resolve.
+            // The table is resolved by its schema-qualified name (the client-name rule the
+            // write pipeline itself applies), never by bare DbName: one name can exist in two
+            // schemas, and the first match would hand this tool the other table's key arity.
             var model = await executor.GetModelAsync(endpoint);
-            var declaredTable = UnqualifyTable(mutation.Table);
-            var keyColumnCount = model.Tables
-                .FirstOrDefault(t => string.Equals(t.DbName, declaredTable, StringComparison.OrdinalIgnoreCase))
-                ?.KeyColumns.Count() ?? 1;
+            var keyColumnCount = model.TryGetTableFromClientName(mutation.Table, out var declaredTable)
+                ? declaredTable.KeyColumns.Count()
+                : 1;
 
             var intent = BuildIntent(mutation, endpoint, definition, arguments, userContext, keyColumnCount);
             var result = await mutationExecutor.ExecuteAsync(intent, cancellationToken);
@@ -138,9 +140,9 @@ namespace BifrostQL.Mcp
             // pipeline narrows scope from UserContext, so an out-of-scope key is a no-op.
             return new MutationIntent
             {
-                // The DSL qualifies the table (schema.name) for validation parity with
-                // read tools; the mutation pipeline resolves by bare DbName.
-                Table = UnqualifyTable(mutation.Table),
+                // Schema-qualified (schema.name): the mutation pipeline resolves it exactly,
+                // so a same-named table in another schema is never the target.
+                Table = mutation.Table,
                 Action = action,
                 Data = data,
                 PrimaryKey = primaryKey,
@@ -217,12 +219,6 @@ namespace BifrostQL.Mcp
         }
 
         /// <summary>Strips a leading <c>schema.</c> qualifier to the bare table DbName the pipeline resolves by.</summary>
-        private static string UnqualifyTable(string qualified)
-        {
-            var dot = qualified.LastIndexOf('.');
-            return dot >= 0 ? qualified[(dot + 1)..] : qualified;
-        }
-
         private static bool IsConfirmed(IReadOnlyDictionary<string, JsonElement> arguments) =>
             arguments.TryGetValue(ConfirmArgument, out var confirm)
             && confirm.ValueKind == JsonValueKind.True;

@@ -2,7 +2,7 @@ namespace BifrostQL.Core.Auth;
 
 /// <summary>
 /// Hands an application endpoint the <see cref="IPolicyGate"/> for the current request.
-/// Registered scoped by <c>AddBifrostQL</c>; inject it and await <see cref="GetAsync"/>.
+/// Registered scoped by <c>AddBifrostQL</c>; inject it and await <see cref="GetAsync(CancellationToken)"/>.
 /// Building the gate projects the caller (awaiting the host's grant resolver) and loads the
 /// endpoint's database model, both asynchronously, and only when an endpoint asks: a route
 /// that never awaits the accessor never triggers either.

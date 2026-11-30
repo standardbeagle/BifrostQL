@@ -949,6 +949,46 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GraphQlDecision_RequesterlessRowFromAnotherTenant_AnswersNotFound()
+    {
+        // The tenant check runs before every other check. The missing-requester refusal ran
+        // first, so an outsider could tell a requester-less row in another tenant from a
+        // missing id. An insider still gets the specific refusal (the control).
+        var executor = BuildExecutor();
+        await EnqueueAsync(executor, "requesterless", RequesterContext());
+        await Exec("UPDATE pending_changes SET requester = NULL WHERE id = 1");
+        var outsider = ApproverContext("bob", "manager", tenantId: 2);
+        var notFound = (await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"999\") }", outsider))
+            .Errors!.Single().Message;
+
+        var approved = await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", outsider);
+        var rejected = await ExecuteGraphQlAsync(
+            "mutation { reject(pendingChangeId: \"1\", reason: \"not yours\") }", outsider);
+        var insider = await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }",
+            ApproverContext("bob", "manager"));
+
+        approved.Errors.Should().ContainSingle().Which.Message.Should().Be(notFound);
+        rejected.Errors.Should().ContainSingle().Which.Message.Should().Be(notFound);
+        insider.Errors.Should().ContainSingle().Which.Message.Should().Contain("missing its requester identity");
+        (await CountAsync("pending_changes", "id = 1 AND \"state\" = 'pending'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GraphQlReject_BlankReason_AnswersAClientSafeRefusal_AndLeavesChangePending()
+    {
+        // The reason is client input: a blank one threw ArgumentException, which the GraphQL
+        // layer does not surface as a Bifrost refusal.
+        var executor = BuildExecutor();
+        await EnqueueAsync(executor, "blank-reason", RequesterContext());
+
+        var result = await ExecuteGraphQlAsync(
+            "mutation { reject(pendingChangeId: \"1\", reason: \"   \") }", ApproverContext("bob", "manager"));
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be("A rejection reason is required.");
+        (await CountAsync("pending_changes", "id = 1 AND \"state\" = 'pending'")).Should().Be(1);
+    }
+
+    [Fact]
     public async Task GraphQlApprove_RowWhoseTenantDisagreesWithItsRequesterIdentity_IsRefused()
     {
         // A row the gate did not write (forged into the store before it was write-protected):

@@ -48,7 +48,11 @@ namespace BifrostQL.Core.Modules.Approval
     /// </summary>
     public sealed class ApprovalInterceptMutationHook : IBeforeCommitMutationHook
     {
-        /// <summary>Error code carried by the pending-approval result, so transport gates can map it.</summary>
+        /// <summary>
+        /// <see cref="BifrostExecutionError.ErrorCode"/> for a write to a table that requires approval:
+        /// the target table is unchanged and one pending change was recorded, which runs only when an
+        /// approver approves it. Transport gates map it by this code.
+        /// </summary>
         public const string PendingApprovalCode = "PENDING_APPROVAL";
 
         // The divert signal + the message the pipeline surfaces once the enqueue is committed.

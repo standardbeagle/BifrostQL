@@ -79,7 +79,15 @@ namespace BifrostQL.Core.Modules.Approval
         {
             var approvalRaw = table.GetMetadataValue(MetadataKeys.Approval.Marker);
             if (string.IsNullOrWhiteSpace(approvalRaw))
+            {
+                // A declared but empty 'approval:' is a typo'd opt-in, not an opt-out: refuse it
+                // rather than load the table with its writes ungated.
+                if (table.Metadata?.ContainsKey(MetadataKeys.Approval.Marker) == true)
+                    throw new InvalidOperationException(
+                        $"'{MetadataKeys.Approval.Marker}' on '{table.TableSchema}.{table.DbName}' has an empty " +
+                        $"value; set it to '{MetadataKeys.Approval.Enabled}' or remove the key.");
                 return None;
+            }
 
             if (!string.Equals(approvalRaw.Trim(), MetadataKeys.Approval.Enabled, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(

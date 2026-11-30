@@ -16,7 +16,7 @@ import './globals.css';
 interface EditorProps {
     /** GraphQL endpoint URL. Either uri or fetcher is required. */
     uri?: string;
-    /** Base path for client-side routing. Defaults to '/' */
+    /** Initial internal editor route, read once on mount ('/' or '/<table>'). Not the host's mount prefix. Defaults to '/' */
     uiPath?: string;
     /** Custom GraphQL fetcher implementation for advanced use cases */
     fetcher?: GraphQLFetcher;
@@ -78,14 +78,14 @@ interface EditorProps {
  * 
  * @example
  * ```tsx
- * <Editor uri="/graphql" uiPath="/admin" />
+ * <Editor uri="/graphql" uiPath="/" />
  * ```
  * 
  * @example
  * ```tsx
  * <Editor 
  *   fetcher={customFetcher} 
- *   uiPath="/admin"
+ *   uiPath="/orders"
  *   onLocate={(path) => console.log('Navigated to:', path)}
  * />
  * ```

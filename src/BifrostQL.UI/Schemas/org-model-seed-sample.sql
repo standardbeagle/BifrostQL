@@ -10,11 +10,11 @@
 -- roles, permissions.
 --
 --   Tenant-scoped tables (carry tenant-filter + auto-filter):
---     app_users                { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     organization_memberships { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     invitations              { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     audit_log                { tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     tenants                  { auto-filter: tenant_id:tenant_ids }   -- row is the tenant itself, filter on its own id
+--     *.app_users                { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.organization_memberships { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.invitations              { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.audit_log                { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.tenants                  { auto-filter: tenant_id:tenant_ids }   -- row is the tenant itself, filter on its own id
 --
 --   Global lookup tables (un-scoped — do NOT add tenant-filter/auto-filter):
 --     roles
@@ -28,8 +28,11 @@
 -- "Workflow Mutations & Audit Trail" guide). It is tenant-scoped exactly like
 -- the other application tables, so audit entries are queryable through Bifrost
 -- and filtered to the caller's organizations. Recommend also write-denying it
--- to clients so only server-side workflow endpoints can append rows:
---     audit_log { policy-actions: read }   -- read-only through generated CRUD
+-- to clients so only the engine can append rows (declarative workflow audit
+-- steps and state-transition audit rows):
+--     *.audit_log { policy-actions: read }   -- read-only through generated CRUD
+-- A custom endpoint that inserts audit rows with the caller's context needs
+-- the create[workflow.audit] recipe from that guide instead.
 
 -- Tenants / organizations (2)
 INSERT INTO tenants (tenant_id, name, slug, plan, is_active, created_at) VALUES

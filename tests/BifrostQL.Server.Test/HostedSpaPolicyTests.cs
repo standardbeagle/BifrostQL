@@ -32,7 +32,7 @@ namespace BifrostQL.Server.Test;
 /// The two doc-truth facts read <c>samples/HostedSpa/README.md</c> and
 /// <c>site/src/content/docs/guides/authorization.md</c> off disk: the README's discovery
 /// query must execute, and every metadata fragment the authorization guide's
-/// "From application guards to metadata" table quotes must appear verbatim in the
+/// "Worked example: seven application guards as metadata" table quotes must appear verbatim in the
 /// sample's metadata.
 /// </summary>
 public sealed class HostedSpaPolicyTests
@@ -210,7 +210,7 @@ public sealed class HostedSpaPolicyTests
         var guide = File.ReadAllText(Path.Combine(
             RepoRoot(), "site", "src", "content", "docs", "guides", "authorization.md"));
         var section = Regex.Match(guide,
-            "^## From application guards to metadata\\s*$(?<body>.*?)(?=^## )",
+            "^## Worked example: seven application guards as metadata\\s*$(?<body>.*?)(?=^## )",
             RegexOptions.Multiline | RegexOptions.Singleline);
         section.Success.Should().BeTrue("the authorization guide carries the guards-to-metadata section");
 

@@ -77,6 +77,48 @@ public sealed class MetaSchemaResolverEnumTests
         column.GetProperty("enumLabels").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    [Fact]
+    public async Task EnumForeignKey_IsNotListedAsASingleJoin()
+    {
+        // A foreign key to a lookup-table enum gets no navigation field (the column is the enum),
+        // so singleJoins must not name one. The customer FK beside it stays listed.
+        var model = DbModelTestFixture.Create()
+            .WithTable("Customers", t => t
+                .WithSchema("dbo")
+                .WithColumn("Id", "int", isPrimaryKey: true))
+            .WithTable("OrderStatus", t => t
+                .WithSchema("dbo")
+                .WithMetadata(MetadataKeys.Enum.Table, "Code")
+                .WithColumn("Id", "int", isPrimaryKey: true)
+                .WithColumn("Code", "varchar"))
+            .WithTable("Orders", t => t
+                .WithSchema("dbo")
+                .WithColumn("Id", "int", isPrimaryKey: true)
+                .WithColumn("CustomerId", "int")
+                .WithColumn("StatusCode", "varchar"))
+            .WithForeignKey("FK_Orders_StatusCode", "Orders", "StatusCode", "OrderStatus", "Code")
+            .WithForeignKey("FK_Orders_Customer", "Orders", "CustomerId", "Customers", "Id")
+            .Build();
+        var key = new BifrostQL.Core.Schema.EnumTableKey("dbo", "OrderStatus");
+        ((DbModel)model).EnumColumns = BifrostQL.Core.Schema.EnumColumnMap.Build(model,
+            new Dictionary<BifrostQL.Core.Schema.EnumTableKey, IReadOnlyList<BifrostQL.Core.Schema.EnumValueEntry>>
+            {
+                [key] = BifrostQL.Core.Schema.EnumValueSanitizer.SanitizeAll(new[] { "active", "closed" }),
+            },
+            new Dictionary<BifrostQL.Core.Schema.EnumTableKey, string> { [key] = "Code" });
+
+        var resolver = new MetaSchemaResolver(model);
+        var result = await resolver.ResolveAsync(new NullArgContext());
+        var json = JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        using var doc = JsonDocument.Parse(json);
+        var orders = doc.RootElement.EnumerateArray().First(t => t.GetProperty("dbName").GetString() == "Orders");
+        var targets = orders.GetProperty("singleJoins").EnumerateArray()
+            .Select(j => j.GetProperty("destinationTable").GetString()).ToList();
+
+        targets.Should().Contain("Customers", "control: an ordinary foreign key is listed");
+        targets.Should().NotContain("OrderStatus");
+    }
+
     /// <summary>Minimal context: the resolver only reads the graphQlName argument.</summary>
     private sealed class NullArgContext : IBifrostFieldContext
     {

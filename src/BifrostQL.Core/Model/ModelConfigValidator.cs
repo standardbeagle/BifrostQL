@@ -56,6 +56,23 @@ namespace BifrostQL.Core.Model
                 ValidateMaxQueryRows(model, errors);
                 ValidateMutationForms(model, errors);
                 ValidatePrefixGroups(model, errors);
+                ValidateRootStorage(model, errors);
+                try
+                {
+                    GenericTableConfig.FromModel(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{GenericTableConfig.MetadataKey}]: {ex.Message}");
+                }
+                try
+                {
+                    Schema.SchemaGenerator.IsRawSqlEnabled(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.RawSql.Enabled}]: {ex.Message}");
+                }
             }
 
             var rootAdminRole = Auth.PolicyConfigCollector.NormalizeAdminRole(
@@ -77,11 +94,12 @@ namespace BifrostQL.Core.Model
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
                 ValidateEnumTable(table, errors);
-                ValidateRetention(table, errors);
+                ValidateRetention(model, table, errors);
                 ValidateNumericWriteLimits(table, errors);
                 ValidateDeferred(table, errors);
                 ValidateApproval(table, errors);
                 ValidateFeed(table, errors);
+                ValidateStorage(table, errors);
 
                 var tableRef = $"{table.TableSchema}.{table.DbName}";
                 ValidateMetadataKeyCasing(table.Metadata, MetadataValidator.KnownTableKeys, "table", tableRef, errors);
@@ -104,7 +122,7 @@ namespace BifrostQL.Core.Model
             // it (the operation-id store is one), so its retain/ttl is checked like an exposed
             // table's rather than loading and being skipped by every pass.
             foreach (var table in model.HiddenTables)
-                ValidateRetention(table, errors);
+                ValidateRetention(model, table, errors);
 
             ValidateEavConfigs(model, errors);
             ValidateCdcOutbox(model, errors);
@@ -574,6 +592,56 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// <c>storage</c> (table and column) and <c>file</c> (column) values are parsed by the
+        /// runtime parsers at load, so a misspelled cap (<c>maxsizee</c>) or a malformed segment
+        /// refuses the model instead of failing the first upload.
+        /// </summary>
+        private static void ValidateStorage(IDbTable table, List<string> errors)
+        {
+            CheckStorageValue(table.GetMetadataValue(MetadataKeys.Storage.Config),
+                reason => errors.Add(Problem(table, MetadataKeys.Storage.Config,
+                    table.GetMetadataValue(MetadataKeys.Storage.Config), reason)));
+            foreach (var column in table.Columns)
+            {
+                var storage = column.GetMetadataValue(MetadataKeys.Storage.Config);
+                CheckStorageValue(storage, reason => errors.Add(Problem(table, MetadataKeys.Storage.Config,
+                    $"{column.ColumnName}: {storage}", reason)));
+                var file = column.GetMetadataValue(MetadataKeys.FileStorage.File);
+                if (string.IsNullOrWhiteSpace(file))
+                    continue;
+                try
+                {
+                    FileColumnConfig.FromMetadata(file);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add(Problem(table, MetadataKeys.FileStorage.File, $"{column.ColumnName}: {file}", ex.Message));
+                }
+            }
+        }
+
+        private static void ValidateRootStorage(IDbModel model, List<string> errors)
+        {
+            var raw = model.GetMetadataValue(MetadataKeys.Storage.Config);
+            CheckStorageValue(raw, reason => errors.Add($"  :root [{MetadataKeys.Storage.Config}]: '{raw}': {reason}"));
+        }
+
+        private static void CheckStorageValue(string? raw, Action<string> report)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return;
+            try
+            {
+                if (StorageBucketConfig.FromMetadata(raw) is null)
+                    report("a storage value must name a bucket ('bucket:<name>')");
+            }
+            catch (InvalidOperationException ex)
+            {
+                report(ex.Message);
+            }
+        }
+
+        /// <summary>
         /// Fail-fast validation for a table's data-retention opt-in (<c>retain</c> / <c>ttl</c>).
         /// A malformed duration, a <c>retain</c> without a <c>soft-delete</c> anchor, a <c>ttl</c>
         /// without its explicit <c>after &lt;column&gt;</c> anchor, or an anchor column that does not
@@ -583,11 +651,12 @@ namespace BifrostQL.Core.Model
         /// <see cref="Modules.Retention.RetentionConfig.FromTable"/> so validation cannot drift from
         /// the runtime parse.
         /// </summary>
-        private static void ValidateRetention(IDbTable table, List<string> errors)
+        private static void ValidateRetention(IDbModel model, IDbTable table, List<string> errors)
         {
+            Modules.Retention.RetentionConfig config;
             try
             {
-                Modules.Retention.RetentionConfig.FromTable(table);
+                config = Modules.Retention.RetentionConfig.FromTable(table);
             }
             catch (Exception ex)
             {
@@ -597,6 +666,46 @@ namespace BifrostQL.Core.Model
                     ? MetadataKeys.Retention.Retain
                     : MetadataKeys.Retention.Ttl;
                 errors.Add(Problem(table, key, table.GetMetadataValue(key), ex.Message));
+                return;
+            }
+
+            if (!config.HasRetention)
+                return;
+
+            // The purge addresses rows by primary key (RetentionPurgeEngine.ReadExpiredKeysAsync),
+            // so a keyless table would load and then fail every sweep.
+            if (!table.KeyColumns.Any())
+            {
+                var key = config.PurgesSoftDeleted ? MetadataKeys.Retention.Retain : MetadataKeys.Retention.Ttl;
+                errors.Add(Problem(table, key, table.GetMetadataValue(key),
+                    "a retention purge deletes rows by primary key, and this table has none"));
+            }
+
+            // Bare 'timestamp' is a date-time on MySQL and SQLite but rowversion (an opaque
+            // binary counter) on SQL Server: comparing it to a cutoff instant never matches.
+            foreach (var (key, anchor) in new[]
+            {
+                (MetadataKeys.Retention.Retain, config.RetainAnchorColumn),
+                (MetadataKeys.Retention.Ttl, config.TtlAnchorColumn),
+            })
+            {
+                if (anchor is null || !table.ColumnLookup.TryGetValue(anchor, out var column)
+                    || !model.TypeMapper.IsRowVersion(column.DataType))
+                    continue;
+                errors.Add(Problem(table, key, table.GetMetadataValue(key),
+                    $"anchors on column '{column.ColumnName}' of type '{column.DataType}', which on this database is a " +
+                    "row-version counter, not a point in time; a retention anchor must be a date-time column"));
+            }
+
+            // retain purges through the pipeline's hard-delete route, which is refused on a table
+            // that names no hard-delete role (MutationTransformerBase.GetHardDeleteDenial), so the
+            // table would load and never purge anything.
+            if (config.PurgesSoftDeleted
+                && string.IsNullOrWhiteSpace(table.GetMetadataValue(MetadataKeys.SoftDelete.HardDeleteRole)))
+            {
+                errors.Add(Problem(table, MetadataKeys.Retention.Retain, table.GetMetadataValue(MetadataKeys.Retention.Retain),
+                    $"requires '{MetadataKeys.SoftDelete.HardDeleteRole}': retain hard-deletes soft-deleted rows, and " +
+                    "hard delete is refused on a table that names no hard-delete role, so nothing would ever be purged"));
             }
         }
 
@@ -629,6 +738,21 @@ namespace BifrostQL.Core.Model
                 catch (Exception ex)
                 {
                     errors.Add(Problem(table, key, table.GetMetadataValue(key), ex.Message));
+                }
+            }
+
+            // batch-duplicate-policy is read on the first batch that repeats a key; parse it here
+            // so a typo fails load instead of that batch.
+            if (!string.IsNullOrWhiteSpace(table.GetMetadataValue(MetadataKeys.Batch.DuplicatePolicy)))
+            {
+                try
+                {
+                    BatchDuplicateNormalizer.ResolvePolicy(table);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add(Problem(table, MetadataKeys.Batch.DuplicatePolicy,
+                        table.GetMetadataValue(MetadataKeys.Batch.DuplicatePolicy), ex.Message));
                 }
             }
         }
@@ -1140,6 +1264,30 @@ namespace BifrostQL.Core.Model
                     $"column(s): {string.Join(", ", missing)}. The outbox contract is: " +
                     $"{string.Join(", ", MetadataKeys.Cdc.OutboxColumns)}.");
             }
+
+            // A table holding its events (hold-events) parks each one in the outbox with a
+            // change-set id and a state, the same two columns OutboxMutationHook writes and
+            // DeferredOutboxReleaseEngine releases by. Without them every held write fails.
+            var holdingTables = emittingTables
+                .Where(t =>
+                {
+                    try { return DeferredConfig.FromTable(t).HoldEvents; }
+                    catch (InvalidOperationException) { return false; } // ValidateDeferred reports it.
+                })
+                .ToArray();
+            if (holdingTables.Length == 0)
+                return;
+
+            var missingHold = new[] { Modules.Cdc.DeferredOutboxColumns.ChangeSetId, Modules.Cdc.DeferredOutboxColumns.State }
+                .Where(c => !DbColumnExists(outboxTable, c))
+                .ToArray();
+            if (missingHold.Length > 0)
+            {
+                errors.Add(
+                    $"  :root [{MetadataKeys.Cdc.OutboxTable}]: outbox table '{outboxName}' is missing column(s) " +
+                    $"{string.Join(", ", missingHold)}, which '{MetadataKeys.Deferred.HoldEvents}' needs to park " +
+                    $"held events (on {string.Join(", ", holdingTables.Select(t => $"{t.TableSchema}.{t.DbName}"))}).");
+            }
         }
 
         /// <summary>
@@ -1553,8 +1701,8 @@ namespace BifrostQL.Core.Model
         }
 
         // The chat surface joins messages to conversations through this column, so the
-        // reference must be a real relationship — a declared FK or an explicit 'join'
-        // metadata rule — that reaches the conversations table's PK, not merely a
+        // reference must be a real relationship — a declared FK or a name-matched link —
+        // that reaches the conversations table's PK, not merely a
         // column that happens to hold ids.
         private static void ValidateChatConversationFk(ChatModelConfig chat, List<string> errors)
         {
@@ -1608,7 +1756,7 @@ namespace BifrostQL.Core.Model
             errors.Add(Problem(messages, MetadataKeys.Chat.ConversationFk, fk,
                 $"column '{fk}' does not reference the conversations table " +
                 $"'{conversations.TableSchema}.{conversations.DbName}' primary key '{pks[0].ColumnName}'. " +
-                "Declare a foreign key (or an explicit 'join' metadata rule) from the messages table " +
+                "Declare a foreign key from the messages table " +
                 "to the conversations table's primary key."));
         }
 
@@ -1697,6 +1845,15 @@ namespace BifrostQL.Core.Model
                         table.GetMetadataValue(MetadataKeys.ChatConnector.Marker),
                         $"a '{MetadataKeys.ChatConnector.TypePlan}' connector requires a primary-key column; " +
                         "gated writes could not name the row they target."));
+
+                // Plan tools name the row by its key columns, so a hidden key column leaves the
+                // tool unable to address rows; the connector refuses it on every chat request.
+                if (config.Plan && table.KeyColumns.Any(c => c.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden)))
+                    errors.Add(Problem(table, MetadataKeys.ChatConnector.Marker,
+                        table.GetMetadataValue(MetadataKeys.ChatConnector.Marker),
+                        $"a '{MetadataKeys.ChatConnector.TypePlan}' connector cannot hide a primary-key column " +
+                        $"('{MetadataKeys.Ui.Visibility}: {MetadataKeys.Ui.Hidden}'); plan tools address rows by " +
+                        "naming the key. Unhide the key column or remove the plan opt-in."));
             }
         }
 
@@ -2031,10 +2188,14 @@ namespace BifrostQL.Core.Model
 
                 configs.Add((table, config));
 
-                // metric-count naming a column (not COUNT(*)) must exist.
-                if (config.CountColumn != null && !DbColumnExists(table, config.CountColumn))
+                // metric-count naming a column is a per-column COUNT(column) the grouped
+                // Prometheus aggregate cannot express (PrometheusMetricPlanner refuses it), so a
+                // config that loaded would fail every scrape. Refuse it here instead.
+                if (config.CountColumn != null)
                     errors.Add(Problem(table, MetadataKeys.Metrics.Count, config.CountColumn,
-                        "metric-count names a column that does not exist; there is nothing to count"));
+                        $"metric-count supports only '{MetadataKeys.Metrics.CountAll}' (COUNT(*)); counting the " +
+                        "non-null values of one column is not supported. Use " +
+                        $"'{MetadataKeys.Metrics.Count}: {MetadataKeys.Metrics.CountAll}'."));
 
                 // metric-sum must name an existing, numeric column.
                 if (config.SumColumn != null)

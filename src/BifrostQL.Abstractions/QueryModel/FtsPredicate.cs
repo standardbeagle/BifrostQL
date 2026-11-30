@@ -6,7 +6,7 @@ namespace BifrostQL.Core.QueryModel
     /// <summary>
     /// One parsed term of a <c>_search</c> query. A bare whitespace-delimited word is a
     /// non-phrase term; a double-quoted run is a phrase term whose words must appear
-    /// contiguously. See <see cref="FilterOperators.Search"/> for the pinned semantic
+    /// contiguously. See <c>FilterOperators.Search</c> for the pinned semantic
     /// (space-separated terms are AND-ed; a double-quoted run is a contiguous phrase;
     /// matching is case-insensitive).
     /// </summary>

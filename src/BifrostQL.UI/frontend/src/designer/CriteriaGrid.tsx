@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { VisualFilterOperator, VisualSort } from "../lib/visual-query";
 import {
   type DesignerState,
@@ -98,7 +99,10 @@ function CriterionCell({
   onSetCriterion: (ref: string, column: string, orIndex: number, operator: VisualFilterOperator, text: string) => void;
 }) {
   const expr = column.criteria[orIndex] ?? null;
-  const operator = expr?.operator ?? "_eq";
+  // An operator picked in an empty cell has no criterion to live on yet (an
+  // empty value clears the criterion), so the cell holds it until a value lands.
+  const [draftOperator, setDraftOperator] = useState<VisualFilterOperator>("_eq");
+  const operator = expr?.operator ?? draftOperator;
   const valueText = expr == null ? "" : formatValue(expr.value);
 
   return (
@@ -106,7 +110,11 @@ function CriterionCell({
       <div style={styles.criterion}>
         <select
           value={operator}
-          onChange={(e) => onSetCriterion(column.tableRef, column.column, orIndex, e.target.value as VisualFilterOperator, valueText)}
+          onChange={(e) => {
+            const next = e.target.value as VisualFilterOperator;
+            setDraftOperator(next);
+            onSetCriterion(column.tableRef, column.column, orIndex, next, valueText);
+          }}
           aria-label={`${column.column} operator ${orIndex}`}
         >
           {OPERATORS.map((op) => <option key={op} value={op}>{op}</option>)}

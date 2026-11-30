@@ -244,6 +244,46 @@ describe('useBifrostTable', () => {
       expect(body.query).toContain('name');
       expect(body.query).not.toContain('email');
     });
+
+    it('selects every rowKey column even when no displayed column names it', async () => {
+      globalThis.fetch = createFetchMock({ data: { lines: paged([]) } });
+      const selected = (query: string) =>
+        query.slice(query.indexOf('data')).match(/\b[a-z_]+\b/g) ?? [];
+
+      const derived = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'lines',
+            columns: [{ field: 'sku', header: 'SKU' }],
+            rowKey: ['order_id', 'line_no'],
+          }),
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(derived.result.current.loading).toBe(false));
+      const derivedQuery = lastQueryBodySelecting('sku').query;
+      expect(selected(derivedQuery)).toEqual(
+        expect.arrayContaining(['sku', 'order_id', 'line_no']),
+      );
+      derived.unmount();
+
+      const explicit = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'lines',
+            columns: [{ field: 'sku', header: 'SKU' }],
+            fields: ['sku', 'qty'],
+            rowKey: 'line_uid',
+          }),
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(explicit.result.current.loading).toBe(false));
+      const explicitQuery = lastQueryBodySelecting('qty').query;
+      expect(selected(explicitQuery)).toEqual(
+        expect.arrayContaining(['sku', 'qty', 'line_uid']),
+      );
+      // The implicit default key is not forced onto a table that may lack it.
+      expect(selected(explicitQuery)).not.toContain('id');
+    });
   });
 
   describe('data fetching', () => {

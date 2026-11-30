@@ -3,8 +3,10 @@ import { newSavedObjectId } from "../lib/saved-object-id";
 import {
   FormRunnerHost,
   parseFormDefinition,
+  type FieldWidgetHint,
   type GraphQLFetcher,
 } from "@standardbeagle/edit-db";
+import { loadFormFieldMetadata } from "./form-field-metadata";
 import {
   getBuilderSchema,
   isBuilderBridgeAvailable,
@@ -54,7 +56,14 @@ const CONTROL_OPTIONS: { value: FormControlType; label: string }[] = [
  * a designed or saved form can be exercised against real data without leaving
  * the pane.
  */
-export function FormBuilderPane({ fetcher }: { fetcher?: GraphQLFetcher }) {
+export function FormBuilderPane({
+  fetcher,
+  loadFieldMetadata = loadFormFieldMetadata,
+}: {
+  fetcher?: GraphQLFetcher;
+  /** Field hints from the host's app-metadata overlay; resolves undefined when it serves none. */
+  loadFieldMetadata?: (table: string) => Promise<Record<string, FieldWidgetHint> | undefined>;
+}) {
   const editorWidth = usePanelSize({ key: "form-editor-width", initial: 560, min: 320, max: 1100, axis: "x" });
   const [schema, setSchema] = useState<BuilderSchema | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
@@ -67,6 +76,7 @@ export function FormBuilderPane({ fetcher }: { fetcher?: GraphQLFetcher }) {
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   // The form currently open in the live runtime overlay, or null when designing.
   const [runningDef, setRunningDef] = useState<FormDefinition | null>(null);
+  const [runningMetadata, setRunningMetadata] = useState<Record<string, FieldWidgetHint> | undefined>(undefined);
 
   const available = isBuilderBridgeAvailable();
 
@@ -141,9 +151,14 @@ export function FormBuilderPane({ fetcher }: { fetcher?: GraphQLFetcher }) {
   // Launch the live runtime for a definition — from the builder (current def) or
   // from the saved-object list (a saved form's stored definition). Routed through
   // the runner's tolerant parser so a stale/partial definition fails safe.
-  const onRun = useCallback((definition: FormDefinition) => {
+  // The overlay's widget/visible/readOnly hints override the saved definition at
+  // run time, so a server-side presentation change applies without re-saving.
+  // They load before the runner opens: a field the overlay hides never flashes.
+  const onRun = useCallback(async (definition: FormDefinition) => {
+    const metadata = await loadFieldMetadata(definition.table).catch(() => undefined);
+    setRunningMetadata(metadata);
     setRunningDef(definition);
-  }, []);
+  }, [loadFieldMetadata]);
 
   if (!available) {
     return <div style={styles.unavailable}>The form builder is only available in the BifrostQL desktop app.</div>;
@@ -190,7 +205,7 @@ export function FormBuilderPane({ fetcher }: { fetcher?: GraphQLFetcher }) {
 
         <div style={styles.spacer} />
         {def && <button type="button" style={styles.btn} onClick={onSave}>Save</button>}
-        {def && fetcher && <button type="button" style={styles.btn} onClick={() => onRun(def)}>Run form</button>}
+        {def && fetcher && <button type="button" style={styles.btn} onClick={() => void onRun(def)}>Run form</button>}
         {activeId && <button type="button" style={styles.btn} onClick={onDelete}>Delete</button>}
         {status && (
           <span
@@ -227,6 +242,7 @@ export function FormBuilderPane({ fetcher }: { fetcher?: GraphQLFetcher }) {
           <FormRunnerHost
             fetcher={fetcher}
             definition={parseFormDefinition(runningDef) ?? runningDef}
+            fieldMetadata={runningMetadata}
             onClose={() => setRunningDef(null)}
           />
         </div>

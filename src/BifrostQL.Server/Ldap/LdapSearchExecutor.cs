@@ -42,7 +42,7 @@ namespace BifrostQL.Server.Ldap
     /// <para><b>One error funnel.</b> <see cref="ExecuteAsync"/> is the single place search errors
     /// map to wire codes, so no two op classes can drift apart in what they report for the same
     /// condition (protocol-adapter-security invariants 9 and 10). Internal exception text NEVER
-    /// reaches the wire: a <see cref="Core.Model.BifrostExecutionError"/> can wrap raw driver or
+    /// reaches the wire: a <see cref="BifrostExecutionError"/> can wrap raw driver or
     /// transformer detail (qualified table names, context-key names), so it is logged server-side and
     /// answered with a generic code (invariant 3).</para>
     ///

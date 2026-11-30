@@ -36,7 +36,7 @@ public class S3StorageProviderTests
     [InlineData(@"nested\..\..\outside.txt")]
     public async Task UploadAsync_WithTraversalKey_Throws(string fileKey)
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.UploadAsync(Config(), fileKey, new byte[] { 1, 2, 3 }));
     }
 
@@ -46,7 +46,7 @@ public class S3StorageProviderTests
     [InlineData(@"..\outside.txt")]
     public async Task DownloadAsync_WithTraversalKey_Throws(string fileKey)
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.DownloadAsync(Config(), fileKey));
     }
 
@@ -56,7 +56,7 @@ public class S3StorageProviderTests
     [InlineData(@"..\outside.txt")]
     public async Task DeleteAsync_WithTraversalKey_Throws(string fileKey)
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.DeleteAsync(Config(), fileKey));
     }
 
@@ -66,7 +66,7 @@ public class S3StorageProviderTests
     [InlineData(@"..\outside.txt")]
     public async Task ExistsAsync_WithTraversalKey_Throws(string fileKey)
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.ExistsAsync(Config(), fileKey));
     }
 
@@ -76,7 +76,7 @@ public class S3StorageProviderTests
     [InlineData(@"..\outside.txt")]
     public async Task GetPresignedUrlAsync_WithTraversalKey_Throws(string fileKey)
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.GetPresignedUrlAsync(Config(), fileKey));
     }
 
@@ -86,7 +86,7 @@ public class S3StorageProviderTests
     [InlineData(@"..\outside")]
     public async Task ListFolderAsync_WithTraversalKey_Throws(string folderKey)
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.ListFolderAsync(Config(), folderKey));
     }
 
@@ -97,7 +97,7 @@ public class S3StorageProviderTests
     {
         // GetFullPath prepends the prefix, but the traversal segment in fileKey
         // must still be rejected.
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.UploadAsync(Config(prefix: "uploads"), fileKey, new byte[] { 1 }));
     }
 
@@ -185,6 +185,6 @@ public class S3StorageProviderTests
     public async Task OpenReadRangeAsync_WithTraversalKey_Throws(string fileKey)
     {
         IStorageProvider provider = new S3StorageProvider(_ => new FakeS3().Client);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.OpenReadRangeAsync(Config(), fileKey, 0, 1));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => provider.OpenReadRangeAsync(Config(), fileKey, 0, 1));
     }
 }

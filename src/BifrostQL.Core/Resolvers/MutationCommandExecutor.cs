@@ -99,7 +99,7 @@ namespace BifrostQL.Core.Resolvers
                 throw BifrostErrorSink.Sanitized(
                     "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.",
                     $"Lost update on '{tableName}'; concurrency token no longer matches.",
-                    nameof(EnsureAffectedRows), "CONFLICT");
+                    nameof(EnsureAffectedRows), BifrostExecutionError.ConflictCode);
             }
         }
 

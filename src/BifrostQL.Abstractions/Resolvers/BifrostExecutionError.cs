@@ -105,6 +105,21 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         public const string StatementTimeoutCode = "STATEMENT_TIMEOUT";
 
+        /// <summary>
+        /// <see cref="ErrorCode"/> for a database failure no narrower code describes. The message
+        /// is fixed text unless <see cref="ExposeDbErrorsEnvVar"/> is set (local debugging only).
+        /// </summary>
+        public const string DatabaseErrorCode = "DATABASE_ERROR";
+
+        /// <summary><see cref="ErrorCode"/> set by <see cref="ConnectionFailed"/>: the database could not be reached.</summary>
+        public const string ConnectionFailedCode = "CONNECTION_FAILED";
+
+        /// <summary><see cref="ErrorCode"/> set by <see cref="SchemaError"/>: the schema could not be loaded or read.</summary>
+        public const string SchemaErrorCode = "SCHEMA_ERROR";
+
+        /// <summary><see cref="ErrorCode"/> set by <see cref="QueryError"/>: the query failed validation.</summary>
+        public const string QueryErrorCode = "QUERY_ERROR";
+
         /// <summary>Message for a <see cref="StatementTimeoutCode"/> error.</summary>
         public const string StatementTimeoutMessage = "The database cancelled the statement at its time limit.";
         
@@ -121,7 +136,6 @@ namespace BifrostQL.Core.Resolvers
             var message = $"Database connection failed: {details}";
             var extensions = new Dictionary<string, object?>
             {
-                ["errorCode"] = "CONNECTION_FAILED",
                 ["suggestions"] = new[]
                 {
                     "Verify your connection string is correct",
@@ -132,8 +146,8 @@ namespace BifrostQL.Core.Resolvers
             };
             
             var ex = inner != null 
-                ? new BifrostExecutionError(message, inner) { Extensions = extensions }
-                : new BifrostExecutionError(message) { Extensions = extensions };
+                ? new BifrostExecutionError(message, inner) { ErrorCode = ConnectionFailedCode, Extensions = extensions }
+                : new BifrostExecutionError(message) { ErrorCode = ConnectionFailedCode, Extensions = extensions };
             
             return ex;
         }
@@ -145,9 +159,9 @@ namespace BifrostQL.Core.Resolvers
         {
             return new BifrostExecutionError($"Schema error: {details}")
             {
+                ErrorCode = SchemaErrorCode,
                 Extensions = new Dictionary<string, object?>
                 {
-                    ["errorCode"] = "SCHEMA_ERROR",
                     ["tableName"] = tableName
                 }
             };
@@ -401,7 +415,7 @@ namespace BifrostQL.Core.Resolvers
 
             return new BifrostExecutionError(message, ex)
             {
-                ErrorCode = "DATABASE_ERROR",
+                ErrorCode = DatabaseErrorCode,
                 // A check violation keeps the generic answer unless a host maps it.
                 ConstraintViolation = FindSqlState(ex, CheckViolationSqlState) is { } check
                     ? ViolationOf(DatabaseConstraintKind.Check, check)
@@ -433,10 +447,7 @@ namespace BifrostQL.Core.Resolvers
             return new BifrostExecutionError($"Query error: {details}")
             {
                 ErrorPath = queryPath != null ? new[] { queryPath } : null,
-                Extensions = new Dictionary<string, object?>
-                {
-                    ["errorCode"] = "QUERY_ERROR"
-                }
+                ErrorCode = QueryErrorCode,
             };
         }
     }

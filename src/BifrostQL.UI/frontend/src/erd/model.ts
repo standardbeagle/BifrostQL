@@ -17,6 +17,11 @@ function joinKind(join: RelationshipJoin): RelationshipKind {
   return 'foreign-key';
 }
 
+function polymorphicLabel(join: RelationshipJoin): string {
+  const column = join.polymorphicTypeColumn ?? 'type';
+  return join.polymorphicTypeValue ? `polymorphic: ${column} = ${join.polymorphicTypeValue}` : `polymorphic: ${column}`;
+}
+
 /** Convert the edit-db `_dbSchema` relationship shape into a diagram graph. */
 export function mapSchemaToErd(tables: Table[]): ErdGraph {
   const junctions = new Set(tables.flatMap((table) => (table.manyToManyJoins ?? []).map((m) => m.junctionTable)));
@@ -28,10 +33,22 @@ export function mapSchemaToErd(tables: Table[]): ErdGraph {
     for (const rawJoin of table.singleJoins as RelationshipJoin[]) {
       if (!visible.has(table.name) || !visible.has(rawJoin.destinationTable)) continue;
       const kind = joinKind(rawJoin);
-      const key = `${table.name}:${rawJoin.destinationTable}:${rawJoin.sourceColumnNames.join(',')}:${kind}`;
+      const key = `${table.name}:${rawJoin.destinationTable}:${rawJoin.sourceColumnNames.join(',')}:${kind}${kind === 'polymorphic' ? `:${rawJoin.polymorphicTypeValue ?? ''}` : ''}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push({ id: key, source: table.name, target: rawJoin.destinationTable, animated: kind === 'polymorphic', style: kind === 'name-based' ? { strokeDasharray: '5 4' } : undefined, label: kind === 'polymorphic' ? `polymorphic: ${rawJoin.polymorphicTypeColumn ?? 'type'}` : undefined, markerEnd: { type: 'arrowclosed' }, data: { kind, columns: `${rawJoin.sourceColumnNames.join(', ')} → ${rawJoin.destinationColumnNames.join(', ')}`, annotation: rawJoin.polymorphicTypeValue } });
+      edges.push({ id: key, source: table.name, target: rawJoin.destinationTable, animated: kind === 'polymorphic', style: kind === 'name-based' ? { strokeDasharray: '5 4' } : undefined, label: kind === 'polymorphic' ? polymorphicLabel(rawJoin) : undefined, markerEnd: { type: 'arrowclosed' }, data: { kind, columns: `${rawJoin.sourceColumnNames.join(', ')} → ${rawJoin.destinationColumnNames.join(', ')}`, annotation: rawJoin.polymorphicTypeValue } });
+    }
+    // A polymorphic link is published only on the PARENT's multiJoins (the
+    // child's type/id columns point at several parents, so it has no single
+    // FK). Draw it child -> parent like every other reference edge.
+    for (const rawJoin of (table.multiJoins ?? []) as RelationshipJoin[]) {
+      if (joinKind(rawJoin) !== 'polymorphic') continue;
+      const child = rawJoin.destinationTable;
+      if (!visible.has(table.name) || !visible.has(child)) continue;
+      const key = `${child}:${table.name}:${rawJoin.destinationColumnNames.join(',')}:polymorphic:${rawJoin.polymorphicTypeValue ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edges.push({ id: key, source: child, target: table.name, animated: true, label: polymorphicLabel(rawJoin), markerEnd: { type: 'arrowclosed' }, data: { kind: 'polymorphic', columns: `${rawJoin.destinationColumnNames.join(', ')} → ${rawJoin.sourceColumnNames.join(', ')}`, annotation: rawJoin.polymorphicTypeValue } });
     }
     for (const m2m of table.manyToManyJoins ?? []) {
       if (!visible.has(table.name) || !visible.has(m2m.targetTable)) continue;
@@ -53,7 +70,11 @@ export async function layoutErd(graph: ErdGraph): Promise<ErdGraph> {
   return { ...graph, nodes: graph.nodes.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })) };
 }
 
-export function schemaName(table: Table): string { return table.dbName.includes('.') ? table.dbName.split('.')[0] : 'default'; }
+/** The table's database schema: `_dbSchema.schema`, else a `schema.table` dbName prefix. */
+export function schemaName(table: Table): string {
+  if (typeof table.schema === 'string' && table.schema !== '') return table.schema;
+  return table.dbName.includes('.') ? table.dbName.split('.')[0] : 'default';
+}
 
 /** Restrict a graph to a selected table and its N-hop neighbours. */
 export function neighborhood(graph: ErdGraph, selected: string, hops: number): ErdGraph {

@@ -16,6 +16,15 @@ namespace BifrostQL.Server.Resp
         public static RespInteger Int(long value) => new(value);
         public static RespBulkString Bulk(string value) => new(System.Text.Encoding.UTF8.GetBytes(value));
         public static readonly RespBulkString NullBulk = new((byte[]?)null);
+
+        /// <summary>
+        /// The one "no value" reply for a negotiated protocol: the RESP3 Null (<c>_</c>) on a
+        /// <c>HELLO 3</c> session, else the RESP2 null bulk (<c>$-1</c>). Every command that answers
+        /// a miss (GET, MGET, HGET, SET's zero-row write) goes through here, so a missing row and a
+        /// hidden one answer the same bytes on either protocol (invariant 9).
+        /// </summary>
+        public static RespValue NullFor(int protocol) =>
+            protocol == RespProtocol.Resp3 ? RespNull.Instance : NullBulk;
         public static RespArray Arr(params RespValue[] items) => new(items);
         public static readonly RespArray NullArray = new((IReadOnlyList<RespValue>?)null);
     }

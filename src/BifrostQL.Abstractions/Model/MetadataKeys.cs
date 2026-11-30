@@ -43,25 +43,26 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class FileStorage
         {
-            /// <summary>Enables file storage for this column (legacy alias).</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. Mark a file column with <c>file</c>.</summary>
             public const string Storage = "file-storage";
 
             /// <summary>
             /// Column-level tag marking a column as a file column. Carries an optional
-            /// inline configuration blob parsed by <c>FileColumnConfig.FromMetadata</c>.
+            /// inline configuration blob.
+            /// <para>Parsed by <c>FileColumnConfig.FromMetadata</c>.</para>
             /// </summary>
             public const string File = "file";
 
-            /// <summary>Maximum file size in bytes.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. Set the size limit as <c>maxSize</c> inside the <c>file</c> value.</summary>
             public const string MaxSize = "max-size";
 
-            /// <summary>Column containing the MIME type.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it.</summary>
             public const string ContentTypeColumn = "content-type-column";
 
-            /// <summary>Column containing the original filename.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it.</summary>
             public const string FileNameColumn = "file-name-column";
 
-            /// <summary>Accepted file types (MIME type pattern).</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. Set accepted types as <c>accept</c> inside the <c>file</c> value.</summary>
             public const string Accept = "accept";
 
             /// <summary>
@@ -98,10 +99,10 @@ namespace BifrostQL.Core.Model
         public static class Storage
         {
             /// <summary>
-            /// Top-level metadata key carrying a storage bucket configuration blob
-            /// at the column, table, or model level. Parsed by
-            /// <c>StorageBucketConfig.FromMetadata</c>. Distinct from
-            /// <see cref="FileStorage.Storage"/>, which is a legacy alias.
+            /// Storage bucket configuration for file columns, set on a column, a table or the
+            /// model. It has no connection to <see cref="FileStorage.Storage"/>, which model load
+            /// accepts and nothing reads.
+            /// <para>Parsed by <c>StorageBucketConfig.FromMetadata</c>.</para>
             /// </summary>
             public const string Config = "storage";
 
@@ -132,7 +133,7 @@ namespace BifrostQL.Core.Model
             /// <summary>Hide this table or column from the UI.</summary>
             public const string Hidden = "hidden";
 
-            /// <summary>Mark as read-only.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. It reaches clients only as a raw pair in admin-only <c>_dbSchema</c> metadata.</summary>
             public const string ReadOnly = "readonly";
 
             /// <summary>
@@ -145,6 +146,17 @@ namespace BifrostQL.Core.Model
             /// date/datetime from the column type.
             /// </summary>
             public const string DisplayFormat = "display-format";
+
+            /// <summary>
+            /// Column-level display format for compact previews, such as the record popover the
+            /// edit-db client shows when you hover a foreign key. Takes the same values as
+            /// <see cref="DisplayFormat"/>; when unset, the preview uses <see cref="DisplayFormat"/>.
+            /// <para>
+            /// Like <see cref="DisplayFormat"/>, it is the only kind of metadata pair <c>_dbSchema</c>
+            /// returns to a non-admin caller.
+            /// </para>
+            /// </summary>
+            public const string DisplayFormatPreview = "display-format-preview";
         }
 
         /// <summary>
@@ -323,7 +335,7 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class Audit
         {
-            /// <summary>Model-level metadata key naming the audit table.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. Audit columns are stamped through <c>populate</c>; change history is configured with <c>history</c>.</summary>
             public const string Table = "audit-table";
 
             /// <summary>
@@ -390,11 +402,34 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class Policy
         {
+            /// <summary>
+            /// Makes a table with no other policy key deny every action: <c>deny</c> refuses read,
+            /// create, update and delete to every caller except the holder of
+            /// <see cref="AdminRole"/>; <c>allow</c> (the default when absent) leaves such a table
+            /// unrestricted.
+            /// <para>
+            /// Accepted at <c>:root</c> and on a table, matched case-insensitively. At <c>:root</c>
+            /// any value other than <c>allow</c> or <c>deny</c> refuses model load, and a root
+            /// <c>deny</c> is copied onto every table at model load, overwriting the table's own
+            /// value, so a table cannot opt back out with <c>allow</c>. On a table the value is not
+            /// validated: anything other than <c>deny</c> behaves as <c>allow</c>. The key has no
+            /// effect on a table that carries another policy key (<see cref="Actions"/>,
+            /// <see cref="ReadDeny"/>, <see cref="RowScope"/>, ...); that table's own keys decide.
+            /// Read by <c>PolicyConfigCollector.FromTable</c>.
+            /// </para>
+            /// </summary>
             public const string Default = "policy-default";
 
             /// <summary>
-            /// Table-level comma-separated list of permitted actions
-            /// (read/create/update/delete). Unrecognized tokens are ignored.
+            /// Table-level comma-separated list of the actions callers may perform: <c>read</c>,
+            /// <c>create</c>, <c>update</c>, <c>delete</c> (case-insensitive). An action may carry a
+            /// bracketed grant list, as in <c>read,delete[projects.manage,invoices.manage]</c>; the
+            /// caller must then hold one of the listed grants. An unknown action, an empty bracket
+            /// (<c>delete[]</c>) or a malformed bracket refuses model load.
+            /// <para>
+            /// Parsed by <c>PolicyConfigCollector</c>. A typo is refused because dropping it could
+            /// leave the table with no policy at all, which reads as unrestricted.
+            /// </para>
             /// </summary>
             public const string Actions = "policy-actions";
 
@@ -470,8 +505,18 @@ namespace BifrostQL.Core.Model
             public const string DenyMode = "deny-mode";
 
             /// <summary>
-            /// Table-level row-scope policy expression, stored verbatim. Its
-            /// compilation into a query filter is handled by a later sub-task.
+            /// Table-level row filter of the form <c>column = {context-key}</c>, e.g.
+            /// <c>owner_id = {user_id}</c>: a non-admin caller reads, updates and deletes only rows
+            /// whose column equals that key's value in their user context. Any other form, or a
+            /// column that is not on the table, refuses model load. A request from a caller whose
+            /// user context has no value for the key is refused.
+            /// <para>
+            /// Equality is the only operator. Compiled by <c>RowScopeCompiler</c> and ANDed with the
+            /// tenant filter: on reads by <c>PolicyFilterTransformer</c>, on update and delete by
+            /// <c>PolicyMutationTransformer</c>. Inserts are not narrowed. <see cref="RowScopeRoles"/>
+            /// and <see cref="RowScopeExempt"/> limit which callers it applies to. Cannot be combined
+            /// with <c>history</c> on the same table (model load refuses it).
+            /// </para>
             /// </summary>
             public const string RowScope = "policy-row-scope";
 
@@ -481,20 +526,60 @@ namespace BifrostQL.Core.Model
             /// row-scope filter narrows only callers holding one of these roles;
             /// every other non-admin caller is left unscoped (still subject to
             /// the tenant filter and the action grants). When absent, the
-            /// row-scope filter narrows every non-admin caller.
+            /// row-scope filter narrows every non-admin caller. A caller holding a
+            /// <c>policy-row-scope-exempt</c> grant is never narrowed, whether or not
+            /// this list is set.
             /// </summary>
             public const string RowScopeRoles = "policy-row-scope-roles";
 
-            /// <summary>Optional grants that bypass the row-scope expression.</summary>
+            /// <summary>
+            /// Optional table-level comma-separated list of grants that bypass the
+            /// <c>policy-row-scope</c> expression. It is checked before
+            /// <c>policy-row-scope-roles</c>, so an exempt caller is never narrowed.
+            /// </summary>
             public const string RowScopeExempt = "policy-row-scope-exempt";
 
+            /// <summary>
+            /// Table-level comma-separated list of columns a caller may not change on their own
+            /// row: an update that writes any listed column only matches rows whose
+            /// <see cref="SelfColumn"/> differs from the caller's <c>user_id</c>.
+            /// <para>
+            /// Example: <c>"dbo.users { policy-actions: read,update; policy-self-deny: role_id; policy-self-column: id }"</c>.
+            /// Applies to update only (create and delete are unaffected), to every caller including
+            /// the <see cref="AdminRole"/> holder, and even when the caller holds a
+            /// <see cref="WriteRequires"/> grant on the column. A caller whose user context has no
+            /// <c>user_id</c> is refused with an access-denied error. Absent means no self rule.
+            /// Every listed name must be a column on the table, or model load is refused. Like any
+            /// policy key it makes the table policy-governed, so without <see cref="Actions"/> every
+            /// non-admin caller is denied every action. Read by <c>PolicyConfigCollector</c>; enforced
+            /// by <c>PolicyMutationTransformer</c> and reported in the row's <c>_can.update</c>.
+            /// </para>
+            /// </summary>
             public const string SelfDeny = "policy-self-deny";
+
+            /// <summary>
+            /// Table-level name of the column holding the row owner's user id, compared with the
+            /// caller's <c>user_id</c> by <see cref="SelfDeny"/>; defaults to a column named
+            /// <c>user_id</c>.
+            /// <para>
+            /// Has no effect unless <see cref="SelfDeny"/> is set on the same table. When it is, the
+            /// named column (or <c>user_id</c> when this key is absent) must exist on the table, or
+            /// model load is refused. The caller's id always comes from the <c>user_id</c> user-context
+            /// key and is coerced to the column's type.
+            /// </para>
+            /// </summary>
             public const string SelfColumn = "policy-self-column";
 
             /// <summary>
             /// Model-level (<c>:root</c>) name of the role that bypasses policy grants. Absent
             /// means no role does: a claim spelled <c>admin</c> is an ordinary grant unless the
-            /// model names it here.
+            /// model names it here. Declare it on <c>:root</c> only: a table-level value that
+            /// differs from the <c>:root</c> value refuses model load.
+            /// <para>
+            /// Model load copies the <c>:root</c> value onto every table that has none, which is why
+            /// the table scope accepts the key; <c>ModelConfigValidator</c> then requires every
+            /// table's value to equal the root's.
+            /// </para>
             /// </summary>
             public const string AdminRole = "policy-admin-role";
         }
@@ -507,7 +592,13 @@ namespace BifrostQL.Core.Model
             /// <summary>Table-level column that stores the entity state.</summary>
             public const string StateColumn = "state-column";
 
-            /// <summary>Initial state assigned by later mutation pipeline integration.</summary>
+            /// <summary>
+            /// The state a new row must start in; it must be one of <see cref="States"/>. An insert
+            /// that supplies the state column with any other value is refused. An insert that omits
+            /// the state column is not checked and no state is assigned, so give the column a
+            /// database default equal to this value.
+            /// <para>Enforced by <c>StateMachineMutationTransformer</c>.</para>
+            /// </summary>
             public const string InitialState = "initial-state";
 
             /// <summary>Comma-separated list of valid state names.</summary>
@@ -540,21 +631,21 @@ namespace BifrostQL.Core.Model
             public const string DeletedBy = "soft-delete-by";
 
             /// <summary>
-            /// Optional table-level role required to use the <c>_hardDelete</c>
-            /// mutation argument. When unset, hard delete is open to all callers.
+            /// Optional table-level role that turns on the <c>_hardDelete</c> mutation argument and
+            /// is required to use it. When unset, the table's schema has no <c>_hardDelete</c>
+            /// argument and hard delete is refused for every caller.
+            /// <para>
+            /// A caller without the role gets an access-denied error naming the required role. A
+            /// server-side mutation intent that asks for a hard delete on a table without this key
+            /// is refused with "Hard delete on '&lt;table&gt;' is not enabled for this table."
+            /// </para>
             /// </summary>
             public const string HardDeleteRole = "soft-delete-hard-role";
 
             /// <summary>
-            /// Table-level delete behavior selector. <b>Currently inert:</b> no
-            /// reader consumes this key anywhere in the codebase. Soft-delete
-            /// behavior today is driven solely by the presence/absence of
-            /// <see cref="Column"/> (the mutation pipeline rewrites a delete to a
-            /// soft-delete update whenever <see cref="Column"/> is configured;
-            /// there is no other selectable behavior). Kept and allow-listed so
-            /// existing configs that harmlessly set it are not broken. Wiring it
-            /// to actually gate delete-vs-soft-delete selection is a documented
-            /// design follow-up, not implemented here.
+            /// Accepted by model load but has no effect: nothing in BifrostQL reads it. A delete
+            /// becomes a soft delete whenever <see cref="Column"/> is set on the table.
+            /// <para>Allow-listed so existing configuration that sets it still loads.</para>
             /// </summary>
             public const string DeleteType = "delete-type";
         }
@@ -572,10 +663,10 @@ namespace BifrostQL.Core.Model
         ///   destructive and must be declared explicitly with its OWN key; it is never an
         ///   emergent consequence of <c>retain</c>.</item>
         /// </list>
-        /// This slice establishes the metadata contract + fail-fast validation only; the
-        /// purge scheduler that acts on it is a later Retention sub-task. Parsed into a typed
-        /// <c>RetentionConfig</c>. Configured like the tenant-filter convention:
-        ///   "dbo.orders { soft-delete: deleted_at; retain: 90d }"
+        /// Parsed into a typed <c>RetentionConfig</c>, validated at model load, and acted on by
+        /// <c>RetentionPurgeEngine</c>, which deletes expired rows through the mutation pipeline.
+        /// Configured like the tenant-filter convention:
+        ///   "dbo.orders { soft-delete: deleted_at; soft-delete-hard-role: purger; retain: 90d }"
         ///   "dbo.sessions { ttl: 12h after created_at }"
         /// </summary>
         public static class Retention
@@ -586,7 +677,9 @@ namespace BifrostQL.Core.Model
             /// <see cref="SoftDelete.Column"/> (which must be configured and timestamp-typed),
             /// so a purge only ever removes a row that was soft-deleted longer ago than the
             /// window. Presence of this key opts the table into retention purging. It takes NO
-            /// <c>after</c> clause — live-row expiry is the separate <see cref="Ttl"/> key.
+            /// <c>after</c> clause — live-row expiry is the separate <see cref="Ttl"/> key. The
+            /// purge is a hard delete, so the table must also set <c>soft-delete-hard-role</c>
+            /// and have a primary key; model load fails otherwise.
             /// </summary>
             public const string Retain = "retain";
 
@@ -597,7 +690,9 @@ namespace BifrostQL.Core.Model
             /// where <c>&lt;column&gt;</c> must exist on the table and be a timestamp type. A row is
             /// eligible once the anchor timestamp is older than the window, regardless of
             /// soft-delete state. Kept distinct from <see cref="Retain"/> so purging live data
-            /// always requires this deliberate opt-in.
+            /// always requires this deliberate opt-in. The table must have a primary key, and on
+            /// SQL Server the anchor cannot be a <c>timestamp</c> (rowversion) column; model load
+            /// fails otherwise.
             /// </summary>
             public const string Ttl = "ttl";
         }
@@ -629,7 +724,13 @@ namespace BifrostQL.Core.Model
             /// <summary>Required positive undo window, such as <c>90d</c> or <c>12h</c>.</summary>
             public const string UndoWindow = "undo-window";
 
-            /// <summary>Optional opt-in holding outbound events until the change is final.</summary>
+            /// <summary>
+            /// Optional table-level switch holding the table's outbound events until the change is
+            /// final. <c>until-window</c> (or <c>enabled</c>) releases them when the undo window
+            /// closes; <c>until-approved</c> releases them when a reviewer approves the change and
+            /// requires <c>approver-role</c>. Any other value fails model load. The model's
+            /// <c>outbox-table</c> must carry the <c>change_set_id</c> and <c>state</c> columns.
+            /// </summary>
             public const string HoldEvents = "hold-events";
 
             public const string HoldUntilWindow = "until-window";
@@ -694,7 +795,7 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class Relationships
         {
-            /// <summary>Metadata key for explicit join declarations.</summary>
+            /// <summary>Accepted by model load (values accumulate across rules) but has no effect: no relationship is built from it. Declare relationships with foreign keys, <c>many-to-many</c> or <c>polymorphic-*</c>.</summary>
             public const string Join = "join";
 
             /// <summary>
@@ -703,10 +804,10 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string ManyToMany = "many-to-many";
 
-            /// <summary>Model-level toggle for automatic join discovery.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. Relationships come from foreign keys, name matching, and <c>many-to-many</c> / <c>polymorphic-*</c> declarations.</summary>
             public const string AutoJoin = "auto-join";
 
-            /// <summary>Model-level toggle for foreign-key join discovery.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. Relationships come from foreign keys, name matching, and <c>many-to-many</c> / <c>polymorphic-*</c> declarations.</summary>
             public const string ForeignJoins = "foreign-joins";
 
             /// <summary>
@@ -726,8 +827,7 @@ namespace BifrostQL.Core.Model
             /// <c>"typeValue=parentTableDbName[, typeValue=parentTableDbName...]"</c>
             /// where <c>typeValue</c> is the literal stored in the discriminator
             /// column and <c>parentTableDbName</c> is the referenced table.
-            /// Uses <c>=</c> and <c>,</c> only (the metadata parser splits values
-            /// on <c>:</c>, so colons are not allowed in the value).
+            /// Pairs are separated by <c>,</c>, and each type value from its table by <c>=</c>.
             /// </summary>
             public const string PolymorphicMap = "polymorphic-map";
         }
@@ -737,16 +837,21 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class Model
         {
-            /// <summary>Default per-table limit.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. An omitted <c>limit</c> returns 100 rows, capped by <c>max-query-rows</c>.</summary>
             public const string DefaultLimit = "default-limit";
 
             /// <summary>
-            /// Model-level ceiling on rows a single query may return, in the host's metadata:
-            /// <c>BifrostQL:Metadata { max-query-rows: 10000 }</c>. Clamps the no-limit
+            /// Model-level ceiling on rows a single query may return, set in the <c>:root</c> rule of
+            /// the host's <c>BifrostQL:Metadata</c>: <c>:root { max-query-rows: 10000 }</c>. Clamps the no-limit
             /// sentinel (<c>limit: -1</c>) and any explicit limit above the ceiling, on the
             /// root query and on every nested collection (per parent for paged collections),
-            /// so no client can materialize an unbounded table read. 0 or negative values are
-            /// rejected; the default ceiling is applied when the key is absent.
+            /// so no client can materialize an unbounded table read. The value must be an integer
+            /// of at least 2; anything else, including 1, refuses model load. The ceiling is 10000
+            /// when the key is absent or its value is blank.
+            /// <para>
+            /// The minimum is <c>RowProbeWindow.MinimumCeiling</c>: a paged read spends one row of the
+            /// ceiling on the truncation sentinel, so a ceiling of 1 would return empty pages.
+            /// </para>
             /// </summary>
             public const string MaxQueryRows = "max-query-rows";
 
@@ -765,7 +870,7 @@ namespace BifrostQL.Core.Model
             /// <summary>Legacy model-level toggle for raw SQL schema exposure.</summary>
             public const string EnableRawSql = "enable-raw-sql";
 
-            /// <summary>Model-level toggle for de-pluralizing GraphQL names.</summary>
+            /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it.</summary>
             public const string DePluralize = "de-pluralize";
         }
 
@@ -790,7 +895,8 @@ namespace BifrostQL.Core.Model
             /// Duplicates are always handled deterministically in the pipeline, before any SQL:
             /// <c>last-wins</c> (default) collapses them to their sequential net effect
             /// (update+update merges per column with the later action winning; a delete absorbs
-            /// updates on its key); <c>reject</c> refuses the batch with a clean error.
+            /// updates on its key); <c>reject</c> refuses the batch with a clean error. Any other
+            /// value fails model load.
             /// </summary>
             public const string DuplicatePolicy = "batch-duplicate-policy";
         }
@@ -849,8 +955,14 @@ namespace BifrostQL.Core.Model
         public static class RawSql
         {
             /// <summary>
-            /// Model-level toggle that enables the <c>_rawQuery</c> field. The
-            /// value must be <c>"enabled"</c> for raw SQL queries to be exposed.
+            /// Model-level switch that adds the <c>_rawQuery</c> field to the schema. It is on for
+            /// <c>enabled</c>, <c>enable</c>, <c>true</c>, <c>on</c>, <c>yes</c>, <c>1</c>, <c>active</c> or <c>activate</c>
+            /// (case-insensitive) and off when absent or set to an off token (<c>disabled</c>, <c>false</c>,
+            /// <c>off</c>, <c>no</c>, <c>0</c>, ...). Any other value fails model load.
+            /// <para>
+            /// Parsed with <c>MetadataSwitch.ParseStrict</c> by <c>SchemaGenerator.IsRawSqlEnabled</c>, which
+            /// model load also calls. The same switch must be on for a table to declare <c>computed-sql</c> columns.
+            /// </para>
             /// </summary>
             public const string Enabled = "raw-sql";
 
@@ -869,11 +981,75 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class Schema
         {
+            /// <summary>
+            /// Model-level switch that prefixes the GraphQL name of every table outside the default
+            /// schema with its schema name (<c>sales.orders</c> becomes <c>sales_orders</c>); only
+            /// the value <c>enabled</c> turns it on, and it is off when absent.
+            /// <para>
+            /// The value is compared case-insensitively with <c>enabled</c>; any other value
+            /// (including <c>true</c> or <c>on</c>) leaves prefixing off without an error. Tables in
+            /// <see cref="PrefixDefault"/> keep their bare names; <see cref="PrefixFormat"/> picks the
+            /// joining style. Read once at model build by <c>SchemaPrefixOptions.FromMetadata</c>.
+            /// </para>
+            /// </summary>
             public const string Prefix = "schema-prefix";
+
+            /// <summary>
+            /// Model-level name of the schema whose tables keep unprefixed GraphQL names when
+            /// <see cref="Prefix"/> is <c>enabled</c>; defaults to <c>dbo</c>.
+            /// <para>
+            /// Matched case-insensitively against each table's schema. Ignored (the default schema
+            /// stays <c>dbo</c>) when <see cref="Prefix"/> is not <c>enabled</c>. It also becomes the
+            /// model's default schema, the one whose tables get no schema-qualified GraphQL alias.
+            /// Not validated at model load. Read by <c>SchemaPrefixOptions.FromMetadata</c>.
+            /// </para>
+            /// </summary>
             public const string PrefixDefault = "schema-prefix-default";
+
+            /// <summary>
+            /// Model-level joining style for <see cref="Prefix"/>: <c>camelcase</c> gives
+            /// <c>salesOrders</c>; anything else, or absent, gives the default underscore form
+            /// <c>sales_orders</c>.
+            /// <para>
+            /// Compared case-insensitively; an unrecognised value falls back to underscore without
+            /// an error. Ignored when <see cref="Prefix"/> is not <c>enabled</c>. Read by
+            /// <c>SchemaPrefixOptions.FromMetadata</c>.
+            /// </para>
+            /// </summary>
             public const string PrefixFormat = "schema-prefix-format";
+
+            /// <summary>
+            /// Accepted by model load but not read by BifrostQL; reserved for a schema display mode
+            /// (<c>flat</c>, <c>prefix</c> or <c>field</c>) that the served GraphQL schema does not
+            /// yet honour.
+            /// <para>
+            /// <c>SchemaFieldConfig.FromMetadata</c> parses it, but nothing in the request or schema
+            /// build path calls that parser or <c>SchemaFieldSchemaGenerator</c>, so setting it
+            /// changes nothing. Use <see cref="Prefix"/> for schema-prefixed names.
+            /// </para>
+            /// </summary>
             public const string Display = "schema-display";
+
+            /// <summary>
+            /// Accepted by model load but not read by BifrostQL; reserved for the default schema of
+            /// the unshipped <see cref="Display"/> <c>field</c> mode.
+            /// <para>
+            /// Parsed only by <c>SchemaFieldConfig.FromMetadata</c>, which nothing outside tests
+            /// calls. Not to be confused with <see cref="PrefixDefault"/>, which does take effect.
+            /// </para>
+            /// </summary>
             public const string Default = "schema-default";
+
+            /// <summary>
+            /// Model-level comma-separated list of database schemas to leave out of the API, such as
+            /// <c>:root { schema-excluded: audit, staging }</c>. Every table in a listed schema is
+            /// hidden, as if it carried <c>visibility: hidden</c>; schema names match
+            /// case-insensitively.
+            /// <para>
+            /// Applied by <c>DbModel.FromTables</c> at the visible/hidden split, through
+            /// <c>SchemaFieldConfig.ParseExcludedSchemas</c>, whatever the <see cref="Display"/> mode.
+            /// </para>
+            /// </summary>
             public const string Excluded = "schema-excluded";
         }
 
@@ -932,7 +1108,7 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Provider-claim key carrying the household identifier resolved from
             /// the authenticated user's member row. Surfaced into the user context
-            /// verbatim by <see cref="BifrostQL.Core.Auth.IdentityContextMapper"/>
+            /// verbatim by <c>BifrostQL.Core.Auth.IdentityContextMapper</c>
             /// so the households policy row-scope (<c>household_id = {household_id}</c>)
             /// resolves for the caller.
             /// </summary>
@@ -944,10 +1120,69 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class AppSchema
         {
+            /// <summary>
+            /// Model-level switch for application-schema detection (WordPress, Drupal), which adds
+            /// synthetic relationships and prefix groups for a recognised app; detection runs unless
+            /// this is <c>disabled</c>.
+            /// <para>
+            /// Only <c>disabled</c> (case-insensitive) is recognised; any other value, or absence,
+            /// leaves detection on. <c>disabled</c> also overrides <see cref="App"/>. Read at model
+            /// build by <c>AppSchemaDetectionService</c> and each built-in detector's
+            /// <c>IsEnabled</c>.
+            /// </para>
+            /// </summary>
             public const string AutoDetect = "auto-detect-app";
+
+            /// <summary>
+            /// Model-level name of the one application detector to run (<c>wordpress</c> or
+            /// <c>drupal</c>) instead of trying them all; absent means every detector runs and the
+            /// most confident match wins.
+            /// <para>
+            /// Matched case-insensitively against detector names. A name that matches no detector
+            /// (for example <c>none</c>) runs no detector, which turns detection off. The forced
+            /// detector must still find its tables with confidence of at least 0.5, or nothing is
+            /// applied. Not validated at model load. Ignored when <see cref="AutoDetect"/> is
+            /// <c>disabled</c>. Read by <c>AppSchemaDetectionService.Detect</c>.
+            /// </para>
+            /// </summary>
             public const string App = "app-schema";
+
+            /// <summary>
+            /// Set by detection, not by hand: model build writes the name of the detected
+            /// application (for example <c>wordpress</c>) here so hosts can inspect it.
+            /// <para>
+            /// <c>AppSchemaDetectionService.Detect</c> writes it into the model metadata when a
+            /// detector matches. Nothing in BifrostQL reads it, so a hand-set value has no effect;
+            /// use <see cref="App"/> to force a detector. Allow-listed so the written value passes
+            /// the model-load unknown-key check.
+            /// </para>
+            /// </summary>
             public const string Detected = "detected-app";
+
+            /// <summary>
+            /// Set by detection, not by hand: model build writes the matching detector's confidence
+            /// score (0 to 1, at least 0.5) here alongside <see cref="Detected"/>.
+            /// <para>
+            /// Written by <c>AppSchemaDetectionService.Detect</c>; nothing in BifrostQL reads it, so a
+            /// hand-set value has no effect. Allow-listed so the written value passes the
+            /// model-load unknown-key check.
+            /// </para>
+            /// </summary>
             public const string DetectionConfidence = "detection-confidence";
+
+            /// <summary>
+            /// Model-level comma-separated <c>prefix=group</c> list naming the table-name prefixes
+            /// used to infer relationships by name, e.g. <c>prefix-groups: wp_=wordpress,shop_=shop</c>;
+            /// when absent, every prefix shared by three or more tables is used.
+            /// <para>
+            /// A trailing <c>_</c> is added to a prefix that lacks one. Within a group, a column such
+            /// as <c>customer_id</c> on <c>shop_order</c> links to <c>shop_customer</c> (prefix
+            /// stripped, singularised, single-column key). The group name is parsed but only the
+            /// prefix affects linking. An entry not of the form <c>prefix=group</c>, or whose prefix
+            /// matches no table, refuses model load. Groups found by application detection are
+            /// appended for prefixes not already listed. Read by <c>DbModel.ParsePrefixGroups</c>.
+            /// </para>
+            /// </summary>
             public const string PrefixGroups = "prefix-groups";
         }
 
@@ -955,9 +1190,9 @@ namespace BifrostQL.Core.Model
         /// Metadata keys for field-level encryption and role-based masking. Configured
         /// at the column level:
         ///   "dbo.customers.ssn { encrypt: aes-256-gcm; key-ref: kms:pii; mask: last4; unmask-role: compliance; blind-index: ssn_bidx }"
-        /// This slice establishes the metadata contract, the key-management layer, and
-        /// fail-fast validation; the encrypt-on-write transformer and decrypt/mask-on-read
-        /// guard are later Crypto sub-tasks.
+        /// Validated at model load. Values are encrypted on write by
+        /// <c>EncryptOnWriteMutationTransformer</c> and decrypted or masked on read by
+        /// <c>CryptoReadProjector</c>.
         /// </summary>
         public static class Crypto
         {
@@ -978,15 +1213,20 @@ namespace BifrostQL.Core.Model
 
             /// <summary>
             /// Column-level mask mode applied to the plaintext for callers WITHOUT the
-            /// <see cref="UnmaskRole"/>. One of <see cref="MaskModes"/>. Defaults to
-            /// <c>redact</c> (fully hidden) when omitted.
+            /// <see cref="UnmaskRole"/>: <c>redact</c> (fully hidden), <c>last4</c> or <c>email</c>.
+            /// Defaults to <c>redact</c> when omitted. Any other value refuses model load.
             /// </summary>
             public const string Mask = "mask";
 
             /// <summary>
-            /// Column-level role name that may read the decrypted plaintext. Callers
-            /// without it receive the masked value. When omitted, only the default
-            /// admin role sees plaintext (fail-closed).
+            /// Column-level role name that may read the decrypted plaintext. Callers without it
+            /// receive the masked value. The holder of the model's <c>policy-admin-role</c> also
+            /// reads plaintext. When this key is omitted, only that admin role does; a model that
+            /// names no <c>policy-admin-role</c> then shows plaintext to no caller.
+            /// <para>
+            /// There is no built-in admin role: <c>CryptoReadProjector</c> reads the role from
+            /// <c>:root { policy-admin-role }</c> through <c>PolicyEvaluator.AdminRoleOf</c>.
+            /// </para>
             /// </summary>
             public const string UnmaskRole = "unmask-role";
 
@@ -1044,9 +1284,10 @@ namespace BifrostQL.Core.Model
         /// tenant-filter convention:
         ///   "dbo.orders { emit-events: insert,update,delete; event-sink: outbox; event-payload: changed }"
         ///   ":root { outbox-table: dbo.__outbox; webhook-secret: ... }"
-        /// The runtime writer (before-commit hook) and dispatcher are later CDC
-        /// sub-tasks; this slice establishes the metadata contract, the outbox column
-        /// contract (<see cref="Cdc.OutboxColumns"/>), and fail-fast validation.
+        /// Validated at model load, including the outbox column contract
+        /// (<see cref="Cdc.OutboxColumns"/>). <c>OutboxMutationHook</c> writes the outbox row in
+        /// the data change's transaction; <c>OutboxDispatcher</c> drains it to the host's webhook
+        /// or NATS sink.
         /// </summary>
         public static class Cdc
         {
@@ -1059,10 +1300,10 @@ namespace BifrostQL.Core.Model
             public const string EmitEvents = "emit-events";
 
             /// <summary>
-            /// Table-level durable event sink. The only sink in this slice is
-            /// <c>outbox</c> (a transactional outbox row written in the same
-            /// transaction as the data change). Defaults to <c>outbox</c> when
-            /// <see cref="EmitEvents"/> is present and this key is omitted.
+            /// Table-level durable event sink. The only value is <c>outbox</c> (a
+            /// transactional outbox row written in the same transaction as the data
+            /// change). Defaults to <c>outbox</c> when <see cref="EmitEvents"/> is present
+            /// and this key is omitted. Any other value refuses model load.
             /// </summary>
             public const string EventSink = "event-sink";
 
@@ -1070,22 +1311,32 @@ namespace BifrostQL.Core.Model
             /// Table-level payload mode controlling how much of the row is captured
             /// in the event: <c>full</c> (entire post-image), <c>changed</c> (only
             /// the changed columns plus keys), or <c>keys</c> (primary key only).
-            /// Defaults to <c>full</c>. See <see cref="Cdc.PayloadModes"/>.
+            /// Defaults to <c>full</c>. Any other value refuses model load.
             /// </summary>
             public const string EventPayload = "event-payload";
 
             /// <summary>
             /// Model-level qualified name of the transactional outbox table events
             /// are written to (e.g. <c>dbo.__outbox</c>). Required once any table
-            /// sets <see cref="EmitEvents"/>; the named table must exist and carry
-            /// the <see cref="OutboxColumns"/> contract.
+            /// sets <see cref="EmitEvents"/>. The named table must exist and carry the
+            /// columns <c>id</c>, <c>aggregate</c>, <c>op</c>, <c>payload</c>, <c>tenant</c>,
+            /// <c>created_at</c>, <c>dispatched_at</c>, <c>attempts</c> and <c>dead</c>, or
+            /// model load is refused.
+            /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
             public const string OutboxTable = "outbox-table";
 
             /// <summary>
-            /// Model-level shared secret used to sign webhook deliveries drained
-            /// from the outbox. Consumed by the dispatcher (a later CDC sub-task);
-            /// allow-listed here so configs that set it up front are not rejected.
+            /// Model-level shared secret that signs webhook deliveries of outbox events. Each
+            /// delivery carries an <c>X-Bifrost-Signature</c> header of the form
+            /// <c>sha256=&lt;hex&gt;</c>, the HMAC-SHA256 of the request body keyed on the secret. For
+            /// rotation the value may be a comma-separated list of secrets; the delivery then
+            /// carries one signature per secret. With no secret set, no webhook delivery is sent.
+            /// <para>
+            /// Consumed by <c>WebhookEventSink</c>, which reads the value on every delivery, so a
+            /// rotated secret applies without a restart. An unsigned delivery is never sent: the
+            /// sink reports a transient failure and the dispatcher retries, then dead-letters.
+            /// </para>
             /// </summary>
             public const string WebhookSecret = "webhook-secret";
 
@@ -1098,7 +1349,7 @@ namespace BifrostQL.Core.Model
             /// a subscription is active) delivers NOTHING — never everything. A host that
             /// declares no <c>subscription-*</c> key is unaffected (deliver-all preserved).
             /// Every entry must name a table that exists in the model; an unknown table is
-            /// a model-load error (<see cref="ModelConfigValidator"/>).
+            /// a model-load error (<c>ModelConfigValidator</c>).
             /// </summary>
             public const string SubscriptionTables = "subscription-tables";
 
@@ -1119,7 +1370,7 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string SubscriptionRedact = "subscription-redact";
 
-            /// <summary>The only recognized <see cref="EventSink"/> value in this slice.</summary>
+            /// <summary>The only recognized <see cref="EventSink"/> value.</summary>
             public const string SinkOutbox = "outbox";
 
             /// <summary>Recognized <see cref="EventPayload"/> values.</summary>
@@ -1152,7 +1403,7 @@ namespace BifrostQL.Core.Model
 
             /// <summary>
             /// The column contract every outbox table must expose. The before-commit
-            /// writer (next CDC sub-task) writes these columns in the same
+            /// writer (<c>OutboxMutationHook</c>) writes these columns in the same
             /// transaction as the data change; the dispatcher drains and marks them.
             /// ModelConfigValidator verifies the configured <see cref="OutboxTable"/>
             /// carries every column so a misconfigured outbox fails at model load
@@ -1211,9 +1462,16 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Model-level qualified name of the store table operation records are written to
             /// (e.g. <c>public.operation_ids</c>). Required once any table sets
-            /// <see cref="Mode"/>. The table must exist, carry the <see cref="Columns"/>
-            /// contract and be declared <c>visibility: hidden</c>: its rows hold every
-            /// tenant's recorded results, so no read or write surface may expose it.
+            /// <see cref="Mode"/> to <c>optional</c> or <c>required</c>, or <c>:root</c> sets it
+            /// for server operations; without it model load is refused. The table must exist,
+            /// be declared <c>visibility: hidden</c> and carry the columns <c>tenant</c>,
+            /// <c>caller</c>, <c>operation_id</c>, <c>field_name</c>, <c>table_name</c>,
+            /// <c>action</c>, <c>target_key</c>, <c>input_hash</c>, <c>result</c> and
+            /// <c>created_at</c>.
+            /// <para>
+            /// The column list is <see cref="Columns"/>. The store is hidden because its rows hold
+            /// every tenant's recorded results, so no read or write surface may expose it.
+            /// </para>
             /// </summary>
             public const string Store = "operation-id-store";
 
@@ -1297,10 +1555,10 @@ namespace BifrostQL.Core.Model
         /// with the change. Configured like the tenant-filter convention:
         ///   "dbo.orders { history: insert,update,delete; history-table: dbo.orders_history; history-columns: status,total }"
         ///   ":root { history-table: dbo.__history }"
-        /// This slice establishes the metadata contract, the history column contract
-        /// (<see cref="History.HistoryColumns"/>), and fail-fast validation; the
-        /// before-image capture + diff writer and the history read surface are later
-        /// History sub-tasks.
+        /// Validated at model load, including the history column contract
+        /// (<see cref="History.HistoryColumns"/>). <c>HistoryMutationHook</c> captures the
+        /// before-image and writes the row through the configured <c>IHistoryWriter</c>; the
+        /// generated history read field reads it back.
         /// </summary>
         public static class History
         {
@@ -1318,9 +1576,16 @@ namespace BifrostQL.Core.Model
             /// levels: model-level it is the shared default for every history-enabled
             /// table (e.g. <c>dbo.__history</c>); table-level it overrides that default
             /// with a per-table history table (e.g. <c>dbo.orders_history</c>). Either
-            /// way the target carries the same <see cref="HistoryColumns"/> contract —
-            /// per-table vs shared is a routing/partitioning choice, not a shape choice.
-            /// A history-enabled table with neither is rejected at model load.
+            /// way the target carries the same columns: <c>id</c>, <c>entity</c>,
+            /// <c>entity_id</c>, <c>op</c>, <c>actor</c>, <c>changed_at</c>, <c>before</c>,
+            /// <c>after</c> and <c>changed_columns</c>. With the built-in <c>table</c> writer, a
+            /// history-enabled table with neither level set is rejected at model load. A plugin
+            /// <c>history-writer</c> needs no history table, and a table-level
+            /// <c>history-table</c> on such a table fails model load because nothing writes to it.
+            /// <para>
+            /// The column list is <see cref="HistoryColumns"/>. Per-table or shared is a routing
+            /// choice; the shape is the same.
+            /// </para>
             /// </summary>
             public const string Table = "history-table";
 
@@ -1465,8 +1730,8 @@ namespace BifrostQL.Core.Model
 
             /// <summary>
             /// Column on the messages table referencing the conversations table's
-            /// single-column primary key. The reference must be a real relationship
-            /// (a declared foreign key or an explicit <c>join</c> metadata rule).
+            /// single-column primary key. The reference must be a real relationship:
+            /// a declared foreign key or a name-matched link.
             /// </summary>
             public const string ConversationFk = "chat-conversation-fk";
 
@@ -1572,10 +1837,9 @@ namespace BifrostQL.Core.Model
         /// searchable unless a table carries <see cref="Search"/>. Configured like the
         /// tenant-filter convention:
         ///   "dbo.articles { search: title,body; search-language: english }"
-        /// This slice establishes the metadata contract, the typed collector
-        /// (<c>FtsConfig</c>), fail-fast validation, and the schema surface (the
-        /// <c>_search</c> table-filter argument); the per-dialect SQL lowering is a later
-        /// FTS sub-task.
+        /// Parsed into <c>FtsConfig</c> and validated at model load. A searchable table gets
+        /// the <c>_search</c> table-filter argument, which each dialect lowers to its own
+        /// full-text predicate (<c>ISqlDialect.SearchPredicate</c>).
         /// </summary>
         public static class Fts
         {
@@ -1589,9 +1853,16 @@ namespace BifrostQL.Core.Model
             public const string Search = "search";
 
             /// <summary>
-            /// Optional table-level language/configuration hint passed to the dialect's
-            /// full-text engine (e.g. Postgres <c>to_tsvector('english', …)</c>). Advisory
-            /// in this slice; consumed by the per-dialect lowering sub-task.
+            /// Optional table-level text-search configuration name, e.g. <c>english</c>. Used on
+            /// PostgreSQL only, where it is the configuration for <c>to_tsvector</c> and the query
+            /// functions; when absent the server's default text-search configuration applies. SQL
+            /// Server, MySQL and SQLite ignore it. Model load rejects a value that is not an
+            /// unquoted identifier, optionally schema-qualified (<c>english</c>,
+            /// <c>pg_catalog.simple</c>). Whether the configuration exists is not checked: on
+            /// PostgreSQL an unknown configuration name fails each <c>_search</c> query.
+            /// <para>Written into the SQL as a <c>'name'::regconfig</c> constant by
+            /// <c>PostgresDialect.SearchPredicate</c>, so the planner can use a GIN index built
+            /// on <c>to_tsvector('name', ...)</c>.</para>
             /// </summary>
             public const string SearchLanguage = "search-language";
         }
@@ -1605,9 +1876,9 @@ namespace BifrostQL.Core.Model
         ///   "dbo.orders { metric-name: orders_total; metric-help: Orders placed;
         ///                 metric-count: enabled; metric-sum: Total; metric-labels: Status;
         ///                 metric-security-mode: per-tenant }"
-        /// This slice establishes the metadata contract, the typed collector
-        /// (<c>PrometheusMetricConfig</c>), and fail-fast validation; the exposition
-        /// endpoint and the SQL collection query are later Prometheus sub-tasks.
+        /// Parsed into <c>PrometheusMetricConfig</c> and validated at model load. The
+        /// Prometheus exposition endpoint in <c>BifrostQL.Server</c> collects and serves the
+        /// declared metrics.
         /// </summary>
         public static class Metrics
         {
@@ -1626,10 +1897,10 @@ namespace BifrostQL.Core.Model
             public const string Help = "metric-help";
 
             /// <summary>
-            /// Table-level count source. The token <see cref="CountAll"/> counts every row
-            /// (<c>COUNT(*)</c>); any other value names a column whose non-null values are
-            /// counted (<c>COUNT(column)</c>). A metric must declare a count and/or a
-            /// <see cref="Sum"/> source.
+            /// Table-level count source. The only supported value is <c>enabled</c>, which
+            /// counts every row (<c>COUNT(*)</c>); a column name fails model
+            /// load, because a per-column non-null count is not supported. A metric must declare a
+            /// count and/or a <see cref="Sum"/> source.
             /// </summary>
             public const string Count = "metric-count";
 
@@ -1657,13 +1928,20 @@ namespace BifrostQL.Core.Model
             public const string MaxCardinality = "metric-max-cardinality";
 
             /// <summary>
-            /// Table-level explicit scrape-security mode, REQUIRED when the table also
-            /// carries <see cref="Security.TenantFilter"/>: a tenant-scoped table cannot
-            /// declare a metric without explicitly choosing how the tenant dimension is
-            /// handled, or an ambient cross-tenant aggregate would be exported silently.
-            /// One of <see cref="SecurityModes"/>. The runtime enforcement of the chosen
-            /// mode is a later Prometheus sub-task (scrape security); this slice requires
-            /// only that the choice be made explicitly.
+            /// Table-level scrape-security mode: <c>aggregate</c> or <c>per-tenant</c>. Required
+            /// when the table also carries <see cref="Security.TenantFilter"/> or
+            /// <see cref="Policy.RowScope"/>; a missing or unrecognized value refuses model load.
+            /// <c>aggregate</c> computes the metric under the scrape's configured service
+            /// identity, so it covers the rows that identity can see. <c>per-tenant</c> does the
+            /// same but needs the table's tenant-filter column listed in <see cref="Labels"/>, so
+            /// every series carries its tenant. A metric that cannot meet its mode (no service
+            /// identity configured, or <c>per-tenant</c> without the tenant column as a label) is
+            /// left out of the scrape.
+            /// <para>
+            /// A scrape has no caller identity, so a row-scoped table with no chosen mode would
+            /// export a cross-tenant total. Enforced at scrape time by
+            /// <c>PrometheusScrapeScopeResolver</c>.
+            /// </para>
             /// </summary>
             public const string SecurityMode = "metric-security-mode";
 
@@ -1709,19 +1987,22 @@ namespace BifrostQL.Core.Model
         /// row (state <c>pending</c>) that an <see cref="ApproverRole"/> holder must approve
         /// before it applies. Configured like the tenant-filter convention:
         ///   "dbo.orders { approval: enabled; approver-role: manager; self-approve: false }"
-        /// This slice establishes the metadata contract, the typed collector
-        /// (<c>ApprovalConfig</c>), fail-fast validation, and the pending_changes state model
-        /// (pinned through the <see cref="StateMachine"/> module); the write-interception
-        /// transformer that diverts a gated write is a later Approval sub-task.
+        /// Parsed into <c>ApprovalConfig</c> and validated at model load. The pending_changes
+        /// state model is pinned through the <see cref="StateMachine"/> module, and
+        /// <c>ApprovalInterceptMutationHook</c> diverts a gated write.
         /// </summary>
         public static class Approval
         {
             /// <summary>
-            /// Table-level opt-in marking the table's writes gated behind approval. The value
-            /// must be <see cref="Enabled"/>. Presence-with-that-value is what diverts a write
-            /// into a pending_changes row; a miscased or typo'd key must be a HARD model-load
-            /// error, never a silently-ungated table (a silently-ignored <c>approval</c> key
-            /// means writes apply UNGATED — the fail-open direction this gate exists to close).
+            /// Table-level switch holding the table's writes for approval: each write is stored as a
+            /// pending change instead of being applied. The value must be <c>enabled</c>; any other
+            /// value, including an empty one, fails model load. Requires <c>approver-role</c>.
+            /// <para>
+            /// Presence with that value is what diverts a write into a pending_changes row. A
+            /// silently-ignored <c>approval</c> key would apply writes ungated, the fail-open
+            /// direction this gate exists to close, so <c>ApprovalConfig.FromTable</c> refuses
+            /// every other spelling.
+            /// </para>
             /// </summary>
             public const string Marker = "approval";
 
@@ -1736,8 +2017,10 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Table-level flag controlling whether the change's requester may approve their
             /// own pending change (when they also hold the <see cref="ApproverRole"/>).
-            /// Defaults to <c>true</c> unless declared false; recognized values are the
-            /// <see cref="TrueValues"/> / <see cref="FalseValues"/> tokens.
+            /// Defaults to <c>true</c>. Accepts <c>true</c>, <c>yes</c>, <c>on</c>, <c>1</c>,
+            /// <c>enabled</c> or <c>false</c>, <c>no</c>, <c>off</c>, <c>0</c>, <c>disabled</c>
+            /// (case-insensitive); any other value refuses model load.
+            /// <para>The tokens are <see cref="TrueValues"/> and <see cref="FalseValues"/>.</para>
             /// </summary>
             public const string SelfApprove = "self-approve";
 
@@ -1775,10 +2058,9 @@ namespace BifrostQL.Core.Model
         ///                ldap-credential: password_hash }"
         ///   "dbo.groups { ldap-object-class: groupOfNames; ldap-dn-template: cn={name},ou=groups;
         ///                 ldap-attributes: cn=name; ldap-member: members }"
-        /// This slice establishes the metadata contract, the typed collector
-        /// (<c>LdapMappingConfig</c>), fail-fast DN/schema validation, and the deterministic
-        /// RootDSE/subschema model (<c>LdapDirectoryModel</c>); the listener, BER codec,
-        /// bind verification, and search execution are later LDAP sub-tasks.
+        /// Parsed into <c>LdapMappingConfig</c> and validated at model load (DN and schema),
+        /// with the deterministic RootDSE/subschema model in <c>LdapDirectoryModel</c>. The LDAP
+        /// listener in <c>BifrostQL.Server</c> serves bind and search over it.
         /// </summary>
         public static class Ldap
         {
@@ -1828,14 +2110,14 @@ namespace BifrostQL.Core.Model
             /// members (a multi-link or many-to-many named on this table). The members are
             /// surfaced as the <see cref="MemberAttributeName"/> attribute, each value the
             /// member entry's DN. The target table must itself be LDAP-mapped so its DN can
-            /// be constructed; a composite-key relationship is explicitly unsupported in this
-            /// slice.
+            /// be constructed. A composite-key relationship is not supported and refuses model
+            /// load.
             /// </summary>
             public const string Member = "ldap-member";
 
             /// <summary>
             /// The synthesized attribute name carrying group membership DNs, following the
-            /// <c>groupOfNames</c> convention. Fixed rather than configurable in this slice.
+            /// <c>groupOfNames</c> convention. The name is fixed.
             /// </summary>
             public const string MemberAttributeName = "member";
         }

@@ -3,6 +3,8 @@ using System.Net;
 using System.Text;
 using BifrostQL.Core.Model;
 
+using BifrostQL.Core.Views;
+
 namespace BifrostQL.Core.Forms
 {
     /// <summary>
@@ -493,22 +495,21 @@ namespace BifrostQL.Core.Forms
             else
                 sb.Append($"<button type=\"submit\" class=\"btn-primary\">{submitLabel}</button>");
 
-            sb.Append($"<a href=\"{Encode(_basePath)}/list/{Encode(tableName)}\" class=\"btn-secondary\">Cancel</a>");
+            sb.Append($"<a href=\"{Encode(_basePath)}/list/{Encode(RowKeyRoute.Segment(tableName))}\" class=\"btn-secondary\">Cancel</a>");
             sb.Append("</div>");
         }
 
         private string GetFormAction(string tableName, FormMode mode, IReadOnlyDictionary<string, string?>? values)
         {
             var modeStr = mode.ToString().ToLowerInvariant();
-            var baseAction = $"{_basePath}/form/{tableName}/{modeStr}";
+            var baseAction = $"{_basePath}/form/{RowKeyRoute.Segment(tableName)}/{modeStr}";
 
-            if (mode is FormMode.Update or FormMode.Delete && values != null)
-            {
-                var table = _dbModel.GetTableFromDbName(tableName);
-                var keyColumn = table.KeyColumns.FirstOrDefault();
-                if (keyColumn != null && values.TryGetValue(keyColumn.ColumnName, out var id) && id != null)
-                    return $"{baseAction}/{id}";
-            }
+            // Every key column in declared order, each percent-encoded (RowKeyRoute): a
+            // composite-key row is never addressed by its first column alone, and a '/', '?'
+            // or '#' in a key value cannot change the route.
+            if (mode is FormMode.Update or FormMode.Delete && values != null
+                && RowKeyRoute.KeyPath(_dbModel.GetTableFromDbName(tableName), values) is { } keyPath)
+                return $"{baseAction}/{keyPath}";
 
             return baseAction;
         }

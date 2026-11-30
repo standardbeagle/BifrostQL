@@ -6,9 +6,10 @@ namespace BifrostQL.Ngsql;
 
 /// <summary>
 /// PostgreSQL implementation of schema reader. Tables and columns come from information_schema;
-/// primary keys, foreign keys, and unique and check constraints come from pg_constraint, because
-/// information_schema.constraint_column_usage hides every row from a login that does not own the
-/// table, which leaves an application login with a model that has no keys.
+/// primary keys, foreign keys, and unique and check constraints come from pg_constraint, and
+/// unique indexes from pg_index, because information_schema.constraint_column_usage hides every
+/// row from a login that does not own the table, which leaves an application login with a model
+/// that has no keys. Both apply information_schema.columns' privilege rule themselves.
 /// Excludes pg_catalog, information_schema, and ag_catalog (Apache AGE extension) system schemas.
 /// Identity columns are detected by checking if column_default starts with 'nextval('.
 /// </summary>
@@ -62,24 +63,36 @@ WHERE c.contype IN ('p', 'u', 'f', 'c', 'n')
   AND tn.nspname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')" + ConstraintIsVisible + @"
 ORDER BY tn.nspname, t.relname, c.contype = 'p' DESC, c.conname, k.ord)
 UNION ALL
--- Unique constraints from unique indexes
-SELECT
+-- Unique indexes, read from pg_index under the same column-privilege rule as the constraints
+-- above (pg_index, like pg_constraint, is readable by every login): an index counts only when
+-- the login can see every key column, each index's key columns in key order. INCLUDE columns
+-- are not part of the key and are left out.
+(SELECT
     current_database() AS table_catalog,
-    schemaname AS table_schema,
-    tablename AS table_name,
+    tn.nspname AS table_schema,
+    t.relname AS table_name,
     a.attname AS column_name,
     current_database() AS constraint_catalog,
-    schemaname AS constraint_schema,
-    indexname AS constraint_name,
+    tn.nspname AS constraint_schema,
+    ci.relname AS constraint_name,
     'UNIQUE' AS constraint_type
-FROM pg_indexes pi
-JOIN pg_class t ON t.relname = pi.tablename AND t.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = pi.schemaname)
-JOIN pg_index ix ON ix.indexrelid = to_regclass(pi.schemaname || '.' || pi.indexname)
-JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
-WHERE ix.indisunique = true
-  AND ix.indisprimary = false
-  AND to_regclass(pi.schemaname || '.' || pi.indexname) IS NOT NULL
-  AND schemaname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog');
+FROM pg_index ix
+JOIN pg_class ci ON ci.oid = ix.indexrelid
+JOIN pg_class t ON t.oid = ix.indrelid
+JOIN pg_namespace tn ON tn.oid = t.relnamespace
+JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON k.ord <= ix.indnkeyatts
+JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND NOT a.attisdropped
+WHERE ix.indisunique
+  AND NOT ix.indisprimary
+  AND t.relkind IN ('r', 'p')
+  AND NOT pg_is_other_temp_schema(tn.oid)
+  AND tn.nspname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
+  AND NOT EXISTS (
+      SELECT 1 FROM unnest(ix.indkey) WITH ORDINALITY AS own(attnum, ord)
+      WHERE own.ord <= ix.indnkeyatts AND own.attnum <> 0
+        AND NOT (pg_has_role(t.relowner, 'USAGE')
+            OR has_column_privilege(t.oid, own.attnum, 'SELECT, INSERT, UPDATE, REFERENCES')))
+ORDER BY tn.nspname, t.relname, ci.relname, k.ord);
 
 -- Columns
 SELECT

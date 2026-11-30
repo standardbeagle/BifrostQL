@@ -195,6 +195,75 @@ public sealed class DbSchemaProjectionTests
     }
 
     [Fact]
+    public void A_table_whose_readable_columns_are_all_hidden_is_absent()
+    {
+        // `visibility: hidden` leaves the column out of the generated GraphQL type, so a
+        // table whose every readable column is hidden has nothing selectable, exactly like
+        // a table with no readable column. Listing it gave `columns: []` and a labelColumn
+        // naming the hidden column.
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            .WithTable("hidden_only", t => t
+                .WithSchema("dbo")
+                .WithColumn("secret")
+                .WithColumnMetadata("secret", MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+            .WithTable("members", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("id")
+                .WithColumn("name"))
+            .Build();
+
+        foreach (var ctx in new[] { Ctx("u1", MemberRoles), Ctx("a1", new[] { "admin" }) })
+        {
+            var names = Resolve(model, ctx).EnumerateArray()
+                .Select(t => t.GetProperty("graphQlName").GetString()).ToList();
+            names.Should().NotContain("hidden_only");
+            names.Should().Contain("members", "control: a table with a listed column is advertised");
+        }
+    }
+
+    [Fact]
+    public async Task Wire_dbSchema_labelColumn_never_names_a_hidden_column()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("members", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("id")
+                .WithColumn("name")
+                .WithColumn("nickname")
+                .WithMetadata(MetadataKeys.Ui.Label, "name")
+                .WithColumnMetadata("name", MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+            .WithTable("teams", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("id")
+                .WithColumn("name")
+                .WithColumn("nickname")
+                .WithMetadata(MetadataKeys.Ui.Label, "nickname"))
+            .Build();
+        var schema = DbSchema.FromModel(model);
+        schema.Initialize();
+
+        var execution = await new DocumentExecuter().ExecuteAsync(options =>
+        {
+            options.Schema = schema;
+            options.Query = "{ _dbSchema { graphQlName labelColumn columns { graphQlName } } }";
+            options.UserContext = Ctx("u1", MemberRoles);
+            options.Extensions = new Inputs(new Dictionary<string, object?> { ["model"] = model });
+        });
+
+        execution.Errors.Should().BeNullOrEmpty();
+        using var doc = JsonDocument.Parse(new GraphQLSerializer().Serialize(execution));
+        var tables = doc.RootElement.GetProperty("data").GetProperty("_dbSchema").EnumerateArray().ToList();
+        string? LabelOf(string table) => tables
+            .Single(t => t.GetProperty("graphQlName").GetString() == table)
+            .GetProperty("labelColumn").GetString();
+
+        LabelOf("members").Should().NotBe("name", "a hidden column is not a field the client can select");
+        LabelOf("members").Should().BeOneOf("id", "nickname");
+        LabelOf("teams").Should().Be("nickname", "control: a declared, listed label column is honoured");
+    }
+
+    [Fact]
     public void The_admin_body_keeps_the_raw_metadata()
     {
         var members = Table(

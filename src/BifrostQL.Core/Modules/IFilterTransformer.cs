@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
 
@@ -155,6 +156,13 @@ public sealed class FilterTransformersWrap : IFilterTransformers
         var applicableTransformers = Transformers
             .Where(t => t.AppliesTo(table, context))
             .OrderBy(t => t.Priority);
+
+        // The deferred-effects reverse-delta store is never readable through the API: it holds
+        // full row images of every deferrable table, with no tenant column and outside their
+        // policies (DeferredConfig.IsDeltaStore).
+        if (Deferred.DeferredConfig.IsDeltaStore(context.Model, table))
+            throw new BifrostExecutionError("Access denied by authorization policy.")
+            { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 
         // The approval queue is tenant- and audience-scoped on every read, whatever transformers the host
         // composed: it is applied here, at the one funnel every read surface shares, the read

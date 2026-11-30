@@ -322,7 +322,7 @@ public interface ISqlDialect
 
     /// <summary>
     /// Wraps a (already-escaped) column expression in a cast to the dialect's text type.
-    /// Used together with <see cref="RequiresTextCast"/> to read otherwise-unreadable
+    /// Used together with <see cref="RequiresTextCast(string, string)"/> to read otherwise-unreadable
     /// columns as strings. Default uses ANSI CAST(expr AS varchar); providers can
     /// override with dialect-specific text extraction.
     /// </summary>
@@ -428,7 +428,7 @@ public interface ISqlDialect
     ///   <item>Honor the ONE pinned semantic (see <see cref="FilterOperators.Search"/>):
     ///     AND across terms, contiguous match for phrase terms, case-insensitive — rather
     ///     than falling through to the engine's native default (which differs per engine).</item>
-    ///   <item>Throw <see cref="BifrostExecutionError"/> with an actionable message naming
+    ///   <item>Throw <see cref="Resolvers.BifrostExecutionError"/> with an actionable message naming
     ///     the required full-text index/prerequisite when the predicate cannot be formed.</item>
     /// </list>
     /// </summary>

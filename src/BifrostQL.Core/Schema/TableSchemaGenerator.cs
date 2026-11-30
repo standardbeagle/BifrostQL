@@ -36,7 +36,7 @@ namespace BifrostQL.Core.Schema
         /// <summary>
         /// A column is emitted to the GraphQL surface unless its visibility
         /// metadata marks it hidden — mirroring the table-level hide rule
-        /// (<c>visibility: hidden</c>) applied in <see cref="Model.DbModel.FromTables"/>.
+        /// (<c>visibility: hidden</c>) applied in <see cref="Model.DbModel.FromTables(List{Model.DbTable}, Model.IMetadataLoader, IReadOnlyCollection{Model.DbForeignKey}, IDictionary{string, IDictionary{string, object?}}?)"/>.
         /// Hidden columns remain in the model (joins, SQL, identity still use them);
         /// only schema emission omits them. Because per-profile models are built
         /// from each profile's metadata, this yields per-profile reduced column sets.

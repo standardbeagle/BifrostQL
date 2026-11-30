@@ -56,7 +56,8 @@ public class DeferredConfigTests
         var config = DeferredConfig.FromTable(TableWithMetadata(
             (MetadataKeys.Deferred.Deferrable, "enabled"),
             (MetadataKeys.Deferred.UndoWindow, "1h"),
-            (MetadataKeys.Deferred.HoldEvents, value)));
+            (MetadataKeys.Deferred.HoldEvents, value),
+            (MetadataKeys.Approval.ApproverRole, "manager")));
 
         config.HoldEvents.Should().BeTrue();
         config.EventHold.Should().Be(expected);

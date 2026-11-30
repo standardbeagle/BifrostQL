@@ -58,7 +58,7 @@ namespace BifrostQL.Server
                 // additively so a host opting into a scrape surface measures its write path too.
                 var observers = new List<IMutationObserver> { sp.GetRequiredService<WorkflowTriggerHost>() };
                 observers.AddRange(sp.GetServices<IMutationObserver>());
-                return new MutationObservers(observers);
+                return new MutationObservers(observers, sp.GetService<ILogger<MutationObservers>>());
             });
             // The change-history writer spans BOTH in-transaction phases: it reads the
             // before-image in the before-commit phase and writes the history row in the
@@ -99,7 +99,8 @@ namespace BifrostQL.Server
                 {
                     new StateTransitionAuditObserver(sp.GetRequiredService<IBifrostWorkflowExecutor>()),
                     sp.GetRequiredService<WorkflowTriggerHost>(),
-                }));
+                },
+                sp.GetService<ILogger<StateTransitionObservers>>()));
         }
 
         /// <summary>
@@ -306,9 +307,9 @@ namespace BifrostQL.Server
         /// drains the transactional outbox to a registered
         /// <see cref="BifrostQL.Core.Modules.Cdc.IEventSink"/> in the background. The dispatcher
         /// resolves the model/connection from the same <see cref="Core.Schema.PathCache{T}"/> the
-        /// GraphQL middleware uses. The <c>IEventSink</c> is optional: a host without one (or
-        /// without any <c>outbox-table</c> metadata) starts and idles without polling, so a
-        /// non-CDC host pays nothing. TryAdd so a host may register its own dispatcher first.
+        /// GraphQL middleware uses. The <c>IEventSink</c> is optional: while the model declares no
+        /// <c>outbox-table</c>, the dispatcher idles without touching the database (one cached
+        /// model lookup per poll interval), so a reload that adds an outbox is picked up. TryAdd so a host may register its own dispatcher first.
         /// </summary>
         public static void RegisterCdcDispatcherServices(IServiceCollection services)
         {
@@ -396,7 +397,7 @@ namespace BifrostQL.Server
             // CDC dispatcher (Core engine + thin IHostedService wrapper), so it is registered here
             // on the same host-common hook. It reuses the shared scoped read/write seams, so every
             // purge delete is pipeline-routed and per-tenant-scoped; a host with no retain/ttl
-            // metadata idles without polling.
+            // metadata idles without touching the database and picks up a reload that adds one.
             RegisterRetentionPurgeServices(services);
         }
 
@@ -408,7 +409,8 @@ namespace BifrostQL.Server
         /// middleware uses and routes every delete through the shared <see cref="IQueryIntentExecutor"/>
         /// / <see cref="IMutationIntentExecutor"/> seams — so a background purge cannot bypass the
         /// mutation pipeline or cross a tenant boundary. A host with no <c>retain</c>/<c>ttl</c>
-        /// metadata idles without polling, so a non-retention host pays nothing. TryAdd so a host
+        /// metadata idles without touching the database (one cached model lookup per poll
+        /// interval), so a reload that adds retention is picked up. TryAdd so a host
         /// may register its own engine first.
         /// </summary>
         private static void RegisterRetentionPurgeServices(IServiceCollection services)
@@ -549,11 +551,16 @@ namespace BifrostQL.Server
                     // token, so a JSON column stores it verbatim (ExactNumberInputsJsonConverter).
                     .AddSystemTextJson(o => o.Converters.Add(new BifrostQL.Core.Schema.ExactNumberInputsJsonConverter()))
                     .AddComplexityAnalyzer(c => GraphQlComplexityLimits.Apply(c, maxDepth, maxComplexity))
+                    // Only the keys present in BifrostQL:Logging override: a BifrostLoggingConfiguration
+                    // the host registered before AddBifrostQL is the starting point (AddBifrostLogging).
                     .AddBifrostErrorLogging(options =>
                     {
-                        options.EnableQueryLogging = loggingConfig?.GetValue("EnableQueryLogging", true) ?? true;
-                        options.SlowQueryThresholdMs = loggingConfig?.GetValue("SlowQueryThresholdMs", 1000) ?? 1000;
-                        options.LogSql = loggingConfig?.GetValue("LogSql", false) ?? false;
+                        if (loggingConfig?["EnableQueryLogging"] is not null)
+                            options.EnableQueryLogging = loggingConfig.GetValue<bool>("EnableQueryLogging");
+                        if (loggingConfig?["SlowQueryThresholdMs"] is not null)
+                            options.SlowQueryThresholdMs = loggingConfig.GetValue<int>("SlowQueryThresholdMs");
+                        if (loggingConfig?["LogSql"] is not null)
+                            options.LogSql = loggingConfig.GetValue<bool>("LogSql");
                     })
             );
 
@@ -578,9 +585,9 @@ namespace BifrostQL.Server
                     // The OIDC login always signs in to the cookie, whatever the host's default.
                     options.DefaultSignInScheme ??= CookieAuthenticationDefaults.AuthenticationScheme;
                 });
+                AddCookieScheme(services);
                 services
                     .AddAuthentication()
-                    .AddCookie()
                     .AddOpenIdConnect("oauth2", options =>
                     {
                         options.Authority = jwtConfig["Authority"];
@@ -604,6 +611,25 @@ namespace BifrostQL.Server
                     });
             }
         }
+
+        /// <summary>
+        /// Adds the <see cref="CookieAuthenticationDefaults.AuthenticationScheme"/> cookie scheme once per
+        /// service collection. <c>AddBifrostQL</c> (for its OIDC login) and <c>AddBifrostLocalAuth</c>
+        /// both sign in to that scheme; registering it twice failed the host with "Scheme already
+        /// exists: Cookies", so each calls this and configures the cookie options on its own.
+        /// </summary>
+        internal static void AddCookieScheme(IServiceCollection services)
+        {
+            if (services.Any(d => d.ServiceType == typeof(BifrostCookieSchemeMarker)))
+                return;
+            services.AddSingleton<BifrostCookieSchemeMarker>();
+            services.AddAuthentication().AddCookie();
+        }
+    }
+
+    /// <summary>Marks the one registration of Bifrost's cookie scheme in a service collection.</summary>
+    internal sealed class BifrostCookieSchemeMarker
+    {
     }
 
     /// <summary>

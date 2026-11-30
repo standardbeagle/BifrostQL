@@ -21,7 +21,7 @@ namespace BifrostQL.Core.Resolvers
     /// Resolves <c>_dbSchema</c> PER CALLER: the model is projected through
     /// <see cref="SchemaReadVisibility.Project"/> (a table or column the caller may not
     /// read is absent — the same answer every other catalog gives), each table carries
-    /// <c>allowedActions</c> resolved via <see cref="PolicyEvaluator.CanAct"/>, and each
+    /// <c>allowedActions</c> resolved via <see cref="PolicyEvaluator.CanAct(TablePolicy, PolicyAction, AppIdentity)"/>, and each
     /// column carries <c>readable</c>/<c>writable</c> via
     /// <see cref="PolicyEvaluator.IsColumnAllowed"/>. The raw metadata bag (which contains
     /// the <c>policy-*</c> rules) is served to admin callers only. <c>isEditable</c> is
@@ -48,17 +48,23 @@ namespace BifrostQL.Core.Resolvers
             var visible = SchemaReadVisibility.Project(_dbModel, context.UserContext);
             return ValueTask.FromResult<object?>(
                 visible
-                    .Select(v => (v, t: v.Table))
-                    .Where(x => tableName == null || x.t.GraphQlName == tableName)
-                    // A table the caller may read but with no readable column advertises
+                    .Where(v => tableName == null || v.Table.GraphQlName == tableName)
+                    // The columns advertised: readable by the caller AND not `visibility:
+                    // hidden`. A hidden column is left out of the generated GraphQL type
+                    // (TableSchemaGenerator), so naming it here (in `columns` or as
+                    // `labelColumn`) would point the client at a field it cannot select.
+                    .Select(v => (v, t: v.Table, listed: v.Columns
+                        .Where(c => !c.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                        .ToList()))
+                    // A table the caller may read but with no listed column advertises
                     // nothing: `labelColumn` is `String!` on the wire and every consumer
                     // selects it, so listing the table would null the whole `_dbSchema`
                     // result with a non-null violation. Omit it, as SchemaReadVisibility
                     // omits a table the caller may not read at all.
-                    .Where(x => x.v.Columns.Count > 0)
+                    .Where(x => x.listed.Count > 0)
                     .Select(x =>
                     {
-                        var (v, t) = x;
+                        var (v, t, listed) = x;
                         var policy = PolicyConfigCollector.FromTable(t);
                         // Table actions, in the client's canonical order. D7 semantics:
                         // an unlisted action is denied to everyone when the policy lists
@@ -80,11 +86,10 @@ namespace BifrostQL.Core.Resolvers
                             var detected = LookupTableDetector.DetectColumnRoles(t).LabelColumn;
                             labelColumn = t.Columns.FirstOrDefault(c => Equal(c.ColumnName, detected));
                         }
-                         labelColumn ??= t.Columns.FirstOrDefault();
-                        // A label column the caller may not read must not be named back
-                        // to them — fall back to the first visible column.
-                         if (labelColumn != null && !v.HasColumn(labelColumn.DbName))
-                             labelColumn = v.Columns.FirstOrDefault();
+                        // No label column, one the caller may not read, or one marked hidden
+                        // must not be named back to them: fall back to the first listed column.
+                        if (labelColumn == null || !listed.Any(c => c.DbName == labelColumn.DbName))
+                            labelColumn = listed[0];
                         return new
                         {
                             Schema = t.TableSchema,
@@ -99,20 +104,20 @@ namespace BifrostQL.Core.Resolvers
                              metadata = isAdmin
                                  ? t.Metadata
                                  : t.Metadata
-                                     .Where(kv => string.Equals(kv.Key, MetadataKeys.Ui.DisplayFormat, StringComparison.OrdinalIgnoreCase))
+                                     .Where(kv => IsPublicDisplayKey(kv.Key))
                                      .ToDictionary(kv => kv.Key, kv => kv.Value),
-                            columns = v.Columns
-                                 .Where(c => !c.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                            columns = listed
                                 .Select(c =>
                             {
-                                // S4a/S4b semantics. `readable` is false for a MASKED
-                                // column too: the selection still succeeds with the value
-                                // nulled, so the column stays listed and selectable, but
-                                // the caller never sees its values. A column on the table's
-                                // `policy-read-deny` list is absent from the projection
-                                // entirely; a `read-requires` column with `deny-mode: refuse`
-                                // stays listed with readable:false until S4c makes deny win
-                                // over read-requires on overlap.
+                                // `readable` is false for a MASKED column: the selection
+                                // still succeeds with the value nulled, so the column stays
+                                // listed and selectable, but the caller never sees its
+                                // values. A denied column whose read disposition is Refuse
+                                // (a `policy-read-deny` column by default, or any denied
+                                // column with `deny-mode: refuse`, `read-requires` included)
+                                // is absent from the projection entirely
+                                // (SchemaReadVisibility.VisibleColumns), so it is never
+                                // listed here.
                                 var readable =
                                     Evaluator.IsColumnAllowed(policy, c.DbName, PolicyDirection.Read, identity).Allowed
                                     && Evaluator.GetReadDisposition(policy, c.DbName, identity) == ReadColumnDisposition.Allow;
@@ -190,7 +195,7 @@ namespace BifrostQL.Core.Resolvers
                                      metadata = isAdmin
                                          ? c.Metadata
                                          : c.Metadata
-                                             .Where(kv => string.Equals(kv.Key, MetadataKeys.Ui.DisplayFormat, StringComparison.OrdinalIgnoreCase))
+                                             .Where(kv => IsPublicDisplayKey(kv.Key))
                                              .ToDictionary(kv => kv.Key, kv => kv.Value)
                                 };
                             }),
@@ -230,6 +235,9 @@ namespace BifrostQL.Core.Resolvers
                                 sourceColumnNames = j.ParentIds.Select(p => p.GraphQlName).ToArray(),
                                 destinationTable = j.ChildTable.GraphQlName,
                                 destinationColumnNames = j.ChildIds.Select(c => c.GraphQlName).ToArray(),
+                                // dbJoinSchema declares metadata non-null; a link carries none,
+                                // and an omitted field would fail the whole query.
+                                metadata = EmptyMetadata,
                                 // Polymorphic child links carry a discriminator predicate so
                                 // the UI can badge them and skip treating them as plain FKs.
                                 isPolymorphic = j.TypePredicate != null,
@@ -238,6 +246,10 @@ namespace BifrostQL.Core.Resolvers
                             }),
                             singleJoins = t.SingleLinks.Values
                                 .Where(j => SchemaReadVisibility.IsLinkVisible(j, visible))
+                                // A link to a lookup-table enum has no navigation field (the
+                                // column is the enum), so listing it would name a field that
+                                // does not exist. Same predicate the schema generator skips by.
+                                .Where(j => _dbModel.EnumColumns?.IsEnumLink(t, j) != true)
                                 .Select(j => new
                             {
                                 name = j.Name,
@@ -248,6 +260,7 @@ namespace BifrostQL.Core.Resolvers
                                 sourceColumnNames = j.ChildIds.Select(c => c.GraphQlName).ToArray(),
                                 destinationTable = j.ParentTable.GraphQlName,
                                 destinationColumnNames = j.ParentIds.Select(p => p.GraphQlName).ToArray(),
+                                metadata = EmptyMetadata,
                                 // dbJoinSchema backs both join lists, so the discriminator
                                 // fields must be projected here too: a field the SDL
                                 // declares but the projection omits fails the whole query.
@@ -290,6 +303,12 @@ namespace BifrostQL.Core.Resolvers
 
         static bool Equal(string? a, string? b) => string.Equals(a, b, StringComparison.InvariantCultureIgnoreCase);
 
+        // The presentation pairs a non-admin caller gets in _dbSchema metadata: the display
+        // formats the client renders with. Every other pair is admin-only.
+        private static bool IsPublicDisplayKey(string key) =>
+            string.Equals(key, MetadataKeys.Ui.DisplayFormat, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(key, MetadataKeys.Ui.DisplayFormatPreview, StringComparison.OrdinalIgnoreCase);
+
         private static string RelationshipKindValue(TableLinkRelationshipKind kind) => kind switch
         {
             TableLinkRelationshipKind.ForeignKey => "foreign-key",
@@ -302,7 +321,7 @@ namespace BifrostQL.Core.Resolvers
 
     /// <summary>
     /// <c>_grants: [String!]!</c> — the caller's own grant set: the union of roles and
-    /// permissions projected by <see cref="PolicyIdentity.FromUserContext"/> (S1), sorted.
+    /// permissions projected by <see cref="PolicyIdentity.FromUserContext(IDictionary{string, object?})"/> (S1), sorted.
     /// The answer a client reads to decide what ITS user may do; it carries no other
     /// caller's grants and no model data.
     /// </summary>

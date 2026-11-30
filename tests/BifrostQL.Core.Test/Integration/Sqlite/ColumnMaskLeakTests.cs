@@ -353,4 +353,68 @@ public sealed class ColumnMaskLeakTests : IAsyncLifetime
         result.Rows.Should().ContainSingle();
         Convert.ToDouble(result.Rows[0]["cost_rate"]).Should().Be(250.5);
     }
+
+    // ---- Expression computed columns: the tree's columns are guarded, not only the declared ones ----
+
+    // A host-built expression column whose declared dependencies name only `id` while its tree
+    // reads <paramref name="input"/>: the guard must see the tree's column.
+    private static GqlObjectColumn UnderDeclaredAbs(string input)
+    {
+        var definition = new BifrostQL.Core.Modules.ComputedColumns.ComputedColumnDefinition(
+            "abs_rate", "Float", BifrostQL.Core.Modules.ComputedColumns.ComputedColumnKind.Expression,
+            ExpressionOrProvider: "", Dependencies: new[] { "id" })
+        {
+            Expression = new SqlExpr.Fn("ABS", new SqlExpr[] { new SqlExpr.Col(input) }),
+        };
+        return new GqlObjectColumn(definition, "abs_rate");
+    }
+
+    private async Task<QueryIntentResult> ExecuteComputedAsync(string input, params string[] roles)
+    {
+        var executor = BuildIntentExecutor();
+        var model = await executor.GetModelAsync(EndpointPath);
+        var members = model.GetTableFromDbName("members");
+        return await executor.ExecuteAsync(new QueryIntent
+        {
+            Query = new GqlObjectQuery
+            {
+                DbTable = members,
+                SchemaName = members.TableSchema,
+                TableName = members.DbName,
+                GraphQlName = members.GraphQlName,
+                Path = members.GraphQlName,
+                ScalarColumns = { new GqlObjectColumn("id"), UnderDeclaredAbs(input) },
+            },
+            UserContext = new Dictionary<string, object?> { ["roles"] = roles },
+            Endpoint = EndpointPath,
+        });
+    }
+
+    [Fact]
+    public async Task IntentExecutor_ExpressionOverRefusedColumn_NotDeclared_IsRefused()
+    {
+        var act = () => ExecuteComputedAsync("hourly_rate", "member");
+
+        await act.Should().ThrowAsync<BifrostExecutionError>()
+            .WithMessage("*not permitted by authorization policy*");
+    }
+
+    [Fact]
+    public async Task IntentExecutor_ExpressionOverMaskedColumn_NotDeclared_IsMasked()
+    {
+        var result = await ExecuteComputedAsync("cost_rate", "member");
+
+        result.Rows.Should().ContainSingle();
+        result.Rows[0].Should().ContainKey("abs_rate").WhoseValue.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task IntentExecutor_ExpressionOverGuardedColumns_GrantHolder_GetsTheValues()
+    {
+        var masked = await ExecuteComputedAsync("cost_rate", "rates.view_cost");
+        var refused = await ExecuteComputedAsync("hourly_rate", "rates.view_cost");
+
+        Convert.ToDouble(masked.Rows.Single()["abs_rate"]).Should().Be(250.5);
+        Convert.ToDouble(refused.Rows.Single()["abs_rate"]).Should().Be(120.0);
+    }
 }

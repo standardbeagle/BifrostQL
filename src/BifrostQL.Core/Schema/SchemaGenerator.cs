@@ -260,13 +260,12 @@ namespace BifrostQL.Core.Schema
         internal static bool IsRawSqlEnabled(IDbModel model)
         {
             var value = model.GetMetadataValue(Model.MetadataKeys.RawSql.Enabled);
-            return Utils.MetadataSwitch.Parse(value, defaultValue: false);
+            return Utils.MetadataSwitch.ParseStrict(value, defaultValue: false, Model.MetadataKeys.RawSql.Enabled);
         }
 
         internal static bool IsGenericTableEnabled(IDbModel model)
         {
-            var value = model.GetMetadataValue(Model.GenericTableConfig.MetadataKey);
-            return Utils.MetadataSwitch.Parse(value, defaultValue: false);
+            return Model.GenericTableConfig.IsEnabled(model);
         }
 
         internal static string GetGenericTableTypes()

@@ -201,7 +201,7 @@ namespace BifrostQL.Server.Resp
         public const string ErrPrefix = "ERR ";
 
         /// <summary>
-        /// Refusal for a write command (SET/HSET/DEL) while the write surface is disabled — the
+        /// Refusal for a write command (SET/MSET/HSET/DEL) while the write surface is disabled — the
         /// default posture (<see cref="RespWireOptions.EnableWrites"/> is false). Honest and clean:
         /// the command executes nothing and no mutation intent is ever built.
         /// </summary>

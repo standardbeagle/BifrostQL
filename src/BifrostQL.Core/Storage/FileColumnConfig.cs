@@ -58,7 +58,7 @@ namespace BifrostQL.Core.Storage
             {
                 var kv = part.Split(':', 2);
                 if (kv.Length != 2)
-                    continue;
+                    continue; // A bare token ('file: json') only marks the column as a file column.
 
                 var key = StringNormalizer.Normalize(kv[0]);
                 var value = kv[1].Trim();
@@ -100,6 +100,11 @@ namespace BifrostQL.Core.Storage
                     case "custompath":
                         config.CustomPath = value;
                         break;
+                    default:
+                        // Same fail-open hazard as the storage parser: a misspelled
+                        // 'maxsise' would silently keep the bucket's larger cap.
+                        throw new InvalidOperationException(
+                            $"Unknown file config key '{key}' in '{part}'.");
                 }
             }
 

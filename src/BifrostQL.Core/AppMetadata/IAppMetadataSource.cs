@@ -21,6 +21,14 @@ namespace BifrostQL.Core.AppMetadata
         Task<IDictionary<string, EntityMetadata>> LoadEntityMetadataAsync();
 
         /// <summary>
+        /// Loads the declarative workflows this source defines (the overlay's
+        /// <c>workflows</c> array). The default returns none, for sources that
+        /// carry only entity overlays.
+        /// </summary>
+        Task<IReadOnlyList<Workflows.WorkflowDefinition>> LoadWorkflowsAsync()
+            => Task.FromResult<IReadOnlyList<Workflows.WorkflowDefinition>>(Array.Empty<Workflows.WorkflowDefinition>());
+
+        /// <summary>
         /// Priority of this source. Higher values override lower values when
         /// multiple sources contribute an entry for the same qualified table
         /// name. File-based sources should use low values (e.g. 0), database
@@ -57,6 +65,15 @@ namespace BifrostQL.Core.AppMetadata
             var model = AppMetadataJson.Deserialize(json);
             return new Dictionary<string, EntityMetadata>(model.Entities, StringComparer.OrdinalIgnoreCase);
         }
+
+        public async Task<IReadOnlyList<Workflows.WorkflowDefinition>> LoadWorkflowsAsync()
+        {
+            if (!File.Exists(_filePath))
+                return Array.Empty<Workflows.WorkflowDefinition>();
+
+            var json = await File.ReadAllTextAsync(_filePath);
+            return AppMetadataJson.Deserialize(json).Workflows;
+        }
     }
 
     /// <summary>
@@ -92,6 +109,30 @@ namespace BifrostQL.Core.AppMetadata
             }
 
             return merged;
+        }
+
+        /// <summary>
+        /// The workflows of every source. A higher-priority source's workflow
+        /// replaces a lower-priority one of the same name (case-insensitive),
+        /// as entity overlays do.
+        /// </summary>
+        public async Task<IReadOnlyList<Workflows.WorkflowDefinition>> LoadWorkflowsAsync()
+        {
+            var merged = new Dictionary<string, Workflows.WorkflowDefinition>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
+
+            foreach (var source in _sources)
+            {
+                foreach (var workflow in await source.LoadWorkflowsAsync())
+                {
+                    var name = workflow.Name ?? string.Empty;
+                    if (!merged.ContainsKey(name))
+                        order.Add(name);
+                    merged[name] = workflow;
+                }
+            }
+
+            return order.Select(name => merged[name]).ToList();
         }
     }
 }

@@ -532,7 +532,7 @@ public sealed class HistoryTrailReadTests : IAsyncLifetime
     {
         var model = await LoadModelAsync(
             "main.orders.cost_rate { read-requires: rates.view_cost; writable-values: 125 }",
-            "main.orders { history: enabled }",
+            "main.orders { history: enabled; policy-actions: read,create,update,delete }",
             ":root { history-table: main.audit_trail }");
 
         (await ExecuteMutationAsync("mutation { orders(insert: { status: \"new\", cost_rate: 125 }) }", model))
@@ -554,11 +554,33 @@ public sealed class HistoryTrailReadTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TableReadDeny_OnTheTrackedTable_RefusesItsTrail_AndAGrantHolderReadsIt()
+    {
+        var model = await LoadModelAsync(
+            "main.orders { history: enabled; policy-actions: read[orders.audit],create }",
+            ":root { history-table: main.audit_trail }");
+        (await ExecuteMutationAsync("mutation { orders(insert: { status: \"secret-status\" }) }", model))
+            .Errors.Should().BeNullOrEmpty();
+
+        var denied = await ExecuteQueryAsync(
+            "query { ordersHistory { data { after } } }", model,
+            new Dictionary<string, object?> { ["user_id"] = "u-1", ["roles"] = new[] { "member" } });
+        var holder = await ExecuteQueryAsync(
+            "query { ordersHistory { data { after } } }", model,
+            new Dictionary<string, object?> { ["user_id"] = "u-2", ["permissions"] = new[] { "orders.audit" } });
+
+        denied.Errors.Should().NotBeNullOrEmpty("a caller denied read on orders may not read its before/after images");
+        denied.Errors![0].Message.Should().Be("Access denied by authorization policy.");
+        new GraphQLSerializer().Serialize(denied).Should().NotContain("secret-status");
+        Rows(holder, "ordersHistory").Single().GetProperty("after").GetString().Should().Contain("secret-status");
+    }
+
+    [Fact]
     public async Task ReadRequires_RefuseAndLegacyDeny_OmitImageKey_AndKeepDiskValue()
     {
         var model = await LoadModelAsync(
             "main.orders.cost_rate { read-requires: rates.view_cost; deny-mode: refuse; writable-values: 125 }",
-            "main.orders { history: enabled; policy-read-deny: status }",
+            "main.orders { history: enabled; policy-read-deny: status; policy-actions: read,create,update,delete }",
             ":root { history-table: main.audit_trail }");
 
         (await ExecuteMutationAsync("mutation { orders(insert: { status: \"new\", cost_rate: 125 }) }", model))
@@ -583,7 +605,7 @@ public sealed class HistoryTrailReadTests : IAsyncLifetime
     {
         var model = await LoadModelAsync(
             "main.orders.cost_rate { read-requires: rates.view_cost; writable-values: 125 }",
-            "main.orders { history: enabled }",
+            "main.orders { history: enabled; policy-actions: read,create,update,delete }",
             ":root { history-table: main.audit_trail; policy-admin-role: admin }");
         (await ExecuteMutationAsync("mutation { orders(insert: { status: \"new\", cost_rate: 125 }) }", model))
             .Errors.Should().BeNullOrEmpty();
@@ -623,7 +645,7 @@ public sealed class HistoryTrailReadTests : IAsyncLifetime
     {
         var model = await LoadModelAsync(
             "main.secrets.ssn { encrypt: aes-256-gcm; key-ref: config:pii; mask: last4; unmask-role: compliance; read-requires: rates.view_cost }",
-            "main.secrets { history: enabled }",
+            "main.secrets { history: enabled; policy-actions: read,create,update,delete }",
             ":root { history-table: main.audit_trail }");
         (await ExecuteMutationAsync($"mutation {{ secrets(insert: {{ ssn: \"{Plaintext}\" }}) }}", model))
             .Errors.Should().BeNullOrEmpty();

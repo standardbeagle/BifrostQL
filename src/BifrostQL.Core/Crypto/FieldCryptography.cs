@@ -281,8 +281,8 @@ namespace BifrostQL.Core.Crypto
         /// rewrite cannot drift apart (a divergence would make written values
         /// unfindable). Serializes <paramref name="value"/> with invariant culture — so
         /// a decimal/DateTime hashes identically on every host — resolves the per-column
-        /// blind-index key for <paramref name="keyRef"/> bound to the
-        /// (<paramref name="schema"/>, <paramref name="table"/>, <paramref name="column"/>)
+        /// blind-index key for <c>keyRef</c> bound to the
+        /// (<c>schema</c>, <c>table</c>, <c>column</c>)
         /// identity, and returns the keyed hash. The column binding makes two columns that
         /// share a key-ref derive DISTINCT keys, so equal plaintext in different columns
         /// does NOT collide — closing the cross-column equality oracle. Write and read pass

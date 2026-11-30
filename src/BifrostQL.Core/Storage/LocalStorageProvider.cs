@@ -104,9 +104,13 @@ namespace BifrostQL.Core.Storage
             ArgumentException.ThrowIfNullOrWhiteSpace(bucketConfig.BucketName);
             ArgumentException.ThrowIfNullOrWhiteSpace(fileKey);
 
+            // The key comes from row-persisted metadata, so it gets the same '..' guard as
+            // every other key path: a reference that cancels the prefix would name another
+            // tenant's file.
+            RejectTraversal(fileKey);
             var relativeKey = bucketConfig.GetFullPath(fileKey);
             if (Path.IsPathRooted(relativeKey))
-                throw new InvalidOperationException("File key must be relative to the storage bucket.");
+                throw FileStorageErrors.InvalidStorageKey("File key must be relative to the storage bucket.");
 
             return Task.FromResult($"local://{relativeKey.Replace(Path.DirectorySeparatorChar, '/')}");
         }
@@ -178,7 +182,7 @@ namespace BifrostQL.Core.Storage
                 : bucketConfig.GetFullPath(folderKey);
 
             if (Path.IsPathRooted(prefixedKey))
-                throw new InvalidOperationException("Folder key must be relative to the storage bucket.");
+                throw FileStorageErrors.InvalidStorageKey("Folder key must be relative to the storage bucket.");
 
             var fullPath = Path.GetFullPath(Path.Combine(basePath, prefixedKey));
             // Guard against escaping the configured prefix, not just the bucket
@@ -199,7 +203,7 @@ namespace BifrostQL.Core.Storage
             var prefixedKey = bucketConfig.GetFullPath(fileKey);
 
             if (Path.IsPathRooted(prefixedKey))
-                throw new InvalidOperationException("File key must be relative to the storage bucket.");
+                throw FileStorageErrors.InvalidStorageKey("File key must be relative to the storage bucket.");
 
             var fullPath = Path.GetFullPath(Path.Combine(basePath, prefixedKey));
             EnsureUnderBase(PrefixRoot(bucketConfig, basePath), fullPath);
@@ -217,7 +221,7 @@ namespace BifrostQL.Core.Storage
             foreach (var segment in key.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             {
                 if (segment == "..")
-                    throw new InvalidOperationException(
+                    throw FileStorageErrors.InvalidStorageKey(
                         "Storage key must not contain '..' path segments.");
             }
         }
@@ -240,7 +244,7 @@ namespace BifrostQL.Core.Storage
 
             if (!string.Equals(fullPath, basePath, StringComparison.OrdinalIgnoreCase)
                 && !fullPath.StartsWith(normalizedBase, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Storage key resolves outside the storage bucket.");
+                throw FileStorageErrors.InvalidStorageKey("Storage key resolves outside the storage bucket.");
         }
 
         private static string ToStorageKey(StorageBucketConfig bucketConfig, string fullPath)

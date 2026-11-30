@@ -346,6 +346,39 @@ public class ChatConnectorMetadataValidationTests
     }
 
     [Fact]
+    public void Validate_PlanConnectorWithHiddenPrimaryKey_Throws()
+    {
+        // Arrange: plan tools name the row by its key; a hidden key used to load and then
+        // fail every chat request when the connector built its tools.
+        var model = ConnectorFixture(t => t
+                .WithMetadata(MetadataKeys.ChatConnector.Marker, MetadataKeys.ChatConnector.TypePlan)
+                .WithMetadata(MetadataKeys.ChatConnector.PlanOperations, "insert, update")
+                .WithColumnMetadata("Id", MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+            .Build();
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("dbo.documents")
+            .And.Contain(MetadataKeys.ChatConnector.Marker)
+            .And.Contain("cannot hide a primary-key column");
+    }
+
+    [Fact]
+    public void Validate_ExploreConnectorWithHiddenPrimaryKey_DoesNotThrow()
+    {
+        // Control: only plan tools address rows by key; explore may hide it.
+        var model = ConnectorFixture(t => t
+                .WithMetadata(MetadataKeys.ChatConnector.Marker, MetadataKeys.ChatConnector.TypeExplore)
+                .WithColumnMetadata("Id", MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+            .Build();
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
     public void Validate_MediaColumnWithoutMediaToken_Throws()
     {
         // Arrange: the collector's stray-key rule surfaces through the validator with

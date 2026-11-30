@@ -13,6 +13,7 @@ namespace BifrostQL.Server
     /// </summary>
     public sealed class BifrostSavedObjectsOptions
     {
+        /// <summary>Whether the endpoint answers. <c>false</c> leaves the path to the rest of the pipeline.</summary>
         public bool Enabled { get; set; } = true;
 
         /// <summary>Base path for the endpoint. Default <c>/_saved-objects</c>.</summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using BifrostQL.Core.Model;
 
 namespace BifrostQL.Core.Modules.Deferred;
@@ -29,6 +30,29 @@ public sealed class DeferredConfig
     /// <summary>Whether outbound events remain held until the change becomes final.</summary>
     public bool HoldEvents => EventHold != DeferredEventHold.None;
     public DeferredEventHold EventHold { get; }
+
+    /// <summary>
+    /// True when <paramref name="table"/> is the reverse-delta store
+    /// (<see cref="MetadataKeys.Deferred.ChangeSetDelta.Table"/>) of a model with at least one
+    /// deferrable table. Its rows hold full before/after images of every deferrable table's rows,
+    /// across tenants and outside those tables' policies, so no API read may reach it: the
+    /// deferred-effects hook and the undo, release and review engines read it with direct SQL.
+    /// <see cref="FilterTransformersWrap"/> refuses every read, the read twin of the write refusal
+    /// in <c>TableMutationPipeline.GuardNotHistoryTarget</c>. A same-named table in a model with
+    /// no deferrable table is an ordinary application table.
+    /// </summary>
+    internal static bool IsDeltaStore(IDbModel model, IDbTable table)
+    {
+        if (!string.Equals(table.DbName, MetadataKeys.Deferred.ChangeSetDelta.Table, StringComparison.OrdinalIgnoreCase)
+            || ModelTableReference.Find(model, MetadataKeys.Deferred.ChangeSetDelta.Table) is not { } store
+            || !string.Equals(store.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return model.Tables.Any(candidate =>
+        {
+            try { return FromTable(candidate).IsDeferrable; }
+            catch (InvalidOperationException) { return true; } // unparseable: fail closed
+        });
+    }
 
     /// <summary>
     /// Parses one table's deferred-effects metadata. A marked table requires an explicit,
@@ -85,7 +109,17 @@ public sealed class DeferredConfig
             || string.Equals(raw.Trim(), MetadataKeys.Deferred.HoldUntilWindow, StringComparison.OrdinalIgnoreCase))
             return DeferredEventHold.UntilWindow;
         if (string.Equals(raw.Trim(), MetadataKeys.Deferred.HoldUntilApproved, StringComparison.OrdinalIgnoreCase))
+        {
+            // The review queue authorizes approve and reject against the table's approver role.
+            // Without one, every approve and reject is refused, so the held events could never
+            // be released: refuse the config at load instead (there is no default approver role).
+            if (string.IsNullOrWhiteSpace(table.GetMetadataValue(MetadataKeys.Approval.ApproverRole)))
+                throw new InvalidOperationException(
+                    $"'{MetadataKeys.Deferred.HoldEvents}: {MetadataKeys.Deferred.HoldUntilApproved}' on " +
+                    $"'{table.TableSchema}.{table.DbName}' requires an '{MetadataKeys.Approval.ApproverRole}': " +
+                    "without one no reviewer can approve or reject the held change.");
             return DeferredEventHold.UntilApproved;
+        }
 
         throw new InvalidOperationException(
             $"'{MetadataKeys.Deferred.HoldEvents}' on '{table.TableSchema}.{table.DbName}' must be 'until-window' or 'until-approved' when present.");

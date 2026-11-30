@@ -24,6 +24,8 @@ public class DbConnFactoryResolverTests : IDisposable
     [InlineData("Data Source=myserver;Initial Catalog=mydb;Integrated Security=True;")]
     [InlineData("Server=localhost,1433;Database=mydb;User Id=sa;Password=xxx;TrustServerCertificate=True;")]
     [InlineData("Server=tcp:myserver.database.windows.net,1433;Database=mydb;User Id=admin;Password=xxx;")]
+    [InlineData("Data Source=myserver,1433;Initial Catalog=mydb;User Id=sa;Password=xxx;")]
+    [InlineData("Server=myserver;Database=mydb;Trusted_Connection=True;TrustServerCertificate=True;")]
     public void DetectProvider_SqlServer_ConnectionStrings_ReturnsSqlServer(string connectionString)
     {
         DbConnFactoryResolver.DetectProvider(connectionString).Should().Be(BifrostDbProvider.SqlServer);
@@ -50,6 +52,11 @@ public class DbConnFactoryResolverTests : IDisposable
     [InlineData("Server=localhost;Database=mydb;Uid=root;Pwd=xxx;")]
     [InlineData("Server=localhost;Port=3306;Database=mydb;Uid=root;Pwd=xxx;")]
     [InlineData("Server=localhost;Database=mydb;Uid=root;Pwd=xxx;SslMode=None;")]
+    // The shape the connect-a-database and configuration pages document: no Uid/Pwd/SslMode,
+    // so only the separate Port key marks it as MySQL (SqlClient has no Port keyword).
+    [InlineData("Server=localhost;Port=3306;Database=mydb;User=root;Password=xxx")]
+    [InlineData("Server=db;Port=3306;Database=x;User Id=u;Password=p")]
+    [InlineData("Server=db;Port=3307;Database=x;User=u;Password=p")]
     public void DetectProvider_MySql_ConnectionStrings_ReturnsMySql(string connectionString)
     {
         DbConnFactoryResolver.DetectProvider(connectionString).Should().Be(BifrostDbProvider.MySql);

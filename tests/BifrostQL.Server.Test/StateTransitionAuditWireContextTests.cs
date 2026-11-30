@@ -89,6 +89,28 @@ public sealed class StateTransitionAuditWireContextTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReadOnlyAuditLogPolicy_StillRecordsTheTransition_ButRefusesAClientInsert()
+    {
+        // The org-model recipe declares `audit_log { policy-actions: read }` so clients cannot
+        // write audit rows. That also refused the observer's own audit insert: the transition
+        // committed unaudited. A client insert (the control) is still refused.
+        await StartAsync("main.audit_log { policy-actions: read }");
+        var principal = Principal(new Claim(ClaimTypes.NameIdentifier, "7"), new Claim(ClaimTypes.Role, "admin"));
+
+        using var reply = await SendTransitionAsync(new Dictionary<string, object?>(), principal);
+        using var clientInsert = await SendAsync(
+            """mutation { audit_log(insert: { action: "forged", entity_type: "x", entity_id: "1", created_at: "2026-01-01" }) }""",
+            principal);
+
+        Errors(reply).Should().BeEmpty();
+        (await ScalarAsync("SELECT status FROM tickets WHERE id = 1")).Should().Be("closed");
+        (await ScalarAsync("SELECT count(*) FROM audit_log WHERE action <> 'forged'")).Should().Be(1L,
+            "a committed transition is always audited");
+        Errors(clientInsert).Should().NotBeEmpty("clients still cannot write the audit table");
+        (await ScalarAsync("SELECT count(*) FROM audit_log WHERE action = 'forged'")).Should().Be(0L);
+    }
+
+    [Fact]
     public async Task WireUserKeyInAnotherCase_DoesNotSuppressTheAuditRow()
     {
         // The authenticated context carries the raw principal under "user". A wire "User" used to
@@ -179,13 +201,17 @@ public sealed class StateTransitionAuditWireContextTests : IAsyncLifetime
     private static ClaimsPrincipal Principal(params Claim[] claims)
         => new(new ClaimsIdentity(claims, authenticationType: "test"));
 
-    private async Task<JsonDocument> SendTransitionAsync(
+    private Task<JsonDocument> SendTransitionAsync(
         IDictionary<string, object?> wireContext, ClaimsPrincipal principal)
+        => SendAsync("""mutation { tickets(update: { id: 1, status: "closed" }) }""", principal, wireContext);
+
+    private async Task<JsonDocument> SendAsync(
+        string query, ClaimsPrincipal principal, IDictionary<string, object?>? wireContext = null)
     {
         var body = JsonSerializer.Serialize(new
         {
-            query = """mutation { tickets(update: { id: 1, status: "closed" }) }""",
-            context = wireContext,
+            query,
+            context = wireContext ?? new Dictionary<string, object?>(),
         });
         using var request = new HttpRequestMessage(HttpMethod.Post, WirePath)
         {

@@ -217,6 +217,105 @@ namespace BifrostQL.Server.Test.Pgwire
                 "rows=" + result.Rows.Count);
         }
 
+        // ---- (e) pre-auth attempt limiter -----------------------------------
+        //
+        // Every pgwire connection carries one password attempt, and PgAuthRateLimiter caps them
+        // per source IP and per login BEFORE the credential store is consulted (no PBKDF2 work
+        // for an over-cap peer). One handler (one limiter) serves the whole fact; each attempt is
+        // a fresh connection from the same source, which is the reconnect loop the limiter exists
+        // for. Cleartext keeps the probe simple: the limiter sits ahead of the method choice.
+
+        protected override bool AdapterSupportsAuthRateLimit => true;
+
+        protected override int AuthAttemptBudget => 3;
+
+        protected override string KnownAuthAccount => "conformance-known";
+
+        private const string AuthProbeSource = "203.0.113.90";
+
+        private CountingPgCredentialStore? _authStore;
+        private PgConnectionHandler? _authHandler;
+
+        protected override async Task<AuthAttemptOutcome> AttemptAuthAsync(string account, string secret)
+        {
+            _authStore ??= new CountingPgCredentialStore(new FakePgCredentialStore()
+                .Add(KnownAuthAccount, "conformance-right-secret", NoTenantPrincipal()));
+            _authHandler ??= new PgConnectionHandler(
+                _authStore,
+                BifrostAuthContextFactory.Instance,
+                new ServiceCollection().BuildServiceProvider(),
+                new PgWireOptions
+                {
+                    AuthMethod = PgAuthMethod.Cleartext,
+                    AllowCleartextPasswordWithoutTls = true, // the loopback probe is not TLS
+                    MaxAuthAttemptsPerSource = AuthAttemptBudget,
+                    MaxAuthAttemptsPerAccount = AuthAttemptBudget,
+                });
+
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            using var clientSocket = new System.Net.Sockets.TcpClient();
+            var connect = clientSocket.ConnectAsync(System.Net.IPAddress.Loopback, ((System.Net.IPEndPoint)listener.LocalEndpoint).Port);
+            using var serverSocket = await listener.AcceptTcpClientAsync();
+            await connect;
+            var server = _authHandler.HandleConnectionAsync(serverSocket.GetStream(), CancellationToken.None, AuthProbeSource);
+            try
+            {
+                var lookupsBefore = _authStore.Lookups;
+                var client = new PgHandshakeClient(clientSocket.GetStream());
+                await client.SendStartupAsync(account);
+
+                var (type, body) = await client.ReadNextMessageAsync().WaitAsync(Timeout);
+                string wireText;
+                bool refused;
+                if (type == PgWireProtocol.ErrorResponse)
+                {
+                    // Refused before the password was even requested: the raw ErrorResponse
+                    // body is the wire text, compared byte-for-byte by the kit.
+                    refused = true;
+                    wireText = Convert.ToHexString(body);
+                }
+                else
+                {
+                    using var password = new MemoryStream();
+                    password.Write(System.Text.Encoding.UTF8.GetBytes(secret));
+                    password.WriteByte(0);
+                    await client.SendRawFrontendAsync(PgWireProtocol.PasswordMessage, password.ToArray());
+                    var result = await client.WaitForReadyOrErrorAsync().WaitAsync(Timeout);
+                    refused = result.WasRejected;
+                    wireText = $"{result.ErrorSqlState}:{result.ErrorMessage}";
+                }
+
+                return new AuthAttemptOutcome
+                {
+                    Refused = refused,
+                    WireText = refused ? wireText : null,
+                    CredentialResolved = _authStore.Lookups > lookupsBefore,
+                };
+            }
+            finally
+            {
+                clientSocket.Dispose();
+                try { await server.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch { /* teardown races on dispose are expected */ }
+                listener.Stop();
+            }
+        }
+
+        /// <summary>A credential store that counts resolutions, so the kit can prove an over-cap refusal never reaches it.</summary>
+        private sealed class CountingPgCredentialStore(IPgCredentialStore inner) : IPgCredentialStore
+        {
+            private int _lookups;
+
+            public int Lookups => Volatile.Read(ref _lookups);
+
+            public Task<PgLogin?> FindAsync(string username, CancellationToken ct)
+            {
+                Interlocked.Increment(ref _lookups);
+                return inner.FindAsync(username, ct);
+            }
+        }
+
         /// <summary>An authenticated identity with no tenant claim — the wire equivalent of the kit's null principal.</summary>
         private static ClaimsPrincipal NoTenantPrincipal() =>
             new(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "user-no-tenant") }, authenticationType: "pgwire"));

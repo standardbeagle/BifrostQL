@@ -502,5 +502,47 @@ namespace BifrostQL.Server.Test.Prometheus
             scope.IsIncluded.Should().BeFalse();
             scope.Reason.Should().Contain("tenant-filter");
         }
+
+        [Fact]
+        public async Task The_service_identity_gets_the_grant_resolvers_grants_afresh_on_every_scrape()
+        {
+            // The scrape identity is projected like every other front door's caller: a host
+            // IGrantResolver's grants are unioned into its permissions, and the resolver runs
+            // again on the next scrape (invariant 13). The scrape used to project with no
+            // service provider, so the resolver never ran for it.
+            await using var harness = await ODataRealDbHarness.StartAsync("scope-grants", new[] { AggregateMode }, Seed);
+            var table = (await harness.ModelAsync()).GetTableFromDbName("Orders");
+            var config = PrometheusMetricConfig.FromTable(table);
+            var runs = 0;
+            var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+            services.AddBifrostGrantResolver((identity, sp, ct) =>
+            {
+                runs++;
+                return new ValueTask<IReadOnlyCollection<string>>(new[] { $"orders.metrics.{identity.Id}" });
+            });
+            services.AddBifrostPrometheus(o =>
+            {
+                o.Security = new PrometheusScrapeSecurityOptions
+                {
+                    BusinessMetricsEnabled = true,
+                    ScrapeCredential = "token",
+                    ServiceIdentity = ServicePrincipal("tenant-a"),
+                };
+            });
+            await using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions
+                .BuildServiceProvider(services, new Microsoft.Extensions.DependencyInjection.ServiceProviderOptions { ValidateScopes = true });
+            var resolver = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+                .GetRequiredService<PrometheusScrapeScopeResolver>(provider);
+
+            var first = await resolver.ResolveScopeAsync(config, table);
+            var second = await resolver.ResolveScopeAsync(config, table);
+
+            first.IsIncluded.Should().BeTrue();
+            first.UserContext![MetadataKeys.Auth.DefaultPermissionsContextKey]
+                .Should().BeAssignableTo<IEnumerable<string>>()
+                .Which.Should().Contain("orders.metrics.prometheus-service");
+            second.IsIncluded.Should().BeTrue();
+            runs.Should().Be(2, "the grant is re-resolved on every scrape, never memoized");
+        }
     }
 }

@@ -20,6 +20,11 @@ namespace BifrostQL.Server.Grpc
     /// </summary>
     public static class BifrostGrpcExtensions
     {
+        /// <summary>
+        /// Registers the opt-in gRPC front door and binds its dedicated HTTP/2 listener on the port
+        /// <see cref="GrpcWireOptions"/> configures (a bind failure aborts startup). The host also calls
+        /// <see cref="MapBifrostGrpcAsync"/> to expose the routes.
+        /// </summary>
         public static IServiceCollection AddBifrostGrpc(this IServiceCollection services, Action<GrpcWireOptions> configure)
         {
             ArgumentNullException.ThrowIfNull(services);

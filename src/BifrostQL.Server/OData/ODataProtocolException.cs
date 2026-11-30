@@ -6,7 +6,7 @@ namespace BifrostQL.Server.OData
     /// matching OData JSON error envelope (<see cref="Code"/>/<see cref="HttpStatus"/>); every
     /// other exception is treated as internal and mapped to a generic sanitized "InternalError"
     /// response instead of being forwarded verbatim (see
-    /// .claude/rules/protocol-adapter-security.md invariants 1 and 3). <see cref="Message"/> on
+    /// .claude/rules/protocol-adapter-security.md invariants 1 and 3). <see cref="Exception.Message"/> on
     /// instances of this type is therefore curated to never carry credentials, request paths, or
     /// tenant data. Because the middleware's catch clause filters on this exact type, any new
     /// protocol-violation exception must derive from it (invariant 1).

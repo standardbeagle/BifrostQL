@@ -150,11 +150,17 @@ namespace BifrostQL.Server.S3
                 try
                 {
                     bucketName = S3ObjectKeyMap.BucketNameFor(table);
+
+                    // List a bucket only under the table it resolves to: a '_'-translated
+                    // name another table holds exactly, or an ambiguous one, is not this
+                    // table's bucket.
+                    if (!ReferenceEquals(S3ObjectKeyMap.ResolveBucket(model, bucketName), table))
+                        continue;
                 }
                 catch (InvalidOperationException)
                 {
-                    // A table whose lowercased name is not a legal bucket name is simply
-                    // not addressable over S3 — skip it rather than rewrite the name.
+                    // A table with no legal bucket name, or an ambiguous one, is simply
+                    // not addressable over S3.
                     continue;
                 }
 

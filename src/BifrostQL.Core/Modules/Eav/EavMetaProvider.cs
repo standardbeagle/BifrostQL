@@ -14,7 +14,7 @@ namespace BifrostQL.Core.Modules.Eav;
 /// attributes yield <c>"{}"</c>.
 /// </summary>
 /// <remarks>
-/// EAV participation is entirely metadata-driven via <see cref="EavConfig"/>; the
+/// EAV participation is entirely metadata-driven via <see cref="Model.AppSchema.EavConfig"/>; the
 /// provider never infers it from table names. As an
 /// <see cref="IBatchComputedColumnProvider"/> it reads the attribute rows of a whole
 /// result page in one query, not one per parent row.

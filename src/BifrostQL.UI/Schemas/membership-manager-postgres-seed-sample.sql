@@ -19,24 +19,24 @@
 --     :root                 { policy-admin-role: admin }
 --
 --   Tenant-scoped tables (carry tenant-filter + auto-filter, label as shown):
---     tenants               { label: Clubs, auto-filter: tenant_id:tenant_ids, policy-actions: read }   -- row is the club itself
---     app_users             { label: App Users,        tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids }
---     organization_memberships { label: Staff Roles,   tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,update }
---     audit_log             { label: Audit Log,        tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read }
---     households            { label: Households,       tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update,delete, policy-row-scope: household_id = {household_id}, policy-row-scope-roles: member }
---     members               { label: Members,         tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, soft-delete: deleted_at, policy-actions: read,create,update,delete, policy-row-scope: user_id = {user_id}, policy-row-scope-roles: member }
---     household_members     { label: Household Members,tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update,delete }
---     membership_plans      { label: Membership Plans, tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update,delete, policy-read-deny: price_cents, policy-read-deny-roles: officer,event_manager,member,read_only }
---     member_memberships    { label: Member Memberships,tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update,delete }
---     dues_invoices         { label: Dues Invoices,    tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update, policy-read-deny: amount_cents, policy-read-deny-roles: officer,event_manager,member,read_only }
---     dues_payments         { label: Dues Payments,    tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update, policy-read-deny: amount_cents, policy-read-deny-roles: officer,event_manager,member,read_only }
---     events                { label: Events,          tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update,delete }
---     event_rsvps           { label: Event RSVPs,      tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update,delete }
---     event_attendance      { label: Event Attendance, tenant-filter: tenant_id, auto-filter: tenant_id:tenant_ids, policy-actions: read,create,update,delete }
+--     *.tenants               { label: Clubs; auto-filter: tenant_id:tenant_ids; policy-actions: read }   -- row is the club itself
+--     *.app_users             { label: App Users; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+--     *.organization_memberships { label: Staff Roles; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,update }
+--     *.audit_log             { label: Audit Log; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read }
+--     *.households            { label: Households; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete; policy-row-scope: household_id = {household_id}; policy-row-scope-roles: member }
+--     *.members               { label: Members; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; soft-delete: deleted_at; policy-actions: read,create,update,delete; policy-row-scope: user_id = {user_id}; policy-row-scope-roles: member }
+--     *.household_members     { label: Household Members; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete }
+--     *.membership_plans      { label: Membership Plans; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete; policy-read-deny: price_cents; policy-read-deny-roles: officer,event_manager,member,read_only }
+--     *.member_memberships    { label: Member Memberships; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete }
+--     *.dues_invoices         { label: Dues Invoices; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update; policy-read-deny: amount_cents; policy-read-deny-roles: officer,event_manager,member,read_only }
+--     *.dues_payments         { label: Dues Payments; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update; policy-read-deny: amount_cents; policy-read-deny-roles: officer,event_manager,member,read_only }
+--     *.events                { label: Events; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete }
+--     *.event_rsvps           { label: Event RSVPs; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete }
+--     *.event_attendance      { label: Event Attendance; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete }
 --
 --   Global lookup tables (un-scoped — do NOT add tenant-filter/auto-filter):
---     roles                 { policy-actions: read }
---     role_permissions      { policy-actions: read }
+--     *.roles                 { policy-actions: read }
+--     *.role_permissions      { policy-actions: read }
 --
 -- tenant-filter is the mandatory tenant-isolation mechanism: it constrains
 -- every query on a tenant-scoped table to the caller's tenant_id. auto-filter

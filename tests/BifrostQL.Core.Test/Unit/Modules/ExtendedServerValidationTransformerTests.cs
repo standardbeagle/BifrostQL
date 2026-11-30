@@ -83,6 +83,34 @@ public sealed class ExtendedServerValidationTransformerTests
     }
 
     [Fact]
+    public async Task Transform_PassesTheWritesCancellationTokenToAsyncProviders()
+    {
+        // An async provider doing a lookup must see the request's token, so an aborted
+        // request stops the lookup instead of running it to completion.
+        var model = BuildModel();
+        var table = model.GetTableFromDbName("Contacts");
+        table.Metadata[MetadataKeys.Validation.Plugin] = "token-capture";
+        table.ColumnLookup["Email"].Metadata[MetadataKeys.Validation.Plugin] = "token-capture";
+        var provider = new TokenCapturingValidator();
+        var transformer = new ExtendedServerValidationTransformer(new[] { provider });
+        using var cts = new CancellationTokenSource();
+
+        await transformer.TransformAsync(
+            table,
+            MutationType.Insert,
+            new Dictionary<string, object?> { ["Name"] = "Ada", ["Email"] = "ada@example.com", ["Age"] = 30 },
+            new MutationTransformContext
+            {
+                Model = model,
+                UserContext = new Dictionary<string, object?>(),
+                CancellationToken = cts.Token,
+            });
+
+        provider.Seen.Should().HaveCount(2, "the table-level and the column-level provider both ran")
+            .And.OnlyContain(t => t == cts.Token);
+    }
+
+    [Fact]
     public async Task Transform_ReportsMissingPluginValidator()
     {
         var model = BuildModel();
@@ -194,6 +222,23 @@ public sealed class ExtendedServerValidationTransformerTests
     }
 
     // Overrides ValidateAsync to do a simulated async lookup (e.g. a uniqueness query).
+    private sealed class TokenCapturingValidator : IServerValidationProvider
+    {
+        public List<CancellationToken> Seen { get; } = new();
+
+        public string Name => "token-capture";
+
+        public IReadOnlyList<string> Validate(ServerValidationContext context) => Array.Empty<string>();
+
+        public ValueTask<IReadOnlyList<string>> ValidateAsync(
+            ServerValidationContext context,
+            CancellationToken cancellationToken = default)
+        {
+            Seen.Add(cancellationToken);
+            return new(Array.Empty<string>());
+        }
+    }
+
     private sealed class AsyncUniquenessValidator : IServerValidationProvider
     {
         public string Name => "async-unique";

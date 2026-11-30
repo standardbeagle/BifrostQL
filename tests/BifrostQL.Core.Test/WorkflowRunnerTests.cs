@@ -340,6 +340,58 @@ public class WorkflowRunnerTests
             => Task.CompletedTask;
     }
 
+    [Fact]
+    public async Task RunAsync_AuditStep_WritesAsTheEngine_WhileMutationStepsWriteAsTheCaller()
+    {
+        // The audit step ran as the caller, so `audit_log { policy-actions: read }` (the org-model
+        // recipe that keeps clients out of the audit table) refused the workflow's own audit row.
+        // It now writes as the engine, like the state-transition audit observer; a mutation step
+        // still writes as the caller (the control), and the caller's own context is not marked.
+        var executor = new ContextCapturingExecutor();
+        var runner = new WorkflowRunner(new Dictionary<string, WorkflowDefinition>(), executor);
+        var workflow = new WorkflowDefinition
+        {
+            Name = "audited",
+            Trigger = new WorkflowTrigger { Type = "manual" },
+            Steps = new[]
+            {
+                new WorkflowStep { Name = "write", Type = "mutation", Payload = Json("""{ "table": "members", "action": "insert", "values": { "name": "a" } }""") },
+                new WorkflowStep { Name = "audit", Type = "audit", Payload = Json("""{ "action": "x", "entityType": "members", "entityId": "1" }""") },
+            },
+        };
+        var caller = new Dictionary<string, object?> { ["user_id"] = "7", ["tenant_id"] = 3 };
+
+        var result = await runner.RunAsync(workflow, new Dictionary<string, object?>(), caller);
+
+        result.Succeeded.Should().BeTrue();
+        var engine = BifrostQL.Core.Auth.PolicyIdentity.FromUserContext(executor.Contexts["audit_log"]);
+        engine.IsEngine.Should().BeTrue("the audit row is the engine's bookkeeping");
+        executor.Contexts["audit_log"]["tenant_id"].Should().Be(3, "the caller's tenant still scopes the audit row");
+        BifrostQL.Core.Auth.PolicyIdentity.FromUserContext(executor.Contexts["members"]).IsEngine
+            .Should().BeFalse("a mutation step writes as the caller");
+        caller.Should().NotContainKey(BifrostQL.Core.Auth.PolicyIdentity.EngineContextKey);
+    }
+
+    private sealed class ContextCapturingExecutor : IWorkflowDataExecutor
+    {
+        public Dictionary<string, IDictionary<string, object?>> Contexts { get; } = new();
+
+        public Task<IDictionary<string, object?>?> QuerySingleAsync(string table, object id, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+            => Task.FromResult<IDictionary<string, object?>?>(null);
+
+        public Task InsertAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+        {
+            Contexts[table] = userContext;
+            return Task.CompletedTask;
+        }
+
+        public Task UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
+        public Task TransitionAsync(WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
+
     private sealed class CapturingWorkflowDataExecutor : IWorkflowDataExecutor
     {
         public Dictionary<(string Table, string Id), IDictionary<string, object?>> Rows { get; } = new();

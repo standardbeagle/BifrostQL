@@ -44,8 +44,8 @@ const dbSchema = [
 function fetcher({ failOrders = false } = {}) {
   return { query: vi.fn((query: string) => {
     if (query.includes("DashboardSchema")) return Promise.resolve({ _dbSchema: dbSchema });
-    if (query.includes("ordersAggregate")) return failOrders ? Promise.reject(new Error("orders unavailable")) : Promise.resolve({ ordersAggregate: query.includes("groupBy") ? [{ region: "north", _count: 7 }] : { _count: 7 } });
-    if (query.includes("customersAggregate")) return Promise.resolve({ customersAggregate: { _count: 3 } });
+    if (query.includes("ordersAggregate")) return failOrders ? Promise.reject(new Error("orders unavailable")) : Promise.resolve({ ordersAggregate: query.includes("groupBy") ? [{ region: "north", _count: 7 }] : [{ _count: 7 }] });
+    if (query.includes("customersAggregate")) return Promise.resolve({ customersAggregate: [{ _count: 3 }] });
     if (query.includes("DashboardTable")) return Promise.resolve({ orders: [{ id: 101, region: "north" }, { id: 102, region: "south" }] });
     return Promise.resolve({});
   }) };
@@ -71,8 +71,8 @@ function serverContractFetcher(data: DashboardServerFixture) {
         for (const row of data.orders) groups.set(row.region, (groups.get(row.region) ?? 0) + 1);
         return { ordersAggregate: [...groups].map(([region, _count]) => ({ region, _count })) };
       }
-      if (query.includes("ordersAggregate")) return { ordersAggregate: { _count: data.orders.length } };
-      if (query.includes("customersAggregate")) return { customersAggregate: { _count: data.customers.length } };
+      if (query.includes("ordersAggregate")) return { ordersAggregate: [{ _count: data.orders.length }] };
+      if (query.includes("customersAggregate")) return { customersAggregate: [{ _count: data.customers.length }] };
       if (query.includes("DashboardTable")) return { orders: data.orders.slice(0, 3) };
       throw new Error(`Unhandled dashboard server operation: ${query}`);
     },
@@ -103,6 +103,9 @@ describe("DashboardPane", () => {
     await screen.findByText("101");
     expect(screen.getByLabelText("Orders").textContent).toContain("7");
     expect(screen.getByLabelText("Customers").textContent).toContain("3");
+    // The label is visible text on the card, not only its accessible name.
+    const ordersTile = screen.getByLabelText("Order count tile");
+    expect([...ordersTile.querySelectorAll("p")].map((p) => p.textContent)).toContain("Orders");
     expect(screen.getByText("north")).toBeTruthy();
     const calls = (live.query.mock.calls as Array<[string]>).map(([query]: [string]) => String(query));
     expect(calls.some((query) => query.includes("ordersAggregate") && query.includes("_count"))).toBe(true);
@@ -281,7 +284,7 @@ describe("DashboardPane", () => {
     const visualQuery = { id: "sales-north", type: "query", name: "Sales north", version: 1, definition: { kind: "bifrost.visual-query", version: 1, state: { tables: [{ table: "sales.orders", alias: null }], columns: [], joins: [], filter: { op: "leaf", children: null, criterion: { table: "sales.orders", column: "region", operator: "_eq", value: "north" } }, rowLimit: null } } };
     const bound: DashboardDefinition = { ...definition, tiles: [{ id: "sales", kind: "count", title: "Sales", ref: "sales-north", layout: { x: 0, y: 0, w: 3, h: 3 } }] };
     const live = fetcher();
-    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("DashboardSchema") ? { _dbSchema: dbSchema } : query.includes("sales_ordersAggregate") ? { sales_ordersAggregate: { _count: 4 } } : {}));
+    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("DashboardSchema") ? { _dbSchema: dbSchema } : query.includes("sales_ordersAggregate") ? { sales_ordersAggregate: [{ _count: 4 }] } : {}));
     await openDashboardPane(memoryStore([dashboard(bound), visualQuery] as any[]), live);
     await waitFor(() => expect(screen.getByLabelText("Sales north").textContent).toContain("4"));
     const call = (live.query.mock.calls as Array<[string, Record<string, unknown>?]>).find(([query]) => String(query).includes("DashboardCount"));

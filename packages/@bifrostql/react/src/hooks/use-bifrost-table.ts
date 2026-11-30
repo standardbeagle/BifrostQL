@@ -149,10 +149,25 @@ export function useBifrostTable<T = Record<string, unknown>>(
     activeFilterCount,
   } = queryState;
 
-  const fields = useMemo(
-    () => fieldsProp ?? columns.filter((c) => !c.computed).map((c) => c.field),
-    [fieldsProp, columns],
-  );
+  // Row identity (selection, expansion, editing) reads the key columns off
+  // each row, so a caller-supplied rowKey is always selected even when no
+  // displayed column names it. The implicit 'id' default is not forced in:
+  // the table may not have that column.
+  const explicitKeyColumns =
+    options.rowKey === undefined
+      ? ''
+      : typeof options.rowKey === 'string'
+        ? options.rowKey
+        : options.rowKey.join('\u0000');
+  const fields = useMemo(() => {
+    const base: readonly string[] =
+      fieldsProp ?? columns.filter((c) => !c.computed).map((c) => c.field);
+    if (explicitKeyColumns === '') return base;
+    const missing = explicitKeyColumns
+      .split('\u0000')
+      .filter((k) => !base.includes(k));
+    return missing.length === 0 ? base : [...base, ...missing];
+  }, [fieldsProp, columns, explicitKeyColumns]);
 
   const serverSort =
     !clientSortConfig.enabled && sort.length > 0 ? sort : undefined;

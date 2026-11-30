@@ -266,6 +266,35 @@ public class FtsSearchPredicateTests
     }
 
     [Fact]
+    public void Search_Postgres_LanguageIsARegconfigConstant_NotABoundParameter()
+    {
+        // Regression: the language was bound (@p0::regconfig). A GIN index built on
+        // to_tsvector('english', ...) matches only a constant configuration, so every
+        // _search with search-language set scanned the whole table.
+        var model = DbModelTestFixture.Create()
+            .WithTable("Articles", t => t
+                .WithPrimaryKey("Id")
+                .WithColumn("Title", "text")
+                .WithColumn("Body", "text")
+                .WithMetadata(MetadataKeys.Fts.Search, "Title,Body")
+                .WithMetadata(MetadataKeys.Fts.SearchLanguage, "english"))
+            .Build();
+        var filter = TableFilter.FromObject(
+            new Dictionary<string, object?> { { FilterOperators.Search, "lazy \"brown dog\"" } },
+            model.GetTableFromDbName("Articles"));
+        var parameters = new SqlParameterCollection();
+
+        var rendered = filter.RenderParts(model, PostgresDialect.Instance, parameters, "Articles");
+
+        const string tsvector =
+            "(to_tsvector('english'::regconfig, coalesce(\"Articles\".\"Title\", '') || ' ' || coalesce(\"Articles\".\"Body\", '')))";
+        rendered.Where.Should().Be(
+            $"({tsvector} @@ plainto_tsquery('english'::regconfig, @p0) AND {tsvector} @@ phraseto_tsquery('english'::regconfig, @p1))");
+        rendered.Parameters.Select(p => p.Value).Should().Equal(new object[] { "lazy", "brown dog" },
+            "only the terms are bound; the configuration is not a parameter");
+    }
+
+    [Fact]
     public void Search_Postgres_WordUsesPlainToTsquery()
     {
         var (sql, _) = RenderSearch(PostgresDialect.Instance, "lazy dog");

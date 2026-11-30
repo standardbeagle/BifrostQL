@@ -13,7 +13,9 @@ namespace BifrostQL.Server.Test.Prometheus
     /// <summary>
     /// The planner turns a slice-1 <see cref="PrometheusMetricConfig"/> into a schema-derived
     /// grouped-aggregate intent — never SQL text — and fails fast on aggregate shapes the grouped
-    /// intent cannot express, rather than falling back to hand-rolled SQL (criterion 1 + 3).
+    /// intent cannot express, rather than falling back to hand-rolled SQL (criterion 1 + 3). A column
+    /// count (<c>metric-count: &lt;column&gt;</c>) is refused at model load
+    /// (<c>PrometheusMetricValidationTests.Validate_ColumnCountSource_Throws</c>).
     /// </summary>
     public sealed class PrometheusMetricPlannerTests
     {
@@ -49,20 +51,6 @@ namespace BifrostQL.Server.Test.Prometheus
             plan.IncludesCount.Should().BeTrue();
             plan.SumResultKey.Should().NotBeNull();
             plan.Labels.Select(l => l.LabelName).Should().Equal("region", "product");
-        }
-
-        [Fact]
-        public async Task A_column_count_shape_fails_fast()
-        {
-            // metric-count naming a column = COUNT(column); the grouped intent supports only COUNT(*).
-            var meta = new[] { "main.Sales { metric-name: sales_total; metric-count: amount; metric-labels: region }" };
-            await using var harness = await ODataRealDbHarness.StartAsync("plan-colcount", meta, Seed);
-            var table = (await ModelAsync(harness)).GetTableFromDbName("Sales");
-            var config = PrometheusMetricConfig.FromTable(table);
-
-            var act = () => PrometheusMetricPlanner.Plan(config, table, ODataRealDbHarness.EndpointPath, new Dictionary<string, object?>());
-
-            act.Should().Throw<InvalidOperationException>().WithMessage("*column count*");
         }
     }
 }

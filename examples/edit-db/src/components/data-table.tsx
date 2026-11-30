@@ -557,8 +557,10 @@ export function DataTable<TData extends RowData>({
                 )}
                 {onGroupingChange && groupableColumns && (
                     <Select
-                        value={grouping?.column.name ?? '__none'}
-                        onValueChange={(value) => onGroupingChange(value === '__none' ? null : value)}
+                        // '' (not '__none') while ungrouped, so the trigger shows its
+                        // "Group by" placeholder; "No grouping" stays the way to clear.
+                        value={grouping?.column.name ?? ''}
+                        onValueChange={(value) => onGroupingChange(value === '__none' || value === '' ? null : value)}
                     >
                         <SelectTrigger size="sm" className="w-40" aria-label="Group grid by column">
                             <SelectValue placeholder="Group by" />
@@ -573,7 +575,7 @@ export function DataTable<TData extends RowData>({
                 )}
                 {grouping && onGroupingSumChange && groupableColumns && (
                     <Select value={grouping.sumColumn?.name ?? '__none'} onValueChange={(value) => onGroupingSumChange(value === '__none' ? null : value)}>
-                        <SelectTrigger size="sm" className="w-40" aria-label="Group sum column"><SelectValue placeholder="Sum column" /></SelectTrigger>
+                        <SelectTrigger size="sm" className="w-40" aria-label="Group sum column"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value="__none">Count only</SelectItem>
                             {groupableColumns.filter(isSummableColumn).map((column) => (

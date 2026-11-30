@@ -7,16 +7,13 @@
  *
  * Usage:
  *   bifrostql-codegen --proto-file <path> --out <dir> [--grants <response.json>]
- *   bifrostql-codegen --endpoint ws://host/bifrost-ws --out <dir> [--header k=v ...]
  *
  * `--grants` adds `grants.ts` (the `Grant` union + `GRANTS` constant read from
  * a saved GraphQL response carrying `_policyGrants`) beside the message files
  * and re-exports it from the barrel. It always rides a proto source.
  *
- * NOTE: The server does not yet expose the generated .proto text via GraphQL.
- * `--endpoint` mode is wired through @bifrostql/binary-client and queries
- * `{ _proto }` (the planned field). Until the server-side exposure lands, prefer
- * `--proto-file` against a checked-in or out-of-band copy of the .proto.
+ * The server does not publish its .proto text, so the proto always comes from a
+ * file (generate it with `ProtoSchemaGenerator.GenerateProto(model)`).
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -26,11 +23,9 @@ import { parseProto } from "./proto-parser.js";
 import { emitSchema, grantCatalogue, type EmittedFile, type GrantResponse } from "./ts-emitter.js";
 
 export interface CliOptions {
-  endpoint: string | null;
   protoFile: string | null;
   grantsFile: string | null;
   outDir: string;
-  headers: Record<string, string>;
   help: boolean;
 }
 
@@ -40,11 +35,9 @@ export interface CliOptions {
  */
 export function parseArgs(argv: readonly string[]): CliOptions {
   const opts: CliOptions = {
-    endpoint: null,
     protoFile: null,
     grantsFile: null,
     outDir: "./generated",
-    headers: {},
     help: false,
   };
 
@@ -55,12 +48,14 @@ export function parseArgs(argv: readonly string[]): CliOptions {
       case "--help":
         opts.help = true;
         break;
-      case "--endpoint": {
-        const value = argv[++i];
-        if (!value) throw new Error("--endpoint requires a value");
-        opts.endpoint = value;
-        break;
-      }
+      case "--endpoint":
+      case "--header":
+        // Removed: --endpoint queried a `_proto` field the server never exposed, so
+        // it failed on every run. Name the replacement instead of "unknown argument".
+        throw new Error(
+          `${arg} is not supported: the server does not publish its .proto. ` +
+            "Generate it with ProtoSchemaGenerator.GenerateProto(model) and pass --proto-file",
+        );
       case "--proto-file": {
         const value = argv[++i];
         if (!value) throw new Error("--proto-file requires a value");
@@ -79,14 +74,6 @@ export function parseArgs(argv: readonly string[]): CliOptions {
         opts.outDir = value;
         break;
       }
-      case "--header": {
-        const value = argv[++i];
-        if (!value) throw new Error("--header requires a value (key=value)");
-        const eq = value.indexOf("=");
-        if (eq < 0) throw new Error(`--header value must be key=value, got '${value}'`);
-        opts.headers[value.slice(0, eq)] = value.slice(eq + 1);
-        break;
-      }
       default:
         throw new Error(`unknown argument '${arg}'`);
     }
@@ -100,80 +87,25 @@ export const USAGE = `@bifrostql/codegen — emit typed TypeScript interfaces fr
 
 Usage:
   bifrostql-codegen --proto-file <path> --out <dir> [--grants <path>]
-  bifrostql-codegen --endpoint <ws-url> --out <dir> [--header key=value ...] [--grants <path>]
 
 Options:
   --proto-file <path>    Path to a local .proto file (offline mode)
   --grants     <path>    Saved GraphQL response containing _policyGrants; adds
                          grants.ts (Grant union + GRANTS) to the barrel. Needs
-                         --proto-file or --endpoint.
-  --endpoint   <ws-url>  WebSocket endpoint of a running BifrostQL server
+                         --proto-file.
   --out        <dir>     Output directory for generated .ts files (default: ./generated)
-  --header     <kv>      HTTP-style header for the WebSocket connection (repeatable)
   -h, --help             Show this help and exit
 
 Notes:
-  Until the server exposes its proto text via GraphQL, prefer --proto-file. Run
-  the .NET test ProtoSchemaGeneratorTests against your model and capture the
-  generated proto, or wait for the planned _proto root field.
+  The server does not publish its .proto text. Generate it from your model with
+  BifrostQL.Core.Schema.ProtoSchemaGenerator.GenerateProto(model), check it in,
+  and pass it with --proto-file.
 `;
 
-/**
- * Loads .proto text either from a local file or from a BifrostQL endpoint via
- * @bifrostql/binary-client. The binary-client import is dynamic so the CLI
- * stays usable without it for `--proto-file` flows.
- */
+/** Loads the .proto text named by `--proto-file`. */
 export async function loadProtoText(opts: CliOptions): Promise<string> {
-  if (opts.protoFile) {
-    return await readFile(resolve(opts.protoFile), "utf8");
-  }
-
-  if (!opts.endpoint) {
-    throw new Error("either --proto-file or --endpoint must be provided");
-  }
-
-  // Lazy import so the CLI can run with only --proto-file even if the
-  // binary-client peer dep isn't installed. The module specifier is held in a
-  // variable so bundlers/analyzers (vite, esbuild) leave it as a runtime
-  // resolution rather than failing when the peer isn't built yet.
-  const binaryClientModule = "@bifrostql/binary-client";
-  const mod = (await import(/* @vite-ignore */ binaryClientModule)) as {
-    BifrostBinaryClient: new (options: {
-      url: string;
-      headers?: Record<string, string>;
-    }) => {
-      connect(): Promise<void>;
-      query(text: string): Promise<{ data?: Record<string, unknown>; errors?: unknown }>;
-      close(): void;
-    };
-  };
-
-  // Forward any --header key=value pairs so authenticated endpoints (bearer
-  // tokens, API keys) are reachable. Empty object → omit so the client uses its
-  // no-headers path.
-  const hasHeaders = Object.keys(opts.headers).length > 0;
-  const client = new mod.BifrostBinaryClient({
-    url: opts.endpoint,
-    ...(hasHeaders ? { headers: opts.headers } : {}),
-  });
-  await client.connect();
-  try {
-    // The server doesn't expose `_proto` yet; this query is wired so the CLI
-    // is ready the moment the field lands. Until then, `--endpoint` will
-    // surface a GraphQL "field not found" error from the server, which is
-    // exactly the actionable failure we want.
-    const result = await client.query("{ _proto }");
-    if (result.errors) {
-      throw new Error(`server returned errors: ${JSON.stringify(result.errors)}`);
-    }
-    const proto = result.data?.["_proto"];
-    if (typeof proto !== "string") {
-      throw new Error("server response did not contain a string `_proto` field");
-    }
-    return proto;
-  } finally {
-    client.close();
-  }
+  if (!opts.protoFile) throw new Error("--proto-file must be provided");
+  return await readFile(resolve(opts.protoFile), "utf8");
 }
 
 /**
@@ -241,10 +173,10 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
 
-  if (!opts.protoFile && !opts.endpoint) {
+  if (!opts.protoFile) {
     const missing = opts.grantsFile
-      ? "--grants requires --proto-file or --endpoint (grants.ts is emitted beside the proto output)"
-      : "either --proto-file or --endpoint must be provided";
+      ? "--grants requires --proto-file (grants.ts is emitted beside the proto output)"
+      : "--proto-file must be provided";
     process.stderr.write(`error: ${missing}\n\n${USAGE}`);
     return 2;
   }

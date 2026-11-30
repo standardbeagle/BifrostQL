@@ -27,16 +27,19 @@ namespace BifrostQL.Core.AppMetadata
 
         /// <summary>
         /// Loads the overlay from the configured source and assembles it into
-        /// an <see cref="AppMetadataModel"/> aggregate. Returns an aggregate
-        /// with no entities when the source supplies none.
+        /// an <see cref="AppMetadataModel"/> aggregate: its entities and its
+        /// workflows. Returns an aggregate with no entities or workflows when
+        /// the source supplies none.
         /// </summary>
         public async Task<AppMetadataModel> LoadAsync()
         {
             var entities = await _source.LoadEntityMetadataAsync();
+            var workflows = await _source.LoadWorkflowsAsync();
             return new AppMetadataModel
             {
                 Entities = new Dictionary<string, EntityMetadata>(
                     entities, StringComparer.OrdinalIgnoreCase),
+                Workflows = workflows,
             };
         }
     }

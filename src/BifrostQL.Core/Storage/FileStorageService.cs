@@ -42,8 +42,9 @@ namespace BifrostQL.Core.Storage
                     return config;
             }
 
-            // Fall back to database-level config
-            return _databaseDefaultConfig;
+            // Then the model-wide default bucket (`:root { storage: ... }`), then the host's.
+            return StorageBucketConfig.FromMetadata(model.GetMetadataValue(MetadataKeys.Storage.Config))
+                ?? _databaseDefaultConfig;
         }
 
         /// <summary>
@@ -56,12 +57,11 @@ namespace BifrostQL.Core.Storage
             if (!string.IsNullOrWhiteSpace(fileTag))
                 return true;
 
-            // Check if column has storage config (implies file storage)
-            var hasStorageConfig = GetBucketConfig(table, column, model) != null;
-            if (hasStorageConfig)
-                return true;
-
-            return false;
+            // A column or table bucket makes the column a file column. The model-wide and host
+            // default buckets do not: they only say where a file column stores, otherwise every
+            // column of every table would accept uploads.
+            return StorageBucketConfig.FromMetadata(column.GetMetadataValue(MetadataKeys.Storage.Config)) != null
+                || StorageBucketConfig.FromMetadata(table.GetMetadataValue(MetadataKeys.Storage.Config)) != null;
         }
 
         /// <summary>
@@ -131,8 +131,7 @@ namespace BifrostQL.Core.Storage
 
             if (content.Length > effectiveMaxSize)
             {
-                throw new InvalidOperationException(
-                    $"File size ({content.Length} bytes) exceeds maximum allowed ({effectiveMaxSize} bytes)");
+                throw FileStorageErrors.FileTooLarge(content.Length, effectiveMaxSize);
             }
 
             // Validate MIME type against the bucket's allow-list. A configured
@@ -196,16 +195,14 @@ namespace BifrostQL.Core.Storage
 
             if (string.IsNullOrEmpty(contentType))
             {
-                throw new InvalidOperationException(
-                    $"Content type is required by the {scope} configuration but was not provided.");
+                throw FileStorageErrors.ContentTypeRequired(scope);
             }
 
             if (!allowedMimeTypes.Any(m =>
                 m.Equals(contentType, StringComparison.OrdinalIgnoreCase) ||
                 (m.EndsWith("/*") && contentType.StartsWith(m[..^1], StringComparison.OrdinalIgnoreCase))))
             {
-                throw new InvalidOperationException(
-                    $"MIME type '{contentType}' is not allowed by the {scope} configuration. Allowed types: {string.Join(", ", allowedMimeTypes)}");
+                throw FileStorageErrors.ContentTypeNotAllowed(contentType, scope, allowedMimeTypes);
             }
         }
 

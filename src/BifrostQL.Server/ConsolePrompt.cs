@@ -10,7 +10,7 @@ public static class ConsolePrompt
     /// <summary>
     /// Read a password from the console with masked input.
     /// Falls back to <see cref="Console.ReadLine"/> when stdin is redirected (piped),
-    /// where <see cref="Console.ReadKey"/> is not usable.
+    /// where <see cref="Console.ReadKey(bool)"/> is not usable.
     /// </summary>
     /// <param name="prompt">Prompt text written before reading.</param>
     /// <returns>The entered password (never null).</returns>

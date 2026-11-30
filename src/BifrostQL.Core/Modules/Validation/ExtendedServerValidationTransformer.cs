@@ -105,7 +105,7 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             UserContext = context.UserContext,
             ColumnName = columnName,
             Services = context.Services,
-        }));
+        }, context.CancellationToken));
     }
 
     /// <summary>Returns how many of the refusals it added were on the column's type grounds.</summary>

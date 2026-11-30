@@ -84,11 +84,11 @@ export function buildChartAggregateQuery(definition: ChartDefinition): { query: 
   if (filter && !filterType) throw new Error("Chart filter is missing its schema-derived type.");
   if (filterType) assertGraphQlName(filterType, "chart filter type");
   const vars = filter ? "$filter: " + filterType : "";
-  // The aggregate surface intentionally exposes only filter and groupBy.  Unlike
-  // normal table queries it has no pagination arguments, so do not smuggle a
-  // `limit` into the document.  The bounded category guard lives at the result
-  // boundary below, before any chart renderer receives the rows.
-  const args = [filter ? "filter: $filter" : "", `groupBy: [${dimensions.join(", ")}]`].filter(Boolean).join(", ");
+  // `<table>Aggregate` is row-windowed like a table field: with no `limit` the
+  // server returns at most 100 groups, silently. Ask for one group past the
+  // category cap so the guard at the result boundary below sees the overflow
+  // (cap+1 sentinel) instead of a truncated chart.
+  const args = [`limit: ${MAX_CHART_CATEGORIES + 1}`, filter ? "filter: $filter" : "", `groupBy: [${dimensions.join(", ")}]`].filter(Boolean).join(", ");
   return {
     query: `query ChartAggregate${vars ? `(${vars})` : ""} { ${parsed.source.table}Aggregate(${args}) { ${dimensions.join(" ")} ${parsed.measures.map(selectionFor).join(" ")} } }`,
     variables: filter ? { filter } : {},

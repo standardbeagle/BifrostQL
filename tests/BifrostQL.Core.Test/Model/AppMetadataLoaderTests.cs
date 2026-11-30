@@ -166,6 +166,43 @@ public class AppMetadataLoaderTests
     }
 
     [Fact]
+    public async Task Loader_LoadsTheWorkflowsArray_FromTheOverlayFile()
+    {
+        // The loader read only `entities`: a `workflows` array in the same file never reached the
+        // cached AppMetadataModel. A composite keeps every source's workflows, the higher-priority
+        // one winning a shared name.
+        var low = Path.Combine(Path.GetTempPath(), $"bifrost-app-metadata-wf-low-{Guid.NewGuid():N}.json");
+        var high = Path.Combine(Path.GetTempPath(), $"bifrost-app-metadata-wf-high-{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(low, """
+            { "entities": {}, "workflows": [
+              { "name": "nightly", "trigger": { "type": "manual" }, "steps": [ { "name": "a", "type": "policy-check", "payload": { "table": "low", "action": "read" } } ] },
+              { "name": "shared", "trigger": { "type": "manual" }, "steps": [ { "name": "a", "type": "policy-check", "payload": { "table": "low", "action": "read" } } ] } ] }
+            """);
+        await File.WriteAllTextAsync(high, """
+            { "entities": {}, "workflows": [
+              { "name": "SHARED", "trigger": { "type": "manual" }, "steps": [ { "name": "b", "type": "policy-check", "payload": { "table": "high", "action": "read" } } ] } ] }
+            """);
+
+        try
+        {
+            var model = await new AppMetadataLoader(new CompositeAppMetadataSource(new IAppMetadataSource[]
+            {
+                new FileAppMetadataSource(high, priority: 10), new FileAppMetadataSource(low, priority: 0),
+            })).LoadAsync();
+
+            model.Workflows.Select(w => w.Name).Should().Equal("nightly", "SHARED");
+            model.Workflows.Single(w => w.Name == "SHARED").Steps.Single().Name.Should().Be("b");
+            BifrostQL.Core.Workflows.WorkflowConfigCollector.FromOverlay(model).Keys
+                .Should().BeEquivalentTo(new[] { "nightly", "SHARED" });
+        }
+        finally
+        {
+            File.Delete(low);
+            File.Delete(high);
+        }
+    }
+
+    [Fact]
     public async Task AddBifrostAppMetadata_RegistersOverlayModel_AsSingleton()
     {
         var source = new InMemoryAppMetadataSource(0, new Dictionary<string, EntityMetadata>

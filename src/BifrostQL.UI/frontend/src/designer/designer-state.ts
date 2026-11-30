@@ -449,6 +449,17 @@ export function parseCriterionValue(operator: VisualFilterOperator, text: string
   }
 }
 
+/**
+ * Sets the row limit from the toolbar input. Blank, zero, negative or non-numeric
+ * text clears it (the server then applies its row cap and reports truncation);
+ * fractions round down.
+ */
+export function setRowLimit(state: DesignerState, text: string): DesignerState {
+  const n = Math.floor(Number(text));
+  const rowLimit = text.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+  return state.rowLimit === rowLimit ? state : { ...state, rowLimit };
+}
+
 /** Projects the designer state into the VisualQuerySpec sent over the bridge. */
 export function toSpec(state: DesignerState): VisualQuerySpec {
   const columns: VisualColumn[] = state.columns.map((c) => ({

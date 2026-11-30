@@ -12,6 +12,7 @@
 .bifrost-dashboard-drag { cursor: grab; user-select: none; }
 .bifrost-dashboard-resize { position: absolute; right: .2rem; bottom: .15rem; cursor: nwse-resize; border: 0; background: transparent; color: inherit; }
 .bifrost-dashboard-count { font-size: 2rem; font-weight: 700; }
+.bifrost-dashboard-count__label { margin: 0; color: var(--muted-foreground, #6b7280); }
 .bifrost-dashboard-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 .bifrost-dashboard-table th, .bifrost-dashboard-table td { border-bottom: 1px solid var(--ui-border, #374151); padding: .25rem; text-align: left; }
 .bifrost-dashboard-error { color: var(--accent-danger, #f87171); }

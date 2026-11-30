@@ -1,4 +1,5 @@
 using System.Collections;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -23,6 +24,13 @@ namespace BifrostQL.Core.Modules;
 /// If the user has the bypass role, auto-filters are skipped.
 ///
 /// Array claim values produce IN filters instead of equality filters.
+///
+/// Claim values are coerced to the column's type (<see cref="ContextValueCoercer"/>, the
+/// same conversion tenant-filter uses); a value that cannot be coerced is refused with
+/// ACCESS_DENIED.
+///
+/// Writes are scoped by <see cref="AutoFilterMutationTransformer"/> with the same predicate
+/// and the same bypass role.
 /// </summary>
 public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
 {
@@ -44,13 +52,20 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
         if (string.IsNullOrWhiteSpace(mappingStr))
             return false;
 
-        if (HasBypassRole(context))
+        if (HasBypassRole(context.Model, context.UserContext))
             return false;
 
         return true;
     }
 
     public TableFilter? GetAdditionalFilter(IDbTable table, QueryTransformContext context)
+        => CallerFilter(context.Model, table, context.UserContext);
+
+    /// <summary>
+    /// The row filter the table's <c>auto-filter</c> mappings put on this caller, shared by
+    /// reads and writes. Fail-closed: a missing, null or empty claim throws an access denial.
+    /// </summary>
+    internal static TableFilter? CallerFilter(IDbModel model, IDbTable table, IDictionary<string, object?> userContext)
     {
         var mappingStr = table.Metadata[MetadataKey]?.ToString();
         if (string.IsNullOrWhiteSpace(mappingStr))
@@ -62,7 +77,7 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
         TableFilter? combined = null;
         foreach (var mapping in mappings)
         {
-            var filter = CreateFilterForMapping(table, context, mapping, fullTableName);
+            var filter = CreateFilterForMapping(model, table, userContext, mapping, fullTableName);
             combined = combined == null
                 ? filter
                 : new TableFilter
@@ -76,8 +91,9 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
     }
 
     private static TableFilter CreateFilterForMapping(
+        IDbModel model,
         IDbTable table,
-        QueryTransformContext context,
+        IDictionary<string, object?> userContext,
         AutoFilterMapping mapping,
         string fullTableName)
     {
@@ -88,13 +104,30 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
                 $"Auto-filter column '{mapping.Column}' not found in table '{fullTableName}'.");
         }
 
+        var values = ClaimValues(model, table, userContext, mapping, fullTableName);
+        if (values is null)
+            return TableFilterFactory.Equals(table, mapping.Column,
+                ScalarClaimValue(model, table, userContext, mapping));
+        return TableFilterFactory.In(table, mapping.Column, values);
+    }
+
+    /// <summary>
+    /// The claim's values for <paramref name="mapping"/>, coerced to the column's type: null for
+    /// a scalar claim (read it with <see cref="ScalarClaimValue"/>), the list for an array claim.
+    /// Fail-closed: a missing, null or empty claim, a null element, or a value that cannot be
+    /// coerced throws an access denial.
+    /// </summary>
+    internal static List<object?>? ClaimValues(
+        IDbModel model, IDbTable table,
+        IDictionary<string, object?> userContext, AutoFilterMapping mapping, string fullTableName)
+    {
         // Get claim value from user context. A missing/null/empty claim is a
         // fail-closed access denial (the caller lacks the identity this filter
         // scopes on), not a server fault — tag it so per-table skippers such as
         // bifrost_search treat it like tenant/policy denial rather than a hard
         // error. Metadata-shape faults below (unknown column, bad mapping) stay
         // untagged so they propagate as the misconfiguration they are.
-        if (!context.UserContext.TryGetValue(mapping.Claim, out var claimValue))
+        if (!userContext.TryGetValue(mapping.Claim, out var claimValue))
         {
             throw new BifrostExecutionError(
                 $"Auto-filter claim '{mapping.Claim}' required but not found in user context " +
@@ -121,22 +154,44 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
                     $"for column '{mapping.Column}' on table '{fullTableName}'.")
                 { ErrorCode = BifrostExecutionError.AccessDeniedCode };
             }
-            return TableFilterFactory.In(table, mapping.Column, values);
+            // Each element is coerced to the column's type like a tenant claim: an
+            // uncoercible element (or a null one) is an access denial, not a bound
+            // parameter of the wrong type.
+            var coerced = new List<object?>(values.Count);
+            foreach (var value in values)
+            {
+                if (value is null)
+                    throw new BifrostExecutionError(
+                        $"Auto-filter claim '{mapping.Claim}' cannot contain null " +
+                        $"for column '{mapping.Column}' on table '{fullTableName}'.")
+                    { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+                coerced.Add(ContextValueCoercer.Coerce(model.TypeMapper, table, mapping.Column, value));
+            }
+            return coerced;
         }
 
-        return TableFilterFactory.Equals(table, mapping.Column, claimValue);
+        return null;
     }
 
-    private bool HasBypassRole(QueryTransformContext context)
+    /// <summary>
+    /// A scalar claim's value coerced to the column's type. Call after <see cref="ClaimValues"/>
+    /// returned null, which has already refused a missing or null claim.
+    /// </summary>
+    internal static object ScalarClaimValue(
+        IDbModel model, IDbTable table, IDictionary<string, object?> userContext, AutoFilterMapping mapping)
+        => ContextValueCoercer.Coerce(model.TypeMapper, table, mapping.Column, userContext[mapping.Claim]!);
+
+    /// <summary>Whether the caller holds the model's <c>auto-filter-bypass-role</c>.</summary>
+    internal static bool HasBypassRole(IDbModel model, IDictionary<string, object?> userContext)
     {
-        if (!context.Model.Metadata.TryGetValue(BypassRoleMetadataKey, out var bypassRole)
+        if (!model.Metadata.TryGetValue(BypassRoleMetadataKey, out var bypassRole)
             || bypassRole is not string role
             || string.IsNullOrWhiteSpace(role))
         {
             return false;
         }
 
-        if (!context.UserContext.TryGetValue(RolesContextKey, out var rolesValue) || rolesValue == null)
+        if (!userContext.TryGetValue(RolesContextKey, out var rolesValue) || rolesValue == null)
             return false;
 
         if (rolesValue is string singleRole)

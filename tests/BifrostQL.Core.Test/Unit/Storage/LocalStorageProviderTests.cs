@@ -83,7 +83,7 @@ public class LocalStorageProviderTests : IDisposable
     {
         var config = new StorageBucketConfig { BucketName = _tempDir };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.UploadAsync(config, fileKey, new byte[] { 1, 2, 3 }));
     }
 
@@ -94,7 +94,7 @@ public class LocalStorageProviderTests : IDisposable
 
         if (Path.DirectorySeparatorChar == '\\')
         {
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
                 _provider.UploadAsync(config, @"..\outside.txt", new byte[] { 1, 2, 3 }));
             return;
         }
@@ -139,7 +139,7 @@ public class LocalStorageProviderTests : IDisposable
     {
         var config = new StorageBucketConfig { BucketName = _tempDir };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.ListFolderAsync(config, folderKey));
     }
 
@@ -151,7 +151,7 @@ public class LocalStorageProviderTests : IDisposable
         // under the bucket root. Reject it.
         var config = new StorageBucketConfig { BucketName = _tempDir, PathPrefix = "tenant-a" };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.DownloadAsync(config, "../other/x"));
     }
 
@@ -160,7 +160,7 @@ public class LocalStorageProviderTests : IDisposable
     {
         var config = new StorageBucketConfig { BucketName = _tempDir, PathPrefix = "tenant-a" };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() =>
             _provider.ListFolderAsync(config, ".."));
     }
 
@@ -275,7 +275,7 @@ public class LocalStorageProviderTests : IDisposable
         // by the same guard the write/download paths use, before any file is opened.
         var config = new StorageBucketConfig { BucketName = _tempDir };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _provider.OpenReadAsync(config, fileKey));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => _provider.OpenReadAsync(config, fileKey));
     }
 
     [Fact]
@@ -285,7 +285,7 @@ public class LocalStorageProviderTests : IDisposable
         // read a sibling tenant's object; the prefix-aware guard must reject it.
         var config = new StorageBucketConfig { BucketName = _tempDir, PathPrefix = "tenant-a" };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _provider.OpenReadAsync(config, "../other/x"));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => _provider.OpenReadAsync(config, "../other/x"));
     }
 
     #endregion
@@ -343,6 +343,23 @@ public class LocalStorageProviderTests : IDisposable
     #endregion
 
     #region GetPresignedUrlAsync
+
+    [Theory]
+    [InlineData("../outside.txt")]
+    [InlineData("nested/../../outside.txt")]
+    [InlineData("../tenant-b/secret.txt")]
+    public async Task GetPresignedUrlAsync_TraversalKey_IsRefusedWithInvalidStorageKey(string fileKey)
+    {
+        // A row-persisted FileKey reaches this method verbatim from FileStorageService.GetFileUrlAsync.
+        // A '..' segment must be refused like on every other key path, not minted into a
+        // local:// reference that cancels the tenant prefix.
+        var config = new StorageBucketConfig { BucketName = _tempDir, PathPrefix = "tenant-a" };
+
+        var act = () => _provider.GetPresignedUrlAsync(config, fileKey);
+
+        (await act.Should().ThrowAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(FileStorageErrors.InvalidStorageKeyCode);
+    }
 
     [Fact]
     public async Task GetPresignedUrlAsync_ReturnsFilePath()

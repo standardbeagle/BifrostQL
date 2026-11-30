@@ -17,19 +17,19 @@ describe("chart aggregate model", () => {
 
   it("uses a server aggregate query and retains the active filter as a variable", () => {
     const result = buildChartAggregateQuery(definition());
-    // TableSchemaGenerator declares aggregate(filter, groupBy) only.  Keeping
-    // this contract assertion here catches unsupported pagination arguments.
-    expect(result.query).toContain("ordersAggregate(filter: $filter, groupBy: [region]");
-    expect(result.query).not.toMatch(/\blimit\s*:/);
+    // TableSchemaGenerator declares aggregate(limit, offset, filter, groupBy). The
+    // server row window would cut groups at 100 unasked, so the chart asks for
+    // one past its category cap: the overflow guard needs to see the extra row.
+    expect(result.query).toContain(`ordersAggregate(limit: ${MAX_CHART_CATEGORIES + 1}, filter: $filter, groupBy: [region]`);
     expect(result.query).not.toContain("paid");
     expect(result.variables).toEqual({ filter: { status: { _eq: "paid" } } });
   });
 
   it("validates its document against the server's grouped-aggregate argument contract", () => {
-    // This mirrors TableSchemaGenerator: aggregate fields accept filter and
-    // groupBy, whereas limit belongs only to normal paged table fields.
+    // This mirrors TableSchemaGenerator: aggregate fields accept limit, offset,
+    // filter and groupBy.
     const schema = buildSchema(`
-      type Query { ordersAggregate(filter: TableFilterordersInput, groupBy: [ordersColumn!]): [ordersAggregate!]! }
+      type Query { ordersAggregate(limit: Int, offset: Int, filter: TableFilterordersInput, groupBy: [ordersColumn!]): [ordersAggregate!]! }
       input TableFilterordersInput { status: StringFilter }
       input StringFilter { _eq: String }
       enum ordersColumn { region amount }

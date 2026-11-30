@@ -63,7 +63,7 @@ namespace BifrostQL.Server
         public BifrostSetupOptions BindStandardConfig(IConfiguration config)
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
-            if (config.GetSection("BifrostQL") == null) throw new ArgumentOutOfRangeException(nameof(config), "Config is missing BifrostQL entry");
+            if (!config.GetSection("BifrostQL").Exists()) throw new ArgumentOutOfRangeException(nameof(config), "Config is missing BifrostQL entry");
             if (string.IsNullOrWhiteSpace(_connectionString) && config.GetConnectionString("bifrost") == null) throw new ArgumentOutOfRangeException(nameof(config), "Connection string has not been explicitly set and config is missing bifrost connection string");
             if (config.GetValue<bool>("BifrostQL:DisableAuth") == false && config.GetSection("JwtSettings").Exists() == false) throw new ArgumentOutOfRangeException(nameof(config), "GraphQL auth is enabled and JwtSettings is missing from config");
             return BindConfiguration(config.GetRequiredSection("BifrostQL"))
@@ -293,24 +293,14 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// Binds profiles from a configuration section (e.g., "BifrostQL:Profiles").
-        /// Each child section is a profile name with "modules" array and optional "requireRole".
+        /// Registers the profiles in a configuration section such as <c>BifrostQL:Profiles</c>. Each child is
+        /// one profile: <c>modules</c>, <c>requireRole</c>, <c>label</c> and <c>metadata</c>. An unknown key
+        /// refuses startup.
         /// </summary>
         public BifrostSetupOptions BindProfiles(IConfigurationSection? section)
         {
-            if (section == null || !section.Exists())
-                return this;
-
-            foreach (var child in section.GetChildren())
-            {
-                var modules = child.GetSection("modules").Get<string[]>();
-                _profileRegistry.Add(new BifrostProfile
-                {
-                    Name = child.Key,
-                    Modules = modules,
-                    RequireRole = child.GetValue<string>("requireRole"),
-                });
-            }
+            foreach (var profile in ProfileConfigurationBinder.Read(section))
+                _profileRegistry.Add(profile);
             return this;
         }
 

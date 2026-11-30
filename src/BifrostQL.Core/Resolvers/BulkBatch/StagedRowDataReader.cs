@@ -10,7 +10,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// data column under its <c>__c_</c> name, in <see cref="BulkBatchPlan.StagingColumns"/>
     /// order — the same order the staging DDL creates them. Values pass through as-is; the
     /// bulk-load API converts them against the staging table's cloned target types.
-    /// <paramref name="conflictAsInt"/> emits the conflict flag as 1/0 for engines whose
+    /// <c>conflictAsInt</c> emits the conflict flag as 1/0 for engines whose
     /// staging clone types it as an integer and whose bulk protocol will not coerce a CLR
     /// bool (MySQL's LOAD DATA text serialization).
     /// </summary>

@@ -25,6 +25,15 @@ public sealed class BifrostProfile
     public const string UserContextKey = "_bifrostProfile";
 
     /// <summary>
+    /// The system default profile (<see cref="ProfileNames.System.Default"/>) a request that names
+    /// no profile runs under, on every transport: security and data-integrity modules run, and
+    /// named application-band modules (priority 200 and up) are off. The module list is an
+    /// explicit empty array; a null list would turn every application-band module on.
+    /// </summary>
+    public static BifrostProfile SystemDefault { get; } =
+        new() { Name = ProfileNames.System.Default, Modules = Array.Empty<string>() };
+
+    /// <summary>
     /// Priority floor for the application band. Transformers whose <c>Priority</c> is
     /// BELOW this value belong to the security band (0-99: tenant isolation, RLS,
     /// audit) or the data-integrity band (100-199: soft-delete, enum coercion). Those
@@ -117,8 +126,9 @@ public sealed class BifrostProfile
 }
 
 /// <summary>
-/// Registry of named profiles. When no profiles are configured, all requests
-/// use the implicit default profile (all modules active).
+/// Registry of named profiles. A request that names no profile (and every request when none
+/// are configured) uses the system default profile: security and data-integrity modules run,
+/// and named application-band modules (priority 200 and up) are off.
 /// </summary>
 public sealed class BifrostProfileRegistry
 {
@@ -212,7 +222,6 @@ public sealed class BifrostProfileRegistry
 
     /// <summary>
     /// Whether any profiles have been explicitly configured.
-    /// When false, all requests use default behavior (all modules active).
     /// </summary>
     public bool HasProfiles => _profiles.Count > 0;
 
@@ -256,17 +265,15 @@ public sealed class BifrostProfileRegistry
     /// <paramref name="userContext"/> (stamped there by both the HTTP middleware and the
     /// binary transport) and applies the same fail-closed module filter the read path
     /// uses, so a named profile governs writes and reads symmetrically. A transport that
-    /// never stamped a profile (no key present) leaves the full transformer set active —
-    /// fail-closed for writes, since keeping a guard can only tighten, never weaken, a
-    /// mutation. Every built-in security/data-integrity mutation transformer sits below
+    /// never stamped a profile (the protocol adapters) runs under
+    /// <see cref="BifrostProfile.SystemDefault"/>, exactly as a GraphQL request that names
+    /// no profile does: named application-band modules are off. Every built-in
+    /// security/data-integrity mutation transformer sits below
     /// <see cref="BifrostProfile.ApplicationPriorityFloor"/> and is therefore always
     /// retained regardless of the profile's module list.
     /// </summary>
     public static IMutationTransformers FilterBy(IMutationTransformers source, IDictionary<string, object?> userContext)
-    {
-        var profile = BifrostProfile.FromUserContext(userContext);
-        return profile == null ? source : FilterBy(source, profile);
-    }
+        => FilterBy(source, BifrostProfile.FromUserContext(userContext) ?? BifrostProfile.SystemDefault);
 
     /// <summary>
     /// Returns observers for a given profile. Fail-closed like the filter/mutation

@@ -79,11 +79,27 @@ namespace BifrostQL.Server.Logging
 
     public static class BifrostLoggingExtensions
     {
+        /// <summary>
+        /// Registers the settings and module Bifrost's own error logging and query observer read. Sinks
+        /// and levels come from the host's logging configuration.
+        /// <para>A <see cref="BifrostLoggingConfiguration"/> already registered as an instance is the
+        /// starting point: <paramref name="configureOptions"/> runs on a copy of it, so a host
+        /// registration made before this call keeps every setting the callback does not change.</para>
+        /// </summary>
         public static IServiceCollection AddBifrostLogging(
             this IServiceCollection services,
             Action<BifrostLoggingConfiguration>? configureOptions = null)
         {
-            var config = new BifrostLoggingConfiguration();
+            var existing = services.LastOrDefault(d => d.ServiceType == typeof(BifrostLoggingConfiguration))
+                ?.ImplementationInstance as BifrostLoggingConfiguration;
+            var config = existing is null
+                ? new BifrostLoggingConfiguration()
+                : new BifrostLoggingConfiguration
+                {
+                    EnableQueryLogging = existing.EnableQueryLogging,
+                    SlowQueryThresholdMs = existing.SlowQueryThresholdMs,
+                    LogSql = existing.LogSql,
+                };
             configureOptions?.Invoke(config);
 
             services.AddSingleton(config);

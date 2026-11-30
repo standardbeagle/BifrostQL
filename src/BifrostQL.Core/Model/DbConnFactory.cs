@@ -130,8 +130,8 @@ namespace BifrostQL.Core.Model
         /// <list type="bullet">
         /// <item>"Data Source=*.db" or "Data Source=:memory:" or "Filename=" -> SQLite</item>
         /// <item>"Host=" or "Username=" (PostgreSQL-style keys) -> PostgreSQL</item>
-        /// <item>"Uid=" or "Port=3306" or "SslMode=" with MySQL patterns -> MySQL</item>
-        /// <item>Everything else (including "Server=", "Data Source=", "Initial Catalog=") -> SQL Server</item>
+        /// <item>"Uid=", "Port=" or "SslMode=" (MySQL-style keys) -> MySQL</item>
+        /// <item>"Server=" (port as "host,1433"), "Data Source=", "Initial Catalog=", "Trusted_Connection=" and other SQL Server keys -> SQL Server</item>
         /// </list>
         /// </remarks>
         public static BifrostDbProvider DetectProvider(string connectionString)
@@ -249,6 +249,12 @@ namespace BifrostQL.Core.Model
 
             // MySQL uses "Pwd=" (not "Password=" typically, though both work)
             if (parts.ContainsKey("pwd") && !parts.ContainsKey("user id"))
+                return true;
+
+            // A separate "Port=" key is MySQL once SQLite and PostgreSQL are ruled out:
+            // SqlClient has no Port keyword (it takes the port as "Server=host,1433"), so
+            // the documented "Server=...;Port=3306;User=...;Password=..." shape is not SQL Server.
+            if (parts.ContainsKey("port"))
                 return true;
 
             // "SslMode=" combined with "Server=" but no "Initial Catalog=" or "Database=" with

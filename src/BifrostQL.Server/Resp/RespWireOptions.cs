@@ -6,7 +6,7 @@ namespace BifrostQL.Server.Resp
     /// <summary>
     /// Configuration for the Redis RESP-protocol front door: the codec and connection loop,
     /// PING/HELLO/AUTH/SELECT/INFO, fail-closed identity, the read commands
-    /// (GET/MGET/HGET/HGETALL/EXISTS/TYPE/SCAN) and the opt-in write commands (SET/HSET/DEL,
+    /// (GET/MGET/HGET/HGETALL/EXISTS/TYPE/SCAN) and the opt-in write commands (SET/MSET/HSET/DEL,
     /// see <see cref="EnableWrites"/>). The endpoint those commands run against is selected by
     /// <see cref="Endpoint"/>.
     /// </summary>
@@ -123,9 +123,9 @@ namespace BifrostQL.Server.Resp
         /// Maximum authentication attempts admitted from one source within
         /// <see cref="AuthRateLimitWindow"/>. Redis keeps a connection usable after a failed AUTH so
         /// a client can retry, which left password guessing unbounded: one socket could try forever
-        /// and reconnecting cost nothing. The source is the peer's address where the listener knows
-        /// it, and the connection itself otherwise — never a shared bucket, which one hostile peer
-        /// could use to lock everyone else out. Default 100, matching the LDAP bind limiter.
+        /// and reconnecting cost nothing. The source is the peer's IP address, so reconnecting does not
+        /// reset the count. Connections whose remote address the listener cannot report share one
+        /// bucket. Default 100, matching the LDAP bind limiter.
         /// </summary>
         public int MaxAuthAttemptsPerSource { get; set; } = 100;
 
@@ -183,7 +183,7 @@ namespace BifrostQL.Server.Resp
         public string? Endpoint { get; set; }
 
         /// <summary>
-        /// Master gate for the RESP WRITE surface (SET/HSET/DEL). <b>Off by default</b>: until a
+        /// Master gate for the RESP WRITE surface (SET/MSET/HSET/DEL). <b>Off by default</b>: until a
         /// deployment explicitly opts in by setting this <c>true</c>, every write command is
         /// refused with a clean <c>-ERR</c> and executes NOTHING — the front door exposes reads
         /// only. This is a fail-closed posture: a write path is the highest-risk surface, so it

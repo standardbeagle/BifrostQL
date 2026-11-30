@@ -141,9 +141,15 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         "CREATE TABLE statuses (id SERIAL PRIMARY KEY, org_id INTEGER REFERENCES organizations(id))",
         // Never granted to the application login, and referenced by a table that is.
         "CREATE TABLE secrets (id SERIAL PRIMARY KEY, body TEXT)",
+        "CREATE UNIQUE INDEX secrets_body_index ON secrets (body)",
         "ALTER TABLE people ADD CONSTRAINT people_secret FOREIGN KEY (secret_id) REFERENCES secrets(id)",
         // Granted column by column, leaving out half of the composite key.
         "CREATE TABLE partial_grants (a INTEGER NOT NULL, b INTEGER NOT NULL, v TEXT, PRIMARY KEY (a, b))",
+        // A unique index over a granted and a hidden column: its granted half is not unique.
+        "CREATE UNIQUE INDEX partial_grants_v_b ON partial_grants (v, b)",
+        // A unique index declared in another order than its columns.
+        "CREATE TABLE ordered_uniques (id SERIAL PRIMARY KEY, x INTEGER, y INTEGER, z INTEGER)",
+        "CREATE UNIQUE INDEX ordered_uniques_zxy ON ordered_uniques (z, x, y)",
     };
 
     private static readonly string[] Grants =
@@ -153,7 +159,7 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         """
         GRANT SELECT, INSERT, UPDATE, DELETE ON
             organizations, people, time_entries, week_cells, cell_notes, timer_marks, "Mixed Case",
-            ledger, ledger_2026, ledger_refs, codes, code_uses, booked_rooms, audit.reviews
+            ledger, ledger_2026, ledger_refs, codes, code_uses, booked_rooms, audit.reviews, ordered_uniques
         TO {app}
         """,
         "GRANT SELECT ON statuses TO {app}",
@@ -260,7 +266,8 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
 
         app.ForeignKeys.Should().NotContain(fk => fk.ParentTableName == "secrets" || fk.ChildTableName == "secrets",
             "a link to a table outside the model must not be offered");
-        app.ColumnConstraints.Keys.Should().NotContain(column => column.Table == "secrets" && !IsIndexConstraint(app, column));
+        app.ColumnConstraints.Keys.Should().NotContain(column => column.Table == "secrets",
+            "neither its key nor its unique index belongs to a table outside the model");
     }
 
     [SkippableFact]
@@ -272,6 +279,35 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
 
         KeyColumns(app, "public", "partial_grants").Should().BeEmpty(
             "column b is hidden, and a WHERE on a alone would rewrite every row sharing it");
+    }
+
+    [SkippableFact]
+    public async Task AppLogin_DoesNotTreatTheGrantedHalfOfAUniqueIndexAsUnique()
+    {
+        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+
+        var owner = await ReadSchemaAsync(_ownerConn);
+        var app = await ReadSchemaAsync(_appConn);
+
+        IndexConstraintColumns(owner, "partial_grants", "partial_grants_v_b").Should().BeEquivalentTo(
+            new[] { "v", "b" }, "control: the owner sees the whole index");
+        IndexConstraintColumns(app, "partial_grants", "partial_grants_v_b").Should().BeEmpty(
+            "column b is hidden, so v alone is not a unique key");
+        app.RawColumns.Single(column => column.TableName == "partial_grants" && column.ColumnName == "v")
+            .IsUnique.Should().BeFalse();
+    }
+
+    [SkippableFact]
+    public async Task AppLogin_ListsAUniqueIndexInKeyOrder()
+    {
+        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+
+        var app = await ReadSchemaAsync(_appConn);
+
+        app.ColumnConstraints.Keys
+            .Where(column => column.Table == "ordered_uniques")
+            .Select(column => column.Column)
+            .Should().Equal(new[] { "id", "z", "x", "y" }, "the listing follows indkey, not the table's column order");
     }
 
     [SkippableFact]
@@ -430,8 +466,12 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             .Select(column => column.ColumnName)
             .ToArray();
 
-    private static bool IsIndexConstraint(SchemaData read, ColumnRef column)
-        => read.ColumnConstraints[column].All(constraint => constraint.ConstraintType == "UNIQUE");
+    private static string[] IndexConstraintColumns(SchemaData read, string table, string index)
+        => read.ColumnConstraints
+            .Where(entry => entry.Key.Schema == "public" && entry.Key.Table == table)
+            .Where(entry => entry.Value.Any(constraint => constraint.ConstraintName == index))
+            .Select(entry => entry.Key.Column)
+            .ToArray();
 
     private static string[] ColumnFacts(SchemaData read, string table)
         => read.RawColumns.Where(column => column.TableSchema == "public" && column.TableName == table)

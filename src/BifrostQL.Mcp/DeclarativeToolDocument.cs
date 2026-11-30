@@ -37,7 +37,7 @@ namespace BifrostQL.Mcp
     /// </summary>
     public sealed record DeclarativeToolMutation
     {
-        /// <summary>Schema-qualified target table, e.g. <c>.Tickets</c> / <c>dbo.orders</c>.</summary>
+        /// <summary>Schema-qualified target table, e.g. <c>dbo.Tickets</c> on SQL Server or <c>main.tickets</c> on SQLite.</summary>
         public string Table { get; init; } = string.Empty;
 
         /// <summary><c>insert</c>, <c>update</c>, or <c>delete</c>.</summary>

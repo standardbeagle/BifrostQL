@@ -20,7 +20,7 @@ public enum MutationIntentAction
 /// intent, and says which kind of restore it is.
 ///
 /// <para><b>Why a capability object, not a bool.</b> A restore lifts the
-/// <c>deleted_at IS NULL</c> guard (<see cref="Modules.MutationTransformerBase"/>)
+/// <c>deleted_at IS NULL</c> guard (<see cref="Modules.SoftDeleteMutationTransformerBase"/>)
 /// and takes the captured-image re-insert route past the tenant transformer's
 /// normal insert pinning (<see cref="Modules.TenantMutationTransformer"/>). Those
 /// are undo-engine privileges, not caller privileges: expressed as a public bool,
@@ -286,7 +286,8 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             ConnFactory = connFactory,
             // Filter by the intent's active profile so a protocol-adapter write applies the
             // same per-profile module set the GraphQL write path does. A transport that never
-            // stamped a profile leaves the full set active (fail-closed for writes).
+            // stamped a profile runs under the system default profile, like a GraphQL request
+            // that names none: application-band modules off, security modules kept.
             Transformers = BifrostProfileRegistry.FilterBy(_transformers, intent.UserContext),
             UserContext = intent.UserContext,
             // Declared module arguments (e.g. hard_delete) reach the delete path's

@@ -85,7 +85,40 @@ namespace BifrostQL.Server.Test.Resp
             reply.Should().BeOfType<RespError>().Which.Message.Should().Be(RespProtocol.WrongArgCount("GET"));
         }
 
+        // GET answered the RESP2 null bulk ($-1) even after HELLO 3, while HGET answered the RESP3
+        // Null (_). A RESP3 client must get the RESP3 Null for a missing AND a hidden row alike.
+        [Fact]
+        public async Task Get_Resp3Session_MissingAndHiddenRow_ReturnResp3Null()
+        {
+            var (_, ctx) = Arrange(Tenant1);
+            _sessions[ctx].Protocol = RespProtocol.Resp3;
+
+            var missing = await new RespGetCommandHandler().HandleAsync(Ctx(ctx, "GET", "users:999"), CancellationToken.None);
+            var hidden = await new RespGetCommandHandler().HandleAsync(Ctx(ctx, "GET", "users:3"), CancellationToken.None);
+            var found = await new RespGetCommandHandler().HandleAsync(Ctx(ctx, "GET", "users:1"), CancellationToken.None);
+
+            missing.Should().BeOfType<RespNull>("a RESP3 session gets the RESP3 Null, not the RESP2 null bulk");
+            hidden.Should().Be(missing, "a hidden row must answer exactly like a missing one");
+            BulkText(found).Should().Contain("\"name\":\"alice\"");
+        }
+
         // ---- MGET -----------------------------------------------------------
+
+        [Fact]
+        public async Task MGet_Resp3Session_MissesAreResp3Null_HitsStayBulk()
+        {
+            var (_, ctx) = Arrange(Tenant1);
+            _sessions[ctx].Protocol = RespProtocol.Resp3;
+
+            var reply = await new RespMGetCommandHandler().HandleAsync(
+                Ctx(ctx, "MGET", "users:1", "users:999", "users:3"), CancellationToken.None);
+
+            var items = reply.Should().BeOfType<RespArray>().Which.Items!;
+            items.Should().HaveCount(3);
+            BulkText(items[0]).Should().Contain("\"name\":\"alice\"");
+            items[1].Should().BeOfType<RespNull>("a RESP3 session gets the RESP3 Null for a miss");
+            items[2].Should().BeOfType<RespNull>("a hidden row answers exactly like a missing one");
+        }
 
         [Fact]
         public async Task MGet_MixedHitsAndMisses_ArePositionallyAligned_AndBatched()

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { parse } from 'graphql';
 import { buildReportCsv, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 
@@ -169,5 +170,69 @@ describe('runReport', () => {
     // Give any continuation a chance to run: no further page may be requested.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(pages).toHaveLength(1);
+  });
+
+  it.each([
+    ['no filter', {}],
+    ['no grand totals', { grandTotals: undefined }],
+    ['no filter, no bands, grand totals only', { groupBands: undefined }],
+  ])('sends a syntactically valid totals document with %s', async (_name, overrides) => {
+    const query = vi.fn(async (text: string) => {
+      parse(text); // the server's parser: an empty `()` or `{ }` throws here
+      if (text.includes('ordersAggregate')) return { band0: [], band1: [], grand: [{ _sum: { amount: 0 } }] };
+      return { orders: { total: 0, data: [] } };
+    });
+    await runReport({ query } as GraphQLFetcher, { ...definition, ...overrides }, 2);
+    expect(query.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it('skips the totals query when the report has neither bands nor grand totals', async () => {
+    const query = vi.fn(async (text: string) => { parse(text); return { orders: { total: 0, data: [] } }; });
+    await runReport({ query } as GraphQLFetcher, { ...definition, groupBands: undefined, grandTotals: undefined }, 2);
+    expect(query.mock.calls.map(([text]) => String(text)).filter((text) => text.includes('Aggregate'))).toEqual([]);
+  });
+
+  it('asks each band for every group, and marks a group the server cut off', async () => {
+    const query = vi.fn(async (text: string) => {
+      if (text.includes('ordersAggregate')) return {
+        // The server window stopped before 'west'.
+        band0: [{ region: 'east', _sum: { amount: 10 } }],
+        band1: [{ region: 'east', owner: 'a', _sum: { amount: 10 } }],
+        grand: [{ _sum: { amount: 21 } }],
+      };
+      return { orders: { total: 2, data: [{ region: 'east', owner: 'a', amount: 10 }, { region: 'west', owner: 'c', amount: 11 }] } };
+    });
+    render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
+    await waitFor(() => expect(screen.getByText('region: east subtotal _sum.amount: 10')).toBeTruthy());
+    expect(screen.getByText('region: west subtotal unavailable (server group limit reached)')).toBeTruthy();
+    const totals = String(query.mock.calls.find(([text]) => String(text).includes('ordersAggregate'))?.[0]);
+    // Without a limit the server answers only the first 100 groups.
+    expect(totals).toMatch(/band0: ordersAggregate\(limit: \d+, groupBy: \[region\]\)/);
+    expect(Number(/band0: ordersAggregate\(limit: (\d+)/.exec(totals)?.[1])).toBeGreaterThan(100);
+  });
+
+  it('offers a CSV download of the report from the runner', async () => {
+    const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {
+      if (text.includes('ordersAggregate')) return { band0: [], band1: [], grand: [{ _sum: { amount: 3 } }] };
+      return { orders: { total: 1, data: variables?.offset === 0 ? [{ region: 'east', owner: 'a', amount: 3 }] : [] } };
+    });
+    const blobs: Blob[] = [];
+    const names: string[] = [];
+    const create = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+    URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:report'; };
+    URL.revokeObjectURL = () => undefined;
+    try {
+      render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
+      await waitFor(() => expect(blobs).toHaveLength(1));
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['region,owner,amount', 'east,a,3']);
+      expect(names).toEqual(['Orders.csv']);
+    } finally {
+      URL.createObjectURL = create;
+      URL.revokeObjectURL = revoke;
+      click.mockRestore();
+    }
   });
 });

@@ -24,6 +24,8 @@ export interface PivotPayload {
   rowKeys: string[];
   columns: string[];
   rows: Array<Record<string, unknown> & { cells: Record<string, unknown> }>;
+  /** True when the server stopped at its row ceiling and more rows exist. */
+  truncated: boolean;
 }
 
 /** A resolved saved visual query that can be represented by the table-pivot API.
@@ -92,6 +94,7 @@ export function parsePivotPayload(value: unknown): PivotPayload {
     rowKeys: candidate.rowKeys.filter((key): key is string => typeof key === "string"),
     columns: candidate.columns.map((column) => column === null ? NULL_PIVOT_LABEL : String(column)),
     rows: candidate.rows.filter((row): row is PivotPayload["rows"][number] => !!row && typeof row === "object" && !Array.isArray(row) && !!(row as { cells?: unknown }).cells && typeof (row as { cells: unknown }).cells === "object"),
+    truncated: candidate.truncated === true,
   };
 }
 

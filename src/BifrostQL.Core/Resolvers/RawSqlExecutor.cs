@@ -53,8 +53,8 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// Runs client-authored SQL: the dialect's <see cref="ISqlDialect.ValidateReadOnlySql"/>
-        /// must accept it, and it executes inside <see cref="ISqlDialect.BeginReadOnlyScopeAsync"/>,
+        /// Runs client-authored SQL: the dialect's <see cref="QueryModel.ISqlDialect.ValidateReadOnlySql"/>
+        /// must accept it, and it executes inside <see cref="QueryModel.ISqlDialect.BeginReadOnlyScopeAsync"/>,
         /// whose transaction is read-only where the engine has one and is always rolled back.
         /// The lexical check is the cheap first gate; the database's refusal is the one that
         /// holds against a write the lexer cannot see (a SELECT calling a function that writes).

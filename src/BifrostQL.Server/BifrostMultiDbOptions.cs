@@ -288,24 +288,14 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// Binds profiles from a configuration section (e.g., "BifrostQL:Profiles").
-        /// Each child section is a profile name with "modules" array and optional "requireRole".
+        /// Registers the profiles in a configuration section such as <c>BifrostQL:Profiles</c>. Each child is
+        /// one profile: <c>modules</c>, <c>requireRole</c>, <c>label</c> and <c>metadata</c>. An unknown key
+        /// refuses startup.
         /// </summary>
         public BifrostMultiDbOptions BindProfiles(IConfigurationSection? section)
         {
-            if (section == null || !section.Exists())
-                return this;
-
-            foreach (var child in section.GetChildren())
-            {
-                var modules = child.GetSection("modules").Get<string[]>();
-                _profileRegistry.Add(new BifrostProfile
-                {
-                    Name = child.Key,
-                    Modules = modules,
-                    RequireRole = child.GetValue<string>("requireRole"),
-                });
-            }
+            foreach (var profile in ProfileConfigurationBinder.Read(section))
+                _profileRegistry.Add(profile);
             return this;
         }
 

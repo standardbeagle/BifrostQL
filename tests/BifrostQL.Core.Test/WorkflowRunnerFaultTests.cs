@@ -66,6 +66,23 @@ public class WorkflowRunnerFaultTests
             && e.Message.Contains("'load'") && e.Exception!.Message == "driver said no");
     }
 
+    [Fact]
+    public async Task RunAsync_WhenTheExecutorThrowsArgumentException_ReportsStepFailedInsteadOfThrowing()
+    {
+        // A step naming a column the table does not have makes the executor throw
+        // ArgumentException. It escaped RunAsync instead of failing the step.
+        var runner = Runner(new FaultingExecutor(_ => new ArgumentException("Unknown column 'nope'.")), out var workflow);
+
+        using var logger = new ErrorSinkCapture();
+        var result = await runner.RunAsync(workflow, new Dictionary<string, object?>(), new Dictionary<string, object?>());
+
+        result.Succeeded.Should().BeFalse();
+        result.Error!.Code.Should().Be("step_failed");
+        result.Error.StepName.Should().Be("load");
+        result.Trace.Single().Error.Should().NotContain("nope", "the trace keeps the fixed step text");
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Exception is ArgumentException);
+    }
+
     private sealed class FaultingExecutor(Func<CancellationToken, Exception> fault) : IWorkflowDataExecutor
     {
         public List<CancellationToken> SeenTokens { get; } = new();

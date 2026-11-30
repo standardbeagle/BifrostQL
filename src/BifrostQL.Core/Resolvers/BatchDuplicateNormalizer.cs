@@ -153,7 +153,8 @@ namespace BifrostQL.Core.Resolvers
             return sb.ToString();
         }
 
-        private static string ResolvePolicy(IDbTable table)
+        /// <summary>The table's <c>batch-duplicate-policy</c>; model load calls it too, so a bad value fails load.</summary>
+        internal static string ResolvePolicy(IDbTable table)
         {
             var raw = table.GetMetadataValue(MetadataKeys.Batch.DuplicatePolicy);
             if (string.IsNullOrWhiteSpace(raw))

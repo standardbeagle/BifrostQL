@@ -11,6 +11,11 @@ namespace BifrostQL.Server
 {
     public static class UIAuthMiddleware
     {
+        /// <summary>
+        /// The login gate <c>UseBifrostQL</c> installs when auth is on. An unauthenticated API caller
+        /// (bearer token or JSON request) gets 401; a browser is sent to the OIDC login. Authenticated
+        /// requests continue.
+        /// </summary>
         public static IApplicationBuilder UseUiAuth(this IApplicationBuilder app)
         {
             app.Use(async (context, next) =>

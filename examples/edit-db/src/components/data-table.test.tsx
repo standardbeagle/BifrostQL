@@ -224,6 +224,29 @@ describe('DataTable action callback payloads', () => {
 });
 
 describe('DataTable server grouping mode', () => {
+    it('shows the "Group by" placeholder while the grid is ungrouped', () => {
+        render(
+            <DataTable<EnrollmentRow>
+                columns={makeColumns()}
+                data={enrollmentRows}
+                pageCount={1}
+                pageIndex={0}
+                pageSize={50}
+                sorting={[]}
+                columnFilters={[]}
+                primaryKeys={['student_id', 'course_id']}
+                groupableColumns={[{ name: 'grade', graphQlName: 'grade', label: 'Grade', paramType: 'String' } as never]}
+                onGroupingChange={() => { /* noop */ }}
+                onSortingChange={() => { /* noop */ }}
+                onColumnFiltersChange={() => { /* noop */ }}
+                onPageIndexChange={() => { /* noop */ }}
+                onPageSizeChange={() => { /* noop */ }}
+            />,
+        );
+
+        expect(screen.getByRole('combobox', { name: 'Group grid by column' })).toHaveTextContent('Group by');
+    });
+
     it('replaces the flat result table and its row pager with the grouped surface', () => {
         render(
             <DataTable<EnrollmentRow>

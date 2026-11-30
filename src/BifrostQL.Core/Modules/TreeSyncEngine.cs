@@ -1,5 +1,7 @@
+using BifrostQL.Core.Utils;
 using System.Globalization;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
 
@@ -137,8 +139,11 @@ public sealed class TreeSyncEngine
         string? parentInstanceId,
         List<TreeSyncOperation> operations)
     {
+        // A submitted node past the depth bound is refused, as save refuses it: dropping it
+        // would answer success for a write that never happened.
         if (depth >= _options.MaxDepth)
-            return;
+            throw new BifrostExecutionError(
+                $"Sync tree exceeds the maximum depth of {_options.MaxDepth}.");
 
         var scalarData = ExtractScalarData(table, submitted);
         var hasPrimaryKey = HasPrimaryKeyValues(table, scalarData);
@@ -419,7 +424,7 @@ public sealed class TreeSyncEngine
         switch (value)
         {
             case byte or sbyte or short or ushort or int or uint or long or ulong or decimal or float or double:
-                try { result = Convert.ToDecimal(value, CultureInfo.InvariantCulture); return true; }
+                try { result = DecimalConvert.ToDecimal(value); return true; }
                 catch { result = 0m; return false; }
             default:
                 result = 0m;

@@ -94,6 +94,23 @@ public sealed class PolicyFilterTransformer : IFilterTransformer, IColumnReadGua
     }
 
     /// <summary>
+    /// Table-level read check of a tracked table whose change history is read through its
+    /// <c>&lt;table&gt;History</c> field. The trail's before/after images are the tracked
+    /// table's rows, so a caller the tracked table's policy denies <see cref="PolicyAction.Read"/>
+    /// is refused the trail with the same error a read of the table itself gets. Applied whatever
+    /// transformers the host composed, like the per-column image projection.
+    /// </summary>
+    internal static void AssertTrailReadable(IDbTable trackedTable, IDictionary<string, object?> userContext)
+    {
+        var policy = PolicyConfigCollector.FromTable(trackedTable);
+        if (!policy.HasPolicy)
+            return;
+        if (!new PolicyEvaluator().CanAct(policy, PolicyAction.Read, PolicyIdentity.FromUserContext(userContext)).Allowed)
+            throw new BifrostExecutionError(TableReadDeniedMessage)
+            { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+    }
+
+    /// <summary>
     /// Column-read-deny enforcement seam, refuse half. Throws
     /// <see cref="BifrostExecutionError"/> when <paramref name="requestedColumns"/>
     /// includes any column whose read disposition for this caller is

@@ -136,6 +136,54 @@ public sealed record ComputedColumnDefinition(
         });
     }
 
+    /// <summary>
+    /// The DB columns this computed column reads: its declared <see cref="Dependencies"/> plus,
+    /// for an <see cref="ComputedColumnKind.Expression"/> column, every <see cref="SqlExpr.Col"/>
+    /// in its <see cref="Expression"/> tree. The read guards check these, so a host-built
+    /// definition whose declared dependencies omit a column the tree reads cannot evaluate over a
+    /// refused or masked value. Empty when nothing names an input.
+    /// </summary>
+    public IReadOnlyList<string> InputColumns(IDbTable table)
+    {
+        var inputs = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dependency in Dependencies)
+        {
+            var column = ResolveDependencyColumn(table, dependency);
+            if (seen.Add(column))
+                inputs.Add(column);
+        }
+        if (Expression is not null)
+        {
+            foreach (var name in ExpressionColumns(Expression))
+            {
+                var column = ResolveDependencyColumn(table, name);
+                if (seen.Add(column))
+                    inputs.Add(column);
+            }
+        }
+        return inputs;
+    }
+
+    // Exhaustive over the closed SqlExpr hierarchy: a new node type fails loudly here rather than
+    // hiding its columns from the read guards.
+    private static IEnumerable<string> ExpressionColumns(SqlExpr expr) => expr switch
+    {
+        SqlExpr.Col col => new[] { col.Name },
+        SqlExpr.Param or SqlExpr.Lit => Array.Empty<string>(),
+        SqlExpr.Fn fn => fn.Args.SelectMany(ExpressionColumns),
+        SqlExpr.Cast cast => ExpressionColumns(cast.Operand),
+        SqlExpr.Concat concat => concat.Parts.SelectMany(ExpressionColumns),
+        SqlExpr.Case @case => ExpressionColumns(@case.Operand)
+            .Concat(@case.Branches.SelectMany(b => ExpressionColumns(b.When).Concat(ExpressionColumns(b.Then))))
+            .Concat(@case.Else is null ? Array.Empty<string>() : ExpressionColumns(@case.Else)),
+        SqlExpr.DateAdd add => ExpressionColumns(add.Source).Concat(ExpressionColumns(add.Amount)),
+        SqlExpr.DateDiff diff => ExpressionColumns(diff.Start).Concat(ExpressionColumns(diff.End)),
+        SqlExpr.DatePart part => ExpressionColumns(part.Source),
+        SqlExpr.JsonGet json => ExpressionColumns(json.Source),
+        _ => throw new InvalidOperationException($"Unhandled SQL expression node '{expr.GetType().Name}'."),
+    };
+
     public static string ResolveDependencyColumn(IDbTable table, string dependency)
     {
         if (table.GraphQlLookup.TryGetValue(dependency, out var byGraphQl))

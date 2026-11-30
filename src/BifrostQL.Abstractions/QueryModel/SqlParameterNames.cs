@@ -8,7 +8,7 @@ namespace BifrostQL.Core.QueryModel;
 /// column name (<c>@Order Date</c> for a column named "Order Date"), which is
 /// invalid for every ADO provider and made all writes to such a table throw.
 /// Both sides of the contract — the placeholder rendered into the SQL text
-/// (<see cref="ISqlDialect.AssignmentPlaceholder"/>) and the bound
+/// (<c>ISqlDialect.AssignmentPlaceholder</c>) and the bound
 /// <c>DbParameter.ParameterName</c> (DbParameterBinder.AddParameters) — must
 /// route through <see cref="Sanitize"/> so they always agree.
 ///

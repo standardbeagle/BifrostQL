@@ -193,7 +193,10 @@ namespace BifrostQL.Core.Resolvers
                 return await UpdateObject(context, table, mutationTransformers, model, conFactory, writeScope, "upsert");
             }
 
-            return await InsertObject(context, table, mutationTransformers, model, conFactory, writeScope, "upsert");
+            // The insert branch writes the same bound row the probe and the update branch
+            // addressed: propertyInfo.data carries _primaryKey's values over the input's key
+            // columns, so a row that does not exist yet is created under the requested key.
+            return await InsertObject(context, table, mutationTransformers, model, conFactory, writeScope, "upsert", propertyInfo.data);
         }
 
         ValueTask<object?> IFieldResolver.ResolveAsync(IResolveFieldContext context)
@@ -426,13 +429,17 @@ namespace BifrostQL.Core.Resolvers
             // Load, diff and write share one connection and one transaction (SyncAsync),
             // so a concurrent writer cannot slip a change in between the load and the writes.
             var executor = new TreeSyncExecutor(dialect);
-            var rootId = await executor.SyncAsync(
+            var (rootId, rootWrite) = await executor.SyncWithRootWriteAsync(
                 table, tree, loader, new TreeSyncEngine(model), conFactory, mutationTransformers, model,
                 context.UserContext, context.RequestServices, context.CancellationToken);
             // On a pure insert the executor returns the generated PK; on an update
             // the root already has one, so fall back to the submitted key value.
             rootId ??= RootKeyValue(table, tree);
-            await MutationNotifier.NotifyMutationAsync(context.RequestServices, model, table, MutationType.Insert, tree, rootId, context.UserContext);
+            // Observers hear what the root row actually went through (an update is an Update),
+            // and only when it changed rows: a sync that left the root as it was raises no event.
+            if (rootWrite is { } write)
+                await MutationNotifier.NotifyMutationAsync(context.RequestServices, model, table, write.Type, tree, rootId,
+                    context.UserContext, write.AffectedRows);
             return rootId;
         }
 
@@ -447,9 +454,10 @@ namespace BifrostQL.Core.Resolvers
 
         private async Task<object?> InsertObject(IBifrostFieldContext context, IDbTable table,
             IMutationTransformers mutationTransformers, IDbModel model,
-            IDbConnFactory conFactory, OperationWriteScope? writeScope, string parameterName = "insert")
+            IDbConnFactory conFactory, OperationWriteScope? writeScope, string parameterName = "insert",
+            Dictionary<string, object?>? boundData = null)
         {
-            var data = context.GetArgument<Dictionary<string, object?>>(parameterName) ?? new();
+            var data = boundData ?? context.GetArgument<Dictionary<string, object?>>(parameterName) ?? new();
             var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers, writeScope: writeScope);
             var generated = await TableMutationPipeline.InsertAsync(table, data, ctx);
 

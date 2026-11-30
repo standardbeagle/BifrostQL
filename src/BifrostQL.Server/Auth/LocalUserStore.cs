@@ -280,16 +280,17 @@ namespace BifrostQL.Server.Auth
         public int MaxMfaChallengeAttempts { get; set; } = 5;
 
         /// <summary>
-        /// Second-factor attempts (login step two, enrollment confirm, disable, regenerate) one client
-        /// IP may make within <see cref="LoginAttemptWindow"/> before 429. Counted before the code is
-        /// checked. Defaults to 20; at least 1.
+        /// Second-factor attempts (login step two, enrollment start, enrollment confirm, disable,
+        /// regenerate) one client IP may make within <see cref="LoginAttemptWindow"/> before 429.
+        /// Counted before the code is checked; each 429 is audited with reason <c>rate-limited</c>.
+        /// Defaults to 20; at least 1.
         /// </summary>
         public int MaxMfaAttemptsPerSource { get; set; } = 20;
 
         /// <summary>
         /// Second-factor attempts one account may receive within <see cref="LoginAttemptWindow"/>, from
-        /// every source combined, before 429. Wrong codes also count toward <see cref="LockoutThreshold"/>.
-        /// Defaults to 10; at least 1.
+        /// every source combined, before 429 (audited with reason <c>rate-limited</c>). Enrollment starts
+        /// count too. Wrong codes also count toward <see cref="LockoutThreshold"/>. Defaults to 10; at least 1.
         /// </summary>
         public int MaxMfaAttemptsPerAccount { get; set; } = 10;
 
@@ -546,8 +547,8 @@ namespace BifrostQL.Server.Auth
         /// <summary>The <see cref="AppIdentity.Provider"/> every local-auth identity carries.</summary>
         public const string ProviderName = "local";
 
-        private const string DummyUser = " bifrost-timing-guard";
-        private const string DummyPassword = " bifrost-timing-guard-password";
+        private const string DummyUser = "\0bifrost-timing-guard";
+        private const string DummyPassword = "\0bifrost-timing-guard-password";
 
         /// <summary>
         /// Spends a verification against the throwaway hash so a user-miss follows the same
@@ -558,9 +559,9 @@ namespace BifrostQL.Server.Auth
 
         /// <summary>
         /// Verifies <paramref name="login"/> / <paramref name="password"/> against the
-        /// app-user table. Returns <see cref="LocalLoginResult.Failure"/> for a missing
+        /// app-user table. Returns <see cref="LocalLoginResult.Failure()"/> for a missing
         /// user, a blank credential, or a password that does not match the stored hash;
-        /// returns <see cref="LocalLoginResult.Success"/> with a populated
+        /// returns <see cref="LocalLoginResult.Success(AppIdentity, LocalAccountState, string?)"/> with a populated
         /// <see cref="AppIdentity"/> otherwise.
         /// </summary>
         public async Task<LocalLoginResult> VerifyCredentialsAsync(

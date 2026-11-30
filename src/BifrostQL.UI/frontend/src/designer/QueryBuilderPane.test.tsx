@@ -118,6 +118,31 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("criteria grid", () => {
+  function leaves(node: any, out: Array<{ column: string; operator: string }> = []) {
+    if (!node) return out;
+    if (node.op === "leaf" && node.criterion) out.push(node.criterion);
+    for (const child of node.children ?? []) leaves(child, out);
+    return out;
+  }
+
+  it("keeps an operator picked in an empty cell before the value is typed", async () => {
+    await openPane(savedQuery());
+    bridge.buildSql.mockResolvedValue({ sql: "SELECT 1" });
+
+    // The natural order: choose the operator first, then type the value.
+    fireEvent.change(screen.getByLabelText("total operator 0"), { target: { value: "_gt" } });
+    expect((screen.getByLabelText("total operator 0") as HTMLSelectElement).value).toBe("_gt");
+    fireEvent.change(screen.getByLabelText("total value 0"), { target: { value: "5" } });
+
+    fireEvent.click(button("View SQL"));
+    await waitFor(() => expect(bridge.buildSql).toHaveBeenCalledTimes(1));
+    const spec = bridge.buildSql.mock.calls[0][0];
+    const total = leaves(spec.filter).filter((c) => c.column === "total");
+    expect(total.map((c) => c.operator)).toEqual(["_gt"]);
+  });
+});
+
 describe("rename", () => {
   it("keeps the id and stores the definition unchanged", async () => {
     const query = savedQuery();
@@ -310,5 +335,25 @@ describe("edit-as-query seed", () => {
     await waitFor(() =>
       expect(screen.getByText(/'no_such_table' was not found in the query builder schema/)).toBeTruthy());
     expect(onSeedHandled).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("row limit", () => {
+  it("sends the typed row limit with Run, and clears it back to the server cap", async () => {
+    // Regression: the designer state carried rowLimit but the pane had no control for
+    // it, so every Run asked for the server cap and no smaller window was reachable.
+    bridge.buildAndExec.mockResolvedValue({ sql: "SELECT 1", columns: [], rows: [], rowsAffected: -1, truncated: false });
+    await openPane(savedQuery());
+
+    const input = screen.getByLabelText("Row limit") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "25" } });
+    fireEvent.click(button("Run"));
+    await waitFor(() => expect(bridge.buildAndExec).toHaveBeenCalledTimes(1));
+    expect(bridge.buildAndExec.mock.calls[0][0].rowLimit).toBe(25);
+
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(button("Run"));
+    await waitFor(() => expect(bridge.buildAndExec).toHaveBeenCalledTimes(2));
+    expect(bridge.buildAndExec.mock.calls[1][0].rowLimit).toBeNull();
   });
 });

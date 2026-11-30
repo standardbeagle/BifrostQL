@@ -162,6 +162,12 @@ namespace BifrostQL.Server
             if (!configured.Any(t => t is TenantForeignKeyMutationTransformer))
                 combined.Add(new TenantForeignKeyMutationTransformer());
 
+            // The write half of auto-filter: an UPDATE/DELETE reaches only rows the caller
+            // can read, and an INSERT or SET cannot place a row outside the caller's claims.
+            // A no-op for tables without the auto-filter metadata key.
+            if (!configured.Any(t => t is AutoFilterMutationTransformer))
+                combined.Add(new AutoFilterMutationTransformer());
+
             // Audit-column population (created/updated/deleted on/by). Keys off
             // per-column "populate" metadata plus the model-level user-audit-key, so
             // it is a no-op for tables without audit columns and always safe to

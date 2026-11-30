@@ -5,6 +5,20 @@ using BifrostQL.Core.Utils;
 namespace BifrostQL.Core.Modules.Validation;
 
 /// <summary>
+/// The .NET parse family a temporal column's string input must satisfy. Derived
+/// from the column's database type name so the server can refuse an unparseable
+/// date before the database sees it.
+/// </summary>
+public enum TemporalKind
+{
+    None,
+    DateTime,
+    DateTimeOffset,
+    DateOnly,
+    TimeOnly,
+}
+
+/// <summary>
 /// The effective declarative validation rules for a column — the single
 /// derivation shared by server enforcement
 /// (<see cref="ExtendedServerValidationTransformer"/>), client exposure
@@ -22,20 +36,6 @@ namespace BifrostQL.Core.Modules.Validation;
 /// <see cref="Min"/>/<see cref="Max"/> are kept as raw strings because they
 /// may be numeric ("0.01") or temporal ("2020-01-01") depending on the column.
 /// </summary>
-/// <summary>
-/// The .NET parse family a temporal column's string input must satisfy. Derived
-/// from the column's database type name so the server can refuse an unparseable
-/// date before the database sees it.
-/// </summary>
-public enum TemporalKind
-{
-    None,
-    DateTime,
-    DateTimeOffset,
-    DateOnly,
-    TimeOnly,
-}
-
 public sealed record ValidationRules
 {
     public string? Min { get; init; }

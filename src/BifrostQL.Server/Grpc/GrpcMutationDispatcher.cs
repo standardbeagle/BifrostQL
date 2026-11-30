@@ -14,7 +14,7 @@ namespace BifrostQL.Server.Grpc
     /// MCP, S3). There is NO direct SQL, NO <c>SqlExecutionManager</c>, NO tenant/soft-delete predicate,
     /// and NO pipeline of the adapter's own: the adapter supplies ONLY the positional primary key (ALL
     /// columns, composite-safe — never a first-column guess) plus the caller's identity, and the full
-    /// <see cref="Resolvers.MutationIntent"/> transformer chain (tenant scoping, audit actor,
+    /// <see cref="MutationIntent"/> transformer chain (tenant scoping, audit actor,
     /// soft-delete, field-encryption-on-write, CDC/history hooks, validation, optimistic concurrency)
     /// applies unconditionally (protocol-adapter-security invariant 7).
     ///

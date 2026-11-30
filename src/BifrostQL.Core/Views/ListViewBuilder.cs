@@ -70,7 +70,7 @@ namespace BifrostQL.Core.Views
             sb.Append($"<h1>{Encode(table.DbName)}</h1>");
 
             sb.Append("<div class=\"list-actions\">");
-            sb.Append($"<a href=\"{Encode(_basePath)}/new/{Encode(table.DbName)}\" class=\"btn-primary\">New {Encode(FormatTableTitle(table.DbName))}</a>");
+            sb.Append($"<a href=\"{Encode(_basePath)}/new/{Encode(RowKeyRoute.Segment(table.DbName))}\" class=\"btn-primary\">New {Encode(FormatTableTitle(table.DbName))}</a>");
             sb.Append("</div>");
 
             AppendSearchForm(sb, table.DbName, state);
@@ -227,9 +227,9 @@ namespace BifrostQL.Core.Views
             sb.Append("<td>");
             if (recordId != null)
             {
-                sb.Append($"<a href=\"{Encode(_basePath)}/view/{Encode(table.DbName)}/{Encode(recordId)}\">View</a> ");
-                sb.Append($"<a href=\"{Encode(_basePath)}/edit/{Encode(table.DbName)}/{Encode(recordId)}\">Edit</a> ");
-                sb.Append($"<a href=\"{Encode(_basePath)}/delete/{Encode(table.DbName)}/{Encode(recordId)}\">Delete</a>");
+                sb.Append($"<a href=\"{Encode(_basePath)}/view/{Encode(RowKeyRoute.Segment(table.DbName))}/{Encode(recordId)}\">View</a> ");
+                sb.Append($"<a href=\"{Encode(_basePath)}/edit/{Encode(RowKeyRoute.Segment(table.DbName))}/{Encode(recordId)}\">Edit</a> ");
+                sb.Append($"<a href=\"{Encode(_basePath)}/delete/{Encode(RowKeyRoute.Segment(table.DbName))}/{Encode(recordId)}\">Delete</a>");
             }
             sb.Append("</td>");
             sb.Append("</tr>");
@@ -286,7 +286,7 @@ namespace BifrostQL.Core.Views
 
             // First text column links to the detail view
             if (recordId != null && IsFirstTextColumn(column, table))
-                return $"<a href=\"{Encode(_basePath)}/view/{Encode(table.DbName)}/{Encode(recordId)}\">{Encode(text)}</a>";
+                return $"<a href=\"{Encode(_basePath)}/view/{Encode(RowKeyRoute.Segment(table.DbName))}/{Encode(recordId)}\">{Encode(text)}</a>";
 
             // Truncate long text in list views
             if (text.Length > 100)
@@ -341,15 +341,9 @@ namespace BifrostQL.Core.Views
             return string.Join("&amp;", parts);
         }
 
+        // Every key column, in declared order, each percent-encoded (RowKeyRoute).
         private static string? GetPrimaryKeyValue(IDbTable table, IReadOnlyDictionary<string, object?> record)
-        {
-            var keyColumn = table.KeyColumns.FirstOrDefault();
-            if (keyColumn == null) return null;
-
-            return record.TryGetValue(keyColumn.ColumnName, out var value)
-                ? value?.ToString()
-                : null;
-        }
+            => RowKeyRoute.KeyPath(table, record);
 
         private static string FormatTableTitle(string tableName)
         {

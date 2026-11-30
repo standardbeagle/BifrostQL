@@ -66,6 +66,36 @@ public sealed class OutboxDeferredConnectionTests
     }
 
     [Fact]
+    public async Task ModelLoadFailure_IsLoggedOncePerStreak_NotAsADrainFailure()
+    {
+        // A host with no CDC whose endpoint model fails to load (here: no database provider
+        // registered) used to log "drain pass failed" at Error on every 5 s pass. The cause is
+        // logged once, under its own message, and later passes retry quietly.
+        var passes = 0;
+        var pathCache = new PathCache<Inputs>();
+        pathCache.AddLoader("/graphql", () =>
+        {
+            Interlocked.Increment(ref passes);
+            throw new InvalidOperationException("No factory registered for provider 'SqlServer'.");
+        });
+        var logger = new FakeLogger<OutboxDispatcher>();
+        var dispatcher = new OutboxDispatcher(pathCache, sink: null, jitter: () => 0.0, logger: logger)
+        {
+            PollInterval = TimeSpan.FromMilliseconds(10),
+        };
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
+
+        await dispatcher.RunAsync(cts.Token);
+
+        passes.Should().BeGreaterThan(1, "the loop must retry for the once-per-streak claim to mean anything");
+        var errors =logger.Collector.GetSnapshot().Where(e => e.Level >= LogLevel.Warning).ToList();
+        errors.Should().ContainSingle("the failing load is reported once per streak, not every pass")
+            .Which.Message.Should().Contain("could not load the endpoint's model")
+            .And.NotContain("drain pass failed");
+        errors[0].Exception.Should().BeOfType<InvalidOperationException>();
+    }
+
+    [Fact]
     public async Task MultiEndpointHost_WarnsThatOnlyTheFirstEndpointIsDrained()
     {
         // CDC is single-endpoint (dispatcher and webhook-secret resolution both read the

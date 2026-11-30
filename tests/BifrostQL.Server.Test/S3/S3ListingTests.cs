@@ -25,6 +25,7 @@ namespace BifrostQL.Server.Test.S3
             "main.documents.body { file: json }",
             "main.documents.thumbnail { file: json }",
             "main.notes.content { file: json }",
+            "main.order_items.receipt { file: json }",
             "main.restricted.body { file: json }",
             // Read is NOT in the allowed actions, so the bucket is invisible even to
             // admins (invariant 4 fail-closed) — it must never appear or be listable.
@@ -48,6 +49,7 @@ namespace BifrostQL.Server.Test.S3
                 "DROP TABLE IF EXISTS plain",
                 "DROP TABLE IF EXISTS notes",
                 "DROP TABLE IF EXISTS restricted",
+                "DROP TABLE IF EXISTS order_items",
                 """
                 CREATE TABLE documents (
                     id INTEGER PRIMARY KEY,
@@ -67,6 +69,9 @@ namespace BifrostQL.Server.Test.S3
                 // A file-configured but read-denied table: a visible bucket would leak it.
                 "CREATE TABLE restricted (id INTEGER PRIMARY KEY, body TEXT)",
                 $"INSERT INTO restricted(id, body) VALUES (1, '{Pointer(9, "r1")}')",
+                // An underscored table name: '_' is not legal in a bucket name, so it is bucket order-items.
+                "CREATE TABLE order_items (id INTEGER PRIMARY KEY, receipt TEXT)",
+                $"INSERT INTO order_items(id, receipt) VALUES (7, '{Pointer(3, "oi7")}')",
             };
         }
 
@@ -112,7 +117,17 @@ namespace BifrostQL.Server.Test.S3
 
             // documents + notes are file-configured and readable; plain has no file
             // column and restricted is read-denied — neither is inferred or exposed.
-            buckets.Select(b => b.Name).Should().Equal("documents", "notes");
+            // order_items is listed as order-items (regression: an underscored table was not
+            // addressable at all).
+            buckets.Select(b => b.Name).Should().Equal("documents", "notes", "order-items");
+        }
+
+        [Fact]
+        public async Task ListObjectsV2_addresses_an_underscored_table_by_its_dashed_bucket()
+        {
+            var page = await Lister().ListObjectsV2Async("order-items", null, null, null, null, null, Ctx("user-a", "tenant-a"));
+
+            page.Objects.Select(o => o.Key).Should().Equal("receipt/7");
         }
 
         [Fact]

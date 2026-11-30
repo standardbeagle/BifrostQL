@@ -76,7 +76,7 @@ describe("PivotPane", () => {
   });
 
   it("exports the entire rendered matrix with the shared exporter", async () => {
-    const csv = await buildPivotCsv(payload.salesPivot);
+    const csv = await buildPivotCsv({ ...payload.salesPivot, truncated: false });
     expect(csv.split("\r\n")).toEqual(["region,Q1,Q2,(null),(empty string)", "north,12,7,1,2", "south,3,9,0,0"]);
   });
 
@@ -90,6 +90,25 @@ describe("PivotPane", () => {
     fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });
     fireEvent.change(screen.getByLabelText("Open saved pivot"), { target: { value: objects[0].id } });
     expect((screen.getByLabelText("Pivot aggregate") as HTMLSelectElement).value).toBe("sum");
+  });
+
+  it("saves a saved-query-source pivot with its resolved backing table when no table was picked", async () => {
+    const objects: any[] = [savedVisualQuery];
+    const store = { list: vi.fn().mockResolvedValue(objects), put: vi.fn(async (item) => ({ ...item, version: 1 })) };
+    const savedDefinition: PivotDefinition = { ...definition, source: { kind: "saved-query", table: "", savedQueryRef: "north-sales" } };
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={savedDefinition} store={store as never} />);
+    await screen.findByText("12");
+    fireEvent.click(screen.getByRole("button", { name: "Save pivot" }));
+    await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
+    expect(store.put.mock.calls[0][0].definition.source).toEqual({ kind: "saved-query", table: "sales", savedQueryRef: "north-sales" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the server's truncation flag instead of presenting a partial pivot as whole", async () => {
+    const truncated = { salesPivot: { ...payload.salesPivot, truncated: true } };
+    render(<PivotPane fetcher={fetcher(truncated as never) as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await screen.findByText("12");
+    expect(screen.getByRole("status").textContent).toContain("Showing the first 2 rows");
   });
 
   it("re-saves an opened pivot in place instead of duplicating it", async () => {

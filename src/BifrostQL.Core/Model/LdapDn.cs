@@ -19,7 +19,7 @@ namespace BifrostQL.Core.Model
     /// <para><b>Comparison.</b> LDAP matches DNs by matching rule, not by byte equality: component
     /// order is significant, but attribute names and (for the DirectoryString syntaxes this
     /// directory publishes) values match case-insensitively, and whitespace around the separators
-    /// is not significant. <see cref="CanonicalKey"/> reduces a DN to the one string those rules
+    /// is not significant. <see cref="CanonicalKey(string)"/> reduces a DN to the one string those rules
     /// make equal, so every DN comparison in the adapter goes through a single definition and two
     /// spellings of the same DN can never resolve differently.</para>
     /// </summary>

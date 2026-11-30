@@ -73,10 +73,10 @@ public sealed class TreeSyncExecutor
             return null;
         GuardNotHistoryTargets(operations, model);
         GuardTreeSize(operations, RootTable(operations));
-        return await RunInTreeTransactionAsync(connFactory, conn => RunOperationsAsync(
+        return (await RunInTreeTransactionAsync(connFactory, conn => RunOperationsAsync(
             operations, conn, transaction: null, MutationObserverContext.NewMutationState(),
             connFactory, transformers, model, userContext, services, recordsOperationId: false, cancellationToken),
-            cancellationToken);
+            cancellationToken)).RootId;
     }
 
     /// <summary>
@@ -100,19 +100,39 @@ public sealed class TreeSyncExecutor
         IDictionary<string, object?> userContext,
         IServiceProvider? services,
         CancellationToken cancellationToken = default)
+        => (await SyncWithRootWriteAsync(
+            table, tree, loader, engine, connFactory, transformers, model, userContext, services, cancellationToken)).RootId;
+
+    /// <summary>
+    /// <see cref="SyncAsync"/>, also reporting what the diff did to the root row: its verb and
+    /// affected-row count, or null when the diff left the root unchanged. The resolver notifies
+    /// write observers from it, so a sync that changed nothing at the root raises no event.
+    /// </summary>
+    internal async Task<(object? RootId, (MutationType Type, int AffectedRows)? RootWrite)> SyncWithRootWriteAsync(
+        IDbTable table,
+        Dictionary<string, object?> tree,
+        TreeSyncStateLoader loader,
+        TreeSyncEngine engine,
+        IDbConnFactory connFactory,
+        IMutationTransformers transformers,
+        IDbModel model,
+        IDictionary<string, object?> userContext,
+        IServiceProvider? services,
+        CancellationToken cancellationToken = default)
     {
-        return await RetryDeadlockVictimAsync(() => RunInTreeTransactionAsync(connFactory, async conn =>
+        var run = await RetryDeadlockVictimAsync(() => RunInTreeTransactionAsync(connFactory, async conn =>
         {
             var existing = await loader.LoadAsync(table, tree, conn, cancellationToken);
             var operations = engine.ComputeOperations(table, tree, existing);
             GuardNotHistoryTargets(operations, model);
             GuardTreeSize(operations, table);
             if (operations.Count == 0)
-                return new TreeRun(null, null);
+                return new TreeRun(null, null, null);
             return await RunOperationsAsync(
                 operations, conn, transaction: null, MutationObserverContext.NewMutationState(),
                 connFactory, transformers, model, userContext, services, recordsOperationId: false, cancellationToken);
         }, cancellationToken), cancellationToken);
+        return (run.RootId, run.RootWrite);
     }
 
     /// <summary>
@@ -127,8 +147,8 @@ public sealed class TreeSyncExecutor
     // Reruns attempt while it fails as a deadlock victim (OperationIdExecution.IsDeadlock reads
     // the driver code: SQL Server 1205, PostgreSQL 40P01, MySQL 40001), at most
     // MaxDeadlockVictimAttempts runs in all. The last failure is rethrown as thrown.
-    private static async Task<object?> RetryDeadlockVictimAsync(
-        Func<Task<object?>> attempt, CancellationToken cancellationToken)
+    private static async Task<TreeRun> RetryDeadlockVictimAsync(
+        Func<Task<TreeRun>> attempt, CancellationToken cancellationToken)
     {
         for (var run = 1; ; run++)
         {
@@ -148,7 +168,7 @@ public sealed class TreeSyncExecutor
 
     // Opens a connection and runs body inside the tree's SQL-level transaction: commit on
     // success, rollback on any failure.
-    private async Task<object?> RunInTreeTransactionAsync(
+    private async Task<TreeRun> RunInTreeTransactionAsync(
         IDbConnFactory connFactory, Func<DbConnection, Task<TreeRun>> body, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -179,7 +199,7 @@ public sealed class TreeSyncExecutor
         // so the enqueued pending row(s) survive; never reported as success-as-applied.
         if (run.PendingApproval is not null)
             throw Approval.ApprovalInterceptMutationHook.PendingApprovalError(run.PendingApproval);
-        return run.RootId;
+        return run;
     }
 
     /// <summary>
@@ -215,7 +235,10 @@ public sealed class TreeSyncExecutor
         return rootId;
     }
 
-    private readonly record struct TreeRun(object? RootId, string? PendingApproval);
+    // RootWrite: the root (depth 0) node's verb and affected rows when it wrote any; null when
+    // the tree left the root alone.
+    private readonly record struct TreeRun(
+        object? RootId, string? PendingApproval, (MutationType Type, int AffectedRows)? RootWrite);
 
     /// <summary>
     /// History targets take no client writes on ANY seam — a nested sync could otherwise smuggle
@@ -283,6 +306,7 @@ public sealed class TreeSyncExecutor
 
         object? rootId = null;
         string? pendingApproval = null;
+        (MutationType Type, int AffectedRows)? rootWrite = null;
 
         // One level at a time: a run of operations with the same verb, depth and table. Inserts
         // are ordered by depth, so every parent of a level was written by an earlier level.
@@ -356,7 +380,7 @@ public sealed class TreeSyncExecutor
                 });
         }
 
-        return new TreeRun(rootId, pendingApproval);
+        return new TreeRun(rootId, pendingApproval, rootWrite);
 
         // Links the node to its parents, runs its transformer chain and its before-commit hooks,
         // and reports an approval divert; writes nothing.
@@ -538,10 +562,12 @@ public sealed class TreeSyncExecutor
                 rootId = id;
         }
 
-        static void AddSetRow(List<MutationSetRow> setRows, PreparedNode node, object? opResult, int affectedRows)
+        void AddSetRow(List<MutationSetRow> setRows, PreparedNode node, object? opResult, int affectedRows)
         {
             if (affectedRows <= 0)
                 return;
+            if (node.Op.Depth == 0)
+                rootWrite = (MapMutationType(node.Op.OperationType), affectedRows);
             setRows.Add(new MutationSetRow(
                 node.MutationType, node.Data,
                 node.MutationType == MutationType.Insert ? opResult : MutationCommandExecutor.KeyOf(node.Op.Table, node.Data),

@@ -481,7 +481,7 @@ public class TreeSyncEngineTests
     #region Depth Limit Tests
 
     [Fact]
-    public void ComputeOperations_RespectsMaxDepth()
+    public void ComputeOperations_NodePastMaxDepth_IsRefused_NotDropped()
     {
         var model = StandardTestFixtures.CompanyHierarchy();
         var options = new TreeSyncOptions { MaxDepth = 2 };
@@ -504,14 +504,32 @@ public class TreeSyncEngineTests
             }
         };
 
-        var ops = engine.ComputeOperations(companiesTable, submitted, existing: null);
+        // A node past the bound was dropped while the sync answered success; it is refused,
+        // as save refuses it.
+        var ex = Assert.Throws<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => engine.ComputeOperations(companiesTable, submitted, existing: null));
+        Assert.Equal("Sync tree exceeds the maximum depth of 2.", ex.Message);
+    }
 
-        Assert.DoesNotContain(ops, op => op.Table.DbName == "Employees");
+    [Fact]
+    public void ComputeOperations_TreeAtMaxDepth_IsReconciledWhole()
+    {
+        // Control: the same tree without the too-deep level is accepted.
+        var model = StandardTestFixtures.CompanyHierarchy();
+        var engine = new TreeSyncEngine(model, new TreeSyncOptions { MaxDepth = 2 });
+        var submitted = new Dictionary<string, object?>
+        {
+            ["Name"] = "Acme",
+            ["departments"] = new List<Dictionary<string, object?>> { new() { ["Name"] = "Engineering" } },
+        };
+
+        var ops = engine.ComputeOperations(model.GetTableFromDbName("Companies"), submitted, existing: null);
+
         Assert.Equal(2, ops.Count);
     }
 
     [Fact]
-    public void ComputeOperations_MaxDepthOne_OnlyRootProcessed()
+    public void ComputeOperations_MaxDepthOne_RefusesAnyChild()
     {
         var model = StandardTestFixtures.UsersWithOrders();
         var options = new TreeSyncOptions { MaxDepth = 1 };
@@ -527,10 +545,9 @@ public class TreeSyncEngineTests
             }
         };
 
-        var ops = engine.ComputeOperations(usersTable, submitted, existing: null);
-
-        Assert.Single(ops);
-        Assert.Equal("Users", ops[0].Table.DbName);
+        var ex = Assert.Throws<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => engine.ComputeOperations(usersTable, submitted, existing: null));
+        Assert.Equal("Sync tree exceeds the maximum depth of 1.", ex.Message);
     }
 
     [Fact]

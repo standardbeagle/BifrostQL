@@ -80,7 +80,16 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   const addRow = (field: string) => { if (field && field !== definition.pivotColumn) update({ rowKeys: [...definition.rowKeys.filter((key) => key !== field), field] }); };
   const removeRow = (field: string) => update({ rowKeys: definition.rowKeys.filter((key) => key !== field) });
   // Re-saving a loaded pivot updates it (same id + version) instead of minting a duplicate.
-  const save = async () => { try { const object = await savePivot(store, { id: activePivot?.id ?? crypto.randomUUID?.() ?? `pivot-${Date.now()}`, name: name || "Untitled pivot", definition, version: activePivot?.version ?? 0 }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
+  // A saved-query source picks no table in the Table select: its backing table
+  // comes from resolving the saved query. Persist that table with the ref (the
+  // filter stays the saved query's, resolved again on open) so the stored
+  // definition validates and reopens.
+  const persistable = (): PivotDefinition => {
+    if (definition.source.kind !== "saved-query") return definition;
+    if (!active) throw new Error(resolved.error ?? "Choose a saved query source.");
+    return { ...definition, source: { kind: "saved-query", table: active.source.table, savedQueryRef: definition.source.savedQueryRef } };
+  };
+  const save = async () => { try { const object = await savePivot(store, { id: activePivot?.id ?? crypto.randomUUID?.() ?? `pivot-${Date.now()}`, name: name || "Untitled pivot", definition: persistable(), version: activePivot?.version ?? 0 }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const load = (id: string) => { const object = saved.find((item) => item.id === id); const parsed = object && openPivot(object); if (parsed) { setDefinition(parsed); setName(object.name); setActivePivot(object); } };
   const exportMatrix = async () => { if (!result) return; try { downloadTextFile(await buildPivotCsv(result), filenameFor("pivot", "csv"), mimeFor("csv")); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const sourceKind = definition.source.kind;
@@ -111,5 +120,5 @@ function ValueWell({ fields, value, aggregate, onColumn, onAggregate }: { fields
 }
 
 export function PivotGrid({ result }: { result: PivotPayload }) {
-  return <div className="bifrost-pivot-grid"><table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{result.pivotColumn}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{key}</th>)}{result.columns.map((column) => <th key={column}>{displayPivotColumn(column)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key}>{row[key] == null ? "" : String(row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{result.pivotColumn}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{key}</th>)}{result.columns.map((column) => <th key={column}>{displayPivotColumn(column)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key}>{row[key] == null ? "" : String(row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
 }

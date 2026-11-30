@@ -361,6 +361,45 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task HoldUntilApproved_WithoutApproverRole_RefusesModelLoad()
+    {
+        // Without an approver role every approve and reject is refused, so the held events
+        // could never be released. This used to load.
+        var act = () => LoadModelAsync(
+            "main.widgets { emit-events: insert; hold-events: until-approved }",
+            ":root { outbox-table: main.__outbox }");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("hold-events").And.Contain("approver-role");
+    }
+
+    [Fact]
+    public async Task HoldEvents_OutboxWithoutHoldColumns_RefusesModelLoad()
+    {
+        await Exec("CREATE TABLE __outbox_plain (id INTEGER PRIMARY KEY, aggregate TEXT NOT NULL, op TEXT NOT NULL, payload TEXT NOT NULL, tenant TEXT NULL, created_at TEXT NOT NULL, dispatched_at TEXT NULL, attempts INTEGER NOT NULL DEFAULT 0, dead INTEGER NOT NULL DEFAULT 0)");
+        try
+        {
+            var plainEvents = () => LoadModelAsync(
+                "main.widgets { emit-events: insert }",
+                ":root { outbox-table: main.__outbox_plain }");
+            await plainEvents.Should().NotThrowAsync("control: an outbox without the hold columns serves unheld events");
+
+            // A held write parks its event with change_set_id and state; without those
+            // columns every held write failed at runtime instead of at load.
+            var held = () => LoadModelAsync(
+                "main.widgets { emit-events: insert; hold-events: until-window }",
+                ":root { outbox-table: main.__outbox_plain }");
+
+            (await held.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+                .Should().Contain("change_set_id").And.Contain("state").And.Contain("hold-events");
+        }
+        finally
+        {
+            await Exec("DROP TABLE IF EXISTS __outbox_plain");
+        }
+    }
+
+    [Fact]
     public async Task Undo_SuppressesHeldEvent_AndCompensatesEventReleasedThroughDispatcher()
     {
         var model = await LoadModelAsync(":root { outbox-table: main.__outbox }");
@@ -513,6 +552,35 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         (await release.ReleaseOnceAsync(afterExpiry)).Should().Be(0);
         (await ScalarAsync("SELECT group_concat(id) FROM (SELECT id FROM __outbox WHERE state='pending' ORDER BY id)")).Should().Be("122,123,124");
         (await CountAsync("change_sets", "id IN (120,121) AND state='held'")).Should().Be(2, "until-approved holds never expire into release");
+    }
+
+    // A host with deferrable tables but no CDC outbox (or an outbox without the deferred
+    // `state` column) has no parked events, but its change sets still end their hold: the
+    // timed pass releases an expired one, and an approval releases an until-approved one.
+    // Both used to return early, leaving every change set `held` forever.
+    [Fact]
+    public async Task NoHoldingOutbox_TimedReleaseAndApprovalStillEndTheHold()
+    {
+        var noOutbox = await LoadModelAsync();
+        await SeedChangeSetAsync(140, "main.widgets", 1, "update", "restore", "{\"id\":1}", "{\"id\":1}");
+        await Exec("UPDATE change_sets SET undo_window_expires_at='2020-01-01T00:00:00Z', tables='[\"main.widgets\"]' WHERE id=140");
+
+        (await new DeferredOutboxReleaseEngine(noOutbox, new SqliteDbConnFactory(ConnString))
+            .ReleaseOnceAsync(DateTimeOffset.Parse("2026-07-20T00:00:00Z"))).Should().Be(0, "no outbox parks events");
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id=140")).Should().Be("released",
+            "an expired change set leaves held even when no outbox parks its events");
+
+        var approvalModel = await LoadModelAsync(
+            "main.widgets { hold-events: until-approved; approval: enabled; approver-role: manager }");
+        await SeedChangeSetAsync(141, "main.widgets", 1, "update", "restore", "{\"id\":1}", "{\"id\":1}");
+        await Exec("UPDATE change_sets SET requester='requester', tenant='tenant-1', tables='[\"main.widgets\"]' WHERE id=141");
+
+        var approved = await new DeferredReviewQueue(approvalModel, new SqliteDbConnFactory(ConnString),
+                BuildMutationExecutor(approvalModel), new PolicyEvaluator())
+            .ApproveAsync(141, Reviewer("reviewer", "tenant-1"));
+
+        approved.Should().BeTrue("an approval releases the change set with no outbox configured");
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id=141")).Should().Be("released");
     }
 
     [Fact]

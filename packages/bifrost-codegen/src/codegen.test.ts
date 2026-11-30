@@ -351,26 +351,18 @@ describe("cli argv parsing", () => {
     const opts = parseArgs(["--proto-file", "schema.proto", "--out", "./gen"]);
     expect(opts.protoFile).toBe("schema.proto");
     expect(opts.outDir).toBe("./gen");
-    expect(opts.endpoint).toBeNull();
     expect(opts.help).toBe(false);
   });
 
-  it("parses --endpoint + repeatable --header", () => {
-    const opts = parseArgs([
-      "--endpoint",
-      "ws://localhost:5000/bifrost-ws",
-      "--header",
-      "Authorization=Bearer token",
-      "--header",
-      "X-Tenant=acme",
-      "--out",
-      "./gen",
-    ]);
-    expect(opts.endpoint).toBe("ws://localhost:5000/bifrost-ws");
-    expect(opts.headers).toEqual({
-      Authorization: "Bearer token",
-      "X-Tenant": "acme",
-    });
+  it("refuses --endpoint and --header, naming --proto-file", () => {
+    // --endpoint queried a `_proto` field the server never exposed; it failed on
+    // every run after connecting. It is refused up front with the replacement.
+    expect(() => parseArgs(["--endpoint", "ws://localhost:5000/bifrost-ws"])).toThrowError(
+      /--endpoint is not supported.*--proto-file/,
+    );
+    expect(() => parseArgs(["--header", "Authorization=Bearer token"])).toThrowError(
+      /--header is not supported.*--proto-file/,
+    );
   });
 
   it("recognises --help and -h", () => {
@@ -382,17 +374,13 @@ describe("cli argv parsing", () => {
     expect(() => parseArgs(["--nope"])).toThrowError(/unknown argument/);
   });
 
-  it("rejects malformed --header values", () => {
-    expect(() => parseArgs(["--header", "no-equals"])).toThrowError(/key=value/);
-  });
-
   it("requires a value for --out", () => {
     expect(() => parseArgs(["--out"])).toThrowError(/--out requires a value/);
   });
 
-  it("USAGE mentions both modes", () => {
+  it("USAGE names --proto-file and no longer offers --endpoint", () => {
     expect(USAGE).toContain("--proto-file");
-    expect(USAGE).toContain("--endpoint");
+    expect(USAGE).not.toContain("--endpoint");
   });
 });
 
@@ -556,14 +544,14 @@ describe("grant catalogue beside the proto output", () => {
     });
   });
 
-  it("--grants without --proto-file or --endpoint fails naming the flag", async () => {
+  it("--grants without --proto-file fails naming the flag", async () => {
     await withTempDir(async (dir) => {
       const grantsFile = join(dir, "response.json");
       await writeFile(grantsFile, JSON.stringify(POLICY_GRANTS), "utf8");
 
       const { code, stderr } = await runMain(["--grants", grantsFile, "--out", join(dir, "gen")]);
       expect(code).toBe(2);
-      expect(stderr).toMatch(/^error: --grants requires --proto-file or --endpoint/);
+      expect(stderr).toMatch(/^error: --grants requires --proto-file \(/);
     });
   });
 });

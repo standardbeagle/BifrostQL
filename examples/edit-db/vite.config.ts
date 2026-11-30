@@ -30,15 +30,15 @@ export default defineConfig(({ mode }) => ({
       fileName: (format) => `editor.${format}.${( format ==='umd' ? "c" : "")}js`,
     },
     rollupOptions: {
-      // Externalized packages are regular `dependencies` (not peerDependencies) of this
-      // package, so any real installer (npm/pnpm) pulls them in transitively for a consumer —
-      // the same pattern already relied on for @tanstack/react-query. Verified against both
-      // in-repo consumers (examples/host-edit-db, src/BifrostQL.UI/frontend): neither declares
-      // these packages directly, but their builds still resolve them, because the bundled dist
-      // file lives inside this package's own directory tree, so Node's node_modules walk-up
-      // finds them under examples/edit-db/node_modules regardless of the consumer's own deps.
-      // Bundling them instead would duplicate ~240KB (radix-ui + lucide-react + react-table +
-      // react-form) into every consumer bundle for no benefit.
+      // react and react-dom are peerDependencies: the consumer supplies the one React
+      // instance (a second copy breaks hooks), and both in-repo consumers
+      // (examples/host-edit-db, src/BifrostQL.UI/frontend) declare them. @tanstack/react-query
+      // is both a dependency and a peer, so the consumer's QueryClient is the one in context.
+      // The other externalized packages are regular `dependencies`: any real installer
+      // (npm/pnpm) pulls them in transitively, and the bundled dist file lives inside this
+      // package's directory tree, so Node's node_modules walk-up resolves them even though no
+      // consumer declares them. Bundling them instead would duplicate ~240KB (radix-ui +
+      // lucide-react + react-table + react-form) into every consumer bundle for no benefit.
       external: [
         'react',
         'react-dom',

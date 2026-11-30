@@ -53,7 +53,7 @@ public sealed class RawClaimTenantIsolationHttpTests : IAsyncLifetime
     private static readonly string[] Metadata =
     {
         ":root { tenant-context-key: org_id; history-table: main.__history; outbox-table: main.__outbox }",
-        "main.widgets { tenant-filter: org; deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; hold-events: until-approved }",
+        "main.widgets { tenant-filter: org; deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; hold-events: until-approved; approver-role: manager }",
         "main.orders { tenant-filter: org; approval: enabled; approver-role: manager }",
     };
 

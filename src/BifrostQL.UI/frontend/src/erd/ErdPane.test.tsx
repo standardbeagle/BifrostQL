@@ -1,23 +1,25 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState, type ComponentType } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ErdPane, GET_ERD_SCHEMA, normalizeErdSchema } from './ErdPane';
-import { layoutErd, mapSchemaToErd } from './model';
+import { layoutErd, mapSchemaToErd, schemaName } from './model';
 import type { ErdSchemaTable } from './types';
 vi.mock('@xyflow/react', async () => {
   return {
-    ReactFlow: ({ nodes, edges, nodeTypes, edgeTypes }: { nodes: Array<{ id: string; type: string; data: unknown }>; edges: Array<{ id: string; type?: string; data: unknown }>; nodeTypes: Record<string, ComponentType<{ data: unknown }> >; edgeTypes: Record<string, ComponentType<{ data: unknown; sourceX?: number; sourceY?: number; targetX?: number; targetY?: number }>> }) => <div>{nodes.map((node) => {
+    ReactFlow: ({ nodes, edges, nodeTypes, edgeTypes }: { nodes: Array<{ id: string; type: string; data: unknown }>; edges: Array<{ id: string; type?: string; data: unknown; label?: unknown }>; nodeTypes: Record<string, ComponentType<{ data: unknown }> >; edgeTypes: Record<string, ComponentType<{ data: unknown; label?: unknown; sourceX?: number; sourceY?: number; targetX?: number; targetY?: number }>> }) => <div>{nodes.map((node) => {
       const Node = nodeTypes[node.type];
       return <Node key={node.id} data={node.data} />;
     })}{edges.map((edge) => {
       const Edge = edgeTypes[edge.type ?? 'default'];
-      return <Edge key={edge.id} data={edge.data} sourceX={0} sourceY={0} targetX={100} targetY={100} />;
+      return <Edge key={edge.id} data={edge.data} label={edge.label} sourceX={0} sourceY={0} targetX={100} targetY={100} />;
     })}</div>,
     Background: () => null,
     Controls: () => null,
     MiniMap: () => null,
-    BaseEdge: () => null,
+    // Renders what React Flow's BaseEdge draws from its props: the path and,
+    // only when handed one, the label.
+    BaseEdge: ({ path, label }: { path: string; label?: React.ReactNode }) => <svg><path className="react-flow__edge-path" d={path} />{label ? <text data-testid="edge-label">{label}</text> : null}</svg>,
     EdgeLabelRenderer: ({ children }: { children: React.ReactNode }) => <>{children}</>,
     getBezierPath: () => ['M 0 0 L 100 100', 50, 50],
     // Surfaced as a testable element: React Flow drops every edge whose node
@@ -107,6 +109,62 @@ describe('ErdPane', () => {
 // That stub cannot fail: the shell pushes the URL, but the real editor routes
 // from a prop-seeded reducer and ignored it entirely. The honest version, with
 // the real Editor and the real React Flow renderer, is in ErdPane.live.test.tsx.
+
+/** The server's shape: polymorphic links live on the PARENT's multiJoins; dbName is the bare table name. */
+const polymorphicSchemaFixture: ErdSchemaTable[] = [{
+  schema: 'sales', dbName: 'posts', graphQlName: 'posts', labelColumn: 'id', primaryKeys: ['id'],
+  columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [],
+  multiJoins: [{ name: 'comments', fieldName: 'comments', sourceColumnNames: ['id'], destinationTable: 'comments', destinationColumnNames: ['commentable_id'], relationshipKind: 'polymorphic', isPolymorphic: true, polymorphicTypeColumn: 'commentable_type', polymorphicTypeValue: 'post' }],
+}, {
+  schema: 'sales', dbName: 'comments', graphQlName: 'comments', labelColumn: 'id', primaryKeys: ['id'],
+  columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [],
+}];
+
+describe('ErdPane relationships and export', () => {
+  it('draws a polymorphic link child to parent with its discriminator label', async () => {
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: polymorphicSchemaFixture }) };
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    await screen.findByTitle('Open comments in editor');
+
+    const graph = mapSchemaToErd(normalizeErdSchema(polymorphicSchemaFixture));
+    const poly = graph.edges.filter((edge) => edge.data?.kind === 'polymorphic');
+    expect(poly.map((edge) => [edge.source, edge.target])).toEqual([['comments', 'posts']]);
+    expect(poly[0].data?.columns).toBe('commentable_id → id');
+    // The label reaches the rendered edge, not just the edge object.
+    expect(screen.getAllByTestId('edge-label').map((el) => el.textContent)).toEqual(['polymorphic: commentable_type = post']);
+  });
+
+  it('clusters by the schema _dbSchema reports, not a dbName prefix', () => {
+    expect(GET_ERD_SCHEMA).toMatch(/_dbSchema \{ schema /);
+    const tables = normalizeErdSchema(polymorphicSchemaFixture);
+    expect(tables.map(schemaName)).toEqual(['sales', 'sales']);
+  });
+
+  it('exports the table cards, not only the edge layer', async () => {
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: polymorphicSchemaFixture }) };
+    const blobs: Blob[] = [];
+    const originalCreate = URL.createObjectURL;
+    URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:erd'; };
+    try {
+      const { container } = render(<div className="erd-canvas-host"><ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} /></div>);
+      await screen.findByTitle('Open comments in editor');
+      // What React Flow puts on the page: an SVG edge layer inside the viewport.
+      const viewport = document.createElement('div');
+      viewport.className = 'react-flow__viewport';
+      viewport.innerHTML = '<svg><path class="react-flow__edge-path" d="M 0 0 L 100 100"></path></svg>';
+      container.querySelector('.erd-canvas')!.appendChild(viewport);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }));
+      await waitFor(() => expect(blobs).toHaveLength(1));
+      const svg = await blobs[0].text();
+      expect(svg).toContain('>Posts<');
+      expect(svg).toContain('>Comments<');
+      expect(svg).toContain('d="M 0 0 L 100 100"');
+    } finally {
+      URL.createObjectURL = originalCreate;
+    }
+  });
+});
 
 describe('ErdPane initialFilter (Open in ERD)', () => {
   afterEach(cleanup);

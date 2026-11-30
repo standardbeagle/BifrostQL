@@ -6,7 +6,7 @@ namespace BifrostQL.Server.Resp
     /// <summary>
     /// The RESP hash commands (HGETALL/HGET) — a Bifrost row projected as a Redis field/value hash.
     /// Both REUSE the slice-2 single-row read path verbatim: the same key parser, the same composite-PK
-    /// mapping (<see cref="TableFilter.FromPrimaryKey"/>, never <c>[0]</c>), and the same
+    /// mapping (<see cref="Core.QueryModel.TableFilter.FromPrimaryKey"/>, never <c>[0]</c>), and the same
     /// <see cref="RespReadEngine.ResolveRowsAsync"/> call through <c>IQueryIntentExecutor</c> under the
     /// session identity — so tenant isolation, soft-delete and column policy run unconditionally and no
     /// new database path exists. They differ from GET only in the WIRE SHAPE of a found row (a hash
@@ -25,7 +25,7 @@ namespace BifrostQL.Server.Resp
     {
         /// <summary>The RESP2 null bulk (<c>$-1</c>) or the RESP3 Null (<c>_</c>), per the negotiated protocol.</summary>
         protected static RespValue NullValue(int protocol) =>
-            protocol == RespProtocol.Resp3 ? RespNull.Instance : RespValue.NullBulk;
+            RespValue.NullFor(protocol);
 
         /// <summary>Encodes one column value: its scalar text as a bulk string, or the protocol Null for a SQL NULL.</summary>
         protected static RespValue FieldValue(object? value, int protocol) =>

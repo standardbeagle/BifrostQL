@@ -71,6 +71,26 @@ public class PrometheusMetricValidationTests
     }
 
     [Fact]
+    public void Validate_ColumnCountSource_Throws()
+    {
+        // metric-count naming an existing column used to load and then fail every scrape:
+        // the planner can only express COUNT(*).
+        var model = DbModelTestFixture.Create()
+            .WithTable("orders", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("Id")
+                .WithColumn("Total", "decimal")
+                .WithMetadata(MetadataKeys.Metrics.Name, "orders_total")
+                .WithMetadata(MetadataKeys.Metrics.Count, "Total"))
+            .Build();
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(MetadataKeys.Metrics.Count).And.Contain("supports only");
+    }
+
+    [Fact]
     public void Validate_SumSourceMissingColumn_Throws()
     {
         var model = DbModelTestFixture.Create()

@@ -39,10 +39,9 @@ public sealed class DeferredOutboxReleaseEngine
 
     public async Task<int> ReleaseOnceAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
-        var outboxName = _model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
-        var outbox = string.IsNullOrWhiteSpace(outboxName) ? null : ModelTableReference.Find(_model, outboxName);
+        var outbox = HoldingOutbox();
         var changes = ModelTableReference.Find(_model, MetadataKeys.Deferred.ChangeSet.Table);
-        if (outbox is null || changes is null || !outbox.Columns.Any(c => string.Equals(c.ColumnName, DeferredOutboxColumns.State, StringComparison.OrdinalIgnoreCase)))
+        if (changes is null)
             return 0;
 
         await using var connection = _connections.GetConnection();
@@ -67,19 +66,30 @@ public sealed class DeferredOutboxReleaseEngine
 
     public async Task<int> ReleaseAsync(long changeSetId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
-        var outboxName = _model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
-        var outbox = string.IsNullOrWhiteSpace(outboxName) ? null : ModelTableReference.Find(_model, outboxName);
+        var outbox = HoldingOutbox();
         var changes = ModelTableReference.Find(_model, MetadataKeys.Deferred.ChangeSet.Table);
-        if (outbox is null || changes is null) return 0;
+        if (changes is null) return 0;
         await using var connection = _connections.GetConnection();
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var d = _connections.Dialect;
         var update = $"UPDATE {d.TableReference(changes.TableSchema, changes.DbName)} SET {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@released, {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.AppliedAt)}=@now WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id AND {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@held";
         if (await ExecuteAsync(connection, transaction, update, new() { ["released"] = "released", ["now"] = now, ["id"] = changeSetId, ["held"] = "held" }, cancellationToken) != 1) { await transaction.RollbackAsync(CancellationToken.None); return 0; }
-        var released = await ReleaseEventsAsync(connection, transaction, outbox, changeSetId, cancellationToken);
+        var released = outbox is null ? 0 : await ReleaseEventsAsync(connection, transaction, outbox, changeSetId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return released;
+    }
+
+    // The outbox that parks deferred events: the configured CDC outbox when it carries the
+    // deferred state column, else null. A host without one still has change sets whose hold
+    // must end (expiry or approval); it just has no parked events to release with them.
+    private IDbTable? HoldingOutbox()
+    {
+        var outboxName = _model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
+        var outbox = string.IsNullOrWhiteSpace(outboxName) ? null : ModelTableReference.Find(_model, outboxName);
+        return outbox is not null && outbox.Columns.Any(c => string.Equals(c.ColumnName, DeferredOutboxColumns.State, StringComparison.OrdinalIgnoreCase))
+            ? outbox
+            : null;
     }
 
     private async Task<int> ReleaseEventsAsync(DbConnection connection, DbTransaction transaction, IDbTable outbox, object id, CancellationToken ct)
@@ -125,7 +135,7 @@ public sealed class DeferredOutboxReleaseEngine
     // Claims the candidates that are still held and releases the parked events of exactly the
     // change sets this transaction claimed: one UPDATE each, not two per change set. A candidate
     // an undo claimed in between is no longer held, so neither it nor its events move.
-    private async Task<int> ClaimAndReleaseAsync(DbConnection connection, DbTransaction transaction, IDbTable changes, IDbTable outbox,
+    private async Task<int> ClaimAndReleaseAsync(DbConnection connection, DbTransaction transaction, IDbTable changes, IDbTable? outbox,
         IReadOnlyList<object> candidates, DateTimeOffset now, CancellationToken ct)
     {
         var d = _connections.Dialect;
@@ -146,6 +156,8 @@ public sealed class DeferredOutboxReleaseEngine
         // longer held and keeps its events parked.
         var claim = $"UPDATE {changesRef} SET {stateColumn}=@released, {appliedColumn}=@now WHERE {idColumn} IN ({ids}) AND {stateColumn}=@held";
         await ExecuteAsync(connection, transaction, claim, values, ct);
+        if (outbox is null)
+            return 0; // No outbox parks events on this host: the claim is the whole release.
 
         // Events of the candidates that are now released. A change set released by an earlier
         // pass has no parked events left, and an undone one is not released, so this moves the

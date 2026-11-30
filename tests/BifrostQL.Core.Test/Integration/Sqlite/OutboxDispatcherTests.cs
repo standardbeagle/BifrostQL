@@ -416,6 +416,78 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Subscription_FullBatchOfRoutedAwayRows_RunsTheNextPassAtOnce()
+    {
+        // A batch made entirely of rows the subscription routes to nobody (wrong tenant) is
+        // stamped in full. Those rows used every batch slot, so more are likely queued: the
+        // next pass must run at once, not after the poll interval (which drained a backlog of
+        // filtered rows at one batch per 5 s).
+        var subscriptionModel = await new DbModelLoader(_factory, new MetadataLoader(new[]
+        {
+            "main.widgets { emit-events: insert,update,delete }",
+            ":root { outbox-table: main.__outbox; subscription-tables: main.widgets; subscription-tenant: tenant-x }",
+        })).LoadAsync();
+        await SeedWidgetWithTenantAsync(1, "tenant-y", """{"id":1,"name":"a"}""");
+        await SeedWidgetWithTenantAsync(2, "tenant-y", """{"id":2,"name":"b"}""");
+        await SeedWidgetWithTenantAsync(3, "tenant-y", """{"id":3,"name":"c"}""");
+
+        var sink = new ScriptedSink(EventDeliveryResult.Delivered);
+        var outcome = await OutboxDispatcher.DrainOnceAsync(
+            subscriptionModel, _factory, sink, logger: null, batchSize: 2, maxAttempts: 5, CancellationToken.None);
+
+        sink.ReceivedSubjects.Should().BeEmpty("every row in the batch is out of the subscription's tenant");
+        outcome.Delivered.Should().Be(0);
+        outcome.Consumed.Should().Be(2, "both rows of the batch were stamped without delivery");
+        OutboxDispatcher.NextDelay(outcome, batchSize: 2, () => 0.5)
+            .Should().Be(TimeSpan.Zero, "a full batch of consumed rows means more rows are queued");
+    }
+
+    [Fact]
+    public async Task RunAsync_ModelWithoutOutbox_KeepsPolling_AndDrainsAfterAReloadAddsOne()
+    {
+        // The first model the host resolves has no outbox-table. A later reload (schema or
+        // metadata change resets the path cache) adds one. The loop must still be running to
+        // drain it; it used to return for good on the first outbox-less pass.
+        var noOutboxModel = await new DbModelLoader(_factory, new MetadataLoader(Array.Empty<string>())).LoadAsync();
+        await SeedRowAsync(1);
+
+        var loads = 0;
+        var firstLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cache = new BifrostQL.Core.Schema.PathCache<GraphQL.Inputs>();
+        cache.AddLoader("/graphql", () =>
+        {
+            var model = Interlocked.Increment(ref loads) == 1 ? noOutboxModel : _model;
+            firstLoad.TrySetResult();
+            return Task.FromResult(new GraphQL.Inputs(new Dictionary<string, object?>
+            {
+                ["model"] = model,
+                ["connFactory"] = _factory,
+            }));
+        });
+
+        var deliveredOnce = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sink = new ScriptedSink(_ =>
+        {
+            deliveredOnce.TrySetResult();
+            return EventDeliveryResult.Delivered;
+        });
+        using var cts = new CancellationTokenSource();
+        var dispatcher = new OutboxDispatcher(cache, sink, jitter: () => 0.0);
+        var run = dispatcher.RunAsync(cts.Token);
+
+        await firstLoad.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        cache.ResetAll(); // the reload: the next pass resolves the outbox-bearing model
+
+        var finished = await Task.WhenAny(deliveredOnce.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+        cts.Cancel();
+        await run;
+
+        finished.Should().BeSameAs(deliveredOnce.Task,
+            "the loop must survive an outbox-less model and drain the outbox a reload adds");
+        loads.Should().BeGreaterThan(1, "the dispatcher re-resolved the model after the reset");
+    }
+
+    [Fact]
     public async Task SkipsAlreadyDispatchedAndDeadRows()
     {
         // A dead row and an already-dispatched row are ineligible; only the pending one drains.

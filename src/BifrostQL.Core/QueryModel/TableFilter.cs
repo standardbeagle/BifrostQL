@@ -376,10 +376,12 @@ namespace BifrostQL.Core.QueryModel
         {
             var sqlOp = dialect.GetOperator(op);
             var values = ((value as IEnumerable<object?>) ?? Array.Empty<object?>()).ToArray();
-            if (values.Length < 2)
+            if (values.Length != 2)
                 // Fewer than two bounds cannot form a BETWEEN. Falling through to the
                 // default comparison would emit `col BETWEEN @p` with the whole array
                 // bound to one parameter — malformed SQL surfacing as an opaque 500.
+                // More than two is refused too: silently using the first two would run
+                // a different query than the caller wrote.
                 throw new BifrostExecutionError(
                     $"Operator '{op}' requires exactly two values (lower and upper bound); got {values.Length}.");
 
@@ -411,7 +413,9 @@ namespace BifrostQL.Core.QueryModel
         /// (built by <see cref="Modules.TableFilterFactory.Equals"/> /
         /// <see cref="Modules.TableFilterFactory.IsNull"/>), a single
         /// <c>column &lt;&gt; value</c> inequality (the policy self-deny rule's
-        /// <c>self-column _neq {user_id}</c>), and an AND of such filters (built
+        /// <c>self-column _neq {user_id}</c>), a single <c>column IN (values)</c>
+        /// (an array-claim <c>auto-filter</c>, <see cref="Modules.TableFilterFactory.In"/>),
+        /// and an AND of such filters (built
         /// by the transformer wraps when more than one transformer contributes a
         /// filter). Any other shape — OR, joins, other operators — throws
         /// <see cref="BifrostExecutionError"/> because no mutation transformer
@@ -436,9 +440,9 @@ namespace BifrostQL.Core.QueryModel
             // self-deny rule's TableFilterBuilder.Compare(_neq).
             if (FilterType == FilterType.Join && Next is { Next: null })
             {
-                if (Next.RelationName is not (FilterOperators.Eq or FilterOperators.Neq))
+                if (Next.RelationName is not (FilterOperators.Eq or FilterOperators.Neq or FilterOperators.In))
                     throw new BifrostExecutionError(
-                        "Mutation additional filter only supports equality or inequality comparisons.");
+                        "Mutation additional filter only supports equality, inequality or IN comparisons.");
 
                 return GetSingleFilterParameterized(
                     dialect, parameters, table: null, field: ColumnName, op: Next.RelationName, value: Next.Value);
@@ -599,7 +603,7 @@ namespace BifrostQL.Core.QueryModel
 
         /// <summary>
         /// Resolves a filter column against a relationship's parent table, tolerant of
-        /// both name spaces exactly like the leaf <see cref="RenderParts"/> path: user
+        /// both name spaces exactly like the leaf <see cref="RenderParts(SqlBuildContext, string?, JoinAliasAllocator)"/> path: user
         /// filters key by GraphQL name, security transformers by raw DB name. Returns
         /// the resolved column so callers use its <c>DbName</c> in SQL (renamed columns
         /// broke when the raw GraphQL name was emitted) and its <c>DataType</c> for

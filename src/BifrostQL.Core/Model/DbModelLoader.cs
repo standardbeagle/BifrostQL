@@ -128,7 +128,7 @@ namespace BifrostQL.Model
         /// <summary>
         /// Produces a copy of a read table with fresh per-build mutable state:
         /// a copied metadata dictionary, copied columns (each with its own
-        /// metadata), and empty link dictionaries that <see cref="DbModel.FromTables"/>
+        /// metadata), and empty link dictionaries that <see cref="DbModel.FromTables(List{DbTable}, IMetadataLoader, IReadOnlyCollection{DbForeignKey}, IDictionary{string, IDictionary{string, object?}}?)"/>
         /// will repopulate. Immutable identity (names, schema, keys) is shared.
         /// </summary>
         private static DbTable CloneForBuild(DbTable source)

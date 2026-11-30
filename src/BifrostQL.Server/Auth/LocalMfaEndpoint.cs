@@ -11,8 +11,9 @@ namespace BifrostQL.Server.Auth
     /// The TOTP second-factor endpoints of local auth, under <see cref="LocalAuthOptions.MfaPath"/>.
     /// Mapped by <c>UseBifrostLocalAuth</c> when <see cref="LocalAuthOptions.MfaKeyRef"/> is set.
     /// Every one is a POST with a JSON body (a cross-site form post cannot reach them), and every
-    /// presented code is counted by <see cref="LocalMfaRateLimiter"/> before it is checked, refused
-    /// while the account is locked, counted toward the lockout when wrong, and audited.
+    /// presented code (and every enrollment start) is counted by <see cref="LocalMfaRateLimiter"/> before
+    /// it is checked, refused while the account is locked, counted toward the lockout when wrong, and
+    /// audited; a refusal over the rate windows is audited too.
     ///
     /// <list type="bullet">
     /// <item><c>/verify</c> <c>{challenge, code | recoveryCode}</c>: login step two. Spends the
@@ -82,11 +83,20 @@ namespace BifrostQL.Server.Auth
             return (string.IsNullOrEmpty(code) ? null : code, string.IsNullOrEmpty(recoveryCode) ? null : recoveryCode);
         }
 
-        private static bool Admit(HttpContext context, string account)
+        /// <summary>
+        /// Counts the attempt against the MFA rate windows. Over either cap, answers 429 and audits
+        /// the refusal as a failed <see cref="AuthAuditKind.MfaFailed"/> with reason
+        /// <see cref="AuthAuditReasons.RateLimited"/> (PCI DSS 10.2.1.4), naming
+        /// <paramref name="subjectId"/> when the account is known (never a ticket or code).
+        /// </summary>
+        private static async Task<bool> AdmitAsync(HttpContext context, string account, string? subjectId)
         {
             if (context.RequestServices.GetRequiredService<LocalMfaRateLimiter>()
                 .TryAttempt(ProtocolSourceKey.Of(LocalAuthEndpoint.RemoteEndPoint(context)), account))
                 return true;
+            await context.RequestServices.GetRequiredService<LocalAuthAudit>().RecordAsync(LocalAuthEndpoint.Now(context),
+                AuthAuditKind.MfaFailed, AuthAuditOutcome.Failure, subjectId, null, LocalAuthEndpoint.SourceIp(context),
+                AuthAuditReasons.RateLimited, context.RequestAborted).ConfigureAwait(false);
             context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             return false;
         }
@@ -137,7 +147,7 @@ namespace BifrostQL.Server.Auth
 
             var challengeHash = LocalSessionId.Hash(request.Challenge);
             var challenge = await state.GetMfaChallengeAsync(challengeHash, ct).ConfigureAwait(false);
-            if (!Admit(context, challenge?.UserId ?? challengeHash))
+            if (!await AdmitAsync(context, challenge?.UserId ?? challengeHash, challenge?.UserId).ConfigureAwait(false))
                 return;
 
             var account = challenge is null || !mfa.IsUsable(challenge, now)
@@ -276,6 +286,10 @@ namespace BifrostQL.Server.Auth
             var now = LocalAuthEndpoint.Now(context);
             var ct = context.RequestAborted;
             var userId = signedIn.Account.State.UserId;
+            // Each call writes a fresh pending secret: bounded by the same per-source and
+            // per-account windows as the code-checking endpoints.
+            if (!await AdmitAsync(context, userId, userId).ConfigureAwait(false))
+                return;
             var offer = await context.RequestServices.GetRequiredService<LocalMfaService>()
                 .StartEnrollmentAsync(userId, signedIn.Account.Identity.Email ?? userId, now, ct).ConfigureAwait(false);
             if (offer is null)
@@ -311,7 +325,7 @@ namespace BifrostQL.Server.Auth
                 return;
             var account = signedIn.Account;
             var userId = account.State.UserId;
-            if (!Admit(context, userId))
+            if (!await AdmitAsync(context, userId, userId).ConfigureAwait(false))
                 return;
             var now = LocalAuthEndpoint.Now(context);
             var sourceIp = LocalAuthEndpoint.SourceIp(context);
@@ -383,7 +397,7 @@ namespace BifrostQL.Server.Auth
                 await context.Response.WriteAsJsonAsync(new { error = "mfa_not_enabled" }, ct).ConfigureAwait(false);
                 return null;
             }
-            if (!Admit(context, userId))
+            if (!await AdmitAsync(context, userId, userId).ConfigureAwait(false))
                 return null;
             var now = LocalAuthEndpoint.Now(context);
             var sourceIp = LocalAuthEndpoint.SourceIp(context);

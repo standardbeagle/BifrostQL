@@ -102,7 +102,8 @@ public sealed class ApprovalDecisionService
         IDictionary<string, object?> approverContext, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(reason))
-            throw new ArgumentException("A rejection reason is required.", nameof(reason));
+            // Client input (the GraphQL `reason` argument): refuse with client-safe text.
+            throw new BifrostExecutionError("A rejection reason is required.");
         var row = await LoadAsync(pendingChangeId, approverContext, cancellationToken);
         Authorize(row, approverContext);
         await TransitionAsync(pendingChangeId, PendingChangeStore.StateRejected,
@@ -166,16 +167,18 @@ public sealed class ApprovalDecisionService
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             throw PendingChangeNotFound();
-        // The four-eyes check needs the requester: a row without one cannot be decided.
-        if (reader.IsDBNull(3))
-            throw new BifrostExecutionError("The pending change is missing its requester identity.");
+        var requester = reader.IsDBNull(3) ? null : reader.GetString(3);
         var row = new PendingRow(
-            reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+            reader.GetString(0), reader.GetString(1), reader.GetString(2), requester!,
             reader.IsDBNull(4) ? null : reader.GetValue(4)?.ToString(),
             reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetString(6),
             reader.IsDBNull(9) ? null : reader.GetValue(9)?.ToString());
         if (!IsDecidableFromTenant(row, deciderContext))
             throw PendingChangeNotFound();
+        // After the tenant check, so an outsider cannot tell a requester-less row from a
+        // missing one. The four-eyes check needs the requester: a row without one cannot be decided.
+        if (requester is null)
+            throw new BifrostExecutionError("The pending change is missing its requester identity.");
         return row;
     }
 

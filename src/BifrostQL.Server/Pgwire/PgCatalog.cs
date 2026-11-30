@@ -76,6 +76,11 @@ namespace BifrostQL.Server.Pgwire
             new PgCatalogType(PgTypeMap.OidTimestamp, "timestamp", "timestamp without time zone", 8),
             new PgCatalogType(PgTypeMap.OidNumeric, "numeric", "numeric", -1),
             new PgCatalogType(PgTypeMap.OidUuid, "uuid", "uuid", 16),
+            new PgCatalogType(PgTypeMap.OidBytea, "bytea", "bytea", -1),
+            new PgCatalogType(PgTypeMap.OidJson, "json", "json", -1),
+            new PgCatalogType(PgTypeMap.OidJsonb, "jsonb", "jsonb", -1),
+            new PgCatalogType(PgTypeMap.OidTime, "time", "time without time zone", 8),
+            new PgCatalogType(PgTypeMap.OidTimestamptz, "timestamptz", "timestamp with time zone", 8),
         };
 
         private static readonly IReadOnlyDictionary<int, PgCatalogType> TypesByOid =

@@ -280,10 +280,12 @@ jobs:
 
     runs-on: ubuntu-latest
 
-    # id-token: write lets NuGet/login request the OIDC token.
+    # id-token: write lets NuGet/login request the OIDC token; actions: write starts
+    # npm-publish.yml.
     permissions:
       contents: read
       id-token: write
+      actions: write
 
     steps:
       - uses: actions/checkout@v7
@@ -427,19 +429,9 @@ jobs:
             src/BifrostQL.Tool; do
             dotnet nuget push "$project/bin/Release/*.nupkg" --source "nuget.org" -k "$NUGET_API_KEY" --skip-duplicate --no-symbols
           done
-      - name: Install frontend deps
-        run: pnpm install --frozen-lockfile
-      - name: set editor version
-        run: pnpm --dir examples/edit-db version 0.4.${{ github.run_number }} --no-git-tag-version
-      - name: build editor
-        run: pnpm --dir examples/edit-db build
       - name: publish npm package
-        # npm (not pnpm) publishes: it exchanges the job's OIDC token through npm trusted
-        # publishing and attaches provenance; NPM_TOKEN is only the fallback.
-        working-directory: examples/edit-db
-        run: |
-          echo "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}" > ~/.npmrc
-          npm --version
-          npm publish --access public
+        # npm trusted publishing for @standardbeagle/edit-db names npm-publish.yml, so the
+        # tag hands the version to that workflow instead of publishing from this job.
+        run: gh workflow run npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.4.${{ github.run_number }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}

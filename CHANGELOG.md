@@ -46,7 +46,7 @@ On `main` after v0.4.33; not yet on NuGet.
 
 ## 0.4.33 — 2026-11-30 (set-based operation deltas and batch fixes)
 
-Tag `v0.4.33` · NuGet `0.4.867` · npm `@bifrostql/react` and `@bifrostql/types` unchanged at `0.4.1`
+Tag `v0.4.33` · NuGet `0.4.867` · npm `@bifrostql/react` and `@bifrostql/types` unchanged at `0.4.1` · npm `@standardbeagle/edit-db` `0.4.867` (published 2026-12-01, after the npm publish moved to trusted publishing)
 
 ### Breaking
 
@@ -67,7 +67,7 @@ Tag `v0.4.33` · NuGet `0.4.867` · npm `@bifrostql/react` and `@bifrostql/types
 
 ## 0.4.32 — 2026-11-29 (.NET 11 and doc-verified fixes)
 
-Tag `v0.4.32` · NuGet `0.4.858` · npm `@bifrostql/react` and `@bifrostql/types` unchanged at `0.4.1`
+Tag `v0.4.32` · NuGet `0.4.858` · npm `@bifrostql/react` and `@bifrostql/types` unchanged at `0.4.1` · npm `@standardbeagle/edit-db` not published (expired token); its changes ship in `0.4.867`
 
 ### Added
 

@@ -47,7 +47,7 @@
   "license": "ISC",
   "repository": {
     "type": "git",
-    "url": "https://github.com/standardbeagle/bifrost",
+    "url": "git+https://github.com/standardbeagle/BifrostQL.git",
     "directory": "packages/bifrost-codegen"
   }
 }

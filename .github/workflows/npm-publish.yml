@@ -18,6 +18,11 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # id-token lets pnpm publish through npm trusted publishing (OIDC) when the package
+    # names this workflow as its trusted publisher; NPM_TOKEN is the fallback.
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@v7

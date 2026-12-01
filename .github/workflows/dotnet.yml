@@ -434,6 +434,12 @@ jobs:
       - name: build editor
         run: pnpm --dir examples/edit-db build
       - name: publish npm package
+        # npm (not pnpm) publishes: it exchanges the job's OIDC token through npm trusted
+        # publishing and attaches provenance; NPM_TOKEN is only the fallback.
+        working-directory: examples/edit-db
         run: |
-          echo "//registry.npmjs.org/:_authToken=${{secrets.NPM_TOKEN}}" > ~/.npmrc
-          pnpm --dir examples/edit-db publish --access public --no-git-checks
+          echo "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}" > ~/.npmrc
+          npm --version
+          npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

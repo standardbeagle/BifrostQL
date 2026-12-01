@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.33; not yet on NuGet.
 
+### Packages
+
+- **npm `@bifrostql/types` and `@bifrostql/react` 0.4.2** (published 2026-12-01, signed with provenance): the client fixes and dependency updates on `main` since 0.4.1. `@bifrostql/react` 0.4.2 depends on `@bifrostql/types` 0.4.2. npm packages now publish through npm trusted publishing instead of a stored token.
+
 ## 0.4.33 — 2026-11-30 (set-based operation deltas and batch fixes)
 
 Tag `v0.4.33` · NuGet `0.4.867` · npm `@bifrostql/react` and `@bifrostql/types` unchanged at `0.4.1` · npm `@standardbeagle/edit-db` `0.4.867` (published 2026-12-01, after the npm publish moved to trusted publishing)

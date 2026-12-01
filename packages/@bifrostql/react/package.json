@@ -7,7 +7,7 @@
   "author": "BifrostQL",
   "repository": {
     "type": "git",
-    "url": "https://github.com/standardbeagle/bifrost.git",
+    "url": "git+https://github.com/standardbeagle/BifrostQL.git",
     "directory": "packages/@bifrostql/react"
   },
   "keywords": [

@@ -18,8 +18,8 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    # id-token lets pnpm publish through npm trusted publishing (OIDC) when the package
-    # names this workflow as its trusted publisher; NPM_TOKEN is the fallback.
+    # id-token lets npm publish through npm trusted publishing (OIDC): the package
+    # names this workflow as its trusted publisher. No token is stored.
     permissions:
       contents: read
       id-token: write
@@ -53,10 +53,8 @@ jobs:
 
       - name: Publish
         # npm (not pnpm) publishes: it exchanges the job's OIDC token through npm trusted
-        # publishing and attaches provenance; NPM_TOKEN is only the fallback.
+        # publishing and attaches provenance.
         working-directory: examples/edit-db
         run: |
           npm --version
           npm publish --access public --loglevel verbose
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

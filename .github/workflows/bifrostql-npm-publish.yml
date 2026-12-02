@@ -20,8 +20,8 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    # id-token lets pnpm publish through npm trusted publishing (OIDC) once each package
-    # names this workflow as its trusted publisher; NPM_TOKEN is the fallback.
+    # id-token lets pnpm publish through npm trusted publishing (OIDC): each package
+    # names this workflow as its trusted publisher. No token is stored.
     permissions:
       contents: read
       id-token: write
@@ -68,10 +68,6 @@ jobs:
 
       - name: Publish types
         run: pnpm --dir packages/@bifrostql/types publish --access public --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish react
         run: pnpm --dir packages/@bifrostql/react publish --access public --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

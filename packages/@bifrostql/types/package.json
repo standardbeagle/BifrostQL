@@ -21,16 +21,16 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "check": "tsc -p tsconfig.json --noEmit",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node node_modules/typescript-7/bin/tsc -p tsconfig.json",
+    "check": "node node_modules/typescript-7/bin/tsc -p tsconfig.json --noEmit",
+    "typecheck": "node node_modules/typescript-7/bin/tsc -p tsconfig.json --noEmit",
     "lint": "eslint . --report-unused-disable-directives --max-warnings 0",
     "format": "prettier --check .",
     "format:fix": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "ts": "tsc -p tsconfig.json"
+    "ts": "node node_modules/typescript-7/bin/tsc -p tsconfig.json"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -39,6 +39,7 @@
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
     "typescript": "^5.9.3",
+    "typescript-7": "npm:typescript@7.0.2",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
   },

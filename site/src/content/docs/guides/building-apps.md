@@ -80,7 +80,6 @@ do the rest:
 - `useBifrostBatch` writes many rows across a document in one transaction.
 - `usePolicy` tells the UI what the caller may see and do, so navigation and buttons follow the same
   policy the server enforces.
-
 - `BifrostTable` renders a full data grid from `useBifrostTable`: theming (pass your design tokens),
   inline editing, CSV export and row actions. A grid screen is usually about 100 lines of JSX, most of it
   column and action settings.

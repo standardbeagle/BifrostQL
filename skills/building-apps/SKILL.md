@@ -47,7 +47,7 @@ integration points, not how an app is built.
    with tests that sign in as each role and check reads and writes per table and sensitive column.
    Planning cuts work by layer (data layer, components, generic screens, bespoke screens), not by user
    story.
-6. **Generate the UI that repeats.** Data grids are `BifrostTable` (from `@bifrostql/react`) themed with
+7. **Generate the UI that repeats.** Data grids are `BifrostTable` (from `@bifrostql/react`) themed with
    the app's design tokens (`ThemeTokens`, `table-theme.ts`): about 100 lines of JSX per grid, mostly
    column and action settings. Forms and detail screens are generic components over `_dbSchema` and the
    hooks, configured per table. Hand-write only screens that are really different.

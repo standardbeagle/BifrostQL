@@ -607,7 +607,8 @@ and mutation hooks apply by construction:
   example `IPAddress.Any`) and enable TLS or place a TLS-terminating proxy in
   front of it.
 - **`UNAUTHENTICATED` (`The request could not be authenticated.`) on `list` or
-  any RPC:** Register an authentication scheme (`AddAuthentication().AddJwtBearer(...)`),
+  any RPC:** Register an authentication scheme (`AddAuthentication().AddJwtBearer(...)`,
+  or a [`JwtSettings:Bearer`](/BifrostQL/guides/authentication/#from-configuration-jwtsettingsbearer) section),
   call `app.UseAuthentication()` before `await app.MapBifrostGrpcAsync()`, send
   `authorization: Bearer <token>`, and confirm the token's issuer is mapped so
   `IBifrostAuthContextFactory` produces a non-empty user context.

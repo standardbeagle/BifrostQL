@@ -425,7 +425,42 @@ A self-hosted deployment can start with local DB-backed login and add Google or 
 
 BifrostQL also supports OAuth2/OIDC via raw JWT bearer tokens, without the cookie re-issue path.
 
-### 1. Configure JWT settings
+### From configuration: `JwtSettings:Bearer`
+
+A `JwtSettings:Bearer` section makes `AddBifrostQL` register bearer-token validation itself, with no host code. A request carrying `Authorization: Bearer ...` is authenticated by the token; any other request by the login cookie, so the OIDC or local login keeps working on the same host:
+
+```json
+{
+  "JwtSettings": {
+    "Bearer": {
+      "Authority": "https://login.microsoftonline.com/<tenant-id>/v2.0",
+      "Audience": "api://<api-client-id>",
+      "Mapper": "microsoft365"
+    }
+  },
+  "BifrostQL": {
+    "DisableAuth": false
+  }
+}
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `Authority` | this or `SigningKey` | The OpenID provider that signs the tokens. Its discovery document supplies the signing keys and, unless `Issuer` is set, the issuer. Must be an absolute `https` URL. |
+| `Issuer` | with `SigningKey` | The `iss` a token must carry. Optional with `Authority`. |
+| `Audience` | yes | The `aud` a token must carry. |
+| `SigningKey` | this or `Authority` | **Tests and development only.** A shared HS256 key (UTF-8, at least 32 bytes) instead of the provider's keys. Startup logs a warning when it is set. |
+| `Mapper` | no | `google` or `microsoft365`: registers that claim mapper for the bearer issuer (`Issuer`, else `Authority` without a trailing `/`), as `JwtSettings:Mapper` does for the OIDC login. |
+
+Every token must be signed, unexpired, from the issuer and for the audience. A missing `Audience`, neither or both of `Authority` and `SigningKey`, an `http` authority, a short key, a key with no `Issuer`, or an unknown `Mapper` stops startup with an `InvalidOperationException` naming the key. The section is checked even when `BifrostQL:DisableAuth` is `true`, but registered only when auth is on.
+
+A bearer token goes through the same identity mapping as the OIDC login. When the token's `iss` has a mapper (from `Bearer:Mapper`, from `JwtSettings:Mapper` when the bearer issuer is the OIDC `Authority`, or from `AddBifrostOidcClaimMappers`), the mapper projects it; when no mapper is registered at all, the token is read through the local claim shape (`sub` as the subject); when mappers are registered but none matches the token's issuer, the request is refused with `403`. Omit `Bearer:Mapper` when the bearer issuer is the OIDC `Authority`: `JwtSettings:Mapper` already covers it, and naming the issuer twice stops startup. A bearer request is never issued a session cookie. The gRPC listener, the binary WebSocket and the other HTTP mounts read the same authenticated principal; pgwire, RESP and LDAP authenticate on their own wire protocols and are unaffected.
+
+With this section, do not also call `AddJwtBearer()` for the default `Bearer` scheme: the scheme would be registered twice and startup fails. The reference host (`BifrostQL.Host`) skips its own bearer wiring when the section is present.
+
+### In code
+
+#### 1. Configure JWT settings
 
 Add your identity provider settings to `appsettings.json`:
 
@@ -441,7 +476,7 @@ Add your identity provider settings to `appsettings.json`:
 }
 ```
 
-### 2. Wire up authentication middleware
+#### 2. Wire up authentication middleware
 
 Add JWT bearer authentication before BifrostQL in your `Program.cs`:
 

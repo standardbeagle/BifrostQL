@@ -126,6 +126,12 @@ namespace BifrostQL.Server
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return false;
             }
+            // A bearer token is read afresh on every request: BifrostContext maps it through the same
+            // mapper. Re-issuing it as a session cookie would hand an API caller (or the browser a
+            // script-held token runs in) a cookie that authenticates later requests on its own.
+            if (JwtBearerSettings.HasBearerHeader(context.Request))
+                return true;
+
             var normalized = LocalAuthEndpoint.BuildPrincipal(identity);
 
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, normalized)

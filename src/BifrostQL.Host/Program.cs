@@ -64,7 +64,10 @@ builder.Services.AddBifrostQL(options =>
 // interactive login still issues a session cookie. (Previously a second AddAuthentication in
 // AddBifrostQL clobbered the JWT default, so Bearer clients got an OIDC 302 instead of a 401,
 // and UseAuthentication ran twice.)
-if (jwtConfig.Exists() && authEnabled)
+// A JwtSettings:Bearer section makes AddBifrostQL register the bearer scheme and its own
+// bearer-or-cookie selector; registering "Bearer" again here would fail startup with
+// "Scheme already exists". Without the section this host keeps binding JwtSettings itself.
+if (jwtConfig.Exists() && authEnabled && !jwtConfig.GetSection("Bearer").Exists())
 {
     builder.Services.AddAuthentication(options =>
     {

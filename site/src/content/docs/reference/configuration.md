@@ -62,8 +62,13 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `BifrostQL:Chat:BaseUrl` | string | none | Optional absolute `https` base URL for Anthropic-Messages-compatible gateways |
 | `BifrostQL:Chat:SystemPrompt` | string | none | Optional system prompt prepended to every chat completion |
 | `BifrostQL:DevIdentity` | string | none | Development/demo-only subject stamped on every request in `BifrostQL.Host`. Refuses to start outside the `Development` and `ChatDemo` environments |
-| `JwtSettings` | object | *required when auth is on* | JWT bearer and OIDC settings (`Authority`, `Audience`, `ClientId`, `ClientSecret`, `Scopes`, `Callback`, `ClaimsIssuer`, `Mapper`). When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is absent, startup throws `ArgumentOutOfRangeException` |
+| `JwtSettings` | object | *required when auth is on* | JWT bearer and OIDC settings (`Authority`, `Audience`, `ClientId`, `ClientSecret`, `Scopes`, `Callback`, `ClaimsIssuer`, `Mapper`, `Bearer`). When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is absent, startup throws `ArgumentOutOfRangeException` |
 | `JwtSettings:Mapper` | string | none | OIDC claim mapper for the issuer `JwtSettings:Authority` names: `google` or `microsoft365` (case-insensitive). Any other value, or a `Mapper` with no `Authority`, stops startup with `InvalidOperationException`. See [OIDC providers](/BifrostQL/guides/authentication/#oidc-providers-microsoft-365-and-google) |
+| `JwtSettings:Bearer:Authority` | string | none | OpenID provider whose discovery document supplies the bearer-token signing keys and issuer. Absolute `https` URL. Set this or `SigningKey`. The `Bearer` section makes `AddBifrostQL` register bearer-token validation and a bearer-or-cookie selector. See [JWT bearer tokens](/BifrostQL/guides/authentication/#from-configuration-jwtsettingsbearer) |
+| `JwtSettings:Bearer:Issuer` | string | from `Authority` | The `iss` a bearer token must carry. Required with `SigningKey` |
+| `JwtSettings:Bearer:Audience` | string | *required in the section* | The `aud` a bearer token must carry |
+| `JwtSettings:Bearer:SigningKey` | string | none | Tests and development only: shared HS256 key, at least 32 bytes, instead of `Authority`. Logs a startup warning |
+| `JwtSettings:Bearer:Mapper` | string | none | `google` or `microsoft365`: claim mapper for the bearer issuer. Omit when the bearer issuer is `JwtSettings:Authority` and `JwtSettings:Mapper` is set |
 | `Cors:AllowedOrigins` | string[] | none | Allowed CORS origins in non-Development environments in `BifrostQL.Host` |
 | `Cdc:NatsUrl` | string | none | NATS server URL for the CDC outbox dispatcher; takes precedence over `Cdc:WebhookUrl` when both are set. See [Delivery](/BifrostQL/guides/cdc-events/#delivery) |
 | `Cdc:WebhookUrl` | string | none | Absolute HTTP(S) webhook URL for the CDC outbox dispatcher |
@@ -419,6 +424,7 @@ Without `--config`, the command reads `bifrostql.json` from the current director
 At host startup and model load, misconfiguration raises an exception instead of falling back:
 
 - Missing `JwtSettings` when `BifrostQL:DisableAuth` is `false` throws `ArgumentOutOfRangeException`: `GraphQL auth is enabled and JwtSettings is missing from config`.
+- A `JwtSettings:Bearer` section that cannot validate tokens safely (no `Audience`, neither or both of `Authority` and `SigningKey`, an `http` authority, a key under 32 bytes or with no `Issuer`, an unknown `Mapper`) throws `InvalidOperationException` naming the key.
 - A malformed metadata rule string throws `ArgumentException` naming the offending rule.
 - An unrecognized key, wrong scope, missing column, or invalid value throws `ModelConfigValidationException` listing every problem under `Invalid BifrostQL metadata configuration:`.
 

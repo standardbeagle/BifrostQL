@@ -49,6 +49,9 @@ internal sealed class OidcTestProvider : HttpMessageHandler
     /// <summary>The nonce the handler put in the authorization request, echoed into the id_token.</summary>
     public string? Nonce { get; set; }
 
+    /// <summary>Whether the discovery document names an end_session_endpoint (Google's does not).</summary>
+    public bool PublishesEndSession { get; set; } = true;
+
     public OpenIdConnectConfiguration Configuration()
     {
         var configuration = new OpenIdConnectConfiguration
@@ -57,7 +60,7 @@ internal sealed class OidcTestProvider : HttpMessageHandler
             AuthorizationEndpoint = AuthorizationEndpoint,
             TokenEndpoint = TokenEndpoint,
             UserInfoEndpoint = UserInfoEndpoint,
-            EndSessionEndpoint = EndSessionEndpoint,
+            EndSessionEndpoint = PublishesEndSession ? EndSessionEndpoint : null,
         };
         configuration.SigningKeys.Add(SigningKey);
         return configuration;
@@ -194,7 +197,8 @@ internal sealed class OidcTestHost : IAsyncDisposable
     public static async Task<OidcTestHost> StartAsync(
         OidcTestProvider provider,
         IDictionary<string, string?>? jwtSettings = null,
-        Action<WebApplication>? routes = null)
+        Action<WebApplication>? routes = null,
+        Action<IServiceCollection, string>? services = null)
     {
         var host = new OidcTestHost();
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -229,10 +233,19 @@ internal sealed class OidcTestHost : IAsyncDisposable
             .BindConnectionString($"Data Source={host._dbPath}")
             .BindProvider("sqlite"));
         provider.Attach(builder.Services);
+        services?.Invoke(builder.Services, $"Data Source={host._dbPath}");
         host.App = builder.Build();
-        host.App.UseBifrostQL();
-        routes?.Invoke(host.App);
-        await host.App.StartAsync();
+        try
+        {
+            host.App.UseBifrostQL();
+            routes?.Invoke(host.App);
+            await host.App.StartAsync();
+        }
+        catch
+        {
+            await host.DisposeAsync();
+            throw;
+        }
         return host;
     }
 

@@ -601,6 +601,15 @@ namespace BifrostQL.Server
             if (isAuthEnabled && configuredMapper is { } mapperPair)
                 BifrostServiceCollectionExtensions.AddOidcIssuerMappers(services, new[] { mapperPair });
 
+            // JwtSettings:Bearer registers bearer-token validation. Parsed whenever the section is
+            // bound, like Mapper, so a section that cannot validate tokens safely fails startup.
+            var bearer = BifrostQL.Server.Auth.JwtBearerSettings.FromConfiguration(jwtConfig);
+            if (isAuthEnabled && bearer is { Mapper: { } bearerMapper })
+                BifrostServiceCollectionExtensions.AddOidcIssuerMappers(services, new[]
+                {
+                    new KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>(bearer.MapperIssuer!, bearerMapper),
+                });
+
             if (isAuthEnabled && jwtConfig is not null)
             {
                 var scopes = new HashSet<string>() { "openid" };
@@ -616,13 +625,20 @@ namespace BifrostQL.Server
                 services.AddAuthentication();
                 services.PostConfigure<AuthenticationOptions>(options =>
                 {
+                    // With JwtSettings:Bearer the default is the bearer-or-cookie selector, so one
+                    // host answers both a bearer header and the login cookie. A cookie default
+                    // (AddBifrostLocalAuth sets one) is what the selector does for every request
+                    // without a bearer header, so it gives way to the selector too.
                     var hostDefault = options.DefaultScheme ?? CookieAuthenticationDefaults.AuthenticationScheme;
+                    if (bearer is not null && hostDefault == CookieAuthenticationDefaults.AuthenticationScheme)
+                        hostDefault = BifrostQL.Server.Auth.JwtBearerSettings.SelectorScheme;
                     options.DefaultAuthenticateScheme ??= hostDefault;
                     options.DefaultChallengeScheme ??= hostDefault;
                     // The OIDC login always signs in to the cookie, whatever the host's default.
                     options.DefaultSignInScheme ??= CookieAuthenticationDefaults.AuthenticationScheme;
                 });
                 AddCookieScheme(services);
+                bearer?.Register(services);
                 services
                     .AddAuthentication()
                     .AddOpenIdConnect("oauth2", options =>

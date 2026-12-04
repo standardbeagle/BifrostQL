@@ -36,6 +36,8 @@ That's a complete GraphQL API. Every table, every column, every relationship. Qu
 
 (`DisableAuth: true` is for local development. With auth on, which is the default, startup requires a `JwtSettings` section. See [Authentication](#authentication).)
 
+**Building a product on it?** Start with [Building an App on BifrostQL](https://dev.standardbeagle.com/BifrostQL/guides/building-apps/): your backend is the schema plus metadata, with no API code.
+
 ## What It Does
 
 - **Reads your database schema, builds a GraphQL API.** Add a table or column, restart, and the field appears with the correct type and validation. No code generation. No mapping files.

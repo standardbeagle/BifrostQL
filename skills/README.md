@@ -11,6 +11,10 @@ Add a skill as `skills/<name>/SKILL.md` (plus any support files). It becomes
 visible to all three agents at once — never author a skill inside a single
 tool's directory, or it silently stops being cross-agent.
 
+Skills:
+
+- `building-apps/` — how to design and build a product on BifrostQL (schema + metadata, no API code).
+
 Related repo-level guidance lives at the root: `AGENTS.md` (authority),
 `SKILLS.md` (architecture guide), `SKILL.md` (exact-filename loader shim).
 

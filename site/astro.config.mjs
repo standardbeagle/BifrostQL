@@ -65,6 +65,7 @@ export default defineConfig({
 					label: 'Getting Started',
 					items: [
 						{ label: 'Installation & Setup', slug: 'getting-started' },
+						{ label: 'Building an App on BifrostQL', slug: 'guides/building-apps' },
 						{ label: 'Connect a Database', slug: 'getting-started/connect-a-database' },
 						{ label: 'App Schemas', slug: 'getting-started/app-schemas' },
 						{ label: 'Example Projects', slug: 'getting-started/examples' },

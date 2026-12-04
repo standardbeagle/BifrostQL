@@ -3,6 +3,10 @@
 This file exists for agent skill loaders that discover project guidance by the
 exact filename `SKILL.md`.
 
+**Building an app on BifrostQL** (a spec, plan or code for a product that uses it)? Read
+`skills/building-apps/SKILL.md` first: BifrostQL is the app's backend (schema + metadata), and an app
+writes no API code. The guides below are for changing BifrostQL itself.
+
 Use these repo guides together:
 
 - `AGENTS.md` for maintainer constraints, generated-output boundaries, package

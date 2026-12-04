@@ -181,6 +181,48 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
+    // ---- Undoing an insert never cascades through rows written since ----
+
+    [SkippableFact]
+    public async Task UndoInsert_OfAProjectWithEntriesTrackedSince_IsRefused_AndKeepsTheEntries()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        // entries.project_id is ON DELETE CASCADE: deleting the project deletes the entries.
+        var changeSet = await BatchAsync("projects",
+            Insert(new() { ["id"] = 2, ["name"] = "untouched" }),
+            Insert(new() { ["id"] = 1, ["name"] = "imported" }));
+        await ExecAsync("INSERT INTO entries (id, project_id, minutes) VALUES (100, 1, 30), (101, 1, 45)");
+
+        var result = await UndoAsync(changeSet);
+
+        ShouldBe(result, changeSet, 1, Conflict("projects", 1, BifrostExecutionError.ForeignKeyViolationCode));
+        (await CountAsync("entries", "project_id = 1")).Should().Be(2, "the time tracked since the import survives the undo");
+        (await CountAsync("projects", "id = 1")).Should().Be(1);
+        (await CountAsync("projects", "id = 2")).Should().Be(0, "a row nothing references is still undone");
+        (await StateAsync(changeSet)).Should().Be("partial");
+    }
+
+    [SkippableFact]
+    public async Task UndoInsert_OfAParentAndTheChildItImportedWithIt_UndoesBoth_ButNotOneAddedSince()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        // Project 2 references project 1 and came in the same change set: its delete replays
+        // first, so project 1 is unreferenced by the time its own delete runs.
+        var together = await BatchAsync("projects",
+            Insert(new() { ["id"] = 1, ["name"] = "parent" }),
+            Insert(new() { ["id"] = 2, ["parent_id"] = 1, ["name"] = "child" }));
+
+        (await UndoAsync(together)).Should().Be(new DeferredUndoResult(together, 2, 0, false));
+        (await CountAsync("projects", "1=1")).Should().Be(0);
+
+        // Control: the same parent, referenced by a project added outside the change set.
+        var alone = await BatchAsync("projects", Insert(new() { ["id"] = 3, ["name"] = "parent" }));
+        await ExecAsync("INSERT INTO projects (id, parent_id, name) VALUES (4, 3, 'added since')");
+
+        ShouldBe(await UndoAsync(alone), alone, 0, Conflict("projects", 3, BifrostExecutionError.ForeignKeyViolationCode));
+        (await CountAsync("projects", "id IN (3, 4)")).Should().Be(2);
+    }
+
     // ---- helpers ----
 
     protected DeferredUndoConflict Conflict(string table, long id, string reason)
@@ -273,7 +315,7 @@ public sealed class SqliteDeferredUndoDialectTests : DeferredUndoDialectTestBase
 
     protected override string CreateTablesDdl => """
         CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
-        CREATE TABLE projects (id INTEGER PRIMARY KEY, client_id INTEGER NULL REFERENCES clients(id), name TEXT NOT NULL, note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE projects (id INTEGER PRIMARY KEY, client_id INTEGER NULL REFERENCES clients(id), parent_id INTEGER NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INTEGER NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE undo_history (id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL, changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL);
         CREATE TABLE change_sets (id INTEGER PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TEXT NOT NULL, requester TEXT NULL, tenant TEXT NULL, tables TEXT NOT NULL, created_at TEXT NOT NULL, applied_at TEXT NULL, reversed_at TEXT NULL);
@@ -306,7 +348,7 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
 
     protected override string CreateTablesDdl => """
         CREATE TABLE clients (id INT PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, version INT NOT NULL DEFAULT 1);
-        CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), name TEXT NOT NULL, note TEXT NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE undo_history (id SERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT, changed_at TIMESTAMPTZ NOT NULL, before TEXT, after TEXT, changed_columns TEXT);
         CREATE TABLE change_sets (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TIMESTAMPTZ NOT NULL, requester TEXT, tenant TEXT, tables TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, applied_at TIMESTAMPTZ, reversed_at TIMESTAMPTZ);

@@ -310,7 +310,7 @@ rolled back alone and the rows already undone stay undone. A set with any such r
 | `reason` | The row's inverse was refused because |
 |---|---|
 | `CONFLICT` | The row changed since the write (its concurrency token moved), is gone, is outside the caller's tenant or policy scope, or a re-inserted row collides with a unique key |
-| `FOREIGN_KEY_VIOLATION` | Other rows reference the row an undone insert would delete, or a re-inserted row references one that is gone |
+| `FOREIGN_KEY_VIOLATION` | Other rows still reference the row an undone insert would delete (checked before the delete, see below), or a re-inserted row references one that is gone |
 | `CHECK_VIOLATION` | The restored values break a `CHECK` constraint |
 | `EXCLUSION_VIOLATION` | The restored row overlaps another under an exclusion constraint (PostgreSQL) |
 | `VALIDATION_FAILED` | A trigger refused it with a code listed in `db-error-passthrough` |
@@ -332,6 +332,18 @@ rolled back alone and the rows already undone stay undone. A set with any such r
   }
 }
 ```
+
+Undoing an insert deletes the row, and a database would cascade that delete through
+`ON DELETE CASCADE` (or `SET NULL`) children written since: undoing a project import would
+delete the time entries tracked against the project, and the token cannot see it because the
+project itself never changed. So before it deletes an inserted row, the undo checks every
+table with a foreign key to it, and while any row there still references it, the row is left
+in place as a `FOREIGN_KEY_VIOLATION` conflict. Rows the same change set inserted do not
+block it: they replay first, newest first, so they are already gone. The check counts the
+foreign keys in the model (database constraints and declared app-schema keys, not
+name-based relationships) to tables in the model, sees every row regardless of tenant or
+policy, and runs just before the delete, so a referencing row written in the instant between
+the two is not seen.
 
 `table` is the schema-qualified table and `key` the row's primary key as a JSON object, both
 as the change set recorded them. To reverse a conflicted row, resolve the cause (for example,

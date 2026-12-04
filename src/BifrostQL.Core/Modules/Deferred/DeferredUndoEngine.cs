@@ -94,6 +94,12 @@ public sealed class DeferredUndoEngine
                     undone++;
                     continue;
                 }
+                if (string.Equals(delta.InverseOp, "delete", StringComparison.Ordinal)
+                    && await IsStillReferencedAsync(delta, cancellationToken))
+                {
+                    conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ForeignKeyViolationCode));
+                    continue;
+                }
                 var result = await _mutations.ExecuteAsync(ToInverseIntent(delta, userContext), cancellationToken);
                 // Every inverse must report exactly one affected row. A null count
                 // has no success semantics; zero includes policy/tenant narrowing,
@@ -373,6 +379,57 @@ public sealed class DeferredUndoEngine
             if (!string.Equals(Convert.ToString(actual), Convert.ToString(pair.Value), StringComparison.Ordinal)) return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// True when a row of any table holding a foreign key to the inserted row still references it.
+    /// Undoing an insert deletes the row, and the database would then cascade that delete (or set
+    /// the reference to NULL) through rows written since: undoing a project import would delete
+    /// the time entries tracked against it. The concurrency token cannot see that, because the
+    /// project itself never changed. So the undo of an insert is refused, as a
+    /// <c>FOREIGN_KEY_VIOLATION</c> conflict, while anything references the row. Rows the same
+    /// change set inserted are no obstacle: inverses replay newest first, so they are already
+    /// gone, unless their own undo was refused, in which case this one must be refused too.
+    /// <para>Only foreign keys the model knows count (database constraints and declared
+    /// app-schema keys, not name-based guesses), and only to tables in the model. The probe runs
+    /// on its own connection just before the inverse delete, so a referencing row written in
+    /// between is not seen.</para>
+    /// </summary>
+    private async Task<bool> IsStillReferencedAsync(Delta delta, CancellationToken cancellationToken)
+    {
+        var table = FindTable(delta.Table);
+        var row = DeserializeObject(delta.AfterImage, "post-write image");
+        var d = _connections.Dialect;
+        foreach (var link in table.MultiLinks.Values)
+        {
+            if (link.RelationshipKind != TableLinkRelationshipKind.ForeignKey
+                || !string.Equals(link.ParentTable.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(link.ParentTable.DbName, table.DbName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            await using var connection = _connections.GetConnection();
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            var predicates = new List<string>();
+            var nullReference = false;
+            for (var i = 0; i < link.ChildIds.Count; i++)
+            {
+                // A NULL parent value is never referenced.
+                if (!row.TryGetValue(link.ParentIds[i].ColumnName, out var value) || value is null)
+                {
+                    nullReference = true;
+                    break;
+                }
+                var name = $"@ref{i}";
+                predicates.Add($"{d.EscapeIdentifier(link.ChildIds[i].ColumnName)}={DbParameterBinder.ComparisonPlaceholder(d, name, link.ChildIds[i].DataType, value)}");
+                Add(command, name, value);
+            }
+            if (nullReference)
+                continue;
+            command.CommandText = $"SELECT CASE WHEN EXISTS (SELECT 1 FROM {d.TableReference(link.ChildTable.TableSchema, link.ChildTable.DbName)} WHERE {string.Join(" AND ", predicates)}) THEN 1 ELSE 0 END";
+            if (Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 1)
+                return true;
+        }
+        return false;
     }
 
     private async Task SettleHeldEventsAsync(long changeSetId, CancellationToken cancellationToken)

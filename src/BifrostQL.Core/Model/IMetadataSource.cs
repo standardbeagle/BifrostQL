@@ -331,6 +331,9 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Model.MaxQueryRows,
             MetadataKeys.Model.MutationForms,
             MetadataKeys.Model.DbErrorPassthrough,
+            // The PostgreSQL channel whose NOTIFY reloads the schema (a miscased key must be
+            // flagged, not leave the host silently never reloading).
+            MetadataKeys.Model.SchemaReloadChannel,
             MetadataKeys.Policy.Default,
             MetadataKeys.Policy.AdminRole,
             MetadataKeys.Policy.ExtraGrants,

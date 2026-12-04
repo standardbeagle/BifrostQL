@@ -18,6 +18,7 @@ public sealed class DbModelTestFixture
     private readonly List<EavConfig> _eavConfigs = new();
     private readonly Dictionary<string, object?> _modelMetadata = new();
     private ITypeMapper? _typeMapper;
+    private ISqlDialect? _dialect;
 
     public static DbModelTestFixture Create() => new();
 
@@ -29,6 +30,13 @@ public sealed class DbModelTestFixture
     public DbModelTestFixture WithTypeMapper(ITypeMapper typeMapper)
     {
         _typeMapper = typeMapper;
+        return this;
+    }
+
+    /// <summary>Sets the dialect the model reports (defaults to none), for checks model load makes per dialect.</summary>
+    public DbModelTestFixture WithDialect(ISqlDialect dialect)
+    {
+        _dialect = dialect;
         return this;
     }
 
@@ -175,6 +183,7 @@ public sealed class DbModelTestFixture
             model.EavConfigs = _eavConfigs;
         if (_typeMapper != null)
             model.TypeMapper = _typeMapper;
+        model.Dialect = _dialect;
         return model;
     }
 
@@ -299,6 +308,7 @@ public sealed class DbModelTestFixture
         private readonly Dictionary<string, DbTable> _tablesByGraphQlName;
 
         public ITypeMapper TypeMapper { get; set; } = AnsiSqlTypeMapper.Instance;
+        public ISqlDialect? Dialect { get; set; }
 
         public TestDbModel(Dictionary<string, DbTable> tables, Dictionary<string, object?>? modelMetadata = null)
         {

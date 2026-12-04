@@ -980,6 +980,21 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string DbErrorPassthrough = "db-error-passthrough";
 
+            /// <summary>
+            /// Model-level PostgreSQL notification channel that reloads the schema, such as
+            /// <c>:root { schema-reload-channel: bifrost_schema }</c>. Each host listens on the
+            /// channel over a connection of its own, so a migration that runs
+            /// <c>NOTIFY bifrost_schema</c> makes every instance reload its schema without a
+            /// restart. After a lost connection the host reconnects with backoff and reloads once,
+            /// because a notification sent while it was away is lost. The name is lowercase letters,
+            /// digits and underscores, starting with a letter or underscore, at most 63 characters,
+            /// so the unquoted name in <c>NOTIFY</c> matches it. PostgreSQL only: model load
+            /// refuses the key on SQL Server, MySQL and SQLite.
+            /// <para>Parsed by <c>SchemaReloadChannel.Parse</c>, which ModelConfigValidator calls at
+            /// load and the channel listener calls each time an endpoint's model is published.</para>
+            /// </summary>
+            public const string SchemaReloadChannel = "schema-reload-channel";
+
             /// <summary>Model-level toggle for generic table query fields.</summary>
             public const string EnableGenericTable = "enable-generic-table";
 

@@ -62,6 +62,39 @@ namespace BifrostQL.Core.Model
         /// strictly opt-in per provider.
         /// </summary>
         Resolvers.BulkBatch.IBulkBatchExecutor? BulkBatchExecutor => null;
+
+        /// <summary>
+        /// The provider's notification listener (PostgreSQL <c>LISTEN</c>), or null when the
+        /// database has no notification channels. The schema reload channel
+        /// (<c>schema-reload-channel</c>) listens through it.
+        /// </summary>
+        IDbNotificationListener? NotificationListener => null;
+    }
+
+    /// <summary>
+    /// Waits for notifications on a database channel over a dedicated connection.
+    /// </summary>
+    public interface IDbNotificationListener
+    {
+        /// <summary>
+        /// Opens a dedicated, unpooled connection, subscribes it to <paramref name="channel"/>,
+        /// awaits <paramref name="onListening"/> once the subscription is in place, then calls
+        /// <paramref name="onNotification"/> for every notification on the channel. Runs until
+        /// <paramref name="cancellationToken"/> is cancelled (throws
+        /// <see cref="OperationCanceledException"/>) or the connection is lost (throws the
+        /// driver's exception). A notification sent while no connection is listening is lost; the
+        /// caller decides what to do after it reconnects. Every <paramref name="keepAlive"/> of
+        /// silence the connection is probed, so a peer that vanished without closing the socket is
+        /// noticed.
+        /// </summary>
+        /// <param name="channel">A channel name already validated as a plain identifier.</param>
+        /// <param name="onListening">Called once per connection, after the subscription.</param>
+        /// <param name="onNotification">Called per notification; must not block.</param>
+        /// <param name="keepAlive">Longest silence before the connection is probed.</param>
+        /// <param name="cancellationToken">Stops listening and closes the connection.</param>
+        Task ListenAsync(
+            string channel, Func<Task> onListening, Action onNotification, TimeSpan keepAlive,
+            CancellationToken cancellationToken);
     }
 
     /// <summary>

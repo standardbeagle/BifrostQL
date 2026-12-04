@@ -42,6 +42,9 @@ public sealed class PostgresDbConnFactory : IDbConnFactory
     public Core.Resolvers.BulkBatch.IBulkBatchExecutor? BulkBatchExecutor => PostgresBulkBatchExecutor.Instance;
 
     /// <inheritdoc />
+    public IDbNotificationListener? NotificationListener => new PostgresNotificationListener(_connectionString);
+
+    /// <inheritdoc />
     public async Task<string[]> ListDatabasesAsync(CancellationToken cancellationToken = default)
     {
         var builder = new NpgsqlConnectionStringBuilder(_connectionString) { Database = "postgres" };

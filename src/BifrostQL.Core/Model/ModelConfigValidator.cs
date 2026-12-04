@@ -94,6 +94,14 @@ namespace BifrostQL.Core.Model
                 }
                 try
                 {
+                    Schema.SchemaReloadChannel.FromModel(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Model.SchemaReloadChannel}]: {ex.Message}");
+                }
+                try
+                {
                     Schema.SchemaGenerator.IsRawSqlEnabled(model);
                 }
                 catch (InvalidOperationException ex)

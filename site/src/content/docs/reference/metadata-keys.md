@@ -25,7 +25,7 @@ rule whose selector matches no table or column is not checked, because no object
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **178** built-in keys: 48 at model scope, 105 at table scope and 43 at column scope (a key can be valid at more than one scope).
+Model load accepts **179** built-in keys: 49 at model scope, 105 at table scope and 43 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -252,6 +252,7 @@ Model load accepts **178** built-in keys: 48 at model scope, 105 at table scope 
 | `default-limit` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. An omitted `limit` returns 100 rows, capped by `max-query-rows`. |
 | `max-query-rows` | model | Model-level ceiling on rows a single query may return, set in the `:root` rule of the host's `BifrostQL:Metadata`: `:root { max-query-rows: 10000 }`. Clamps the no-limit sentinel (`limit: -1`) and any explicit limit above the ceiling, on the root query and on every nested collection (per parent for paged collections), so no client can materialize an unbounded table read. The value must be an integer of at least 2; anything else, including 1, refuses model load. The ceiling is 10000 when the key is absent or its value is blank. |
 | `mutation-forms` | model | Model-level list of the write forms every table's generated mutation surface offers, among `insert`, `update`, `upsert`, `delete`, `sync`, `save`, `delta`, `_primaryKey` and `batch`. An unlisted form's argument, field and input types are not in the schema. Absent, every form is offered. Server-side writes are not affected. |
+| `schema-reload-channel` | model | Model-level PostgreSQL notification channel that reloads the schema, such as `:root { schema-reload-channel: bifrost_schema }`. Each host listens on the channel over a connection of its own, so a migration that runs `NOTIFY bifrost_schema` makes every instance reload its schema without a restart. After a lost connection the host reconnects with backoff and reloads once, because a notification sent while it was away is lost. The name is lowercase letters, digits and underscores, starting with a letter or underscore, at most 63 characters, so the unquoted name in `NOTIFY` matches it. PostgreSQL only: model load refuses the key on SQL Server, MySQL and SQLite. |
 
 ### Operation id
 

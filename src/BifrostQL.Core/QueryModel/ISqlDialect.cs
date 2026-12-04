@@ -52,6 +52,15 @@ public interface ISqlDialect
     string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences) => null;
 
     /// <summary>
+    /// The statement that subscribes the current connection to the notification channel
+    /// <paramref name="channel"/> (PostgreSQL <c>LISTEN "channel"</c>, the name quoted through
+    /// <see cref="EscapeIdentifier"/>), or null when the database has no notification channels.
+    /// Used by <c>schema-reload-channel</c>, whose model-load check refuses a dialect that
+    /// answers null.
+    /// </summary>
+    string? ListenStatement(string channel) => null;
+
+    /// <summary>
     /// Generates the ORDER BY, OFFSET, and LIMIT/FETCH clauses for pagination.
     /// SQL Server uses OFFSET/FETCH NEXT syntax (requires ORDER BY).
     /// PostgreSQL, MySQL, and SQLite use LIMIT/OFFSET syntax.

@@ -104,6 +104,10 @@ public abstract class SqlDialectBase : ISqlDialect
     /// Server override it.</remarks>
     public virtual string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences) => null;
 
+    /// <inheritdoc />
+    /// <remarks>Null here: only PostgreSQL has <c>LISTEN</c>/<c>NOTIFY</c>, and it overrides it.</remarks>
+    public virtual string? ListenStatement(string channel) => null;
+
     /// <summary>
     /// <c>SELECT * FROM schema.fn(p1, p2)</c>, the call shape PostgreSQL and SQL Server share
     /// for a table function. The overriding dialects delegate here.

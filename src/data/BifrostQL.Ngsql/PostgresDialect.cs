@@ -20,6 +20,9 @@ public sealed class PostgresDialect : StandardConcatDialectBase
         => SelectFromTableFunction(schema, functionName, parameterReferences);
 
     /// <inheritdoc />
+    public override string? ListenStatement(string channel) => $"LISTEN {EscapeIdentifier(channel)}";
+
+    /// <inheritdoc />
     public override RawSqlValidationResult ValidateReadOnlySql(string sql) => RawSqlValidator.Validate(sql);
 
     /// <inheritdoc />

@@ -76,6 +76,13 @@ public sealed class MutationTransformResult
     internal WriteScopeGuard.InsertedRowCheck? InsertedRowCheck { get; init; }
 
     /// <summary>
+    /// Set by <see cref="PolicyMutationTransformer"/> on an update that writes a
+    /// <c>policy-self-deny</c> column: the rule the wrap enforces after the chain
+    /// (<see cref="SelfDenyGuard"/>). Only the engine sets it.
+    /// </summary>
+    internal SelfDenyRule? SelfDeny { get; init; }
+
+    /// <summary>
     /// Every single-row insert path calls this right after its INSERT and before the
     /// in-transaction hooks: a row outside the caller's write scope throws <c>ACCESS_DENIED</c>,
     /// rolling the write back. No-op when the table has no write scope for this caller.
@@ -358,6 +365,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         StateTransitionInfo? stateTransition = null;
         var conflictOnNoRows = false;
         WriteScopeGuard.InsertedRowCheck? insertedRowCheck = null;
+        SelfDenyRule? selfDeny = null;
 
         foreach (var transformer in _transformers)
         {
@@ -388,6 +396,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
 
             stateTransition ??= result.StateTransition;
             conflictOnNoRows |= result.ConflictOnNoRows;
+            selfDeny ??= result.SelfDeny;
         }
 
         // A workflow transition's write lands only while the row still holds the state the step
@@ -399,6 +408,24 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             var stateFilter = TableFilterFactory.Equals(table, guard.StateColumn, guard.FromState);
             combinedFilter = combinedFilter == null ? stateFilter : CombineFilters(combinedFilter, stateFilter);
             conflictOnNoRows = true;
+        }
+
+        // policy-self-deny: judged after the chain, under every filter the chain put on the
+        // update, so the caller's own row is refused ACCESS_DENIED while a row the caller cannot
+        // see stays the zero-row no-op. Before the write scope, whose probe then reads the row
+        // under "not the caller's own row" too.
+        if (errors.Length == 0 && currentType == MutationType.Update && selfDeny is not null)
+        {
+            var outcome = await SelfDenyGuard.EvaluateAsync(table, selfDeny, currentData, combinedFilter, context);
+            if (outcome.Denied)
+            {
+                errors = new[] { SelfDeny.DeniedMessage };
+                errorCode = Resolvers.BifrostExecutionError.AccessDeniedCode;
+            }
+            else
+            {
+                combinedFilter = combinedFilter == null ? outcome.Filter : CombineFilters(combinedFilter, outcome.Filter);
+            }
         }
 
         // policy-write-scope: judged last, against the data the chain settled on and under the

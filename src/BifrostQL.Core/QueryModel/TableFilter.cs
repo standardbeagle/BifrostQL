@@ -106,9 +106,11 @@ namespace BifrostQL.Core.QueryModel
         /// </summary>
         /// <summary>
         /// A predicate the mutation path renders itself (the write-scope check, whose membership
-        /// subquery no column/operator node can express). It renders only through
-        /// <see cref="RenderForMutation"/>, with the statement's own parameter collection, so its
-        /// values are bound parameters like every other node's. Engine-built only.
+        /// subquery no column/operator node can express, and the self-deny rule's
+        /// <c>(col IS NULL OR col &lt;&gt; @uid)</c>). It renders through
+        /// <see cref="RenderForMutation"/>, or an unaliased single-table filtered update, with the
+        /// statement's own parameter collection, so its values are bound parameters like every
+        /// other node's. Engine-built only.
         /// </summary>
         internal static TableFilter MutationPredicate(Func<ISqlDialect, SqlParameterCollection, ParameterizedSql> render) =>
             new()
@@ -428,8 +430,7 @@ namespace BifrostQL.Core.QueryModel
         /// a single <c>column = value</c> / <c>column IS NULL</c> equality
         /// (built by <see cref="Modules.TableFilterFactory.Equals"/> /
         /// <see cref="Modules.TableFilterFactory.IsNull"/>), a single
-        /// <c>column &lt;&gt; value</c> inequality (the policy self-deny rule's
-        /// <c>self-column _neq {user_id}</c>), a single <c>column IN (values)</c>
+        /// <c>column &lt;&gt; value</c> inequality, a single <c>column IN (values)</c>
         /// (an array-claim <c>auto-filter</c>, <see cref="Modules.TableFilterFactory.In"/>),
         /// and an AND of such filters (built
         /// by the transformer wraps when more than one transformer contributes a
@@ -500,8 +501,15 @@ namespace BifrostQL.Core.QueryModel
             if (FilterType == FilterType.Search)
                 return RenderSearchParts(ctx, alias);
 
+            // A write-path predicate reads the table's columns unqualified, so it renders only
+            // where the statement reads the one table without an alias: a filtered set-update.
             if (MutationRenderer is not null)
-                throw new BifrostExecutionError("A write-scope predicate renders only on a keyed write.");
+            {
+                if (!string.IsNullOrEmpty(alias))
+                    throw new BifrostExecutionError("A write-path predicate renders only on a single-table write.");
+                var rendered = MutationRenderer(dialect, parameters);
+                return new FilterParts("", $"({rendered.Sql})", rendered.Parameters.ToList());
+            }
 
             if (Next == null)
             {

@@ -105,9 +105,11 @@ public sealed class RowCapabilityProviderTests
         var table = TestTable("policy-actions: update, delete; policy-self-deny: profile_id; policy-admin-role: admin");
         var provider = new RowCapabilityProvider();
 
-        var own = await Compute(provider, table, Row(user: 1, profile: 5), Caller(userId: 1));
-        var colleague = await Compute(provider, table, Row(user: 2, profile: 5), Caller(userId: 1));
-        var adminOwn = await Compute(provider, table, Row(user: 1, profile: 5), Admin(userId: 1));
+        // The read projects SelfDeny.RenderNotOwnRow as 1/0 (no projection when the caller has
+        // no user id); the provider reads it rather than comparing in C#.
+        var own = await Compute(provider, table, NotOwnRow(Row(user: 1, profile: 5), 0), Caller(userId: 1));
+        var colleague = await Compute(provider, table, NotOwnRow(Row(user: 2, profile: 5), 1), Caller(userId: 1));
+        var adminOwn = await Compute(provider, table, NotOwnRow(Row(user: 1, profile: 5), 0), Admin(userId: 1));
         var missing = await Compute(provider, table, Row(user: 2, profile: 5), Caller(userId: null));
 
         own.Update.Should().BeFalse("self-deny excludes the caller's own row from update");
@@ -123,8 +125,8 @@ public sealed class RowCapabilityProviderTests
         var table = TestTable("policy-row-scope: user_id = {user_id}; policy-actions: update, delete; policy-self-deny: profile_id");
         var provider = new RowCapabilityProvider();
 
-        var own = await Compute(provider, table, Row(user: 1, profile: 5), Caller(userId: 1));
-        var colleague = await Compute(provider, table, Row(user: 2, profile: 5), Caller(userId: 1));
+        var own = await Compute(provider, table, NotOwnRow(Row(user: 1, profile: 5), 0), Caller(userId: 1));
+        var colleague = await Compute(provider, table, NotOwnRow(Row(user: 2, profile: 5), 1), Caller(userId: 1));
 
         own.Should().Be(new RowCapabilities(Update: false, Delete: true));
         colleague.Should().Be(new RowCapabilities(Update: false, Delete: false));
@@ -226,6 +228,9 @@ public sealed class RowCapabilityProviderTests
         if (profile is not null) row["profile_id"] = profile;
         return row;
     }
+
+    private static IReadOnlyDictionary<string, object?> NotOwnRow(IReadOnlyDictionary<string, object?> row, int projected)
+        => new Dictionary<string, object?>(row, StringComparer.OrdinalIgnoreCase) { [RowCapabilityProvider.NotOwnRowColumn] = projected };
 
     private static IDictionary<string, object?> Caller(int? userId, int? householdId = null, params string[] grants)
     {

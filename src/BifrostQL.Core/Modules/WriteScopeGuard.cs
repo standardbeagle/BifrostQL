@@ -66,23 +66,12 @@ internal static class WriteScopeGuard
             return new ParameterizedSql(sql, parameters.Parameters.Skip(before).ToList());
         });
 
-        var keyData = FullKey(table, data);
-        if (keyData is null)
-            return new Outcome(filter, Denied: false);
-
-        var probeParameters = new SqlParameterCollection();
-        var dialect = context.Dialect;
-        var prior = priorScope is null ? "" : $" AND ({priorScope.RenderForMutation(dialect, probeParameters).Sql})";
-        var rowPredicate = RenderRowPredicate(terms, values, mutationType, data, dialect, probeParameters);
-        var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
-        var sql = $"SELECT CASE WHEN ({rowPredicate}) THEN 1 ELSE 0 END FROM {tableRef}{dialect.UpdateLockTableHint} " +
-                  $"WHERE {MutationCommandExecutor.BuildKeyPredicate(dialect, table, keyData)}{prior}{dialect.UpdateLockClause};";
-        var result = await ScalarAsync(context, sql, probeParameters, keyData);
-        // No row under the prior scope: not this guard's answer. The write reaches no row and the
-        // zero-row policy answers it, exactly as for a key that does not exist.
-        if (result is null || result is DBNull)
-            return new Outcome(filter, Denied: false);
-        return new Outcome(filter, Denied: !IsOne(result));
+        // A row there and out of write scope is refused. No row under the prior scope is not this
+        // guard's answer: the write reaches no row and the zero-row policy answers it, exactly as
+        // for a key that does not exist.
+        var inScope = await KeyedRowProbe.EvaluateAsync(table, data, priorScope, context,
+            (dialect, parameters) => RenderRowPredicate(terms, values, mutationType, data, dialect, parameters));
+        return new Outcome(filter, Denied: inScope == false);
     }
 
     private static string RenderRowPredicate(
@@ -95,23 +84,6 @@ internal static class WriteScopeGuard
             return stored;
         var updated = WriteScope.Render(terms, values, WriteScope.NewRow(data), dialect, parameters);
         return $"({stored}) AND ({updated})";
-    }
-
-    /// <summary>The write's full primary key from <paramref name="data"/>, or null when any part is missing.</summary>
-    private static Dictionary<string, object?>? FullKey(IDbTable table, IReadOnlyDictionary<string, object?> data)
-    {
-        var keyColumns = table.KeyColumns.ToList();
-        if (keyColumns.Count == 0)
-            return null;
-        var key = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var column in keyColumns)
-        {
-            var match = data.FirstOrDefault(kv => string.Equals(kv.Key, column.ColumnName, StringComparison.OrdinalIgnoreCase));
-            if (match.Key is null || match.Value is null)
-                return null;
-            key[column.ColumnName] = match.Value;
-        }
-        return key;
     }
 
     private static bool IsOne(object? value)

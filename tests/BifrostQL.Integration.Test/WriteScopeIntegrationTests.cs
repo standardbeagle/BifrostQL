@@ -616,7 +616,7 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT note FROM time_entries WHERE id = 3")).Should().Be("by-adapter");
     }
 
-    private sealed record Caller(string Subject, string Email);
+    internal sealed record Caller(string Subject, string Email);
 
     /// <summary>Records every insert the post-commit observers are told of.</summary>
     private sealed class RecordingObserver : IMutationObserver
@@ -642,7 +642,7 @@ public sealed class WriteScopeIntegrationTests
         }, "test"));
 
     /// <summary>A scratch database behind <c>AddBifrostQL</c> on a test server.</summary>
-    private sealed class Host : IAsyncDisposable
+    internal sealed class Host : IAsyncDisposable
     {
         public static string? SqlServerMaster => SqlServerTestDatabase.ConnectionString;
 

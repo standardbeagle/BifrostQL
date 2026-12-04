@@ -52,12 +52,12 @@ public sealed class SelfDenyTests
         IDbModel model, MutationType type, Dictionary<string, object?> data, MutationTransformContext context) =>
         new PolicyMutationTransformer().TransformAsync(model.GetTableFromDbName("users"), type, data, context).AsTask();
 
-    private static void AssertSelfFilter(TableFilter? filter, string selfColumn, object userId)
+    /// <summary>The transformer hands the wrap the rule (<see cref="SelfDenyGuard"/> enforces it).</summary>
+    private static void AssertSelfRule(MutationTransformResult result, string selfColumn, object userId)
     {
-        filter.Should().NotBeNull();
-        filter!.ColumnName.Should().Be(selfColumn);
-        filter.Next!.RelationName.Should().Be(FilterOperators.Neq);
-        filter.Next.Value.Should().Be(userId);
+        result.SelfDeny.Should().NotBeNull();
+        result.SelfDeny!.Column.ColumnName.Should().Be(selfColumn);
+        result.SelfDeny.UserId.Should().Be(userId);
     }
 
     [Fact]
@@ -90,7 +90,8 @@ public sealed class SelfDenyTests
             new() { ["permission_profile_id"] = 2 }, Context(model, "42", role));
 
         result.Errors.Should().BeNullOrEmpty();
-        AssertSelfFilter(result.AdditionalFilter, "id", 42);
+        AssertSelfRule(result, "id", 42);
+        result.AdditionalFilter.Should().BeNull("the predicate is the wrap's, after the whole chain");
     }
 
     [Fact]
@@ -102,6 +103,7 @@ public sealed class SelfDenyTests
 
         result.Errors.Should().BeNullOrEmpty();
         result.AdditionalFilter.Should().BeNull();
+        result.SelfDeny.Should().BeNull();
     }
 
     [Theory]
@@ -115,6 +117,7 @@ public sealed class SelfDenyTests
 
         result.Errors.Should().BeNullOrEmpty();
         result.AdditionalFilter.Should().BeNull();
+        result.SelfDeny.Should().BeNull();
     }
 
     [Fact]
@@ -129,6 +132,7 @@ public sealed class SelfDenyTests
         result.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
         result.Errors.Should().ContainSingle().Which.Should().Be(RowScopeCompiler.MissingContextMessage);
         result.AdditionalFilter.Should().BeNull();
+        result.SelfDeny.Should().BeNull();
     }
 
     [Fact]
@@ -139,13 +143,11 @@ public sealed class SelfDenyTests
             new() { ["cost_rate"] = 1.5m }, Context(model, "42", "member"));
 
         result.Errors.Should().BeNullOrEmpty();
+        AssertSelfRule(result, "id", 42);
         var filter = result.AdditionalFilter!;
-        filter.FilterType.Should().Be(FilterType.And);
-        filter.And.Should().HaveCount(2);
-        AssertSelfFilter(filter.And[0], "id", 42);
-        filter.And[1].ColumnName.Should().Be("user_id");
-        filter.And[1].Next!.RelationName.Should().Be(FilterOperators.Eq);
-        filter.And[1].Next!.Value.Should().Be(42);
+        filter.ColumnName.Should().Be("user_id");
+        filter.Next!.RelationName.Should().Be(FilterOperators.Eq);
+        filter.Next!.Value.Should().Be(42);
     }
 
     [Fact]
@@ -156,7 +158,8 @@ public sealed class SelfDenyTests
         var result = await Transform(model, MutationType.Update,
             new() { ["cost_rate"] = 1.5m }, Context(model, "42", "admin"));
 
-        AssertSelfFilter(result.AdditionalFilter, "id", 42);
+        AssertSelfRule(result, "id", 42);
+        result.AdditionalFilter.Should().BeNull("the admin bypasses the row scope");
     }
 
     [Fact]
@@ -168,12 +171,73 @@ public sealed class SelfDenyTests
             new() { ["permission_profile_id"] = 2 }, Context(model, "42", "member", ManageGrant));
 
         granted.Errors.Should().BeNullOrEmpty();
-        AssertSelfFilter(granted.AdditionalFilter, "id", 42);
+        AssertSelfRule(granted, "id", 42);
 
         // Grant absent: the existing column rule decides, unchanged by self deny.
         var ungranted = await Transform(model, MutationType.Update,
             new() { ["permission_profile_id"] = 2 }, Context(model, "42", "member"));
         ungranted.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
         ungranted.AdditionalFilter.Should().BeNull();
+    }
+
+    public static IEnumerable<object[]> AllDialects => new[]
+    {
+        new object[] { SqlServerDialect.Instance, "dbo", BifrostQL.Testing.SqlFlavor.SqlServer },
+        new object[] { BifrostQL.Ngsql.PostgresDialect.Instance, "public", BifrostQL.Testing.SqlFlavor.Postgres },
+        new object[] { BifrostQL.MySql.MySqlDialect.Instance, "mydb", BifrostQL.Testing.SqlFlavor.MySql },
+        new object[] { BifrostQL.Sqlite.SqliteDialect.Instance, "main", BifrostQL.Testing.SqlFlavor.Sqlite },
+    };
+
+    [Theory]
+    [MemberData(nameof(AllDialects))]
+    public void NotOwnRow_IsNullOrNotEqual_OnEveryDialect_InTheUpdateAndInCan(ISqlDialect dialect, string schema, BifrostQL.Testing.SqlFlavor flavor)
+    {
+        var model = Model();
+        var table = model.GetTableFromDbName("users");
+        var rule = SelfDeny.For(model, table, PolicyConfigCollector.FromTable(table), Context(model, "42", "member").UserContext, out _)!;
+        string Q(string id) => dialect.EscapeIdentifier(id);
+        var tableRef = dialect.TableReference(schema, "users");
+
+        // The update's WHERE (through the filter the wrap ANDs on) and the probe.
+        var parameters = new SqlParameterCollection();
+        var where = TableFilter.MutationPredicate((d, p) =>
+        {
+            var before = p.Parameters.Count;
+            return new ParameterizedSql(SelfDeny.RenderNotOwnRow(rule.Column, rule.UserId, d, p), p.Parameters.Skip(before).ToList());
+        }).RenderForMutation(dialect, parameters);
+        var placeholder = DbParameterBinder.ComparisonPlaceholder(dialect, "@p0", "int", 42);
+        where.Sql.Should().Be($"({Q("id")} IS NULL OR {Q("id")} <> {placeholder})");
+        where.Parameters.Should().ContainSingle().Which.Value.Should().Be(42);
+        BifrostQL.Testing.SqlSyntax.AssertValid(
+            $"UPDATE {tableRef} SET {Q("cost_rate")} = 1 WHERE {Q("id")} = 7 AND ({where.Sql});", flavor);
+
+        // _can's projection: the same builder, under the joined read's alias.
+        var canParameters = new SqlParameterCollection();
+        var can = GqlObjectColumn.ProjectedPredicate(RowCapabilityProvider.NotOwnRowColumn,
+                (d, p, a) => SelfDeny.RenderNotOwnRow(rule.Column, rule.UserId, d, p, a))
+            .ToSelectSql(model, table, dialect, canParameters, "b", useAsKeyword: true);
+        can.Should().Be($"CASE WHEN (({Q("b")}.{Q("id")} IS NULL OR {Q("b")}.{Q("id")} <> {placeholder})) THEN 1 ELSE 0 END " +
+                        $"AS {Q(RowCapabilityProvider.NotOwnRowColumn)}");
+        BifrostQL.Testing.SqlSyntax.AssertValid($"SELECT {can} FROM {tableRef} {Q("b")};", flavor);
+    }
+
+    [Fact]
+    public async Task Wrap_AndsNotOwnRowOntoTheUpdate_AfterTheChain()
+    {
+        // No connection, so no probe: the predicate alone still keeps the own row out.
+        var model = Model();
+        var wrap = new MutationTransformersWrap { Transformers = new IMutationTransformer[] { new PolicyMutationTransformer() } };
+        var result = await wrap.TransformAsync(model.GetTableFromDbName("users"), MutationType.Update,
+            new() { ["id"] = 7, ["permission_profile_id"] = 2 }, Context(model, "42", "admin"));
+
+        result.Errors.Should().BeEmpty();
+        var parameters = new SqlParameterCollection();
+        result.AdditionalFilter!.RenderForMutation(BifrostQL.Ngsql.PostgresDialect.Instance, parameters).Sql
+            .Should().Be("(\"id\" IS NULL OR \"id\" <> @p0)");
+
+        // Control: an update writing no self-deny column carries no self predicate.
+        var unlisted = await wrap.TransformAsync(model.GetTableFromDbName("users"), MutationType.Update,
+            new() { ["id"] = 7, ["display_name"] = "x" }, Context(model, "42", "admin"));
+        unlisted.AdditionalFilter.Should().BeNull();
     }
 }

@@ -282,9 +282,16 @@ upgrading a model that relied on `admin` bypassing policy, add
 ## Rules the admin cannot bypass
 
 `policy-self-deny` prevents a caller from changing listed columns on their own
-row, including callers with the administrator role. Its predicate is added to
-the mutation `WHERE` clause, not evaluated by a pre-read, and is combined with
-any row scope. `policy-self-column` names the table column that holds the row
+row, including callers with the administrator role. An update that writes a
+listed column on the caller's own row is refused with `ACCESS_DENIED` and the
+message `The caller may not change these fields on their own row.`, on a
+`concurrency-token` table too. The update also carries "not the caller's own
+row" in its `WHERE`, combined with any row scope. A key that matches no row the
+caller can see, another tenant's row included, stays the zero-row answer it gets
+on any table, so the refusal never confirms a row the caller could not read. A
+row whose self column is `NULL`, such as a person who has never signed in,
+belongs to nobody and can be edited. `_can.update` gives the same answer from the
+same SQL. `policy-self-column` names the table column that holds the row
 owner's user id (defaulting to a column named `user_id`); BifrostQL compares
 that column to the caller's fixed `user_id` user-context key. That context key
 is not `user-audit-key`, which identifies the audit claim used for
@@ -500,7 +507,8 @@ both the row-scope match (or exemption/admin bypass) and `policy-actions` are
 applied; selecting `_can` automatically projects its scope column. Tables with
 `policy-self-deny` expose it too, with or without a row scope: on the caller's own
 row (self column equal to the caller's user id) `update` answers `false`, admins
-included, while `delete` is unaffected. Tables with `policy-write-scope` expose it
+included, while `delete` is unaffected. A row whose self column is `NULL` is no
+one's own row, so `update` follows the other rules there, as the write does. Tables with `policy-write-scope` expose it
 too: `update` and `delete` are `false` on a row outside the caller's write scope, judged
 on the stored row exactly as an update or delete of it would be, with the same admin and
 `policy-write-scope-exempt` bypass. The write scope is evaluated in the read's own SQL,

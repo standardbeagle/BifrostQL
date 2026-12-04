@@ -49,6 +49,10 @@ On `main` after v0.4.33; not yet on NuGet.
 - **Outbox rows whose `aggregate` names no table are delivered.** A row written straight into the outbox by SQL, a trigger or a scheduled job (for example `email.invitation`) is an application event: its CloudEvents `subject` is the outbox row id, and each such row is its own ordering key. Before, the dispatcher failed these rows as an unknown aggregate and dead-lettered them after 5 attempts.
 - **A `pattern` failure on a column with `title` but no `pattern-message` answers with the title.** The server said `<field> is invalid.` while `_dbSchema` published the title as `patternMessage`, so a client and the server worded the same refusal differently. Both now come from one derivation, as the `title` key has always documented.
 
+### Fixed
+
+- **`policy-self-deny` no longer blocks rows whose self column is `NULL`, and refuses the caller's own row with `ACCESS_DENIED`.** The update carried `self_column <> @user_id`, which is never true for `NULL`, so a person who had never signed in (`auth_subject` NULL) could not be edited: the update matched no row, and on a `concurrency-token` table it answered `CONFLICT`. It now carries `(self_column IS NULL OR self_column <> @user_id)` on every database. An update that writes a self-deny column on the caller's own row answered with a silent zero-row result, or a misleading `CONFLICT` on a token table. It is now refused with `ACCESS_DENIED` and `The caller may not change these fields on their own row.` A row another tenant owns, or a key that matches nothing, keeps its zero-row answer. `_can.update` is computed from the same SQL, so it agrees with the write. See [Rules the admin cannot bypass](/BifrostQL/guides/authorization/#rules-the-admin-cannot-bypass).
+
 ### Packages
 
 - **npm `@bifrostql/types` and `@bifrostql/react` 0.4.2** (published 2026-12-01, signed with provenance): the client fixes and dependency updates on `main` since 0.4.1. `@bifrostql/react` 0.4.2 depends on `@bifrostql/types` 0.4.2. npm packages now publish through npm trusted publishing instead of a stored token.

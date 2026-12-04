@@ -168,7 +168,7 @@ public sealed class BulkBatchPlanCharacterizationTests
         perRowKeys["OrderId"].Should().Be(0, "and the falsy key value survives into staging");
     }
 
-    // ---- self-deny (S6b): the predicate rides the bulk fast path ----------
+    // ---- self-deny (S6b): the table stays on the per-row path -------------
 
     private static IDbModel BuildSelfDenyModel()
         => DbModelTestFixture.Create()
@@ -192,45 +192,31 @@ public sealed class BulkBatchPlanCharacterizationTests
     }
 
     /// <summary>
-    /// A bulk update that touches a self-deny column carries the `id <> {user_id}`
-    /// predicate as the group's rendered filter suffix, admin included (D6), so every
-    /// row but the caller's own is matched. The rows stay one group: the predicate is
-    /// a property of the statement, not of any row.
+    /// A self-deny table never takes the bulk path, even at its threshold and for an update of
+    /// an unlisted column: the rule refuses the caller's own row through a locked read in the
+    /// write's transaction (SelfDenyGuard), which the plan's chain, run before that transaction
+    /// exists, cannot make. On the bulk path the own row would be a silent zero-row write.
     /// </summary>
     [Fact]
-    public async Task Bulk_Update_SelfDenyColumn_ExcludesOnlyTheCallersOwnRow_AdminIncluded()
+    public async Task Bulk_SelfDenyTable_StaysOnThePerRowPath()
     {
         var ctx = BuildSelfDenyContext();
+        var table = ctx.Model.GetTableFromDbName("users");
+        var actions = new[] { Update(("id", 1), ("permission_profile_id", 9)), Update(("id", 2), ("display_name", "b")) };
 
-        var built = await BuildAsync(ctx, "users",
-            Update(("id", 1), ("permission_profile_id", 9)),
-            Update(("id", 2), ("permission_profile_id", 9)),
-            Update(("id", 3), ("permission_profile_id", 9)));
+        BulkBatchPlanBuilder.IsEligible(table, actions, ctx, out var reason).Should().BeFalse();
+        reason.Should().Contain("policy-self-deny");
+        (await BuildAsync(ctx, "users", actions)).Should().BeNull();
 
-        built.Should().NotBeNull("the fixture is at the bulk threshold, so the fast path must be taken");
-        built!.Plan.Rows.Should().HaveCount(3);
-        var group = built.Plan.Groups.Should().ContainSingle().Subject;
-        group.Op.Should().Be(BulkOpCode.Update);
-        group.FilterSql.Should().StartWith(" AND (").And.Contain("id").And.Contain("!=",
-            "the self-deny rule is an inequality on the self column");
-        group.FilterParameters.Should().ContainSingle().Which.Value.Should().Be(1,
-            "the caller's own user id is the one value the predicate excludes");
-    }
-
-    /// <summary>An update that touches no self-deny column carries no self predicate.</summary>
-    [Fact]
-    public async Task Bulk_Update_UnlistedColumn_CarriesNoSelfPredicate()
-    {
-        var ctx = BuildSelfDenyContext();
-
-        var built = await BuildAsync(ctx, "users",
-            Update(("id", 1), ("display_name", "a")),
-            Update(("id", 2), ("display_name", "b")));
-
-        built.Should().NotBeNull();
-        var group = built!.Plan.Groups.Should().ContainSingle().Subject;
-        group.FilterSql.Should().BeEmpty();
-        group.FilterParameters.Should().BeEmpty();
+        // Control: the same table without the rule takes the bulk path.
+        var plain = BuildContext(DbModelTestFixture.Create()
+            .WithTable("users", t => t.WithSchema("dbo").WithPrimaryKey("id")
+                .WithColumn("permission_profile_id", "int").WithColumn("display_name", "nvarchar")
+                .WithMetadata(MetadataKeys.Policy.Actions, "read,update")
+                .WithMetadata(MetadataKeys.Batch.BulkThreshold, "1"))
+            .Build(), new IMutationTransformer[] { new PolicyMutationTransformer() });
+        plain.UserContext["user_id"] = 1;
+        (await BuildAsync(plain, "users", actions)).Should().NotBeNull();
     }
 
     // ---- delete: predicate/SET parity ------------------------------------

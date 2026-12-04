@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
@@ -13,10 +14,10 @@ using Xunit;
 namespace BifrostQL.Core.Test.Sqlite;
 
 /// <summary>
-/// S6b <c>policy-self-deny</c> against a real SQLite database: the caller's own
-/// row is excluded from a keyed update that writes a listed column, for admins
-/// too, and the zero-row result is the silent no-op every out-of-scope policy
-/// write surfaces today (<see cref="MutationCommandExecutor.EnsureAffectedRows"/>).
+/// S6b <c>policy-self-deny</c> against a real SQLite database: a keyed update that writes a
+/// listed column on the caller's own row is refused <c>ACCESS_DENIED</c>, for admins too
+/// (<see cref="SelfDenyGuard"/>), while a row whose self column is NULL belongs to nobody and
+/// is writable.
 /// </summary>
 public sealed class SelfDenyExecutionTests : IAsyncLifetime
 {
@@ -31,9 +32,13 @@ public sealed class SelfDenyExecutionTests : IAsyncLifetime
         await Exec("DROP TABLE IF EXISTS users");
         await Exec("CREATE TABLE users (id INTEGER PRIMARY KEY, permission_profile_id INTEGER NULL, display_name TEXT NULL)");
         await Exec("INSERT INTO users(id, permission_profile_id, display_name) VALUES (1, 1, 'admin'), (2, 1, 'colleague')");
+        await Exec("DROP TABLE IF EXISTS owned");
+        await Exec("CREATE TABLE owned (id INTEGER PRIMARY KEY, owner_id INTEGER NULL, permission_profile_id INTEGER NULL)");
+        await Exec("INSERT INTO owned(id, owner_id, permission_profile_id) VALUES (1, 1, 1), (3, NULL, 1)");
         _model = await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(new[]
         {
             "main.users { policy-actions: read,create,update,delete; policy-self-deny: permission_profile_id; policy-self-column: id }",
+            "main.owned { policy-actions: read,update; policy-self-deny: permission_profile_id; policy-self-column: owner_id }",
         })).LoadAsync();
     }
 
@@ -52,13 +57,29 @@ public sealed class SelfDenyExecutionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AdminUpdatingOwnPermissionProfile_AffectsNoRow_WithoutError()
+    public async Task AdminUpdatingOwnPermissionProfile_IsAccessDenied()
     {
         var result = await ExecuteAsync("mutation { users(update: { id: 1, permission_profile_id: 9 }) }", "1", "admin");
 
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be(SelfDeny.DeniedMessage);
+        result.Errors![0].Code.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await ScalarAsync("SELECT permission_profile_id FROM users WHERE id = 1")).Should().Be("1");
+    }
+
+    [Fact]
+    public async Task UpdatingARowWhoseSelfColumnIsNull_Persists()
+    {
+        // owner_id is NULL on row 3: a person who never signed in owns nothing, so the row is
+        // not the caller's own. `owner_id <> 1` alone is unknown for NULL and matched no row.
+        var result = await ExecuteAsync("mutation { owned(update: { id: 3, permission_profile_id: 9 }) }", "1", "member");
+
         result.Errors.Should().BeNullOrEmpty();
-        (await ScalarAsync("SELECT permission_profile_id FROM users WHERE id = 1")).Should().Be("1",
-            "the self predicate excludes the caller's own row; zero rows is the silent policy no-op");
+        (await ScalarAsync("SELECT permission_profile_id FROM owned WHERE id = 3")).Should().Be("9");
+
+        // Control: the caller's own row on the same table is still refused.
+        var own = await ExecuteAsync("mutation { owned(update: { id: 1, permission_profile_id: 9 }) }", "1", "member");
+        own.Errors.Should().ContainSingle().Which.Code.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await ScalarAsync("SELECT permission_profile_id FROM owned WHERE id = 1")).Should().Be("1");
     }
 
     [Fact]

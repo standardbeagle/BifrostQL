@@ -595,8 +595,9 @@ namespace BifrostQL.Core.Model
 
             /// <summary>
             /// Table-level comma-separated list of columns a caller may not change on their own
-            /// row: an update that writes any listed column only matches rows whose
-            /// <see cref="SelfColumn"/> differs from the caller's <c>user_id</c>.
+            /// row: an update that writes any listed column on a row whose <see cref="SelfColumn"/>
+            /// equals the caller's <c>user_id</c> is refused with an access-denied error. A row whose
+            /// <see cref="SelfColumn"/> is null is no one's own row.
             /// <para>
             /// Example: <c>"dbo.users { policy-actions: read,update; policy-self-deny: role_id; policy-self-column: id }"</c>.
             /// Applies to update only (create and delete are unaffected), to every caller including
@@ -605,8 +606,9 @@ namespace BifrostQL.Core.Model
             /// <c>user_id</c> is refused with an access-denied error. Absent means no self rule.
             /// Every listed name must be a column on the table, or model load is refused. Like any
             /// policy key it makes the table policy-governed, so without <see cref="Actions"/> every
-            /// non-admin caller is denied every action. Read by <c>PolicyConfigCollector</c>; enforced
-            /// by <c>PolicyMutationTransformer</c> and reported in the row's <c>_can.update</c>.
+            /// non-admin caller is denied every action. Read by <c>PolicyConfigCollector</c>; bound by
+            /// <c>PolicyMutationTransformer</c>, enforced after the transformer chain by
+            /// <c>SelfDenyGuard</c>, and reported in the row's <c>_can.update</c> from the same SQL.
             /// </para>
             /// </summary>
             public const string SelfDeny = "policy-self-deny";

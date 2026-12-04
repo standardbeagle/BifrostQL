@@ -94,14 +94,17 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         var identity = BuildIdentity(context);
 
         // Self deny (D6) — an update that writes a self-deny column must not match
-        // the caller's own row. The predicate is ANDed into the statement like the
-        // row scope; the admin bypass is deliberately not consulted here. A missing
-        // user id fails closed with the same generic message the row-scope
-        // compiler uses, so the two paths are indistinguishable to a probing caller.
-        TableFilter? selfFilter = null;
+        // the caller's own row. The rule is handed to the wrap (SelfDenyGuard), which ANDs
+        // "not the caller's own row" into the statement and refuses the caller's own row
+        // ACCESS_DENIED after the whole chain, under every other filter on the write. The admin
+        // bypass is deliberately not consulted here. A missing user id fails closed with the
+        // same generic message the row-scope compiler uses, so the two paths are
+        // indistinguishable to a probing caller.
+        SelfDenyRule? selfDeny = null;
         if (mutationType == MutationType.Update && data.Keys.Any(policy.SelfDenyColumns.Contains))
         {
-            if (!context.UserContext.TryGetValue(MetadataKeys.Auth.DefaultUserIdContextKey, out var userId) || userId is null)
+            selfDeny = SelfDeny.For(context.Model, table, policy, context.UserContext, out var missingUserId);
+            if (missingUserId)
             {
                 return new MutationTransformResult
                 {
@@ -111,16 +114,14 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
                     ErrorCode = BifrostExecutionError.AccessDeniedCode,
                 };
             }
-            selfFilter = TableFilterBuilder.For(table).Compare(policy.SelfColumn, FilterOperators.Neq,
-                ContextValueCoercer.Coerce(context.Model.TypeMapper, table, policy.SelfColumn, userId)).Build();
         }
 
         return new MutationTransformResult
         {
             MutationType = mutationType,
             Data = data,
-            AdditionalFilter = CombineFilters(selfFilter,
-                BuildRowScopeFilter(policy, mutationType, table, identity, context)),
+            AdditionalFilter = BuildRowScopeFilter(policy, mutationType, table, identity, context),
+            SelfDeny = selfDeny,
         };
     }
 
@@ -204,9 +205,6 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
 
         return null;
     }
-
-    private static TableFilter? CombineFilters(TableFilter? first, TableFilter? second) =>
-        first is null ? second : second is null ? first : TableFilter.CombineAnd(first, second);
 
     private static object? TryCoerce(ITypeMapper typeMapper, IDbTable table, string column, object value)
     {

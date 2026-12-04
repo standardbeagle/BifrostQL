@@ -210,6 +210,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "policy-write-scope reads through the write transaction on this table";
                 return false;
             }
+            // policy-self-deny refuses the caller's own row through a locked read of it in the
+            // write's transaction (SelfDenyGuard), which the plan's chain cannot make.
+            if (Auth.PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0)
+            {
+                reason = "policy-self-deny reads the caller's own row through the write transaction on this table";
+                return false;
+            }
             if (ctx.Transformers.Any(t => t.RequiresWriteTransaction(table)))
             {
                 reason = "a mutation transformer reads through the write transaction on this table";

@@ -1,5 +1,6 @@
 using System;
 using System.Data.Common;
+using System.Text.RegularExpressions;
 
 namespace BifrostQL.Core.Resolvers
 {
@@ -36,8 +37,11 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// The name of the database constraint that refused the write, for a
-        /// <see cref="ConflictCode"/>, <see cref="ExclusionViolationCode"/> or
-        /// <see cref="ForeignKeyViolationCode"/> error whose driver reports it (PostgreSQL does).
+        /// <see cref="ConflictCode"/>, <see cref="ExclusionViolationCode"/>,
+        /// <see cref="ForeignKeyViolationCode"/> or <see cref="CheckViolationCode"/> error whose
+        /// driver reports it (PostgreSQL does for every kind; SQL Server, MySQL and SQLite for a
+        /// check), and for a <see cref="ValidationFailedCode"/> error raised with
+        /// <c>RAISE ... USING CONSTRAINT</c>.
         /// It reaches the client as <c>extensions.constraint</c>: the schema author chose the name,
         /// and it is the one stable handle a client has to say which rule a write broke. The
         /// statement and the refused values never travel with it.
@@ -48,8 +52,7 @@ namespace BifrostQL.Core.Resolvers
         /// The constraint violation this error reports, set by <see cref="FromDatabaseException"/>
         /// for a unique, foreign-key, check or exclusion violation. It is server-side only: a
         /// host's <see cref="IDatabaseErrorMapper"/> reads it to answer with its own code, and
-        /// it never reaches the wire (only <see cref="ConstraintName"/> does, for the kinds that
-        /// already carried it).
+        /// it never reaches the wire (only <see cref="ConstraintName"/> does).
         /// </summary>
         public DatabaseConstraintViolation? ConstraintViolation { get; init; }
 
@@ -71,6 +74,24 @@ namespace BifrostQL.Core.Resolvers
         /// refers to one that does not exist, or the write removes one still referenced.
         /// </summary>
         public const string ForeignKeyViolationCode = "FOREIGN_KEY_VIOLATION";
+
+        /// <summary>
+        /// <see cref="ErrorCode"/> for a <c>CHECK</c> constraint violation: PostgreSQL SQLSTATE
+        /// <c>23514</c>, SQL Server error 547 on a <c>CHECK</c> constraint, MySQL error 3819 and
+        /// SQLite's <c>SQLITE_CONSTRAINT_CHECK</c>. The message is fixed text and
+        /// <c>extensions.constraint</c> names the constraint; the database's own message is not
+        /// forwarded.
+        /// </summary>
+        public const string CheckViolationCode = "CHECK_VIOLATION";
+
+        /// <summary>
+        /// <see cref="ErrorCode"/> for a database error whose code the model lists in
+        /// <c>:root { db-error-passthrough: … }</c>, such as a trigger's
+        /// <c>RAISE EXCEPTION</c> (<c>P0001</c>): the message is the one the SQL wrote, verbatim,
+        /// and <c>extensions.constraint</c> carries the name given with
+        /// <c>RAISE ... USING CONSTRAINT</c> when there is one.
+        /// </summary>
+        public const string ValidationFailedCode = "VALIDATION_FAILED";
 
         /// <summary>
         /// <see cref="ErrorCode"/> marking a read rejected by an authorization
@@ -182,6 +203,9 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>The safe message for <see cref="ForeignKeyViolationCode"/>.</summary>
         public const string ForeignKeyViolationMessage =
             "The change refers to a record that does not exist, or removes one that is still referenced.";
+
+        /// <summary>The safe message for <see cref="CheckViolationCode"/>.</summary>
+        public const string CheckViolationMessage = "The change does not satisfy a rule the database checks.";
 
         /// <summary>The safe message for <see cref="InvalidValueCode"/>. The driver's own text echoes
         /// the value and the column's type, so it is not forwarded.</summary>
@@ -391,6 +415,14 @@ namespace BifrostQL.Core.Resolvers
                 };
             }
 
+            if (FindCheckViolation(ex) is { } check)
+                return new BifrostExecutionError(CheckViolationMessage, ex)
+                {
+                    ErrorCode = CheckViolationCode,
+                    ConstraintName = check.ConstraintName,
+                    ConstraintViolation = check,
+                };
+
             if (IsUniqueViolation(ex))
                 return new BifrostExecutionError(ConflictMessage, ex)
                 {
@@ -413,14 +445,7 @@ namespace BifrostQL.Core.Resolvers
                 ? $"Database error: {ex.Message}"
                 : "A database error occurred while processing the request.";
 
-            return new BifrostExecutionError(message, ex)
-            {
-                ErrorCode = DatabaseErrorCode,
-                // A check violation keeps the generic answer unless a host maps it.
-                ConstraintViolation = FindSqlState(ex, CheckViolationSqlState) is { } check
-                    ? ViolationOf(DatabaseConstraintKind.Check, check)
-                    : null,
-            };
+            return new BifrostExecutionError(message, ex) { ErrorCode = DatabaseErrorCode };
         }
 
         private static DatabaseConstraintViolation ViolationOf(DatabaseConstraintKind kind, DbException driver)
@@ -429,15 +454,153 @@ namespace BifrostQL.Core.Resolvers
                 driver.Data[DriverSchemaNameKey] as string,
                 driver.Data[DriverTableNameKey] as string);
 
-        private static DbException? FindSqlState(Exception ex, string sqlState)
+        /// <summary>
+        /// The <c>CHECK</c> violation the exception chain reports, read from each driver's code:
+        /// <list type="bullet">
+        /// <item>PostgreSQL: SQLSTATE <c>23514</c>; the constraint, schema and table come from the
+        /// driver's fields.</item>
+        /// <item>MySQL: server error 3819 <c>ER_CHECK_CONSTRAINT_VIOLATED</c> (its SQLSTATE
+        /// <c>HY000</c> is shared with unrelated errors, so the number decides).</item>
+        /// <item>SQL Server: error 547, which a foreign-key conflict shares; only the engine's
+        /// <c>CHECK constraint "name"</c> wording marks a check, so on a server whose messages are
+        /// not English a check stays <c>DATABASE_ERROR</c>.</item>
+        /// <item>SQLite: extended code 275 <c>SQLITE_CONSTRAINT_CHECK</c>.</item>
+        /// </list>
+        /// The name is parsed from the engine's message only once the code says it is the
+        /// engine's check: those messages carry identifiers, never the refused values. MySQL, SQL
+        /// Server and SQLite name no table. An unnamed SQLite check is named by its expression.
+        /// </summary>
+        private static DatabaseConstraintViolation? FindCheckViolation(Exception ex)
         {
             for (var current = ex; current != null; current = current.InnerException)
             {
-                if (current is DbException db && db.SqlState == sqlState)
-                    return db;
+                if (current is not DbException db)
+                    continue;
+                if (db.SqlState == CheckViolationSqlState)
+                    return ViolationOf(DatabaseConstraintKind.Check, db);
+                string? name = null;
+                if (db.Data[MySqlServerErrorCodeKey] is MySqlCheckViolationErrorCode)
+                    name = Capture(MySqlCheckName, db.Message) ?? string.Empty;
+                else if (db.Data[SqlServerErrorNumberKey] is SqlServerConstraintConflictNumber)
+                    name = Capture(SqlServerCheckName, db.Message);
+                else if (SqliteExtendedErrorCode(db) is SqliteCheckExtendedCode)
+                    name = Capture(SqliteCheckName, SqliteMessageText(db.Message)) ?? string.Empty;
+                if (name is not null)
+                    return new DatabaseConstraintViolation(
+                        DatabaseConstraintKind.Check, name.Length > 0 ? name : null, null, null);
             }
             return null;
         }
+
+        private static string? Capture(Regex pattern, string text)
+        {
+            var match = pattern.Match(text);
+            return match.Success ? match.Groups["name"].Value : null;
+        }
+
+        /// <summary>MySQL 3819: <c>Check constraint 'name' is violated.</c></summary>
+        private static readonly Regex MySqlCheckName =
+            new(@"^Check constraint '(?<name>[^']+)' is violated", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>SQL Server 547: <c>The INSERT statement conflicted with the CHECK constraint "name". …</c></summary>
+        private static readonly Regex SqlServerCheckName =
+            new(@"\bCHECK constraint ""(?<name>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>SQLite 275, unwrapped: <c>CHECK constraint failed: name</c>.</summary>
+        private static readonly Regex SqliteCheckName =
+            new(@"^CHECK constraint failed: (?<name>.+)$", RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>Microsoft.Data.Sqlite's wrapper around the engine's text: <c>SQLite Error 19: 'text'.</c></summary>
+        private static readonly Regex SqliteMessageWrapper =
+            new(@"^SQLite Error \d+: '(?<text>.*)'\.$", RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>The engine's own text inside Microsoft.Data.Sqlite's message wrapper, or the message unchanged.</summary>
+        private static string SqliteMessageText(string message)
+        {
+            var match = SqliteMessageWrapper.Match(message);
+            return match.Success ? match.Groups["text"].Value : message;
+        }
+
+        /// <summary>
+        /// The answer for a database error whose code is in <paramref name="listedCodes"/> (the
+        /// model's <c>db-error-passthrough</c> list), or null when the first driver error in the
+        /// exception chain has no listed code. A listed code matches the driver error's SQLSTATE
+        /// (PostgreSQL <c>P0001</c>, MySQL <c>45000</c>) or its dialect error number (SQL Server's
+        /// error number, MySQL's server error code, SQLite's extended result code), compared
+        /// case-insensitively. The answer is <see cref="ValidationFailedCode"/> with the message
+        /// the SQL wrote, verbatim: PostgreSQL's message text without the SQLSTATE prefix or
+        /// <c>DETAIL</c>, SQL Server's first error, SQLite's text without the driver's wrapper.
+        /// PostgreSQL's <c>RAISE ... USING CONSTRAINT</c> name becomes
+        /// <see cref="ConstraintName"/>. Only a listed code is ever answered this way, so a
+        /// driver or engine message reaches the client only when the model opts its code in.
+        /// </summary>
+        public static BifrostExecutionError? FromListedDatabaseError(Exception ex, IReadOnlyCollection<string> listedCodes)
+        {
+            if (listedCodes.Count == 0)
+                return null;
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is not DbException db)
+                    continue;
+                var listed = (db.SqlState is { } sqlState && listedCodes.Contains(sqlState, StringComparer.OrdinalIgnoreCase))
+                    || (DialectErrorNumber(db) is { } number && listedCodes.Contains(number, StringComparer.OrdinalIgnoreCase));
+                if (!listed)
+                    return null;
+                return new BifrostExecutionError(VerbatimMessage(db), ex)
+                {
+                    ErrorCode = ValidationFailedCode,
+                    ConstraintName = db.Data[DriverConstraintNameKey] is string { Length: > 0 } constraint ? constraint : null,
+                };
+            }
+            return null;
+        }
+
+        /// <summary>The driver error's dialect error number as text: SQL Server's, MySQL's or SQLite's extended code.</summary>
+        private static string? DialectErrorNumber(DbException db)
+        {
+            if (db.Data[SqlServerErrorNumberKey] is string sqlServer)
+                return sqlServer;
+            if (db.Data[MySqlServerErrorCodeKey] is int mySql)
+                return mySql.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return SqliteExtendedErrorCode(db)?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The message the SQL wrote, without the driver's decoration.</summary>
+        private static string VerbatimMessage(DbException db)
+        {
+            // Npgsql: Message is "P0001: text" plus any DETAIL; MessageText is the text alone.
+            if (db.Data[PostgresMessageTextKey] is string { Length: > 0 } postgres)
+                return postgres;
+            var type = db.GetType();
+            if (type.FullName == SqliteExceptionTypeName)
+                return SqliteMessageText(db.Message);
+            // SqlClient joins every error of the batch ("…\nThe statement has been terminated.").
+            if (type.GetProperty(SqlServerErrorsProperty)?.GetValue(db) is System.Collections.IEnumerable errors)
+            {
+                foreach (var first in errors)
+                {
+                    if (first?.GetType().GetProperty(SqlServerErrorMessageProperty)?.GetValue(first) is string text)
+                        return text;
+                    break;
+                }
+            }
+            return db.Message;
+        }
+
+        /// <summary>The <see cref="Exception.Data"/> key under which Npgsql carries the message text alone.</summary>
+        private const string PostgresMessageTextKey = "MessageText";
+
+        private const string SqlServerErrorsProperty = "Errors";
+        private const string SqlServerErrorMessageProperty = "Message";
+
+        /// <summary>MySQL error 3819 <c>ER_CHECK_CONSTRAINT_VIOLATED</c>.</summary>
+        private const int MySqlCheckViolationErrorCode = 3819;
+
+        /// <summary>SQL Server error 547: a statement conflicted with a FOREIGN KEY or CHECK constraint.</summary>
+        private const string SqlServerConstraintConflictNumber = "547";
+
+        /// <summary>SQLite <c>SQLITE_CONSTRAINT_CHECK</c>.</summary>
+        private const int SqliteCheckExtendedCode = 275;
 
         /// <summary>
         /// Creates a query validation error.

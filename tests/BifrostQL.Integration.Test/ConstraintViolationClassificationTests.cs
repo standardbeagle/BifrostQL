@@ -36,7 +36,7 @@ public sealed class ConstraintViolationClassificationTests
 
     private static string[] Ddl(string textType) =>
     [
-        $"CREATE TABLE {Parent} (id INT PRIMARY KEY, code {textType} NOT NULL UNIQUE, n INT NOT NULL CHECK (n >= 0), tag VARCHAR(20) NULL)",
+        $"CREATE TABLE {Parent} (id INT PRIMARY KEY, code {textType} NOT NULL UNIQUE, n INT NOT NULL CONSTRAINT ck_n_{Suffix} CHECK (n >= 0), tag VARCHAR(20) NULL)",
         $"CREATE UNIQUE INDEX ux_{Suffix} ON {Parent} (tag)",
         $"CREATE TABLE {Child} (id INT PRIMARY KEY, p_id INT NOT NULL, FOREIGN KEY (p_id) REFERENCES {Parent}(id))",
         $"INSERT INTO {Parent} (id, code, n, tag) VALUES (1, 'a', 1, 't')",
@@ -98,6 +98,96 @@ public sealed class ConstraintViolationClassificationTests
             BifrostExecutionError.IsUniqueViolation(error).Should().BeFalse(sql);
             BifrostExecutionError.FromDatabaseException(error).ErrorCode.Should().NotBe(BifrostExecutionError.ConflictCode, sql);
         }
+    }
+
+    private const string Refusal = "This week is locked. Ask an administrator to unlock it.";
+    private static readonly string CheckName = $"ck_n_{Suffix}";
+
+    /// <summary>
+    /// The engine's own check is <c>CHECK_VIOLATION</c> naming the constraint, with fixed text. An
+    /// error the SQL raised answers in its own words only when its code is listed; otherwise it
+    /// keeps the generic answer.
+    /// </summary>
+    private static async Task AssertCheckAndRaise(DbConnection connection, string raiseSql, string listedCode, string? raisedConstraint)
+    {
+        var check = BifrostExecutionError.FromDatabaseException(await Fail(connection, CheckFailed));
+        check.ErrorCode.Should().Be(BifrostExecutionError.CheckViolationCode);
+        check.ConstraintName.Should().Be(CheckName);
+        check.Message.Should().Be("The change does not satisfy a rule the database checks.");
+        check.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.Check);
+        BifrostExecutionError.FromListedDatabaseError(check, new[] { "P0001", "45000", "51000", "1811", "1644" })
+            .Should().BeNull("a check's code is not listed, so its engine text never reaches the client");
+
+        var raised = await Fail(connection, raiseSql);
+        var generic = BifrostExecutionError.FromDatabaseException(raised);
+        generic.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        generic.Message.Should().NotContain("locked");
+        BifrostExecutionError.FromListedDatabaseError(generic, new[] { "23514", "99999" }).Should().BeNull();
+
+        var passed = BifrostExecutionError.FromListedDatabaseError(generic, new[] { "23514", listedCode.ToLowerInvariant() });
+        passed.Should().NotBeNull();
+        passed!.ErrorCode.Should().Be(BifrostExecutionError.ValidationFailedCode);
+        passed.Message.Should().Be(Refusal);
+        passed.ConstraintName.Should().Be(raisedConstraint);
+    }
+
+    [SkippableFact]
+    public async Task MySql_check_is_a_check_violation_and_a_listed_signal_passes_its_message()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
+        Skip.If(connectionString is null, "BIFROST_TEST_MYSQL environment variable not set");
+        await using var connection = new MySqlConnection(connectionString);
+        await WithSchema(connection, "VARCHAR(20)", async () =>
+        {
+            await Exec(connection, $"CREATE TRIGGER uv_t_{Suffix} BEFORE INSERT ON {Parent} FOR EACH ROW BEGIN IF NEW.id = 7 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '{Refusal}'; END IF; END");
+            var insert = $"INSERT INTO {Parent} (id, code, n) VALUES (7, 'g', 1)";
+            await AssertCheckAndRaise(connection, insert, "45000", null);
+            // MySQL also reports SIGNAL as server error 1644; either code lists it.
+            BifrostExecutionError.FromListedDatabaseError(await Fail(connection, insert), new[] { "1644" })!
+                .Message.Should().Be(Refusal);
+        });
+    }
+
+    [SkippableFact]
+    public async Task Postgres_check_is_a_check_violation_and_a_listed_raise_passes_its_message_and_constraint()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+        Skip.If(connectionString is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        await using var connection = new NpgsqlConnection(connectionString);
+        await WithSchema(connection, "VARCHAR(20)", async () =>
+        {
+            await AssertCheckAndRaise(connection,
+                $"DO $$ BEGIN RAISE EXCEPTION '{Refusal}' USING CONSTRAINT = 'week_lock', DETAIL = 'secret-detail'; END $$",
+                "P0001", "week_lock");
+        });
+    }
+
+    [SkippableFact]
+    public async Task SqlServer_check_is_a_check_violation_and_a_listed_throw_passes_its_message()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+        Skip.If(connectionString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        await using var connection = new SqlConnection(connectionString);
+        await WithSchema(connection, "VARCHAR(20)", async () =>
+        {
+            await AssertCheckAndRaise(connection, $"THROW 51000, '{Refusal}', 1;", "51000", null);
+            // A foreign-key conflict shares error 547 and is not a check.
+            BifrostExecutionError.FromDatabaseException(await Fail(connection, ForeignKeyMissing))
+                .ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        });
+    }
+
+    [Fact]
+    public async Task Sqlite_check_is_a_check_violation_and_a_listed_trigger_raise_passes_its_message()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await Exec(connection, "PRAGMA foreign_keys = ON");
+        await WithSchema(connection, "TEXT", async () =>
+        {
+            await Exec(connection, $"CREATE TRIGGER uv_r_{Suffix} BEFORE INSERT ON {Parent} WHEN NEW.id = 7 BEGIN SELECT RAISE(ABORT, '{Refusal}'); END");
+            await AssertCheckAndRaise(connection, $"INSERT INTO {Parent} (id, code, n) VALUES (7, 'g', 1)", "1811", null);
+        });
     }
 
     [SkippableFact]

@@ -6,7 +6,7 @@ namespace BifrostQL.Integration.Test;
 
 /// <summary>
 /// A write the database refuses for a constraint reaches the caller with a code per kind of
-/// constraint (PostgreSQL SQLSTATE 23505 unique, 23P01 exclusion, 23503 foreign key) and the
+/// constraint (PostgreSQL SQLSTATE 23505 unique, 23P01 exclusion, 23503 foreign key, 23514 check) and the
 /// constraint's name in <c>extensions.constraint</c>, so a client can say which rule it broke.
 /// Neither the message nor the extensions carry the statement or the refused value.
 /// </summary>
@@ -18,6 +18,7 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
 
     // The wire contract, spelled out rather than read from the constants that produce it.
     private const string ExclusionMessage = "The change conflicts with an existing record.";
+    private const string CheckMessage = "The change does not satisfy a rule the database checks.";
     private const string ForeignKeyMessage = "The change refers to a record that does not exist, or removes one that is still referenced.";
 
     private const string Ddl =
@@ -81,12 +82,8 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM bookings")).Should().Be(1);
     }
 
-    /// <summary>
-    /// Control for the absence half: a constraint the classifier does not name (a CHECK
-    /// violation, SQLSTATE 23514) keeps the generic database error and carries no constraint.
-    /// </summary>
     [SkippableFact]
-    public async Task OtherIntegrityViolation_StaysDatabaseError_WithNoConstraint()
+    public async Task CheckViolation_HasItsOwnCode_NamingTheConstraint()
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
         await using (var conn = new Npgsql.NpgsqlConnection(_host!.ConnectionString))
@@ -97,11 +94,10 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
             await cmd.ExecuteNonQueryAsync();
         }
 
-        var reply = await _host.PostAsync($$"""mutation { rooms(insert: { name: "{{new string('x', 50)}}" }) }""");
+        var reply = await _host.PostAsync($$"""mutation { rooms(insert: { name: "{{RoomName}}{{new string('x', 50)}}" }) }""");
 
-        var error = PostgresGraphQlHost.FirstError(reply);
-        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("DATABASE_ERROR");
-        error.GetProperty("extensions").TryGetProperty("constraint", out _).Should().BeFalse();
+        AssertConstraintError(reply, "CHECK_VIOLATION", CheckMessage, "rooms_name_short");
+        (await _host.CountAsync("SELECT count(*) FROM rooms")).Should().Be(1);
     }
 
     private static void AssertConstraintError(JsonDocument reply, string code, string message, string constraint)

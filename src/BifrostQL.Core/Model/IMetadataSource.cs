@@ -326,6 +326,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Model.DefaultLimit,
             MetadataKeys.Model.MaxQueryRows,
             MetadataKeys.Model.MutationForms,
+            MetadataKeys.Model.DbErrorPassthrough,
             MetadataKeys.Policy.Default,
             MetadataKeys.Policy.AdminRole,
             MetadataKeys.RawSql.Enabled,

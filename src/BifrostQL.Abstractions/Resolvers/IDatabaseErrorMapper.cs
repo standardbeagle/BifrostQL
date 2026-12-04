@@ -9,7 +9,7 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>A foreign-key constraint (SQLSTATE <c>23503</c>).</summary>
         ForeignKey,
 
-        /// <summary>A <c>CHECK</c> constraint (SQLSTATE <c>23514</c>).</summary>
+        /// <summary>A <c>CHECK</c> constraint (SQLSTATE <c>23514</c>, SQL Server 547 on a check, MySQL 3819, SQLite <c>SQLITE_CONSTRAINT_CHECK</c>).</summary>
         Check,
 
         /// <summary>An exclusion constraint (SQLSTATE <c>23P01</c>).</summary>
@@ -18,9 +18,9 @@ namespace BifrostQL.Core.Resolvers
 
     /// <summary>
     /// A constraint violation as an <see cref="IDatabaseErrorMapper"/> sees it: the kind, and the
-    /// constraint's and table's names where the driver reports them (PostgreSQL does; SQL Server,
-    /// MySQL and SQLite report only a unique violation, with no names). Never the statement or the
-    /// refused values.
+    /// constraint's and table's names where the driver reports them. PostgreSQL reports every kind
+    /// with both names; SQL Server, MySQL and SQLite report a unique violation with no names and a
+    /// check violation with the constraint's name only. Never the statement or the refused values.
     /// </summary>
     public sealed record DatabaseConstraintViolation(
         DatabaseConstraintKind Kind,
@@ -33,8 +33,8 @@ namespace BifrostQL.Core.Resolvers
     /// <c>AddBifrostDatabaseErrorMapper&lt;T&gt;</c>. BifrostQL asks it when a GraphQL field (a
     /// generated write, a <c>_batch</c>, a tree write or a server operation) fails on a constraint,
     /// and raises the error it returns in place of its own answer (<c>CONFLICT</c>,
-    /// <c>FOREIGN_KEY_VIOLATION</c>, <c>EXCLUSION_VIOLATION</c>, or <c>DATABASE_ERROR</c> for a
-    /// check). Return null to keep BifrostQL's answer. Mappers are asked in registration order and
+    /// <c>FOREIGN_KEY_VIOLATION</c>, <c>EXCLUSION_VIOLATION</c> or <c>CHECK_VIOLATION</c>). A
+    /// mapper is asked before the model's <c>db-error-passthrough</c> list. Return null to keep BifrostQL's answer. Mappers are asked in registration order and
     /// the first non-null answer wins. The returned error's message and code reach the client
     /// verbatim, so they must carry no value the caller sent.
     /// </summary>

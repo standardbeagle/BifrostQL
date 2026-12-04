@@ -96,7 +96,8 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
 
         var check = PostgresGraphQlHost.FirstError(
             await _host.PostAsync("""mutation { projects(insert: { name: "Delta", budget: -1 }) }"""));
-        check.GetProperty("extensions").GetProperty("code").GetString().Should().Be("DATABASE_ERROR");
+        check.GetProperty("extensions").GetProperty("code").GetString().Should().Be(BifrostExecutionError.CheckViolationCode);
+        check.GetProperty("extensions").GetProperty("constraint").GetString().Should().Be("projects_budget_positive");
 
         _asked.Should().Equal(
             new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, "projects_code_unique", "public", "projects"),

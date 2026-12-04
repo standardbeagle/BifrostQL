@@ -600,6 +600,7 @@ constraint's name in `extensions.constraint`, so a client can tell which rule th
 | `23505` | unique or primary key | `CONFLICT` | A conflicting record already exists. |
 | `23P01` | exclusion (`EXCLUDE`) | `EXCLUSION_VIOLATION` | The change conflicts with an existing record. |
 | `23503` | foreign key | `FOREIGN_KEY_VIOLATION` | The change refers to a record that does not exist, or removes one that is still referenced. |
+| `23514` | `CHECK` | `CHECK_VIOLATION` | The change does not satisfy a rule the database checks. |
 
 ```json
 { "message": "The change conflicts with an existing record.",
@@ -612,13 +613,78 @@ The statement and the refused values never do.
 The code and the name come from the driver's SQLSTATE and constraint field, which only PostgreSQL
 reports: SQL Server and SQLite give no SQLSTATE, and MySQL gives `23000` for every integrity
 violation. On those dialects a unique violation is `CONFLICT` with no `constraint`, and a
-foreign-key violation stays `DATABASE_ERROR`. Any other integrity
-violation (a `CHECK`, a `NOT NULL`) is `DATABASE_ERROR` on every dialect.
+foreign-key violation stays `DATABASE_ERROR`. Any other integrity violation (a `NOT NULL`) is
+`DATABASE_ERROR` on every dialect.
+
+A `CHECK` is `CHECK_VIOLATION` with `extensions.constraint` on every dialect, recognized by each
+driver's code:
+
+| Dialect | Recognized by | `extensions.constraint` |
+|---------|---------------|-------------------------|
+| PostgreSQL | SQLSTATE `23514` | the constraint's name |
+| MySQL | error 3819 | the constraint's name |
+| SQL Server | error 547 with the engine's `CHECK constraint "…"` wording (547 also covers a foreign key) | the constraint's name |
+| SQLite | extended code 275 (`SQLITE_CONSTRAINT_CHECK`) | the constraint's name, or its expression when the check is unnamed |
+
+SQL Server reports a check and a foreign key under the same error 547, so its English message
+wording tells them apart. On a server whose messages are in another language, a check stays
+`DATABASE_ERROR`.
 
 A unique violation is recognized by the driver's own error code, never its message: MySQL error
 1062, SQL Server error 2627 or 2601, SQLite extended code 2067 or 1555, PostgreSQL `23505`. Drivers
 quote the refused value in other errors, so a value that happens to read "duplicate key" never
 turns an invalid-value or truncation error into `CONFLICT`.
+
+### Passing a trigger's message through
+
+A trigger or a function that refuses a write with its own sentence ("This week is locked. Ask an
+administrator to unlock it.") can show that sentence to the person. List the error's code at the
+root of the model:
+
+```
+:root { db-error-passthrough: P0001 }
+```
+
+A write that fails with a listed code answers `extensions.code: VALIDATION_FAILED`, and the message
+is the one the SQL wrote, word for word. On PostgreSQL, `RAISE ... USING CONSTRAINT` sets
+`extensions.constraint`:
+
+```sql
+RAISE EXCEPTION 'This week is locked. Ask an administrator to unlock it.'
+    USING CONSTRAINT = 'entries_week_unlocked';
+```
+
+```json
+{ "message": "This week is locked. Ask an administrator to unlock it.",
+  "extensions": { "code": "VALIDATION_FAILED", "constraint": "entries_week_unlocked" } }
+```
+
+The value is a comma-separated list. Each entry is matched against the error's SQLSTATE, or
+against the dialect's error number when the dialect has one:
+
+| Dialect | The SQL that raises | List | Message | `constraint` |
+|---------|---------------------|------|---------|--------------|
+| PostgreSQL | `RAISE EXCEPTION '…'` | `P0001` (or the `ERRCODE` you give) | the message text, without the SQLSTATE or `DETAIL` | from `USING CONSTRAINT` |
+| MySQL | `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '…'` | `45000` (or MySQL's error number `1644`) | `MESSAGE_TEXT` | none |
+| SQL Server | `THROW 51000, '…', 1` | each `THROW` number you use, such as `51000`; `RAISERROR('…', 16, 1)` raises `50000` | the first error's message | none |
+| SQLite | `RAISE(ABORT, '…')` in a trigger | `1811` (`SQLITE_CONSTRAINT_TRIGGER`) | the text, without the driver's `SQLite Error 19:` wrapper | none |
+
+Codes are matched exactly. SQL Server has no range: list each `THROW` number your SQL raises. An
+entry is letters and digits, at most 10 of them. Model load refuses any other entry, or a list
+with no entry.
+
+An error whose code is not listed keeps its sanitized answer, so the database's text reaches the
+client only for the codes you name. List only codes your own SQL raises with a message written for
+the person. An engine error's text (a listed `23514`, say) names tables and columns, and some
+engine messages quote the refused value. The answer is logged at Debug through BifrostQL's
+error sink, with the original error kept for the server log. A registered `IDatabaseErrorMapper`
+answers a constraint violation first, so a listed code that a mapper answers gets the mapper's
+answer.
+
+The passthrough applies to every GraphQL field, over HTTP and over the binary WebSocket transport:
+a generated write, a `_batch`, `save`/`sync`, a server operation, and a read whose SQL raises a
+listed code. Other front doors (gRPC, pgwire, RESP, the MCP and protocol adapters) keep the
+sanitized answer, because they never forward a database message.
 
 ### Answering a violation with your own code
 
@@ -638,11 +704,11 @@ sealed class ProjectErrors : IDatabaseErrorMapper
 ```
 
 The mapper gets the kind (`Unique`, `ForeignKey`, `Check`, `Exclusion`), the constraint's name
-and the table's schema and name. The names come from PostgreSQL only; other dialects report just
-a unique violation, with no names. The error it returns replaces BifrostQL's answer, and its
-message and code reach the client verbatim. Return null to keep BifrostQL's answer, including
-`DATABASE_ERROR` for an unmapped check. Mappers are asked in registration order, and the first
-non-null answer wins.
+and the table's schema and name. PostgreSQL reports both names for every kind. Other dialects
+report a unique violation with no names, and a check with the constraint's name but no table. The
+error it returns replaces BifrostQL's answer, and its message and code reach the client verbatim.
+Return null to keep BifrostQL's answer, including `CHECK_VIOLATION` for an unmapped check. Mappers
+are asked in registration order, and the first non-null answer wins.
 
 The mapping applies to every GraphQL mutation field: a generated write, a `_batch`, `save`/`sync`
 and a server operation. A violation inside an operation still rolls the operation back. Inside
@@ -691,6 +757,8 @@ Common `errors[].extensions.code` values returned by mutations (see the full gen
 | `CONFLICT` | Unique/primary-key violation, stale `concurrency-token`, or concurrent state-machine change |
 | `EXCLUSION_VIOLATION` | PostgreSQL exclusion constraint violation (`23P01`) |
 | `FOREIGN_KEY_VIOLATION` | Foreign-key constraint violation (`23503` on PostgreSQL) |
+| `CHECK_VIOLATION` | `CHECK` constraint violation, with the constraint's name, on every dialect |
+| `VALIDATION_FAILED` | A database error whose code is listed in `db-error-passthrough`, with the database's message |
 | `ACCESS_DENIED` | Refused by policy, tenant check, or read-only internal table guard |
 | `INVALID_VALUE` | Value cannot be converted to its column type, or invalid `_operationId` / header mismatch |
 | `PENDING_APPROVAL` | Write diverted to the approval queue on an approval-gated table |

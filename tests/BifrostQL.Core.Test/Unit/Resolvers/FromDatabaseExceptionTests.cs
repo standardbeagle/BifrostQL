@@ -102,7 +102,8 @@ public class FromDatabaseExceptionTests
     }
 
     [Theory]
-    [InlineData("23514")] // check_violation: a constraint kind the classifier does not name
+    [InlineData("23502")] // not_null_violation: an integrity failure the classifier does not name
+    [InlineData("P0001")] // raise_exception: a trigger's own text, unlisted
     [InlineData("42883")] // undefined_function, which is how an uncast uuid = text fails
     [InlineData(null)]
     public void FromDatabaseException_LeavesOtherFailures_AsDatabaseErrors(string? sqlState)
@@ -135,6 +136,111 @@ public class FromDatabaseExceptionTests
 
         error.ErrorCode.Should().Be(BifrostExecutionError.ExclusionViolationCode);
         error.ConstraintName.Should().BeNull();
+    }
+
+    private const string CheckFixedMessage = "The change does not satisfy a rule the database checks.";
+
+    public static TheoryData<string, Exception> CheckViolations()
+    {
+        var postgres = new FakeDbException("23514: new row for relation \"orders\" violates check constraint \"orders_qty_positive\" Failing row contains (secret-7)", "23514");
+        postgres.Data["ConstraintName"] = "orders_qty_positive";
+        var mySql = new FakeDbException("Check constraint 'orders_qty_positive' is violated.", "HY000");
+        mySql.Data["Server Error Code"] = 3819;
+        return new TheoryData<string, Exception>
+        {
+            { "postgres", new InvalidOperationException("wrapper", postgres) },
+            { "mysql", mySql },
+            { "sqlserver", SqlServerError("547",
+                "The INSERT statement conflicted with the CHECK constraint \"orders_qty_positive\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'qty'.\nThe statement has been terminated.") },
+            { "sqlite", new Microsoft.Data.Sqlite.SqliteException("SQLite Error 19: 'CHECK constraint failed: orders_qty_positive'.", 19, 275) },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(CheckViolations))]
+    public void FromDatabaseException_CheckViolation_IsItsOwnCode_NamingTheConstraint_WithFixedText(string dialect, Exception driver)
+    {
+        var error = BifrostExecutionError.FromDatabaseException(driver);
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.CheckViolationCode, dialect);
+        error.Message.Should().Be(CheckFixedMessage, dialect);
+        error.ConstraintName.Should().Be("orders_qty_positive", dialect);
+        error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.Check, dialect);
+        error.ConstraintViolation.ConstraintName.Should().Be("orders_qty_positive", dialect);
+    }
+
+    [Fact]
+    public void FromDatabaseException_SqlServerForeignKeyConflict_SharesError547_AndIsNotACheck()
+    {
+        var error = BifrostExecutionError.FromDatabaseException(SqlServerError("547",
+            "The INSERT statement conflicted with the FOREIGN KEY constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.customers\", column 'id'."));
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        error.ConstraintName.Should().BeNull();
+        error.ConstraintViolation.Should().BeNull();
+    }
+
+    [Fact]
+    public void FromDatabaseException_SqliteTriggerRaise_QuotingTheCheckPhrase_IsNotACheck()
+    {
+        // SQLITE_CONSTRAINT_TRIGGER (1811): the text is the trigger's, so it never names a check.
+        var raised = new Microsoft.Data.Sqlite.SqliteException("SQLite Error 19: 'CHECK constraint failed: by policy'.", 19, 1811);
+
+        BifrostExecutionError.FromDatabaseException(raised).ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+    }
+
+    private const string Refusal = "This week is locked. Ask an administrator to unlock it.";
+
+    private static FakeDbException PostgresRaise(string sqlState = "P0001")
+    {
+        var driver = new FakeDbException($"{sqlState}: {Refusal}\n\nDETAIL: secret-detail", sqlState);
+        driver.Data["MessageText"] = Refusal;
+        driver.Data["ConstraintName"] = "week_lock";
+        return driver;
+    }
+
+    [Fact]
+    public void FromListedDatabaseError_AListedSqlState_AnswersTheMessageTheSqlWrote_AndItsConstraint()
+    {
+        var generic = BifrostExecutionError.FromDatabaseException(new InvalidOperationException("wrapper", PostgresRaise()));
+        generic.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode, "control: unlisted, the raise is a generic error");
+
+        var passed = BifrostExecutionError.FromListedDatabaseError(generic, new[] { "p0001" });
+
+        passed!.ErrorCode.Should().Be(BifrostExecutionError.ValidationFailedCode);
+        passed.Message.Should().Be(Refusal, "the message text alone: no SQLSTATE prefix, no DETAIL");
+        passed.ConstraintName.Should().Be("week_lock");
+        passed.InnerException.Should().BeSameAs(generic);
+    }
+
+    [Fact]
+    public void FromListedDatabaseError_AnUnlistedCode_IsNotAnswered()
+    {
+        var generic = BifrostExecutionError.FromDatabaseException(PostgresRaise("P0002"));
+
+        BifrostExecutionError.FromListedDatabaseError(generic, new[] { "P0001", "23514" }).Should().BeNull();
+        BifrostExecutionError.FromListedDatabaseError(generic, Array.Empty<string>()).Should().BeNull();
+        BifrostExecutionError.FromListedDatabaseError(new InvalidOperationException(Refusal), new[] { "P0001" })
+            .Should().BeNull("no driver error, nothing to pass through");
+    }
+
+    [Fact]
+    public void FromListedDatabaseError_ADialectErrorNumber_MatchesSqlServerMySqlAndSqlite()
+    {
+        BifrostExecutionError.FromListedDatabaseError(SqlServerError("51000", Refusal), new[] { "51000" })!
+            .Message.Should().Be(Refusal);
+        BifrostExecutionError.FromListedDatabaseError(SqlServerError("51001", Refusal), new[] { "51000" })
+            .Should().BeNull("a THROW number is matched exactly, never as a range");
+
+        var signal = new FakeDbException(Refusal, "45000");
+        signal.Data["Server Error Code"] = 1644;
+        BifrostExecutionError.FromListedDatabaseError(signal, new[] { "45000" })!.Message.Should().Be(Refusal);
+        BifrostExecutionError.FromListedDatabaseError(signal, new[] { "1644" })!.Message.Should().Be(Refusal);
+
+        var sqlite = new Microsoft.Data.Sqlite.SqliteException($"SQLite Error 19: '{Refusal}'.", 19, 1811);
+        BifrostExecutionError.FromListedDatabaseError(sqlite, new[] { "1811" })!.Message.Should().Be(Refusal);
+        BifrostExecutionError.FromListedDatabaseError(sqlite, new[] { "19" })
+            .Should().BeNull("SQLite's primary code 19 covers every constraint, so only the extended code lists");
     }
 
     private static FakeDbException MySqlError(int serverErrorCode, string message = "failed")

@@ -329,7 +329,9 @@ An omitted `limit` returns 100 rows, or `max-query-rows` if that is lower.
 Each BifrostQL error is a GraphQL error whose `message` is safe to show and whose `extensions.code`
 is one of the values below, or `BIFROST_EXECUTION_ERROR` for a refusal that has no specific code
 (for example a batch over its maximum size). On PostgreSQL, a unique, exclusion or foreign-key violation also carries the violated constraint's
-name in `extensions.constraint`; a check or not-null violation does not. Database driver text never reaches the client unless the server
+name in `extensions.constraint`, and a `CHECK_VIOLATION` carries it on every dialect; a not-null violation does not. Database driver text
+never reaches the client, except for an error whose code the model lists in `db-error-passthrough` (answered `VALIDATION_FAILED` with the
+database's message, see [Constraint violations](/BifrostQL/guides/mutations/#passing-a-triggers-message-through)) or when the server
 sets `BIFROST_EXPOSE_DB_ERRORS` for local debugging. Validation and coercion errors carry
 GraphQL.NET's own codes. An unexpected server fault returns `"An unexpected server error occurred."`
 with no `extensions.code`. On the GraphQL HTTP endpoint, a `STATEMENT_TIMEOUT` throws
@@ -360,6 +362,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `extensions.code` | Meaning |
 |---|---|
 | `ACCESS_DENIED` | A read rejected by an authorization transformer (tenant scoping, row/column policy). It distinguishes a fail-closed access denial — which callers such as the MCP search tool treat as "table not visible, skip" — from validation or database failures, which must propagate rather than be swallowed as "no match". |
+| `CHECK_VIOLATION` | A `CHECK` constraint violation: PostgreSQL SQLSTATE `23514`, SQL Server error 547 on a `CHECK` constraint, MySQL error 3819 and SQLite's `SQLITE_CONSTRAINT_CHECK`. The message is fixed text and `extensions.constraint` names the constraint; the database's own message is not forwarded. |
 | `CONFLICT` | A unique or primary-key violation (PostgreSQL SQLSTATE `23505`), and for other conflicts with the stored rows. |
 | `CONNECTION_FAILED` | Set by `BifrostExecutionError.ConnectionFailed`: the database could not be reached. |
 | `CONTENT_TYPE_NOT_ALLOWED` | The upload's content type is not in the bucket's `mimetypes` or the column's `accept` list. |
@@ -386,6 +389,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `ROW_LOCK_UNSUPPORTED` | `BifrostOperationContext.LockRowAsync` raises on a dialect with no row locks. |
 | `SCHEMA_ERROR` | Set by `BifrostExecutionError.SchemaError`: the schema could not be loaded or read. |
 | `STATEMENT_TIMEOUT` | A statement the database cancelled at its own time limit (`BifrostExecutionError.IsStatementTimeout`). The GraphQL HTTP middleware throws such a request to the host as `Resolvers.BifrostStatementTimeoutException`; every other front door answers with this code, which the caller may retry. |
+| `VALIDATION_FAILED` | A database error whose code the model lists in `:root { db-error-passthrough: … }`, such as a trigger's `RAISE EXCEPTION` (`P0001`): the message is the one the SQL wrote, verbatim, and `extensions.constraint` carries the name given with `RAISE ... USING CONSTRAINT` when there is one. |
 <!-- generated:end error-codes -->
 
 ## Related

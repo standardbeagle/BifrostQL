@@ -55,6 +55,14 @@ namespace BifrostQL.Core.Model
                     errors.Add($"  :root [{MetadataKeys.Policy.Default}]: value must be 'allow' or 'deny'");
                 ValidateMaxQueryRows(model, errors);
                 ValidateMutationForms(model, errors);
+                try
+                {
+                    Resolvers.DatabaseErrorMapping.PassthroughCodes(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Model.DbErrorPassthrough}]: {ex.Message}");
+                }
                 ValidatePrefixGroups(model, errors);
                 ValidateRootStorage(model, errors);
                 try

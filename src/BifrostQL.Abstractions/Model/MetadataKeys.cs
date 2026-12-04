@@ -879,6 +879,24 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string MutationForms = "mutation-forms";
 
+            /// <summary>
+            /// Model-level comma-separated list of database error codes whose own message reaches
+            /// the client, such as <c>:root { db-error-passthrough: P0001 }</c> for a trigger's
+            /// <c>RAISE EXCEPTION</c>. A write that fails with a listed code answers
+            /// <c>extensions.code: VALIDATION_FAILED</c> with the message the SQL wrote, verbatim,
+            /// and <c>extensions.constraint</c> from PostgreSQL's <c>RAISE ... USING CONSTRAINT</c>.
+            /// A code is a SQLSTATE (PostgreSQL <c>P0001</c>, MySQL <c>45000</c> for
+            /// <c>SIGNAL</c>) or a dialect error number (SQL Server's <c>THROW</c> number such as
+            /// <c>50000</c>, SQLite's <c>1811</c> for a trigger's <c>RAISE(ABORT, …)</c>). Every
+            /// unlisted error keeps its sanitized answer. Applies to every GraphQL field, over HTTP
+            /// and the binary WebSocket transport; other front doors keep the sanitized answer.
+            /// <para>
+            /// Parsed by <c>DatabaseErrorMapping.PassthroughCodes</c>, which the GraphQL dispatcher
+            /// reads when an error leaves a field and ModelConfigValidator calls at load.
+            /// </para>
+            /// </summary>
+            public const string DbErrorPassthrough = "db-error-passthrough";
+
             /// <summary>Model-level toggle for generic table query fields.</summary>
             public const string EnableGenericTable = "enable-generic-table";
 

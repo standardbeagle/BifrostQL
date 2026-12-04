@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<!-- Multi-targeted like BifrostQL.Testing: the epic tier builds test projects on
+		     net10.0 only, the release tier on net9.0;net10.0;net11.0. -->
+		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<RootNamespace>BifrostQL.TestDb</RootNamespace>
+
+		<!-- The one way a test project gets a scratch SQL Server, Postgres or MySQL database:
+		     naming, test-optimized create settings, keep-on-failure/drop-on-success (via the
+		     OutcomeTrackingTestFramework each consuming assembly registers) and the stale-database
+		     sweep. Internal test infrastructure tied to docker-compose.test.yml and the
+		     BIFROST_TEST_* variables, so it is a separate non-packable library rather than part
+		     of the published BifrostQL.Testing harness. -->
+		<IsPackable>false</IsPackable>
+		<IsPublishable>false</IsPublishable>
+		<!-- A library, not a test project: no test SDK, so `dotnet test` must not try to run it. -->
+		<IsTestProject>false</IsTestProject>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- xunit carries xunit.extensibility.execution, which the outcome-tracking framework extends. -->
+		<PackageReference Include="xunit" Version="2.9.3" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The ADO.NET drivers, at the versions the shipped providers pin. -->
+		<ProjectReference Include="..\..\src\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
+		<ProjectReference Include="..\..\src\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
+		<ProjectReference Include="..\..\src\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="BifrostQL.Integration.Test" />
+	</ItemGroup>
+
+</Project>

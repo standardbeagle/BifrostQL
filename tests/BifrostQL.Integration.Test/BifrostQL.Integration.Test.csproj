@@ -55,6 +55,9 @@
 		<ProjectReference Include="..\..\src\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
 		<ProjectReference Include="..\..\src\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />
 		<ProjectReference Include="..\..\src\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
+		<!-- TestDatabases.CreateAsync: every scratch SQL Server/Postgres/MySQL database, plus the
+		     outcome-tracking test framework registered in TestFramework.cs. -->
+		<ProjectReference Include="..\BifrostQL.TestDb\BifrostQL.TestDb.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>

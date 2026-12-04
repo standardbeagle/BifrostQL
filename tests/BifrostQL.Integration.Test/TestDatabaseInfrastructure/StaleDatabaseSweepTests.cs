@@ -82,6 +82,54 @@ public sealed class StaleDatabaseSweepTests
         listed.ServerAge!.Value.Should().BeLessThan(TimeSpan.FromMinutes(10));
     }
 
+    /// <summary>
+    /// The release tier runs three test hosts against one server, so databases appear and vanish
+    /// while a run lists them. On Postgres the listing stats each database's PG_VERSION file; a
+    /// database dropped between its pg_database row and the stat failed the whole listing with
+    /// 58P01 (seen on net11, 2026-12-04). The churn uses a foreign prefix so no sweep touches it.
+    /// </summary>
+    [SkippableFact]
+    public async Task List_SurvivesDatabasesDroppedWhileListing_Postgres()
+    {
+        var master = TestDatabases.MasterConnectionString(TestEngine.Postgres);
+        Skip.If(master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+
+        using var stop = new CancellationTokenSource();
+        var churned = new List<string>();
+        var dropped = 0;
+        var churn = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var name = $"bftx_churn_{Guid.NewGuid():N}"[..30];
+                lock (churned) churned.Add(name);
+                await CreateRawAsync(TestEngine.Postgres, master!, name);
+                await TestDatabaseDrop.DropAsync(TestEngine.Postgres, master!, name);
+                Interlocked.Increment(ref dropped);
+            }
+        });
+        try
+        {
+            // Bounded by drop cycles, not listings: a listing is far faster than a
+            // create+drop, so a fixed listing count can finish before any drop lands.
+            var deadline = DateTime.UtcNow.AddSeconds(90);
+            while (Volatile.Read(ref dropped) < 40 && DateTime.UtcNow < deadline && !churn.IsCompleted)
+                await StaleDatabaseSweep.ListAsync(TestEngine.Postgres, master!);
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await churn; }
+            finally
+            {
+                foreach (var name in churned)
+                    await TestDatabaseDrop.DropAsync(TestEngine.Postgres, master!, name);
+            }
+        }
+
+        dropped.Should().BeGreaterThanOrEqualTo(40, "the listing must actually race some drops");
+    }
+
     private static async Task CreateRawAsync(TestEngine engine, string master, string name)
     {
         await using DbConnection conn = engine switch

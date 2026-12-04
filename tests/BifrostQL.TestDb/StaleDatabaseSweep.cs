@@ -69,9 +69,14 @@ public static class StaleDatabaseSweep
                     {
                         // A database's PG_VERSION file is written once, at CREATE DATABASE.
                         // pg_stat_file needs superuser or pg_read_server_files.
+                        // missing_ok: another run (the release tier runs three test hosts at
+                        // once) can drop a database between pg_database's row and the stat, and
+                        // a bare stat then fails the whole listing with 58P01. A row whose file
+                        // is gone is mid-drop (or mid-create): it reports no age, so only the
+                        // owner and hard-limit rules see it, and it is not this run's to judge.
                         return await ReadAsync(conn, """
                             SELECT datname,
-                                   CAST(EXTRACT(EPOCH FROM now() - (pg_stat_file('base/' || oid || '/PG_VERSION')).modification) AS BIGINT)
+                                   CAST(EXTRACT(EPOCH FROM now() - (pg_stat_file('base/' || oid || '/PG_VERSION', true)).modification) AS BIGINT)
                             FROM pg_database WHERE NOT datistemplate
                             """);
                     }

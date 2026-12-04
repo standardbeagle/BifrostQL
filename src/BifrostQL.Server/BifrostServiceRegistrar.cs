@@ -641,6 +641,12 @@ namespace BifrostQL.Server
                         if (!string.IsNullOrWhiteSpace(jwtConfig["ClaimsIssuer"]))
                             options.ClaimsIssuer = jwtConfig["ClaimsIssuer"];
                         options.GetClaimsFromUserInfoEndpoint = true;
+                        // Keep the id_token's `iss` on the cookie principal. ASP.NET deletes it by
+                        // default (a DeleteClaimAction), but UseUiAuth and BifrostContext pick the
+                        // claim mapper by it: without it a JwtSettings:Mapper or
+                        // AddBifrostOidcClaimMappers mapper never ran on this login, and the
+                        // principal was read through the local claim shape instead.
+                        options.ClaimActions.Remove("iss");
                         options.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
                         {
                             NameClaimType = ClaimTypes.NameIdentifier,

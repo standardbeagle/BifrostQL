@@ -149,10 +149,10 @@ namespace BifrostQL.Server
         {
             if (string.IsNullOrWhiteSpace(identity.Email))
                 return null;
-            var flags = principal?.FindAll("email_verified").Select(c => c.Value).ToList() ?? new List<string>();
-            if (flags.Count == 0)
-                return identity.Email;
-            return flags.All(v => bool.TryParse(v, out var verified) && verified) ? identity.Email : null;
+            // A mapped OIDC identity already has no email when the provider refuted it (the mapper
+            // applies the same rule before UseUiAuth's cookie re-issue drops the raw claim); this
+            // holds it for a principal read without a mapper, such as an unmapped bearer token.
+            return BifrostQL.Server.Auth.EmailVerification.IsRefuted(principal) ? null : identity.Email;
         }
 
         private static async Task<(UserContextFunctionConfig Config, IDbConnFactory ConnFactory)?> FindDeclaringEndpointAsync(

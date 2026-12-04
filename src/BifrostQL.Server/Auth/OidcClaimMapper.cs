@@ -84,7 +84,13 @@ namespace BifrostQL.Server.Auth
                 throw new ArgumentException(
                     $"OIDC principal for provider '{Provider}' has no subject claim.", nameof(principal));
 
-            var email = FindFirst(principal, "email", ClaimTypes.Email);
+            // An address the provider says it has not verified is not the person's: the identity
+            // carries no email at all, so nothing downstream (the user-context-function, a grant
+            // resolver, the session endpoint) can match on it. UseUiAuth's cookie re-issue drops
+            // the raw email_verified claim, so the rule has to hold here, where it is still read.
+            var email = EmailVerification.IsRefuted(principal)
+                ? null
+                : FindFirst(principal, "email", ClaimTypes.Email);
             var displayName = FindFirst(principal, "name", ClaimTypes.Name);
 
             string? tenantId = null;
@@ -132,6 +138,27 @@ namespace BifrostQL.Server.Auth
                     return value;
             }
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The one reading of the OIDC <c>email_verified</c> claim. A principal that carries the claim
+    /// with any value but <c>true</c> (on any copy) has an email that must not identify the person.
+    /// A principal with no such claim (Microsoft Entra ID, local auth) is trusted as is.
+    /// </summary>
+    internal static class EmailVerification
+    {
+        /// <summary>The OIDC claim type that carries the provider's verification flag.</summary>
+        internal const string ClaimType = "email_verified";
+
+        /// <summary>
+        /// True when <paramref name="principal"/> carries an <c>email_verified</c> claim whose value
+        /// is not <c>true</c> on every copy.
+        /// </summary>
+        internal static bool IsRefuted(ClaimsPrincipal? principal)
+        {
+            var flags = principal?.FindAll(ClaimType).Select(c => c.Value).ToList();
+            return flags is { Count: > 0 } && !flags.All(v => bool.TryParse(v, out var verified) && verified);
         }
     }
 

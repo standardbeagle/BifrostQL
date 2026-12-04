@@ -409,6 +409,10 @@ The same `OidcClaimMapping` override works for Microsoft 365 when a deployment p
 
 Subject, email, and name are resolved provider-neutrally — the mapper reads the standard OIDC claim types with ASP.NET-mapped fallbacks, so mapping works whether or not ASP.NET's inbound claim mapping has rewritten the claim types.
 
+When the provider sends an `email_verified` claim that is not `true`, the mapped identity has no email at all: the user context, `GET /auth/session`, grant resolvers and the [`user-context-function`](#the-email-and-email_verified) never see the address. The cookie the login gate re-issues does not carry the raw `email_verified` claim, so the rule is applied when the mapper runs.
+
+The mapper is selected by the id_token's `iss` claim. ASP.NET's OpenIdConnect handler deletes `iss` from the signed-in principal by default; the handler BifrostQL registers from `JwtSettings` keeps it so the mapper can run. A host that registers its own `AddOpenIdConnect` handler and wants a mapper to run on it must do the same with `options.ClaimActions.Remove("iss")`.
+
 ### Onboarding path: start local, add OIDC later by configuration
 
 A self-hosted deployment can start with local DB-backed login and add Google or Microsoft 365 login later in configuration without rewriting its authorization rules.
@@ -575,7 +579,7 @@ Metadata then reads the keys like any claim: `tenant-filter` reads `tenant_id`, 
 
 ### The email and `email_verified`
 
-The function receives the email from the identity only, never from a client. When the provider sends an `email_verified` claim (Google and most OIDC providers do) and it is not `true`, the function receives `NULL` for the email, so an unverified address can never match a person. A provider that sends no such claim (Microsoft Entra ID, local auth) is trusted as is. Microsoft's `email` claim is not always verified, so match by email only to bind the subject on first sign-in, and from then on match by subject, as the example does: a later change of email at the provider can then never move a subject onto another person.
+The function receives the email from the identity only, never from a client. When the provider sends an `email_verified` claim (Google and most OIDC providers do) and it is not `true`, the function receives `NULL` for the email, so an unverified address can never match a person. This holds on every path: on BifrostQL's own OIDC login the claim mapper drops the address before the login gate re-issues the cookie, and a bearer token read without a mapper is checked against its own `email_verified` claim. A provider that sends no such claim (Microsoft Entra ID, local auth) is trusted as is. Microsoft's `email` claim is not always verified, so match by email only to bind the subject on first sign-in, and from then on match by subject, as the example does: a later change of email at the provider can then never move a subject onto another person.
 
 ### Transaction, cost and caching
 

@@ -46,7 +46,9 @@ interface Sent {
 
 /**
  * `users` reads answer with `rows`; `orders` reads (child rows and searchVia)
- * answer with `orders`; the policy read grants everything.
+ * answer with `orders`, narrowed by a top-level `user_id` `_eq`/`_in` filter
+ * and the read's `limit` (the `total` counts every match); the policy read
+ * grants everything.
  */
 function createServer(
   rows: Record<string, unknown>[] = USERS,
@@ -67,7 +69,24 @@ function createServer(
       return respond({ _grants: [], _dbSchema: [FULL_ACCESS] });
     }
     if (body.query.includes('orders(')) {
-      return respond({ orders: { total: orders.length, data: orders } });
+      const byUser = (
+        body.variables?.filter as
+          { user_id?: { _eq?: unknown; _in?: unknown[] } } | undefined
+      )?.user_id;
+      const matches = byUser
+        ? orders.filter((o) =>
+            byUser._in
+              ? byUser._in.includes(o.user_id)
+              : o.user_id === byUser._eq,
+          )
+        : orders;
+      const limit = /limit: (\d+)/.exec(body.query)?.[1];
+      return respond({
+        orders: {
+          total: matches.length,
+          data: limit ? matches.slice(0, Number(limit)) : matches,
+        },
+      });
     }
     return respond({ users: { total: rows.length, data: rows } });
   });
@@ -347,28 +366,102 @@ describe('BifrostTable rowActionsMenu', () => {
 });
 
 describe('BifrostTable defaultExpanded', () => {
-  it('opens every row and fetches its children on load', async () => {
-    const server = createServer(USERS.slice(0, 2), [{ id: 10, user_id: 1 }]);
+  /** Each expanded row's text: the parent's name and its children's ids. */
+  const showOrders: BifrostTableProps['renderExpandedRow'] = (row, child) => (
+    <span>
+      {String(row.name)}:
+      {(child.data as { id: number }[] | null)?.map((o) => ` #${o.id}`)}
+    </span>
+  );
+
+  it("opens every row and reads the whole page's children in one request", async () => {
+    const server = createServer(USERS.slice(0, 2), [
+      { id: 10, user_id: 1 },
+      { id: 20, user_id: 2 },
+      { id: 11, user_id: 1 },
+    ]);
     renderTable({
       defaultExpanded: true,
-      childQuery: { table: 'orders', childFilterField: 'user_id' },
-      renderExpandedRow: (row) => <span>details {String(row.name)}</span>,
+      childQuery: {
+        table: 'orders',
+        fields: ['id'],
+        childFilterField: 'user_id',
+      },
+      renderExpandedRow: showOrders,
     });
     await loaded();
 
     await waitFor(() =>
       expect(screen.getByTestId('expanded-row-1')).toHaveTextContent(
-        'details Alice',
+        'Alice: #10 #11',
       ),
     );
-    expect(screen.getByTestId('expanded-row-2')).toHaveTextContent(
-      'details Bob',
-    );
-    await waitFor(() => expect(server.orderReads()).toHaveLength(2));
+    expect(screen.getByTestId('expanded-row-2')).toHaveTextContent('Bob: #20');
     expect(server.orderReads().map((r) => r.variables?.filter)).toEqual([
+      { user_id: { _in: [1, 2] } },
+    ]);
+    // Capped one row past the limit, so a full answer is detectable.
+    expect(server.orderReads()[0].query).toContain('limit: 1001');
+    expect(server.orderReads()[0].query).toMatch(/data \{\s+id\s+user_id\s+\}/);
+  });
+
+  it("reads each row on its own when the page's batch hits the limit", async () => {
+    const server = createServer(USERS.slice(0, 2), [
+      { id: 10, user_id: 1 },
+      { id: 11, user_id: 1 },
+      { id: 20, user_id: 2 },
+    ]);
+    renderTable({
+      defaultExpanded: true,
+      childQuery: {
+        table: 'orders',
+        fields: ['id'],
+        childFilterField: 'user_id',
+        limit: 2,
+      },
+      renderExpandedRow: showOrders,
+    });
+    await loaded();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('expanded-row-2')).toHaveTextContent(
+        'Bob: #20',
+      ),
+    );
+    expect(screen.getByTestId('expanded-row-1')).toHaveTextContent(
+      'Alice: #10 #11',
+    );
+    expect(server.orderReads().map((r) => r.variables?.filter)).toEqual([
+      { user_id: { _in: [1, 2] } },
       { user_id: { _eq: 1 } },
       { user_id: { _eq: 2 } },
     ]);
+  });
+
+  it('says so when one row has more children than the limit', async () => {
+    createServer(USERS.slice(0, 1), [
+      { id: 10, user_id: 1 },
+      { id: 11, user_id: 1 },
+      { id: 12, user_id: 1 },
+    ]);
+    renderTable({
+      expandable: true,
+      childQuery: {
+        table: 'orders',
+        fields: ['id'],
+        childFilterField: 'user_id',
+        limit: 2,
+      },
+    });
+    await loaded();
+
+    fireEvent.click(screen.getByTestId('expand-toggle-1'));
+
+    const notice = await screen.findByTestId('child-rows-1-truncated');
+    expect(notice).toHaveTextContent('Showing the first 2 related rows');
+    expect(
+      within(screen.getByTestId('child-rows-1')).getAllByRole('row'),
+    ).toHaveLength(3);
   });
 
   it('leaves a row the user collapsed collapsed when the data refetches', async () => {

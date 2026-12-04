@@ -9,22 +9,26 @@ import {
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import type { QueryKey } from '@tanstack/react-query';
 import { BifrostContext } from '../../components/bifrost-provider';
+import type { BifrostConfig } from '../../types';
 import { executeGraphQL } from '../../utils/graphql-client';
 import { bifrostQueryKey } from '../../utils/invalidation';
+import type { GraphqlRequest } from '../../utils/query-builder';
+import type { RowKeyColumns } from '../../utils/row-identity';
 import {
-  buildGraphqlQuery,
-  type GraphqlRequest,
-} from '../../utils/query-builder';
-import {
-  keyEqualityFilter,
-  type RowKeyColumns,
-} from '../../utils/row-identity';
+  buildChildBatchRequest,
+  buildChildRowRequest,
+  groupChildRows,
+  isChildReadTruncated,
+  keyTupleId,
+  resolveChildJoin,
+  type ChildJoin,
+} from '../../utils/child-query';
 import type {
   ChildQueryConfig,
   ChildRowData,
   ExpansionState,
 } from '../use-bifrost-table.types';
-import type { AdvancedFilter, PagedResult } from '../../types';
+import type { PagedResult } from '../../types';
 
 export interface UseTableExpansionOptions {
   expandable: boolean;
@@ -43,21 +47,79 @@ export interface UseTableExpansionResult {
   expandedRows: Set<string>;
 }
 
-/** The child read serving one or more expanded rows. */
+/** A child read: one parent's children, or a batch of parents'. */
 interface ChildRead {
   queryKey: QueryKey;
   request: GraphqlRequest;
+  join: ChildJoin;
+  /** Set on a batch read: each parent's key tuple and its own read. */
+  batch?: {
+    parentKeys: Map<string, string>;
+    /** Used instead of the batch when the batch hits its cap. */
+    perRow: Map<string, ChildRead>;
+  };
 }
 
 type ChildAnswer = Record<string, PagedResult | undefined>;
 
-const NO_ROWS: ChildRowData = { data: null, loading: false, error: null };
+interface ReadResult {
+  data: ChildAnswer | undefined;
+  isLoading: boolean;
+  error: Error | null;
+}
+
+const NO_ROWS: ChildRowData = {
+  data: null,
+  loading: false,
+  error: null,
+  truncated: false,
+};
+
+function childEnvelope(read: ChildRead, data: ChildAnswer | undefined) {
+  const envelope = data?.[read.join.table];
+  const rows = (envelope?.data ?? []) as Record<string, unknown>[];
+  return {
+    rows,
+    truncated: isChildReadTruncated(
+      rows.length,
+      envelope?.total,
+      read.join.limit,
+    ),
+  };
+}
+
+function runChildRead(
+  config: BifrostConfig | null,
+  read: ChildRead,
+  signal: AbortSignal,
+) {
+  if (!config) {
+    throw new Error('useBifrostTable must be used within a BifrostProvider');
+  }
+  return executeGraphQL<ChildAnswer>(
+    config.endpoint,
+    config.headers ?? {},
+    read.request.query,
+    read.request.variables,
+    signal,
+    config.getToken,
+    {
+      refreshToken: config.refreshToken,
+      onSessionExpired: config.onSessionExpired,
+    },
+  );
+}
 
 /**
  * Owns row-expansion state plus the reads of child/detail rows for expanded
  * parents. Each child read is a TanStack query under the shared bifrost key
  * scheme, so a write that invalidates the child table, and every refetch of
  * the parent rows, refreshes the expanded rows' children.
+ *
+ * `fetchChildDataForRows` reads many parents' children in one request and
+ * splits the answer by key. Every read asks for one row past its `limit`:
+ * a batch that hits it falls back to one read per parent, and a single
+ * parent's read that hits it reports `truncated` on the row.
  */
 export function useTableExpansion({
   expandable,
@@ -105,113 +167,194 @@ export function useTableExpansion({
 
   const endpoint = bifrostConfig?.endpoint;
 
-  const fetchChildData = useCallback(
-    (rowId: string, parentRow: Record<string, unknown>) => {
+  const fetchChildDataForRows = useCallback(
+    (rows: ReadonlyArray<{ rowId: string; row: Record<string, unknown> }>) => {
       if (!childQuery || endpoint === undefined) return;
+      const join = resolveChildJoin(childQuery, rowKey);
+      const makeRead = (request: GraphqlRequest): ChildRead => ({
+        queryKey: bifrostQueryKey(endpoint, request.query, request.variables),
+        request,
+        join,
+      });
 
-      // Join every key column. A composite parent key matched on one column
-      // would load other parents' children; a mismatched column count or a
-      // missing parent value is reported on the row instead of guessed.
-      const parentKeyField = childQuery.parentKeyField ?? rowKey;
-      const childFilterField = childQuery.childFilterField ?? parentKeyField;
-      let childFilter: AdvancedFilter;
-      try {
-        childFilter = keyEqualityFilter(
-          parentRow,
-          parentKeyField,
-          childFilterField,
-        ) as AdvancedFilter;
-      } catch (err) {
-        setSetupErrors((prev) =>
-          new Map(prev).set(
+      const failed = new Map<string, Error>();
+      const perRow = new Map<string, ChildRead>();
+      const fresh: Array<{ rowId: string; row: Record<string, unknown> }> = [];
+      for (const { rowId, row } of rows) {
+        const existing = reads.get(rowId);
+        if (existing) {
+          // Expanding a row whose read failed tries it again.
+          if (
+            queryClient.getQueryState(existing.queryKey)?.status === 'error'
+          ) {
+            void queryClient.refetchQueries({
+              queryKey: existing.queryKey,
+              exact: true,
+            });
+          }
+          continue;
+        }
+        // Join every key column. A composite parent key matched on one
+        // column would load other parents' children; a mismatched column
+        // count or a missing parent value is reported on the row instead.
+        try {
+          perRow.set(rowId, makeRead(buildChildRowRequest(join, row)));
+          fresh.push({ rowId, row });
+        } catch (err) {
+          failed.set(
             rowId,
             err instanceof Error ? err : new Error(String(err)),
-          ),
-        );
-        return;
+          );
+        }
       }
 
-      const request = buildGraphqlQuery(childQuery.table, {
-        fields: childQuery.fields,
-        filter: childFilter,
-      });
-      const existing = reads.get(rowId);
-      if (existing) {
-        // Expanding a row whose read failed tries it again.
-        if (queryClient.getQueryState(existing.queryKey)?.status === 'error') {
-          void queryClient.refetchQueries({
-            queryKey: existing.queryKey,
-            exact: true,
-          });
-        }
-        return;
+      const assigned = new Map<string, ChildRead>();
+      if (fresh.length === 1) {
+        assigned.set(fresh[0].rowId, perRow.get(fresh[0].rowId)!);
+      } else if (fresh.length > 1) {
+        const batch: ChildRead = {
+          ...makeRead(
+            buildChildBatchRequest(
+              join,
+              fresh.map(({ row }) => row),
+            ),
+          ),
+          batch: {
+            parentKeys: new Map(
+              fresh.map(({ rowId, row }) => [
+                rowId,
+                keyTupleId(row, join.parentColumns),
+              ]),
+            ),
+            perRow,
+          },
+        };
+        for (const { rowId } of fresh) assigned.set(rowId, batch);
       }
-      setReads((prev) => {
-        if (prev.has(rowId)) return prev;
-        return new Map(prev).set(rowId, {
-          queryKey: bifrostQueryKey(endpoint, request.query, request.variables),
-          request,
+
+      if (assigned.size > 0) {
+        setReads((prev) => {
+          const next = new Map(prev);
+          for (const [rowId, read] of assigned) {
+            if (!next.has(rowId)) next.set(rowId, read);
+          }
+          return next;
         });
-      });
+      }
       setSetupErrors((prev) => {
-        if (!prev.has(rowId)) return prev;
+        const touched = rows.some(
+          ({ rowId }) => prev.has(rowId) || failed.has(rowId),
+        );
+        if (!touched) return prev;
         const next = new Map(prev);
-        next.delete(rowId);
+        for (const { rowId } of rows) next.delete(rowId);
+        for (const [rowId, error] of failed) next.set(rowId, error);
         return next;
       });
     },
     [childQuery, endpoint, rowKey, reads, queryClient],
   );
 
-  const readList = useMemo(() => [...reads.entries()], [reads]);
-  const results = useQueries({
-    queries: readList.map(([, read]) => ({
+  const fetchChildData = useCallback(
+    (rowId: string, parentRow: Record<string, unknown>) =>
+      fetchChildDataForRows([{ rowId, row: parentRow }]),
+    [fetchChildDataForRows],
+  );
+
+  // Every distinct read, once: a batch serves many rows.
+  const distinct = useMemo(() => [...new Set(reads.values())], [reads]);
+  const primary = useQueries({
+    queries: distinct.map((read) => ({
       queryKey: read.queryKey,
-      queryFn: ({ signal }: { signal: AbortSignal }) => {
-        if (!bifrostConfig) {
-          throw new Error(
-            'useBifrostTable must be used within a BifrostProvider',
-          );
-        }
-        return executeGraphQL<ChildAnswer>(
-          bifrostConfig.endpoint,
-          bifrostConfig.headers ?? {},
-          read.request.query,
-          read.request.variables,
-          signal,
-          bifrostConfig.getToken,
-          {
-            refreshToken: bifrostConfig.refreshToken,
-            onSessionExpired: bifrostConfig.onSessionExpired,
-          },
-        );
-      },
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        runChildRead(bifrostConfig, read, signal),
       // A failed child read is reported on its row; expanding it again
       // retries, rather than a backoff running behind a spinner.
       retry: false,
     })),
-  });
+  }) as ReadResult[];
 
-  const childTable = childQuery?.table;
+  // A batch that hit its cap may have dropped some parents' children:
+  // those parents are read one by one instead.
+  const fallbacks = useMemo(() => {
+    const list: ChildRead[] = [];
+    distinct.forEach((read, i) => {
+      const data = primary[i]?.data;
+      if (read.batch && data && childEnvelope(read, data).truncated) {
+        list.push(...read.batch.perRow.values());
+      }
+    });
+    return list;
+  }, [distinct, primary]);
+  const secondary = useQueries({
+    queries: fallbacks.map((read) => ({
+      queryKey: read.queryKey,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        runChildRead(bifrostConfig, read, signal),
+      retry: false,
+    })),
+  }) as ReadResult[];
+
+  const resultOf = useCallback(
+    (read: ChildRead): ReadResult | undefined => {
+      const i = distinct.indexOf(read);
+      if (i !== -1) return primary[i];
+      const j = fallbacks.indexOf(read);
+      return j === -1 ? undefined : secondary[j];
+    },
+    [distinct, primary, fallbacks, secondary],
+  );
+
   const getChildData = useCallback(
     (rowId: string): ChildRowData => {
       const setupError = setupErrors.get(rowId);
-      if (setupError) return { data: null, loading: false, error: setupError };
-      const index = readList.findIndex(([id]) => id === rowId);
-      if (index === -1) return NO_ROWS;
-      const result = results[index];
+      if (setupError) {
+        return {
+          data: null,
+          loading: false,
+          error: setupError,
+          truncated: false,
+        };
+      }
+      let read = reads.get(rowId);
+      if (!read) return NO_ROWS;
+      let result = resultOf(read);
       if (!result) return NO_ROWS;
-      const data =
-        result.data && childTable !== undefined
-          ? ((result.data[childTable]?.data as unknown[] | undefined) ?? [])
-          : null;
+      if (read.batch && result.data) {
+        const { rows, truncated } = childEnvelope(read, result.data);
+        if (!truncated) {
+          const groups = groupChildRows(rows, read.join.childColumns);
+          const parentKey = read.batch.parentKeys.get(rowId);
+          return {
+            data: (parentKey && groups.get(parentKey)) || [],
+            loading: false,
+            error: null,
+            truncated: false,
+          };
+        }
+        read = read.batch.perRow.get(rowId);
+        result = read ? resultOf(read) : undefined;
+        if (!read || !result) {
+          return { data: null, loading: true, error: null, truncated: false };
+        }
+      }
+      if (!result.data) {
+        return {
+          data: null,
+          loading: result.isLoading,
+          error: result.error ?? null,
+          truncated: false,
+        };
+      }
+      const { rows, truncated } = childEnvelope(read, result.data);
       return {
-        data,
-        loading: result.isLoading,
+        data: truncated ? rows.slice(0, read.join.limit) : rows,
+        loading: false,
         error: result.error ?? null,
+        truncated,
       };
     },
-    [setupErrors, readList, results, childTable],
+    [setupErrors, reads, resultOf],
   );
 
   const isChildLoading = useCallback(
@@ -236,13 +379,20 @@ export function useTableExpansion({
           ? new Map<string, ChildRead>()
           : new Map([...reads].filter(([id]) => id !== rowId));
       const stillUsed = new Set(kept.values());
-      for (const read of forgotten) {
-        if (stillUsed.has(read)) continue;
+      const forget = (read: ChildRead) => {
         void queryClient.cancelQueries({
           queryKey: read.queryKey,
           exact: true,
         });
         queryClient.removeQueries({ queryKey: read.queryKey, exact: true });
+      };
+      for (const read of forgotten) {
+        const own =
+          rowId === undefined ? undefined : read.batch?.perRow.get(rowId);
+        if (own) forget(own);
+        if (stillUsed.has(read)) continue;
+        forget(read);
+        if (rowId === undefined) read.batch?.perRow.forEach(forget);
       }
       if (forgotten.length > 0) setReads(kept);
       setSetupErrors((prev) => {
@@ -263,13 +413,13 @@ export function useTableExpansion({
     const previous = lastParentUpdateRef.current;
     lastParentUpdateRef.current = parentDataUpdatedAt;
     if (previous === 0 || previous === parentDataUpdatedAt) return;
-    for (const read of new Set(reads.values())) {
+    for (const read of [...distinct, ...fallbacks]) {
       void queryClient.invalidateQueries({
         queryKey: read.queryKey,
         exact: true,
       });
     }
-  }, [parentDataUpdatedAt, queryClient, reads]);
+  }, [parentDataUpdatedAt, queryClient, distinct, fallbacks]);
 
   return {
     expansion: {
@@ -279,6 +429,7 @@ export function useTableExpansion({
       collapseAll,
       getChildData,
       fetchChildData,
+      fetchChildDataForRows,
       isChildLoading,
       childError: childErrorFn,
       clearChildCache,

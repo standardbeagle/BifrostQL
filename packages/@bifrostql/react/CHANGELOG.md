@@ -142,6 +142,21 @@ the call-site update it requires.
   refetch of the parent rows. Re-expanding a row whose read failed tries it
   again. `clearChildCache` still forgets a row's read.
 
+### Changed
+
+- **`defaultExpanded` and Expand All read a page's child rows in one
+  request.** `BifrostTable` sent one `childQuery` read per parent row. It now
+  sends one read per page (`childFilterField: { _in: [page keys] }`, or an OR
+  of key equalities for a composite key) and splits the answer by key;
+  `expansion.fetchChildDataForRows(rows)` does the same for a custom table.
+  Every child read now asks for one row past `childQuery.limit` (default 1000)
+  instead of relying on the server's row ceiling silently: a batch that gets
+  the extra row reads each parent on its own, and a single parent with more
+  children than the limit shows its first `limit` with `truncated: true` on
+  `getChildData(rowId)` (`BifrostTable` says so under the rows). The
+  `childFilterField` columns are always selected now, so the answer can be
+  matched to its parent.
+
 ### Deprecated
 
 - **`useBifrostSubscription` is unsupported.** No BifrostQL server serves a

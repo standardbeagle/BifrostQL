@@ -543,9 +543,13 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
 
 `expandable` adds a toggle column; `childQuery={{ table, fields, childFilterField, parentKeyField? }}` reads an expanded row's child rows from another table, matching `childFilterField` (the child's foreign key column or columns) to `parentKeyField` (defaults to `rowKey`). A composite key lists every column on both sides, in the same order.
 
-`renderExpandedRow(row, child)` renders the expanded row. `child` is `{ data, loading, error }`, where `data` is the child rows (`null` until they arrive). Without `renderExpandedRow`, a `childQuery` table lists the child rows in a nested table with one column per `childQuery.fields` entry. With the hook, read the same state from `expansion.getChildData(rowId)`.
+`renderExpandedRow(row, child)` renders the expanded row. `child` is `{ data, loading, error, truncated }`, where `data` is the child rows (`null` until they arrive). Without `renderExpandedRow`, a `childQuery` table lists the child rows in a nested table with one column per `childQuery.fields` entry. With the hook, read the same state from `expansion.getChildData(rowId)`.
 
 Child reads live in the query cache, keyed like every other bifrost read. They refresh whenever the parent rows arrive again (`refetch`, a filter or page change, an invalidation of the parent table) and whenever a write invalidates the child table, for example a `useBifrostMutation(buildUpdateMutation('orders'), { invalidateQueries: ['orders'] })`. Expanding a row whose read failed tries it again; `expansion.clearChildCache(rowId?)` forgets a row's read, or every read.
+
+When many rows open at once (`defaultExpanded`, Expand All, or `expansion.fetchChildDataForRows(rows)` with the hook), the children of the whole page come from one read, `childFilterField: { _in: [keys] }` (an OR of key equalities for a composite key), split by key in the client. The child key columns are always selected for that, whatever `fields` lists.
+
+- **Row ceiling.** Every child read asks for one row past `childQuery.limit` (default 1000; the server's `max-query-rows` also caps it). A batch that gets the extra row, or whose `total` is larger than what came back, may have dropped some parent's children, so each of its parents is read on its own instead. A single parent that still has more children than the limit shows its first `limit` with `child.truncated` set; `BifrostTable` says so under the rows.
 
 ```tsx
 <BifrostTable

@@ -195,7 +195,20 @@ export interface ChildQueryConfig {
    * `parentKeyField`, or expanding a row reports an error.
    */
   childFilterField?: RowKeyColumns;
+  /**
+   * Child columns to read. The `childFilterField` columns are always read
+   * as well, so the answer can be matched to its parent.
+   */
   fields?: string[];
+  /**
+   * Most child rows one read returns: per expanded row, or per batch when
+   * many rows open at once (`fetchChildDataForRows`, `defaultExpanded`,
+   * Expand All). Defaults to 1000. The read asks for one row more: a batch
+   * that gets it reads each parent on its own instead, and a single row
+   * that gets it shows its first `limit` children with `truncated: true`.
+   * The server's row ceiling (`max-query-rows`) also caps every read.
+   */
+  limit?: number;
 }
 
 /** State of fetched child data for an expanded row. */
@@ -203,6 +216,11 @@ export interface ChildRowData {
   data: unknown[] | null;
   loading: boolean;
   error: Error | null;
+  /**
+   * The row has more children than `childQuery.limit` (or the server's row
+   * ceiling) let one read return; `data` holds the first `limit`.
+   */
+  truncated: boolean;
 }
 
 /** Row expansion state and actions returned by `useBifrostTable`. */
@@ -213,6 +231,14 @@ export interface ExpansionState {
   collapseAll: () => void;
   getChildData: (rowId: string) => ChildRowData;
   fetchChildData: (rowId: string, parentRow: Record<string, unknown>) => void;
+  /**
+   * Read many rows' children in one request (`childFilterField: { _in }`,
+   * or an OR of key equalities for a composite key) and split the answer by
+   * key. Rows already read are skipped.
+   */
+  fetchChildDataForRows: (
+    rows: ReadonlyArray<{ rowId: string; row: Record<string, unknown> }>,
+  ) => void;
   isChildLoading: (rowId: string) => boolean;
   childError: (rowId: string) => Error | null;
   clearChildCache: (rowId?: string) => void;

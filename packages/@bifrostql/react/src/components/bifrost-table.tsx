@@ -749,6 +749,7 @@ function RowActionsMenu<T>({
 
 interface ChildRowsProps {
   rows: unknown[] | null;
+  truncated: boolean;
   fields: readonly string[] | undefined;
   testId: string;
 }
@@ -758,7 +759,7 @@ interface ChildRowsProps {
  * nested table, one column per `childQuery.fields` entry (or, without
  * `fields`, per column the first child row carries).
  */
-function ChildRows({ rows, fields, testId }: ChildRowsProps) {
+function ChildRows({ rows, truncated, fields, testId }: ChildRowsProps) {
   const theme = useTableTheme();
   if (rows === null) return null;
   if (rows.length === 0) {
@@ -768,28 +769,39 @@ function ChildRows({ rows, fields, testId }: ChildRowsProps) {
   const columns =
     fields && fields.length > 0 ? fields : Object.keys(records[0] ?? {});
   return (
-    <table style={theme.table} role="table" data-testid={testId}>
-      <thead>
-        <tr style={theme.headerRow} role="row">
-          {columns.map((field) => (
-            <th key={field} style={theme.headerCell} role="columnheader">
-              {field}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {records.map((child, index) => (
-          <tr key={index} style={theme.bodyRow} role="row">
+    <>
+      <table style={theme.table} role="table" data-testid={testId}>
+        <thead>
+          <tr style={theme.headerRow} role="row">
             {columns.map((field) => (
-              <td key={field} style={theme.bodyCell} role="cell">
-                {formatCellValue(child[field])}
-              </td>
+              <th key={field} style={theme.headerCell} role="columnheader">
+                {field}
+              </th>
             ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {records.map((child, index) => (
+            <tr key={index} style={theme.bodyRow} role="row">
+              {columns.map((field) => (
+                <td key={field} style={theme.bodyCell} role="cell">
+                  {formatCellValue(child[field])}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {truncated && (
+        <div
+          role="status"
+          style={theme.searchNotice}
+          data-testid={`${testId}-truncated`}
+        >
+          Showing the first {records.length} related rows; there are more.
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1163,6 +1175,7 @@ function TableRows<T>({
                 ) : childQuery ? (
                   <ChildRows
                     rows={childData.data}
+                    truncated={childData.truncated}
                     fields={childQuery.fields}
                     testId={`child-rows-${key}`}
                   />
@@ -1444,7 +1457,10 @@ export function BifrostTable<T = Record<string, unknown>>(
       ...fresh.map(([id]) => id),
     ]);
     if (childQuery) {
-      for (const [id, record] of fresh) expansion.fetchChildData(id, record);
+      // One child read for the whole page, split by key on arrival.
+      expansion.fetchChildDataForRows(
+        fresh.map(([rowId, row]) => ({ rowId, row })),
+      );
     }
   }, [defaultExpanded, table.data, rowKey, childQuery, expansion]);
 
@@ -1528,11 +1544,12 @@ export function BifrostTable<T = Record<string, unknown>>(
     );
     table.expansion.expandAll(allKeys);
     if (childQuery) {
-      for (const row of table.data) {
-        const rowRecord = row as Record<string, unknown>;
-        const k = rowIdentity(rowRecord, rowKey);
-        table.expansion.fetchChildData(k, rowRecord);
-      }
+      table.expansion.fetchChildDataForRows(
+        table.data.map((row) => {
+          const record = row as Record<string, unknown>;
+          return { rowId: rowIdentity(record, rowKey), row: record };
+        }),
+      );
     }
   }, [table.data, table.expansion, rowKey, childQuery]);
 

@@ -141,6 +141,12 @@ the call-site update it requires.
   table (`invalidateQueries: ['orders']`) re-reads them, and so does every
   refetch of the parent rows. Re-expanding a row whose read failed tries it
   again. `clearChildCache` still forgets a row's read.
+- **A table's selection is cleared when its filters or search change.**
+  `useBifrostTable` kept checked rows after a column filter, the controlled
+  `filter` or the search term changed, so `renderToolbar`'s `selectedRows`
+  could hand a bulk action rows the user could no longer see. The selection
+  now clears whenever the set of rows the query matches changes; paging and
+  sorting still keep it, and `selection.clearSelection()` is unchanged.
 
 ### Changed
 

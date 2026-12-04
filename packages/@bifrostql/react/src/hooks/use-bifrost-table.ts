@@ -256,7 +256,18 @@ export function useBifrostTable<T = Record<string, unknown>>(
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const rowKey = useMemo(() => rowKeyProp, [rowKeySignature]);
 
-  const { selection, toggleRow } = useTableSelection<T>(rowKey);
+  // The rows the query matches, whatever page shows them: column filters,
+  // the compound filter and the search (with searchVia's keys). A change
+  // clears the selection; paging and sorting do not.
+  const resultSetKey = useMemo(
+    () =>
+      JSON.stringify(
+        [debouncedFilters, compoundFilter, searchFilter],
+        (_k, v) => (typeof v === 'bigint' ? `${v}n` : v),
+      ),
+    [debouncedFilters, compoundFilter, searchFilter],
+  );
+  const { selection, toggleRow } = useTableSelection<T>(rowKey, resultSetKey);
 
   const { expansion, expandedRows } = useTableExpansion({
     expandable,

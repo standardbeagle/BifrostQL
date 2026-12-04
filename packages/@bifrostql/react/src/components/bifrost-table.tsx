@@ -1316,7 +1316,10 @@ export interface TableToolbarActions<T = Record<string, unknown>> {
   export: () => void;
   expandAll: () => void;
   collapseAll: () => void;
-  /** The rows checked in a `selectable` table (across pages). */
+  /**
+   * The rows checked in a `selectable` table, across pages. Cleared when the
+   * filters or the search change.
+   */
   selectedRows: T[];
   clearSelection: () => void;
   search: {

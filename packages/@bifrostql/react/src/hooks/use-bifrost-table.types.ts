@@ -173,7 +173,15 @@ export interface PaginationState {
   previousPage: () => void;
 }
 
-/** Row selection state and actions returned by `useBifrostTable`. */
+/**
+ * Row selection state and actions returned by `useBifrostTable`.
+ *
+ * The selection survives paging and sorting, but is cleared whenever the
+ * set of rows the query matches changes: a column or compound filter, the
+ * controlled `filter`, or the search term (with `searchVia`'s child keys).
+ * A bulk action therefore never reaches a row the current filter hides.
+ * Call `clearSelection` to clear it yourself, for example after the action.
+ */
 export interface SelectionState<T = Record<string, unknown>> {
   selectedRows: T[];
   toggleRow: (row: T) => void;

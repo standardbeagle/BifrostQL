@@ -987,6 +987,95 @@ describe('useBifrostTable', () => {
     });
   });
 
+  describe('selection follows the result set', () => {
+    const alice = { id: 1, name: 'Alice', email: 'a@test.com' };
+    const bob = { id: 2, name: 'Bob', email: 'b@test.com' };
+
+    function renderSelecting(filter?: Record<string, unknown>) {
+      globalThis.fetch = createFetchMock({
+        data: { users: paged([alice, bob], 60) },
+      });
+      return renderHook(
+        (props: { filter?: Record<string, unknown> }) =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            filter: props.filter as never,
+            filterDebounceMs: 0,
+            searchDebounceMs: 0,
+            searchFields: ['name'],
+            urlSync: false,
+          }),
+        { wrapper: createWrapper(), initialProps: { filter } },
+      );
+    }
+
+    async function selectAlice(
+      result: ReturnType<typeof renderSelecting>['result'],
+    ) {
+      await waitFor(() => expect(result.current.data).toHaveLength(2));
+      act(() => {
+        result.current.selection.toggleRow(alice);
+      });
+      expect(result.current.selection.selectedRows).toEqual([alice]);
+    }
+
+    it('clears the selection when a column filter changes', async () => {
+      const { result } = renderSelecting();
+      await selectAlice(result);
+
+      act(() => {
+        result.current.filters.setColumnFilter('name', { _contains: 'B' });
+      });
+
+      await waitFor(() =>
+        expect(result.current.selection.selectedRows).toEqual([]),
+      );
+    });
+
+    it('clears the selection when the search term changes', async () => {
+      const { result } = renderSelecting();
+      await selectAlice(result);
+
+      act(() => {
+        result.current.search.setSearch('bo');
+      });
+
+      await waitFor(() =>
+        expect(result.current.selection.selectedRows).toEqual([]),
+      );
+    });
+
+    it('clears the selection when the controlled filter changes', async () => {
+      const { result, rerender } = renderSelecting({ team: 'red' });
+      await selectAlice(result);
+
+      rerender({ filter: { team: 'blue' } });
+
+      await waitFor(() =>
+        expect(result.current.selection.selectedRows).toEqual([]),
+      );
+    });
+
+    it('keeps the selection across pages and sorts', async () => {
+      const { result } = renderSelecting();
+      await selectAlice(result);
+
+      act(() => {
+        result.current.pagination.nextPage();
+      });
+      await waitFor(() => expect(result.current.pagination.page).toBe(1));
+      act(() => {
+        result.current.sorting.toggleSort('name');
+      });
+      await waitFor(() =>
+        expect(lastQueryBodySelecting('users').query).toContain('name_asc'),
+      );
+
+      expect(result.current.selection.selectedRows).toEqual([alice]);
+    });
+  });
+
   describe('composite row keys', () => {
     // Two lines of one order: they share order_id and differ on line_no.
     const line1 = { order_id: 7, line_no: 1, qty: 2 };

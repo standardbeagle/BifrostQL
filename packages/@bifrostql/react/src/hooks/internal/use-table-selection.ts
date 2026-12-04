@@ -7,11 +7,30 @@ export interface UseTableSelectionResult<T> {
   toggleRow: (row: T) => void;
 }
 
-/** Owns row-selection state keyed by `rowKey` (every key column). */
+/**
+ * Owns row-selection state keyed by `rowKey` (every key column).
+ *
+ * `resultSetKey` names the set of rows the table's query matches (its
+ * filters and search). When it changes the selection is cleared: rows
+ * checked under the old filter may no longer match, and a bulk action must
+ * never reach rows the user can no longer see. Paging and sorting keep the
+ * same result set, so the selection survives them.
+ */
 export function useTableSelection<T = Record<string, unknown>>(
   rowKey: RowKeyColumns,
+  resultSetKey = '',
 ): UseTableSelectionResult<T> {
   const [selectedRows, setSelectedRows] = useState<T[]>([]);
+  const [selectedFor, setSelectedFor] = useState(resultSetKey);
+
+  // Cleared while rendering, so no render ever pairs the new rows with the
+  // old selection.
+  let current = selectedRows;
+  if (selectedFor !== resultSetKey) {
+    setSelectedFor(resultSetKey);
+    if (selectedRows.length > 0) setSelectedRows([]);
+    current = [];
+  }
 
   const toggleRow = useCallback(
     (row: T) => {
@@ -38,7 +57,7 @@ export function useTableSelection<T = Record<string, unknown>>(
 
   return {
     selection: {
-      selectedRows,
+      selectedRows: current,
       toggleRow,
       selectAll,
       clearSelection,

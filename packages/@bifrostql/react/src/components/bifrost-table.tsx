@@ -40,6 +40,7 @@ import {
   type RowKeyColumns,
 } from '../utils/row-identity';
 import type { SearchViaConfig } from '../utils/table-search';
+import { isNestedField, readField } from '../utils/field-path';
 
 // ---------------------------------------------------------------------------
 // Theme context for composable sub-components
@@ -179,8 +180,11 @@ export function TableHeader({
             );
           }
           const sortDir = getSortDirection(sortState, col.field);
+          // Sorting runs on the server, which sorts by the table's own
+          // columns only: a nested field is never offered as a sort.
           const isSortable =
             col.sortable &&
+            !isNestedField(col.field) &&
             col.field !== '__actions' &&
             col.field !== '__expand';
           const label = (
@@ -640,7 +644,7 @@ const SELECT_FIELD = '__select';
  * regroup rows the server returned in another order.
  */
 export interface TableGroupBy<T = Record<string, unknown>> {
-  /** The row field whose change starts a new group. */
+  /** The row field whose change starts a new group; a dotted path reads a related object. */
   field: string;
   /**
    * Renders the group row's content (a heading, a link). Receives the group
@@ -657,9 +661,11 @@ function groupRuns<T>(data: T[], field: string): Map<number, T[]> {
   const runs = new Map<number, T[]>();
   let start = 0;
   data.forEach((row, index) => {
-    const value = (row as Record<string, unknown>)[field];
+    const value = readField(row as Record<string, unknown>, field);
     const previous =
-      index > 0 ? (data[index - 1] as Record<string, unknown>)[field] : value;
+      index > 0
+        ? readField(data[index - 1] as Record<string, unknown>, field)
+        : value;
     if (index === 0 || !Object.is(value, previous)) {
       start = index;
       runs.set(start, []);
@@ -783,7 +789,7 @@ function ChildRows({ rows, truncated, fields, testId }: ChildRowsProps) {
             <tr key={index} style={theme.bodyRow} role="row">
               {columns.map((field) => (
                 <td key={field} style={theme.bodyCell} role="cell">
-                  {formatCellValue(child[field])}
+                  {formatCellValue(readField(child, field))}
                 </td>
               ))}
             </tr>
@@ -1046,7 +1052,7 @@ function TableRows<T>({
 
         const run = runs?.get(rowIndex);
         if (groupBy && run) {
-          const value = rowRecord[groupBy.field];
+          const value = readField(rowRecord, groupBy.field);
           rows.push(
             <tr
               key={`__group-${rowIndex}`}
@@ -1156,9 +1162,12 @@ function TableRows<T>({
                 );
               }
 
-              const value = rowRecord[col.field];
+              const value = readField(rowRecord, col.field);
+              // A nested field belongs to another table: not edited here.
               const isCellEditable =
-                rowEditable && editing.isColumnEditable(col.field);
+                rowEditable &&
+                !isNestedField(col.field) &&
+                editing.isColumnEditable(col.field);
               const isEditing =
                 isCellEditable &&
                 editing.editingCell?.rowKey === key &&

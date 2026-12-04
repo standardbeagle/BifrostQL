@@ -95,6 +95,56 @@ function buildPaginationArgs(limit?: number, offset?: number): string {
   return parts.join(', ');
 }
 
+type SelectionTree = Map<string, SelectionTree | null>;
+
+/**
+ * Turn field paths into a selection set. A plain name selects a column; a
+ * dotted path (`client.name`, `_can.update`) selects through a related
+ * object, so `['id', 'client.name', 'client.city']` becomes
+ * `id client { name city }`. Every segment must be a GraphQL name, so a
+ * path can never add text of its own to the document.
+ */
+export function buildSelectionSet(
+  fields: readonly string[],
+  indent = '      ',
+): string {
+  const root: SelectionTree = new Map();
+  for (const path of fields) {
+    const segments = path.split('.');
+    let node = root;
+    segments.forEach((segment, i) => {
+      assertGraphqlName(segment, 'selection field');
+      const leaf = i === segments.length - 1;
+      const existing = node.get(segment);
+      if (leaf) {
+        if (existing) {
+          throw new Error(
+            `Invalid GraphQL selection: "${segments.slice(0, i + 1).join('.')}" is selected both as a field and as a nested selection.`,
+          );
+        }
+        if (existing === undefined) node.set(segment, null);
+        return;
+      }
+      if (existing === null) {
+        throw new Error(
+          `Invalid GraphQL selection: "${segments.slice(0, i + 1).join('.')}" is selected both as a field and as a nested selection.`,
+        );
+      }
+      let child = existing;
+      if (!child) {
+        child = new Map();
+        node.set(segment, child);
+      }
+      node = child;
+    });
+  }
+  const emit = (tree: SelectionTree): string[] =>
+    [...tree].map(([name, sub]) =>
+      sub ? `${name} { ${emit(sub).join(' ')} }` : name,
+    );
+  return emit(root).join(`\n${indent}`);
+}
+
 /** A GraphQL document plus the variables it declares. */
 export interface GraphqlRequest {
   query: string;
@@ -171,12 +221,7 @@ export function buildGraphqlQuery(
     };
   }
 
-  const fieldStr = fields
-    .map((field) => {
-      assertGraphqlName(field, 'selection field');
-      return field;
-    })
-    .join('\n      ');
+  const fieldStr = buildSelectionSet(fields);
 
   return {
     query: `${head}{

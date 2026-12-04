@@ -134,6 +134,15 @@ the call-site update it requires.
   when that row comes back, or the server's row ceiling cut the read short,
   the export holds the first `maxRows` rows and resolves `{ rows, truncated:
   true }`.
+- **Table columns can read through a relation.** `BifrostTable` and
+  `useBifrostTable` accept dotted selection paths in `fields`,
+  `columns[].field`, `groupBy.field` and `renderCell`: `client.name` or
+  `_can.update` is selected as `client { name }` / `_can { update }`, and
+  cells, group rows and exports read the nested value. Every segment must be a
+  GraphQL name, so a path cannot add text to the document. A nested column is
+  read-only and is not offered as a sort: the server sorts by the table's own
+  columns only, so sorting is limited to those until it sorts through
+  relations.
 
 ### Fixed
 

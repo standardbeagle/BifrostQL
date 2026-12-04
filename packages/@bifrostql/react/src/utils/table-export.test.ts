@@ -103,3 +103,16 @@ describe('rowsToJson', () => {
     expect(JSON.parse(json)).toEqual([{ id: 1, name: 'ANN' }]);
   });
 });
+
+describe('nested fields in exports', () => {
+  it('reads dotted paths in CSV, TSV and JSON', () => {
+    const rows = [{ id: 1, client: { name: 'Acme' } }];
+    expect(rowsToCsv(rows, ['id', 'client.name'], ['ID', 'Client'])).toBe(
+      'ID,Client\n1,Acme',
+    );
+    expect(rowsToTsv(rows, ['client.name'], ['Client'])).toBe('Client\nAcme');
+    expect(JSON.parse(rowsToJson(rows, ['client.name']))).toEqual([
+      { 'client.name': 'Acme' },
+    ]);
+  });
+});

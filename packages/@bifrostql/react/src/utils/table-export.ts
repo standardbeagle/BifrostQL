@@ -1,4 +1,5 @@
 import type { ExportFormatter } from '../hooks/use-bifrost-table.types';
+import { readField } from './field-path';
 
 const FORMULA_START = /^[=+\-@\t\r]/;
 const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
@@ -53,7 +54,9 @@ export function rowsToCsv(
   const dataLines = rows.map((row) =>
     fields
       .map((field) =>
-        escapeCsvValue(formatExportValue(row[field], field, row, formatters)),
+        escapeCsvValue(
+          formatExportValue(readField(row, field), field, row, formatters),
+        ),
       )
       .join(','),
   );
@@ -72,7 +75,7 @@ export function rowsToTsv(
   const dataLines = rows.map((row) =>
     fields
       .map((field) =>
-        cell(formatExportValue(row[field], field, row, formatters)),
+        cell(formatExportValue(readField(row, field), field, row, formatters)),
       )
       .join('\t'),
   );
@@ -88,9 +91,9 @@ export function rowsToJson(
     const obj: Record<string, unknown> = {};
     for (const field of fields) {
       if (formatters?.[field]) {
-        obj[field] = formatters[field](row[field], field, row);
+        obj[field] = formatters[field](readField(row, field), field, row);
       } else {
-        obj[field] = row[field];
+        obj[field] = readField(row, field);
       }
     }
     return obj;

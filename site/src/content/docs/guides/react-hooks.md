@@ -485,6 +485,25 @@ function OrderLinesGrid() {
 }
 ```
 
+### Columns from a related table
+
+`fields`, `columns[].field` and `groupBy.field` take dotted selection paths. `client.name` selects `client { name }` through the relation, and `_can.update` selects the row's own capability flag; the cell, the group row, `renderCell`'s `value` and exports read the nested value.
+
+```tsx
+<BifrostTable
+  table="projects"
+  fields={['id', 'name', 'client.name', '_can.update']}
+  columns={[
+    { field: 'name', header: 'Project', sortable: true },
+    { field: 'client.name', header: 'Client' },
+  ]}
+  defaultSort={[{ field: 'client_id', direction: 'asc' }]}
+  groupBy={{ field: 'client.name' }}
+/>
+```
+
+Every segment of a path must be a GraphQL name, so a path can never add text of its own to the query. A nested column is read-only. Sorting is limited to the table's own columns until the server can sort through a relation: a nested column shows no sort control, and a `sort` naming a dotted path is refused. Sort by the foreign key (`client_id` above) to keep a group together.
+
 ### Editing follows the server's policy
 
 Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projection for the caller (the same document `usePolicy` reads, fetched once per `identity` and shared through the query cache) and shape themselves from it:

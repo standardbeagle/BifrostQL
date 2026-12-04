@@ -637,6 +637,56 @@ describe('BifrostTable childQuery rows', () => {
   });
 });
 
+describe('BifrostTable nested fields', () => {
+  const PROJECTS = [
+    { id: 1, name: 'Alpha', client: { name: 'Acme' }, _can: { update: true } },
+    { id: 2, name: 'Beta', client: { name: 'Acme' }, _can: { update: false } },
+    { id: 3, name: 'Gamma', client: { name: 'Zed' }, _can: { update: false } },
+  ];
+
+  it("selects, shows and groups by a related table's column", async () => {
+    const server = createServer(PROJECTS);
+    renderTable({
+      columns: [
+        { field: 'name', header: 'Name', sortable: true },
+        { field: 'client.name', header: 'Client', sortable: true },
+      ],
+      fields: ['id', 'name', 'client.name', '_can.update'],
+      groupBy: { field: 'client.name' },
+    });
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeInTheDocument());
+
+    expect(server.userReads()[0].query).toMatch(
+      /data \{\s+id\s+name\s+client \{ name \}\s+_can \{ update \}\s+\}/,
+    );
+    expect(bodyRowTexts()).toEqual([
+      'Acme',
+      'AlphaAcme',
+      'BetaAcme',
+      'Zed',
+      'GammaZed',
+    ]);
+    // Sorting stays on the table's own columns until the server sorts
+    // through relations: the nested column offers no sort button.
+    const headers = screen.getAllByRole('columnheader');
+    expect(within(headers[0]).queryByRole('button')).toBeInTheDocument();
+    expect(within(headers[1]).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('hands renderCell the nested value', async () => {
+    createServer(PROJECTS.slice(0, 1));
+    renderTable({
+      columns: [{ field: 'client.name', header: 'Client' }],
+      fields: ['id', 'client.name'],
+      renderCell: (value, _row, column) => `${column.field}=${String(value)}`,
+    });
+
+    await waitFor(() =>
+      expect(screen.getByText('client.name=Acme')).toBeInTheDocument(),
+    );
+  });
+});
+
 describe('BifrostTable search', () => {
   it('restores the search box and the query from the URL', async () => {
     window.history.replaceState(null, '', '/?table_search=Bo');

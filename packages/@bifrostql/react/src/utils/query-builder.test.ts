@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildGraphqlQuery } from './query-builder';
+import { buildGraphqlQuery, buildSelectionSet } from './query-builder';
 
 describe('buildGraphqlQuery', () => {
   it('builds a total-only paged query with no options', () => {
@@ -249,5 +249,59 @@ describe('buildGraphqlQuery', () => {
         pagination: { limit: Number.POSITIVE_INFINITY },
       }),
     ).toThrow(/Invalid GraphQL pagination limit/);
+  });
+});
+
+describe('nested selection paths', () => {
+  it('expands dotted fields into nested selections, merged by parent', () => {
+    const { query } = buildGraphqlQuery('projects', {
+      fields: [
+        'id',
+        'client.name',
+        '_can.update',
+        'client.city',
+        '_can.delete',
+      ],
+    });
+    expect(query).toContain(
+      'data {\n      id\n      client { name city }\n      _can { update delete }\n    }',
+    );
+  });
+
+  it('nests more than one level', () => {
+    expect(buildSelectionSet(['a.b.c', 'a.d'])).toBe('a { b { c } d }');
+  });
+
+  it.each([
+    'client.na me',
+    'client.',
+    '.name',
+    'client.name}',
+    'client.{id}',
+    'a..b',
+  ])('refuses the path %j: every segment must be a GraphQL name', (path) => {
+    expect(() =>
+      buildGraphqlQuery('projects', { fields: ['id', path] }),
+    ).toThrow(/Invalid GraphQL selection field/);
+  });
+
+  it('refuses a path selected both as a column and as a nested selection', () => {
+    expect(() => buildSelectionSet(['client', 'client.name'])).toThrow(
+      /both as a field and as a nested selection/,
+    );
+    expect(() => buildSelectionSet(['client.name', 'client'])).toThrow(
+      /both as a field and as a nested selection/,
+    );
+  });
+});
+
+describe('sorting by a nested field', () => {
+  it('is refused until the server sorts through relations', () => {
+    expect(() =>
+      buildGraphqlQuery('projects', {
+        fields: ['id', 'client.name'],
+        sort: [{ field: 'client.name', direction: 'asc' }],
+      }),
+    ).toThrow(/Invalid GraphQL sort field: client\.name/);
   });
 });

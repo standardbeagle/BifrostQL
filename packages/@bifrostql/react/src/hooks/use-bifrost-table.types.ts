@@ -635,6 +635,11 @@ export interface UseBifrostTableOptions<
    * Fields to fetch. Constrained to `keyof T` when a concrete row type is
    * supplied; untyped usage (`Record<string, unknown>` default) accepts any
    * string. Defaults to the non-computed columns' `field` values.
+   *
+   * A dotted path (`client.name`, `_can.update`) selects through a related
+   * object as a nested selection; every segment must be a GraphQL name.
+   * Columns, `groupBy` and cells read the nested value. Sorting is limited
+   * to the table's own columns until the server sorts through relations.
    */
   fields?: readonly FieldNameOf<T>[];
   pagination?: PaginationConfig;

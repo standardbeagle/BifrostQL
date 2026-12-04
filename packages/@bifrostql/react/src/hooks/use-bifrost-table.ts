@@ -100,6 +100,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     childQuery,
     editable = 'auto',
     identity,
+    validateSchema = true,
     autoSave = false,
     onRowUpdate,
     onBatchSave,
@@ -275,6 +276,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     onBatchSave,
     onSaveError,
     refetch: queryResult.refetch,
+    rules: validateSchema ? policy.rules : undefined,
   });
 
   const a11y = useTableA11y<T>({

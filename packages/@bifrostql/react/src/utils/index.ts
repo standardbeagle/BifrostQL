@@ -9,8 +9,23 @@ export {
   defaultRetryDelay,
   BifrostAuthError,
   BifrostGraphQLError,
+  BifrostValidationError,
 } from './graphql-client';
 export type { BifrostAuthHandlers, GraphQLErrorEntry } from './graphql-client';
+export {
+  validateRow,
+  validateField,
+  validationMessage,
+  validationCode,
+  COLUMN_RULE_FIELDS,
+} from './validation';
+export type {
+  ColumnRules,
+  TableRules,
+  FieldValidationError,
+  ValidationErrorCode,
+  WriteMode,
+} from './validation';
 export {
   buildMutation,
   buildInsertMutation,

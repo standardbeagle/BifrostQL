@@ -1,0 +1,337 @@
+import { describe, it, expect } from 'vitest';
+import {
+  validateRow,
+  validateField,
+  validationCode,
+  validationMessage,
+  type ColumnRules,
+  type TableRules,
+} from './validation';
+import {
+  BifrostGraphQLError,
+  BifrostValidationError,
+  isGraphQLAnswer,
+} from './graphql-client';
+
+function table(...columns: ColumnRules[]): TableRules {
+  return { graphQlName: 'contacts', columns };
+}
+
+/** The messages `validateRow` returns for one column and one value. */
+function messages(
+  column: ColumnRules,
+  value: unknown,
+  mode: 'insert' | 'update' = 'update',
+): string[] {
+  return validateRow(table(column), { [column.graphQlName]: value }, mode).map(
+    (e) => e.message,
+  );
+}
+
+describe('validateRow: declared rules, worded as the server words them', () => {
+  it('minLength and maxLength count characters of the string form', () => {
+    const name = { graphQlName: 'name', minLength: 3, maxLength: 5 };
+    expect(messages(name, 'ab')).toEqual([
+      'name must be at least 3 characters.',
+    ]);
+    expect(messages(name, 'abcdef')).toEqual([
+      'name must be at most 5 characters.',
+    ]);
+    expect(messages(name, 'abcd')).toEqual([]);
+    // The server measures Convert.ToString(value), so a number has a length too.
+    expect(messages({ graphQlName: 'code', maxLength: 2 }, 123)).toEqual([
+      'code must be at most 2 characters.',
+    ]);
+  });
+
+  it('min and max compare numbers, also when the value is decimal text', () => {
+    const age = { graphQlName: 'age', min: '18', max: '120' };
+    expect(messages(age, 17)).toEqual(['age must be at least 18.']);
+    expect(messages(age, '121')).toEqual(['age must be at most 120.']);
+    expect(messages(age, 18)).toEqual([]);
+    expect(messages(age, 120)).toEqual([]);
+  });
+
+  it('prints a numeric bound as the parsed decimal, keeping its scale', () => {
+    expect(messages({ graphQlName: 'price', min: '+0.50' }, 0.1)).toEqual([
+      'price must be at least 0.50.',
+    ]);
+  });
+
+  it('min and max that are dates compare dates and print yyyy-MM-dd', () => {
+    const due = {
+      graphQlName: 'due',
+      dbType: 'date',
+      min: '2020-01-01',
+      max: '2030-12-31T00:00:00Z',
+    };
+    expect(messages(due, '2019-12-31')).toEqual([
+      'due must be on or after 2020-01-01.',
+    ]);
+    expect(messages(due, '2031-01-01')).toEqual([
+      'due must be on or before 2030-12-31.',
+    ]);
+    expect(messages(due, '2020-01-01')).toEqual([]);
+  });
+
+  it('step counts increments from min, or from 0', () => {
+    expect(messages({ graphQlName: 'qty', step: '5' }, 12)).toEqual([
+      'qty must be in increments of 5.',
+    ]);
+    expect(messages({ graphQlName: 'qty', step: '5' }, 15)).toEqual([]);
+    expect(messages({ graphQlName: 'qty', min: '1', step: '5' }, 11)).toEqual(
+      [],
+    );
+    expect(messages({ graphQlName: 'qty', min: '1', step: '5' }, 10)).toEqual([
+      'qty must be in increments of 5.',
+    ]);
+    // Float noise must not refuse an exact multiple.
+    expect(messages({ graphQlName: 'rate', step: '0.1' }, 0.3)).toEqual([]);
+  });
+
+  it('pattern is a full-string match, even when it starts with ^', () => {
+    const zip = { graphQlName: 'zip', pattern: '[0-9]{5}' };
+    expect(messages(zip, 'abc12345def')).toEqual(['zip is invalid.']);
+    expect(messages(zip, '12345')).toEqual([]);
+    // ^[a-z]+ alone would accept "abc123"; the server anchors it as ^(?:^[a-z]+)$.
+    expect(
+      messages({ graphQlName: 'slug', pattern: '^[a-z]+' }, 'abc123'),
+    ).toEqual(['slug is invalid.']);
+  });
+
+  it('pattern uses patternMessage when the column declares one', () => {
+    expect(
+      messages(
+        {
+          graphQlName: 'email',
+          pattern: '[^@]+@[^@]+',
+          patternMessage: 'Email must be valid.',
+        },
+        'nope',
+      ),
+    ).toEqual(['Email must be valid.']);
+  });
+
+  it('a pattern JavaScript cannot compile is left to the server', () => {
+    expect(messages({ graphQlName: 'x', pattern: '(' }, 'anything')).toEqual(
+      [],
+    );
+  });
+
+  it('inputType email and url', () => {
+    expect(
+      messages({ graphQlName: 'email', inputType: 'email' }, 'a b@c.com'),
+    ).toEqual(['email must be a valid email address.']);
+    expect(
+      messages({ graphQlName: 'email', inputType: 'email' }, 'a@c.com'),
+    ).toEqual([]);
+    expect(
+      messages({ graphQlName: 'site', inputType: 'url' }, 'ftp://x.com'),
+    ).toEqual(['site must be a valid URL.']);
+    expect(
+      messages({ graphQlName: 'site', inputType: 'url' }, 'https://x.com'),
+    ).toEqual([]);
+  });
+
+  it('enumValues accepts only a listed value', () => {
+    const status = { graphQlName: 'status', enumValues: ['open', 'closed'] };
+    expect(messages(status, 'pending')).toEqual([
+      'status must be one of: open, closed.',
+    ]);
+    expect(messages(status, 'open')).toEqual([]);
+  });
+
+  it('collects every refusal for a column, in the server order', () => {
+    const code = { graphQlName: 'code', minLength: 4, pattern: '[A-Z]+' };
+    expect(messages(code, 'ab')).toEqual([
+      'code must be at least 4 characters.',
+      'code is invalid.',
+    ]);
+  });
+});
+
+describe('validateRow: type-derived checks answer INVALID_VALUE', () => {
+  it('an unparseable date, date/time or time', () => {
+    expect(
+      messages({ graphQlName: 'due', dbType: 'date' }, 'tomorrow'),
+    ).toEqual(['due must be a valid date (ISO 8601).']);
+    expect(
+      messages({ graphQlName: 'at', dbType: 'datetime2(7)' }, 'soon'),
+    ).toEqual(['at must be a valid date/time (ISO 8601).']);
+    expect(
+      messages(
+        { graphQlName: 'at', dbType: 'timestamp with time zone' },
+        '2024-05-01T10:00:00Z',
+      ),
+    ).toEqual([]);
+    expect(messages({ graphQlName: 'opens', dbType: 'time' }, '9am')).toEqual([
+      'opens must be a valid time (ISO 8601).',
+    ]);
+    expect(messages({ graphQlName: 'opens', dbType: 'time' }, '09:30')).toEqual(
+      [],
+    );
+  });
+
+  it('integer columns refuse fractions, text and out-of-range values', () => {
+    const qty = { graphQlName: 'qty', paramType: 'Short!' };
+    expect(messages(qty, 1.5)).toEqual(['qty must be a whole number.']);
+    expect(messages(qty, 'many')).toEqual(['qty must be a whole number.']);
+    expect(messages(qty, 40000)).toEqual([
+      'qty must be between -32768 and 32767.',
+    ]);
+    expect(messages(qty, '12')).toEqual([]);
+  });
+
+  it('BigInt is bounded as text, without rounding through a number', () => {
+    const id = { graphQlName: 'id', paramType: 'BigInt' };
+    expect(messages(id, '9223372036854775807')).toEqual([]);
+    expect(messages(id, '9223372036854775808')).toEqual([
+      'id must be between -9223372036854775808 and 9223372036854775807.',
+    ]);
+  });
+
+  it('precision limits the digits before the decimal point; extra fraction digits pass', () => {
+    const amount = {
+      graphQlName: 'amount',
+      paramType: 'Decimal',
+      precision: 7,
+      scale: 2,
+    };
+    expect(messages(amount, '123456.00')).toEqual([
+      'amount must have at most 5 digits before the decimal point.',
+    ]);
+    expect(messages(amount, '12345.6789')).toEqual([]);
+    expect(messages(amount, 'abc')).toEqual(['amount must be a number.']);
+  });
+
+  it('gives each refusal its code', () => {
+    const errors = validateRow(
+      table(
+        { graphQlName: 'qty', paramType: 'Int', min: '1' },
+        { graphQlName: 'name', required: true },
+      ),
+      { qty: 1.5, name: '' },
+      'insert',
+    );
+    expect(errors).toEqual([
+      {
+        field: 'qty',
+        message: 'qty must be a whole number.',
+        code: 'INVALID_VALUE',
+      },
+      {
+        field: 'name',
+        message: 'name is required.',
+        code: 'BIFROST_EXECUTION_ERROR',
+      },
+    ]);
+  });
+});
+
+describe('validateRow: required follows insert vs update', () => {
+  const rules = table(
+    { graphQlName: 'name', required: true },
+    { graphQlName: 'email', required: true, maxLength: 50 },
+    { graphQlName: 'notes', maxLength: 5 },
+  );
+
+  it('insert demands every required field', () => {
+    expect(
+      validateRow(rules, { notes: 'hi' }, 'insert').map((e) => e.message),
+    ).toEqual(['name is required.', 'email is required.']);
+  });
+
+  it('insert is the default mode', () => {
+    expect(validateRow(rules, {})).toHaveLength(2);
+  });
+
+  it('a partial update does not demand untouched required fields', () => {
+    expect(validateRow(rules, { notes: 'hi' }, 'update')).toEqual([]);
+  });
+
+  it('an update that sends a required field blank is refused', () => {
+    expect(
+      validateRow(rules, { name: '   ' }, 'update').map((e) => e.message),
+    ).toEqual(['name is required.']);
+    expect(
+      validateRow(rules, { name: null }, 'update').map((e) => e.message),
+    ).toEqual(['name is required.']);
+  });
+
+  it('a key present with undefined is not sent, so it is not checked', () => {
+    expect(validateRow(rules, { name: undefined }, 'update')).toEqual([]);
+  });
+
+  it('a blank optional field skips every other rule', () => {
+    expect(validateRow(rules, { notes: '' }, 'update')).toEqual([]);
+  });
+
+  it('a column the table does not list is not checked', () => {
+    expect(validateRow(rules, { secret: 'x'.repeat(500) }, 'update')).toEqual(
+      [],
+    );
+  });
+
+  it('checks nothing while the rules load', () => {
+    expect(validateRow(undefined, {}, 'insert')).toEqual([]);
+  });
+});
+
+describe('validateField', () => {
+  it('checks one sent value; required refuses only a blank', () => {
+    const name = { graphQlName: 'name', required: true, maxLength: 3 };
+    expect(validateField(name, '')[0]?.message).toBe('name is required.');
+    expect(validateField(name, 'abcd')[0]?.message).toBe(
+      'name must be at most 3 characters.',
+    );
+    expect(validateField(name, 'abc')).toEqual([]);
+  });
+});
+
+describe('BifrostValidationError: the server error shape', () => {
+  it('carries the joined server message and a declared-rule code', () => {
+    const errors = validateRow(
+      table(
+        { graphQlName: 'name', required: true },
+        { graphQlName: 'age', min: '18' },
+      ),
+      { age: 3 },
+      'insert',
+    );
+    const error = new BifrostValidationError(errors);
+    expect(error).toBeInstanceOf(BifrostGraphQLError);
+    expect(error.message).toBe('name is required.; age must be at least 18.');
+    expect(error.code).toBe('BIFROST_EXECUTION_ERROR');
+    expect(error.errors).toEqual([
+      {
+        message: 'name is required.; age must be at least 18.',
+        extensions: { code: 'BIFROST_EXECUTION_ERROR' },
+      },
+    ]);
+    expect(error.fieldErrors.map((e) => e.field)).toEqual(['name', 'age']);
+  });
+
+  it('answers INVALID_VALUE only when every refusal is type-derived', () => {
+    const typeOnly = validateRow(
+      table({ graphQlName: 'qty', paramType: 'Int' }),
+      { qty: 'x' },
+    );
+    expect(validationCode(typeOnly)).toBe('INVALID_VALUE');
+    expect(new BifrostValidationError(typeOnly).code).toBe('INVALID_VALUE');
+    expect(validationMessage(typeOnly)).toBe('qty must be a whole number.');
+  });
+
+  it('is not a server answer: nothing was sent', () => {
+    const error = new BifrostValidationError([
+      {
+        field: 'name',
+        message: 'name is required.',
+        code: 'BIFROST_EXECUTION_ERROR',
+      },
+    ]);
+    expect(isGraphQLAnswer(error)).toBe(false);
+    expect(isGraphQLAnswer(new BifrostGraphQLError([{ message: 'x' }]))).toBe(
+      true,
+    );
+  });
+});

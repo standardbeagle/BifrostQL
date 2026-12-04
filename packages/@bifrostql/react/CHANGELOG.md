@@ -31,8 +31,40 @@ the call-site update it requires.
   update's `detail` select the row, and a changed key value used to overwrite
   the `id`, retargeting the update at another row. The mutation now rejects
   without sending; change a key with a dedicated mutation.
+- **`useBifrostTable` / `BifrostTable` check edited cells against the
+  table's `_dbSchema` rules before saving.** A changed cell that breaks a
+  rule (`required`, length, range, step, pattern, input type, enum values,
+  type) shows the server's sentence as its cell error and the row is not
+  sent to `onRowUpdate` / `onBatchSave`. The rules come with the policy
+  projection the table already reads, so there is no extra request. Pass
+  `validateSchema: false` to leave them to the server.
+- **`UsePolicyResult` has a `rules` field**, and `usePolicy(table)` selects
+  each column's rules in the same `_dbSchema` read. Code that builds a
+  `UsePolicyResult` by hand (a test double) must add `rules`; code that
+  reads the policy query from the cache by its text must use the new text.
 
 ### Added
+
+- **Client-side validation from `_dbSchema`.** `validateRow(rules, row,
+  mode)` checks a row against the rules the server publishes per column
+  and returns each refusal as `{ field, message, code }`, worded as the
+  server words it (`name is required.`, `age must be at least 18.`), so a
+  form shows the same sentence before submit as after. `required` follows
+  the server: an insert must send every required field; an update is
+  checked only on the fields it sends. `validateField` checks one value.
+  `usePolicy(table).rules` holds a table's rules.
+- **`validate` on the write hooks.** `useBifrostMutation` (`validate: {
+  table, mode }`), `useBifrostDiff` (`validate: true`) and
+  `useBifrostBatch` (`validate: true`) check each row before sending. A row
+  that breaks a rule is not sent: the call rejects with a
+  `BifrostValidationError`, a `BifrostGraphQLError` carrying the server's
+  message (refusals joined with `; `) and `extensions.code`
+  (`INVALID_VALUE` when every refusal is type-derived, else
+  `BIFROST_EXECUTION_ERROR`), plus `fieldErrors`. A batch refuses whole with
+  nothing written, and each field error names its operation `index` and
+  `table`. With `true` or a table name the rules are read once per table
+  from `_dbSchema`, shared with `usePolicy`; rules you already hold can be
+  passed instead. Off by default.
 
 - **`useBifrostMutation` sends an `Idempotency-Key` with every call.** A
   new `crypto.randomUUID()` per call; the instance's next call after an

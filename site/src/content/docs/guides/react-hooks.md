@@ -58,7 +58,7 @@ export default function App() {
 | `useBifrostMutation` | Insert, update, upsert, or delete with idempotency keys and cache invalidation | TanStack `UseMutationResult` (with `reset()` clearing the pending key) |
 | `useBifrostDiff` | Preview and submit only changed fields, with three-way conflict detection | TanStack `UseMutationResult` + `preview()` + `setLastKnown()` |
 | `useBifrostBatch` | Multi-operation writes through `<table>_batch`: one transaction per document, dependency-ordered | TanStack `UseMutationResult<BatchResult>` + `getProgress()` |
-| `usePolicy` | Read the server's `_grants` and per-table `_dbSchema` permissions | `{ can, hasColumn, readable, writable, grants, isLoading, isError, error, refresh }` |
+| `usePolicy` | Read the server's `_grants` and per-table `_dbSchema` permissions | `{ can, hasColumn, readable, writable, rules, grants, isLoading, isError, error, refresh }` |
 | `useBifrostTable` | Headless table state: sort, filter, paginate, select, expand, columns, URL sync, aggregates, inline editing | `{ data, totalRows, sorting, filters, pagination, selection, expansion, columnManagement, editing, policy, rowCan, isColumnMasked, ... }` |
 | `useBifrostSubscription` | **Deprecated (unsupported).** No BifrostQL server serves GraphQL subscriptions, WebSocket transport, or subscription SSE; poll with `refetchInterval` instead | `{ data, connectionState, isConnected, error }` (never delivers data) |
 
@@ -291,6 +291,74 @@ await batch.mutateAsync([
 | Ordering within a verb, or delete-then-insert replace | Tables run in the order first mentioned for each verb (list parents before children for inserts, children before parents for deletes). A `delete` followed by an `insert` or `upsert` on the same table preserves your input order across the entire batch so the replace is not inverted (`[insert x, delete y, insert y]` stays in order on both server paths). |
 | Missing `id`/`key` on `update`/`delete`, or empty columns | Throws a plain `Error` naming the operation index before sending any document. |
 
+## Validate before sending
+
+The server publishes each column's effective validation rules in `_dbSchema` (`required`, `minLength`, `maxLength`, `min`, `max`, `step`, `pattern`, `patternMessage`, `precision`, `scale`, `enumValues`, `inputType`), derived from the column's [validation metadata](/BifrostQL/concepts/computed-columns-and-validation/) and its database type. `@bifrostql/react` checks a row against those rules before it is sent and words each refusal the way the server's write validation words it, so a field shows the same sentence before submit as the server would answer after it.
+
+`validateRow(rules, row, mode)` serves any form. `usePolicy(table).rules` holds the table's rules (read in the same `_dbSchema` request as the policy flags):
+
+```tsx
+import { usePolicy, validateRow } from '@bifrostql/react';
+
+function ContactForm({ draft }: { draft: Record<string, unknown> }) {
+  const { rules } = usePolicy('contacts');
+  const errors = validateRow(rules, draft, 'insert');
+  // [{ field: 'name', message: 'name is required.', code: 'BIFROST_EXECUTION_ERROR' },
+  //  { field: 'age', message: 'age must be at least 18.', code: 'BIFROST_EXECUTION_ERROR' }]
+  const errorFor = (field: string) => errors.find((e) => e.field === field)?.message;
+  // ...render each input with errorFor(field)
+}
+```
+
+- **Insert vs update.** `required` follows the server. On `'insert'` (the default) a required field must be sent and not blank. On `'update'` it is checked only when the row sends it, so a partial update never has to repeat untouched required fields. A field the row does not send is not checked otherwise, and a column the caller cannot see is left to the server.
+- **Messages and codes.** Each refusal is `{ field, message, code }`: `field` is the GraphQL field name, `message` the server's sentence (`email must be a valid email address.`, `amount must have at most 5 digits before the decimal point.`), and `code` the `extensions.code` the server would answer with: `INVALID_VALUE` for refusals derived from the column type (unparseable date, integer out of range, too many digits), `BIFROST_EXECUTION_ERROR` for declared rules. `validateField(column, value)` checks one value.
+- **The server stays the authority.** A rule the client cannot evaluate (a pattern JavaScript cannot compile) is left to the server, and a custom `validation-plugin` runs only on the server.
+
+The write hooks run the same check when you pass `validate`. A row that breaks a rule is not sent; the call rejects with a `BifrostValidationError`:
+
+```tsx
+import {
+  BifrostValidationError,
+  buildInsertMutation,
+  useBifrostBatch,
+  useBifrostDiff,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+const insert = useBifrostMutation(buildInsertMutation('contacts'), {
+  validate: { table: 'contacts', mode: 'insert' }, // checks variables.detail
+});
+const save = useBifrostDiff({ table: 'contacts', idField: 'id', validate: true });
+const batch = useBifrostBatch({ validate: true });
+
+try {
+  await insert.mutateAsync({ detail: draft });
+} catch (error) {
+  if (error instanceof BifrostValidationError) {
+    setFieldErrors(error.fieldErrors); // [{ field, message, code }]
+  }
+}
+```
+
+| Hook | Option | Checks |
+|------|--------|--------|
+| `useBifrostMutation` | `validate: { table, mode, variable?, identity? }` | `variables[variable ?? 'detail']` as `mode`. `table` is a GraphQL table name or rules you already hold. Use `mode: 'update'` for an upsert. |
+| `useBifrostDiff` | `validate: true` or rules, `identity` | The update it sends (changed fields plus key) as an update. |
+| `useBifrostBatch` | `validate: true` or `{ [table]: rules }`, `identity` | Every row before anything is sent: inserts as inserts, updates and upserts as updates. One bad row refuses the whole batch with nothing written, and each field error carries the operation's `index` and `table`. |
+| `useBifrostTable` / `BifrostTable` | `validateSchema` (default `true`) | Each changed cell, as an update of that field, after the column's own `validate`. The error shows on the cell and the row is not saved. |
+
+With `true` or a table name, the rules are read from `_dbSchema` once per table and `identity`, under the same cache entry `usePolicy(table, { identity })` uses, so a screen that already shows the policy sends no extra request. If that read fails, or the table is not projected for the caller, the write goes to the server unchecked; the server enforces the same rules either way.
+
+A `BifrostValidationError` is a `BifrostGraphQLError` shaped like the server's refusal of the same write: one error whose `message` joins every refusal with `"; "`, as the server does, and whose `code` is `INVALID_VALUE` when every refusal is type-derived, else `BIFROST_EXECUTION_ERROR`. One error path handles both. `fieldErrors` adds what the server's error does not carry: each refusal with its field. Nothing was sent, so `useBifrostMutation` keeps the `Idempotency-Key` of an earlier unanswered call for the retry.
+
+Four details differ from the server's write path:
+
+- `_dbSchema` publishes a column's `title` metadata as its `patternMessage` when it declares no `pattern-message`. The client shows that text for a pattern failure; the server says `<field> is invalid.`
+
+- `enumValues` is checked on the client (`status must be one of: open, closed.`), as the server checks it in server-rendered forms; the GraphQL write path does not refuse an unlisted value.
+- `_dbSchema`'s `required` is also `true` for a `NOT NULL` column with no default. The client refuses a blank value for it; the server refuses a missing value (the insert input type requires it) and `null` (the database does), but would store an empty string.
+- `_dbSchema` does not say when a table or column sets `server-validation: off`, so the client still checks its rules. Omit `validate`, or pass `validateSchema: false`, for such a table.
+
 ## Handle errors
 
 When the server returns GraphQL errors, hooks reject with a `BifrostGraphQLError`. Inspect `error.code` (from `extensions.code`) instead of matching message text:
@@ -350,14 +418,15 @@ Three failures carry no `code`:
   - Only a GraphQL error with no `extensions.code` is checked by message for `unauthorized` or `unauthenticated`.
   - Errors raised while executing a field carry a code (`BIFROST_EXECUTION_ERROR` by default), so a server operation that requires re-authentication must set `ErrorCode = "UNAUTHENTICATED"`. Request-setup errors—such as an unknown profile, a profile role refusal, a failed profile load, or a missing connection—carry no `extensions.code` and are judged by message (see [Request Profiles errors](/BifrostQL/guides/profiles/#errors)).
 - **A non-2xx HTTP response** (other than `401`) throws a plain `Error` naming the status, such as HTTP `400` or `403` from the endpoint.
-- **Client-raised errors**, such as a `useBifrostDiff` conflict or a malformed batch operation, throw plain `Error` instances.
+- **Client-raised errors**, such as a `useBifrostDiff` conflict or a malformed batch operation, throw plain `Error` instances. The exception is a refusal by [`validate`](#validate-before-sending): a `BifrostValidationError`, which does carry the server's `code`.
 
 ## Read server permissions with `usePolicy`
 
 `usePolicy(tableGraphQlName?, { identity?, enabled? })` fetches the caller's `_grants` and, when a table name is given, that table's `allowedActions` and per-column `readable`/`writable` flags from `_dbSchema`.
 
 - The query is cached per `identity` with `staleTime: Infinity`; it refetches only when `identity` changes or you call `refresh()`. Omit `identity` for anonymous callers.
-- While loading, on error, or for a table the server does not project, `can()`, `readable()`, and `writable()` all return `false`.
+- While loading, on error, or for a table the server does not project, `can()`, `readable()`, and `writable()` all return `false`, and `rules` is `undefined`.
+- `rules` holds the table's per-column validation rules from the same request, for [`validateRow`](#validate-before-sending).
 
 ```tsx
 import { usePolicy } from '@bifrostql/react';
@@ -378,7 +447,7 @@ function MemberToolbar({ userId }: { userId: string }) {
 
 `useBifrostTable` manages table state without rendering markup: sorting, multi-column filtering, pagination, row selection, expandable rows, column visibility and order, URL sync (`urlSync`, on by default; pass `urlSync: false` to turn it off), client `computed` columns, and `count`/`sum`/`avg`/`min`/`max` aggregates. Use it with your own markup, or render the pre-built `BifrostTable` component (theming, inline editing, CSV export, row actions).
 
-Key options: `table`, `columns`, `fields` (defaults to non-computed column fields), `rowKey` (defaults to `'id'`; pass every column in key order such as `['order_id', 'line_no']` for composite primary keys; a `rowKey` you pass is always selected, even when no column shows it, while the `'id'` default is selected only when a column or `fields` names it), `pagination` (`{ pageSize: 25, pageSizeOptions }`), `defaultSort`, `defaultFilter`, `filter` (controlled), `multiSort` (default `false`), `urlSync`, `editable` (default `'auto'`), `identity`, `onRowUpdate`, `onBatchSave`, `aggregates`, `expandable`, and `childQuery`.
+Key options: `table`, `columns`, `fields` (defaults to non-computed column fields), `rowKey` (defaults to `'id'`; pass every column in key order such as `['order_id', 'line_no']` for composite primary keys; a `rowKey` you pass is always selected, even when no column shows it, while the `'id'` default is selected only when a column or `fields` names it), `pagination` (`{ pageSize: 25, pageSizeOptions }`), `defaultSort`, `defaultFilter`, `filter` (controlled), `multiSort` (default `false`), `urlSync`, `editable` (default `'auto'`), `identity`, `validateSchema` (default `true`), `onRowUpdate`, `onBatchSave`, `aggregates`, `expandable`, and `childQuery`.
 
 ```tsx
 import { useBifrostTable } from '@bifrostql/react';
@@ -426,6 +495,7 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
 - `editable` defaults to `'auto'`: the table takes edits only when the projection's `allowedActions` includes `update` **and** a write handler is wired (`onRowUpdate` on the component; `onRowUpdate` or `onBatchSave` on the hook). Pass `true` to assert editing — the component still throws without `onRowUpdate` — or `false` to switch it off; `false` wins over any projection.
 - A column takes an editor only when the projection marks it `writable`. A column config's `editable: true` opts a column in, but cannot grant what the server withholds.
 - A column projected `readable: false` renders its cell as `—`, so a withheld value never reads as a null.
+- A changed cell is checked against the column's `_dbSchema` rules from the same projection before it is saved (`validateSchema`, default `true`). A cell that breaks one keeps its editor open with the server's sentence under it (`BifrostTable` renders it with `role="alert"`; the hook exposes it as `editing.getCellError(rowKey, field)`), and the row is not sent. See [Validate before sending](#validate-before-sending).
 - A row carrying `_can { update delete }` follows its own answer; a row without it inherits the table's. Row actions declare the capability they need with `permission: 'update' | 'delete'` and render only where it holds; an action without `permission` always renders.
 - If the policy document fails to load, the table renders read-only and `BifrostTable` shows the error above the rows. The hook exposes the projection as `policy`, plus `rowCan(row, action)` and `isColumnMasked(field)` for a custom UI.
 

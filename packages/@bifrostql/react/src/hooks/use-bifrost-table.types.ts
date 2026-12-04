@@ -594,6 +594,14 @@ export interface UseBifrostTableOptions<
    * same table in the QueryClient. Omit for an anonymous caller.
    */
   identity?: string;
+  /**
+   * Check each changed cell against the table's `_dbSchema` rules (the same
+   * projection the policy comes from, so no extra request) before it is
+   * saved. A cell that breaks one shows the server's sentence as its error
+   * and the row is not sent. A column's own `validate` runs first. Defaults
+   * to `true`.
+   */
+  validateSchema?: boolean;
   autoSave?: boolean;
   onRowUpdate?: RowUpdateFn;
   onBatchSave?: BatchSaveFn;

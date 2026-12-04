@@ -115,7 +115,8 @@ describe('usePolicy', () => {
     const body = lastRequestBody();
     expect(body.variables).toEqual({ table: 'users' });
     expect(body.query).toContain('_dbSchema(graphQlName: $table)');
-    expect(body.query).toContain('graphQlName readable writable');
+    expect(body.query).toMatch(/columns \{[^}]*\breadable writable\b/);
+    expect(body.query).toMatch(/columns \{[^}]*\bgraphQlName\b/);
     expect(body.query).not.toContain('_grants {');
     expect(result.current.grants).toEqual(['admin']);
     expect(result.current.can('update')).toBe(true);

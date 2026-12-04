@@ -5,7 +5,10 @@ export type { UsePolicyOptions, UsePolicyResult } from './use-policy';
 export { useBifrostQuery } from './use-bifrost-query';
 export type { UseBifrostQueryOptions } from './use-bifrost-query';
 export { useBifrostMutation } from './use-bifrost-mutation';
-export type { UseBifrostMutationOptions } from './use-bifrost-mutation';
+export type {
+  UseBifrostMutationOptions,
+  MutationValidation,
+} from './use-bifrost-mutation';
 export { useBifrostInfinite } from './use-bifrost-infinite';
 export type { UseBifrostInfiniteOptions } from './use-bifrost-infinite';
 export { useBifrostSubscription } from './use-bifrost-subscription';

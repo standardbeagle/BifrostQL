@@ -8,6 +8,7 @@ import type {
   SaveErrorFn,
 } from '../use-bifrost-table.types';
 import { rowIdentity, type RowKeyColumns } from '../../utils/row-identity';
+import { validateField, type TableRules } from '../../utils/validation';
 
 export interface UseTableEditingOptions<T> {
   columns: ColumnConfig[];
@@ -21,6 +22,8 @@ export interface UseTableEditingOptions<T> {
   onBatchSave: BatchSaveFn | undefined;
   onSaveError?: SaveErrorFn | undefined;
   refetch: () => void;
+  /** The table's `_dbSchema` rules; a changed cell that breaks one is not saved. */
+  rules?: TableRules | undefined;
 }
 
 function toError(value: unknown): Error {
@@ -87,6 +90,7 @@ export function useTableEditing<T = Record<string, unknown>>({
   onBatchSave,
   onSaveError,
   refetch,
+  rules,
 }: UseTableEditingOptions<T>): UseTableEditingResult {
   const [editingCell, setEditingCell] = useState<{
     rowKey: string;
@@ -232,17 +236,31 @@ export function useTableEditing<T = Record<string, unknown>>({
     [editableColumnSet, getRowByKey],
   );
 
+  const rulesByField = useMemo(
+    () => new Map(rules?.columns.map((column) => [column.graphQlName, column])),
+    [rules],
+  );
+
+  /**
+   * The column's own validator first, then — for a value the user changed —
+   * the table's `_dbSchema` rules, checked as an update of that one field so
+   * the cell shows the server's sentence before the write is sent.
+   */
   const validateCell = useCallback(
     async (
       field: string,
       value: unknown,
       row: Record<string, unknown>,
+      changed = true,
     ): Promise<string | null> => {
       const col = columns.find((c) => c.field === field);
-      if (!col?.validate) return null;
-      return col.validate(value, row);
+      const own = col?.validate ? await col.validate(value, row) : null;
+      if (own) return own;
+      const columnRules = changed ? rulesByField.get(field) : undefined;
+      if (!columnRules) return null;
+      return validateField(columnRules, value, 'update')[0]?.message ?? null;
     },
-    [columns],
+    [columns, rulesByField],
   );
 
   const commitCell = useCallback(async () => {
@@ -259,7 +277,12 @@ export function useTableEditing<T = Record<string, unknown>>({
         ? editState.changes[field]
         : editState.original[field];
     const mergedRow = { ...editState.original, ...editState.changes };
-    const error = await validateCell(field, value, mergedRow);
+    const error = await validateCell(
+      field,
+      value,
+      mergedRow,
+      field in editState.changes,
+    );
 
     if (error) {
       setDirtyRows((prev) => {

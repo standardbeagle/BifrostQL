@@ -1,0 +1,535 @@
+/**
+ * Client-side validation from the rules the server publishes per column in
+ * `_dbSchema`. It mirrors the server's write-path validator
+ * (`ExtendedServerValidationTransformer` plus `SchemaDerivedValueValidator` in
+ * BifrostQL.Core): the same rules, the same insert/update semantics for
+ * `required`, and the same message text, so a form shows the sentence the
+ * server would have answered with, before the write is sent.
+ *
+ * The server stays the authority. This check only refuses what the server
+ * would refuse; a rule the client cannot evaluate (a pattern JavaScript cannot
+ * compile, a bound that parses neither as a number nor as a date) is left to
+ * the server rather than guessed at.
+ */
+
+/** Which write a row is checked for. `required` depends on it. */
+export type WriteMode = 'insert' | 'update';
+
+/**
+ * `extensions.code` the server gives a validation refusal. `INVALID_VALUE`
+ * is the code for type-derived refusals (an unparseable date, an integer out
+ * of range, too many digits); any declared rule (`required`, `min`,
+ * `pattern`, ...) answers `BIFROST_EXECUTION_ERROR`.
+ */
+export type ValidationErrorCode = 'BIFROST_EXECUTION_ERROR' | 'INVALID_VALUE';
+
+/**
+ * One column's effective validation rules, as `_dbSchema` publishes them
+ * (`dbColumnSchema`). Every rule is optional; a column with none passes.
+ */
+export interface ColumnRules {
+  /** GraphQL field name: the key the row carries the value under. */
+  graphQlName: string;
+  /** GraphQL scalar of the column (`Int!`, `Decimal`, `String`, ...). */
+  paramType?: string | null;
+  /** Database type name (`datetime2`, `date`, `varchar(40)`, ...). */
+  dbType?: string | null;
+  /** Required on insert, and on update when the field is sent. */
+  required?: boolean | null;
+  minLength?: number | null;
+  maxLength?: number | null;
+  /** Numeric (`"0.01"`) or ISO date (`"2020-01-01"`) lower bound. */
+  min?: string | null;
+  /** Numeric or ISO date upper bound. */
+  max?: string | null;
+  /** Numeric increment, counted from `min` (or 0). */
+  step?: string | null;
+  /** Regular expression the whole value must match. */
+  pattern?: string | null;
+  /** Message for a `pattern` failure, replacing the default. */
+  patternMessage?: string | null;
+  /** Declared precision of an exact numeric column. */
+  precision?: number | null;
+  /** Declared scale paired with `precision`. */
+  scale?: number | null;
+  /** The values the column accepts, when it declares a set. */
+  enumValues?: readonly string[] | null;
+  /** `email` or `url`. */
+  inputType?: string | null;
+}
+
+/** A table's validation rules: its `_dbSchema` entry, or any object of the same shape. */
+export interface TableRules {
+  /** GraphQL table name, when known. */
+  graphQlName?: string;
+  /** The columns the caller may see, each with its rules. */
+  columns: readonly ColumnRules[];
+}
+
+/**
+ * One field's refusal: the shape of the server's `ValidationError`
+ * (`FieldName`, `Message`), keyed by GraphQL field name, plus the code the
+ * server answers the write with.
+ */
+export interface FieldValidationError {
+  /** GraphQL field name the refusal is about. */
+  field: string;
+  /** The server's sentence for this refusal (`email must be a valid email address.`). */
+  message: string;
+  /** What the server would put in `extensions.code` for this refusal alone. */
+  code: ValidationErrorCode;
+  /** Batch only: the operation's index in the array passed to `mutate`. */
+  index?: number;
+  /** Batch only: the table the operation targets. */
+  table?: string;
+}
+
+/**
+ * The `_dbSchema` column fields {@link validateRow} reads. Select these to
+ * build a {@link TableRules} yourself; `usePolicy(table).rules` already does.
+ */
+export const COLUMN_RULE_FIELDS =
+  'graphQlName paramType dbType required minLength maxLength min max step pattern patternMessage precision scale enumValues inputType';
+
+const DECLARED: ValidationErrorCode = 'BIFROST_EXECUTION_ERROR';
+const TYPE_DERIVED: ValidationErrorCode = 'INVALID_VALUE';
+
+/**
+ * Checks `row` against `table`'s rules and returns every refusal the server
+ * would answer the write with, in the server's order: per column, the
+ * declared rules (`required`, length, range, step, pattern, input type, enum
+ * values), then the type-derived checks. An empty array means the client
+ * found nothing to refuse.
+ *
+ * `required` follows the server: on `insert` a required field must be sent
+ * and not blank; on `update` it is checked only when the row sends it, so a
+ * partial update never has to repeat untouched required fields. A field the
+ * row does not send is not checked otherwise. A column the table does not
+ * list (one the caller may not see) is not checked: the server arbitrates.
+ *
+ * @param table - The table's rules (`usePolicy(table).rules`). `undefined`
+ *   while they load: nothing is checked.
+ * @param row - Values keyed by GraphQL field name, as the write sends them.
+ * @param mode - `'insert'` (default) or `'update'`.
+ */
+export function validateRow(
+  table: TableRules | undefined | null,
+  row: Record<string, unknown>,
+  mode: WriteMode = 'insert',
+): FieldValidationError[] {
+  if (!table) return [];
+  const errors: FieldValidationError[] = [];
+  for (const column of table.columns) {
+    const present =
+      Object.prototype.hasOwnProperty.call(row, column.graphQlName) &&
+      row[column.graphQlName] !== undefined;
+    errors.push(...checkColumn(column, present, row[column.graphQlName], mode));
+  }
+  return errors;
+}
+
+/**
+ * Checks one value the write sends for `column`, as {@link validateRow} would
+ * inside a row. Use it for a single input or grid cell.
+ *
+ * @param mode - Defaults to `'update'`: the value is sent, so `required`
+ *   refuses only a blank.
+ */
+export function validateField(
+  column: ColumnRules,
+  value: unknown,
+  mode: WriteMode = 'update',
+): FieldValidationError[] {
+  return checkColumn(column, value !== undefined, value, mode);
+}
+
+/**
+ * Joins refusals the way the server joins them into one GraphQL error
+ * message (`; `).
+ */
+export function validationMessage(
+  errors: readonly FieldValidationError[],
+): string {
+  return errors.map((error) => error.message).join('; ');
+}
+
+/**
+ * The code the server answers a write with for these refusals:
+ * `INVALID_VALUE` when every one is type-derived, else
+ * `BIFROST_EXECUTION_ERROR`.
+ */
+export function validationCode(
+  errors: readonly FieldValidationError[],
+): ValidationErrorCode {
+  return errors.length > 0 && errors.every((e) => e.code === TYPE_DERIVED)
+    ? TYPE_DERIVED
+    : DECLARED;
+}
+
+function checkColumn(
+  column: ColumnRules,
+  present: boolean,
+  value: unknown,
+  mode: WriteMode,
+): FieldValidationError[] {
+  const field = column.graphQlName;
+  const errors: FieldValidationError[] = [];
+  const declared = (message: string) =>
+    errors.push({ field, message, code: DECLARED });
+  const typeDerived = (message: string) =>
+    errors.push({ field, message, code: TYPE_DERIVED });
+
+  if (column.required && (mode === 'insert' || present)) {
+    if (!present || isMissing(value)) declared(`${field} is required.`);
+  }
+  if (!present || isMissing(value)) return errors;
+
+  const text = valueText(value);
+
+  // Length: the server measures the value's string form, whatever its type.
+  if (text !== undefined) {
+    if (isPositive(column.minLength) && text.length < column.minLength) {
+      declared(`${field} must be at least ${column.minLength} characters.`);
+    }
+    if (isPositive(column.maxLength) && text.length > column.maxLength) {
+      declared(`${field} must be at most ${column.maxLength} characters.`);
+    }
+  }
+
+  checkRange(column, field, value, declared);
+
+  if (column.pattern) {
+    const matcher = patternMatcher(column.pattern);
+    if (matcher && !matcher.test(text ?? '')) {
+      declared(column.patternMessage || `${field} is invalid.`);
+    }
+  }
+
+  if (text) {
+    const inputType = (column.inputType ?? '').toLowerCase();
+    if (inputType === 'email' && !isValidEmail(text)) {
+      declared(`${field} must be a valid email address.`);
+    } else if (inputType === 'url' && !isValidUrl(text)) {
+      declared(`${field} must be a valid URL.`);
+    }
+  }
+
+  if (
+    column.enumValues &&
+    column.enumValues.length > 0 &&
+    text !== undefined &&
+    !column.enumValues.includes(text)
+  ) {
+    declared(`${field} must be one of: ${column.enumValues.join(', ')}.`);
+  }
+
+  checkTypeDerived(column, field, value, typeDerived);
+  return errors;
+}
+
+/** Blank as the server reads it: null, or text that is empty or whitespace. */
+function isMissing(value: unknown): boolean {
+  return (
+    value === null || (typeof value === 'string' && value.trim().length === 0)
+  );
+}
+
+function isPositive(value: number | null | undefined): value is number {
+  return typeof value === 'number' && value > 0;
+}
+
+/** The value's string form, as the server's `Convert.ToString` would read it. */
+function valueText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'bigint') {
+    return String(value);
+  }
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
+  if (value instanceof Date) return value.toISOString();
+  return undefined;
+}
+
+function checkRange(
+  column: ColumnRules,
+  field: string,
+  value: unknown,
+  declared: (message: string) => void,
+): void {
+  // Date bounds compare dates; anything else compares as a decimal. A bound
+  // that parses neither way is ignored, as the server ignores it.
+  const minDate = wallClock(column.min);
+  const maxDate = wallClock(column.max);
+  if (minDate !== undefined || maxDate !== undefined) {
+    const instant =
+      value instanceof Date
+        ? value.getTime()
+        : typeof value === 'string'
+          ? wallClock(value)
+          : undefined;
+    if (instant !== undefined) {
+      if (minDate !== undefined && instant < minDate) {
+        declared(`${field} must be on or after ${dateText(column.min!)}.`);
+      }
+      if (maxDate !== undefined && instant > maxDate) {
+        declared(`${field} must be on or before ${dateText(column.max!)}.`);
+      }
+      return;
+    }
+  }
+
+  const numeric = decimalOf(value);
+  if (numeric === undefined) return;
+  const min = decimalOf(column.min);
+  const max = decimalOf(column.max);
+  if (min !== undefined && numeric < min) {
+    declared(`${field} must be at least ${decimalText(column.min!)}.`);
+  }
+  if (max !== undefined && numeric > max) {
+    declared(`${field} must be at most ${decimalText(column.max!)}.`);
+  }
+  const step = decimalOf(column.step);
+  if (step !== undefined && step > 0) {
+    const steps = (numeric - (min ?? 0)) / step;
+    if (Math.abs(steps - Math.round(steps)) > 0.0000001) {
+      declared(
+        `${field} must be in increments of ${decimalText(column.step!)}.`,
+      );
+    }
+  }
+}
+
+/** Whole-number ranges per GraphQL scalar; BigInt is checked as text. */
+const INTEGER_RANGES: Record<string, { min: number; max: number }> = {
+  Int: { min: -2147483648, max: 2147483647 },
+  Short: { min: -32768, max: 32767 },
+  Byte: { min: 0, max: 255 },
+};
+const BIGINT_MIN = -(2n ** 63n);
+const BIGINT_MAX = 2n ** 63n - 1n;
+const FRACTIONAL_SCALARS = new Set(['Float', 'Decimal']);
+
+function checkTypeDerived(
+  column: ColumnRules,
+  field: string,
+  value: unknown,
+  typeDerived: (message: string) => void,
+): void {
+  const temporal = temporalKindOf(column.dbType);
+  if (temporal) {
+    if (typeof value === 'string' && !parsesAsTemporal(temporal, value)) {
+      const noun =
+        temporal === 'datetime'
+          ? 'date/time'
+          : temporal === 'date'
+            ? 'date'
+            : 'time';
+      typeDerived(`${field} must be a valid ${noun} (ISO 8601).`);
+    }
+    return;
+  }
+
+  const scalar = baseScalar(column.paramType);
+  if (scalar === 'BigInt') {
+    const text = typeof value === 'bigint' ? String(value) : valueText(value);
+    if (text === undefined || typeof value === 'boolean') return;
+    const trimmed = text.trim();
+    if (!/^[+-]?\d+$/.test(trimmed)) {
+      typeDerived(`${field} must be a whole number.`);
+      return;
+    }
+    const big = BigInt(trimmed);
+    if (big < BIGINT_MIN || big > BIGINT_MAX) {
+      typeDerived(`${field} must be between ${BIGINT_MIN} and ${BIGINT_MAX}.`);
+    }
+    return;
+  }
+
+  const range = INTEGER_RANGES[scalar];
+  if (range) {
+    if (typeof value === 'boolean') return;
+    const numeric = decimalOf(value);
+    if (numeric === undefined) {
+      if (typeof value === 'string') {
+        typeDerived(`${field} must be a whole number.`);
+      }
+      return;
+    }
+    if (!Number.isInteger(numeric)) {
+      typeDerived(`${field} must be a whole number.`);
+    } else if (numeric < range.min || numeric > range.max) {
+      typeDerived(`${field} must be between ${range.min} and ${range.max}.`);
+    }
+    return;
+  }
+
+  if (FRACTIONAL_SCALARS.has(scalar) && typeof value === 'string') {
+    if (decimalOf(value) === undefined) {
+      typeDerived(`${field} must be a number.`);
+      return;
+    }
+  }
+
+  // Declared precision: only the integer part can overflow; excess fraction
+  // digits round on write, so they pass (as on the server).
+  if (typeof column.precision === 'number') {
+    const digits = integerDigits(value);
+    const allowed = Math.max(column.precision - (column.scale ?? 0), 0);
+    if (digits !== undefined && digits > allowed) {
+      typeDerived(
+        `${field} must have at most ${allowed} digits before the decimal point.`,
+      );
+    }
+  }
+}
+
+function baseScalar(paramType: string | null | undefined): string {
+  return (paramType ?? '').replace(/!$/, '').trim();
+}
+
+type TemporalKind = 'datetime' | 'date' | 'time';
+
+/** The server's `ValidationRules.TemporalKindOf`, from the database type name. */
+function temporalKindOf(
+  dbType: string | null | undefined,
+): TemporalKind | undefined {
+  const normalized = (dbType ?? '').trim().toLowerCase();
+  const paren = normalized.indexOf('(');
+  const base = paren >= 0 ? normalized.slice(0, paren).trimEnd() : normalized;
+  if (
+    base === 'datetimeoffset' ||
+    base === 'datetime' ||
+    base === 'datetime2' ||
+    base === 'smalldatetime' ||
+    normalized.startsWith('timestamp')
+  ) {
+    return 'datetime';
+  }
+  if (base === 'date') return 'date';
+  if (normalized.startsWith('time')) return 'time';
+  return undefined;
+}
+
+function parsesAsTemporal(kind: TemporalKind, text: string): boolean {
+  const trimmed = text.trim();
+  if (kind === 'time') {
+    return /^(\d+\.)?\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed);
+  }
+  return trimmed.length > 0 && !Number.isNaN(Date.parse(trimmed));
+}
+
+const ISO_DATE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?/;
+
+/**
+ * The wall-clock instant of an ISO date or date-time, ignoring any zone
+ * suffix: the server compares `DateTime` ticks, which do not carry the zone.
+ */
+function wallClock(text: string | null | undefined): number | undefined {
+  if (typeof text !== 'string') return undefined;
+  const match = ISO_DATE.exec(text.trim());
+  if (!match) return undefined;
+  const [, y, mo, d, h, mi, s, ms] = match;
+  const instant = Date.UTC(
+    Number(y),
+    Number(mo) - 1,
+    Number(d),
+    Number(h ?? 0),
+    Number(mi ?? 0),
+    Number(s ?? 0),
+    Number((ms ?? '0').padEnd(3, '0')),
+  );
+  return Number.isNaN(instant) ? undefined : instant;
+}
+
+/** A date bound as the server prints it (`yyyy-MM-dd`). */
+function dateText(bound: string): string {
+  return bound.trim().slice(0, 10);
+}
+
+const DECIMAL_TEXT = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+
+/**
+ * A number the server's `decimal.TryParse(NumberStyles.Number)` would read:
+ * plain decimal text with an optional sign, thousands separators and
+ * surrounding spaces. No exponents.
+ */
+function decimalOf(value: unknown): number | undefined {
+  if (typeof value === 'number')
+    return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'bigint') return Number(value);
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim().replace(/,/g, '');
+  return DECIMAL_TEXT.test(text) ? Number(text) : undefined;
+}
+
+/** A numeric bound as the server prints the parsed decimal. */
+function decimalText(bound: string): string {
+  const text = bound.trim().replace(/,/g, '');
+  if (!DECIMAL_TEXT.test(text)) return bound.trim();
+  const negative = text.startsWith('-');
+  const unsigned = text.replace(/^[+-]/, '');
+  const [whole, fraction] = unsigned.split('.');
+  const integer = whole.replace(/^0+(?=\d)/, '') || '0';
+  const body =
+    fraction !== undefined && fraction !== ''
+      ? `${integer}.${fraction}`
+      : integer;
+  return negative && /[1-9]/.test(body) ? `-${body}` : body;
+}
+
+/** Digits before the decimal point, counted on the text so nothing rounds. */
+function integerDigits(value: unknown): number | undefined {
+  const text =
+    typeof value === 'number' || typeof value === 'bigint'
+      ? String(value)
+      : typeof value === 'string'
+        ? value.trim().replace(/,/g, '')
+        : undefined;
+  if (text === undefined || !DECIMAL_TEXT.test(text)) return undefined;
+  const whole = text.replace(/^[+-]/, '').split('.')[0];
+  return whole.replace(/^0+/, '').length;
+}
+
+const patternCache = new Map<string, RegExp | null>();
+
+/**
+ * The matcher for a declared pattern, anchored as `^(?:pattern)$` exactly as
+ * the server anchors it (a full-string match even when the pattern starts
+ * with `^`). A pattern JavaScript cannot compile is left to the server.
+ */
+function patternMatcher(pattern: string): RegExp | null {
+  let matcher = patternCache.get(pattern);
+  if (matcher === undefined) {
+    try {
+      matcher = new RegExp(`^(?:${pattern})$`);
+    } catch {
+      matcher = null;
+    }
+    patternCache.set(pattern, matcher);
+  }
+  return matcher;
+}
+
+/**
+ * Approximates the server's `MailAddress(value).Address == value`: one
+ * addr-spec, no display name, no whitespace, a dotted domain.
+ */
+function isValidEmail(value: string): boolean {
+  if (/\s/.test(value)) return false;
+  const at = value.lastIndexOf('@');
+  if (at <= 0 || at === value.length - 1) return false;
+  const domain = value.slice(at + 1);
+  return (
+    domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.')
+  );
+}
+
+/** The server's `Uri.TryCreate(Absolute)` restricted to http and https. */
+function isValidUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}

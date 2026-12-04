@@ -64,8 +64,11 @@ Declare each field's rules once, as metadata. BifrostQL derives the effective ru
 the column's type, enforces them on every write whatever the door (GraphQL, batch, import, every protocol
 adapter, since all share one write pipeline), and publishes the same rules per column in `_dbSchema`
 (`required`, `minLength`, `maxLength`, `min`, `max`, `step`, `pattern`, `patternMessage`, `precision`,
-`scale`, `enumValues`) so a client checks exactly what the server will refuse. Never write a validation
-rule by hand in a form, a screen or a service: change the metadata and every boundary follows.
+`scale`, `enumValues`) so a client checks exactly what the server will refuse. `@bifrostql/react` applies
+them before sending: `validateRow(rules, row, mode)` for any form, `validate` on the write hooks, and
+`BifrostTable` editing, each answering with the server's sentence per field ([Validate before
+sending](/BifrostQL/guides/react-hooks/#validate-before-sending)). Never write a validation rule by hand
+in a form, a screen or a service: change the metadata and every boundary follows.
 
 ## The UI: `@bifrostql/react`
 
@@ -74,9 +77,11 @@ do the rest:
 
 - `useBifrostQuery` and `useBifrostInfinite` read tables with declarative filters, sorting and paging.
 - `useBifrostTable` is a whole headless table: sorting, filters, paging, selection, aggregates, URL state
-  and inline editing that follows the server's policy (a column the caller may not write is not editable).
-- `useBifrostMutation` and `useBifrostDiff` write with idempotency keys, send only changed fields, and
-  return the server's validation errors per field.
+  and inline editing that follows the server's policy (a column the caller may not write is not editable)
+  and its validation rules (a cell that breaks one shows the server's sentence and is not saved).
+- `useBifrostMutation` and `useBifrostDiff` write with idempotency keys and send only changed fields.
+  With `validate` they check the row against the table's `_dbSchema` rules first and refuse it unsent,
+  with the server's error and the refusals per field.
 - `useBifrostBatch` writes many rows across a document in one transaction.
 - `usePolicy` tells the UI what the caller may see and do, so navigation and buttons follow the same
   policy the server enforces.

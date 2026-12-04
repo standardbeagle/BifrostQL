@@ -1,7 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useContext, useRef, useCallback } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
-import { executeGraphQL } from '../utils/graphql-client';
+import {
+  BifrostValidationError,
+  executeGraphQL,
+} from '../utils/graphql-client';
+import { loadTableRules } from '../utils/table-schema';
+import { validateRow, type TableRules } from '../utils/validation';
 import { buildUpdateMutation } from '../utils/mutation-builder';
 import { diff, detectConflicts } from '../utils/diff-engine';
 import type { DiffStrategy, DiffResult } from '../utils/diff-engine';
@@ -34,6 +39,17 @@ export interface UseBifrostDiffOptions {
   onSuccess?: (data: unknown) => void;
   /** Callback invoked when the mutation fails. */
   onError?: (error: Error) => void;
+  /**
+   * Check the changed fields (and the key) against the table's `_dbSchema`
+   * rules as an update before sending. A row that breaks one is not sent:
+   * the call rejects with a {@link BifrostValidationError}. Untouched required
+   * fields are not demanded. Pass rules you already hold, or `true` to read
+   * them from `_dbSchema` (once, shared with `usePolicy(table)`). Off when
+   * omitted.
+   */
+  validate?: boolean | TableRules;
+  /** Who the `_dbSchema` read is for, as `usePolicy`'s `identity`. */
+  identity?: string;
 }
 
 /** Input for a diff-based mutation, providing original and updated row states. */
@@ -134,7 +150,7 @@ export function useBifrostDiff(options: UseBifrostDiffOptions) {
   );
 
   const mutation = useMutation<unknown, Error, DiffMutationInput>({
-    mutationFn: (input) => {
+    mutationFn: async (input) => {
       const { id, original, updated } = input;
       const result = diff(original, updated, strategy);
 
@@ -166,6 +182,14 @@ export function useBifrostDiff(options: UseBifrostDiffOptions) {
         );
       }
       const detail = { ...result.changed, ...keyValues };
+      if (options.validate) {
+        const rules =
+          options.validate === true
+            ? await loadTableRules(queryClient, config, table, options.identity)
+            : options.validate;
+        const errors = validateRow(rules, detail, 'update');
+        if (errors.length > 0) throw new BifrostValidationError(errors);
+      }
       const gql = buildUpdateMutation(table);
 
       return executeGraphQL(

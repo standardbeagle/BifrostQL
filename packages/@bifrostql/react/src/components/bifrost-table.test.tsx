@@ -835,6 +835,40 @@ describe('BifrostTable', () => {
       });
     });
 
+    it('shows the _dbSchema rule refusal on the cell and does not write', async () => {
+      // Arrange: the projection publishes `name`'s maxLength alongside its policy flags.
+      const withRules = {
+        ...FULL_ACCESS,
+        columns: FULL_ACCESS.columns.map((column) =>
+          column.graphQlName === 'name' ? { ...column, maxLength: 5 } : column,
+        ),
+      } as DbSchemaProjection;
+      globalThis.fetch = createFetchMock(
+        { data: { users: paged(mockUsers) } },
+        true,
+        200,
+        withRules,
+      );
+      const onRowUpdate = vi.fn().mockResolvedValue(undefined);
+      renderTable({ editable: true, onRowUpdate });
+      await waitFor(() => {
+        expect(screen.getByText('Alice')).toBeInTheDocument();
+      });
+
+      // Act
+      fireEvent.doubleClick(screen.getByText('Alice'));
+      const input = screen.getByTestId('edit-input');
+      fireEvent.change(input, { target: { value: 'Alexandria' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      // Assert: the server's sentence on the cell, the editor still open, nothing written.
+      expect(await screen.findByTestId('cell-error-1-name')).toHaveTextContent(
+        'name must be at most 5 characters.',
+      );
+      expect(screen.getByTestId('edit-input')).toBeInTheDocument();
+      expect(onRowUpdate).not.toHaveBeenCalled();
+    });
+
     it('commits the edit when the user clicks away', async () => {
       // Arrange: the reported failure mode — edit a cell, click elsewhere,
       // and the change was silently dropped while looking saved.

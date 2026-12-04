@@ -1,8 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useContext, useRef } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
-import { executeGraphQL, isGraphQLAnswer } from '../utils/graphql-client';
+import {
+  BifrostValidationError,
+  executeGraphQL,
+  isGraphQLAnswer,
+} from '../utils/graphql-client';
 import { invalidateBifrostQueries } from '../utils/invalidation';
+import { loadTableRules } from '../utils/table-schema';
+import {
+  validateRow,
+  type TableRules,
+  type WriteMode,
+} from '../utils/validation';
 
 /** Options for the {@link useBifrostMutation} hook. */
 export interface UseBifrostMutationOptions {
@@ -22,6 +32,28 @@ export interface UseBifrostMutationOptions {
   onSuccess?: (data: unknown) => void;
   /** Callback invoked when the mutation fails. */
   onError?: (error: Error) => void;
+  /**
+   * Check the row against the table's `_dbSchema` rules before sending. A row
+   * that breaks one is not sent: the call rejects with a
+   * {@link BifrostValidationError} carrying the server's message and code and
+   * every refusal per field. Off when omitted.
+   */
+  validate?: MutationValidation;
+}
+
+/** What {@link UseBifrostMutationOptions.validate} checks. */
+export interface MutationValidation {
+  /**
+   * The table: its GraphQL name (its rules are read from `_dbSchema`, once,
+   * shared with `usePolicy(table)`), or rules you already hold.
+   */
+  table: string | TableRules;
+  /** `'insert'` or `'update'`; `required` depends on it. Use `'update'` for an upsert. */
+  mode: WriteMode;
+  /** The variable holding the row. Defaults to `detail`, as the `build*Mutation` helpers name it. */
+  variable?: string;
+  /** Who the `_dbSchema` read is for, as `usePolicy`'s `identity`. */
+  identity?: string;
 }
 
 /**
@@ -70,6 +102,29 @@ export function useBifrostMutation<
 
   const result = useMutation<TData, Error, TVariables>({
     mutationFn: async (variables) => {
+      // Before the key is chosen: a refused row was never sent, so an earlier
+      // unanswered call's key stays the one the next call repeats.
+      const check = options.validate;
+      if (check) {
+        const rules =
+          typeof check.table === 'string'
+            ? await loadTableRules(
+                queryClient,
+                config,
+                check.table,
+                check.identity,
+              )
+            : check.table;
+        const row = variables[check.variable ?? 'detail'];
+        if (row && typeof row === 'object') {
+          const errors = validateRow(
+            rules,
+            row as Record<string, unknown>,
+            check.mode,
+          );
+          if (errors.length > 0) throw new BifrostValidationError(errors);
+        }
+      }
       const key = unansweredKey.current ?? crypto.randomUUID();
       try {
         const data = await executeGraphQL<TData>(

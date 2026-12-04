@@ -817,19 +817,34 @@ function TableRows<T>({
                   }
                 >
                   {isEditing ? (
-                    <InlineCellEditor
-                      column={col}
-                      value={editing.getCellValue(key, col.field)}
-                      originalValue={value}
-                      row={rowRecord}
-                      onChange={(next) =>
-                        editing.setCellValue(key, col.field, next)
-                      }
-                      onCommit={() => {
-                        void editing.commitCell();
-                      }}
-                      onCancel={() => editing.discardRow(key)}
-                    />
+                    <>
+                      <InlineCellEditor
+                        column={col}
+                        value={editing.getCellValue(key, col.field)}
+                        originalValue={value}
+                        row={rowRecord}
+                        onChange={(next) =>
+                          editing.setCellValue(key, col.field, next)
+                        }
+                        onCommit={() => {
+                          void editing.commitCell();
+                        }}
+                        onCancel={() => editing.discardRow(key)}
+                      />
+                      {editing.getCellError(key, col.field) && (
+                        <div
+                          role="alert"
+                          data-testid={`cell-error-${key}-${col.field}`}
+                          style={{
+                            color: theme.errorContainer.color,
+                            fontSize: '0.85em',
+                            marginTop: '2px',
+                          }}
+                        >
+                          {editing.getCellError(key, col.field)}
+                        </div>
+                      )}
+                    </>
                   ) : isColumnMasked(col.field) ? (
                     MASKED_CELL
                   ) : renderCell ? (
@@ -910,6 +925,11 @@ export interface BifrostTableProps<
   editable?: boolean | 'auto';
   /** Identity the policy answer is for; see `useBifrostTable`'s `identity`. */
   identity?: string;
+  /**
+   * Check each edited cell against the table's `_dbSchema` rules before it is
+   * saved; see `useBifrostTable`'s `validateSchema`. Defaults to `true`.
+   */
+  validateSchema?: boolean;
   /**
    * Persist each cell as it is committed. Defaults to `true`: this component
    * renders no explicit save control, so a deferred edit would sit dirty and

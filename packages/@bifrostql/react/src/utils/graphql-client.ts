@@ -1,3 +1,9 @@
+import {
+  validationCode,
+  validationMessage,
+  type FieldValidationError,
+} from './validation';
+
 /** One entry of a GraphQL response's `errors` list, as the server sent it. */
 export interface GraphQLErrorEntry {
   message: string;
@@ -55,11 +61,41 @@ export class BifrostGraphQLError extends Error {
 }
 
 /**
+ * A write refused on the client, before it was sent, because a value breaks a
+ * rule `_dbSchema` publishes for its column. It is shaped like the server's own
+ * refusal of the same write, so one error path handles both: a
+ * {@link BifrostGraphQLError} whose single error carries the server's message
+ * (every refusal's sentence joined with `; `) and its `extensions.code`
+ * (`INVALID_VALUE` when every refusal is type-derived, else
+ * `BIFROST_EXECUTION_ERROR`). `fieldErrors` adds what the wire does not carry:
+ * each refusal with the field it is about.
+ *
+ * Nothing was sent, so nothing was applied.
+ */
+export class BifrostValidationError extends BifrostGraphQLError {
+  /** Every refusal, with its field, in the server's order. */
+  readonly fieldErrors: readonly FieldValidationError[];
+
+  constructor(fieldErrors: readonly FieldValidationError[]) {
+    super([
+      {
+        message: validationMessage(fieldErrors),
+        extensions: { code: validationCode(fieldErrors) },
+      },
+    ]);
+    this.name = 'BifrostValidationError';
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+/**
  * Whether a request that threw got a GraphQL answer from the server (its `errors` list), as
  * opposed to ending with none: the fetch failed, the status was not 2xx, or the body was not a
  * GraphQL response. Only a request with no answer may have applied unseen.
  */
 export function isGraphQLAnswer(error: unknown): boolean {
+  // A client-side refusal was never sent: it is not an answer.
+  if (error instanceof BifrostValidationError) return false;
   return (
     error instanceof BifrostGraphQLError ||
     (error instanceof BifrostAuthError &&

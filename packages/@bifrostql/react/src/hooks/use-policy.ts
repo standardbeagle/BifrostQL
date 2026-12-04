@@ -1,5 +1,11 @@
 import { useBifrost } from './use-bifrost';
-import type { DbSchemaProjection, GrantsProjection } from '@bifrostql/types';
+import type { GrantsProjection } from '@bifrostql/types';
+import {
+  TABLE_SCHEMA_QUERY,
+  rulesFromSchema,
+  type TableSchemaQueryData,
+} from '../utils/table-schema';
+import type { TableRules } from '../utils/validation';
 
 /** Options for {@link usePolicy}. */
 export interface UsePolicyOptions {
@@ -28,6 +34,12 @@ export interface UsePolicyResult {
   readable: (column: string) => boolean;
   /** Whether the named column of the table may be written. */
   writable: (column: string) => boolean;
+  /**
+   * The named table's validation rules per column, as `_dbSchema` publishes
+   * them, for `validateRow`. `undefined` while loading, on error, with
+   * no table named, and for a table the server does not project.
+   */
+  rules: TableRules | undefined;
   /** Effective grant names for the current identity (`_grants`). */
   grants: string[];
   isLoading: boolean;
@@ -37,16 +49,12 @@ export interface UsePolicyResult {
   refresh: () => void;
 }
 
-/** Wire shape of the policy query; mirrors the server-generated schema. */
-interface PolicyQueryData {
+/** Wire shape of the grants-only policy query. */
+interface GrantsQueryData {
   _grants: GrantsProjection;
-  _dbSchema?: DbSchemaProjection[];
 }
 
 const GRANTS_QUERY = 'query Policy { _grants }';
-
-const TABLE_POLICY_QUERY =
-  'query Policy($table: String!) { _grants _dbSchema(graphQlName: $table) { graphQlName allowedActions columns { graphQlName readable writable } } }';
 
 /**
  * Reads the server-resolved policy projection for the current identity: the
@@ -74,12 +82,15 @@ export function usePolicy(
   options: UsePolicyOptions = {},
 ): UsePolicyResult {
   const { identity, enabled } = options;
-  const result = useBifrost<PolicyQueryData>(
-    tableGraphQlName ? TABLE_POLICY_QUERY : GRANTS_QUERY,
+  const result = useBifrost<TableSchemaQueryData | GrantsQueryData>(
+    tableGraphQlName ? TABLE_SCHEMA_QUERY : GRANTS_QUERY,
     tableGraphQlName ? { table: tableGraphQlName } : undefined,
     { queryKeySuffix: identity ?? '', staleTime: Infinity, enabled },
   );
-  const table = result.data?._dbSchema?.[0];
+  const schema = tableGraphQlName
+    ? (result.data as TableSchemaQueryData | undefined)
+    : undefined;
+  const table = schema?._dbSchema?.[0];
   const column = (name: string) =>
     table?.columns.find((item) => item.graphQlName === name);
   return {
@@ -87,6 +98,7 @@ export function usePolicy(
     hasColumn: (name) => column(name) !== undefined,
     readable: (name) => column(name)?.readable ?? false,
     writable: (name) => column(name)?.writable ?? false,
+    rules: rulesFromSchema(schema),
     grants: result.data?._grants ?? [],
     isLoading: result.isLoading,
     isError: result.isError,

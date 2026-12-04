@@ -1,7 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useContext, useCallback, useRef } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
-import { BifrostGraphQLError, executeGraphQL } from '../utils/graphql-client';
+import {
+  BifrostGraphQLError,
+  BifrostValidationError,
+  executeGraphQL,
+} from '../utils/graphql-client';
+import { loadTableRules } from '../utils/table-schema';
+import {
+  validateRow,
+  type FieldValidationError,
+  type TableRules,
+} from '../utils/validation';
 import { buildBatchMutation } from '../utils/mutation-builder';
 import type { MutationType } from '../utils/mutation-builder';
 import { invalidateBifrostQueries } from '../utils/invalidation';
@@ -85,6 +95,19 @@ export interface UseBifrostBatchOptions {
   onSuccess?: (result: BatchResult) => void;
   /** Callback invoked when the batch fails, with a {@link BatchError} if anything was sent. */
   onError?: (error: Error) => void;
+  /**
+   * Check every insert, update and upsert row against its table's `_dbSchema`
+   * rules before anything is sent. One bad row refuses the whole batch with
+   * nothing written: the call rejects with a {@link BifrostValidationError}
+   * whose `fieldErrors` carry each refusal's operation `index` and `table`.
+   * An insert is checked as an insert; an update and an upsert as an update,
+   * so they need not repeat untouched required fields. Pass rules per table
+   * name, or `true` to read each table's from `_dbSchema` (once per table,
+   * shared with `usePolicy(table)`). Off when omitted.
+   */
+  validate?: boolean | Readonly<Record<string, TableRules>>;
+  /** Who the `_dbSchema` reads are for, as `usePolicy`'s `identity`. */
+  identity?: string;
 }
 
 interface IndexedOperation {
@@ -154,6 +177,34 @@ function buildAction(
     );
   }
   return { [op.type]: detail };
+}
+
+/**
+ * Every refusal across the batch's rows, each tagged with its operation's
+ * index and table. Deletes carry no row to check.
+ */
+async function validateOperations(
+  operations: BatchOperation[],
+  rulesFor: (table: string) => Promise<TableRules | undefined>,
+): Promise<FieldValidationError[]> {
+  const rulesByTable = new Map<string, TableRules | undefined>();
+  for (const { table } of operations) {
+    if (!rulesByTable.has(table))
+      rulesByTable.set(table, await rulesFor(table));
+  }
+  const errors: FieldValidationError[] = [];
+  operations.forEach((op, index) => {
+    if (op.type === 'delete') return;
+    const mode = op.type === 'insert' ? 'insert' : 'update';
+    for (const error of validateRow(
+      rulesByTable.get(op.table),
+      actionDetail(op, index),
+      mode,
+    )) {
+      errors.push({ ...error, index, table: op.table });
+    }
+  });
+  return errors;
 }
 
 const TYPE_ORDER: Record<MutationType, number> = {
@@ -313,6 +364,15 @@ export function useBifrostBatch(options: UseBifrostBatchOptions = {}) {
   const mutation = useMutation<BatchResult, Error, BatchOperation[]>({
     mutationFn: async (operations) => {
       const documents = planBatchDocuments(operations);
+      if (options.validate) {
+        const validate = options.validate;
+        const errors = await validateOperations(operations, (table) =>
+          validate === true
+            ? loadTableRules(queryClient, config, table, options.identity)
+            : Promise.resolve(validate[table]),
+        );
+        if (errors.length > 0) throw new BifrostValidationError(errors);
+      }
       const results: BatchDocumentResult[] = [];
 
       reportProgress({

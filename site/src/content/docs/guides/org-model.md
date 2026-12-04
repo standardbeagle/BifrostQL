@@ -46,7 +46,7 @@ BifrostQL does not query `roles` or `role_permissions` automatically when buildi
 
 Claim values are coerced to the target column's database type when a `tenant-filter` or `auto-filter` predicate, a policy row scope or a tenant insert pin is built. For example, a string `"42"` claim binds as `bigint` when the scoped column is `bigint`. An array claim on `auto-filter` (such as `tenant_ids`) has each element coerced the same way. A value that cannot be coerced is refused with `ACCESS_DENIED` and the error "Tenant context value is invalid for the target column."; the read does not run.
 
-When a required tenant claim is missing or null on a read or write to a `tenant-filter` table, BifrostQL fails closed with `extensions.code: "ACCESS_DENIED"` and `"Tenant context required but not found. Expected 'tenant_id' in user context for table '<schema>.<table>'."` (or `"Tenant ID cannot be null for table '<schema>.<table>'."`). A missing, null, or empty `auto-filter` claim also fails closed with `ACCESS_DENIED`.
+When a required tenant claim is missing or null on a read or write to a `tenant-filter` table, BifrostQL fails closed with `extensions.code: "ACCESS_DENIED"` and `"Tenant context required but not found. Expected 'tenant_id' in user context for table '<schema>.<table>'."` (or `"Tenant ID cannot be null for table '<schema>.<table>'."`). A missing or null `auto-filter` claim also fails closed with `ACCESS_DENIED`. An empty `tenant_ids` array (a user with no memberships) is not an error: it matches no rows, so that user reads an empty `tenants` list and cannot write to any organization.
 
 ## Deployment models
 

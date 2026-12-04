@@ -315,7 +315,7 @@ public class OrgModelCompositionTests
     }
 
     [Fact]
-    public void AutoFilter_ThrowsWhenMembershipClaimEmpty()
+    public void AutoFilter_EmptyMembershipClaim_MatchesNoRows()
     {
         // Arrange: caller belongs to zero organizations — empty tenant_ids claim.
         var model = CreateOrgModel();
@@ -327,13 +327,18 @@ public class OrgModelCompositionTests
             .WithColumns("user_id")
             .Build();
 
-        // Act + Assert: an empty membership set must fail closed rather than
-        // produce an empty IN that silently matches nothing in an ambiguous way.
+        // Act: an empty membership set is a scope of no organizations, not a missing
+        // identity (that case is AutoFilter_ThrowsWhenMembershipClaimMissing).
         var context = OrgContext(tenantId: 1, tenantIds: Array.Empty<object>());
-        var act = () => service.ApplyTransformers(query, model, context);
-        act.Should().Throw<BifrostExecutionError>()
-            .WithMessage("*tenant_ids*")
-            .WithMessage("*cannot be empty*");
+        service.ApplyTransformers(query, model, context);
+        var (sql, parameters) = GenerateSql(query, model);
+
+        // Assert: the auto-filter leg is the constant `1 = 0`, ANDed with the tenant
+        // filter, and binds no membership value.
+        sql.Should().Contain("1 = 0");
+        sql.Should().NotContain("IN (");
+        parameters.Parameters.Should().ContainSingle("only the tenant-filter value is bound")
+            .Which.Value.Should().Be(1);
     }
 
     [Fact]

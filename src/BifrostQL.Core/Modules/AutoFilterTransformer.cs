@@ -23,7 +23,10 @@ namespace BifrostQL.Core.Modules;
 /// When configured, the bypass role is checked against UserContext["roles"].
 /// If the user has the bypass role, auto-filters are skipped.
 ///
-/// Array claim values produce IN filters instead of equality filters.
+/// Array claim values produce IN filters instead of equality filters. A present but empty
+/// array claim (the caller is scoped to no values) produces an IN over no values, which
+/// renders as the constant predicate <c>1 = 0</c> on every dialect: the read returns no rows
+/// and an UPDATE or DELETE reaches none. A missing or null claim still fails closed.
 ///
 /// Claim values are coerced to the column's type (<see cref="ContextValueCoercer"/>, the
 /// same conversion tenant-filter uses); a value that cannot be coerced is refused with
@@ -63,7 +66,8 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
 
     /// <summary>
     /// The row filter the table's <c>auto-filter</c> mappings put on this caller, shared by
-    /// reads and writes. Fail-closed: a missing, null or empty claim throws an access denial.
+    /// reads and writes. Fail-closed: a missing or null claim throws an access denial; an empty
+    /// array claim yields a filter that matches no rows.
     /// </summary>
     internal static TableFilter? CallerFilter(IDbModel model, IDbTable table, IDictionary<string, object?> userContext)
     {
@@ -114,14 +118,16 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
     /// <summary>
     /// The claim's values for <paramref name="mapping"/>, coerced to the column's type: null for
     /// a scalar claim (read it with <see cref="ScalarClaimValue"/>), the list for an array claim.
-    /// Fail-closed: a missing, null or empty claim, a null element, or a value that cannot be
-    /// coerced throws an access denial.
+    /// Fail-closed: a missing or null claim, a null element, or a value that cannot be coerced
+    /// throws an access denial. A present, empty array claim returns an empty list: the caller
+    /// is scoped to no values, so the IN filter built from it matches no rows (and no value is
+    /// inside it for a write).
     /// </summary>
     internal static List<object?>? ClaimValues(
         IDbModel model, IDbTable table,
         IDictionary<string, object?> userContext, AutoFilterMapping mapping, string fullTableName)
     {
-        // Get claim value from user context. A missing/null/empty claim is a
+        // Get claim value from user context. A missing/null claim is a
         // fail-closed access denial (the caller lacks the identity this filter
         // scopes on), not a server fault — tag it so per-table skippers such as
         // bifrost_search treat it like tenant/policy denial rather than a hard
@@ -146,14 +152,10 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
         // Array claims produce IN filters
         if (IsArrayClaim(claimValue))
         {
+            // An empty array is a scope of no values, not a missing identity: it falls
+            // through to an empty list, and TableFilter.BuildInList renders an IN over no
+            // values as the constant `1 = 0` (never `IN ()`, which no dialect parses).
             var values = ToObjectList(claimValue);
-            if (values.Count == 0)
-            {
-                throw new BifrostExecutionError(
-                    $"Auto-filter claim '{mapping.Claim}' cannot be empty " +
-                    $"for column '{mapping.Column}' on table '{fullTableName}'.")
-                { ErrorCode = BifrostExecutionError.AccessDeniedCode };
-            }
             // Each element is coerced to the column's type like a tenant claim: an
             // uncoercible element (or a null one) is an access denial, not a bound
             // parameter of the wrong type.

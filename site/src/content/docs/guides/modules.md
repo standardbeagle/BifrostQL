@@ -146,16 +146,17 @@ Use `auto-filter` when a read filter is not strictly a tenant ID, or when one ta
 
 Each mapping is `column:claim`, and multiple mappings on the same table are ANDed together. The transformer reads the key from `UserContext` and injects an equality filter for that column. If the value is an array, the generated SQL uses an `IN` filter. The bypass role is read from `UserContext["roles"]`.
 
-`AutoFilterTransformer` fails closed when a required key is missing, null, or an empty array in `UserContext`, aborting the query with `extensions.code: "ACCESS_DENIED"`:
+`AutoFilterTransformer` fails closed when a required key is missing or null in `UserContext`, aborting the query with `extensions.code: "ACCESS_DENIED"`:
 
 - Missing key: `"Auto-filter claim 'org_id' required but not found in user context for column 'organization_id' on table 'dbo.orders'."`
 - Null value: `"Auto-filter claim 'org_id' cannot be null for column 'organization_id' on table 'dbo.orders'."`
-- Empty array: `"Auto-filter claim 'org_id' cannot be empty for column 'organization_id' on table 'dbo.orders'."`
+
+An array claim that is present but empty scopes the caller to no values, so it matches no rows instead of aborting. A read returns an empty list and the generated SQL carries `1 = 0` in place of the `IN` list, which every dialect accepts. An `UPDATE` or `DELETE` reaches no row, and an `INSERT` is refused as outside the scope (below). A caller who manages nobody can therefore still read their own rows through another table or mapping, with no placeholder value padded into the claim. An array that contains a null element is still refused.
 
 Writes are scoped the same way by `AutoFilterMutationTransformer`, which shares the read predicate and the bypass role:
 
 - `UPDATE` and `DELETE` add the read predicate to their `WHERE` clause, so they reach only rows the caller can read.
-- An `INSERT` must put a value inside the claim in each mapped column. A scalar claim fills an omitted column; with an array claim the column must be supplied.
+- An `INSERT` must put a value inside the claim in each mapped column. A scalar claim fills an omitted column; with an array claim the column must be supplied. Nothing is inside an empty array claim, so every insert under one is refused.
 - An `UPDATE` that sets a mapped column must keep it inside the claim.
 
 A write outside the claim is refused with `extensions.code: "ACCESS_DENIED"` and `"The write is outside the caller's auto-filter scope."`

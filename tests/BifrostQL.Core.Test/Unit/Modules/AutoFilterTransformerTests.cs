@@ -280,8 +280,11 @@ public class AutoFilterTransformerTests
     }
 
     [Fact]
-    public void GetAdditionalFilter_ArrayClaim_ThrowsWhenEmpty()
+    public void GetAdditionalFilter_ArrayClaim_EmptyIsAnInOverNoValues()
     {
+        // A present, empty array scopes the caller to no values: an IN over nothing, which
+        // renders as `1 = 0` (CrossDatabaseAutoFilterEmptyClaimTests). A missing or null claim
+        // still throws (GetAdditionalFilter_ThrowsWhenClaimMissing).
         var model = CreateModelWithAutoFilter("org_id:organization_ids");
         var transformer = new AutoFilterTransformer();
         var table = model.GetTableFromDbName("Orders");
@@ -290,8 +293,12 @@ public class AutoFilterTransformerTests
             ["organization_ids"] = Array.Empty<object>()
         });
 
-        var ex = Assert.Throws<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => transformer.GetAdditionalFilter(table, context));
-        Assert.Contains("cannot be empty", ex.Message);
+        var filter = transformer.GetAdditionalFilter(table, context);
+
+        Assert.NotNull(filter);
+        Assert.Equal("org_id", filter!.ColumnName);
+        Assert.Equal("_in", filter.Next!.RelationName);
+        Assert.Empty(Assert.IsAssignableFrom<IEnumerable<object?>>(filter.Next.Value));
     }
 
     [Fact]

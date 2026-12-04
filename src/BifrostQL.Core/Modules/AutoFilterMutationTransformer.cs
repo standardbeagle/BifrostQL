@@ -18,7 +18,9 @@ namespace BifrostQL.Core.Modules;
 ///   DELETE — ANDs the read predicate onto the WHERE clause.
 ///
 /// The model's <c>auto-filter-bypass-role</c> skips it, exactly as it skips the read filter.
-/// A missing, null or empty claim fails closed with an access denial.
+/// A missing or null claim fails closed with an access denial. An empty array claim scopes the
+/// caller to no values: UPDATE and DELETE reach no rows, and an INSERT is refused (no value is
+/// inside the claim).
 /// </summary>
 public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModuleNamed
 {

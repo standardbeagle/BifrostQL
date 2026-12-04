@@ -162,7 +162,7 @@ The `|has(<column-pattern>)` filter attaches to the table segment of a table or 
 |----------|--------|-----------|-------------|
 | `tenant-filter` | column name | table | Enable tenant isolation on this column |
 | `tenant-context-key` | claim key | model | User-context key for tenant ID (default: `tenant_id`) |
-| `auto-filter` | `column:claim[,column:claim]` | table | Inject filters from user-context claims. Missing, null, or empty claims fail closed (`ACCESS_DENIED`); array claims generate `IN` filters |
+| `auto-filter` | `column:claim[,column:claim]` | table | Inject filters from user-context claims. Missing or null claims fail closed (`ACCESS_DENIED`); array claims generate `IN` filters, and an empty array claim matches no rows |
 | `auto-filter-bypass-role` | role name | model | Role in `UserContext["roles"]` that bypasses `auto-filter` rules |
 | `policy-admin-role` | role name | model | Role that bypasses policy grants ([authorization](/BifrostQL/guides/authorization/#the-admin-role)). Absent: no role does. A table-level value that differs fails model load |
 | `soft-delete` | column name | table | Soft-delete timestamp column |

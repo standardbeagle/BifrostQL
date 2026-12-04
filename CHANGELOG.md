@@ -48,6 +48,10 @@ On `main` after v0.4.33; not yet on NuGet.
 
 - **npm `@bifrostql/types` and `@bifrostql/react` 0.4.2** (published 2026-12-01, signed with provenance): the client fixes and dependency updates on `main` since 0.4.1. `@bifrostql/react` 0.4.2 depends on `@bifrostql/types` 0.4.2. npm packages now publish through npm trusted publishing instead of a stored token.
 
+### Breaking
+
+- **An empty array claim in an `auto-filter` matches no rows instead of failing with `ACCESS_DENIED`.** A caller scoped to no values (an empty `tenant_ids`, a manager of nobody) now reads an empty list, and an `UPDATE` or `DELETE` reaches no row; an `INSERT` is still refused as outside the scope. The generated SQL uses `1 = 0`, which every dialect accepts. A missing or null claim still fails closed with `ACCESS_DENIED`. Migration: a client that treated `ACCESS_DENIED` as "this user has no scope" should check for an empty result instead, and an identity source that padded empty arrays with a placeholder value can stop.
+
 ### Added
 
 - **A column's `label` reaches every caller in `_dbSchema`.** Non-admin callers got only `display-format` and `display-format-preview` in column `metadata`, so generated lists, forms and export headers showed them raw column names. Column `metadata` now also carries the `label` pair. A table's `label` stays admin-only, because it names the label column and that column may be hidden from the caller; read `labelColumn`, which already falls back to a column the caller can see.

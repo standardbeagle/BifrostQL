@@ -1,3 +1,4 @@
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Server.Test.OData;
 using FluentAssertions;
@@ -120,6 +121,86 @@ namespace BifrostQL.Server.Test
             moved.Should().BeOfType<BifrostExecutionError>()
                 .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
             (await _db.ScalarAsync("SELECT tenant_id FROM app_users WHERE user_id = 10")).Should().Be(1L);
+        }
+
+        /// <summary>A caller whose array claim is present but empty: a member of no club.</summary>
+        private static Dictionary<string, object?> MemberOfNothing() => new()
+        {
+            ["user_id"] = "u-0",
+            ["tenant_ids"] = Array.Empty<object>(),
+            ["roles"] = Array.Empty<string>(),
+        };
+
+        private async Task<QueryIntentResult> ReadAppUsersAsync(Dictionary<string, object?> userContext)
+        {
+            var model = await _db.ModelAsync();
+            var users = model.GetTableFromDbName("app_users");
+            return await _db.Reads.ExecuteAsync(new QueryIntent
+            {
+                Query = new GqlObjectQuery
+                {
+                    DbTable = users,
+                    SchemaName = users.TableSchema,
+                    TableName = users.DbName,
+                    GraphQlName = users.GraphQlName,
+                    Path = users.GraphQlName,
+                    ScalarColumns = { new GqlObjectColumn("user_id") },
+                },
+                UserContext = userContext,
+                Endpoint = ODataRealDbHarness.EndpointPath,
+            });
+        }
+
+        [Fact]
+        public async Task EmptyArrayClaim_ReadsNoRows_InsteadOfAborting()
+        {
+            var member = await ReadAppUsersAsync(Member());
+            member.Rows.Select(r => Convert.ToInt64(r["user_id"])).Should().Equal(new[] { 10L },
+                "control: a member of clubs 1 and 2 reads club 1's user");
+
+            var nobody = await ReadAppUsersAsync(MemberOfNothing());
+
+            nobody.Rows.Should().BeEmpty();
+            nobody.Sql.Should().Contain("1 = 0");
+        }
+
+        [Fact]
+        public async Task MissingOrNullClaim_StillFailsClosed()
+        {
+            var missing = new Dictionary<string, object?> { ["user_id"] = "u-0", ["roles"] = Array.Empty<string>() };
+            var nullClaim = new Dictionary<string, object?>(missing) { ["tenant_ids"] = null };
+
+            foreach (var context in new[] { missing, nullClaim })
+            {
+                var act = () => ReadAppUsersAsync(context);
+                (await act.Should().ThrowAsync<BifrostExecutionError>())
+                    .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+            }
+        }
+
+        [Fact]
+        public async Task EmptyArrayClaim_WritesReachNothing()
+        {
+            var outOfScope = await WriteAsync("tenants", MutationIntentAction.Update,
+                new() { ["tenant_id"] = 3, ["name"] = "taken" }, 3, Member());
+            var update = await WriteAsync("tenants", MutationIntentAction.Update,
+                new() { ["tenant_id"] = 1, ["name"] = "taken" }, 1, MemberOfNothing());
+            var delete = await WriteAsync("tenants", MutationIntentAction.Delete, new(), 2, MemberOfNothing());
+            var insert = await WriteAsync("app_users", MutationIntentAction.Insert,
+                new() { ["user_id"] = 11, ["tenant_id"] = 1, ["email"] = "x@one" }, null, MemberOfNothing());
+
+            // An update by a member of nothing answers exactly like an update outside a
+            // member's clubs: the scoped WHERE reaches no row.
+            // Same outcome type, code and text: never the claim-level refusal.
+            update?.GetType().Should().Be(outOfScope?.GetType());
+            (update as BifrostExecutionError)?.ErrorCode.Should().Be((outOfScope as BifrostExecutionError)?.ErrorCode);
+            update?.Message.Should().Be(outOfScope?.Message);
+            delete?.Message.Should().NotContain("tenant_ids", "the delete is scoped, not refused for the claim");
+            (await TenantName(1)).Should().Be("club-1");
+            (await TenantName(2)).Should().Be("club-2", "the delete reached no row");
+            insert.Should().BeOfType<BifrostExecutionError>()
+                .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+            (await _db.ScalarAsync("SELECT COUNT(*) FROM app_users WHERE user_id = 11")).Should().Be(0L);
         }
 
         [Fact]

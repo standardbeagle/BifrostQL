@@ -11,8 +11,11 @@ export interface SearchTerm {
  * Owns the debounced search input. Runs before the data query, which filters
  * by the debounced term.
  */
-export function useSearchTerm(searchDebounceMs: number): SearchTerm {
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+export function useSearchTerm(
+  searchDebounceMs: number,
+  initialTerm = '',
+): SearchTerm {
+  const [debouncedSearch, setDebouncedSearch] = useState(initialTerm);
   const [isSearchPending, setIsSearchPending] = useState(false);
   const searchDebounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
 

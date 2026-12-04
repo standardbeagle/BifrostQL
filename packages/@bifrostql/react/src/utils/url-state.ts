@@ -25,7 +25,15 @@ export interface UrlTableState {
   pageSize?: number;
   /** Active table filters. */
   filter?: TableFilter;
+  /**
+   * The search term (`<prefix>_search`). Unlike the other keys, leaving it
+   * out of {@link writeToUrl} leaves the URL's term alone; `''` removes it.
+   */
+  search?: string;
 }
+
+/** Longest search term read back from a URL; a longer one is ignored. */
+export const MAX_URL_SEARCH_LENGTH = 500;
 
 /**
  * Serialize an array of sort options into a URL-safe string.
@@ -129,7 +137,30 @@ export function writeToUrl(state: UrlTableState, prefix: string): void {
     url.searchParams.delete(`${prefix}_filter`);
   }
 
+  if (state.search !== undefined) setSearchParam(url, state.search, prefix);
+
   window.history.replaceState(window.history.state, '', url.toString());
+}
+
+function setSearchParam(url: URL, search: string, prefix: string): void {
+  const term = search.trim();
+  if (term === '') url.searchParams.delete(`${prefix}_search`);
+  else url.searchParams.set(`${prefix}_search`, term);
+}
+
+/**
+ * Write only the search term to the URL (`<prefix>_search`), leaving the
+ * other table parameters as they are. An empty term removes it.
+ */
+export function writeSearchToUrl(search: string, prefix: string): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  const before = url.toString();
+  setSearchParam(url, search, prefix);
+  const after = url.toString();
+  if (after !== before) {
+    window.history.replaceState(window.history.state, '', after);
+  }
 }
 
 /**
@@ -168,6 +199,12 @@ export function readFromUrl(prefix: string): UrlTableState {
   if (filterRaw) {
     const parsed = parseFilter(filterRaw);
     if (parsed) state.filter = parsed;
+  }
+
+  // The term only ever travels as a filter variable, never as query text.
+  const searchRaw = params.get(`${prefix}_search`)?.trim();
+  if (searchRaw && searchRaw.length <= MAX_URL_SEARCH_LENGTH) {
+    state.search = searchRaw;
   }
 
   return state;

@@ -187,6 +187,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     searchVia,
     rowKey: rowKeyProp,
     setPage: queryState.pagination.setPage,
+    urlSync: syncConfig,
   });
 
   const serverFilter = useMemo(() => {

@@ -638,6 +638,27 @@ describe('BifrostTable childQuery rows', () => {
 });
 
 describe('BifrostTable search', () => {
+  it('restores the search box and the query from the URL', async () => {
+    window.history.replaceState(null, '', '/?table_search=Bo');
+    try {
+      const server = createServer();
+      renderTable({
+        searchFields: ['name'],
+        searchDebounceMs: 0,
+        urlSync: true,
+      });
+
+      expect(screen.getByTestId('table-search')).toHaveValue('Bo');
+      await waitFor(() =>
+        expect(server.userReads()[0]?.variables?.filter).toEqual({
+          name: { _contains: 'Bo' },
+        }),
+      );
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
   it('shows a search input that filters own fields on the server', async () => {
     const server = createServer();
     renderTable({ searchFields: ['name'], searchDebounceMs: 0 });

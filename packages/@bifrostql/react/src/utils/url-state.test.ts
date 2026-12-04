@@ -7,6 +7,7 @@ import {
   writeToUrl,
   readFromUrl,
   sanitizeFilter,
+  writeSearchToUrl,
 } from './url-state';
 
 describe('serializeSort', () => {
@@ -154,6 +155,58 @@ describe('writeToUrl', () => {
     writeToUrl({ sort: [{ field: 'name', direction: 'asc' }] }, 'grid');
     const url = replaceStateMock.mock.calls[0][2] as string;
     expect(url).toContain('grid_sort=');
+  });
+});
+
+describe('search term in the URL', () => {
+  function at(href: string) {
+    Object.defineProperty(window, 'location', {
+      writable: true,
+      value: { href, search: new URL(href).search },
+    });
+  }
+  type ReplaceState = typeof window.history.replaceState;
+  let replaceStateMock: ReturnType<typeof vi.fn<ReplaceState>>;
+  let originalReplaceState: ReplaceState;
+  beforeEach(() => {
+    originalReplaceState = window.history.replaceState;
+    replaceStateMock = vi.fn<ReplaceState>();
+    window.history.replaceState = replaceStateMock;
+  });
+  afterEach(() => {
+    window.history.replaceState = originalReplaceState;
+    at('http://localhost/');
+  });
+
+  it('round-trips the term through <prefix>_search', () => {
+    at('http://localhost/users');
+    writeToUrl({ search: '  ann lee ' }, 'grid');
+    const written = replaceStateMock.mock.calls[0][2] as string;
+    expect(new URL(written).searchParams.get('grid_search')).toBe('ann lee');
+
+    at(written);
+    expect(readFromUrl('grid').search).toBe('ann lee');
+    expect(readFromUrl('table').search).toBeUndefined();
+  });
+
+  it('leaves the term alone when writeToUrl is not given one', () => {
+    at('http://localhost/users?table_search=ann');
+    writeToUrl({ page: 2 }, 'table');
+    const written = replaceStateMock.mock.calls[0][2] as string;
+    expect(new URL(written).searchParams.get('table_search')).toBe('ann');
+  });
+
+  it('removes the term when it is empty', () => {
+    at('http://localhost/users?table_search=ann&table_page=2');
+    writeSearchToUrl('', 'table');
+    const written = new URL(replaceStateMock.mock.calls[0][2] as string);
+    expect(written.searchParams.has('table_search')).toBe(false);
+    expect(written.searchParams.get('table_page')).toBe('2');
+  });
+
+  it('ignores an over-long term', () => {
+    at(`http://localhost/users?table_search=${'a'.repeat(501)}`);
+    expect(readFromUrl('table').search).toBeUndefined();
   });
 });
 

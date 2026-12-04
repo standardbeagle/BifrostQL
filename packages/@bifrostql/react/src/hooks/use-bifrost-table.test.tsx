@@ -1600,6 +1600,89 @@ describe('useBifrostTable', () => {
     });
   });
 
+  describe('search term URL sync', () => {
+    function lastUsersFilter() {
+      return lastQueryBodySelecting('users(').variables?.filter;
+    }
+
+    it('seeds the search from <prefix>_search and keeps the restored page', async () => {
+      window.history.replaceState(null, '', '/?grid_search=ann&grid_page=2');
+      globalThis.fetch = createFetchMock({ data: { users: paged([], 90) } });
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            searchFields: ['name'],
+            searchDebounceMs: 0,
+            urlSync: { prefix: 'grid', debounceMs: 0 },
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      expect(result.current.search.debouncedSearch).toBe('ann');
+      await waitFor(() =>
+        expect(lastUsersFilter()).toEqual({ name: { _contains: 'ann' } }),
+      );
+      expect(lastQueryBodySelecting('users(').query).toContain('offset: 50');
+      expect(result.current.pagination.page).toBe(2);
+    });
+
+    it('writes a new term to the URL and removes a cleared one', async () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            searchFields: ['name'],
+            searchDebounceMs: 0,
+            urlSync: { prefix: 'grid', debounceMs: 0 },
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      act(() => result.current.search.setSearch('bob'));
+      await waitFor(() =>
+        expect(
+          new URLSearchParams(window.location.search).get('grid_search'),
+        ).toBe('bob'),
+      );
+
+      act(() => result.current.search.setSearch(''));
+      await waitFor(() =>
+        expect(
+          new URLSearchParams(window.location.search).has('grid_search'),
+        ).toBe(false),
+      );
+    });
+
+    it('neither reads nor writes the term with urlSync off', async () => {
+      window.history.replaceState(null, '', '/?table_search=ann');
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            searchFields: ['name'],
+            searchDebounceMs: 0,
+            urlSync: false,
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      expect(result.current.search.debouncedSearch).toBe('');
+      act(() => result.current.search.setSearch('bob'));
+      await waitFor(() =>
+        expect(lastUsersFilter()).toEqual({ name: { _contains: 'bob' } }),
+      );
+      expect(
+        new URLSearchParams(window.location.search).get('table_search'),
+      ).toBe('ann');
+    });
+  });
+
   describe('computed columns', () => {
     it('adds computed values to row data', async () => {
       const mockUsers = [

@@ -114,6 +114,14 @@ the call-site update it requires.
   (`aria-disabled`, still focusable; a click does nothing and the menu stays
   open). Both apply to inline actions and to `rowActionsMenu`, on top of
   `permission`.
+- **The table's search term is kept in the URL.** With `urlSync` on (the
+  default), `useBifrostTable` writes the debounced search term to
+  `<prefix>_search` and seeds the term from it on mount, so a reload or a
+  shared link reopens the same search, on the page the URL names;
+  `BifrostTable`'s search input shows it. `UrlTableState` has a `search`
+  field: `writeToUrl` leaves the URL's term alone when `search` is not given
+  and removes it for `''`. A term longer than 500 characters in the URL is
+  ignored.
 
 ### Fixed
 

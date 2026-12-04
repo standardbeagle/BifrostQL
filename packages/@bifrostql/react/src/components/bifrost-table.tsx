@@ -1504,7 +1504,10 @@ export function BifrostTable<T = Record<string, unknown>>(
     ...bifrostOptions,
   });
 
-  const [searchText, setSearchText] = useState('');
+  // Seeded from the term the table restored (from the URL, with urlSync).
+  const [searchText, setSearchText] = useState(
+    () => table.search.debouncedSearch,
+  );
   const { setSearch: setDebouncedSearch } = table.search;
   const setSearch = useCallback(
     (value: string) => {

@@ -572,7 +572,7 @@ When many rows open at once (`defaultExpanded`, Expand All, or `expansion.fetchC
 
 ### Search, including a related table
 
-`searchFields` matches the search term against the table's own columns (`_contains`, any of them) on the server. `searchVia` also matches it against a child table and keeps the rows that a matching child row points to. Either one shows a search input in `BifrostTable`'s toolbar (theme key `searchInput`); with the hook, call `search.setSearch(term)`. The term is debounced (`searchDebounceMs`, default 300) and a new term returns the table to its first page.
+`searchFields` matches the search term against the table's own columns (`_contains`, any of them) on the server. `searchVia` also matches it against a child table and keeps the rows that a matching child row points to. Either one shows a search input in `BifrostTable`'s toolbar (theme key `searchInput`); with the hook, call `search.setSearch(term)`. The term is debounced (`searchDebounceMs`, default 300) and a new term returns the table to its first page. With `urlSync` on (the default), the term is kept in the URL as `<prefix>_search` (`table_search` unless you set a `prefix`): the table reads it on mount, so a reload or a shared link reopens the same search on the page the URL names, and `BifrostTable`'s input shows it. With `urlSync: false` the URL is neither read nor written.
 
 ```tsx
 // Find a client by its own name, or by any of its contacts' names or emails.

@@ -20,6 +20,14 @@
 # tests, and tman would remove them when the first run ended.
 name: bifrost-test
 
+# Health checks: docker probes at start_interval (1s) until a container is healthy,
+# so `up --wait` returns as soon as the database answers, and every 30s after that.
+# Each probe is a `docker exec` of a client inside the container; at 5s they kept
+# the idle containers busy for no reader (beagle-ab, 2026-12-04: bifrost-pg idled
+# at 10% of a core with an empty server, bifrost-mssql at 11.6%, bifrost-mysql at
+# 9%). start_interval needs Docker Engine 25 or later. Pinned by
+# tests/BifrostQL.Integration.Test/TestContainerHealthCheckTests.cs.
+
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -35,9 +43,10 @@ services:
         /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Bifrost!CI!Test1234' -No -Q 'SELECT 1'
         || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P 'Bifrost!CI!Test1234' -Q 'SELECT 1'
         || exit 1
-      interval: 5s
-      retries: 30
-      start_period: 30s
+      interval: 30s
+      retries: 3
+      start_period: 180s
+      start_interval: 1s
 
   postgres:
     image: postgres:16
@@ -53,9 +62,10 @@ services:
       - "127.0.0.1:55440:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
-      retries: 20
-      start_period: 10s
+      interval: 30s
+      retries: 3
+      start_period: 120s
+      start_interval: 1s
 
   mysql:
     image: mysql:8.4
@@ -73,6 +83,7 @@ services:
       - "127.0.0.1:53306:3306"
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -pbifrost_ci_test"]
-      interval: 5s
-      retries: 30
-      start_period: 30s
+      interval: 30s
+      retries: 3
+      start_period: 180s
+      start_interval: 1s

@@ -122,7 +122,7 @@ public sealed record TestDatabaseName(DateTime CreatedUtc, string Host, int Proc
         "bifrost_operation_id_operation", "bifrost_operation_id_record", "bifrost_pivot_long_label",
         "bifrost_pivot_row_ceiling", "bifrost_statement_timeout", "bifrost_statement_cancel",
         "bifrost_tenant_composite_fk", "bifrost_sync_race", "bifrost_uuid_join", "bifrost_set_aware_hook",
-        "bifrost_tree_set_based",
+        "bifrost_tree_set_based", "bifrost_constraint_messages",
         // PerfDatabase.CreateAsync callers.
         "bifrost_perf_eav", "bifrost_perf_nested", "bifrost_perf_rawcap",
     };

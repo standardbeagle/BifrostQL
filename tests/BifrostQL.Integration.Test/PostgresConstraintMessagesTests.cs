@@ -58,7 +58,7 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_constraint_messages", Ddl, Metadata,
+            "constraint_messages", Ddl, Metadata,
             services: s => s.AddBifrostDatabaseErrorMapper<NameMapper>());
     }
 

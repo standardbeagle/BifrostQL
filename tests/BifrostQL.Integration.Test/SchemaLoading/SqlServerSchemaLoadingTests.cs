@@ -45,7 +45,7 @@ public class SqlServerSchemaLoadingTests : IAsyncLifetime
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    private static async Task CreateComplexSchemaAsync(SqlConnection conn)
+    internal static async Task CreateComplexSchemaAsync(SqlConnection conn)
     {
         var ddl = @"
 -- Table with identity, various data types

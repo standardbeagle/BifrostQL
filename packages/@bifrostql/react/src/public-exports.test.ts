@@ -1,0 +1,43 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import * as publicApi from './index';
+
+describe('public export helpers', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('exports rowsToCsv for exports outside the table', () => {
+    const { rowsToCsv } = publicApi;
+    expect(
+      rowsToCsv(
+        [{ name: 'Ann, Jr', total: -5 }],
+        ['name', 'total'],
+        ['Name', 'Total'],
+      ),
+    ).toBe('Name,Total\n"Ann, Jr",-5');
+  });
+
+  it('exports neutralizeFormula', () => {
+    expect(publicApi.neutralizeFormula('=1+1')).toBe("'=1+1");
+  });
+
+  it('exports triggerDownload, which saves the text under the file name', () => {
+    const { triggerDownload } = publicApi;
+    if (!URL.createObjectURL) {
+      (URL as unknown as Record<string, unknown>).createObjectURL = () => '';
+      (URL as unknown as Record<string, unknown>).revokeObjectURL = () => {};
+    }
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    triggerDownload('a,b', 'report.csv', 'text/csv');
+
+    expect(click).toHaveBeenCalledTimes(1);
+    const link = click.mock.contexts[0] as HTMLAnchorElement;
+    expect(link.download).toBe('report.csv');
+    expect(link.href).toBe('blob:mock');
+  });
+});

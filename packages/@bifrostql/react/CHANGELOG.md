@@ -103,6 +103,10 @@ the call-site update it requires.
   server recording operation ids applies a resend once. The memory is the
   instance's own: other instances' calls leave it. A GraphQL answer,
   `reset()` or unmount forget it.
+- **`rowsToCsv`, `triggerDownload` and `neutralizeFormula` are exported from
+  `@bifrostql/react`.** An app building its own export (an export-all button,
+  a report) can write CSV with the table's quoting and formula neutralisation
+  and save it the same way, instead of copying them.
 
 ### Fixed
 

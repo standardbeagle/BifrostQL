@@ -597,7 +597,7 @@ Both branches are plain column filters, so the whole search runs on the server a
 
 `useBifrostTable`'s `export` writes the visible columns, in their current order, as CSV (`exportCsv`), a tab-separated `.xls` (`exportExcel`), JSON (`exportJson`) or tab-separated text on the clipboard (`copyToClipboard`). `export.formatters` (`{ [field]: (value, field, row) => string }`) renders a column's cells; `export.filename` names the file. `BifrostTable` shows an Export CSV button with `exportable`.
 
-A spreadsheet runs a cell that starts with `=`, `+`, `-` or `@` as a formula. Every CSV and tab-separated export therefore prefixes such a cell, and one starting with a tab or a carriage return, with `'` (the OWASP CSV-injection guidance), headers included; a plain number such as `-5` is left as it is.
+A spreadsheet runs a cell that starts with `=`, `+`, `-` or `@` as a formula. Every CSV and tab-separated export therefore prefixes such a cell, and one starting with a tab or a carriage return, with `'` (the OWASP CSV-injection guidance), headers included; a plain number such as `-5` is left as it is. `rowsToCsv(rows, fields, headers, formatters?)`, `triggerDownload(content, filename, mimeType)` and `neutralizeFormula(text)` are exported for exports you build yourself.
 
 ## A ready-made editor
 

@@ -466,13 +466,11 @@ namespace BifrostQL.Core.Resolvers
             // natural key) it is whatever the engine happens to hold — SQLite hands
             // back a hidden rowid, SQL Server hands back null — so the field would
             // answer with a number that identifies no row the caller can address.
-            // Prefer the key that was actually written, as the sync path already does.
-            var keys = table.KeyColumns.ToList();
-            if (keys.Count == 1 && !keys[0].IsIdentity)
-            {
-                var supplied = RootKeyValue(table, data);
-                if (supplied != null) return supplied;
-            }
+            // Prefer the key that was actually written, as the sync path already does. The one
+            // resolution the write scope's after-insert check uses (MutationCommandExecutor.InsertedKey).
+            if (table.KeyColumns.Count() == 1
+                && MutationCommandExecutor.InsertedKey(conFactory.Dialect, table, data, generated) is { } key)
+                return key.Values.Single();
             return generated;
         }
     }

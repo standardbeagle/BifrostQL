@@ -12,8 +12,11 @@ namespace BifrostQL.Core.Modules;
 /// save/sync, server operations, and <see cref="IMutationIntentExecutor"/> for the protocol
 /// adapters) is covered, and no host transformer list can drop it.
 ///
-/// <para>Insert: the new row, evaluated as SQL with the written values bound (an omitted column
-/// is NULL), must be in scope. Update: the stored row and the row as the update leaves it (stored
+/// <para>Insert: judged after the INSERT, in its transaction, against the row as the database
+/// stored it (<see cref="InsertedRowCheck"/>): re-read by its key, so a column the database
+/// filled (a default, an identity, a BEFORE trigger) and a membership row an AFTER INSERT
+/// trigger wrote both count. An out-of-scope row throws <c>ACCESS_DENIED</c>, which rolls the
+/// whole write back before any in-transaction hook or post-commit observer runs. Update: the stored row and the row as the update leaves it (stored
 /// columns, with the SET columns replaced by their bound values) must both be in scope. Delete:
 /// the stored row. For an update or delete the predicate is also ANDed onto the statement's
 /// WHERE, and when the write names its full key a locked probe reads the row under the scope
@@ -29,8 +32,11 @@ namespace BifrostQL.Core.Modules;
 /// </summary>
 internal static class WriteScopeGuard
 {
-    /// <summary>The outcome: a predicate to AND onto the write, or a refusal.</summary>
-    internal readonly record struct Outcome(TableFilter? Filter, bool Denied);
+    /// <summary>
+    /// The outcome: a predicate to AND onto an update or delete, the check an insert runs once
+    /// its row is written, or a refusal.
+    /// </summary>
+    internal readonly record struct Outcome(TableFilter? Filter, bool Denied, InsertedRowCheck? InsertCheck = null);
 
     public static async ValueTask<Outcome> EvaluateAsync(
         IDbTable table,
@@ -45,13 +51,11 @@ internal static class WriteScopeGuard
         if (context.Connection is null || context.Dialect is null)
             return new Outcome(null, Denied: true);
 
+        // An insert has no stored row yet: the database may still fill the scoped column (a
+        // default, an identity) or the membership row (an AFTER INSERT trigger). Judged after the
+        // statement, by the insert path, against the row as written.
         if (mutationType == MutationType.Insert)
-        {
-            var parameters = new SqlParameterCollection();
-            var predicate = WriteScope.Render(terms, values, WriteScope.NewRow(data, insert: true), context.Dialect, parameters);
-            var inScope = await ScalarAsync(context, $"SELECT CASE WHEN ({predicate}) THEN 1 ELSE 0 END;", parameters, null);
-            return new Outcome(null, Denied: !IsOne(inScope));
-        }
+            return new Outcome(null, Denied: false, new InsertedRowCheck(table, terms, values, context));
 
         // The predicate the UPDATE/DELETE carries. Rendered at statement build time with the
         // statement's own parameter collection.
@@ -89,7 +93,7 @@ internal static class WriteScopeGuard
         var stored = WriteScope.Render(terms, values, WriteScope.StoredRow, dialect, parameters);
         if (mutationType != MutationType.Update)
             return stored;
-        var updated = WriteScope.Render(terms, values, WriteScope.NewRow(data, insert: false), dialect, parameters);
+        var updated = WriteScope.Render(terms, values, WriteScope.NewRow(data), dialect, parameters);
         return $"({stored}) AND ({updated})";
     }
 
@@ -112,6 +116,53 @@ internal static class WriteScopeGuard
 
     private static bool IsOne(object? value)
         => value is not null and not DBNull && Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture) == 1;
+
+    /// <summary>
+    /// One insert's write-scope check, run by the insert path right after its statement and
+    /// before any in-transaction hook: the row is re-read by its key (the one
+    /// <see cref="MutationCommandExecutor.InsertedKey"/> resolves from the written values and the
+    /// identity read-back) in the write's transaction, and the scope is evaluated over the stored
+    /// columns. A row out of scope, or one whose key cannot be resolved or read back, throws
+    /// <c>ACCESS_DENIED</c> (fail closed); the throw rolls the write back. A statement that wrote
+    /// no row (a trigger dropped it) has nothing to judge.
+    /// </summary>
+    internal sealed class InsertedRowCheck
+    {
+        private readonly IDbTable _table;
+        private readonly IReadOnlyList<ResolvedWriteScopeTerm> _terms;
+        private readonly IReadOnlyList<IReadOnlyList<object>> _values;
+        private readonly MutationTransformContext _context;
+
+        internal InsertedRowCheck(
+            IDbTable table, IReadOnlyList<ResolvedWriteScopeTerm> terms,
+            IReadOnlyList<IReadOnlyList<object>> values, MutationTransformContext context)
+        {
+            _table = table;
+            _terms = terms;
+            _values = values;
+            _context = context;
+        }
+
+        public async ValueTask EnsureInScopeAsync(IReadOnlyDictionary<string, object?> data, object? identity, int affectedRows)
+        {
+            if (affectedRows <= 0)
+                return;
+            var dialect = _context.Dialect!;
+            var key = MutationCommandExecutor.InsertedKey(dialect, _table, data, identity);
+            if (key is null)
+                throw Denied();
+            var parameters = new SqlParameterCollection();
+            var predicate = WriteScope.Render(_terms, _values, WriteScope.StoredRow, dialect, parameters);
+            var tableRef = dialect.TableReference(_table.TableSchema, _table.DbName);
+            var sql = $"SELECT CASE WHEN ({predicate}) THEN 1 ELSE 0 END FROM {tableRef} " +
+                      $"WHERE {MutationCommandExecutor.BuildKeyPredicate(dialect, _table, key)};";
+            if (!IsOne(await ScalarAsync(_context, sql, parameters, key)))
+                throw Denied();
+        }
+
+        private static BifrostExecutionError Denied()
+            => new(WriteScope.DeniedMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+    }
 
     private static async Task<object?> ScalarAsync(
         MutationTransformContext context, string sql, SqlParameterCollection parameters, Dictionary<string, object?>? keyData)

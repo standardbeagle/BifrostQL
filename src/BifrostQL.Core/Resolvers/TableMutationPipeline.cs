@@ -320,6 +320,9 @@ namespace BifrostQL.Core.Resolvers
                     return;
                 }
                 var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, sql, data, ctx.CancellationToken);
+                // policy-write-scope judges the row as the database stored it (defaults and AFTER
+                // INSERT triggers included), before any hook or event can see it.
+                await transformResult.EnsureInsertedRowInScopeAsync(data, identity, affected);
                 result = HandleDecimals(identity);
                 affectedRows = affected;
                 // After-write, still in-transaction: the outbox writer runs here so the

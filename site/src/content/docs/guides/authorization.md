@@ -186,9 +186,26 @@ What is checked:
 
 | Write | Checked against |
 |---|---|
-| Insert | The new row: the values written. A column the insert omits counts as `NULL`, so it cannot satisfy a term. |
+| Insert | The row as the database stored it, read back by its key after the INSERT, in the same transaction. A column the database fills (a default, an identity, a trigger) and a membership row an `AFTER INSERT` trigger writes both count. |
 | Update | The stored row, so you may only touch rows in scope, and the row as the update leaves it, so you may not move a row out of scope. |
 | Delete | The stored row. |
+
+So a project manager can create a project whose key is a database default when a trigger
+makes the creator its manager:
+
+```text
+public.projects { policy-write-scope: id in public.project_people(project_id: person_id = {person_id}, manages) }
+```
+
+The insert writes the project, the trigger inserts the `project_people` row, and the check
+then finds the new project's `id` among the projects the caller manages. When the inserted
+table is itself the membership table, the new row counts toward its own scope.
+
+To read the inserted row back, the engine needs its key. A single-column key is known when
+it is an identity column, when the insert wrote it, or on PostgreSQL, which returns the key
+column itself. A composite key must be written in full. An insert whose key cannot be
+known, for example a SQL Server `uniqueidentifier` key filled by `NEWID()`, is refused with
+`ACCESS_DENIED`, the same as a row out of scope.
 
 The check is SQL that runs inside the write's transaction. Membership rows written
 earlier in the same `_batch`, `save` or server operation therefore count. A batch can
@@ -198,7 +215,8 @@ before it are visible. A `_batch` on the table never takes the set-based bulk pa
 
 A write outside the scope is refused with `ACCESS_DENIED` and the message `The write is
 outside the caller's write scope.`, and the whole write rolls back, the rest of its
-batch or save included. An update or delete whose key matches no row is still the
+batch or save included. A refused insert takes the rows its triggers wrote with it, and
+no mutation observer, CDC event or history row records it. An update or delete whose key matches no row is still the
 zero-row no-op it is on any table. That includes a row another tenant owns, so a
 refusal never reveals that a row exists. A stale `concurrency-token` on a row in scope
 still answers `CONFLICT`.
@@ -635,7 +653,8 @@ client that sends `tenant_id` itself is refused.
   on), refuses a denied action or a write-denied column, and attaches the row-scope filter
   to updates and deletes.
 - The **write-scope** check (`policy-write-scope`) runs after the whole write chain, in
-  the write's transaction, so no host transformer list can leave it out.
+  the write's transaction, so no host transformer list can leave it out. An update or
+  delete is checked before its statement, an insert right after it, on the stored row.
 
 Neither can be skipped. A protocol adapter reaches data through `IQueryIntentExecutor` or
 `IMutationIntentExecutor`, and both run the full transformer chain, so no front door has an

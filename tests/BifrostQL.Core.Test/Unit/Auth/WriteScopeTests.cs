@@ -208,20 +208,62 @@ public sealed class WriteScopeTests
         // Update moving person_id: person_id reads the bound value, project_id the stored row.
         var parameters = new SqlParameterCollection();
         var updated = WriteScope.Render(terms, values,
-            WriteScope.NewRow(new Dictionary<string, object?> { ["id"] = 1, ["person_id"] = 9 }, insert: false), dialect, parameters);
+            WriteScope.NewRow(new Dictionary<string, object?> { ["id"] = 1, ["person_id"] = 9 }), dialect, parameters);
         updated.Should().StartWith("(@p0 = @p1) OR (" + Q("project_id") + " IN (SELECT");
         parameters.Parameters.Select(p => p.Value).Should().Equal(9, 7, 7, true);
+        SqlSyntax.AssertValid(
+            $"SELECT CASE WHEN ({updated}) THEN 1 ELSE 0 END FROM {dialect.TableReference(schema, "time_entries")};", flavor);
+    }
 
-        // Insert: an omitted column has no value the scope can see.
-        var insertParameters = new SqlParameterCollection();
-        var inserted = WriteScope.Render(terms, values,
-            WriteScope.NewRow(new Dictionary<string, object?> { ["person_id"] = null }, insert: true), dialect, insertParameters);
-        var pp = dialect.TableReference(schema, "project_people");
-        inserted.Should().Be(
-            $"(NULL = @p0) OR (NULL IN (SELECT {Q("bws1")}.{Q("project_id")} FROM {pp} {Q("bws1")} " +
-            $"WHERE {Q("bws1")}.{Q("person_id")} = @p1 AND {Q("bws1")}.{Q("manages")} = @p2))",
-            "an insert has no stored row: no unqualified column reference of the target table");
-        SqlSyntax.AssertValid($"SELECT CASE WHEN ({inserted}) THEN 1 ELSE 0 END;", flavor);
+    // ---- the inserted row's key ---------------------------------------------------------------
+
+    private static IDbTable KeyTable(bool identity, params string[] keys)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("projects", t =>
+            {
+                t.WithSchema("public");
+                foreach (var key in keys)
+                    t.WithColumn(key, "int", isPrimaryKey: true, isIdentity: identity);
+                t.WithColumn("name", "varchar");
+            })
+            .Build();
+        return model.GetTableFromDbName("projects");
+    }
+
+    [Fact]
+    public void InsertedKey_AnIdentityKey_IsTheIdentityReadBack()
+    {
+        var key = MutationCommandExecutor.InsertedKey(SqlServerDialect.Instance, KeyTable(identity: true, "id"),
+            new Dictionary<string, object?> { ["name"] = "n" }, 41m);
+        key.Should().Equal(new Dictionary<string, object?> { ["id"] = 41L });
+    }
+
+    [Fact]
+    public void InsertedKey_ANonIdentityKey_IsTheReturnedKeyColumnOnlyWhereTheDialectReturnsIt()
+    {
+        var table = KeyTable(identity: false, "id");
+        // PostgreSQL returns the key column itself (RETURNING "id"), so a default-filled key is known.
+        MutationCommandExecutor.InsertedKey(PostgresDialect.Instance, table, new Dictionary<string, object?>(), 7)
+            .Should().Equal(new Dictionary<string, object?> { ["id"] = 7 });
+        // LAST_INSERT_ID / SCOPE_IDENTITY / rowid name no row of a non-identity key (MySQL's
+        // still holds an EARLIER insert's value): the written key wins, and none means unknown.
+        MutationCommandExecutor.InsertedKey(MySqlDialect.Instance, table, new Dictionary<string, object?> { ["id"] = 5 }, 99UL)
+            .Should().Equal(new Dictionary<string, object?> { ["id"] = 5 });
+        MutationCommandExecutor.InsertedKey(SqliteDialect.Instance, table, new Dictionary<string, object?>(), 99L)
+            .Should().BeNull();
+        MutationCommandExecutor.InsertedKey(SqlServerDialect.Instance, table, new Dictionary<string, object?>(), 99m)
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public void InsertedKey_ACompositeKey_IsTheWrittenValues_OrUnknown()
+    {
+        var table = KeyTable(identity: false, "a", "b");
+        MutationCommandExecutor.InsertedKey(PostgresDialect.Instance, table, new Dictionary<string, object?> { ["a"] = 0, ["b"] = 2 }, 9L)
+            .Should().Equal(new Dictionary<string, object?> { ["a"] = 0, ["b"] = 2 });
+        MutationCommandExecutor.InsertedKey(PostgresDialect.Instance, table, new Dictionary<string, object?> { ["a"] = 1 }, 9L)
+            .Should().BeNull("lastval() names no composite key");
     }
 
     [Theory]

@@ -247,6 +247,14 @@ public interface ISqlDialect
     string? ReturningIdentityClauseFor(IReadOnlyList<string> keyColumns) => ReturningIdentityClause;
 
     /// <summary>
+    /// True when the value <see cref="ReturningIdentityClauseFor"/> returns for
+    /// <paramref name="keyColumns"/> is the inserted row's key column itself (so it identifies
+    /// the row whatever fills the key: a sequence, a uuid default, a trigger), rather than a
+    /// session identity that names the row only for an identity column. False by default.
+    /// </summary>
+    bool InsertReturnsKeyColumn(IReadOnlyList<string> keyColumns) => false;
+
+    /// <summary>
     /// The most bound parameters one multi-row <c>INSERT … VALUES (…),(…) RETURNING &lt;keys&gt;</c>
     /// may carry, on an engine that returns that statement's keys one per VALUES row in row
     /// order. Null when the engine cannot (no RETURNING, or no row order), and an insert of many

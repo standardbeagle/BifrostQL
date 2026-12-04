@@ -209,6 +209,40 @@ namespace BifrostQL.Core.Resolvers
             return (affected == 0 ? null : identity, affected);
         }
 
+        /// <summary>
+        /// The key of the row one single-row insert wrote, as a column → value map, or null when
+        /// it cannot be known. A single-column key reads the identity read-back when that value IS
+        /// the key: the column is an identity column (SCOPE_IDENTITY, LAST_INSERT_ID,
+        /// last_insert_rowid, a sequence) or the dialect returned the key column itself
+        /// (<see cref="ISqlDialect.InsertReturnsKeyColumn"/>, PostgreSQL's <c>RETURNING key</c>).
+        /// Otherwise, and for every column of a composite key, the written value is the key. The
+        /// one resolution the insert field's answer (<see cref="DbTableMutateResolver"/>) and the
+        /// write scope's after-insert check share.
+        /// </summary>
+        internal static Dictionary<string, object?>? InsertedKey(
+            ISqlDialect dialect, IDbTable table, IReadOnlyDictionary<string, object?> data, object? identity)
+        {
+            var keyColumns = table.KeyColumns.ToList();
+            if (keyColumns.Count == 0)
+                return null;
+            var key = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            if (keyColumns.Count == 1
+                && identity is not null and not DBNull
+                && (keyColumns[0].IsIdentity || dialect.InsertReturnsKeyColumn(new[] { keyColumns[0].ColumnName })))
+            {
+                key[keyColumns[0].ColumnName] = HandleDecimals(identity);
+                return key;
+            }
+            foreach (var column in keyColumns)
+            {
+                var supplied = data.FirstOrDefault(kv => string.Equals(kv.Key, column.ColumnName, StringComparison.OrdinalIgnoreCase));
+                if (supplied.Key is null || supplied.Value is null)
+                    return null;
+                key[column.ColumnName] = supplied.Value;
+            }
+            return key;
+        }
+
         /// <summary>The written column set of one row, the grouping key of a multi-row insert.</summary>
         internal static string ColumnSetKey(IReadOnlyDictionary<string, object?> row)
             => string.Join("\u0000", row.Keys.Order(StringComparer.OrdinalIgnoreCase));
@@ -246,6 +280,10 @@ namespace BifrostQL.Core.Resolvers
             IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
             CancellationToken cancellationToken = default)
         {
+            // A write-scoped table checks each inserted row before the next is written
+            // (CanInsertMany keeps it off this path); never write its rows unchecked.
+            if (WriteScope.AppliesTo(table))
+                throw new InvalidOperationException("A policy-write-scope table inserts one row per statement.");
             var parameterLimit = dialect.OrderedInsertReturningParameterLimit
                 ?? throw new BifrostExecutionError(
                     $"Inserting many rows in one statement needs a database that returns their keys in row order; {dialect.GetType().Name} does not.");

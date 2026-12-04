@@ -409,6 +409,7 @@ public sealed class TreeSyncExecutor
             // This node's per-action bag, shared by its transformer chain and both hook phases.
             var nodeState = MutationObserverContext.NewMutationState();
 
+            MutationTransformResult? transformResult = null;
             if (transformers != null)
             {
                 var ctx = new MutationTransformContext
@@ -429,6 +430,7 @@ public sealed class TreeSyncExecutor
                 };
                 var result = await transformers.TransformAsync(op.Table, mutationType, data, ctx);
                 result.ThrowIfDenied();
+                transformResult = result;
 
                 // Honor a rewritten type (Delete → Update for soft-delete),
                 // the rewritten data (audit-populate / enum mapping), and the
@@ -489,7 +491,7 @@ public sealed class TreeSyncExecutor
             }
 
             return new PreparedNode(op, mutationType, data, clientColumns, additionalFilter,
-                conflictOnNoRows, nodeState, hookContext, divertMessage);
+                conflictOnNoRows, nodeState, hookContext, divertMessage, transformResult);
         }
 
         // One node's own statement.
@@ -500,6 +502,9 @@ public sealed class TreeSyncExecutor
             {
                 case MutationType.Insert:
                     var id = await ExecuteInsertAsync(conn, transaction, op.Table, node.Data, cancellationToken);
+                    // policy-write-scope judges the row as written, before the per-row hooks run.
+                    if (node.TransformResult is { } transformed)
+                        await transformed.EnsureInsertedRowInScopeAsync(node.Data, id, 1);
                     RecordInsertedKey(op, id);
                     return (id, 1);
                 case MutationType.Update:
@@ -585,7 +590,8 @@ public sealed class TreeSyncExecutor
         bool ConflictOnNoRows,
         IDictionary<string, object?> NodeState,
         MutationObserverContext? HookContext,
-        string? DivertMessage);
+        string? DivertMessage,
+        MutationTransformResult? TransformResult);
 
     private static MutationType MapMutationType(TreeSyncOperationType type) => type switch
     {

@@ -69,6 +69,21 @@ public sealed class MutationTransformResult
     public bool ConflictOnNoRows { get; init; }
 
     /// <summary>
+    /// Set by the wrap on an insert into a <c>policy-write-scope</c> table that binds the
+    /// caller: the check the insert path runs right after its statement, against the row as
+    /// written (<see cref="EnsureInsertedRowInScopeAsync"/>). Only the engine sets it.
+    /// </summary>
+    internal WriteScopeGuard.InsertedRowCheck? InsertedRowCheck { get; init; }
+
+    /// <summary>
+    /// Every single-row insert path calls this right after its INSERT and before the
+    /// in-transaction hooks: a row outside the caller's write scope throws <c>ACCESS_DENIED</c>,
+    /// rolling the write back. No-op when the table has no write scope for this caller.
+    /// </summary>
+    internal ValueTask EnsureInsertedRowInScopeAsync(IReadOnlyDictionary<string, object?> data, object? identity, int affectedRows)
+        => InsertedRowCheck is null ? ValueTask.CompletedTask : InsertedRowCheck.EnsureInScopeAsync(data, identity, affectedRows);
+
+    /// <summary>
     /// Aborts the mutation when the transformer chain reported <see cref="Errors"/>,
     /// throwing a <see cref="BifrostQL.Core.Resolvers.BifrostExecutionError"/> that
     /// carries <see cref="ErrorCode"/>. No-op when there are no errors.
@@ -342,6 +357,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         TableFilter? combinedFilter = null;
         StateTransitionInfo? stateTransition = null;
         var conflictOnNoRows = false;
+        WriteScopeGuard.InsertedRowCheck? insertedRowCheck = null;
 
         foreach (var transformer in _transformers)
         {
@@ -401,9 +417,11 @@ public sealed class MutationTransformersWrap : IMutationTransformers
                 errors = new[] { WriteScope.DeniedMessage };
                 errorCode = Resolvers.BifrostExecutionError.AccessDeniedCode;
             }
-            else if (errors.Length == 0 && outcome.Filter is not null)
+            else if (errors.Length == 0)
             {
-                combinedFilter = combinedFilter == null ? outcome.Filter : CombineFilters(combinedFilter, outcome.Filter);
+                if (outcome.Filter is not null)
+                    combinedFilter = combinedFilter == null ? outcome.Filter : CombineFilters(combinedFilter, outcome.Filter);
+                insertedRowCheck = outcome.InsertCheck;
             }
         }
 
@@ -416,6 +434,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             AdditionalFilter = combinedFilter,
             StateTransition = stateTransition,
             ConflictOnNoRows = conflictOnNoRows,
+            InsertedRowCheck = insertedRowCheck,
         };
     }
 

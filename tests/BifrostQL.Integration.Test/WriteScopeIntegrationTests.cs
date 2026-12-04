@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Ngsql;
@@ -52,6 +53,9 @@ public sealed class WriteScopeIntegrationTests
         $"{schema}.weeks {{ policy-write-scope: person_id = {{person_id}}; concurrency-token: version; state-column: status; " +
         "initial-state: submitted; states: submitted,open; transitions: submitted->open|open->submitted }",
         $"{schema}.chores {{ tenant-filter: account_id; policy-write-scope: person_id = {{person_id}} }}",
+        // data.md §5's projects line: the key is a database default and the AFTER INSERT trigger
+        // projects_after_insert makes the owner a manager, so only the row as written is in scope.
+        $"{schema}.projects {{ policy-write-scope: id in {schema}.project_people(project_id: person_id = {{person_id}}, manages) }}",
     };
 
     // ---- PostgreSQL ----------------------------------------------------------------------------
@@ -82,6 +86,18 @@ public sealed class WriteScopeIntegrationTests
         INSERT INTO project_people (project_id, person_id, manages) VALUES (10, 1, true), (20, 1, false);
         INSERT INTO time_entries (person_id, project_id, note) VALUES
           (1, 99, 'ann-own'), (2, 99, 'bob-managed'), (3, 10, 'cat-managed-project'), (3, 20, 'cat-member-project');
+        CREATE SEQUENCE projects_seq;
+        -- Project keys start at 1000, clear of the seeded memberships (10, 20): a refused insert
+        -- still spends its key, and must never land on a project ann already manages.
+        CREATE TABLE projects (id int PRIMARY KEY DEFAULT (1000 + nextval('projects_seq')::int),
+            owner_id int NOT NULL, name text NOT NULL);
+        CREATE FUNCTION projects_after_insert() RETURNS trigger LANGUAGE plpgsql AS $tr$
+        BEGIN
+          INSERT INTO project_people (project_id, person_id, manages) VALUES (NEW.id, NEW.owner_id, true);
+          RETURN NULL;
+        END
+        $tr$;
+        CREATE TRIGGER projects_after_insert AFTER INSERT ON projects FOR EACH ROW EXECUTE FUNCTION projects_after_insert();
         CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
         RETURNS TABLE (tenant_id text, person_id int, roles text[], managed int[]) LANGUAGE sql STABLE AS $fn$
           SELECT 'acct-a'::text, p.id, p.grants, p.managed FROM people p WHERE p.auth_subject = p_subject AND p.email = p_email
@@ -272,6 +288,19 @@ public sealed class WriteScopeIntegrationTests
     }
 
     [SkippableFact]
+    public async Task Postgres_AnInsertPutInScopeByADefaultKeyAndAnAfterInsertTrigger_Succeeds_OnEveryInsertPath()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = (await PgAsync())!;
+        // The key column is not an identity column (its default is an expression), so only the
+        // RETURNING key names the new row.
+        (await host.ScalarAsync(
+            "SELECT column_default FROM information_schema.columns WHERE table_name = 'projects' AND column_name = 'id'"))
+            .Should().BeOfType<string>().Which.Should().StartWith("(1000 + ");
+        await AssertProjectInsertsAreJudgedAsWritten(host);
+    }
+
+    [SkippableFact]
     public async Task Postgres_TheMutationIntentExecutor_IsScopedToo()
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
@@ -305,6 +334,16 @@ public sealed class WriteScopeIntegrationTests
         INSERT INTO dbo.project_people (project_id, person_id, manages) VALUES (10, 1, 1), (20, 1, 0);
         INSERT INTO dbo.time_entries (person_id, project_id, note) VALUES
           (1, 99, 'ann-own'), (2, 99, 'bob-managed'), (3, 10, 'cat-managed-project'), (3, 20, 'cat-member-project');
+        """,
+        """
+        CREATE TABLE dbo.projects (id INT IDENTITY(1000, 1) PRIMARY KEY, owner_id INT NOT NULL, name NVARCHAR(200) NOT NULL);
+        """,
+        """
+        CREATE TRIGGER dbo.projects_after_insert ON dbo.projects AFTER INSERT AS
+        BEGIN
+          SET NOCOUNT ON;
+          INSERT INTO dbo.project_people (project_id, person_id, manages) SELECT id, owner_id, 1 FROM inserted;
+        END
         """,
         """
         CREATE FUNCTION dbo.sign_in_context(@subject NVARCHAR(200), @email NVARCHAR(200)) RETURNS TABLE AS RETURN
@@ -382,6 +421,14 @@ public sealed class WriteScopeIntegrationTests
     }
 
     [SkippableFact]
+    public async Task SqlServer_AnInsertPutInScopeByAnIdentityKeyAndAnAfterInsertTrigger_Succeeds_OnEveryInsertPath()
+    {
+        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        await using var host = await SqlAsync();
+        await AssertProjectInsertsAreJudgedAsWritten(host);
+    }
+
+    [SkippableFact]
     public async Task SqlServer_TheMutationIntentExecutor_IsScopedToo()
     {
         Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
@@ -395,6 +442,57 @@ public sealed class WriteScopeIntegrationTests
     private static readonly Caller Ann = new("ann", "ann@example.com");
     private static readonly Caller Dan = new("dan", "dan@example.com");
     private static readonly Caller Eve = new("eve", "eve@example.com");
+
+    /// <summary>
+    /// data.md §5's case: ann creates a project, the database fills its key, and the trigger
+    /// makes ann its manager in the same statement, so the row is in her scope only as written.
+    /// Driven through the single insert, <c>_batch</c>, <c>save</c> and the intent executor. The
+    /// control owner (cat) gets the trigger's membership row instead: refused ACCESS_DENIED, the
+    /// project and the trigger's row both rolled back, and no observer hears of it.
+    /// </summary>
+    private static async Task AssertProjectInsertsAreJudgedAsWritten(Host host)
+    {
+        async Task<long> Count(string where)
+            => Convert.ToInt64(await host.ScalarAsync($"SELECT COUNT(*) FROM projects p WHERE {where}"));
+
+        await host.OkAsync("mutation { projects(insert: { owner_id: 1, name: \"single\" }) }", Ann);
+        await host.OkAsync(
+            "mutation { projects_batch(actions: [{ insert: { owner_id: 1, name: \"batch-1\" } }, " +
+            "{ insert: { owner_id: 1, name: \"batch-2\" } }]) }", Ann);
+        await host.OkAsync("mutation { projects(save: { owner_id: 1, name: \"save\" }) }", Ann);
+        var intent = await host.Services.GetRequiredService<IMutationIntentExecutor>().ExecuteAsync(new MutationIntent
+        {
+            Table = "projects",
+            Action = MutationIntentAction.Insert,
+            Data = new Dictionary<string, object?> { ["owner_id"] = 1, ["name"] = "intent" },
+            UserContext = new Dictionary<string, object?> { ["person_id"] = 1, ["roles"] = new[] { "member" } },
+        });
+        intent.AffectedRows.Should().Be(1);
+        (await Count("EXISTS (SELECT 1 FROM project_people pp WHERE pp.project_id = p.id AND pp.person_id = 1)"))
+            .Should().Be(5, "every project ann created made her its manager");
+
+        await host.DeniedAsync("mutation { projects(insert: { owner_id: 3, name: \"x-single\" }) }", Ann);
+        await host.DeniedAsync(
+            "mutation { projects_batch(actions: [{ insert: { owner_id: 1, name: \"x-batch-1\" } }, " +
+            "{ insert: { owner_id: 3, name: \"x-batch-2\" } }]) }", Ann);
+        await host.DeniedAsync("mutation { projects(save: { owner_id: 3, name: \"x-save\" }) }", Ann);
+        var refused = () => host.Services.GetRequiredService<IMutationIntentExecutor>().ExecuteAsync(new MutationIntent
+        {
+            Table = "projects",
+            Action = MutationIntentAction.Insert,
+            Data = new Dictionary<string, object?> { ["owner_id"] = 3, ["name"] = "x-intent" },
+            UserContext = new Dictionary<string, object?> { ["person_id"] = 1, ["roles"] = new[] { "member" } },
+        });
+        (await refused.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+
+        (await Count("p.name LIKE 'x-%'")).Should().Be(0, "every refused insert rolled back, the in-scope batch row too");
+        Convert.ToInt64(await host.ScalarAsync("SELECT COUNT(*) FROM project_people WHERE person_id = 3"))
+            .Should().Be(0, "the trigger's membership row rolled back with the project");
+        host.Observed.Where(o => o.Table == "projects").Select(o => o.Name)
+            .Should().BeEquivalentTo(new[] { "single", "batch-1", "batch-2", "save", "intent" },
+                "observers hear committed inserts only");
+    }
 
     /// <summary>
     /// The seam pgwire, OData and gRPC write through, driven with ann's context directly: an
@@ -430,6 +528,22 @@ public sealed class WriteScopeIntegrationTests
 
     private sealed record Caller(string Subject, string Email);
 
+    /// <summary>Records every insert the post-commit observers are told of.</summary>
+    private sealed class RecordingObserver : IMutationObserver
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(string Table, string? Name)> _inserts = new();
+
+        public IReadOnlyCollection<(string Table, string? Name)> Inserts => _inserts.ToArray();
+
+        public ValueTask OnMutationAsync(MutationObserverContext context)
+        {
+            if (context.MutationType == MutationType.Insert)
+                _inserts.Enqueue((context.Table.DbName,
+                    context.Data.TryGetValue("name", out var name) ? name?.ToString() : null));
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private static ClaimsPrincipal Principal(string subject, string email)
         => new(new ClaimsIdentity(new[]
         {
@@ -448,8 +562,9 @@ public sealed class WriteScopeIntegrationTests
         private readonly Func<Task> _drop;
         private readonly bool _postgres;
 
-        private Host(IHost host, string connectionString, bool postgres, Func<Task> drop)
+        private Host(IHost host, string connectionString, bool postgres, RecordingObserver observer, Func<Task> drop)
         {
+            _observer = observer;
             _host = host;
             _client = host.GetTestClient();
             _connectionString = connectionString;
@@ -458,6 +573,11 @@ public sealed class WriteScopeIntegrationTests
         }
 
         public IServiceProvider Services => _host.Services;
+
+        /// <summary>Every insert the mutation observers were told of: table and the row's name column.</summary>
+        public IReadOnlyCollection<(string Table, string? Name)> Observed => _observer.Inserts;
+
+        private readonly RecordingObserver _observer;
 
         public static async Task<Host> StartPostgresAsync(string ddl, string[] metadata)
         {
@@ -469,7 +589,8 @@ public sealed class WriteScopeIntegrationTests
             {
                 await PgExecAsync(cs, ddl);
                 DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, c => new PostgresDbConnFactory(c));
-                return new Host(await BuildAsync(cs, "postgres", metadata), cs, true,
+                var observer = new RecordingObserver();
+                return new Host(await BuildAsync(cs, "postgres", metadata, observer), cs, true, observer,
                     () => TestDatabaseDrop.PostgresAsync(master, name));
             }
             catch
@@ -490,7 +611,8 @@ public sealed class WriteScopeIntegrationTests
                 foreach (var batch in batches)
                     await SqlExecAsync(cs, batch);
                 DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, c => new SqlServerDbConnFactory(c));
-                return new Host(await BuildAsync(cs, "sqlserver", metadata), cs, false,
+                var observer = new RecordingObserver();
+                return new Host(await BuildAsync(cs, "sqlserver", metadata, observer), cs, false, observer,
                     () => TestDatabaseDrop.SqlServerAsync(master, name));
             }
             catch
@@ -500,7 +622,7 @@ public sealed class WriteScopeIntegrationTests
             }
         }
 
-        private static Task<IHost> BuildAsync(string connectionString, string provider, string[] metadata)
+        private static Task<IHost> BuildAsync(string connectionString, string provider, string[] metadata, RecordingObserver observer)
         {
             var settings = new Dictionary<string, string?>
             {
@@ -517,6 +639,7 @@ public sealed class WriteScopeIntegrationTests
                 web.ConfigureServices(services =>
                 {
                     services.AddRouting();
+                    services.AddSingleton<IMutationObserver>(observer);
                     services.AddBifrostQL(options => options
                         .BindConfiguration(config.GetSection("Bifrost"))
                         .BindConnectionString(connectionString)

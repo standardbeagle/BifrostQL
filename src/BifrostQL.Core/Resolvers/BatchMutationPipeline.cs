@@ -535,7 +535,10 @@ namespace BifrostQL.Core.Resolvers
                 cmd.CommandText = sql;
                 cmd.Transaction = ctx.Transaction;
                 AddParameters(cmd, data);
-                return await cmd.ExecuteScalarAsync(ctx.Ct);
+                var identity = await cmd.ExecuteScalarAsync(ctx.Ct);
+                // policy-write-scope judges the row as written, before the per-row hooks run.
+                await transformResult.EnsureInsertedRowInScopeAsync(data, identity, 1);
+                return identity;
             }, affectedRows: _ => 1);
             if (insertPending is not null)
                 return new BatchActionOutcome(0, MutationType.Insert, data, null, insertPending);

@@ -237,12 +237,11 @@ internal static class WriteScope
     public static readonly ColumnReader StoredRow = (column, dialect, _) => dialect.EscapeIdentifier(column.DbName);
 
     /// <summary>
-    /// The row as the write leaves it: a column the write sets reads the bound value (a SQL
-    /// <c>NULL</c> for null); any other column reads the stored row, or <c>NULL</c> when
-    /// <paramref name="insert"/> (an insert has no stored row, so an omitted column has no value
-    /// the scope can see).
+    /// The row as an update leaves it: a column the update sets reads the bound value (a SQL
+    /// <c>NULL</c> for null); any other column reads the stored row. An insert is judged on its
+    /// stored row after the statement instead (<see cref="WriteScopeGuard.InsertedRowCheck"/>).
     /// </summary>
-    public static ColumnReader NewRow(IReadOnlyDictionary<string, object?> data, bool insert)
+    public static ColumnReader NewRow(IReadOnlyDictionary<string, object?> data)
         => (column, dialect, parameters) =>
         {
             if (TryGetValue(data, column.DbName, out var value))
@@ -252,7 +251,7 @@ internal static class WriteScope
                 var param = parameters.AddParameter(value);
                 return DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.DataType, value);
             }
-            return insert ? "NULL" : dialect.EscapeIdentifier(column.DbName);
+            return dialect.EscapeIdentifier(column.DbName);
         };
 
     private static bool TryGetValue(IReadOnlyDictionary<string, object?> data, string column, out object? value)

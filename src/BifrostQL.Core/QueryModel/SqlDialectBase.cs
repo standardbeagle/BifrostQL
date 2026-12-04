@@ -62,6 +62,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string? ReturningIdentityClauseFor(IReadOnlyList<string> keyColumns) => ReturningIdentityClause;
 
     /// <inheritdoc />
+    public virtual bool InsertReturnsKeyColumn(IReadOnlyList<string> keyColumns) => false;
+
+    /// <inheritdoc />
     public virtual int? OrderedInsertReturningParameterLimit => null;
 
     /// <inheritdoc />

@@ -85,6 +85,10 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     }
 
     /// <inheritdoc />
+    /// <remarks>A single-column key is returned by <see cref="ReturningIdentityClauseFor"/> itself.</remarks>
+    public override bool InsertReturnsKeyColumn(IReadOnlyList<string> keyColumns) => keyColumns.Count == 1;
+
+    /// <inheritdoc />
     /// <remarks>
     /// PostgreSQL's wire protocol carries at most 65535 parameters per statement, and a
     /// multi-row <c>INSERT … VALUES … RETURNING</c> returns its rows in VALUES order (the

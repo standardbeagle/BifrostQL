@@ -439,9 +439,10 @@ namespace BifrostQL.Core.QueryModel
         /// <see cref="Modules.TableFilterFactory.IsNull"/>), a single
         /// <c>column &lt;&gt; value</c> inequality, a single <c>column IN (values)</c>
         /// (an array-claim <c>auto-filter</c>, <see cref="Modules.TableFilterFactory.In"/>),
-        /// and an AND of such filters (built
+        /// an AND of such filters (built
         /// by the transformer wraps when more than one transformer contributes a
-        /// filter). Any other shape — OR, joins, other operators — throws
+        /// filter), and an OR of such filters (the <c>|</c> alternatives of an
+        /// <c>auto-filter</c>). Any other shape — joins, other operators — throws
         /// <see cref="BifrostExecutionError"/> because no mutation transformer
         /// produces it today; widening the grammar further is intentionally out
         /// of scope.
@@ -459,6 +460,16 @@ namespace BifrostQL.Core.QueryModel
             {
                 var rendered = And.Select(f => f.RenderForMutation(dialect, parameters)).ToArray();
                 var sql = string.Join(" AND ", rendered.Select(r => $"({r.Sql})"));
+                return new ParameterizedSql(sql, rendered.SelectMany(r => r.Parameters).ToList());
+            }
+
+            // OR combination: the alternatives of an `auto-filter` (`a:x | b:y`), each itself a
+            // mutation filter. Parenthesized as a whole so it cannot bind looser than a
+            // sibling AND.
+            if (Next == null && Or.Count > 0)
+            {
+                var rendered = Or.Select(f => f.RenderForMutation(dialect, parameters)).ToArray();
+                var sql = $"({string.Join(" OR ", rendered.Select(r => $"({r.Sql})"))})";
                 return new ParameterizedSql(sql, rendered.SelectMany(r => r.Parameters).ToList());
             }
 

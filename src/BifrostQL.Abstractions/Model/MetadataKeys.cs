@@ -369,7 +369,16 @@ namespace BifrostQL.Core.Model
             /// <summary>Model-level user-context key for resolving tenant IDs.</summary>
             public const string TenantContextKey = "tenant-context-key";
 
-            /// <summary>Table-level mappings from context claims to filter columns.</summary>
+            /// <summary>
+            /// Table-level row scope from the caller's claims: comma-separated <c>column:claim</c>
+            /// mappings, ANDed, in <c>|</c>-separated alternatives that are ORed
+            /// (<c>person_id:visible_person_ids | project_id:managed_project_ids</c>). Reads see only
+            /// rows that satisfy an alternative; inserts, updates and deletes are held to the same
+            /// scope. A missing or null claim in any alternative refuses the request; an empty array
+            /// claim matches nothing.
+            /// <para>Parsed by <c>AutoFilterTransformer.ParseAlternatives</c> (model load, reads,
+            /// writes and claim-key collection).</para>
+            /// </summary>
             public const string AutoFilter = "auto-filter";
 
             /// <summary>Model-level role name that bypasses auto filters.</summary>

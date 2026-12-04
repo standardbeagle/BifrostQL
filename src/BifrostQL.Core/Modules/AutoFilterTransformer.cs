@@ -12,10 +12,18 @@ namespace BifrostQL.Core.Modules;
 /// Configuration via table metadata (multiple filters supported):
 ///   "dbo.orders { auto-filter: org_id:organization_id }"
 ///   "dbo.orders { auto-filter: org_id:organization_id,region_id:user_region }"
+///   "dbo.time_entries { auto-filter: person_id:visible_person_ids | project_id:managed_project_ids }"
 ///
 /// Each mapping is "column:claim" where:
 ///   - column: the database column to filter on
 ///   - claim: the key to look up in UserContext
+///
+/// Comma-separated mappings AND together. <c>|</c> separates ALTERNATIVES: a row is in scope
+/// when every mapping of at least one alternative holds (<c>a:x,b:y | c:z</c> is
+/// <c>(a AND b) OR c</c>). Every claim the value names must be present: a missing or null claim
+/// in any alternative fails the whole filter closed (ACCESS_DENIED) rather than dropping that
+/// alternative, so a mis-provisioned identity is refused instead of silently narrowed. To grant
+/// nothing through one alternative, the identity carries an empty array for its claim.
 ///
 /// Admin bypass via model metadata:
 ///   "BifrostQL:Metadata { auto-filter-bypass-role: admin }"
@@ -76,8 +84,21 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
             return null;
 
         var fullTableName = $"{table.TableSchema}.{table.DbName}";
-        var mappings = ParseMappings(mappingStr, fullTableName);
+        // Every alternative is built before any is combined, so a missing claim in ANY of them
+        // throws: the fail-closed reading of an alternative whose identity is absent.
+        var alternatives = ParseAlternatives(mappingStr, fullTableName)
+            .Select(alternative => AllOf(model, table, userContext, alternative, fullTableName))
+            .ToList();
+        return alternatives.Count == 1
+            ? alternatives[0]
+            : new TableFilter { Or = alternatives, FilterType = FilterType.Or };
+    }
 
+    /// <summary>The AND of <paramref name="mappings"/>' predicates for this caller.</summary>
+    internal static TableFilter AllOf(
+        IDbModel model, IDbTable table, IDictionary<string, object?> userContext,
+        IReadOnlyList<AutoFilterMapping> mappings, string fullTableName)
+    {
         TableFilter? combined = null;
         foreach (var mapping in mappings)
         {
@@ -90,8 +111,7 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
                     FilterType = FilterType.And,
                 };
         }
-
-        return combined;
+        return combined!;
     }
 
     private static TableFilter CreateFilterForMapping(
@@ -211,7 +231,26 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
         return false;
     }
 
-    internal static List<AutoFilterMapping> ParseMappings(string mappingStr, string fullTableName)
+    /// <summary>
+    /// Parses an <c>auto-filter</c> value into its alternatives (separated by <c>|</c>, ORed),
+    /// each a list of <c>column:claim</c> mappings (separated by <c>,</c>, ANDed). The one parser:
+    /// the read filter, the write guard, the model-load validator and the claim-key collector
+    /// all call it. An empty alternative (<c>a:x |</c>) or mapping is refused.
+    /// </summary>
+    internal static List<List<AutoFilterMapping>> ParseAlternatives(string value, string fullTableName)
+    {
+        var alternatives = new List<List<AutoFilterMapping>>();
+        foreach (var alternative in value.Split('|', StringSplitOptions.TrimEntries))
+        {
+            if (alternative.Length == 0)
+                throw new BifrostExecutionError(
+                    $"Invalid auto-filter '{value}' on table '{fullTableName}': an alternative between '|' separators is empty.");
+            alternatives.Add(ParseMappings(alternative, fullTableName));
+        }
+        return alternatives;
+    }
+
+    private static List<AutoFilterMapping> ParseMappings(string mappingStr, string fullTableName)
     {
         var results = new List<AutoFilterMapping>();
         var parts = mappingStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

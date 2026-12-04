@@ -29,7 +29,7 @@ namespace BifrostQL.Core.Model
     ///
     /// All parsing reuses the existing collectors/transformers
     /// (<see cref="ComputedColumnConfigCollector"/>, <see cref="StateMachineConfigCollector"/>,
-    /// <see cref="AutoFilterTransformer.ParseMappings"/>) so validation never re-derives
+    /// <see cref="AutoFilterTransformer.ParseAlternatives"/>) so validation never re-derives
     /// the string formats and cannot drift from runtime behavior.
     ///
     /// OUT OF SCOPE: provider-registered-in-DI checks. There is no DI container at
@@ -913,7 +913,8 @@ namespace BifrostQL.Core.Model
             List<AutoFilterMapping> mappings;
             try
             {
-                mappings = AutoFilterTransformer.ParseMappings(raw, $"{table.TableSchema}.{table.DbName}");
+                mappings = AutoFilterTransformer.ParseAlternatives(raw, $"{table.TableSchema}.{table.DbName}")
+                    .SelectMany(alternative => alternative).ToList();
             }
             catch (Exception ex)
             {

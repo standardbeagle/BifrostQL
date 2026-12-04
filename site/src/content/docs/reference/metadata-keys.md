@@ -333,7 +333,7 @@ Model load accepts **176** built-in keys: 47 at model scope, 104 at table scope 
 
 | Key | Applies to | Description |
 |---|---|---|
-| `auto-filter` | table | Table-level mappings from context claims to filter columns. |
+| `auto-filter` | table | Table-level row scope from the caller's claims: comma-separated `column:claim` mappings, ANDed, in `\|`-separated alternatives that are ORed (`person_id:visible_person_ids \| project_id:managed_project_ids`). Reads see only rows that satisfy an alternative; inserts, updates and deletes are held to the same scope. A missing or null claim in any alternative refuses the request; an empty array claim matches nothing. |
 | `auto-filter-bypass-role` | model | Model-level role name that bypasses auto filters. |
 | `tenant-context-key` | model | Model-level user-context key for resolving tenant IDs. |
 | `tenant-filter` | table | Table-level column used for tenant isolation. |

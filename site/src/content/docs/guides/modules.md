@@ -132,7 +132,7 @@ Use `auto-filter` when a read filter is not strictly a tenant ID, or when one ta
 
 | Key | Scope | Value syntax | Default | Failure on invalid value |
 |-----|-------|--------------|---------|--------------------------|
-| [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) | table (`schema.table`) | Comma-separated `column:claim` pairs (`column` is a database column name; `claim` is a `UserContext` key) | none (off) | Model load fails on malformed syntax or a column that does not exist |
+| [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) | table (`schema.table`) | Comma-separated `column:claim` pairs (`column` is a database column name; `claim` is a `UserContext` key), optionally in `\|`-separated alternatives | none (off) | Model load fails on malformed syntax, an empty alternative, or a column that does not exist |
 | [`auto-filter-bypass-role`](/BifrostQL/reference/metadata-keys/#security) | model (`:root`) | Role name matched case-insensitively against `UserContext["roles"]` | none (no bypass) | Blank value disables bypass |
 
 ```json
@@ -148,6 +148,21 @@ Use `auto-filter` when a read filter is not strictly a tenant ID, or when one ta
 
 Each mapping is `column:claim`, and multiple mappings on the same table are ANDed together. The transformer reads the key from `UserContext` and injects an equality filter for that column. If the value is an array, the generated SQL uses an `IN` filter. The bypass role is read from `UserContext["roles"]`.
 
+### Alternatives (`|`)
+
+Separate alternatives with `|` when a row is in scope through any one of several routes. Within an alternative, mappings are still ANDed; the alternatives are ORed:
+
+```json
+"main.time_entries { auto-filter: person_id:visible_person_ids | project_id:managed_project_ids }"
+```
+
+This reads "the caller's own rows and the rows of the people they may see, or rows on the projects they manage". `a:x,b:y | c:z` means `(a AND b) OR c`. The generated SQL wraps the OR in parentheses, so it never binds looser than the tenant, soft-delete or policy filters ANDed beside it. Every read path applies the same predicate: queries, nested collections, `_agg`, `<table>Aggregate`, pivots, history, and the non-GraphQL front doors.
+
+The fail-closed rules hold per alternative:
+
+- Every claim the value names must be present. A missing or null claim in any alternative refuses the whole read or write with `ACCESS_DENIED`; it does not drop that alternative. A mis-provisioned identity is refused rather than silently narrowed.
+- To grant nothing through one alternative, put an empty array in its claim. That alternative renders as `1 = 0` and contributes no rows; the others still apply.
+
 `AutoFilterTransformer` fails closed when a required key is missing or null in `UserContext`, aborting the query with `extensions.code: "ACCESS_DENIED"`:
 
 - Missing key: `"Auto-filter claim 'org_id' required but not found in user context for column 'organization_id' on table 'dbo.orders'."`
@@ -160,6 +175,12 @@ Writes are scoped the same way by `AutoFilterMutationTransformer`, which shares 
 - `UPDATE` and `DELETE` add the read predicate to their `WHERE` clause, so they reach only rows the caller can read.
 - An `INSERT` must put a value inside the claim in each mapped column. A scalar claim fills an omitted column; with an array claim the column must be supplied. Nothing is inside an empty array claim, so every insert under one is refused.
 - An `UPDATE` that sets a mapped column must keep it inside the claim.
+
+With alternatives, a write needs one alternative that holds:
+
+- An `INSERT` must satisfy every mapping of at least one alternative. A scalar claim fills an omitted column only when there is a single alternative; with several, write the column the row is scoped by.
+- An `UPDATE` that sets a mapped column is refused when no alternative admits the new values. Otherwise the row must still be in scope after the write: its `WHERE` also requires, for some alternative whose written columns are inside their claims, that the row's other mapped columns are inside theirs. An update that would move this row out of every alternative reaches no row.
+- `DELETE` uses the read predicate.
 
 A write outside the claim is refused with `extensions.code: "ACCESS_DENIED"` and `"The write is outside the caller's auto-filter scope."`
 

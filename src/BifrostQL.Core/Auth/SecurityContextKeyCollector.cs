@@ -43,8 +43,8 @@ internal static class SecurityContextKeyCollector
                 // is no claim key to protect in a mapping that cannot parse.
                 try
                 {
-                    foreach (var mapping in AutoFilterTransformer.ParseMappings(
-                                 mappingStr, $"{table.TableSchema}.{table.DbName}"))
+                    foreach (var mapping in AutoFilterTransformer.ParseAlternatives(
+                                 mappingStr, $"{table.TableSchema}.{table.DbName}").SelectMany(a => a))
                     {
                         keys.Add(mapping.Claim);
                     }

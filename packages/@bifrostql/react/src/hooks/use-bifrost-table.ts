@@ -17,6 +17,7 @@ import { useTableData } from './internal/use-table-data';
 import { useTableEditing } from './internal/use-table-editing';
 import { useTableExpansion } from './internal/use-table-expansion';
 import { useTableExport } from './internal/use-table-export';
+import { useTableFetchAll } from './internal/use-table-fetch-all';
 import { useTableSearch } from './internal/use-table-search';
 import { useTableQueryState } from './internal/use-table-query-state';
 import { useTableResponsive } from './internal/use-table-responsive';
@@ -24,6 +25,7 @@ import { useTableSelection } from './internal/use-table-selection';
 import { useVirtualScroll } from './internal/use-table-virtual-scroll';
 import type {
   RowCapability,
+  TableServerQuery,
   UseBifrostTableOptions,
   UseBifrostTableResult,
 } from './use-bifrost-table.types';
@@ -203,6 +205,12 @@ export function useBifrostTable<T = Record<string, unknown>>(
     searchFilter,
   ]);
 
+  // The query minus paging, for reads of every match (export-all).
+  const serverQuery = useMemo<TableServerQuery>(
+    () => ({ filter: serverFilter, sort: serverSort, fields }),
+    [serverFilter, serverSort, fields],
+  );
+
   // The internal fetch runs in the untyped field-name space: sort/filter state
   // also carries computed-column keys that are not on the row type. The row
   // shape is asserted back to T at the single hand-off below.
@@ -285,6 +293,23 @@ export function useBifrostTable<T = Record<string, unknown>>(
       config: columnManagementConfig,
     });
 
+  // The client-side half of the list's query, applied to fetched rows too.
+  const clientFilter = useMemo(
+    () =>
+      clientFilterConfig.enabled
+        ? { filters: debouncedFilters, compound: compoundFilter }
+        : null,
+    [clientFilterConfig.enabled, debouncedFilters, compoundFilter],
+  );
+  const fetchAll = useTableFetchAll({
+    table,
+    serverQuery,
+    columns,
+    maxRows: exportConfig?.maxRows,
+    clientFilter,
+    clientSort: clientSortConfig.enabled ? sort : null,
+  });
+
   const exportState = useTableExport({
     columnOrder,
     visibleColumns,
@@ -292,6 +317,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     data: dataAsRecords,
     exportConfig,
     table,
+    fetchAll,
   });
 
   const {
@@ -375,6 +401,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     rowCan,
     isColumnMasked,
     export: exportState,
+    serverQuery,
     a11y,
     responsive,
     virtualScroll,

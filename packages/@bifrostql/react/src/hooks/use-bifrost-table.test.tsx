@@ -3052,6 +3052,150 @@ describe('useBifrostTable', () => {
     });
   });
 
+  describe('export - every page of the current query', () => {
+    const rows = [
+      { id: 1, name: 'Ann', email: 'ann@test.com' },
+      { id: 2, name: 'Bo', email: 'bo@test.com' },
+      { id: 3, name: 'Cy', email: 'cy@test.com' },
+    ];
+
+    /** users reads answer `rows`; orders (searchVia) reads answer user 3. */
+    function serveUsers() {
+      const parent = createFetchMock({ data: { users: paged(rows) } });
+      return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        if (body.query.includes('orders(')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: () =>
+              Promise.resolve({ data: { orders: paged([{ user_id: 3 }]) } }),
+          } as Response);
+        }
+        return parent(input, init);
+      });
+    }
+
+    function userReads() {
+      const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      return calls
+        .map((call) => JSON.parse(call[1].body))
+        .filter((body: { query: string }) => body.query.includes('users('));
+    }
+
+    function renderSearchable(maxRows?: number) {
+      globalThis.fetch = serveUsers() as unknown as typeof fetch;
+      return renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: [
+              ...defaultColumns,
+              {
+                field: 'label',
+                header: 'Label',
+                computed: (row) => `${row.name} <${row.email}>`,
+              },
+            ],
+            urlSync: false,
+            pagination: { pageSize: 2 },
+            defaultSort: [{ field: 'name', direction: 'desc' }],
+            searchFields: ['name'],
+            searchVia: { table: 'orders', fields: ['sku'], key: 'user_id' },
+            searchDebounceMs: 0,
+            export: maxRows === undefined ? undefined : { maxRows },
+          }),
+        { wrapper: createWrapper() },
+      );
+    }
+
+    it('exposes the server query, searchVia branch included', async () => {
+      const { result } = renderSearchable();
+      act(() => result.current.search.setSearch('widget'));
+
+      await waitFor(() =>
+        expect(result.current.serverQuery.filter).toEqual({
+          _or: [{ name: { _contains: 'widget' } }, { id: { _in: [3] } }],
+        }),
+      );
+      expect(result.current.serverQuery.sort).toEqual([
+        { field: 'name', direction: 'desc' },
+      ]);
+      expect(result.current.serverQuery.fields).toEqual([
+        'id',
+        'name',
+        'email',
+      ]);
+    });
+
+    it('exports every row of the query in one capped, unpaged read', async () => {
+      const mock = setupDownloadMocks();
+      const { result } = renderSearchable();
+      act(() => result.current.search.setSearch('widget'));
+      await waitFor(() =>
+        expect(result.current.serverQuery.filter).toHaveProperty('_or'),
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      const pageRead = userReads().at(-1);
+
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await result.current.export.exportCsv(true);
+      });
+
+      expect(outcome).toEqual({ rows: 3, truncated: false });
+      const exportRead = userReads().at(-1);
+      expect(exportRead.variables).toEqual(pageRead.variables);
+      expect(exportRead.query).toContain('sort: [name_desc]');
+      expect(exportRead.query).toContain('limit: 10001');
+      expect(exportRead.query).not.toContain('offset');
+      const csv = mock.contents.at(-1)!;
+      expect(csv.split('\n')).toHaveLength(4);
+      // Computed columns are filled in on the exported rows too.
+      expect(csv).toContain('Cy <cy@test.com>');
+      mock.cleanup();
+    });
+
+    it('reports truncation instead of silently dropping rows', async () => {
+      const mock = setupDownloadMocks();
+      const { result } = renderSearchable(2);
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await result.current.export.exportCsv(true);
+      });
+
+      expect(outcome).toEqual({ rows: 2, truncated: true });
+      expect(userReads().at(-1).query).toContain('limit: 3');
+      expect(mock.contents.at(-1)!.split('\n')).toHaveLength(3);
+      mock.cleanup();
+    });
+
+    it('also reports truncation when the server counts more than it sent', async () => {
+      globalThis.fetch = createFetchMock({
+        data: { users: paged(rows, 50_000) },
+      });
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            urlSync: false,
+          }),
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      const all = await result.current.export.fetchAll();
+
+      expect(all.truncated).toBe(true);
+      expect(all.total).toBe(50_000);
+      expect(all.rows).toHaveLength(3);
+    });
+  });
+
   describe('export - CSV', () => {
     it('exportCsv triggers a file download', async () => {
       const mockUsers = [

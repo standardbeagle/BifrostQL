@@ -605,6 +605,16 @@ Both branches are plain column filters, so the whole search runs on the server a
 
 `useBifrostTable`'s `export` writes the visible columns, in their current order, as CSV (`exportCsv`), a tab-separated `.xls` (`exportExcel`), JSON (`exportJson`) or tab-separated text on the clipboard (`copyToClipboard`). `export.formatters` (`{ [field]: (value, field, row) => string }`) renders a column's cells; `export.filename` names the file. `BifrostTable` shows an Export CSV button with `exportable`.
 
+Without an argument an export writes the loaded page. `exportCsv(true)` (likewise `exportExcel`, `exportJson`, `copyToClipboard` and `downloadFile(format, true)`) first reads every row the table's current query matches, in one request without paging, and writes those. `export.fetchAll()` returns the same rows for an export of your own. Each resolves to what it wrote:
+
+```tsx
+const { rows, truncated } = await table.export.exportCsv(true);
+if (truncated) toast(`Exported the first ${rows} rows; narrow the filter for the rest.`);
+```
+
+- **Row ceiling.** The read asks for one row past `export.maxRows` (default 10000). If that row comes back, or the server's `max-query-rows` ceiling returned fewer rows than its `total`, the export holds the first `maxRows` rows and `truncated` is `true`; rows are never dropped without saying so.
+- **Same query.** `table.serverQuery` is `{ filter, sort, fields }`, the query the table sends for its rows minus paging: column and compound filters, the controlled `filter`, and the search, including `searchVia`'s `_in` branch. Computed columns are filled in on the exported rows, and `clientSideFilter` / `clientSideSort`, which are not in `serverQuery`, are applied to them. `BifrostTable`'s `renderToolbar` receives it as `query`, with `exportAll()`, which writes every row as CSV the way the Export CSV button writes the page.
+
 A spreadsheet runs a cell that starts with `=`, `+`, `-` or `@` as a formula. Every CSV and tab-separated export therefore prefixes such a cell, and one starting with a tab or a carriage return, with `'` (the OWASP CSV-injection guidance), headers included; a plain number such as `-5` is left as it is. `rowsToCsv(rows, fields, headers, formatters?)`, `triggerDownload(content, filename, mimeType)` and `neutralizeFormula(text)` are exported for exports you build yourself.
 
 ## A ready-made editor

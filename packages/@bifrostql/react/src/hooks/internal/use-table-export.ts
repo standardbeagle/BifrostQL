@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 import {
   rowsToCsv,
   rowsToJson,
@@ -9,7 +9,9 @@ import type {
   ColumnConfig,
   ExportConfig,
   ExportFormat,
+  ExportResult,
   ExportState,
+  FetchAllResult,
 } from '../use-bifrost-table.types';
 
 export interface UseTableExportOptions {
@@ -19,10 +21,12 @@ export interface UseTableExportOptions {
   data: Record<string, unknown>[];
   exportConfig: ExportConfig | undefined;
   table: string;
+  /** Reads every row of the current query, for `allPages`. */
+  fetchAll: (signal?: AbortSignal) => Promise<FetchAllResult>;
 }
 
 /** Derives export actions (CSV, Excel/TSV, JSON, clipboard) from the visible,
- * ordered columns and the current data. */
+ * ordered columns and the loaded page, or every row of the query. */
 export function useTableExport({
   columnOrder,
   visibleColumns,
@@ -30,6 +34,7 @@ export function useTableExport({
   data,
   exportConfig,
   table,
+  fetchAll,
 }: UseTableExportOptions): ExportState {
   const getExportFields = useCallback((): {
     fields: string[];
@@ -45,98 +50,100 @@ export function useTableExport({
     return { fields: orderedVisible, headers };
   }, [columnOrder, visibleColumns, columns]);
 
-  // The table uses server-side pagination, so this hook only ever holds the
-  // current page's rows — it has no fetcher to pull other pages. `allPages`
-  // therefore cannot be honored; every export uses the loaded rows. Warn once
-  // so the flag doesn't silently no-op, and export what we have.
-  const warnedAllPagesRef = useRef(false);
-  const getExportRows = useCallback(
-    (allPages?: boolean): Record<string, unknown>[] => {
-      if (allPages && !warnedAllPagesRef.current) {
-        warnedAllPagesRef.current = true;
-        console.warn(
-          '[bifrost] Export: `allPages` is not supported because the table ' +
-            'loads one page at a time via server-side pagination. Only the ' +
-            'currently loaded rows were exported. Raise the page size or fetch ' +
-            'the full result set separately to export everything.',
-        );
+  // The loaded page, or every row of the query when `allPages` is asked
+  // for. Writing the page happens synchronously in the caller's event (a
+  // download must start inside the click); every page waits for the read.
+  const withRows = useCallback(
+    (
+      allPages: boolean | undefined,
+      write: (rows: Record<string, unknown>[]) => void | Promise<void>,
+    ): Promise<ExportResult> => {
+      if (!allPages) {
+        const written = write(data);
+        return Promise.resolve(written).then(() => ({
+          rows: data.length,
+          truncated: false,
+        }));
       }
-      return data;
+      return fetchAll().then(async ({ rows, truncated }) => {
+        await write(rows);
+        return { rows: rows.length, truncated };
+      });
     },
-    [data],
+    [data, fetchAll],
   );
 
   const exportCsv = useCallback(
-    (allPages?: boolean) => {
-      const { fields: exportFields, headers } = getExportFields();
-      const rows = getExportRows(allPages);
-      const csv = rowsToCsv(
-        rows,
-        exportFields,
-        headers,
-        exportConfig?.formatters,
-      );
-      const filename = `${exportConfig?.filename ?? table}-export.csv`;
-      triggerDownload(csv, filename, 'text/csv;charset=utf-8;');
-    },
-    [getExportFields, getExportRows, exportConfig, table],
+    (allPages?: boolean) =>
+      withRows(allPages, (rows) => {
+        const { fields: exportFields, headers } = getExportFields();
+        const csv = rowsToCsv(
+          rows,
+          exportFields,
+          headers,
+          exportConfig?.formatters,
+        );
+        const filename = `${exportConfig?.filename ?? table}-export.csv`;
+        triggerDownload(csv, filename, 'text/csv;charset=utf-8;');
+      }),
+    [withRows, getExportFields, exportConfig, table],
   );
 
   const exportExcel = useCallback(
-    (allPages?: boolean) => {
-      const { fields: exportFields, headers } = getExportFields();
-      const rows = getExportRows(allPages);
-      const tsv = rowsToTsv(
-        rows,
-        exportFields,
-        headers,
-        exportConfig?.formatters,
-      );
-      const filename = `${exportConfig?.filename ?? table}-export.xls`;
-      triggerDownload(tsv, filename, 'application/vnd.ms-excel');
-    },
-    [getExportFields, getExportRows, exportConfig, table],
+    (allPages?: boolean) =>
+      withRows(allPages, (rows) => {
+        const { fields: exportFields, headers } = getExportFields();
+        const tsv = rowsToTsv(
+          rows,
+          exportFields,
+          headers,
+          exportConfig?.formatters,
+        );
+        const filename = `${exportConfig?.filename ?? table}-export.xls`;
+        triggerDownload(tsv, filename, 'application/vnd.ms-excel');
+      }),
+    [withRows, getExportFields, exportConfig, table],
   );
 
   const exportJson = useCallback(
-    (allPages?: boolean) => {
-      const { fields: exportFields } = getExportFields();
-      const rows = getExportRows(allPages);
-      const json = rowsToJson(rows, exportFields, exportConfig?.formatters);
-      const filename = `${exportConfig?.filename ?? table}-export.json`;
-      triggerDownload(json, filename, 'application/json');
-    },
-    [getExportFields, getExportRows, exportConfig, table],
+    (allPages?: boolean) =>
+      withRows(allPages, (rows) => {
+        const { fields: exportFields } = getExportFields();
+        const json = rowsToJson(rows, exportFields, exportConfig?.formatters);
+        const filename = `${exportConfig?.filename ?? table}-export.json`;
+        triggerDownload(json, filename, 'application/json');
+      }),
+    [withRows, getExportFields, exportConfig, table],
   );
 
   const copyToClipboard = useCallback(
-    async (allPages?: boolean): Promise<void> => {
-      if (typeof navigator === 'undefined' || !navigator.clipboard) return;
-      const { fields: exportFields, headers } = getExportFields();
-      const rows = getExportRows(allPages);
-      const tsv = rowsToTsv(
-        rows,
-        exportFields,
-        headers,
-        exportConfig?.formatters,
-      );
-      await navigator.clipboard.writeText(tsv);
+    (allPages?: boolean): Promise<ExportResult> => {
+      if (typeof navigator === 'undefined' || !navigator.clipboard) {
+        return Promise.resolve({ rows: 0, truncated: false });
+      }
+      return withRows(allPages, (rows) => {
+        const { fields: exportFields, headers } = getExportFields();
+        const tsv = rowsToTsv(
+          rows,
+          exportFields,
+          headers,
+          exportConfig?.formatters,
+        );
+        return navigator.clipboard.writeText(tsv);
+      });
     },
-    [getExportFields, getExportRows, exportConfig],
+    [withRows, getExportFields, exportConfig],
   );
 
   const downloadFile = useCallback(
-    (format: ExportFormat, allPages?: boolean) => {
+    (format: ExportFormat, allPages?: boolean): Promise<ExportResult> => {
       switch (format) {
         case 'csv':
-          exportCsv(allPages);
-          break;
+          return exportCsv(allPages);
         case 'excel':
-          exportExcel(allPages);
-          break;
+          return exportExcel(allPages);
         case 'json':
-          exportJson(allPages);
-          break;
+          return exportJson(allPages);
       }
     },
     [exportCsv, exportExcel, exportJson],
@@ -148,5 +155,6 @@ export function useTableExport({
     exportJson,
     copyToClipboard,
     downloadFile,
+    fetchAll,
   };
 }

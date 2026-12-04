@@ -16,7 +16,9 @@ import type {
   ChildRowData,
   ExpansionState,
   EditingState,
+  ExportResult,
   RowCapability,
+  TableServerQuery,
   RowUpdateFn,
   SaveErrorFn,
   UseBifrostTableOptions,
@@ -1389,7 +1391,16 @@ export interface BifrostTableProps<
 
 /** What `BifrostTable`'s `renderToolbar` receives. */
 export interface TableToolbarActions<T = Record<string, unknown>> {
+  /** Download the loaded page as CSV. */
   export: () => void;
+  /**
+   * Download every row the current query matches as CSV, read in one
+   * request capped at `export.maxRows` (default 10000). Resolves to what was
+   * written; `truncated` means more rows matched than were exported.
+   */
+  exportAll: () => Promise<ExportResult>;
+  /** The query the table sends for its rows, minus paging. */
+  query: TableServerQuery;
   expandAll: () => void;
   collapseAll: () => void;
   /**
@@ -1620,6 +1631,16 @@ export function BifrostTable<T = Record<string, unknown>>(
     downloadRowsAsCsv(table.data, columns, tableName);
   }, [table.data, columns, tableName]);
 
+  const { fetchAll } = table.export;
+  const handleExportAll = useCallback(
+    (): Promise<ExportResult> =>
+      fetchAll().then(({ rows, truncated }) => {
+        downloadRowsAsCsv(rows, columns, tableName);
+        return { rows: rows.length, truncated };
+      }),
+    [fetchAll, columns, tableName],
+  );
+
   const handleExpandAll = useCallback(() => {
     const allKeys = table.data.map((row) =>
       rowIdentity(row as Record<string, unknown>, rowKey),
@@ -1677,6 +1698,8 @@ export function BifrostTable<T = Record<string, unknown>>(
         {renderToolbar ? (
           renderToolbar({
             export: handleExport,
+            exportAll: handleExportAll,
+            query: table.serverQuery,
             expandAll: handleExpandAll,
             collapseAll: handleCollapseAll,
             selectedRows,

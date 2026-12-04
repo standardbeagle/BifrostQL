@@ -1,6 +1,7 @@
 import type { UseBifrostOptions } from './use-bifrost';
 import type { UsePolicyResult } from './use-policy';
 import type {
+  AdvancedFilter,
   FieldNameOf,
   SortOption,
   SortOptionFor,
@@ -285,6 +286,44 @@ export interface ExportConfig {
   formats?: ExportFormat[];
   filename?: string;
   formatters?: Record<string, ExportFormatter>;
+  /**
+   * Most rows an export of every page (`allPages`, `fetchAll`) reads.
+   * Defaults to 10000. The read asks for one row more; when it comes back,
+   * or the server's row ceiling cut the read short, the export holds the
+   * first `maxRows` rows and reports `truncated: true`.
+   */
+  maxRows?: number;
+}
+
+/**
+ * The server half of the table's current query: the filter (column and
+ * compound filters, the controlled `filter`, and the search, including
+ * `searchVia`'s `_in` branch), the sort, and the selected fields. With
+ * `clientSideFilter` / `clientSideSort` on, those parts run in the client
+ * and are not in it.
+ */
+export interface TableServerQuery {
+  filter: AdvancedFilter | undefined;
+  sort: SortOption[] | undefined;
+  fields: readonly string[];
+}
+
+/** Every row the table's query matches, as {@link ExportState.fetchAll} read it. */
+export interface FetchAllResult {
+  /** At most `export.maxRows` rows, with computed columns filled in. */
+  rows: Record<string, unknown>[];
+  /** More rows matched than were read; `rows` holds the first `maxRows`. */
+  truncated: boolean;
+  /** The server's count of matching rows, when it sent one. */
+  total: number | undefined;
+}
+
+/** What an export wrote. */
+export interface ExportResult {
+  /** Rows written. */
+  rows: number;
+  /** Rows were left out because the query matched more than `maxRows`. */
+  truncated: boolean;
 }
 
 export interface ColumnManagementState {
@@ -310,24 +349,28 @@ export interface ColumnManagementState {
 }
 
 /**
- * Export actions derived from the visible, ordered columns and the currently
- * loaded rows.
+ * Export actions over the visible, ordered columns.
  *
- * NOTE on `allPages`: the table fetches one page at a time via server-side
- * pagination, so this hook only ever holds the current page's rows. It cannot
- * fetch other pages, so `allPages` cannot be honored here — every export
- * operates on the loaded rows regardless of the flag. Requesting `allPages`
- * emits a one-time dev warning. To export the full result set, either raise the
- * page size so all rows are loaded, or fetch the complete set separately (e.g.
- * `useBifrostInfinite` / a dedicated query) and export that. The flag is
- * retained for forward compatibility with a future fetch-capable export path.
+ * Without `allPages` an export writes the loaded page. With `allPages` it
+ * first reads every row the table's current query matches ({@link fetchAll}:
+ * one request, capped one row past `export.maxRows`) and writes those. Each
+ * action resolves to what it wrote; `truncated` means the query matched more
+ * rows than `maxRows` and only the first `maxRows` were written.
  */
 export interface ExportState {
-  exportCsv: (allPages?: boolean) => void;
-  exportExcel: (allPages?: boolean) => void;
-  exportJson: (allPages?: boolean) => void;
-  copyToClipboard: (allPages?: boolean) => Promise<void>;
-  downloadFile: (format: ExportFormat, allPages?: boolean) => void;
+  exportCsv: (allPages?: boolean) => Promise<ExportResult>;
+  exportExcel: (allPages?: boolean) => Promise<ExportResult>;
+  exportJson: (allPages?: boolean) => Promise<ExportResult>;
+  copyToClipboard: (allPages?: boolean) => Promise<ExportResult>;
+  downloadFile: (
+    format: ExportFormat,
+    allPages?: boolean,
+  ) => Promise<ExportResult>;
+  /**
+   * Read every row the table's current query matches, unpaged, for an
+   * export of your own. See {@link FetchAllResult}.
+   */
+  fetchAll: (signal?: AbortSignal) => Promise<FetchAllResult>;
 }
 
 export interface CellError {
@@ -709,6 +752,11 @@ export interface UseBifrostTableResult<T = Record<string, unknown>> {
    */
   isColumnMasked: (field: string) => boolean;
   export: ExportState;
+  /**
+   * The query the table sends for its rows, minus paging: hand it to your
+   * own read (an export, a count, a bulk action over every match).
+   */
+  serverQuery: TableServerQuery;
   a11y: AccessibilityState;
   responsive: ResponsiveState<T>;
   virtualScroll: VirtualScrollState;

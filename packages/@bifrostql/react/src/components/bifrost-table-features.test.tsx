@@ -757,6 +757,49 @@ describe('BifrostTable search', () => {
   });
 });
 
+describe('BifrostTable renderToolbar export-all', () => {
+  it('gives the toolbar the query and an exportAll that reads every match', async () => {
+    const server = createServer();
+    if (!URL.createObjectURL) {
+      (URL as unknown as Record<string, unknown>).createObjectURL = () => '';
+      (URL as unknown as Record<string, unknown>).revokeObjectURL = () => {};
+    }
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+    let toolbar: TableToolbarActions | undefined;
+    renderTable({
+      searchFields: ['name'],
+      searchDebounceMs: 0,
+      pagination: { pageSize: 2 },
+      renderToolbar: (actions) => {
+        toolbar = actions;
+        return null;
+      },
+    });
+    await loaded();
+
+    act(() => toolbar!.search.setSearch('a'));
+    await waitFor(() =>
+      expect(toolbar!.query.filter).toEqual({ name: { _contains: 'a' } }),
+    );
+
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await toolbar!.exportAll();
+    });
+
+    expect(outcome).toEqual({ rows: 4, truncated: false });
+    const read = server.userReads().at(-1)!;
+    expect(read.variables?.filter).toEqual({ name: { _contains: 'a' } });
+    expect(read.query).toContain('limit: 10001');
+    expect(read.query).not.toContain('offset');
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('TableTheme X-8 keys', () => {
   it('every built-in theme defines the new keys', () => {
     for (const name of ['modern', 'classic', 'minimal', 'dense'] as const) {

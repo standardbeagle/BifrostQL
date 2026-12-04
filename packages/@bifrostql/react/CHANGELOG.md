@@ -122,6 +122,18 @@ the call-site update it requires.
   field: `writeToUrl` leaves the URL's term alone when `search` is not given
   and removes it for `''`. A term longer than 500 characters in the URL is
   ignored.
+- **Export every row of a table's current query, with truncation reported.**
+  `useBifrostTable` returns `serverQuery` (`{ filter, sort, fields }`, the
+  query its rows come from, including `searchVia`'s `_in` branch, minus
+  paging), and `BifrostTable`'s `renderToolbar` receives it as `query` along
+  with `exportAll()`. `export.exportCsv(true)` (and `exportExcel`,
+  `exportJson`, `copyToClipboard`, `downloadFile` with `allPages`) now reads
+  every matching row in one request instead of writing the loaded page with a
+  console warning, and `export.fetchAll()` hands those rows to your own
+  export. The read asks for one row past `export.maxRows` (default 10000):
+  when that row comes back, or the server's row ceiling cut the read short,
+  the export holds the first `maxRows` rows and resolves `{ rows, truncated:
+  true }`.
 
 ### Fixed
 
@@ -187,6 +199,12 @@ the call-site update it requires.
   `getChildData(rowId)` (`BifrostTable` says so under the rows). The
   `childFilterField` columns are always selected now, so the answer can be
   matched to its parent.
+- **`useBifrostTable`'s export actions return a promise.** `exportCsv`,
+  `exportExcel`, `exportJson` and `downloadFile` returned `void`; with
+  `allPages` they read from the server first, so each now resolves to `{ rows,
+  truncated }` (as does `copyToClipboard`, which resolved to `void`). A caller
+  that ignores the result is unaffected; one with `no-floating-promises`
+  linting should `void` or await the call.
 
 ### Deprecated
 

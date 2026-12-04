@@ -100,7 +100,7 @@ Options accept `fields`, `filter`, `sort`, `pagination` (`{ limit?, offset? }`),
 
 ### Filter operators
 
-`FieldFilter` types these operators: `_eq`, `_neq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`, `_nin`, `_contains`, `_ncontains`, `_starts_with`, `_ends_with`, `_between`, `_null`, and `_nnull`.
+`FieldFilter` types these operators: `_eq`, `_neq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`, `_nin`, `_contains`, `_ncontains`, `_starts_with`, `_ends_with`, `_icontains`, `_istarts_with`, `_iends_with`, `_between`, `_null`, and `_nnull`.
 
 - Bare values (`{ active: true }`) serialize as `{ _eq: value }`; bare `null` serializes as `{ _null: true }`.
 - `_between: [low, high]` is translated to `_gte: low` and `_lte: high`.

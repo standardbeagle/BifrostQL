@@ -20,22 +20,6 @@ namespace BifrostQL.Core.QueryModel
     /// </summary>
     public sealed class TableFilterBuilder
     {
-        // The whole vocabulary FilterOperators exposes EXCEPT the table-scoped _search
-        // (which is not a per-column operator and is surfaced separately). Used to reject
-        // an unknown operator at build time.
-        private static readonly IReadOnlySet<string> ColumnOperators = new HashSet<string>(StringComparer.Ordinal)
-        {
-            FilterOperators.Eq, FilterOperators.Neq,
-            FilterOperators.Lt, FilterOperators.Lte, FilterOperators.Gt, FilterOperators.Gte,
-            FilterOperators.Contains, FilterOperators.NContains,
-            FilterOperators.StartsWith, FilterOperators.NStartsWith,
-            FilterOperators.EndsWith, FilterOperators.NEndsWith,
-            FilterOperators.Like, FilterOperators.NLike,
-            FilterOperators.In, FilterOperators.NIn,
-            FilterOperators.Between, FilterOperators.NBetween,
-            FilterOperators.Null,
-        };
-
         private readonly IDbTable _table;
         private readonly List<TableFilter> _predicates = new();
 
@@ -169,9 +153,10 @@ namespace BifrostQL.Core.QueryModel
 
         private static void ValidateOperator(string op)
         {
-            if (!ColumnOperators.Contains(op))
+            // FilterOperators.ColumnOperators is the one vocabulary (the table-scoped _search is not in it).
+            if (!FilterOperators.IsColumnOperator(op))
                 throw new ArgumentException(
-                    $"Unknown filter operator '{op}'. Valid operators: {string.Join(", ", ColumnOperators)}.",
+                    $"Unknown filter operator '{op}'. Valid operators: {string.Join(", ", FilterOperators.ColumnOperators)}.",
                     nameof(op));
         }
     }

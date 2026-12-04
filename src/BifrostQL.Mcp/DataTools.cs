@@ -47,7 +47,7 @@ namespace BifrostQL.Mcp
                 },
                 "filter": {
                   "type": "object",
-                  "description": "Structured filter: {column: {_op: value}}. Sibling keys AND together; use {\"and\":[...]} / {\"or\":[...]} for explicit groups. Operators: _eq, _neq, _lt, _lte, _gt, _gte, _contains, _in, _between, _null (plus negated/pattern variants _ncontains, _starts_with, _ends_with, _like, _nin, _nbetween). Example: {\"status\":{\"_eq\":\"open\"},\"total\":{\"_between\":[10,100]}}. Values always bind as SQL parameters."
+                  "description": "Structured filter: {column: {_op: value}}. Sibling keys AND together; use {\"and\":[...]} / {\"or\":[...]} for explicit groups. Operators: _eq, _neq, _lt, _lte, _gt, _gte, _contains, _in, _between, _null (plus negated/pattern variants _ncontains, _starts_with, _ends_with, _like, _nin, _nbetween, and case-insensitive _icontains, _istarts_with, _iends_with). Example: {\"status\":{\"_eq\":\"open\"},\"total\":{\"_between\":[10,100]}}. Values always bind as SQL parameters."
                 },
                 "fields": {
                   "type": "array",

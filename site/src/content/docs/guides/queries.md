@@ -1,9 +1,9 @@
 ---
 title: "GraphQL Filtering, Sorting, Paging, and Aggregates"
-description: "Query BifrostQL tables with 19 filter operators, and/or logic, multi-column sorting, limit/offset paging with total counts, and per-row _agg rollups."
+description: "Query BifrostQL tables with 22 filter operators, and/or logic, multi-column sorting, limit/offset paging with total counts, and per-row _agg rollups."
 ---
 
-Every table in your database gets a typed GraphQL query field named after the table, with 19 column filter operators, multi-column sorting, `limit`/`offset` paging, primary-key lookup, and inline `_agg` rollups. Results are wrapped in a `<table>_paged` object with rows inside `data`. See the [GraphQL API Contract](/BifrostQL/reference/graphql-api/) for the generated schema rules and [Joins](/BifrostQL/guides/joins/) for querying related tables.
+Every table in your database gets a typed GraphQL query field named after the table, with 22 column filter operators, multi-column sorting, `limit`/`offset` paging, primary-key lookup, and inline `_agg` rollups. Results are wrapped in a `<table>_paged` object with rows inside `data`. See the [GraphQL API Contract](/BifrostQL/reference/graphql-api/) for the generated schema rules and [Joins](/BifrostQL/guides/joins/) for querying related tables.
 
 ## Basic query
 
@@ -118,6 +118,9 @@ Pass a `filter` argument mapping column names to operator objects:
 | `_nstarts_with` | `String` columns | Does not start with | `{ name: { _nstarts_with: "A" } }` |
 | `_ends_with` | `String` columns | Ends with | `{ email: { _ends_with: ".com" } }` |
 | `_nends_with` | `String` columns | Does not end with | `{ email: { _nends_with: ".test" } }` |
+| `_icontains` | `String` columns | Contains substring, ignoring case | `{ name: { _icontains: "smith" } }` |
+| `_istarts_with` | `String` columns | Starts with, ignoring case | `{ name: { _istarts_with: "a" } }` |
+| `_iends_with` | `String` columns | Ends with, ignoring case | `{ email: { _iends_with: ".COM" } }` |
 | `_like` | `String` columns | SQL LIKE pattern | `{ name: { _like: "A%" } }` |
 | `_nlike` | `String` columns | Negated SQL LIKE | `{ name: { _nlike: "A%" } }` |
 | `_null` | Every scalar column (`Boolean`) | Is null (`true`) / is not null (`false`) | `{ deletedAt: { _null: true } }` |
@@ -128,8 +131,8 @@ Lookup-table enum columns expose `_eq`, `_neq`, `_in`, and `_nin`.
 
 Operator details:
 
-- **Wildcard escaping:** `_contains`, `_ncontains`, `_starts_with`, `_nstarts_with`, `_ends_with`, and `_nends_with` escape SQL `LIKE` metacharacters (`%`, `_`, `\`, and `[` on SQL Server) in the bound parameter so input matches literally. `_like` and `_nlike` pass your pattern through unescaped so you control `%` and `_` wildcards.
-- **Case sensitivity:** String operators compile to SQL `LIKE` / `NOT LIKE` and `=` / `!=`, so case sensitivity follows the database engine and column collation.
+- **Wildcard escaping:** `_contains`, `_ncontains`, `_starts_with`, `_nstarts_with`, `_ends_with`, `_nends_with`, `_icontains`, `_istarts_with`, and `_iends_with` escape SQL `LIKE` metacharacters (`%`, `_`, `\`, and `[` on SQL Server) in the bound parameter so input matches literally. `_like` and `_nlike` pass your pattern through unescaped so you control `%` and `_` wildcards.
+- **Case sensitivity:** `_contains`, `_starts_with`, `_ends_with`, their negations, `_like`, `_eq` and `_neq` compile to SQL `LIKE` / `NOT LIKE` and `=` / `!=`, so case sensitivity follows the database engine and column collation. PostgreSQL's `LIKE` is case-sensitive on `text`, so `_contains: "smith"` misses "Smith" there. For search, use `_icontains`, `_istarts_with` or `_iends_with`: they ignore case on every database. PostgreSQL runs them as `ILIKE`; SQL Server, MySQL and SQLite run them as `LOWER(column) LIKE LOWER(pattern)`, which ignores case even on a case-sensitive collation. SQLite's `LOWER()` folds only ASCII letters.
 - **Empty `_in` / `_nin`:** `_in: []` evaluates to false (`1 = 0`, matching no rows) and `_nin: []` evaluates to true (`1 = 1`, matching all rows) instead of generating invalid `IN ()` SQL.
 - **`_between` / `_nbetween` bounds:** Pass two values (`[low, high]`). Passing any other number of values fails execution.
 - **Null checks:** `_null: true` emits `IS NULL` and `_null: false` emits `IS NOT NULL`. Passing `_eq: null` or `_neq: null` emits the same `IS NULL` / `IS NOT NULL` predicates.

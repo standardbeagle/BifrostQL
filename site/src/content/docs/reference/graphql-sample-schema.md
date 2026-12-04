@@ -527,6 +527,9 @@ input FilterTypeStringInput {
   _nstarts_with: String
   _ends_with: String
   _nends_with: String
+  _icontains: String
+  _istarts_with: String
+  _iends_with: String
   _like: String
   _nlike: String
   _null: Boolean

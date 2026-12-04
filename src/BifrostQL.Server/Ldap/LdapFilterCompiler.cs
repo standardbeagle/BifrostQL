@@ -64,7 +64,9 @@ namespace BifrostQL.Server.Ldap
     /// rows the client did not ask for.</para>
     ///
     /// <para><b>Substring assertions never build a LIKE pattern.</b> Only the wildcard operator
-    /// family (<c>_contains</c>/<c>_starts_with</c>/<c>_ends_with</c>) is emitted, because it escapes
+    /// family is emitted, in its case-insensitive form (<c>_icontains</c>/<c>_istarts_with</c>/
+    /// <c>_iends_with</c>, matching caseIgnoreSubstringsMatch, so the pushdown stays a superset
+    /// of what the evaluator accepts on a case-sensitive collation such as PostgreSQL's), because it escapes
     /// the bound value and declares an ESCAPE clause. The raw <c>_like</c> operator passes its
     /// pattern through untouched, which on client-supplied text means the client chooses the
     /// wildcards — a <c>%</c> in a fragment would match the whole table. Multi-fragment ordering
@@ -252,11 +254,11 @@ namespace BifrostQL.Server.Ldap
 
             var terms = new List<object>();
             if (substrings.Initial is { } initial)
-                terms.Add(Leaf(column, FilterOperators.StartsWith, Text(initial)));
+                terms.Add(Leaf(column, FilterOperators.IStartsWith, Text(initial)));
             foreach (var fragment in substrings.Any)
-                terms.Add(Leaf(column, FilterOperators.Contains, Text(fragment)));
+                terms.Add(Leaf(column, FilterOperators.IContains, Text(fragment)));
             if (substrings.Final is { } final)
-                terms.Add(Leaf(column, FilterOperators.EndsWith, Text(final)));
+                terms.Add(Leaf(column, FilterOperators.IEndsWith, Text(final)));
 
             return terms.Count switch
             {

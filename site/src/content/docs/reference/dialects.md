@@ -107,6 +107,17 @@ Used for `LIKE` patterns (`_contains`, `_starts_with`, `_ends_with`) and `SqlExp
 | MySQL | `CONCAT(...)` | `CONCAT('%', @p0, '%')` |
 | SQLite | `\|\|` | `'%' \|\| @p0 \|\| '%'` |
 
+### Case-insensitive matching
+
+`_icontains`, `_istarts_with` and `_iends_with` use the same escaped pattern as their case-sensitive forms:
+
+| Database | `_icontains` predicate | Notes |
+|----------|------------------------|-------|
+| SQL Server | `LOWER(col) LIKE LOWER('%' + @p0 + '%') ESCAPE '\'` | Ignores case on `_CS_` collations too. |
+| PostgreSQL | `col ILIKE '%' \|\| @p0 \|\| '%' ESCAPE '\'` | Folds case under the database locale. |
+| MySQL | ``LOWER(col) LIKE LOWER(CONCAT('%', @p0, '%')) ESCAPE '\\'`` | Ignores case on `_bin` collations too. |
+| SQLite | `LOWER(col) LIKE LOWER('%' \|\| @p0 \|\| '%') ESCAPE '\'` | `LOWER()` folds ASCII letters only. |
+
 ### Pagination
 
 | Database | Emitted syntax (example: limit 100, offset 20) |

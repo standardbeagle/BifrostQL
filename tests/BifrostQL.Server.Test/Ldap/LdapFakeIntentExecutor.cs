@@ -221,13 +221,20 @@ namespace BifrostQL.Server.Test.Ldap
                 case FilterOperators.Gte: return Compare(stored, asserted) >= 0;
                 case FilterOperators.In:
                     return ((IEnumerable)asserted!).Cast<object?>().Any(v => Compare(stored, v) == 0);
+                // The case-sensitive family behaves like PostgreSQL's LIKE; only the _i* family folds case.
                 case FilterOperators.Contains:
-                    return Text(stored).Contains(Text(asserted), StringComparison.OrdinalIgnoreCase);
+                    return Text(stored).Contains(Text(asserted), StringComparison.Ordinal);
                 case FilterOperators.NContains:
-                    return !Text(stored).Contains(Text(asserted), StringComparison.OrdinalIgnoreCase);
+                    return !Text(stored).Contains(Text(asserted), StringComparison.Ordinal);
                 case FilterOperators.StartsWith:
-                    return Text(stored).StartsWith(Text(asserted), StringComparison.OrdinalIgnoreCase);
+                    return Text(stored).StartsWith(Text(asserted), StringComparison.Ordinal);
                 case FilterOperators.EndsWith:
+                    return Text(stored).EndsWith(Text(asserted), StringComparison.Ordinal);
+                case FilterOperators.IContains:
+                    return Text(stored).Contains(Text(asserted), StringComparison.OrdinalIgnoreCase);
+                case FilterOperators.IStartsWith:
+                    return Text(stored).StartsWith(Text(asserted), StringComparison.OrdinalIgnoreCase);
+                case FilterOperators.IEndsWith:
                     return Text(stored).EndsWith(Text(asserted), StringComparison.OrdinalIgnoreCase);
                 default:
                     // Loud on purpose: a silently-ignored operator would make a test pass because

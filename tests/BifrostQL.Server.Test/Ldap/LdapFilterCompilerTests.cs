@@ -1,4 +1,5 @@
 using System.Text;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Server.Ldap;
 using FluentAssertions;
 using Xunit;
@@ -289,8 +290,29 @@ namespace BifrostQL.Server.Test.Ldap
                 Substrings("cn", initial: "Al", any: new[] { "ic" }, final: "on"), People());
 
             var json = System.Text.Json.JsonSerializer.Serialize(compiled.Pushdown);
-            json.Should().Contain("_starts_with").And.Contain("_contains").And.Contain("_ends_with");
+            json.Should().Contain("_istarts_with").And.Contain("_icontains").And.Contain("_iends_with");
             json.Should().NotContain("_like");
+        }
+
+        [Fact]
+        public void Compile_Substrings_PushesCaseInsensitiveOperators()
+        {
+            // caseIgnoreSubstringsMatch: (cn=*smith*) matches "Smith". The pushdown must be a
+            // superset of what the evaluator accepts, so on a case-sensitive collation
+            // (PostgreSQL's LIKE) a case-sensitive _contains would hide "Smith" before the
+            // evaluator ever saw it.
+            var compiled = LdapFilterCompiler.Compile(
+                Substrings("cn", initial: "al", any: new[] { "ic" }, final: "on"), People());
+
+            var ops = ((IEnumerable<object>)compiled.Pushdown!["and"]!)
+                .Cast<IReadOnlyDictionary<string, object?>>()
+                .Select(leaf => ((IReadOnlyDictionary<string, object?>)leaf.Values.Single()!).Keys.Single())
+                .ToList();
+            ops.Should().Equal(FilterOperators.IStartsWith, FilterOperators.IContains, FilterOperators.IEndsWith);
+
+            LdapFilterEvaluator.Matches(
+                    Substrings("cn", initial: "al", any: new[] { "ic" }, final: "on"), People(), Row(fullName: "ALICE JOHNSON"))
+                .Should().BeTrue("the evaluator half of the same rule already ignores case");
         }
 
         [Fact]

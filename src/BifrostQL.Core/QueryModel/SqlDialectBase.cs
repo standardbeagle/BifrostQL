@@ -200,6 +200,10 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string LikeEscapeClause => " ESCAPE '\\'";
 
     /// <inheritdoc />
+    public virtual string CaseInsensitiveLike(string columnRef, string patternExpression) =>
+        $"LOWER({columnRef}) LIKE LOWER({patternExpression})";
+
+    /// <inheritdoc />
     public virtual string GetOperator(string op) => op switch
     {
         // A join ON clause carries an empty/null operator to mean plain equality.

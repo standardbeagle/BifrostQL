@@ -312,7 +312,7 @@ builder.Services.AddBifrostLdap(o =>
 | Filter | Support |
 |--------|---------|
 | `(attr=value)` equality | Pushed down as a parameter, then evaluated exactly. |
-| `(attr=initial*any*final)` substrings | Supported. An escaped literal `*` in a fragment stays a literal. |
+| `(attr=initial*any*final)` substrings | Supported, ignoring case (caseIgnoreSubstringsMatch, pushed down as `_istarts_with` / `_icontains` / `_iends_with`). An escaped literal `*` in a fragment stays a literal. |
 | `(attr>=value)` / `(attr<=value)` | Supported. |
 | `(attr=*)` present | Supported. |
 | `(&…)` / `(\|…)` / `(!…)` | Supported, bounded by `MaxNestingDepth` and `MaxFilterComponents`. |

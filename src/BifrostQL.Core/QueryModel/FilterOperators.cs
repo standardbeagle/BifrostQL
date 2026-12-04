@@ -25,6 +25,13 @@ namespace BifrostQL.Core.QueryModel
         public const string EndsWith = "_ends_with";
         public const string NEndsWith = "_nends_with";
 
+        /// <summary>Case-insensitive <see cref="Contains"/>. Rendered by <see cref="ISqlDialect.CaseInsensitiveLike"/>.</summary>
+        public const string IContains = "_icontains";
+        /// <summary>Case-insensitive <see cref="StartsWith"/>.</summary>
+        public const string IStartsWith = "_istarts_with";
+        /// <summary>Case-insensitive <see cref="EndsWith"/>.</summary>
+        public const string IEndsWith = "_iends_with";
+
         public const string Like = "_like";
         public const string NLike = "_nlike";
 
@@ -45,6 +52,7 @@ namespace BifrostQL.Core.QueryModel
         {
             Eq, Neq, Lt, Lte, Gt, Gte,
             Contains, NContains, StartsWith, NStartsWith, EndsWith, NEndsWith,
+            IContains, IStartsWith, IEndsWith,
             Like, NLike, In, NIn, Between, NBetween, Null,
         };
 

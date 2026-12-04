@@ -542,5 +542,77 @@ namespace BifrostQL.Mcp.Test
                 }
             }
         }
+
+        /// <summary>
+        /// The tool promises a case-insensitive match, but on PostgreSQL (case-sensitive LIKE)
+        /// a <c>_contains</c> predicate drops "Acme Corp" for "ACME" before the in-memory ranker
+        /// ever sees it. SQLite's LIKE already ignores ASCII case, so the fact pins the operator
+        /// every per-table intent carries.
+        /// </summary>
+        [Fact]
+        public async Task Search_PushesCaseInsensitiveContains()
+        {
+            var recording = new RecordingQueryExecutor(_host.Services.GetRequiredService<IQueryIntentExecutor>());
+            var options = BifrostMcpServerFactory.CreateServerOptions(
+                recording,
+                userContextProvider: () => new Dictionary<string, object?> { ["tenant_id"] = "A" });
+
+            var clientToServer = new Pipe();
+            var serverToClient = new Pipe();
+            var transport = new StreamServerTransport(
+                clientToServer.Reader.AsStream(),
+                serverToClient.Writer.AsStream(),
+                serverName: "BifrostQL-icontains-test");
+            await using var server = McpServer.Create(transport, options, loggerFactory: null, serviceProvider: null);
+            using var stop = new CancellationTokenSource();
+            var run = server.RunAsync(stop.Token);
+            var client = await McpClient.CreateAsync(new StreamClientTransport(
+                serverInput: clientToServer.Writer.AsStream(),
+                serverOutput: serverToClient.Reader.AsStream()));
+            try
+            {
+                var result = await client.CallToolAsync("bifrost_search",
+                    new Dictionary<string, object?> { ["term"] = "ACME", ["tables"] = new[] { "customers" } });
+                result.IsError.Should().NotBeTrue();
+
+                var ops = recording.Intents.SelectMany(i => Operators(i.Query.Filter)).Distinct().ToList();
+                ops.Should().Equal(BifrostQL.Core.QueryModel.FilterOperators.IContains);
+            }
+            finally
+            {
+                await client.DisposeAsync();
+                await stop.CancelAsync();
+                try
+                {
+                    await run;
+                }
+                catch (OperationCanceledException)
+                {
+                    // Normal shutdown path for a stream-transport session.
+                }
+            }
+        }
+
+        private static IEnumerable<string> Operators(BifrostQL.Core.QueryModel.TableFilter? filter)
+        {
+            if (filter is null)
+                yield break;
+            if (filter.Next is { Next: null } leaf)
+                yield return leaf.RelationName;
+            foreach (var op in Operators(filter.Next is { Next: not null } ? filter.Next : null)) yield return op;
+            foreach (var child in filter.And.Concat(filter.Or))
+                foreach (var op in Operators(child)) yield return op;
+        }
+
+        private sealed class RecordingQueryExecutor(IQueryIntentExecutor inner) : IQueryIntentExecutor
+        {
+            public List<QueryIntent> Intents { get; } = new();
+            public Task<IDbModel> GetModelAsync(string? endpoint = null) => inner.GetModelAsync(endpoint);
+            public Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default)
+            {
+                lock (Intents) Intents.Add(intent);
+                return inner.ExecuteAsync(intent, cancellationToken);
+            }
+        }
     }
 }

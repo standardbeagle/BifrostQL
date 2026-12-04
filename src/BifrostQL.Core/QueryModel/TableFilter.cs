@@ -277,7 +277,9 @@ namespace BifrostQL.Core.QueryModel
         {
             FilterOperators.Contains or FilterOperators.NContains
                 or FilterOperators.StartsWith or FilterOperators.NStartsWith
-                or FilterOperators.EndsWith or FilterOperators.NEndsWith => OperatorKind.WildcardLike,
+                or FilterOperators.EndsWith or FilterOperators.NEndsWith
+                or FilterOperators.IContains or FilterOperators.IStartsWith
+                or FilterOperators.IEndsWith => OperatorKind.WildcardLike,
             FilterOperators.Like or FilterOperators.NLike => OperatorKind.RawLike,
             FilterOperators.In or FilterOperators.NIn => OperatorKind.InList,
             FilterOperators.Between or FilterOperators.NBetween => OperatorKind.Between,
@@ -345,17 +347,22 @@ namespace BifrostQL.Core.QueryModel
         // value and declare the escape character, otherwise `_contains: "100%"`
         // matches everything starting with "100" and a bare "%" matches the whole
         // table.
+        //
+        // The case-insensitive family (_icontains/_istarts_with/_iends_with) escapes the
+        // value the same way and hands the column and pattern to the dialect's
+        // CaseInsensitiveLike (ILIKE on Postgres, LOWER(col) LIKE LOWER(pattern) elsewhere).
         private static ParameterizedSql BuildWildcardLike(ISqlDialect dialect, SqlParameterCollection parameters, string columnRef, string op, object? value)
         {
-            var sqlOp = dialect.GetOperator(op);
-            var patternType = op is FilterOperators.Contains or FilterOperators.NContains ? LikePatternType.Contains
-                : op is FilterOperators.StartsWith or FilterOperators.NStartsWith ? LikePatternType.StartsWith
+            var patternType = op is FilterOperators.Contains or FilterOperators.NContains or FilterOperators.IContains ? LikePatternType.Contains
+                : op is FilterOperators.StartsWith or FilterOperators.NStartsWith or FilterOperators.IStartsWith ? LikePatternType.StartsWith
                 : LikePatternType.EndsWith;
             var escapedValue = value is string s ? dialect.EscapeLikeValue(s) : value;
             var param = parameters.AddParameter(escapedValue);
-            return new ParameterizedSql(
-                $"{columnRef} {sqlOp} {dialect.LikePattern(param.Name, patternType)}{dialect.LikeEscapeClause}",
-                new[] { param });
+            var pattern = dialect.LikePattern(param.Name, patternType);
+            var predicate = op is FilterOperators.IContains or FilterOperators.IStartsWith or FilterOperators.IEndsWith
+                ? dialect.CaseInsensitiveLike(columnRef, pattern)
+                : $"{columnRef} {dialect.GetOperator(op)} {pattern}";
+            return new ParameterizedSql($"{predicate}{dialect.LikeEscapeClause}", new[] { param });
         }
 
         // _like/_nlike intentionally pass the raw pattern through — the caller owns

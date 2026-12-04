@@ -304,6 +304,9 @@ Each column's filter input is `FilterType<Scalar>Input`. `T` is the column's own
 | `_nstarts_with` | `T` | `String` columns | Does not start with the text. |
 | `_ends_with` | `T` | `String` columns | Ends with the text. |
 | `_nends_with` | `T` | `String` columns | Does not end with the text. |
+| `_icontains` | `T` | `String` columns | Contains the text, ignoring case (`ILIKE` on PostgreSQL, `LOWER(col) LIKE LOWER(pattern)` on the others; escaped like `_contains`). |
+| `_istarts_with` | `T` | `String` columns | Starts with the text, ignoring case. |
+| `_iends_with` | `T` | `String` columns | Ends with the text, ignoring case. |
 | `_like` | `T` | `String` columns | SQL `LIKE` with the client's own `%` / `_` wildcards. |
 | `_nlike` | `T` | `String` columns | SQL `NOT LIKE`. |
 | `_null` | `Boolean` | every scalar column | `true`: the column is NULL. `false`: it is not. |

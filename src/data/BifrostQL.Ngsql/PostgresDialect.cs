@@ -193,6 +193,11 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override string TextCast(string columnExpression) => $"format('%s', {columnExpression})";
 
     /// <inheritdoc />
+    /// <remarks>PostgreSQL's <c>ILIKE</c> folds case under the database's locale, so it needs no <c>LOWER()</c>.</remarks>
+    public override string CaseInsensitiveLike(string columnRef, string patternExpression) =>
+        $"{columnRef} ILIKE {patternExpression}";
+
+    /// <inheritdoc />
     /// <remarks>
     /// A column the read projection casts to text (temporal types through
     /// <c>to_jsonb</c>, uuid, bytea, money, enums, …) is keyed by that very projection.

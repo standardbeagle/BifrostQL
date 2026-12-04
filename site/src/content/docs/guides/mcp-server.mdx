@@ -465,7 +465,7 @@ Example result payload (`structuredContent`); when more than 100 groups match it
 
 #### `bifrost_search`
 
-Runs a case-insensitive substring search across the string columns of every
+Runs a case-insensitive substring search (`_icontains`) across the string columns of every
 readable table (or the supplied `tables`). Returns up to **5** ranked rows per
 table and at most **50** rows overall — each with `id` (usable with
 `bifrost_row_context`), `displayName`, and `matchedColumns` — plus per-table
@@ -483,7 +483,8 @@ structured `{column: {_op: value}}` object; sibling keys AND together, and
 `{"and":[...]}` / `{"or":[...]}` form explicit groups. Operators: `_eq`, `_neq`,
 `_lt`, `_lte`, `_gt`, `_gte`, `_contains`, `_in`, `_between`, `_null` (plus the
 negated/pattern variants `_ncontains`, `_starts_with`, `_ends_with`, `_like`,
-`_nin`, `_nbetween`). Values always bind as SQL parameters — the argument is a
+`_nin`, `_nbetween`, and the case-insensitive `_icontains`, `_istarts_with`,
+`_iends_with`). Values always bind as SQL parameters — the argument is a
 data structure, never a SQL fragment.
 
 ### Write tools (opt-in)

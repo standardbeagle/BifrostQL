@@ -11,7 +11,7 @@ namespace BifrostQL.Mcp
 {
     /// <summary>
     /// The <c>bifrost_search</c> MCP tool: a cross-table term search over every
-    /// string column, one <c>_contains</c>-filtered intent per table through
+    /// string column, one <c>_icontains</c>-filtered intent per table through
     /// <see cref="IQueryIntentExecutor"/> — the term always binds as a SQL
     /// parameter and every per-table read passes the security transformer
     /// pipeline, so tenant scoping and soft-delete hiding exclude rows before
@@ -276,7 +276,7 @@ namespace BifrostQL.Mcp
                 .ToList();
 
         /// <summary>
-        /// One-table search intent: OR of <c>_contains</c> over every string
+        /// One-table search intent: OR of <c>_icontains</c> over every string
         /// column (the term binds as a SQL parameter through the standard filter
         /// machinery), projecting the key, display, and string columns needed to
         /// address, label, and rank the matches.
@@ -297,7 +297,7 @@ namespace BifrostQL.Mcp
 
             Dictionary<string, object?> Condition(ColumnDto column) => new()
             {
-                [column.GraphQlName] = new Dictionary<string, object?> { [FilterOperators.Contains] = term },
+                [column.GraphQlName] = new Dictionary<string, object?> { [FilterOperators.IContains] = term },
             };
             query.Filter = TableFilter.FromObject(
                 stringColumns.Count == 1

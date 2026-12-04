@@ -73,6 +73,9 @@ public static class FilterTypeGenerator
             ("_nstarts_with", gqlType),
             ("_ends_with", gqlType),
             ("_nends_with", gqlType),
+            ("_icontains", gqlType),
+            ("_istarts_with", gqlType),
+            ("_iends_with", gqlType),
             ("_like", gqlType),
             ("_nlike", gqlType),
         };

@@ -53,6 +53,12 @@ export interface FieldFilter {
   _starts_with?: string;
   /** String ends with the given suffix. */
   _ends_with?: string;
+  /** String contains the given substring, ignoring case (ILIKE on PostgreSQL, LOWER() on the others). */
+  _icontains?: string;
+  /** String starts with the given prefix, ignoring case. */
+  _istarts_with?: string;
+  /** String ends with the given suffix, ignoring case. */
+  _iends_with?: string;
   /** Value is between the two given bounds (inclusive). Translated to `_gte` + `_lte`. */
   _between?: [string | number, string | number];
   /** Value is null. */

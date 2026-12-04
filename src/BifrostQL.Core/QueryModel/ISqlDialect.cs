@@ -205,6 +205,19 @@ public interface ISqlDialect
     string LikeEscapeClause => " ESCAPE '\\'";
 
     /// <summary>
+    /// Renders a case-insensitive LIKE comparison of <paramref name="columnRef"/> against
+    /// <paramref name="patternExpression"/> (a <see cref="LikePattern"/> expression over an
+    /// escaped parameter), for the <c>_icontains</c> / <c>_istarts_with</c> / <c>_iends_with</c>
+    /// operators. The caller appends <see cref="LikeEscapeClause"/>.
+    /// <para>The default folds both sides with <c>LOWER()</c>, so the match is case-insensitive
+    /// whatever the column's collation (SQL Server <c>_CS_</c> collations, MySQL <c>_bin</c>
+    /// collations, SQLite with <c>PRAGMA case_sensitive_like</c>). PostgreSQL overrides it with
+    /// <c>ILIKE</c>. SQLite's built-in <c>LOWER()</c> folds ASCII letters only.</para>
+    /// </summary>
+    string CaseInsensitiveLike(string columnRef, string patternExpression) =>
+        $"LOWER({columnRef}) LIKE LOWER({patternExpression})";
+
+    /// <summary>
     /// Maps a Directus-style filter operator string to its SQL operator equivalent.
     /// Supported operators: _eq (=), _neq (!=), _lt, _lte, _gt, _gte,
     /// _contains/_like (LIKE), _ncontains/_nlike (NOT LIKE),

@@ -84,12 +84,18 @@ namespace BifrostQL.Core.Resolvers
                 if (existing.Action == MutationAction.Upsert || action.Action == MutationAction.Upsert)
                     throw new BifrostExecutionError(
                         $"Batch for '{table.TableSchema}.{table.DbName}' contains an upsert and another action for the same key; " +
-                        "an upsert's net effect depends on row existence, so the duplicate cannot be collapsed deterministically. Split the batch.");
+                        "an upsert's net effect depends on row existence, so the duplicate cannot be collapsed deterministically. Split the batch.")
+                    {
+                        ActionIndex = action.Index >= 0 ? action.Index : null,
+                    };
 
                 if (policy == Reject)
                     throw new BifrostExecutionError(
                         $"Batch for '{table.TableSchema}.{table.DbName}' contains multiple actions for the same key " +
-                        $"and '{MetadataKeys.Batch.DuplicatePolicy}' is '{Reject}'.");
+                        $"and '{MetadataKeys.Batch.DuplicatePolicy}' is '{Reject}'.")
+                    {
+                        ActionIndex = action.Index >= 0 ? action.Index : null,
+                    };
 
                 anyCollapsed = true;
                 survivors[slot] = (i, Collapse(existing, action));
@@ -115,7 +121,8 @@ namespace BifrostQL.Core.Resolvers
             var merged = new Dictionary<string, object?>(earlier.Data, StringComparer.OrdinalIgnoreCase);
             foreach (var (column, value) in later.Data)
                 merged[column] = value;
-            return new BatchMutationPipeline.BatchAction(MutationAction.Update, merged);
+            // The merged update runs at the later action's position, so it reports that one.
+            return new BatchMutationPipeline.BatchAction(MutationAction.Update, merged, later.Index);
         }
 
         /// <summary>

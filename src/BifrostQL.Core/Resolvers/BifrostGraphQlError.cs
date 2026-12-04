@@ -10,17 +10,25 @@ namespace BifrostQL.Core.Resolvers
     /// so every condition reached the wire as <c>BIFROST_EXECUTION_ERROR</c> and a client could
     /// not tell a denial from a conflict without matching message text. An error with no code
     /// keeps that derived code. A constraint violation's
-    /// <see cref="BifrostExecutionError.ConstraintName"/> becomes <c>extensions.constraint</c>.
+    /// <see cref="BifrostExecutionError.ConstraintName"/> becomes <c>extensions.constraint</c>,
+    /// and a batch action's <see cref="BifrostExecutionError.ActionIndex"/> becomes
+    /// <c>extensions.actionIndex</c>.
     /// </summary>
     internal static class BifrostGraphQlError
     {
-        public static ExecutionError From(BifrostExecutionError error)
+        /// <param name="error">The error the client receives.</param>
+        /// <param name="actionIndex">The batch action the error belongs to, when the error the
+        /// pipeline raised (which may differ from <paramref name="error"/>, a mapper's
+        /// replacement) carried one; defaults to <paramref name="error"/>'s own.</param>
+        public static ExecutionError From(BifrostExecutionError error, int? actionIndex = null)
         {
             var graphQlError = new ExecutionError(error.Message, error);
             if (!string.IsNullOrWhiteSpace(error.ErrorCode))
                 graphQlError.Code = error.ErrorCode;
             if (error.ConstraintName is { Length: > 0 } constraint)
                 graphQlError.AddExtension("constraint", constraint);
+            if ((actionIndex ?? error.ActionIndex) is { } index)
+                graphQlError.AddExtension("actionIndex", index);
             return graphQlError;
         }
     }

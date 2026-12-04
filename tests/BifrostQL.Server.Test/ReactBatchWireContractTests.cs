@@ -109,6 +109,8 @@ public sealed class ReactBatchWireContractTests : IAsyncLifetime
         error.GetProperty("message").GetString().Should().NotBeNullOrEmpty();
         error.GetProperty("extensions").GetProperty("code").GetString()
             .Should().Be(expected.GetProperty("extensions").GetProperty("code").GetString(), "the hook hands this code to the application");
+        error.GetProperty("extensions").GetProperty("actionIndex").GetInt32()
+            .Should().Be(expected.GetProperty("extensions").GetProperty("actionIndex").GetInt32(), "the hook maps it to failed.index");
         error.GetProperty("path")[0].GetString().Should().Be(expected.GetProperty("path")[0].GetString());
         reply.RootElement.GetProperty("data").GetProperty("items_batch").ValueKind.Should().Be(JsonValueKind.Null);
         (await RowsAsync()).Should().Equal(before, "one transaction: the rows ahead of the failure roll back");

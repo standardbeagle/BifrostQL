@@ -25,8 +25,13 @@ namespace BifrostQL.Core.Resolvers
     {
         internal const int DefaultMaxBatchSize = 100;
 
-        /// <summary>One parsed batch action: the verb plus its data dictionary.</summary>
-        internal readonly record struct BatchAction(MutationAction Action, Dictionary<string, object?> Data);
+        /// <summary>
+        /// One parsed batch action: the verb plus its data dictionary. <paramref name="Index"/> is
+        /// the action's 0-based position in the list the caller sent, which an error raised
+        /// while running it reports as <see cref="BifrostExecutionError.ActionIndex"/>; -1 until
+        /// <see cref="ExecuteBatchAsync"/> stamps it from the list order.
+        /// </summary>
+        internal readonly record struct BatchAction(MutationAction Action, Dictionary<string, object?> Data, int Index = -1);
 
         internal sealed record BatchActionOutcome(
             int Affected,
@@ -85,6 +90,9 @@ namespace BifrostQL.Core.Resolvers
             // the set-based and per-row paths (batch-duplicate-policy: collapse to the
             // sequential net effect, or reject). The database never sees two actions for one
             // row, so engine join semantics never decide a duplicate's outcome.
+            // Each action keeps the position the caller sent it at, through the normalizer's
+            // collapsing, so an error raised while running it names that position.
+            actions = actions.Select((action, i) => action.Index >= 0 ? action : action with { Index = i }).ToList();
             actions = BatchDuplicateNormalizer.Normalize(ctx.ConnFactory.Dialect, table, actions);
 
             var ct = ctx.CancellationToken;
@@ -114,7 +122,19 @@ namespace BifrostQL.Core.Resolvers
                 var built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, transformContext);
                 if (built is not null)
                 {
-                    var bulkTotal = await TryExecuteBulkAsync(table, ctx, bulkExecutor, built);
+                    int? bulkTotal;
+                    try
+                    {
+                        bulkTotal = await TryExecuteBulkAsync(table, ctx, bulkExecutor, built);
+                    }
+                    catch (BifrostExecutionError ex) when (ctx.WriteScope is null && ex.ConstraintViolation is not null)
+                    {
+                        // A set-based statement cannot say which row broke the constraint. The
+                        // bulk path ran in its own transaction, which rolled back, so nothing was
+                        // written: replay the batch on the per-row path, which fails at the
+                        // action that breaks it and names it (extensions.actionIndex).
+                        bulkTotal = null;
+                    }
                     if (bulkTotal is not null)
                         return bulkTotal.Value;
                 }
@@ -185,11 +205,12 @@ namespace BifrostQL.Core.Resolvers
                         run++;
                     if (run > 1)
                     {
-                        outcomes.AddRange(await ExecuteInsertRun(execContext, actions.Skip(i).Take(run).Select(a => a.Data).ToList()));
+                        outcomes.AddRange(await ExecuteInsertRun(execContext, actions.Skip(i).Take(run).ToList()));
                     }
                     else
                     {
-                        var outcome = await ExecuteAction(WithFreshMutationState(execContext), actions[i]);
+                        var action = actions[i];
+                        var outcome = await AtAction(action.Index, () => ExecuteAction(WithFreshMutationState(execContext), action));
                         if (outcome is not null)
                             outcomes.Add(outcome);
                     }
@@ -390,33 +411,33 @@ namespace BifrostQL.Core.Resolvers
         /// hook applies (each would need its call before the next row's statement).
         /// </summary>
         private static async Task<List<BatchActionOutcome>> ExecuteInsertRun(
-            BatchExecutionContext ctx, IReadOnlyList<Dictionary<string, object?>> rows)
+            BatchExecutionContext ctx, IReadOnlyList<BatchAction> rows)
         {
             var outcomes = new List<BatchActionOutcome>(rows.Count);
-            var written = new List<(Dictionary<string, object?> Data, IDictionary<string, object?> State, StateTransitionInfo? Transition)>();
+            var written = new List<(Dictionary<string, object?> Data, IDictionary<string, object?> State, StateTransitionInfo? Transition, int Index)>();
             foreach (var row in rows)
             {
-                var rowContext = WithFreshMutationState(ctx);
-                var transformResult = await ctx.MutationTransformers.TransformAsync(
-                    ctx.Table, MutationType.Insert, row, rowContext.TransformContext);
-                transformResult.ThrowIfDenied();
-                var hookContext = HookContext(rowContext, MutationType.Insert, transformResult.Data);
-                await MutationNotifier.RunBeforeCommitHooksAsync(ctx.TransformContext.Services, hookContext);
-                if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
+                await AtAction(row.Index, async () =>
                 {
-                    outcomes.Add(new BatchActionOutcome(0, MutationType.Insert, transformResult.Data, null, divertMessage));
-                    continue;
-                }
-                written.Add((transformResult.Data, rowContext.TransformContext.MutationState, transformResult.StateTransition));
+                    var rowContext = WithFreshMutationState(ctx);
+                    var transformResult = await ctx.MutationTransformers.TransformAsync(
+                        ctx.Table, MutationType.Insert, row.Data, rowContext.TransformContext);
+                    transformResult.ThrowIfDenied();
+                    var hookContext = HookContext(rowContext, MutationType.Insert, transformResult.Data);
+                    await MutationNotifier.RunBeforeCommitHooksAsync(ctx.TransformContext.Services, hookContext);
+                    if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
+                        outcomes.Add(new BatchActionOutcome(0, MutationType.Insert, transformResult.Data, null, divertMessage));
+                    else
+                        written.Add((transformResult.Data, rowContext.TransformContext.MutationState, transformResult.StateTransition, row.Index));
+                    return true;
+                });
             }
 
             var keys = new object?[written.Count];
             foreach (var group in Enumerable.Range(0, written.Count).GroupBy(i => MutationCommandExecutor.ColumnSetKey(written[i].Data)))
             {
                 var indices = group.ToList();
-                var groupKeys = await MutationCommandExecutor.ExecuteInsertMany(
-                    ctx.Conn, ctx.Transaction, ctx.Dialect, ctx.Table, written[indices[0]].Data.Keys.ToList(),
-                    indices.Select(i => (IReadOnlyDictionary<string, object?>)written[i].Data).ToList(), ctx.Ct);
+                var groupKeys = await InsertGroupAsync(ctx, indices.Select(i => (written[i].Data, written[i].Index)).ToList());
                 for (var g = 0; g < indices.Count; g++)
                     keys[indices[g]] = groupKeys[g];
             }
@@ -426,6 +447,90 @@ namespace BifrostQL.Core.Resolvers
                 outcomes.Add(new BatchActionOutcome(1, MutationType.Insert, written[i].Data, written[i].Transition));
             }
             return outcomes;
+        }
+
+        /// <summary>
+        /// Runs one action's work and stamps any error it raises with the action's position
+        /// (<see cref="BifrostExecutionError.ActionIndex"/>). A driver exception is classified
+        /// here, by the same <see cref="BifrostExecutionError.FromDatabaseException"/> the
+        /// enclosing transaction would apply, so the classified error carries the index too.
+        /// Cancellation propagates untouched.
+        /// </summary>
+        private static async Task<T> AtAction<T>(int index, Func<Task<T>> work)
+        {
+            try
+            {
+                return await work();
+            }
+            catch (BifrostExecutionError ex)
+            {
+                if (index >= 0)
+                    ex.ActionIndex ??= index;
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                var error = BifrostExecutionError.FromDatabaseException(ex);
+                if (index >= 0)
+                    error.ActionIndex = index;
+                throw error;
+            }
+        }
+
+        private const string InsertGroupSavepoint = "bifrost_insert_group";
+
+        /// <summary>
+        /// Writes one column-set group of an insert run as one multi-row statement. A single row
+        /// is its own action, so its failure carries that action's index. Several rows share the
+        /// statement, and a database refusal of it cannot say which row broke the rule: on a
+        /// transaction with savepoints the group runs under one, and a refusal rolls back to it
+        /// and replays the rows one by one, so the error is raised by, and names, the first row
+        /// the database refuses. A transaction without savepoints leaves the refusal without
+        /// an index.
+        /// </summary>
+        private static async Task<object?[]> InsertGroupAsync(
+            BatchExecutionContext ctx, IReadOnlyList<(Dictionary<string, object?> Data, int Index)> rows)
+        {
+            async Task<object?[]> Insert(IReadOnlyList<(Dictionary<string, object?> Data, int Index)> group)
+                => await MutationCommandExecutor.ExecuteInsertMany(
+                    ctx.Conn, ctx.Transaction, ctx.Dialect, ctx.Table, group[0].Data.Keys.ToList(),
+                    group.Select(r => (IReadOnlyDictionary<string, object?>)r.Data).ToList(), ctx.Ct);
+
+            if (rows.Count == 1)
+                return await AtAction(rows[0].Index, () => Insert(rows));
+            // Only PostgreSQL shares insert statements today (CanInsertMany), and Npgsql takes
+            // savepoints. A provider whose DbTransaction has none throws NotSupportedException:
+            // its shared statement's refusal then carries no index.
+            try
+            {
+                await ctx.Transaction.SaveAsync(InsertGroupSavepoint, ctx.Ct);
+            }
+            catch (NotSupportedException)
+            {
+                return await Insert(rows);
+            }
+            Exception shared;
+            try
+            {
+                var keys = await Insert(rows);
+                await ctx.Transaction.ReleaseAsync(InsertGroupSavepoint, ctx.Ct);
+                return keys;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not BifrostExecutionError)
+            {
+                shared = ex;
+            }
+
+            await ctx.Transaction.RollbackAsync(InsertGroupSavepoint, ctx.Ct);
+            foreach (var row in rows)
+                await AtAction(row.Index, () => Insert(new[] { row }));
+            // Every row went in alone: the shared statement's refusal did not come from one
+            // row (or the state moved under it). Raise it unattributed; the batch rolls back.
+            throw BifrostExecutionError.FromDatabaseException(shared);
         }
 
         private static MutationObserverContext HookContext(BatchExecutionContext ctx, MutationType type, IDictionary<string, object?> data) => new()

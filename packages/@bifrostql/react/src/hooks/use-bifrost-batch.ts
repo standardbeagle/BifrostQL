@@ -77,9 +77,16 @@ export interface BatchFailure {
   indices: number[];
   /**
    * What the request failed with: a `BifrostGraphQLError` when the server refused
-   * the document. The server reports no failing row index.
+   * the document.
    */
   error: Error;
+  /**
+   * Original index (in the operations passed to `mutate`) of the operation the
+   * server refused, from the error's `extensions.actionIndex`. Absent when the
+   * refusal belongs to the document as a whole (too many actions, a lost
+   * connection) or the request never got a GraphQL answer.
+   */
+  index?: number;
 }
 
 /** Options for the {@link useBifrostBatch} hook. */
@@ -289,6 +296,29 @@ function planBatchDocuments(operations: BatchOperation[]): BatchDocument[] {
 }
 
 /**
+ * The caller's index of the operation a server refusal names. The server's
+ * `extensions.actionIndex` is the action's position in the document, so it maps
+ * through the document's `indices`; a position past them gives no index.
+ */
+function failedOperationIndex(
+  error: Error,
+  indices: readonly number[],
+): number | undefined {
+  if (!(error instanceof BifrostGraphQLError)) return undefined;
+  for (const entry of error.errors) {
+    const position = entry.extensions?.actionIndex;
+    if (
+      typeof position === 'number' &&
+      Number.isInteger(position) &&
+      position >= 0
+    )
+      // A position past the document's end reads as undefined: no index.
+      return indices[position];
+  }
+  return undefined;
+}
+
+/**
  * Hook that writes many operations through the server's `<table>_batch` field.
  *
  * **Transactions.** Each document is one transaction: all of its operations
@@ -307,9 +337,9 @@ function planBatchDocuments(operations: BatchOperation[]): BatchDocument[] {
  * batch instead.
  *
  * **Failure.** The batch stops at the first failed document and rejects with a
- * {@link BatchError}. There is no partial success within a document, and the
- * server reports no failing row index. A lost connection cannot tell whether
- * the document committed.
+ * {@link BatchError}. There is no partial success within a document.
+ * `failed.index` names the operation the server refused, when it said which. A
+ * lost connection cannot tell whether the document committed.
  *
  * **Server limits apply to each document.** A document over the table's
  * `batch-max-size` (default 100) is refused whole; the hook does not split it,
@@ -418,10 +448,13 @@ export function useBifrostBatch(options: UseBifrostBatchOptions = {}) {
             failed: indices.length,
             documentsSettled: settled,
           });
+          const index = failedOperationIndex(error, indices);
           throw new BatchError(
             `Batch on "${table}" failed: ${error.message}`,
             results,
-            { table, indices, error },
+            index === undefined
+              ? { table, indices, error }
+              : { table, indices, error, index },
             documents.slice(settled).flatMap((later) => later.indices),
           );
         }

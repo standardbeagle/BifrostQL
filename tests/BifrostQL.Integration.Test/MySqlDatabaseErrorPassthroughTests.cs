@@ -126,6 +126,19 @@ public sealed class MySqlDatabaseErrorPassthroughTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task ListedSignal_InABatch_NamesTheActionTheTriggerRefused()
+    {
+        Skip.If(_host is null, SkipReason);
+
+        var reply = await PostAsync(
+            """mutation { entries_batch(actions: [{ insert: { week_id: 1, hours: 1 } }, { insert: { week_id: 1, hours: 2 } }, { insert: { week_id: 2, hours: 3 } }]) }""");
+
+        AssertLocked(reply);
+        FirstError(reply).GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(2);
+        (await CountAsync("SELECT count(*) FROM entries")).Should().Be(0);
+    }
+
+    [SkippableFact]
     public async Task UnlistedSignal_KeepsTheSanitizedDatabaseError()
     {
         Skip.If(_host is null, SkipReason);

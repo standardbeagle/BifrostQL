@@ -89,13 +89,23 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
             foreach (var action in actions)
             {
-                var staged = action.Action switch
+                StagedRowParts? staged;
+                try
                 {
-                    MutationAction.Insert => await StageInsert(table, action.Data, ctx, transformContext),
-                    MutationAction.Update => await StageUpdate(table, action.Data, ctx, transformContext, dialect),
-                    MutationAction.Delete => await StageDelete(table, action.Data, ctx, transformContext, dialect),
-                    _ => throw new InvalidOperationException($"Unexpected bulk action '{action.Action}'."),
-                };
+                    staged = action.Action switch
+                    {
+                        MutationAction.Insert => await StageInsert(table, action.Data, ctx, transformContext),
+                        MutationAction.Update => await StageUpdate(table, action.Data, ctx, transformContext, dialect),
+                        MutationAction.Delete => await StageDelete(table, action.Data, ctx, transformContext, dialect),
+                        _ => throw new InvalidOperationException($"Unexpected bulk action '{action.Action}'."),
+                    };
+                }
+                catch (BifrostExecutionError ex) when (action.Index >= 0)
+                {
+                    // A refusal of one row names the action that carried it, as on the per-row path.
+                    ex.ActionIndex ??= action.Index;
+                    throw;
+                }
                 if (staged is null)
                     continue; // the per-row path skips these rows too (empty data, missing key)
 

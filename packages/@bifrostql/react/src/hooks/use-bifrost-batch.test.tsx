@@ -209,10 +209,43 @@ describe('useBifrostBatch', () => {
       const error = await runToFailure(operations as BatchOperation[]);
 
       expect(error.code).toBe('CONFLICT');
+      // The server names its action 1 of the document; the document sent the
+      // caller's operations in the order [0, 2, 1], so that is operation 2.
+      expect(error.failed.index).toBe(2);
       expect(error.failed.error).toMatchObject({
         code: 'CONFLICT',
         errors: reply.errors,
       });
+    });
+
+    it('leaves failed.index unset when the refusal names no action, or one outside the document', async () => {
+      const operations: BatchOperation[] = [
+        { type: 'insert', table: 'items', data: { name: 'a' } },
+        { type: 'insert', table: 'items', data: { name: 'b' } },
+      ];
+      for (const extensions of [
+        { code: 'VALIDATION_FAILED' },
+        { code: 'VALIDATION_FAILED', actionIndex: 2 },
+        { code: 'VALIDATION_FAILED', actionIndex: '1' },
+      ]) {
+        mockFetchReplies({
+          data: { items_batch: null },
+          errors: [{ message: 'no', path: ['items_batch'], extensions }],
+        });
+        const error = await runToFailure(operations);
+        expect(error.failed).not.toHaveProperty('index');
+      }
+      mockFetchReplies({
+        data: { items_batch: null },
+        errors: [
+          {
+            message: 'no',
+            path: ['items_batch'],
+            extensions: { code: 'VALIDATION_FAILED', actionIndex: 1 },
+          },
+        ],
+      });
+      expect((await runToFailure(operations)).failed.index).toBe(1);
     });
 
     it('does not chunk past the server default batch-max-size', async () => {

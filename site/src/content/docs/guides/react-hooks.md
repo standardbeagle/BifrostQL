@@ -283,7 +283,7 @@ await batch.mutateAsync([
 | Situation | What happens |
 |-----------|--------------|
 | Inserts on `users` and `orders`, then deletes on `orders` and `users` | Sent as three documents in order: `users` inserts, `orders` inserts and deletes, `users` deletes. |
-| A later document fails | Earlier documents stay committed. `BatchError` exposes `results` (committed documents), `failed` (`{ table, indices, error }`), `notAttempted` (original indices never sent), and `code`. The server reports no failing row index, and a dropped connection cannot tell whether the in-flight document committed. |
+| A later document fails | Earlier documents stay committed. `BatchError` exposes `results` (committed documents), `failed` (`{ table, indices, error }`), `notAttempted` (original indices never sent), and `code`. `failed.index` is the original index of the operation the server refused, from `extensions.actionIndex`; it is absent when the server names no action (see [Which action failed](/BifrostQL/guides/mutations/#which-action-failed)). A dropped connection cannot tell whether the in-flight document committed. |
 | An `update` or `delete` matches no row | Adds `0` to `affected` and does not fail. |
 | Tracking progress with `onProgress` or `getProgress()` | `completed` and `failed` count operations, moving one whole document at a time (`documents` and `documentsSettled` track documents). A single-table batch jumps from `0` to `total` in one step. |
 | Document exceeds `batch-max-size` (default `100`) | The server refuses the document whole. The hook does not split it, because splitting would create multiple transactions; raise `batch-max-size` on tables that take bulk writes. |

@@ -81,6 +81,8 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
             """mutation { projects_batch(actions: [{ insert: { name: "Beta" } }, { insert: { name: "Alpha" } }]) }""");
 
         AssertMapped(reply);
+        // The host's replacement error keeps the index of the action the database refused.
+        PostgresGraphQlHost.FirstError(reply).GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(1);
         (await _host.CountAsync("SELECT count(*) FROM projects WHERE name = 'Beta'")).Should().Be(0);
     }
 

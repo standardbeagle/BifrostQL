@@ -69,6 +69,7 @@ namespace BifrostQL.Core.Resolvers
                     $"Batch action {index} must contain exactly one of insert, update, delete or upsert, but contains {present}.")
                 {
                     ErrorCode = InvalidBatchActionCode,
+                    ActionIndex = index,
                 };
             return (which, data);
         }

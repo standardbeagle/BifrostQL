@@ -57,6 +57,19 @@ namespace BifrostQL.Core.Resolvers
         public DatabaseConstraintViolation? ConstraintViolation { get; init; }
 
         /// <summary>
+        /// For an error raised while a <c>&lt;table&gt;_batch</c> mutation ran one of its actions,
+        /// the action's 0-based position in the <c>actions</c> list the client sent. It reaches
+        /// the client as <c>extensions.actionIndex</c>, so a screen can show the refusal on the
+        /// row that caused it. Null for an error that belongs to the batch as a whole (too many
+        /// actions, a failed connection) and outside a batch.
+        /// <para>Set by the batch pipeline after the error is raised, on the instance it
+        /// catches. A transformer, hook or <see cref="IDatabaseErrorMapper"/> does not set it:
+        /// the GraphQL answer takes it from the error the pipeline raised, so a mapper's
+        /// replacement error keeps the index.</para>
+        /// </summary>
+        public int? ActionIndex { get; set; }
+
+        /// <summary>
         /// <see cref="ErrorCode"/> for a unique or primary-key violation (PostgreSQL SQLSTATE
         /// <c>23505</c>), and for other conflicts with the stored rows.
         /// </summary>

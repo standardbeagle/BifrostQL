@@ -110,7 +110,9 @@ namespace BifrostQL.Core.Resolvers
             }
             catch (BifrostExecutionError ex)
             {
-                throw BifrostGraphQlError.From(DatabaseErrorMapping.Apply(ex, context.RequestServices, _model));
+                // The batch action index is the pipeline's, not the mapper's: a host mapper's
+                // replacement error keeps it.
+                throw BifrostGraphQlError.From(DatabaseErrorMapping.Apply(ex, context.RequestServices, _model), ex.ActionIndex);
             }
         }
 

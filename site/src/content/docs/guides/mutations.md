@@ -173,6 +173,29 @@ Rules for the `actions` list:
 - **Actions that write nothing.** These run the transformer chain (so a refusal still refuses the batch) and then add 0 to the total, with no error: an `update` that names no key column, an empty `delete: {}`, an empty `upsert: {}`, and an `upsert` that names only the key of a row that exists. An `update` with part of a composite key, or with no column to set, is refused (`NO_UPDATE_COLUMNS`). The total is the only sign that an action wrote nothing.
 - **Module arguments** declared on the batch field, such as `_hardDelete`, apply to every `delete` in the batch.
 
+### Which action failed
+
+An error raised while one action runs carries `extensions.actionIndex`: that action's 0-based position in the `actions` list you sent. It covers database refusals (`CONFLICT`, `FOREIGN_KEY_VIOLATION`, `CHECK_VIOLATION`, `EXCLUSION_VIOLATION`, `INVALID_VALUE`, a `db-error-passthrough` `VALIDATION_FAILED`, a host mapper's own code), transformer refusals such as `ACCESS_DENIED`, `INVALID_BATCH_ACTION`, and a duplicate key refused by `batch-duplicate-policy` (the later duplicate). The batch still rolls back whole:
+
+```json
+{
+  "errors": [{
+    "message": "A conflicting record already exists.",
+    "path": ["products_batch"],
+    "extensions": { "code": "CONFLICT", "constraint": "products_sku_unique", "actionIndex": 2 }
+  }],
+  "data": { "products_batch": null }
+}
+```
+
+The index counts actions as sent, so it does not move when earlier duplicate keys collapse. It is a position only: no value from the row travels with it.
+
+- **Consecutive inserts** share one `INSERT … RETURNING` statement on PostgreSQL, and the database does not say which row it refused. The statement runs under a savepoint (one extra statement before it and one after), and a refusal rolls back to it and retries the rows one at a time, so the error names the first row the database refuses. The other databases insert row by row, so every insert names itself.
+- **The set-based fast path** (`bulk-batch-threshold`) cannot name a row either. When the database refuses one of its statements on a constraint, nothing has been written, and BifrostQL runs the batch again on the per-row path, which names the action. Inside a server operation's `DeltaAsync` there is no rerun and no index.
+- **No index** on a refusal of the batch as a whole: too many actions, a lost connection, a statement timeout outside one action.
+- **`save` and `sync`** carry no `actionIndex`. A tree has no flat position, and `sync` writes rows the document does not list (its deletes).
+- Non-GraphQL front doors (gRPC, OData, MCP, pgwire and the other adapters) don't send it. The index is on the server-side `BifrostExecutionError.ActionIndex` for a host that runs batches through `IMutationIntentExecutor`.
+
 ## Collection-diff saves (`delta`)
 
 A grid editor or sync loop that computes a diff sends it as one document:

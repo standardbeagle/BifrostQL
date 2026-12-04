@@ -143,6 +143,10 @@ the call-site update it requires.
   read-only and is not offered as a sort: the server sorts by the table's own
   columns only, so sorting is limited to those until it sorts through
   relations.
+- **`useBifrostBatch` says which operation the server refused.** `BatchError.failed.index` is
+  the original index (in the operations passed to `mutate`) of the operation the server
+  named in `extensions.actionIndex`. It is absent when the server names none: a refusal of
+  the whole document, or a lost connection.
 
 ### Fixed
 

@@ -48,7 +48,7 @@ operations, no data-access code.
 | Lifecycles (draft → submitted → locked) with role-gated transitions | `state-column`, `transitions` | [State machines](/BifrostQL/guides/state-machines/) |
 | Approvals, undo windows | approval and deferred-effect metadata | [Approval workflows](/BifrostQL/guides/approval-workflows/), [Deferred effects](/BifrostQL/guides/deferred-effects/) |
 | Per-row derived values | `computed-sql`, `computed-expr` (a value from the row's own columns); for values across rows, a view | [Computed columns and validation](/BifrostQL/concepts/computed-columns-and-validation/) |
-| Field validation | `required`, `min`, `max`, `min-length`, `max-length`, `pattern`, `enum` | [Computed columns and validation](/BifrostQL/concepts/computed-columns-and-validation/) |
+| Field validation, declared once and applied at every boundary | `required`, `min`, `max`, `min-length`, `max-length`, `pattern`, `enum` (plus what the column type implies: length, precision, nullability) | [Computed columns and validation](/BifrostQL/concepts/computed-columns-and-validation/) |
 | Archive instead of delete | `soft-delete` | [Modules](/BifrostQL/guides/modules/) |
 | Who changed what | audit columns (`created-by`, `updated-on`, …), change history | [Recording change history](/BifrostQL/guides/change-history/) |
 | Events to other systems | transactional outbox, webhooks, NATS | [Emitting change events](/BifrostQL/guides/cdc-events/) |
@@ -57,6 +57,15 @@ operations, no data-access code.
 | Retention, erasure, compliance | retention metadata | [Retention](/BifrostQL/guides/retention/), [Compliance controls](/BifrostQL/guides/compliance-controls/) |
 | Serving the SPA from the same host | `UseBifrostSpa` | [Hosted SPA](/BifrostQL/guides/hosted-spa/) |
 | BI tools, other services, agents | pgwire, gRPC, OData, MCP, S3 | [Protocol adapters](/BifrostQL/concepts/protocol-adapters/) |
+
+## Validation lives in metadata
+
+Declare each field's rules once, as metadata. BifrostQL derives the effective rules from that metadata and
+the column's type, enforces them on every write whatever the door (GraphQL, batch, import, every protocol
+adapter, since all share one write pipeline), and publishes the same rules per column in `_dbSchema`
+(`required`, `minLength`, `maxLength`, `min`, `max`, `step`, `pattern`, `patternMessage`, `precision`,
+`scale`, `enumValues`) so a client checks exactly what the server will refuse. Never write a validation
+rule by hand in a form, a screen or a service: change the metadata and every boundary follows.
 
 ## The UI: `@bifrostql/react`
 

@@ -39,7 +39,11 @@ integration points, not how an app is built.
    (`state-column`, `transitions`), approvals, deferred effects, computed columns (own-row only; a view
    for cross-row figures), validation (`required`, `min`, `max`, `pattern`, `enum`, lengths), soft delete,
    audit columns, change history, outbox events, file storage, search, aggregates, hosted SPA.
-5. **Build the data layer whole and first.** All tables, views, functions, jobs and metadata in one pass,
+5. **Validation is metadata, applied at every boundary.** Declare field rules once as metadata; the
+   server enforces them on every write path and publishes them per column in `_dbSchema` for clients.
+   No hand-written validation in forms, screens or services. Where a client boundary does not yet apply
+   the published rules automatically, that is a BifrostQL gap, not app code.
+6. **Build the data layer whole and first.** All tables, views, functions, jobs and metadata in one pass,
    with tests that sign in as each role and check reads and writes per table and sensitive column.
    Planning cuts work by layer (data layer, components, generic screens, bespoke screens), not by user
    story.

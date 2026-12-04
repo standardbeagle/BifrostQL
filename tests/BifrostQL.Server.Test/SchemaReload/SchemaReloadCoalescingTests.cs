@@ -1,0 +1,222 @@
+using BifrostQL.Core.Schema;
+using BifrostQL.Server.SchemaReload;
+using FluentAssertions;
+using GraphQL;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace BifrostQL.Server.Test.SchemaReload;
+
+/// <summary>
+/// The swap and the coalescing, driven through the production <see cref="PathCache{T}"/> and
+/// <see cref="BifrostSchemaReloader"/> with a loader the test controls. No database: each
+/// loader call returns a fresh <see cref="Inputs"/> stamped with its call number.
+/// </summary>
+public sealed class SchemaReloadCoalescingTests
+{
+    private const string Path = "/graphql";
+
+    /// <summary>A loader whose every call blocks until the test releases it.</summary>
+    /// <summary>Bounds every await on a reload, so a mutant that strands one fails instead of hanging.</summary>
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+
+    private sealed class GatedLoader
+    {
+        private readonly object _gate = new();
+        private readonly List<TaskCompletionSource> _releases = new();
+        private int _calls;
+
+        public bool Gate { get; set; } = true;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public async Task<Inputs> LoadAsync()
+        {
+            var call = Interlocked.Increment(ref _calls);
+            TaskCompletionSource release;
+            lock (_gate)
+            {
+                release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _releases.Add(release);
+            }
+            if (Gate)
+                await release.Task;
+            return new Inputs(new Dictionary<string, object?> { ["call"] = call });
+        }
+
+        public void Release(int call)
+        {
+            lock (_gate)
+                _releases[call - 1].TrySetResult();
+        }
+
+        public async Task WaitForCallsAsync(int calls)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (Calls < calls)
+                await Task.Delay(5, timeout.Token);
+        }
+    }
+
+    private static (PathCache<Inputs> Cache, GatedLoader Loader) NewCache()
+    {
+        var loader = new GatedLoader();
+        var cache = new PathCache<Inputs>();
+        cache.AddLoader(Path, loader.LoadAsync);
+        return (cache, loader);
+    }
+
+    private static int CallOf(Inputs inputs) => (int)inputs["call"]!;
+
+    [Fact]
+    public async Task Readers_get_the_old_value_until_the_prepared_value_is_swapped_in()
+    {
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        (await cache.GetValueAsync(Path)).Should().Match<Inputs>(i => CallOf(i) == 1);
+
+        var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishPrepare = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Inputs? previousSeen = null;
+        var reload = cache.ReloadAsync(Path, async (previous, fresh) =>
+        {
+            previousSeen = previous;
+            preparing.SetResult();
+            await finishPrepare.Task;
+        });
+        await preparing.Task;
+
+        // The fresh value is loaded but not prepared: nobody may see it yet.
+        CallOf(await cache.GetValueAsync(Path).WaitAsync(Bound)).Should().Be(1, "a half-built value is never published");
+        CallOf(previousSeen!).Should().Be(1, "prepare sees the value it replaces");
+
+        finishPrepare.SetResult();
+        CallOf(await reload.WaitAsync(Bound)).Should().Be(2);
+        CallOf(await cache.GetValueAsync(Path).WaitAsync(Bound)).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_failed_prepare_keeps_the_old_value()
+    {
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        await cache.GetValueAsync(Path);
+
+        var reload = () => cache.ReloadAsync(Path, (_, _) => throw new InvalidOperationException("profile build failed"));
+
+        await reload.Should().ThrowAsync<InvalidOperationException>().WithMessage("profile build failed");
+        CallOf(await cache.GetValueAsync(Path).WaitAsync(Bound)).Should().Be(1);
+        loader.Calls.Should().Be(2, "the reload ran the loader; only its result was discarded");
+    }
+
+    [Fact]
+    public async Task A_reset_during_the_reload_discards_the_reloaded_value()
+    {
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        await cache.GetValueAsync(Path);
+        loader.Gate = true;
+
+        var reload = cache.ReloadAsync(Path);
+        await loader.WaitForCallsAsync(2);
+        cache.Reset(Path);
+        loader.Release(2);
+
+        var superseded = () => reload;
+        await superseded.Should().ThrowAsync<PathReloadSupersededException>();
+        loader.Gate = false;
+        CallOf(await cache.GetValueAsync(Path).WaitAsync(Bound)).Should().Be(3, "the reset's own load runs, not the stale reload");
+    }
+
+    [Fact]
+    public async Task Concurrent_triggers_run_at_most_two_reloads_and_late_callers_get_the_queued_outcome()
+    {
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        await cache.GetValueAsync(Path);
+        loader.Gate = true;
+        var reloader = new BifrostSchemaReloader(cache, new BifrostSchemaReloadOptions { MinInterval = TimeSpan.Zero });
+
+        var first = reloader.ReloadAsync();
+        await loader.WaitForCallsAsync(2);
+        var late = Enumerable.Range(0, 20).Select(_ => reloader.ReloadAsync()).ToArray();
+
+        loader.Release(2);
+        (await first.WaitAsync(Bound)).Succeeded.Should().BeTrue();
+        // The late callers wait for the queued reload, which reads the schema after they asked.
+        await loader.WaitForCallsAsync(3);
+        await Task.Delay(100);
+        loader.Calls.Should().Be(3, "the 20 late triggers share one queued reload");
+        late.Should().OnlyContain(t => !t.IsCompleted, "a caller that arrived mid-reload gets the queued reload's outcome");
+        CallOf(await cache.GetValueAsync(Path).WaitAsync(Bound)).Should().Be(2);
+
+        loader.Release(3);
+        var results = await Task.WhenAll(late).WaitAsync(Bound);
+        results.Should().OnlyContain(r => r.Succeeded);
+        CallOf(await cache.GetValueAsync(Path).WaitAsync(Bound)).Should().Be(3);
+        reloader.ReloadsStarted.Should().Be(2);
+        loader.Calls.Should().Be(3, "one first load plus at most two reloads for 21 triggers");
+    }
+
+    [Fact]
+    public async Task Reload_starts_are_spaced_by_the_minimum_interval()
+    {
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        await cache.GetValueAsync(Path);
+        var clock = new FakeTimeProvider();
+        // Far beyond the test's own wait budget: only the fake clock can release it.
+        var reloader = new BifrostSchemaReloader(cache,
+            new BifrostSchemaReloadOptions { MinInterval = TimeSpan.FromHours(1) }, clock);
+
+        (await reloader.ReloadAsync()).Succeeded.Should().BeTrue();
+        loader.Calls.Should().Be(2);
+
+        var second = reloader.ReloadAsync();
+        await Task.Delay(100);
+        loader.Calls.Should().Be(2, "a reload inside the minimum interval waits");
+        second.IsCompleted.Should().BeFalse();
+
+        clock.Advance(TimeSpan.FromMinutes(59));
+        await Task.Delay(100);
+        loader.Calls.Should().Be(2);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        (await second.WaitAsync(TimeSpan.FromSeconds(10))).Succeeded.Should().BeTrue();
+        loader.Calls.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task A_failed_reload_keeps_the_old_value_and_reports_the_failure()
+    {
+        var calls = 0;
+        var cache = new PathCache<Inputs>();
+        cache.AddLoader(Path, () => Interlocked.Increment(ref calls) == 1
+            ? Task.FromResult(new Inputs(new Dictionary<string, object?> { ["call"] = 1 }))
+            : Task.FromException<Inputs>(new InvalidOperationException("deadlocked schema read")));
+        var first = await cache.GetValueAsync(Path);
+        var reloader = new BifrostSchemaReloader(cache, new BifrostSchemaReloadOptions { MinInterval = TimeSpan.Zero });
+
+        var result = await reloader.ReloadAsync();
+
+        result.Succeeded.Should().BeFalse();
+        result.Error.Should().Be(BifrostSchemaReloader.FailedMessage);
+        result.Error.Should().NotContain("deadlocked", "the cause stays in the log");
+        (await cache.GetValueAsync(Path)).Should().BeSameAs(first);
+    }
+
+    [Theory]
+    [InlineData("/other")]
+    [InlineData(null)]
+    public void An_endpoint_that_names_no_single_registered_path_is_refused(string? endpoint)
+    {
+        var cache = new PathCache<Inputs>();
+        cache.AddLoader("/a", () => Task.FromResult(new Inputs(new Dictionary<string, object?>())));
+        cache.AddLoader("/b", () => Task.FromResult(new Inputs(new Dictionary<string, object?>())));
+        var reloader = new BifrostSchemaReloader(cache);
+
+        Action act = () => _ = reloader.ReloadAsync(endpoint);
+
+        act.Should().Throw<ArgumentException>();
+    }
+}

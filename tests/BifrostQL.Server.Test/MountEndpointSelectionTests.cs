@@ -7,6 +7,7 @@ using BifrostQL.Server.Pgwire;
 using BifrostQL.Server.Prometheus;
 using BifrostQL.Server.Resp;
 using BifrostQL.Server.S3;
+using BifrostQL.Server.SchemaReload;
 using BifrostQL.Server.Test.Ldap;
 using BifrostQL.Server.Test.Pgwire;
 using BifrostQL.Server.Test.Resp;
@@ -37,7 +38,7 @@ namespace BifrostQL.Server.Test;
 /// </summary>
 public sealed class MountEndpointSelectionTests : IAsyncLifetime
 {
-    public enum Mount { Blob, AppMetadata, Binary, Chat, S3, OData, Feeds, Prometheus, Pgwire, Resp, Ldap }
+    public enum Mount { Blob, AppMetadata, Binary, Chat, S3, OData, Feeds, Prometheus, Pgwire, Resp, Ldap, SchemaReload }
 
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"mount-endpoint-{Guid.NewGuid():N}.db");
     private IHost? _host;
@@ -155,6 +156,9 @@ public sealed class MountEndpointSelectionTests : IAsyncLifetime
                     case Mount.Prometheus:
                         app.UseBifrostPrometheus();
                         break;
+                    case Mount.SchemaReload:
+                        app.UseBifrostSchemaReload(o => o.GraphQlEndpoint = endpoint);
+                        break;
                 }
             });
         }).StartAsync();
@@ -171,6 +175,7 @@ public sealed class MountEndpointSelectionTests : IAsyncLifetime
     [InlineData(Mount.Pgwire, "*PgWireOptions.Endpoint*")]
     [InlineData(Mount.Resp, "*RespWireOptions.Endpoint*")]
     [InlineData(Mount.Ldap, "*LdapWireOptions.Endpoint*")]
+    [InlineData(Mount.SchemaReload, "*BifrostSchemaReloadEndpointOptions.GraphQlEndpoint*")]
     public async Task Mount_RefusesToStart_WhenSeveralEndpointsAreRegisteredAndNoneIsNamed(Mount mount, string message)
     {
         var start = () => StartAsync(mount, null, "/graphql", "/other");
@@ -190,6 +195,7 @@ public sealed class MountEndpointSelectionTests : IAsyncLifetime
     [InlineData(Mount.Pgwire)]
     [InlineData(Mount.Resp)]
     [InlineData(Mount.Ldap)]
+    [InlineData(Mount.SchemaReload)]
     public async Task Mount_RefusesToStart_WhenTheNamedEndpointIsNotRegistered(Mount mount)
     {
         // A single registered endpoint is exactly where the auth fallback masked the typo.
@@ -210,6 +216,7 @@ public sealed class MountEndpointSelectionTests : IAsyncLifetime
     [InlineData(Mount.Pgwire)]
     [InlineData(Mount.Resp)]
     [InlineData(Mount.Ldap)]
+    [InlineData(Mount.SchemaReload)]
     public async Task Mount_Starts_WhenItNamesARegisteredEndpoint_OnAMultiEndpointHost(Mount mount)
     {
         // Control for both refusals: a registered name (any case) mounts.
@@ -230,6 +237,7 @@ public sealed class MountEndpointSelectionTests : IAsyncLifetime
     [InlineData(Mount.Pgwire)]
     [InlineData(Mount.Resp)]
     [InlineData(Mount.Ldap)]
+    [InlineData(Mount.SchemaReload)]
     public async Task Mount_Starts_WhenNoneIsNamed_OnASingleEndpointHost(Mount mount)
     {
         // Null still selects the single registered endpoint (the binary mount's default).

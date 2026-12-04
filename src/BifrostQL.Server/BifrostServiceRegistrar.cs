@@ -220,6 +220,7 @@ namespace BifrostQL.Server
         /// </summary>
         public static void RegisterQueryIntentServices(IServiceCollection services)
         {
+            RegisterSchemaReloadServices(services);
             services.AddSingleton<IQueryIntentExecutor>(sp => new QueryIntentExecutor(
                 sp.GetRequiredService<PathCache<GraphQL.Inputs>>(),
                 sp.GetRequiredService<IQueryTransformerService>(),
@@ -238,6 +239,29 @@ namespace BifrostQL.Server
                     BifrostQL.Core.Modules.Chat.ChatCompletionOptions.FromConfiguration(
                         sp.GetRequiredService<IConfiguration>()),
                     sp.GetService<ILogger<BifrostQL.Core.Modules.Chat.AnthropicChatCompletionService>>()));
+        }
+
+        /// <summary>
+        /// Registers the schema reloader (<see cref="SchemaReload.IBifrostSchemaReloader"/>) every
+        /// reload trigger calls, its options (TryAdd, so a host registers its own first to tune
+        /// them), and the hosted listener for <c>schema-reload-channel</c>, which idles unless a
+        /// loaded model declares the key.
+        /// </summary>
+        public static void RegisterSchemaReloadServices(IServiceCollection services)
+        {
+            services.TryAddSingleton<SchemaReload.BifrostSchemaReloadOptions>();
+            services.TryAddSingleton<SchemaReload.IBifrostSchemaReloader>(sp => new SchemaReload.BifrostSchemaReloader(
+                sp.GetRequiredService<PathCache<GraphQL.Inputs>>(),
+                sp.GetRequiredService<SchemaReload.BifrostSchemaReloadOptions>(),
+                sp.GetService<TimeProvider>(),
+                sp.GetService<ILoggerFactory>()));
+            services.TryAddSingleton(sp => new SchemaReload.SchemaReloadChannelListener(
+                sp.GetRequiredService<PathCache<GraphQL.Inputs>>(),
+                sp.GetRequiredService<SchemaReload.IBifrostSchemaReloader>(),
+                sp.GetRequiredService<SchemaReload.BifrostSchemaReloadOptions>(),
+                sp.GetService<TimeProvider>(),
+                sp.GetService<ILogger<SchemaReload.SchemaReloadChannelListener>>()));
+            services.AddHostedService(sp => sp.GetRequiredService<SchemaReload.SchemaReloadChannelListener>());
         }
 
         /// <summary>

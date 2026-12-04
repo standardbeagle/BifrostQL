@@ -4,6 +4,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.MySql;
 using BifrostQL.Ngsql;
 using BifrostQL.Server;
+using BifrostQL.Server.SchemaReload;
 using BifrostQL.Sqlite;
 using BifrostQL.SqlServer;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -185,6 +186,12 @@ if (!string.IsNullOrWhiteSpace(devIdentity))
 // Authentication middleware is added by UseBifrostQL when auth is enabled (IsUsingAuth), so
 // it is not added a second time here — the earlier double UseAuthentication was redundant.
 app.UseBifrostQL();
+
+// POST /_schema-reload: reload the schema after a migration without a restart. Admin only:
+// the caller must hold the model's `policy-admin-role`, so a model that names none admits
+// nobody. BifrostQL:SchemaReload:Enabled = false leaves the path unmounted.
+if (app.Configuration.GetValue("BifrostQL:SchemaReload:Enabled", true))
+    app.UseBifrostSchemaReload();
 
 // LLM chat endpoints (opt-in): BifrostQL:Chat:Enabled = true. UseBifrostChat
 // fails fast at startup when no Anthropic api key is configured.

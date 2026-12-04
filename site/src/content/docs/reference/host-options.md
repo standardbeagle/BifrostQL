@@ -142,6 +142,7 @@ All methods below ship in the `BifrostQL.Server` NuGet package except `AddBifros
 | `UseBifrostQL` | `IApplicationBuilder` | `BifrostAuthGateScope gateScope` | Mounts the GraphQL endpoint and playground. With auth enabled, `gateScope` decides which requests the login gate (`UIAuthMiddleware.UseUiAuth`) covers: `BifrostAuthGateScope.AllRoutes` (the default) gates every request that reaches this point in the pipeline, the host's own routes included; `BifrostAuthGateScope.BifrostRoutes` gates only the GraphQL endpoint and the playground, so the host's other routes keep whatever authorization they declare. Choosing `BifrostRoutes` widens what an anonymous caller reaches: every host route must then carry its own authorization. With auth enabled and `JwtSettings` bound, it also maps the OIDC login's sign-out route, `POST {JwtSettings:SignOutPath}` (default `/auth/logout`), ahead of the login gate. |
 | `UseBifrostS3` | `IApplicationBuilder` |  | Mounts the opt-in S3-compatible HTTP endpoint when it has been enabled via `BifrostSetupOptions.AddS3Endpoint` / `BifrostMultiDbOptions.AddS3Endpoint`. A no-op when the endpoint was not enabled, so a host can call it unconditionally. |
 | `UseBifrostSavedObjects` | `IApplicationBuilder` | `Action<BifrostSavedObjectsOptions>? configure` | Adds the `/_saved-objects` CRUD middleware to the pipeline. Mount it after `UseBifrostQL()` / `UseBifrostEndpoints()`: a mount ahead of the authentication middleware they add sees every caller as anonymous. The auth requirement comes from `MountAuthRequirement` unless `BifrostSavedObjectsOptions.RequireAuth` overrides it. |
+| `UseBifrostSchemaReload` | `IApplicationBuilder` | `Action<BifrostSchemaReloadEndpointOptions>? configure` | Mounts `POST /_schema-reload`, the admin-only trigger that reloads the schema without restarting the host (see `SchemaReload.IBifrostSchemaReloader`). Mount it after `UseBifrostQL()` / `UseBifrostEndpoints()`: a mount ahead of the authentication they add sees every caller as anonymous, and is refused. Refuses to mount when `BifrostSchemaReloadEndpointOptions.GraphQlEndpoint` cannot name one registered endpoint. |
 | `UseBifrostSpa` | `IApplicationBuilder` | `Action<BifrostSpaOptions>? configure` | Serves static SPA assets and adds an `index.html` route fallback that does not shadow GraphQL, the GraphQL playground, health, or `/api` routes. Call after `UseBifrostQL` so the GraphQL endpoint is registered first. |
 | `UseUiAuth` | `IApplicationBuilder` |  | The login gate `UseBifrostQL` installs when auth is on. An unauthenticated API caller (bearer token or JSON request) gets 401; a browser is sent to the OIDC login. Authenticated requests continue. |
 <!-- generated:end registration-methods -->
@@ -280,6 +281,26 @@ Namespace `BifrostQL.Server`. Options for the `/_saved-objects` CRUD endpoint. A
 | `RequireAuth` | `bool?` | — | Overrides whether a caller must present an identity that projects to a non-empty Bifrost user context (otherwise 401). Null (the default) inherits the requirement from `MountAuthRequirement`: the endpoint `BifrostSavedObjectsOptions.GraphQlEndpoint` selects (required unless it sets `DisableAuth`), and required when no endpoint is registered. |
 | `MaxRequestBodyBytes` | `int` | `524288` | Largest PUT body read, in received bytes (default 512 KiB: twice the 256 KB definition cap, leaving room for the envelope). A larger body is refused with 413 before it is buffered, so the definition cap is not the first bound a request meets. |
 | `GraphQlEndpoint` | `string?` | — | The registered GraphQL endpoint path whose model names the tenant claim (`tenant-context-key`) the owner partition is keyed by, and whose auth requirement the mount inherits. Null selects the single registered endpoint. With several registered and none named, or a path no endpoint is registered under, `UseBifrostSavedObjects` refuses to mount rather than guess. |
+
+### `BifrostSchemaReloadEndpointOptions`
+
+Namespace `BifrostQL.Server.SchemaReload`. Options for the `POST /_schema-reload` trigger.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `Path` | `string` | `/_schema-reload` | The path the trigger answers on. Default `/_schema-reload`. |
+| `GraphQlEndpoint` | `string?` | — | The registered GraphQL endpoint path this trigger reloads, and whose `policy-admin-role` gates it. Null selects the single registered endpoint. With several registered, mount the trigger once per endpoint, each at its own path. |
+
+### `BifrostSchemaReloadOptions`
+
+Namespace `BifrostQL.Server.SchemaReload`. Tuning for schema reloads and the PostgreSQL reload channel listener.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `MinInterval` | `TimeSpan` | `2 s` | Least time between the starts of two reloads of one endpoint (default 2 seconds), so a burst of notifications cannot keep the host rebuilding. A request that arrives sooner waits for the interval, coalesced with every other request made meanwhile. |
+| `ReconnectInitialDelay` | `TimeSpan` | `1 s` | First wait before the channel listener reconnects after a lost connection (default 1 second). Doubles per failed attempt. |
+| `ReconnectMaxDelay` | `TimeSpan` | `1 min` | Longest wait between the channel listener's reconnect attempts (default 1 minute). |
+| `ListenerKeepAlive` | `TimeSpan` | `30 s` | Longest silence before the channel listener probes its connection (default 30 seconds). |
 
 ### `BifrostSpaOptions`
 

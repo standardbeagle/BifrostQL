@@ -133,6 +133,12 @@ namespace BifrostQL.Server.Test.Resp
         /// <summary>All SQL the pipeline generated for a table (parameter placeholders, never inlined values).</summary>
         public string CapturedSql(string table) => string.Join("\n---\n", _sqlCapture.SqlFor(table));
 
+        /// <summary>The endpoint stack's services (the schema reloader, the intent executors).</summary>
+        public IServiceProvider Services => _host.Services;
+
+        /// <summary>Runs <paramref name="sql"/> against the shared in-memory database (a migration).</summary>
+        public Task ExecAsync(string sql) => Exec(sql);
+
         private async Task Exec(string sql)
         {
             await using var cmd = new SqliteCommand(sql, _keepAlive);

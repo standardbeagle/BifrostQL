@@ -1,0 +1,237 @@
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
+using GraphQL;
+using Microsoft.Extensions.Hosting;
+
+namespace BifrostQL.Server.SchemaReload
+{
+    /// <summary>
+    /// Listens on each endpoint's <c>schema-reload-channel</c> and reloads that endpoint on every
+    /// notification. It never loads a model itself: it watches <see cref="PathCache{T}.Published"/>,
+    /// so an endpoint starts listening once its model has loaded (on its first request), and a
+    /// reload that changes or removes the channel restarts or stops the listen. An instance that
+    /// has not loaded a model has nothing stale to reload.
+    /// <para>Each listen runs on a dedicated connection. When the connection is lost it reconnects
+    /// with exponential backoff (<see cref="BifrostSchemaReloadOptions.ReconnectInitialDelay"/> up to
+    /// <see cref="BifrostSchemaReloadOptions.ReconnectMaxDelay"/>) and, once listening again, reloads
+    /// once, because a notification sent while it was away is lost.</para>
+    /// </summary>
+    internal sealed class SchemaReloadChannelListener : IHostedService, IDisposable
+    {
+        private readonly PathCache<Inputs> _endpoints;
+        private readonly IBifrostSchemaReloader _reloader;
+        private readonly BifrostSchemaReloadOptions _options;
+        private readonly TimeProvider _time;
+        private readonly ILogger<SchemaReloadChannelListener>? _logger;
+        private readonly object _gate = new();
+        private readonly Dictionary<string, Listen> _listens = new(StringComparer.Ordinal);
+        private readonly CancellationTokenSource _stopping = new();
+        private bool _started;
+
+        public SchemaReloadChannelListener(
+            PathCache<Inputs> endpoints, IBifrostSchemaReloader reloader, BifrostSchemaReloadOptions options,
+            TimeProvider? time = null, ILogger<SchemaReloadChannelListener>? logger = null)
+        {
+            _endpoints = endpoints ?? throw new ArgumentNullException(nameof(endpoints));
+            _reloader = reloader ?? throw new ArgumentNullException(nameof(reloader));
+            _options = options ?? throw new ArgumentNullException(nameof(options));
+            _time = time ?? TimeProvider.System;
+            _logger = logger;
+        }
+
+        private sealed record Listen(string Channel, CancellationTokenSource Stop, Task Loop);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            lock (_gate)
+            {
+                // Registered once per registrar call; a host that composes two only starts once.
+                if (_started)
+                    return Task.CompletedTask;
+                _started = true;
+            }
+            _endpoints.Published += OnPublished;
+            // A model that loaded before the host started (a warm-up) is picked up here.
+            foreach (var path in _endpoints.Paths)
+                if (_endpoints.TryGetLoaded(path, out var inputs))
+                    OnPublished(path, inputs);
+            return Task.CompletedTask;
+        }
+
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            _endpoints.Published -= OnPublished;
+            Task[] loops;
+            lock (_gate)
+            {
+                _started = false;
+                loops = _listens.Values.Select(l => l.Loop).ToArray();
+                _listens.Clear();
+                // A host stops a hosted service once per registration, and may do so after the
+                // container disposed the singleton: the stop is then already done.
+                if (_disposed != 0)
+                    return;
+                _stopping.Cancel();
+            }
+            try
+            {
+                await Task.WhenAll(loops).WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // Host shutdown timed out; the loops end with the process.
+            }
+        }
+
+        /// <summary>The channel <paramref name="path"/> is listening on, or null (tests).</summary>
+        internal string? ChannelOf(string path)
+        {
+            lock (_gate)
+                return _listens.TryGetValue(path, out var listen) ? listen.Channel : null;
+        }
+
+        private void OnPublished(string path, Inputs inputs)
+        {
+            string? channel;
+            IDbNotificationListener? source;
+            try
+            {
+                var model = inputs.TryGetValue("model", out var m) ? m as IDbModel : null;
+                channel = model is null ? null : SchemaReloadChannel.FromModel(model);
+                source = inputs.TryGetValue("connFactory", out var f) && f is IDbConnFactory factory
+                    ? factory.NotificationListener
+                    : null;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Model load validates the key, so only a hand-built model gets here.
+                BifrostErrorSink.ServerFault("schema reload channel unavailable",
+                    $"Endpoint '{path}' declares an invalid schema-reload-channel; not listening.",
+                    nameof(SchemaReloadChannelListener), ex);
+                channel = null;
+                source = null;
+            }
+
+            lock (_gate)
+            {
+                if (!_started || _disposed != 0)
+                    return;
+                _listens.TryGetValue(path, out var running);
+                if (running is not null && string.Equals(running.Channel, channel, StringComparison.Ordinal))
+                    return;
+                if (running is not null)
+                {
+                    running.Stop.Cancel();
+                    _listens.Remove(path);
+                }
+                if (channel is null)
+                    return;
+                if (source is null)
+                {
+                    BifrostErrorSink.ServerFault("schema reload channel unavailable",
+                        $"Endpoint '{path}' declares schema-reload-channel '{channel}', but its database provider has no notification listener; not listening.",
+                        nameof(SchemaReloadChannelListener));
+                    return;
+                }
+                var stop = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+                var loop = Task.Run(() => ListenLoopAsync(path, channel, source, stop.Token));
+                _listens[path] = new Listen(channel, stop, loop);
+            }
+        }
+
+        private async Task ListenLoopAsync(string path, string channel, IDbNotificationListener source, CancellationToken stop)
+        {
+            var failures = 0;
+            var connectedBefore = false;
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await source.ListenAsync(channel,
+                        onListening: () =>
+                        {
+                            _logger?.LogInformation(
+                                "Listening on schema reload channel {Channel} for endpoint {Endpoint}.", channel, path);
+                            failures = 0;
+                            // A NOTIFY sent while disconnected is lost: reload once to catch up.
+                            // Not awaited, so the connection is waiting for the next NOTIFY while
+                            // the reload runs.
+                            if (connectedBefore)
+                                _ = ReloadAsync(path, "reconnected");
+                            connectedBefore = true;
+                            return Task.CompletedTask;
+                        },
+                        onNotification: () => _ = ReloadAsync(path, "notification"),
+                        _options.ListenerKeepAlive, stop);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex,
+                        "Schema reload channel {Channel} for endpoint {Endpoint} lost its connection; reconnecting.",
+                        channel, path);
+                }
+                // A listen that returned or threw counts as a lost connection, so the next
+                // successful subscribe reloads.
+                connectedBefore = true;
+
+                var delay = Backoff(failures++);
+                try
+                {
+                    await Task.Delay(delay, _time, stop);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }
+
+        private TimeSpan Backoff(int failures)
+        {
+            var initial = _options.ReconnectInitialDelay;
+            var max = _options.ReconnectMaxDelay < initial ? initial : _options.ReconnectMaxDelay;
+            var factor = Math.Pow(2, Math.Min(failures, 30));
+            var ticks = Math.Min(initial.Ticks * factor, max.Ticks);
+            return TimeSpan.FromTicks((long)ticks);
+        }
+
+        private async Task ReloadAsync(string path, string trigger)
+        {
+            try
+            {
+                var result = await _reloader.ReloadAsync(path);
+                if (!result.Succeeded)
+                    _logger?.LogWarning("Schema reload on {Trigger} for endpoint {Endpoint} failed; the previous schema is still served.",
+                        trigger, path);
+            }
+            catch (Exception ex)
+            {
+                BifrostErrorSink.ServerFault(BifrostSchemaReloader.FailedMessage,
+                    $"Schema reload on {trigger} for endpoint '{path}' threw.", nameof(SchemaReloadChannelListener), ex);
+            }
+        }
+
+        private int _disposed;
+
+        /// <summary>
+        /// Stops every listen. Idempotent: the container disposes the instance once as the
+        /// singleton and once as the hosted service it also returned.
+        /// </summary>
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed != 0)
+                    return;
+                _disposed = 1;
+                _stopping.Cancel();
+            }
+            _stopping.Dispose();
+        }
+    }
+}

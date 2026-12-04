@@ -1,0 +1,231 @@
+using BifrostQL.Core.Model;
+using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Schema;
+using BifrostQL.Server.SchemaReload;
+using FluentAssertions;
+using GraphQL;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using Xunit;
+
+namespace BifrostQL.Server.Test.SchemaReload;
+
+/// <summary>
+/// The <c>schema-reload-channel</c> listener against a notification source the test drives:
+/// a notification reloads, a lost connection reconnects only after the backoff on the injected
+/// clock, and a reconnect reloads once because a notification may have been missed. The real
+/// PostgreSQL <c>LISTEN</c> runs in <c>SchemaReloadIntegrationTests</c>.
+/// </summary>
+public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
+{
+    private const string Path = "/graphql";
+
+    private readonly FakeNotificationSource _source = new();
+    private readonly CountingClock _clock = new();
+    private PathCache<Inputs> _cache = null!;
+    private SchemaReloadChannelListener _listener = null!;
+    private int _loads;
+    private string? _channel = "bifrost_schema";
+
+    public async Task InitializeAsync()
+    {
+        _cache = new PathCache<Inputs>();
+        _cache.AddLoader(Path, () =>
+        {
+            Interlocked.Increment(ref _loads);
+            return Task.FromResult(NewInputs(_channel));
+        });
+        var options = new BifrostSchemaReloadOptions
+        {
+            MinInterval = TimeSpan.Zero,
+            // Far beyond the test's wait budget: only the fake clock can end a backoff.
+            ReconnectInitialDelay = TimeSpan.FromMinutes(10),
+            ReconnectMaxDelay = TimeSpan.FromHours(10),
+        };
+        var reloader = new BifrostSchemaReloader(_cache, options);
+        _listener = new SchemaReloadChannelListener(_cache, reloader, options, _clock);
+        await _listener.StartAsync(CancellationToken.None);
+        await _cache.GetValueAsync(Path);
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _listener.StopAsync(CancellationToken.None);
+        _listener.Dispose();
+    }
+
+    private Inputs NewInputs(string? channel)
+    {
+        var model = Substitute.For<IDbModel>();
+        model.GetMetadataValue(MetadataKeys.Model.SchemaReloadChannel).Returns(channel);
+        model.Dialect.Returns((ISqlDialect?)null);
+        model.Tables.Returns(Array.Empty<IDbTable>());
+        model.HiddenTables.Returns(Array.Empty<IDbTable>());
+        model.Metadata.Returns(new Dictionary<string, object?>());
+        var factory = Substitute.For<IDbConnFactory>();
+        factory.NotificationListener.Returns(_source);
+        return new Inputs(new Dictionary<string, object?> { ["model"] = model, ["connFactory"] = factory });
+    }
+
+    [Fact]
+    public async Task A_loaded_model_that_declares_a_channel_is_listened_on()
+    {
+        var connection = await _source.NextConnectionAsync();
+
+        connection.Channel.Should().Be("bifrost_schema");
+        _listener.ChannelOf(Path).Should().Be("bifrost_schema");
+        _loads.Should().Be(1, "subscribing reloads nothing on the first connection");
+    }
+
+    [Fact]
+    public async Task A_notification_reloads_the_endpoint()
+    {
+        var connection = await _source.NextConnectionAsync();
+
+        connection.Notify();
+
+        await WaitForAsync(() => _loads == 2);
+    }
+
+    [Fact]
+    public async Task A_lost_connection_reconnects_after_the_backoff_and_reloads_once()
+    {
+        var first = await _source.NextConnectionAsync();
+
+        first.Drop();
+        await WaitForAsync(() => _clock.Timers == 1);
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        await Task.Delay(200);
+        _source.Connections.Should().Be(1, "no reconnect before the backoff elapses");
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await _source.NextConnectionAsync();
+        await WaitForAsync(() => _loads == 2);
+        await Task.Delay(200);
+        _loads.Should().Be(2, "one catch-up reload per reconnect");
+    }
+
+    [Fact]
+    public async Task Failed_reconnects_back_off_exponentially()
+    {
+        var first = await _source.NextConnectionAsync();
+        _source.FailNextConnects = 1;
+
+        first.Drop();
+        await WaitForAsync(() => _clock.Timers == 1);
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        await WaitForAsync(() => _source.Attempts == 2 && _clock.Timers == 2);
+        // The failed attempt doubles the wait to 20 minutes.
+        _clock.Advance(TimeSpan.FromMinutes(19));
+        await Task.Delay(200);
+        _source.Attempts.Should().Be(2);
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await _source.NextConnectionAsync();
+        await WaitForAsync(() => _loads == 2);
+    }
+
+    [Fact]
+    public async Task A_reload_that_removes_the_channel_stops_listening()
+    {
+        var connection = await _source.NextConnectionAsync();
+        _channel = null;
+
+        connection.Notify();
+
+        await WaitForAsync(() => _listener.ChannelOf(Path) is null);
+        await connection.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task A_host_may_stop_the_listener_again_after_disposing_it()
+    {
+        // The registrar's hosted-service registration repeats per AddBifrostQL call, and a host
+        // stops each one, possibly after the container disposed the shared singleton.
+        await _source.NextConnectionAsync();
+        await _listener.StopAsync(CancellationToken.None);
+        _listener.Dispose();
+
+        var again = async () => await _listener.StopAsync(CancellationToken.None);
+
+        await again.Should().NotThrowAsync();
+        _listener.Dispose();
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!condition())
+            await Task.Delay(10, timeout.Token);
+    }
+
+    /// <summary>A fake clock that counts the timers armed on it, so a test advances only once the backoff waits.</summary>
+    private sealed class CountingClock : FakeTimeProvider
+    {
+        private int _timers;
+        public int Timers => Volatile.Read(ref _timers);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Increment(ref _timers);
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    private sealed class FakeConnection
+    {
+        private readonly Action _onNotification;
+        private readonly TaskCompletionSource _dropped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public FakeConnection(string channel, Action onNotification)
+        {
+            Channel = channel;
+            _onNotification = onNotification;
+        }
+
+        public string Channel { get; }
+        public Task DroppedTask => _dropped.Task;
+        public TaskCompletionSource StoppedSource { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task Stopped => StoppedSource.Task;
+        public void Notify() => _onNotification();
+        public void Drop() => _dropped.TrySetException(new IOException("connection lost"));
+    }
+
+    private sealed class FakeNotificationSource : IDbNotificationListener
+    {
+        private readonly System.Threading.Channels.Channel<FakeConnection> _opened =
+            System.Threading.Channels.Channel.CreateUnbounded<FakeConnection>();
+        private int _connections;
+        private int _attempts;
+
+        public int Connections => Volatile.Read(ref _connections);
+        public int Attempts => Volatile.Read(ref _attempts);
+        public int FailNextConnects { get; set; }
+
+        public async Task<FakeConnection> NextConnectionAsync()
+            => await _opened.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+        public async Task ListenAsync(
+            string channel, Func<Task> onListening, Action onNotification, TimeSpan keepAlive, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _attempts);
+            if (FailNextConnects > 0)
+            {
+                FailNextConnects--;
+                throw new IOException("connection refused");
+            }
+            Interlocked.Increment(ref _connections);
+            var connection = new FakeConnection(channel, onNotification);
+            try
+            {
+                await onListening();
+                _opened.Writer.TryWrite(connection);
+                await connection.DroppedTask.WaitAsync(cancellationToken);
+            }
+            finally
+            {
+                connection.StoppedSource.TrySetResult();
+            }
+        }
+    }
+}

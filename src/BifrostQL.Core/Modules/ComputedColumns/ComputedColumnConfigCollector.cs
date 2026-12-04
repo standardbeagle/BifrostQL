@@ -153,7 +153,7 @@ public static class ComputedColumnConfigCollector
             return;
         }
         var dependencies = RowCapabilityProvider.DependencyColumns(policy);
-        if (dependencies.Count == 0)
+        if (dependencies.Count == 0 && !WriteScope.AppliesTo(table))
             return;
 
         result.Add(new ComputedColumnDefinition(

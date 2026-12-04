@@ -35,6 +35,19 @@ namespace BifrostQL.Core.QueryModel
             ComputedColumn = computedColumn;
         }
 
+        /// <summary>
+        /// A per-row boolean the read projects as <c>CASE WHEN (predicate) THEN 1 ELSE 0 END</c>
+        /// under <paramref name="alias"/>, for a provider computed column to read (the write
+        /// scope behind <c>_can</c>). <paramref name="render"/> takes the dialect, the query's
+        /// parameter collection (every value binds there) and the table alias the statement
+        /// reads the table under (null at the root).
+        /// </summary>
+        internal static GqlObjectColumn ProjectedPredicate(string alias, Func<ISqlDialect, SqlParameterCollection, string?, string> render)
+            => new(alias) { PredicateRenderer = render };
+
+        /// <summary>Set only by <see cref="ProjectedPredicate"/>.</summary>
+        internal Func<ISqlDialect, SqlParameterCollection, string?, string>? PredicateRenderer { get; private init; }
+
         public string DbDbName { get; init; }
         public string GraphQlDbName { get; init; }
         public AggregateOperationType? AggregateType { get; init; }
@@ -51,6 +64,8 @@ namespace BifrostQL.Core.QueryModel
         public string ToSelectSql(IDbModel model, IDbTable table, ISqlDialect dialect, SqlParameterCollection parameters, string? tableAlias = null, bool useAsKeyword = false)
         {
             var aliasSeparator = useAsKeyword ? " AS " : " ";
+            if (PredicateRenderer is not null)
+                return $"CASE WHEN ({PredicateRenderer(dialect, parameters, tableAlias)}) THEN 1 ELSE 0 END{aliasSeparator}{dialect.EscapeIdentifier(GraphQlDbName)}";
 #pragma warning disable CS0618 // deprecated raw-SQL kind stays functional (admin-gated at config-collection)
             if (ComputedColumn is { Kind: ComputedColumnKind.Sql } sqlComputed)
                 return $"{sqlComputed.RenderSqlExpression(table, dialect, tableAlias)}{aliasSeparator}{dialect.EscapeIdentifier(GraphQlDbName)}";

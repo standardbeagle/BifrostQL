@@ -1,16 +1,26 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.ComputedColumns;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
 
 /// <summary>
 /// Computes per-row update and delete capability for tables carrying a row scope
-/// (<c>policy-row-scope</c>) and/or a self deny (<c>policy-self-deny</c>). The answer
-/// composes the same three rules the mutation path enforces: the table's action
-/// allow-list, the row-scope match (or its admin / exempt-grant / role bypass), and
-/// the self-deny refusal of the caller's own row, which no bypass lifts.
+/// (<c>policy-row-scope</c>), a self deny (<c>policy-self-deny</c>) and/or a write scope
+/// (<c>policy-write-scope</c>). The answer composes the same rules the mutation path
+/// enforces: the table's action allow-list, the row-scope match (or its admin /
+/// exempt-grant / role bypass), the self-deny refusal of the caller's own row, which no
+/// bypass lifts, and the write scope over the stored row (or its admin / exempt-grant
+/// bypass, <see cref="WriteScope.Binds"/>).
+///
+/// <para>The write scope is SQL (membership subqueries), so it is not evaluated here: the
+/// read projects it into the row's own statement as one <c>CASE WHEN</c> per row
+/// (<see cref="ProjectPredicates"/>), rendered by the same <see cref="WriteScope.Render"/>
+/// over the stored row that the write path ANDs onto an update or delete. The provider reads
+/// that value. A row without it (a key missing from the caller's context, a read path that
+/// did not project it) answers false.</para>
 /// </summary>
 public sealed class RowCapabilityProvider : IComputedColumnProvider
 {
@@ -21,6 +31,9 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
     /// An inline `{ ... }` literal here is not GraphQL SDL and broke every row-scoped table's schema.
     /// </summary>
     public const string FieldType = "RowCapabilities!";
+
+    /// <summary>The projected write-scope value's column name: engine-only, never a selectable field.</summary>
+    internal const string WriteScopeColumn = "__bifrost_can_write_scope";
 
     private static readonly RowCapabilities Denied = new(false, false);
 
@@ -59,17 +72,57 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
 
         var scoped = RowScopeCompiler.TryParse(policy.RowScopeExpression, out var scope);
         var selfDeny = policy.SelfDenyColumns.Count > 0;
-        if (!scoped && !selfDeny)
+        var writeScoped = WriteScope.AppliesTo(context.Table);
+        if (!scoped && !selfDeny && !writeScoped)
             return new ValueTask<object?>(Denied);
 
         var identity = PolicyIdentity.FromUserContext(context.UserContext);
+        var inWriteScope = !writeScoped || !WriteScope.Binds(context.Table, context.UserContext)
+            || ProjectedTrue(context, WriteScopeColumn);
         var update = _evaluator.CanAct(policy, PolicyAction.Update, identity).Allowed
             && !(selfDeny && SelfDenied(context, policy))
-            && (!scoped || WithinScope(context, policy, scope, identity));
+            && (!scoped || WithinScope(context, policy, scope, identity))
+            && inWriteScope;
         var delete = _evaluator.CanAct(policy, PolicyAction.Delete, identity).Allowed
-            && (!scoped || WithinScope(context, policy, scope, identity));
+            && (!scoped || WithinScope(context, policy, scope, identity))
+            && inWriteScope;
         return new ValueTask<object?>(new RowCapabilities(update, delete));
     }
+
+    /// <summary>
+    /// Adds to <paramref name="query"/> the per-row predicates its <c>_can</c> reads, for the
+    /// caller in <paramref name="userContext"/>: the write scope over the stored row when it binds
+    /// the caller. Called once per query node by the read transformers (which hold the caller's
+    /// context), before the statement is built; replaces any earlier projection on the node. A
+    /// scope that cannot be evaluated for this caller (a missing or null key) adds nothing, so the
+    /// row answers false rather than the read failing.
+    /// </summary>
+    internal static void ProjectPredicates(GqlObjectQuery query, IDbModel model, IDictionary<string, object?> userContext)
+    {
+        query.ProjectedPredicates.RemoveAll(c => c.GraphQlDbName == WriteScopeColumn);
+        var table = query.DbTable;
+        if (!query.ScalarColumns.Any(c => c.ComputedColumn is { Kind: ComputedColumnKind.Provider, ExpressionOrProvider: ProviderName })
+            || !WriteScope.Binds(table, userContext))
+            return;
+
+        IReadOnlyList<ResolvedWriteScopeTerm> terms;
+        IReadOnlyList<IReadOnlyList<object>> values;
+        try
+        {
+            terms = WriteScope.Resolve(model, table);
+            values = WriteScope.ContextValues(model, table, terms, userContext);
+        }
+        catch (Exception ex) when (ex is BifrostExecutionError or InvalidOperationException)
+        {
+            return;
+        }
+        query.ProjectedPredicates.Add(GqlObjectColumn.ProjectedPredicate(WriteScopeColumn,
+            (dialect, parameters, alias) => WriteScope.Render(terms, values, WriteScope.StoredRowOf(alias), dialect, parameters)));
+    }
+
+    private static bool ProjectedTrue(ComputedColumnContext context, string column)
+        => context.Row.TryGetValue(column, out var value) && value is not null and not DBNull
+           && Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture) == 1;
 
     /// <summary>
     /// The self-deny rule narrows update only, and the admin bypass is deliberately not

@@ -215,6 +215,44 @@ public sealed class WriteScopeTests
             $"SELECT CASE WHEN ({updated}) THEN 1 ELSE 0 END FROM {dialect.TableReference(schema, "time_entries")};", flavor);
     }
 
+    [Theory]
+    [MemberData(nameof(AllDialects))]
+    public void CanProjection_IsTheStoredRowPredicate_QualifiedByTheReadsAlias(ISqlDialect dialect, string schema, SqlFlavor flavor)
+    {
+        var model = Model(schema);
+        var table = model.GetTableFromDbName("time_entries");
+        var terms = WriteScope.Resolve(model, table);
+        var values = WriteScope.ContextValues(model, table, terms, Caller(7));
+        string Q(string id) => dialect.EscapeIdentifier(id);
+        var tableRef = dialect.TableReference(schema, "time_entries");
+
+        // The guard's stored-row predicate and the projection render through one builder.
+        var guardParameters = new SqlParameterCollection();
+        var stored = WriteScope.Render(terms, values, WriteScope.StoredRow, dialect, guardParameters);
+
+        // The column the read adds for a node selecting _can (RowCapabilityProvider.ProjectPredicates).
+        var can = BifrostQL.Core.Modules.ComputedColumns.ComputedColumnConfigCollector.FromTable(table)
+            .Single(c => c.Name == RowCapabilityProvider.FieldName);
+        var query = new GqlObjectQuery { DbTable = table, ScalarColumns = { new GqlObjectColumn(can, can.Name) } };
+        RowCapabilityProvider.ProjectPredicates(query, model, Caller(7));
+        var column = query.ProjectedPredicates.Should().ContainSingle().Subject;
+        column.GraphQlDbName.Should().Be(RowCapabilityProvider.WriteScopeColumn);
+
+        foreach (var alias in new[] { null, "b" })
+        {
+            var parameters = new SqlParameterCollection();
+            var select = column.ToSelectSql(model, table, dialect, parameters, alias, useAsKeyword: true);
+
+            var target = alias is null ? Q("person_id") : $"{Q("b")}.{Q("person_id")}";
+            select.Should().StartWith($"CASE WHEN (({target} = @p0) OR ({target} IN (SELECT ");
+            select.Should().EndWith($") THEN 1 ELSE 0 END AS {Q(RowCapabilityProvider.WriteScopeColumn)}");
+            if (alias is null)
+                select.Should().Be($"CASE WHEN ({stored}) THEN 1 ELSE 0 END AS {Q(RowCapabilityProvider.WriteScopeColumn)}");
+            parameters.Parameters.Select(p => p.Value).Should().Equal(guardParameters.Parameters.Select(p => p.Value));
+            SqlSyntax.AssertValid($"SELECT {select} FROM {tableRef}{(alias is null ? "" : " " + Q(alias))};", flavor);
+        }
+    }
+
     // ---- the inserted row's key ---------------------------------------------------------------
 
     private static IDbTable KeyTable(bool identity, params string[] keys)

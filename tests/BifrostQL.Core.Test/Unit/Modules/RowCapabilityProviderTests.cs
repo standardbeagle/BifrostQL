@@ -167,6 +167,34 @@ public sealed class RowCapabilityProviderTests
     }
 
     [Fact]
+    public void Collector_EmitsCanForAWriteScopedTable_WithNoOtherPolicy()
+    {
+        ComputedColumnConfigCollector.FromTable(TestTable("policy-write-scope: user_id = {user_id}"))
+            .Should().ContainSingle(c => c.Name == RowCapabilityProvider.FieldName);
+    }
+
+    [Fact]
+    public async Task Provider_WriteScope_ReadsTheProjectedPredicate_AndFailsClosedWithoutIt()
+    {
+        var table = TestTable("policy-write-scope: user_id = {user_id}; policy-write-scope-exempt: time.edit_others");
+        var provider = new RowCapabilityProvider();
+        IReadOnlyDictionary<string, object?> Projected(object? value)
+            => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["user_id"] = 2L, [RowCapabilityProvider.WriteScopeColumn] = value,
+            };
+
+        (await Compute(provider, table, Projected(1), Caller(userId: 1))).Should().Be(new RowCapabilities(true, true));
+        (await Compute(provider, table, Projected(0), Caller(userId: 1))).Should().Be(new RowCapabilities(false, false));
+        (await Compute(provider, table, Projected(null), Caller(userId: 1))).Should().Be(new RowCapabilities(false, false));
+        (await Compute(provider, table, Row(user: 1), Caller(userId: 1)))
+            .Should().Be(new RowCapabilities(false, false), "no projection: the row is never judged in C#, so it is not capable");
+        // Exempt: the scope does not bind, so no projection is needed.
+        (await Compute(provider, table, Row(user: 2), Caller(userId: 1, grants: "time.edit_others")))
+            .Should().Be(new RowCapabilities(true, true));
+    }
+
+    [Fact]
     public void Collector_EmitsNothingForATableWithoutPolicy()
     {
         ComputedColumnConfigCollector.FromTable(TestTable(""))

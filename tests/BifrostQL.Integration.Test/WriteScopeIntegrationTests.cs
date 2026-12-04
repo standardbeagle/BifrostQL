@@ -301,6 +301,14 @@ public sealed class WriteScopeIntegrationTests
     }
 
     [SkippableFact]
+    public async Task Postgres_Can_AgreesWithTheWrite_InScope_OutOfScope_Exempt_Nested_AndFailsClosed()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = (await PgAsync())!;
+        await AssertCanAgreesWithTheWrite(host, annManages: 2);
+    }
+
+    [SkippableFact]
     public async Task Postgres_TheMutationIntentExecutor_IsScopedToo()
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
@@ -429,6 +437,14 @@ public sealed class WriteScopeIntegrationTests
     }
 
     [SkippableFact]
+    public async Task SqlServer_Can_AgreesWithTheWrite_InScope_OutOfScope_Exempt_Nested_AndFailsClosed()
+    {
+        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        await using var host = await SqlAsync();
+        await AssertCanAgreesWithTheWrite(host, annManages: 1);
+    }
+
+    [SkippableFact]
     public async Task SqlServer_TheMutationIntentExecutor_IsScopedToo()
     {
         Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
@@ -442,6 +458,80 @@ public sealed class WriteScopeIntegrationTests
     private static readonly Caller Ann = new("ann", "ann@example.com");
     private static readonly Caller Dan = new("dan", "dan@example.com");
     private static readonly Caller Eve = new("eve", "eve@example.com");
+
+    /// <summary>
+    /// <c>_can</c> on a write-scoped table says what the write then does, row by row: ann's rows
+    /// #1-#3 are in scope (one per term) and #4 is not; eve's exempt grant reaches #4. A joined
+    /// read (<c>project_people → task_notes</c>, the table read under an alias) answers the same
+    /// way. A key the caller's context lacks (<c>memos</c>' <c>team_id</c>) and a <c>managed</c>
+    /// value that misses the row (dan's: an empty array on Postgres, his own id on SQL Server)
+    /// answer false, not an error, and the write is refused. <paramref name="annManages"/> is the
+    /// person ann's <c>managed</c> context value holds on this engine.
+    /// </summary>
+    private static async Task AssertCanAgreesWithTheWrite(Host host, int annManages)
+    {
+        await host.ScalarAsync("INSERT INTO task_notes (project_people_id, project_id, body) VALUES (1, 10, 'managed'), (2, 20, 'member')");
+        await host.ScalarAsync("INSERT INTO memos (person_id, body) VALUES (1, 'memo')");
+        await host.ScalarAsync($"INSERT INTO reviews (person_id, body) VALUES ({annManages}, 'review')");
+
+        async Task<Dictionary<long, (bool Update, bool Delete)>> Can(string query, Caller caller, params string[] path)
+        {
+            var (_, body) = await host.QueryAsync(query, caller);
+            body.RootElement.TryGetProperty("errors", out _).Should().BeFalse(body.RootElement.GetRawText());
+            IEnumerable<JsonElement> rows = new[] { body.RootElement.GetProperty("data") };
+            foreach (var step in path)
+                rows = rows.SelectMany(r => r.GetProperty(step) is { ValueKind: JsonValueKind.Array } a
+                    ? a.EnumerateArray().ToArray()
+                    : new[] { r.GetProperty(step) });
+            return rows.ToDictionary(r => r.GetProperty("id").GetInt64(), r =>
+                (r.GetProperty("_can").GetProperty("update").GetBoolean(), r.GetProperty("_can").GetProperty("delete").GetBoolean()));
+        }
+        async Task<bool> Writes(string mutation, Caller caller)
+        {
+            var (_, body) = await host.QueryAsync(mutation, caller);
+            if (!body.RootElement.TryGetProperty("errors", out var errors))
+                return true;
+            errors[0].GetProperty("extensions").GetProperty("code").GetString()
+                .Should().Be(BifrostExecutionError.AccessDeniedCode, body.RootElement.GetRawText());
+            return false;
+        }
+
+        const string entries = "{ time_entries(sort: [id_asc]) { data { id _can { update delete } } } }";
+        var ann = await Can(entries, Ann, "time_entries", "data");
+        ann.Should().Equal(new Dictionary<long, (bool, bool)>
+        {
+            [1] = (true, true), [2] = (true, true), [3] = (true, true), [4] = (false, false),
+        });
+        foreach (var (id, can) in ann)
+            (await Writes($"mutation {{ time_entries(update: {{ id: {id}, note: \"by-ann-{id}\" }}) }}", Ann))
+                .Should().Be(can.Update, $"_can.update on #{id} says what the update does");
+        (await Writes("mutation { time_entries(delete: { id: 4 }) }", Ann)).Should().BeFalse();
+        (await Writes("mutation { time_entries(delete: { id: 3 }) }", Ann)).Should().BeTrue();
+
+        // Exempt: every row, and the write the scope refused ann goes through for eve.
+        (await Can(entries, Eve, "time_entries", "data")).Values.Should().AllBeEquivalentTo((true, true));
+        (await Writes("mutation { time_entries(update: { id: 4, note: \"by-eve\" }) }", Eve)).Should().BeTrue();
+
+        // Joined read: task_notes is read under an alias beside project_people.
+        var nested = await Can(
+            "{ project_people(sort: [id_asc]) { data { id task_notes { data { id _can { update delete } } } } } }",
+            Ann, "project_people", "data", "task_notes", "data");
+        nested.Values.Should().Equal((true, true), (false, false));
+        var managed = nested.Single(n => n.Value.Update).Key;
+        var member = nested.Single(n => !n.Value.Update).Key;
+        (await Writes($"mutation {{ task_notes(update: {{ id: {managed}, body: \"x\" }}) }}", Ann)).Should().BeTrue();
+        (await Writes($"mutation {{ task_notes(update: {{ id: {member}, body: \"x\" }}) }}", Ann)).Should().BeFalse();
+
+        // Fail closed without an error: a missing key, and an empty array.
+        (await Can("{ memos { data { id _can { update delete } } } }", Ann, "memos", "data"))
+            .Values.Should().Equal((false, false));
+        (await Can("{ reviews { data { id _can { update delete } } } }", Dan, "reviews", "data"))
+            .Values.Should().Equal((false, false));
+        (await Writes("mutation { reviews(update: { id: 1, body: \"x\" }) }", Dan)).Should().BeFalse();
+        // Control: ann's managed value holds the row's person, so the same row is hers to write.
+        (await Can("{ reviews { data { id _can { update delete } } } }", Ann, "reviews", "data"))
+            .Values.Should().Equal((true, true));
+    }
 
     /// <summary>
     /// data.md §5's case: ann creates a project, the database fills its key, and the trigger

@@ -234,7 +234,16 @@ internal static class WriteScope
     public delegate string ColumnReader(ColumnDto column, ISqlDialect dialect, SqlParameterCollection parameters);
 
     /// <summary>The stored row's column: its unqualified, dialect-escaped name.</summary>
-    public static readonly ColumnReader StoredRow = (column, dialect, _) => dialect.EscapeIdentifier(column.DbName);
+    public static readonly ColumnReader StoredRow = StoredRowOf(null);
+
+    /// <summary>
+    /// The stored row's column, qualified by <paramref name="tableAlias"/> when the statement
+    /// reads the scoped table under an alias (a joined read's <c>b</c>).
+    /// </summary>
+    public static ColumnReader StoredRowOf(string? tableAlias)
+        => (column, dialect, _) => string.IsNullOrEmpty(tableAlias)
+            ? dialect.EscapeIdentifier(column.DbName)
+            : $"{dialect.EscapeIdentifier(tableAlias)}.{dialect.EscapeIdentifier(column.DbName)}";
 
     /// <summary>
     /// The row as an update leaves it: a column the update sets reads the bound value (a SQL

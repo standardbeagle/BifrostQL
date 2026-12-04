@@ -216,10 +216,13 @@ before it are visible. A `_batch` on the table never takes the set-based bulk pa
 A write outside the scope is refused with `ACCESS_DENIED` and the message `The write is
 outside the caller's write scope.`, and the whole write rolls back, the rest of its
 batch or save included. A refused insert takes the rows its triggers wrote with it, and
-no mutation observer, CDC event or history row records it. An update or delete whose key matches no row is still the
-zero-row no-op it is on any table. That includes a row another tenant owns, so a
-refusal never reveals that a row exists. A stale `concurrency-token` on a row in scope
-still answers `CONFLICT`.
+no mutation observer, CDC event or history row records it. An update or delete whose key
+matches no row is still the zero-row no-op it is on any table. That includes a row
+another tenant owns, so a refusal never reveals that a row exists. A stale
+`concurrency-token` on a row in scope still answers `CONFLICT`.
+
+Select [`_can { update delete }`](#what-the-caller-sees) on a write-scoped table to learn,
+per row, whether an update or delete would pass the scope before trying it.
 
 The scope covers every write path: generated insert, update, upsert and delete, `_batch`,
 `delta`, `save` and `sync`, server operations, and the protocol adapters' writes through
@@ -497,7 +500,12 @@ both the row-scope match (or exemption/admin bypass) and `policy-actions` are
 applied; selecting `_can` automatically projects its scope column. Tables with
 `policy-self-deny` expose it too, with or without a row scope: on the caller's own
 row (self column equal to the caller's user id) `update` answers `false`, admins
-included, while `delete` is unaffected. Tables with
+included, while `delete` is unaffected. Tables with `policy-write-scope` expose it
+too: `update` and `delete` are `false` on a row outside the caller's write scope, judged
+on the stored row exactly as an update or delete of it would be, with the same admin and
+`policy-write-scope-exempt` bypass. The write scope is evaluated in the read's own SQL,
+one expression per row and no extra query. A key missing from the caller's context, or an
+empty array that matches nothing, answers `false` rather than failing the read. Tables with
 both row scope and `history` are rejected at model load, so `_can` never shares
 an audit trail.
 

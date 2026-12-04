@@ -92,6 +92,13 @@ namespace BifrostQL.Core.QueryModel
         public List<TableJoin> Joins { get; set; } = new();
         public IEnumerable<TableJoin> RecurseJoins => Joins.Concat(Joins.SelectMany(j => j.ConnectedTable.RecurseJoins));
 
+        /// <summary>
+        /// Per-row predicates projected beside the selected columns for a provider computed
+        /// column (<see cref="GqlObjectColumn.ProjectedPredicate"/>). Filled per request by
+        /// <see cref="Modules.RowCapabilityProvider.ProjectPredicates"/>, never by the client.
+        /// </summary>
+        internal List<GqlObjectColumn> ProjectedPredicates { get; } = new();
+
         public IEnumerable<GqlObjectColumn> FullColumnNames =>
             ScalarColumns
             .Where(c => c.GraphQlDbName.StartsWith("__") == false && !c.IsProviderComputed)
@@ -101,6 +108,9 @@ namespace BifrostQL.Core.QueryModel
             // Every key column of every join: the reader keys a link by all of them
             // (JoinKeyValues.FromParentRow), selected or not.
             .Concat(Joins.SelectMany(j => j.FromColumns).Select(c => new GqlObjectColumn(c)))
+            // Caller-dependent per-row booleans a provider reads (_can's write scope), set by
+            // the read transformers that hold the caller's context.
+            .Concat(ProjectedPredicates)
             .DistinctBy(c => c.GraphQlDbName, SqlNameComparer.Instance);
 
         private IEnumerable<string> ProviderDependencies(GqlObjectColumn column)

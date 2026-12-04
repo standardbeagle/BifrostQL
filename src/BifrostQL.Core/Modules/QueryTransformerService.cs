@@ -173,6 +173,10 @@ public sealed class QueryTransformerService : IQueryTransformerService
         // aborts the query rather than being silently stripped.
         EnforceColumnReadGuards(query, context, rewrittenOriginals);
 
+        // `_can` reads caller-dependent SQL (the write scope's membership subqueries) projected
+        // into this same statement: one expression per row, no extra read.
+        RowCapabilityProvider.ProjectPredicates(query, model, userContext);
+
         // Get additional filters from transformers
         var additionalFilter = _filterTransformers.GetCombinedFilter(query.DbTable, context);
 

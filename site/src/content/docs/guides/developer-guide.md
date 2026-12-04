@@ -97,6 +97,23 @@ The repository defines two test tiers:
 
 Both scripts start `docker-compose.test.yml` (loopback ports `51433` for SQL Server, `55440` for PostgreSQL, and `53306` for MySQL) and run `scripts/build-ui-spa.sh` before invoking `dotnet test`. Outside CI, `BifrostQL.Integration.Test` reads the local container connection strings from `tests/BifrostQL.Integration.Test/local-databases.runsettings`.
 
+### Test databases
+
+A test that needs its own SQL Server, PostgreSQL or MySQL database gets it from `TestDatabases.CreateAsync` in `tests/BifrostQL.TestDb`, never from its own `CREATE DATABASE`:
+
+```csharp
+await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "write scope");
+// db.ConnectionString, db.Name, db.ExecuteAsync(sql)
+// Create options: new TestDatabaseOptions { CreateClause = "COLLATE Latin1_General_CI_AI" }
+```
+
+The test assembly registers the framework that tracks outcomes: `[assembly: Xunit.TestFramework(OutcomeTrackingTestFramework.TypeName, OutcomeTrackingTestFramework.AssemblyName)]`.
+
+- **Names** look like `bft_20261204130559_3fa2c1_81234_0007_write_scope`: prefix, UTC creation time, a hash of the machine name, the owning process id, a sequence number and the purpose.
+- **Settings.** Each database is created with test settings that trade crash durability for speed. SQL Server gets `RECOVERY SIMPLE`, `DELAYED_DURABILITY = FORCED`, no auto-close or auto-shrink, and presized files. PostgreSQL gets `synchronous_commit = off` and `jit = off`. The containers add server flags on top (PostgreSQL `fsync`, `synchronous_commit` and `full_page_writes` off; MySQL `innodb_flush_log_at_trx_commit=0`, no binary log, no doublewrite). Isolation and locking defaults are unchanged.
+- **Cleanup.** A database is dropped when the tests that used it pass and kept when one fails; the failing test's output names it. The tests that used it are the test that created it, or the whole class or collection for a fixture. Set `BIFROST_KEEP_TEST_DBS=1` to keep every database.
+- **Stale databases.** The first time a test process uses an engine, it sweeps that server. It drops `bft_` databases whose owner process is gone and that are older than 10 minutes (`BIFROST_TEST_DB_GRACE_MINUTES`), and any `bft_` database older than 24 hours (`BIFROST_TEST_DB_MAX_AGE_HOURS`). It also drops names from before the helper (`bifrost_test_<guid>` and similar) once they are an hour old (`BIFROST_TEST_DB_LEGACY_GRACE_MINUTES`). A database whose owner is still running is never dropped before the 24-hour limit, so runs from other worktrees are safe. Every drop and keep is logged to `~/.local/share/bifrost/test-databases.log` (`BIFROST_TEST_DB_LOG` overrides).
+
 A bare `dotnet test` skips container startup and the SPA build, so env-gated database tests skip or fail when the containers are down and `BifrostQL.UI.Tests` fails when `src/BifrostQL.UI/wwwroot` is missing. Once the containers and SPA are up, you can target individual projects or tests directly:
 
 ```bash

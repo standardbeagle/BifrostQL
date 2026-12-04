@@ -16,7 +16,7 @@ The first time an endpoint path's schema is needed, BifrostQL:
 5. Generates paged query, aggregate, pivot, and optional history root fields, relationship fields, mutation and batch fields, and filter, sort, and input types
 6. Caches the built schema per endpoint path in memory
 
-When you add a table or column to the database, restart the host or call `BifrostSetupOptions.ResetSchema` so the next request rebuilds the schema with the new field and nullability.
+When you add a table or column to the database, [reload the schema](#reloading-the-schema) so the next request sees the new field and nullability. A restart does the same.
 
 ## Type mapping
 
@@ -142,7 +142,83 @@ Hidden tables and columns are excluded from the generated schema entirely. See [
 
 ## Schema caching
 
-The schema is built once per endpoint path and cached in memory. The first registered endpoint's schema is built at host startup, because the CDC outbox dispatcher, deferred-outbox release and retention purge background loops read it; every other endpoint path builds its schema on its first request. A failed or canceled load is not cached, so the next request retries. BifrostQL does not refresh the schema automatically when the database changes; restart the host or call `BifrostSetupOptions.ResetSchema(IServiceProvider)` to clear the cache and rebuild on the next request.
+The schema is built once per endpoint path and cached in memory. The first registered endpoint's schema is built at host startup, because the CDC outbox dispatcher, deferred-outbox release and retention purge background loops read it; every other endpoint path builds its schema on its first request. A failed or canceled load is not cached, so the next request retries. BifrostQL does not watch the database for changes. After a migration, reload the schema as described below, or restart the host.
+
+## Reloading the schema
+
+A reload reads the schema again and builds the new model, its metadata, the profiles in use, the GraphQL schema and the `_dbSchema` answer off to the side. BifrostQL swaps them in only when every step succeeds:
+
+- Requests already running finish on the model they started with. No request sees half of a reload.
+- Every front door uses the new model from its next request, including open sessions: the next GraphQL request or binary WebSocket message, the next pgwire statement, RESP command, LDAP search or MCP tool call.
+- A reload that fails keeps the old model. The host keeps serving it, logs the cause as a server error, and reports the failure to whoever asked for the reload.
+- Every profile that has served a request is rebuilt against the new schema before the swap. If the migration breaks one (its metadata names a dropped column, say), the reload fails and nothing changes.
+- A schema read that collides with DDL still running can fail; on SQL Server it can be chosen as a deadlock victim. That is a failed reload: it is not retried, and the old model stays. Reload again once the migration has finished.
+
+### Triggers
+
+There are three ways to ask for a reload.
+
+**HTTP.** Mount the trigger after `UseBifrostQL()` (the BifrostQL host mounts it unless `BifrostQL:SchemaReload:Enabled` is `false`):
+
+```csharp
+app.UseBifrostQL();
+app.UseBifrostSchemaReload();   // POST /_schema-reload
+```
+
+Only a signed-in caller holding the model's `policy-admin-role` can use it. A model that names no admin role admits nobody. The request must be a `POST` with `Content-Type: application/json` (the body is ignored), so a browser cannot send it from another site without a CORS preflight. A migration step can call it with a service account token:
+
+```bash
+curl -X POST https://api.example.com/_schema-reload \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}'
+```
+
+| Answer | Meaning |
+|---|---|
+| `200 {"status":"reloaded","endpoint":"/graphql","schemaHash":"…","changed":true}` | The new model is being served. |
+| `503 {"status":"failed","endpoint":"/graphql","schemaHash":"…","error":"…"}` | The reload failed; `schemaHash` is the model still being served. |
+| `401` | No signed-in caller. |
+| `403` | The caller does not hold the admin role. |
+| `405` / `415` | Not a `POST`, or not `application/json`. |
+
+`schemaHash` is a fingerprint of the tables, columns and model-level metadata. Hosts that read the same schema report the same hash, so after a deploy you can check that every instance has the migration. With several endpoints, mount the trigger once per endpoint, each at its own `Path` with `GraphQlEndpoint` naming the endpoint.
+
+**PostgreSQL `NOTIFY`.** Name a channel on `:root`:
+
+```json
+":root { schema-reload-channel: bifrost_schema }"
+```
+
+Each host then listens on `bifrost_schema` over a connection of its own (application name `bifrostql-schema-listener`), and a migration ends with:
+
+```sql
+NOTIFY bifrost_schema;
+```
+
+Every instance reloads, however many are running. The channel name is lowercase letters, digits and underscores, so the unquoted name in `NOTIFY` matches it. If the listening connection drops, the host reconnects with backoff (1 second, doubling up to a minute) and reloads once when it is back, because a `NOTIFY` sent while it was away is lost. Model load refuses the key on SQL Server, MySQL and SQLite.
+
+**Host code.** A host that runs its own migrations can call the reloader directly:
+
+```csharp
+var reloader = app.Services.GetRequiredService<IBifrostSchemaReloader>();
+var result = await reloader.ReloadAsync();          // or ReloadAsync("/sales") with several endpoints
+if (!result.Succeeded)
+    logger.LogWarning("Schema reload failed: {Error}", result.Error);
+```
+
+### Bursts
+
+Reload requests for one endpoint coalesce. At most one reload runs, with at most one more queued behind it. A request that arrives while a reload runs gets the queued reload's outcome, which reads the schema after the request was made. Reload starts are at least `BifrostSchemaReloadOptions.MinInterval` apart (2 seconds by default), so a storm of notifications costs one reload every interval. Register your own `BifrostSchemaReloadOptions` singleton before `AddBifrostQL` to change it or the listener's reconnect timing.
+
+### Sessions with prepared statements
+
+A pgwire prepared statement keeps its SQL text, not a plan. Each execution is translated against the model current at that moment, so it picks up the new model. A statement that names a dropped column fails when it executes, with `42703 column "…" does not exist`, as PostgreSQL itself answers. Re-prepare it after the migration.
+
+### What a reload does not change
+
+- Host configuration (`appsettings.json`, profile definitions, options) is read once at startup. A reload re-reads metadata from `IMetadataSource` sources, such as a metadata table, but not from configuration.
+- The gRPC contract (its methods and message fields) is fixed when the host maps the gRPC routes, because clients compile against it. After a migration, gRPC reads still run against the live database, so a dropped column fails the call; new tables and columns appear on gRPC after a restart.
+- The app-metadata overlay (`/_app-metadata`) is loaded from its own source and is not reloaded.
+- `BifrostSetupOptions.ResetSchema(IServiceProvider)` still exists for a host that switches connection strings. It drops the cached model so the next request loads one from scratch; a reload that was running when it was called discards its result.
 
 ## Naming conventions
 

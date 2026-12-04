@@ -168,8 +168,10 @@ A profile's `metadata` rules are appended to the base rules, and the model and s
 built again from the combined set. The database schema is read once and shared across all
 profiles; each profile builds its own `IDbModel` and GraphQL `ISchema` in memory on the first
 request that selects it and caches the pair by profile name. Cached schemas stay in memory
-for the lifetime of the host (or until `BifrostSetupOptions.ResetSchema` clears the endpoint's
-cache), so keep the set of registered profiles bounded. Anything metadata can express works
+for the lifetime of the host, so keep the set of registered profiles bounded. A
+[schema reload](/BifrostQL/concepts/schema-generation/#reloading-the-schema) replaces the cache:
+every profile that had been built is built again against the new schema before the swap, and
+the rest stay lazy. `BifrostSetupOptions.ResetSchema` drops the cache outright. Anything metadata can express works
 in an overlay, for example:
 
 - hiding a table or column (`visibility: hidden`);

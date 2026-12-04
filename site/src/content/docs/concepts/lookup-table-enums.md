@@ -174,7 +174,7 @@ Enum membership is captured at schema-build time. It does not refresh on its own
 - **On read**, that field resolves to `null` and BifrostQL logs a warning (`Enum drift: value '<value>' on <schema>.<table>.<field> is not a declared enum member; returning null.`). For a nullable column the rest of the row is unaffected. A `NOT NULL` column is typed non-null (for example `status: statusValues!`), so the null fails GraphQL's non-null check: the response carries an error and that row comes back as `null` in `data`.
 - **On filter or write**, GraphQL validation rejects undeclared enum names because the field and filter input are typed as the generated enum. On write paths that send a string value directly into the mutation pipeline, an unrecognized enum name fails with `'<name>' is not a valid <field> value.`.
 
-To pick up lookup-table data changes, restart the host or call `BifrostSetupOptions.ResetSchema(services)` in host code, which clears `PathCache<Inputs>` so the next request rebuilds the schema and reloads enum values (see [Schema caching](/BifrostQL/concepts/schema-generation/#schema-caching)).
+To pick up lookup-table data changes, [reload the schema](/BifrostQL/concepts/schema-generation/#reloading-the-schema) or restart the host. A reload reads the enum values again before it swaps the new schema in.
 
 ## Security and scope
 

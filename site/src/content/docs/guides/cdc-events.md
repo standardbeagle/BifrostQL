@@ -361,9 +361,9 @@ Avoid committing plaintext signing secrets in `appsettings.json`; supply
 `webhook-secret` accepts a comma-separated list of active secrets.
 `WebhookEventSink` reads the key from the cached `IDbModel` on each delivery:
 
-- With a dynamic `IMetadataSource`, updating the source and resetting the model
-  cache (`BifrostSetupOptions.ResetSchema`) loads the new secrets without a
-  process restart.
+- With a dynamic `IMetadataSource`, updating the source and
+  [reloading the schema](/BifrostQL/concepts/schema-generation/#reloading-the-schema)
+  loads the new secrets without a process restart.
 - With static `BifrostQL:Metadata` rules from `appsettings.json`, rule strings
   are captured once at host startup, so changing `webhook-secret` requires a
   host restart or deployment.

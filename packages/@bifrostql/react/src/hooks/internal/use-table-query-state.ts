@@ -3,6 +3,7 @@ import { readFromUrl, writeToUrl } from '../../utils/url-state';
 import { canAccessWindow } from '../../utils/dom-env';
 import { clampPageSize } from '../../utils/page-size';
 import { countActiveFilters } from '../../utils/table-client-ops';
+import { isNestedField } from '../../utils/field-path';
 import {
   readFiltersFromLocalStorage,
   readPresetsFromLocalStorage,
@@ -46,6 +47,11 @@ export interface UseTableQueryStateOptions {
   /** Page sizes a URL or history entry may restore; anything else falls back. */
   allowedPageSizes: readonly number[];
   filterDebounceMs: number;
+  /**
+   * Whether the server can sort by a dotted column (`clients.name`). A dotted
+   * column is sortable only when this says so; omitted, none is.
+   */
+  canSortNested?: (field: string) => boolean;
 }
 
 export interface UseTableQueryStateResult {
@@ -77,6 +83,7 @@ export function useTableQueryState({
   initialPageSize,
   allowedPageSizes,
   filterDebounceMs,
+  canSortNested,
 }: UseTableQueryStateOptions): UseTableQueryStateResult {
   // -------------------------------------------------------------------------
   // Initial state: one-time reads from the URL and localStorage
@@ -304,10 +311,20 @@ export function useTableQueryState({
   // -------------------------------------------------------------------------
   // Sorting actions
   // -------------------------------------------------------------------------
+  // A column the caller marked sortable; a dotted one only when the server
+  // has a sort member for it.
+  const canSort = useCallback(
+    (field: string) => {
+      const col = columns.find((c) => c.field === field);
+      if (!col?.sortable) return false;
+      return !isNestedField(field) || canSortNested?.(field) === true;
+    },
+    [columns, canSortNested],
+  );
+
   const toggleSort = useCallback(
     (field: string, multi?: boolean) => {
-      const col = columns.find((c) => c.field === field);
-      if (!col?.sortable) return;
+      if (!canSort(field)) return;
 
       const useMulti = multi ?? multiSort;
 
@@ -330,13 +347,12 @@ export function useTableQueryState({
       });
       setPage(0);
     },
-    [columns, multiSort],
+    [canSort, multiSort],
   );
 
   const addSort = useCallback(
     (field: string, direction: SortDirection) => {
-      const col = columns.find((c) => c.field === field);
-      if (!col?.sortable) return;
+      if (!canSort(field)) return;
 
       setSort((prev) => {
         const filtered = prev.filter((s) => s.field !== field);
@@ -344,7 +360,7 @@ export function useTableQueryState({
       });
       setPage(0);
     },
-    [columns],
+    [canSort],
   );
 
   const removeSort = useCallback((field: string) => {
@@ -503,6 +519,7 @@ export function useTableQueryState({
       clearSort,
       getSortIndicator,
       getSortPriority,
+      canSort,
     },
     filtersApi: {
       current: filters,

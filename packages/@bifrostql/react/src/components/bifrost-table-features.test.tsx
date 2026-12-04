@@ -53,6 +53,7 @@ interface Sent {
 function createServer(
   rows: Record<string, unknown>[] = USERS,
   orders: Record<string, unknown>[] = [],
+  sortMembers?: string[],
 ) {
   const sent: Sent[] = [];
   const respond = (data: unknown) =>
@@ -67,6 +68,14 @@ function createServer(
     sent.push(body);
     if (body.query.includes('_dbSchema')) {
       return respond({ _grants: [], _dbSchema: [FULL_ACCESS] });
+    }
+    if (body.query.includes('__type(')) {
+      // The sort enum by introspection; null when the test names no members.
+      return respond({
+        __type: sortMembers
+          ? { enumValues: sortMembers.map((name) => ({ name })) }
+          : null,
+      });
     }
     if (body.query.includes('orders(')) {
       const byUser = (
@@ -666,11 +675,95 @@ describe('BifrostTable nested fields', () => {
       'Zed',
       'GammaZed',
     ]);
-    // Sorting stays on the table's own columns until the server sorts
-    // through relations: the nested column offers no sort button.
+    // The server's sort enum (here: none) has no client__name member, so the
+    // nested column offers no sort button.
     const headers = screen.getAllByRole('columnheader');
     expect(within(headers[0]).queryByRole('button')).toBeInTheDocument();
     expect(within(headers[1]).queryByRole('button')).not.toBeInTheDocument();
+    expect(
+      server.sent.find((b) => b.query.includes('__type('))?.variables,
+    ).toEqual({ name: 'usersSortEnum' });
+  });
+
+  const MEMBERS = [
+    'id_asc',
+    'id_desc',
+    'name_asc',
+    'name_desc',
+    'client__name_asc',
+    'client__name_desc',
+  ];
+
+  it("sorts by a to-one link's column through the server's <link>__<column> member", async () => {
+    const server = createServer(PROJECTS, [], MEMBERS);
+    renderTable({
+      columns: [
+        { field: 'name', header: 'Name', sortable: true },
+        { field: 'client.name', header: 'Client', sortable: true },
+      ],
+      fields: ['id', 'name', 'client.name'],
+    });
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeInTheDocument());
+    const clientHeader = screen.getAllByRole('columnheader')[1];
+    await waitFor(() =>
+      expect(within(clientHeader).getByRole('button')).toBeInTheDocument(),
+    );
+
+    fireEvent.click(within(clientHeader).getByRole('button'));
+
+    await waitFor(() =>
+      expect(server.userReads().at(-1)!.query).toContain(
+        'sort: [client__name_asc]',
+      ),
+    );
+  });
+
+  it('offers no sort for a dotted column the sort enum lacks, or a deeper path', async () => {
+    createServer(PROJECTS, [], MEMBERS);
+    renderTable({
+      columns: [
+        { field: 'client.name', header: 'Client', sortable: true },
+        { field: 'orders.total', header: 'Orders', sortable: true },
+        { field: 'client.owner.name', header: 'Owner', sortable: true },
+      ],
+      fields: ['id', 'client.name'],
+    });
+    const clientHeader = () => screen.getAllByRole('columnheader')[0];
+    await waitFor(() =>
+      expect(within(clientHeader()).getByRole('button')).toBeInTheDocument(),
+    );
+
+    const headers = screen.getAllByRole('columnheader');
+    expect(within(headers[1]).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(headers[2]).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('holds back a default sort on a dotted column until the server offers it', async () => {
+    const without = createServer(PROJECTS, [], ['name_asc', 'name_desc']);
+    const { unmount } = renderTable({
+      columns: [{ field: 'client.name', header: 'Client', sortable: true }],
+      fields: ['id', 'client.name'],
+      defaultSort: [{ field: 'client.name', direction: 'desc' }],
+    });
+    await waitFor(() =>
+      expect(screen.getAllByText('Acme').length).toBeGreaterThan(0),
+    );
+    expect(without.userReads().every((b) => !b.query.includes('sort:'))).toBe(
+      true,
+    );
+    unmount();
+
+    const offered = createServer(PROJECTS, [], MEMBERS);
+    renderTable({
+      columns: [{ field: 'client.name', header: 'Client', sortable: true }],
+      fields: ['id', 'client.name'],
+      defaultSort: [{ field: 'client.name', direction: 'desc' }],
+    });
+    await waitFor(() =>
+      expect(offered.userReads().at(-1)!.query).toContain(
+        'sort: [client__name_desc]',
+      ),
+    );
   });
 
   it('hands renderCell the nested value', async () => {

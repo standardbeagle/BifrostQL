@@ -64,14 +64,34 @@ export function tableFilterTypeName(table: string): string {
   return `TableFilter${table}Input`;
 }
 
+/**
+ * The server's sort-enum member stem for a sort field: the column's own name,
+ * or `<link>__<column>` for a one-level dotted path through a to-one link
+ * (`clients.name` → `clients__name`, sent as `clients__name_asc`). Every
+ * segment is validated as a GraphQL name; a deeper path throws, because the
+ * server sorts through one to-one link only. Whether the link is to-one and
+ * the column sortable is the server's sort enum to say; see
+ * `useBifrostTable`'s `sorting.canSort`.
+ */
+export function sortMemberStem(field: string): string {
+  const segments = field.split('.');
+  if (segments.length > 2) {
+    throw new Error(
+      `Invalid GraphQL sort field: ${field} (the server sorts through one to-one relation at most)`,
+    );
+  }
+  for (const segment of segments) assertGraphqlName(segment, 'sort field');
+  return segments.join('__');
+}
+
 function buildSortArgs(sort: readonly SortOption[]): string {
   if (sort.length === 0) return '';
   const parts = sort.map((s) => {
-    assertGraphqlName(s.field, 'sort field');
+    const stem = sortMemberStem(s.field);
     if (s.direction !== 'asc' && s.direction !== 'desc') {
       throw new Error(`Invalid GraphQL sort direction: ${String(s.direction)}`);
     }
-    return `${s.field}_${s.direction}`;
+    return `${stem}_${s.direction}`;
   });
   return `sort: [${parts.join(', ')}]`;
 }

@@ -20,6 +20,8 @@ import { useTableExport } from './internal/use-table-export';
 import { useTableFetchAll } from './internal/use-table-fetch-all';
 import { useTableSearch } from './internal/use-table-search';
 import { useTableQueryState } from './internal/use-table-query-state';
+import { useTableSortMembers } from './internal/use-table-sort-members';
+import { sortMemberStem } from '../utils/query-builder';
 import { useTableResponsive } from './internal/use-table-responsive';
 import { useTableSelection } from './internal/use-table-selection';
 import { useVirtualScroll } from './internal/use-table-virtual-scroll';
@@ -135,7 +137,27 @@ export function useBifrostTable<T = Record<string, unknown>>(
     [pageSizeOptionsKey, initialPageSize],
   );
 
+  // A dotted column (`clients.name`) sorts by the server's
+  // `<link>__<column>` member, so it is offered only when the table's sort
+  // enum has one: one level through a to-one link, a published column.
+  const wantsNestedSort = columns.some(
+    (c) => c.sortable && c.field.split('.').length === 2,
+  );
+  const sortMembers = useTableSortMembers(table, wantsNestedSort);
+  const canSortNested = useMemo(
+    () => (field: string) => {
+      if (!sortMembers || field.split('.').length !== 2) return false;
+      try {
+        return sortMembers.has(`${sortMemberStem(field)}_asc`);
+      } catch {
+        return false;
+      }
+    },
+    [sortMembers],
+  );
+
   const queryState = useTableQueryState({
+    canSortNested,
     columns,
     multiSort,
     defaultSort,
@@ -176,8 +198,18 @@ export function useBifrostTable<T = Record<string, unknown>>(
     return missing.length === 0 ? base : [...base, ...missing];
   }, [fieldsProp, columns, explicitKeyColumns]);
 
+  // A sort restored from the URL, storage or `defaultSort` may name a dotted
+  // column the server cannot sort by (or not yet known to): hold it back
+  // rather than send a member the server's enum does not have.
+  const canSort = queryState.sorting.canSort;
+  const sendableSort = useMemo(
+    () => sort.filter((s) => !s.field.includes('.') || canSort(s.field)),
+    [sort, canSort],
+  );
   const serverSort =
-    !clientSortConfig.enabled && sort.length > 0 ? sort : undefined;
+    !clientSortConfig.enabled && sendableSort.length > 0
+      ? sendableSort
+      : undefined;
 
   const {
     term: searchTerm,

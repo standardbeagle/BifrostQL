@@ -137,6 +137,12 @@ export interface TableHeaderProps {
   children?: ReactNode;
   /** Renders the `__select` column's header as a select-all checkbox. */
   selectAll?: SelectAllControl;
+  /**
+   * Whether a column may be offered as a sort (`useBifrostTable`'s
+   * `sorting.canSort`). Omitted, a `sortable` column is offered unless it is
+   * dotted.
+   */
+  canSort?: (field: string) => boolean;
 }
 
 export function TableHeader({
@@ -146,6 +152,7 @@ export function TableHeader({
   style,
   children,
   selectAll,
+  canSort,
 }: TableHeaderProps) {
   const theme = useTableTheme();
 
@@ -180,13 +187,14 @@ export function TableHeader({
             );
           }
           const sortDir = getSortDirection(sortState, col.field);
-          // Sorting runs on the server, which sorts by the table's own
-          // columns only: a nested field is never offered as a sort.
+          // Sorting runs on the server: a dotted field is offered only when
+          // the server's sort enum has its `<link>__<column>` member.
           const isSortable =
-            col.sortable &&
-            !isNestedField(col.field) &&
             col.field !== '__actions' &&
-            col.field !== '__expand';
+            col.field !== '__expand' &&
+            (canSort
+              ? canSort(col.field)
+              : Boolean(col.sortable) && !isNestedField(col.field));
           const label = (
             <>
               {col.header}
@@ -1800,6 +1808,7 @@ export function BifrostTable<T = Record<string, unknown>>(
               columns={visibleColumns}
               sortState={table.sorting.current}
               onSort={table.sorting.toggleSort}
+              canSort={table.sorting.canSort}
               selectAll={
                 selectable
                   ? {

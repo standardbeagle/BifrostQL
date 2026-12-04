@@ -149,6 +149,7 @@ the call-site update it requires.
   named in `extensions.actionIndex`. It is absent when the server names none: a refusal of
   the whole document, or a lost connection.
 - **`BifrostGraphQLError.fieldErrors`.** Every GraphQL error now has `fieldErrors`. A server refusal that carries `extensions.columns` (a constraint listed in the table's `constraint-messages`) lists each field as `{ field, message, code }`, the shape `BifrostValidationError.fieldErrors` uses, so one form path shows client- and server-side refusals under their fields. Empty when no error names a field.
+- **A one-level nested column sorts through a to-one link.** `BifrostTable` / `useBifrostTable` send a `sortable` dotted column such as `client.name` as the server's `client__name_asc` / `_desc` member, and offer its sort button only when the table's sort enum (read once by introspection, `__type(name: "<Table>SortEnum")`) has that member; a collection, an unpublished column or a deeper path stays unsortable, and a restored or default sort the enum lacks is held back. `sorting.canSort(field)` and `TableHeader`'s `canSort` prop expose the check. `buildGraphqlQuery` / `useBifrostQuery` map a one-level `sort` field the same way and still refuse a deeper one.
 
 ### Fixed
 

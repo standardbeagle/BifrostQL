@@ -296,12 +296,39 @@ describe('nested selection paths', () => {
 });
 
 describe('sorting by a nested field', () => {
-  it('is refused until the server sorts through relations', () => {
+  it("sends a one-level path as the server's <link>__<column> member", () => {
+    const { query } = buildGraphqlQuery('projects', {
+      fields: ['id', 'clients.name'],
+      sort: [
+        { field: 'clients.name', direction: 'desc' },
+        { field: 'name', direction: 'asc' },
+      ],
+    });
+
+    expect(query).toContain('sort: [clients__name_desc, name_asc]');
+    expect(query).not.toContain('clients.name_');
+  });
+
+  it('refuses a deeper path', () => {
     expect(() =>
-      buildGraphqlQuery('projects', {
-        fields: ['id', 'client.name'],
-        sort: [{ field: 'client.name', direction: 'asc' }],
+      buildGraphqlQuery('tasks', {
+        sort: [{ field: 'project.client.name', direction: 'asc' }],
       }),
-    ).toThrow(/Invalid GraphQL sort field: client\.name/);
+    ).toThrow(/Invalid GraphQL sort field: project\.client\.name/);
+  });
+
+  it('validates every segment', () => {
+    for (const field of [
+      'clients.name) { x',
+      'clients) {.name',
+      '.name',
+      'clients.',
+    ]) {
+      expect(() =>
+        buildGraphqlQuery('projects', {
+          sort: [{ field, direction: 'asc' }],
+        }),
+      ).toThrow(/Invalid GraphQL sort field/);
+    }
   });
 });

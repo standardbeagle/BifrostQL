@@ -147,6 +147,13 @@ export interface SortState {
   clearSort: () => void;
   getSortIndicator: (field: string) => string;
   getSortPriority: (field: string) => number;
+  /**
+   * Whether a header may offer `field` as a sort: the column is `sortable`,
+   * and a dotted column (`clients.name`) is one level through a to-one link
+   * whose column the server's sort enum offers (`clients__name_asc`). A
+   * dotted column is not sortable while that is being read.
+   */
+  canSort: (field: string) => boolean;
 }
 
 /** Filter state and actions returned by `useBifrostTable`. */

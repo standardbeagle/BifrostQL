@@ -498,14 +498,19 @@ function OrderLinesGrid() {
   fields={['id', 'name', 'client.name', '_can.update']}
   columns={[
     { field: 'name', header: 'Project', sortable: true },
-    { field: 'client.name', header: 'Client' },
+    { field: 'client.name', header: 'Client', sortable: true },
   ]}
-  defaultSort={[{ field: 'client_id', direction: 'asc' }]}
+  defaultSort={[
+    { field: 'client.name', direction: 'asc' },
+    { field: 'name', direction: 'asc' },
+  ]}
   groupBy={{ field: 'client.name' }}
 />
 ```
 
-Every segment of a path must be a GraphQL name, so a path can never add text of its own to the query. A nested column is read-only. Sorting is limited to the table's own columns until the server can sort through a relation: a nested column shows no sort control, and a `sort` naming a dotted path is refused. Sort by the foreign key (`client_id` above) to keep a group together.
+Every segment of a path must be a GraphQL name, so a path can never add text of its own to the query. A nested column is read-only.
+
+A `sortable` nested column one level deep sorts on the server when its first segment is a to-one link: `client.name` is sent as the sort member `client__name_asc`. The table reads the table's sort enum once (`__type(name: "<Table>SortEnum")`, through introspection) and offers the sort button only when the member is there, so it is absent for a collection (`orders.total`), a column the parent does not publish, or while the enum is being read. A deeper path (`client.owner.name`) is never sortable. A `defaultSort` or a URL or stored sort on a dotted column the enum lacks is left out of the query rather than sent. `sorting.canSort(field)` tells a custom header the same thing. If that read fails (introspection disabled, say), no nested column is sortable: sort by the foreign key (`client_id`) instead. `useBifrostQuery` and `buildGraphqlQuery` accept a one-level `sort` field the same way, unchecked, and refuse a deeper one.
 
 ### Editing follows the server's policy
 

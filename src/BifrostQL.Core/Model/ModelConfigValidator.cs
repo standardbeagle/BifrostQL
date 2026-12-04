@@ -114,6 +114,7 @@ namespace BifrostQL.Core.Model
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
                 ValidateEnumTable(table, errors);
+                ValidateEnumLabels($"{table.TableSchema}.{table.DbName}", table.GetMetadataValue, errors);
                 ValidateRetention(model, table, errors);
                 ValidateNumericWriteLimits(table, errors);
                 ValidateDeferred(table, errors);
@@ -135,6 +136,7 @@ namespace BifrostQL.Core.Model
                     ValidateAutoPopulate(table, column, errors);
                     ValidateActorPopulator(model, table, column, errors);
                     ValidateCrypto(table, column, errors);
+                    ValidateEnumLabels(columnRef, column.GetMetadataValue, errors);
                 }
             }
 
@@ -163,6 +165,26 @@ namespace BifrostQL.Core.Model
                 throw new ModelConfigValidationException(
                     "Invalid BifrostQL metadata configuration:" + Environment.NewLine +
                     string.Join(Environment.NewLine, errors));
+            }
+        }
+
+        /// <summary>
+        /// <c>enum-labels</c> pairs with <c>enum-values</c> of the same rule by position, read by
+        /// <see cref="Modules.Validation.ValidationRules.ParseEnumLabels"/>, the parse
+        /// <c>_dbSchema</c> publishes from: labels with no values, or a count that differs,
+        /// fail model load instead of being dropped.
+        /// </summary>
+        private static void ValidateEnumLabels(string objectRef, Func<string, string?> metadata, List<string> errors)
+        {
+            try
+            {
+                Modules.Validation.ValidationRules.ParseEnumLabels(
+                    Modules.Validation.ValidationRules.ParseEnumValues(metadata(MetadataKeys.Enum.Values)),
+                    metadata(MetadataKeys.Enum.Labels));
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add($"  {objectRef} [{MetadataKeys.Enum.Labels}]: {ex.Message}");
             }
         }
 

@@ -162,7 +162,7 @@ Model load accepts **177** built-in keys: 47 at model scope, 105 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `enum` | table | Table metadata: marks a lookup table as a GraphQL enum source. Value is `true` (auto-detect the value column), `code` (explicit value column) or `code:label` (value and label columns). |
-| `enum-labels` | table, column | Comma-separated list of display labels for enum values. |
+| `enum-labels` | table, column | Comma-separated display labels for the `enum-values` of the same rule, one per value in the same order (`enum-values: open, closed; enum-labels: Open, Closed`). `_dbSchema` publishes them as `enumLabels`. Model load refuses labels without `enum-values`, or a label count that differs from the value count. |
 | `enum-ref` | table, column | Column metadata: forces the column to render as a lookup-table enum, e.g. "enum-ref: dbo.status". |
 | `enum-values` | table, column | Comma-separated list of the values a column accepts. A write of any other value is refused (`<field> must be one of: a, b.`) unless `server-validation` is off; `null` on a nullable column is allowed. `_dbSchema` publishes the same list as `enumValues`. |
 

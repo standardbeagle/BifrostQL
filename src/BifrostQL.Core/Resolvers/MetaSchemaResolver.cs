@@ -144,13 +144,10 @@ namespace BifrostQL.Core.Resolvers
                                     effectiveMax ??= window.Max.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                                 }
                                 // The accepted values: the same list server validation enforces.
+                                // Labels pair with values by position; model load refuses a list
+                                // that does not pair (ValidationRules.ParseEnumLabels).
                                 var enumValues = rules.EnumValues;
-                                var enumLabels = c.GetMetadataValue(MetadataKeys.Enum.Labels)?.Split(',').Select(v => v.Trim()).ToArray();
-                                // Labels map to values positionally, so a count mismatch would shift
-                                // every label onto the wrong value. Drop the labels in that case and
-                                // let the client fall back to the raw values rather than mislabel them.
-                                if (enumLabels != null && (enumValues == null || enumLabels.Length != enumValues.Count))
-                                    enumLabels = null;
+                                var enumLabels = rules.EnumLabels;
 
                                 return new
                                 {

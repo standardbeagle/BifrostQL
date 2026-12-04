@@ -274,7 +274,12 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string Values = "enum-values";
 
-            /// <summary>Comma-separated list of display labels for enum values.</summary>
+            /// <summary>
+            /// Comma-separated display labels for the <c>enum-values</c> of the same rule, one per
+            /// value in the same order (<c>enum-values: open, closed; enum-labels: Open, Closed</c>).
+            /// <c>_dbSchema</c> publishes them as <c>enumLabels</c>. Model load refuses labels
+            /// without <c>enum-values</c>, or a label count that differs from the value count.
+            /// </summary>
             public const string Labels = "enum-labels";
 
             /// <summary>Column metadata: forces the column to render as a lookup-table enum, e.g. "enum-ref: dbo.status".</summary>

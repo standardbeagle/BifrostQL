@@ -62,6 +62,43 @@ public sealed record ValidationRules
     public IReadOnlyList<string>? EnumValues { get; init; }
 
     /// <summary>
+    /// Display labels for <see cref="EnumValues"/>, from <c>enum-labels</c>: one per value, in
+    /// the same order. <c>_dbSchema</c> publishes them as <c>enumLabels</c>. Null when the
+    /// column declares none.
+    /// </summary>
+    public IReadOnlyList<string>? EnumLabels { get; init; }
+
+    /// <summary>
+    /// The one reading of <c>enum-values</c>: comma-separated, each entry trimmed. Null when
+    /// the key is absent.
+    /// </summary>
+    public static IReadOnlyList<string>? ParseEnumValues(string? raw)
+        => raw?.Split(',').Select(v => v.Trim()).ToArray();
+
+    /// <summary>
+    /// The one reading of <c>enum-labels</c> against the <c>enum-values</c> of the same rule
+    /// (<see cref="ParseEnumValues"/>): comma-separated, trimmed, one label per value in
+    /// order. Null when the key is absent. Throws <see cref="InvalidOperationException"/>
+    /// when there are labels but no values, or the counts differ: labels map to values by
+    /// position, so a label without a value, or a value without a label, would shift every
+    /// label after it onto the wrong value. ModelConfigValidator calls this at load.
+    /// </summary>
+    public static IReadOnlyList<string>? ParseEnumLabels(IReadOnlyList<string>? values, string? raw)
+    {
+        if (raw is null)
+            return null;
+        var labels = raw.Split(',').Select(v => v.Trim()).ToArray();
+        if (values is null)
+            throw new InvalidOperationException(
+                $"'{MetadataKeys.Enum.Labels}' needs '{MetadataKeys.Enum.Values}' on the same rule: labels name values by position.");
+        if (labels.Length != values.Count)
+            throw new InvalidOperationException(
+                $"'{MetadataKeys.Enum.Labels}' has {labels.Length} label(s) for {values.Count} value(s) in '{MetadataKeys.Enum.Values}'; " +
+                "give one label per value, in the same order.");
+        return labels;
+    }
+
+    /// <summary>
     /// Declared byte length of a binary column (varbinary(16), binary(8)), from
     /// the schema. Kept apart from <see cref="MaxLength"/>, which counts
     /// characters — a base64 client string is longer than the bytes it encodes.
@@ -94,6 +131,7 @@ public sealed record ValidationRules
 
     public static ValidationRules ForColumn(ColumnDto column)
     {
+        var enumValues = ParseEnumValues(column.GetMetadataValue(MetadataKeys.Enum.Values));
         var metadataMaxLength = Utils.MetadataNumber.PositiveIntOrNull(
             column.GetMetadataValue(MetadataKeys.Validation.MaxLength), MetadataKeys.Validation.MaxLength);
         // The captured schema length counts characters for character types and
@@ -118,7 +156,8 @@ public sealed record ValidationRules
             Pattern = Clean(column.GetMetadataValue(MetadataKeys.Validation.Pattern)),
             PatternMessage = Clean(column.GetMetadataValue(MetadataKeys.Validation.PatternMessage))
                 ?? Clean(column.GetMetadataValue(MetadataKeys.DataType.Title)),
-            EnumValues = column.GetMetadataValue(MetadataKeys.Enum.Values)?.Split(',').Select(v => v.Trim()).ToArray(),
+            EnumValues = enumValues,
+            EnumLabels = ParseEnumLabels(enumValues, column.GetMetadataValue(MetadataKeys.Enum.Labels)),
             InputType = Clean(column.GetMetadataValue(MetadataKeys.Validation.InputType)),
             // Recognize the shared on/off switch vocabulary (true/on/yes/1/enabled…)
             // rather than only the literal "true"/"enabled", so a plausibly-truthy

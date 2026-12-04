@@ -104,7 +104,7 @@ Per-caller projection of `_dbSchema`, the `allowedActions`, `readable`, and `wri
 | `inputType` | `String` | HTML5 input type override from `input-type` metadata. |
 | `defaultValue` | `String` | Default value text from column `default` metadata. |
 | `enumValues` | `[String!]` | Trimmed list of allowed values from `enum-values` metadata. Server validation refuses a write of any other value with `<field> must be one of: <values>.` |
-| `enumLabels` | `[String!]` | Trimmed positional display labels from `enum-labels` metadata; `null` when unset or when the label count does not match `enumValues`. |
+| `enumLabels` | `[String!]` | Trimmed display labels from `enum-labels` metadata, one per `enumValues` entry in the same order; `null` when unset. Model load refuses `enum-labels` without `enum-values` or with a different count. |
 | `metadata` | `[dbMetadataSchema!]!` | Column metadata pairs. Admin callers receive the full bag; non-admin callers receive only `display-format`, `display-format-preview` and `label` when set, otherwise `[]`. Use `label` as the column's heading in generated lists, forms and exports. |
 
 ## dbJoinSchema fields

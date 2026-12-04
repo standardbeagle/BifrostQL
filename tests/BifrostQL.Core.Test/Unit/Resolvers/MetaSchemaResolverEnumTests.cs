@@ -12,8 +12,9 @@ namespace BifrostQL.Core.Test.Unit.Resolvers;
 
 /// <summary>
 /// Pins the enum value/label projection emitted by the _dbSchema resolver.
-/// Labels map to values positionally, so a count mismatch must drop the labels
-/// rather than shift every label onto the wrong value.
+/// Labels map to values positionally, so model load refuses labels that do not
+/// pair one-to-one with values (no values, fewer or more labels), through the
+/// same parse <c>_dbSchema</c> publishes from.
 /// </summary>
 public sealed class MetaSchemaResolverEnumTests
 {
@@ -32,14 +33,15 @@ public sealed class MetaSchemaResolverEnumTests
             .Clone();
     }
 
-    private static IDbModel ModelWith(string values, string? labels)
+    private static IDbModel ModelWith(string? values, string? labels)
     {
         var builder = DbModelTestFixture.Create()
             .WithTable("Widgets", t =>
             {
                 t.WithPrimaryKey("Id");
                 t.WithColumn("Status", "nvarchar");
-                t.WithColumnMetadata("Status", MetadataKeys.Enum.Values, values);
+                if (values != null)
+                    t.WithColumnMetadata("Status", MetadataKeys.Enum.Values, values);
                 if (labels != null)
                     t.WithColumnMetadata("Status", MetadataKeys.Enum.Labels, labels);
             });
@@ -58,15 +60,47 @@ public sealed class MetaSchemaResolverEnumTests
     }
 
     [Fact]
-    public void MismatchedCounts_DropsLabels()
+    public void MatchingCounts_PassModelLoad()
     {
-        var column = ResolveColumn(ModelWith("a,b,c", "Alpha,Bravo"), "Widgets", "Status");
+        var act = () => ModelConfigValidator.Validate(ModelWith(" a , b ", "Alpha, Bravo"));
 
-        // Values still emitted; labels dropped so the client shows raw values
-        // rather than mislabelling (Bravo would otherwise land on "c").
-        column.GetProperty("enumValues").EnumerateArray().Select(e => e.GetString())
-            .Should().Equal("a", "b", "c");
-        column.GetProperty("enumLabels").ValueKind.Should().Be(JsonValueKind.Null);
+        act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData(null, "Alpha,Bravo", "needs 'enum-values'")]
+    [InlineData("a,b,c", "Alpha,Bravo", "2 label(s) for 3 value(s)")]
+    [InlineData("a,b", "Alpha,Bravo,Charlie", "3 label(s) for 2 value(s)")]
+    public void LabelsThatDoNotPairWithValues_FailModelLoad(string? values, string labels, string reason)
+    {
+        var act = () => ModelConfigValidator.Validate(ModelWith(values, labels));
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("Widgets.Status [enum-labels]").And.Contain(reason);
+    }
+
+    [Fact]
+    public void TableLevelLabelsWithoutValues_FailModelLoad()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("Widgets", t => t
+                .WithPrimaryKey("Id")
+                .WithMetadata(MetadataKeys.Enum.Labels, "Alpha,Bravo"))
+            .Build();
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("Widgets [enum-labels]").And.Contain("needs 'enum-values'");
+    }
+
+    [Fact]
+    public void MismatchedCounts_AreRefusedByTheRuntimeParseToo()
+    {
+        // One parser: a model that skipped load validation cannot publish shifted labels.
+        var act = () => ResolveColumn(ModelWith("a,b,c", "Alpha,Bravo"), "Widgets", "Status");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*2 label(s) for 3 value(s)*");
     }
 
     [Fact]

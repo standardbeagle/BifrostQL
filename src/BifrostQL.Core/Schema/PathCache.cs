@@ -14,7 +14,7 @@ namespace BifrostQL.Core.Schema
 
         public void AddLoader(string path, Func<Task<T>> loader)
         {
-            if (!_schemas.TryAdd(path, new Cache<T>(loader)))
+            if (!_schemas.TryAdd(path, new Cache<T>(loader, value => OnPublished(path, value))))
                 throw new ArgumentException("A loader is already registered for path: " + path, nameof(path));
         }
 
@@ -95,17 +95,82 @@ namespace BifrostQL.Core.Schema
             foreach (var cache in _schemas.Values)
                 cache.Reset();
         }
+
+        /// <summary>
+        /// Runs the path's loader again off to the side, then <paramref name="prepare"/> on the
+        /// fresh value, and publishes the fresh value only when both succeed. Until the swap every
+        /// caller keeps getting the value already published, and a caller that already holds it
+        /// keeps it for as long as it runs. A failure leaves the published value in place and is
+        /// rethrown. A <see cref="Reset(string)"/> that lands while the reload runs wins: the
+        /// fresh value was built from settings the reset retired, so it is discarded and
+        /// <see cref="PathReloadSupersededException"/> is thrown.
+        /// </summary>
+        /// <param name="path">A registered path.</param>
+        /// <param name="prepare">
+        /// Finishes the fresh value before anyone can see it (builds what would otherwise be built
+        /// lazily on first use). Its first argument is the value being replaced, default when none
+        /// has loaded.
+        /// </param>
+        public Task<T> ReloadAsync(string path, Func<T?, T, Task>? prepare = null)
+        {
+            return _schemas.TryGetValue(path, out var cache)
+                ? cache.ReloadAsync(prepare)
+                : throw new ArgumentOutOfRangeException(nameof(path), "Path cache not configured for path:" + path);
+        }
+
+        /// <summary>
+        /// Raised after a value is published for a path: a first load that completed, or a
+        /// <see cref="ReloadAsync"/> that swapped one in. Handlers run on the publishing thread and
+        /// must not block. A handler's exception is swallowed: the load already succeeded.
+        /// </summary>
+        public event Action<string, T>? Published;
+
+        private void OnPublished(string path, T value)
+        {
+            var handlers = Published;
+            if (handlers is null)
+                return;
+            foreach (var handler in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((Action<string, T>)handler)(path, value);
+                }
+                catch
+                {
+                    // A subscriber's fault is its own; it must not fail the load it observes.
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Thrown by <see cref="PathCache{T}.ReloadAsync"/> when the path was reset while the reload
+    /// ran: the reset retired the settings the fresh value was built from (the desktop UI switched
+    /// connection, say), so the fresh value is discarded and the next caller loads under the new
+    /// settings.
+    /// </summary>
+    public sealed class PathReloadSupersededException : InvalidOperationException
+    {
+        public PathReloadSupersededException()
+            : base("The path was reset while the reload ran; the reloaded value was discarded.")
+        {
+        }
     }
 
     internal sealed class Cache<T>
     {
         private readonly Func<Task<T>> _loader;
+        private readonly Action<T>? _published;
         private readonly object _gate = new();
         private Task<T>? _task;
+        // Bumped by Reset, so a reload that started before a reset never publishes after it.
+        private long _generation;
 
-        public Cache(Func<Task<T>> loader)
+        public Cache(Func<Task<T>> loader, Action<T>? published = null)
         {
             _loader = loader;
+            _published = published;
         }
 
         /// <summary>
@@ -122,9 +187,50 @@ namespace BifrostQL.Core.Schema
             lock (_gate)
             {
                 if (_task is null || _task.IsFaulted || _task.IsCanceled)
-                    _task = _loader();
+                {
+                    var loading = _loader();
+                    _task = loading;
+                    if (_published is not null)
+                        _ = loading.ContinueWith(
+                            // Only while still the published value: a reload may have swapped
+                            // in a newer one before this first load finished.
+                            t =>
+                            {
+                                if (ReferenceEquals(Volatile.Read(ref _task), t))
+                                    _published(t.Result);
+                            },
+                            CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                }
                 return _task;
             }
+        }
+
+        public async Task<T> ReloadAsync(Func<T?, T, Task>? prepare)
+        {
+            long generation;
+            T? previous;
+            lock (_gate)
+            {
+                generation = _generation;
+                previous = _task is { IsCompletedSuccessfully: true } loaded ? loaded.Result : default;
+            }
+
+            // Built off to the side: nothing below is reachable through GetValueAsync until the swap.
+            var fresh = await _loader().ConfigureAwait(false);
+            if (prepare is not null)
+                await prepare(previous, fresh).ConfigureAwait(false);
+
+            lock (_gate)
+            {
+                if (_generation != generation)
+                    throw new PathReloadSupersededException();
+                // One reference assignment: a caller gets the old value or the new one, never a mix.
+                _task = Task.FromResult(fresh);
+            }
+            _published?.Invoke(fresh);
+            return fresh;
         }
 
         public bool TryGetCompleted(out T value)
@@ -144,6 +250,7 @@ namespace BifrostQL.Core.Schema
             lock (_gate)
             {
                 _task = null;
+                _generation++;
             }
         }
     }

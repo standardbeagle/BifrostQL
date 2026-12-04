@@ -88,6 +88,20 @@ namespace BifrostQL.Core.Schema
             }
         }
 
+        /// <summary>
+        /// The profiles whose build has completed successfully, by name (the default profile under
+        /// its system name). A schema reload rebuilds exactly these before it swaps the new cache
+        /// in, so every profile that is serving traffic is proven against the new schema first.
+        /// </summary>
+        public IReadOnlyList<string> BuiltProfileNames
+            => _memo.Where(entry => entry.Value.IsValueCreated).Select(entry => entry.Key).ToList();
+
+        /// <summary>
+        /// Builds <paramref name="profileName"/> now (as <see cref="GetFor"/> would on its first
+        /// request). Throws what the build throws; a failed build is not memoized.
+        /// </summary>
+        public void Prebuild(string? profileName) => GetFor(profileName);
+
         /// <summary>Clears the per-profile memo (called on reconnect).</summary>
         public void Reset()
         {

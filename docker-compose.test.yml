@@ -13,6 +13,32 @@
 # restart: unless-stopped keeps them up across reboots, so a bare `dotnet test`
 # (worktrack command steps, an IDE) finds them without going through a script.
 #
+# Scratch databases. Tests never create databases ad hoc: they call
+# TestDatabases.CreateAsync (tests/BifrostQL.TestDb), which
+#   - names each one bft_<utc yyyyMMddHHmmss>_<host hash>_<pid>_<seq>_<purpose>,
+#   - applies per-database test settings (SQL Server: SIMPLE recovery, forced
+#     delayed durability, no auto-close/shrink, presized files; Postgres:
+#     synchronous_commit and jit off),
+#   - drops it when the tests that used it passed and keeps it when one failed
+#     (the failing test's output names it; BIFROST_KEEP_TEST_DBS=1 keeps all),
+#   - and, the first time a test process uses an engine, sweeps that server:
+#     a bft_ database whose owner pid is gone and that is older than 10 minutes
+#     (BIFROST_TEST_DB_GRACE_MINUTES), any bft_ database older than 24 hours
+#     (BIFROST_TEST_DB_MAX_AGE_HOURS), and pre-helper names (bifrost_test_<guid>
+#     and the other exact legacy prefixes) older than an hour
+#     (BIFROST_TEST_DB_LEGACY_GRACE_MINUTES) are dropped. A live pid is never
+#     touched before the 24-hour limit, so concurrent runs from other worktrees
+#     are safe. Nothing else (bifrost_ci, system databases) is ever dropped.
+#     Every drop and keep is logged to ~/.local/share/bifrost/test-databases.log
+#     (BIFROST_TEST_DB_LOG overrides).
+#
+# The server flags below trade crash durability for speed. A crash or restart
+# of a container can lose the last moments of committed work; these hold only
+# throwaway test data, so that costs nothing. Data stays on the container's
+# disk (no tmpfs): the box runs close to its memory limit, and the flags
+# already remove nearly all fsync cost. Changing a flag recreates the container
+# on the next `up`, which cuts off any run using it at that moment.
+#
 # They are a shared host service, not a per-run fixture, so they carry no
 # `tman.run` label. Every checkout on the box runs this file under the same
 # project and container names: a per-run label would differ between runs, so a
@@ -25,6 +51,9 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: bifrost-mssql
     restart: unless-stopped
+    # No server flags: SQL Server's durability knobs are per database
+    # (RECOVERY SIMPLE, DELAYED_DURABILITY = FORCED), applied by TestDatabases at
+    # create. Its data stays on disk for the same memory reason as Postgres.
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "Bifrost!CI!Test1234"
@@ -43,9 +72,18 @@ services:
     image: postgres:16
     container_name: bifrost-pg
     restart: unless-stopped
-    # The release tier runs the net9/net10/net11 test hosts in parallel, which exhausts
-    # Postgres's default 100 connections ("sorry, too many clients already").
-    command: -c max_connections=500
+    # max_connections: the release tier runs the net9/net10/net11 test hosts in
+    # parallel, which exhausts Postgres's default 100 ("sorry, too many clients already").
+    # fsync=off: never wait for the disk; a container crash can corrupt the cluster,
+    #   which for throwaway test data means `docker compose down` and up again.
+    # synchronous_commit=off: COMMIT returns before its WAL is written out.
+    # full_page_writes=off: no full-page images in WAL after a checkpoint (only needed
+    #   for torn-page recovery after a crash, which fsync=off has given up anyway).
+    command: >-
+      -c max_connections=500
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
     environment:
       POSTGRES_PASSWORD: bifrost_ci_test
       POSTGRES_DB: bifrost_ci
@@ -65,7 +103,19 @@ services:
     # net9/net10/net11 test hosts run in parallel and exhaust the default 151.
     # local_infile lets the MySQL bulk batch stream its staging load (MySqlBulkCopy);
     # without it the tests only ever exercise the chunked fallback.
-    command: --max-connections=500 --local-infile=1
+    # innodb-flush-log-at-trx-commit=0: the redo log is written and flushed about
+    #   once a second instead of at every COMMIT.
+    # skip-log-bin: no binary log (replication/point-in-time recovery only; nothing
+    #   in the tests reads it), so no binlog write or sync per commit.
+    # innodb-doublewrite=0: pages are written once, not twice (torn-page protection
+    #   for crash recovery only).
+    # MySQL has no per-schema durability setting, so these are the only MySQL knobs.
+    command: >-
+      --max-connections=500
+      --local-infile=1
+      --innodb-flush-log-at-trx-commit=0
+      --skip-log-bin
+      --innodb-doublewrite=0
     environment:
       MYSQL_ROOT_PASSWORD: bifrost_ci_test
       MYSQL_DATABASE: bifrost_ci

@@ -148,7 +148,17 @@ jobs:
         # otherwise blow past it with `Too many connections`. local_infile
         # lets the MySQL bulk batch stream its staging load; without it the
         # tests only exercise the chunked fallback (and the streaming test fails).
-        run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1;"
+        # innodb_flush_log_at_trx_commit=0 and sync_binlog=0 are the dynamic half of
+        # docker-compose.test.yml's durability flags (skip-log-bin and
+        # innodb-doublewrite=0 need a restart): commits stop waiting for the disk.
+        run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1; SET GLOBAL innodb_flush_log_at_trx_commit=0; SET GLOBAL sync_binlog=0;"
+      - name: Configure Postgres (test durability)
+        # docker-compose.test.yml's -c flags, applied at runtime (service containers
+        # take no server args): all three reload without a restart. Throwaway test
+        # databases lose nothing if the container dies.
+        run: |
+          pg=$(docker ps -q --filter ancestor=postgres:16)
+          docker exec "$pg" psql -U postgres -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
 
       - name: Test Integration (Sqlite + SqlServer + Postgres + MySQL)
         # Sqlite tests use in-memory shared cache and always run. The other
@@ -253,16 +263,17 @@ jobs:
         run: dotnet restore -p:ReleaseTests=true
       - name: Build (full test matrix)
         run: dotnet build --no-restore --configuration Release -p:ReleaseTests=true
-      - name: Configure MySQL (max_connections, local_infile)
-        run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1;"
-      - name: Configure Postgres (max_connections)
+      - name: Configure MySQL (max_connections, local_infile, durability)
+        run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1; SET GLOBAL innodb_flush_log_at_trx_commit=0; SET GLOBAL sync_binlog=0;"
+      - name: Configure Postgres (max_connections, durability)
         # The net9/net10/net11 test hosts run in parallel and exhaust Postgres's
         # default 100 connections ("sorry, too many clients already"). Service
         # containers take no server args and max_connections needs a restart, so
-        # set it with ALTER SYSTEM and restart the container.
+        # set it with ALTER SYSTEM and restart the container. fsync, synchronous_commit
+        # and full_page_writes mirror docker-compose.test.yml's test durability flags.
         run: |
           pg=$(docker ps -q --filter ancestor=postgres:16)
-          docker exec "$pg" psql -U postgres -c "ALTER SYSTEM SET max_connections = 500"
+          docker exec "$pg" psql -U postgres -c "ALTER SYSTEM SET max_connections = 500" -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" -c "ALTER SYSTEM SET full_page_writes = off"
           docker restart "$pg"
           until docker exec "$pg" pg_isready -U postgres; do sleep 1; done
       - name: Test (full matrix, all engines, including Fuzz)

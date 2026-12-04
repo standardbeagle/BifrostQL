@@ -26,6 +26,7 @@ public sealed class TestDatabaseOptions
 /// When it is unset, <see cref="CreateAsync"/> throws <see cref="InvalidOperationException"/>
 /// with <see cref="NotConfiguredReason"/>; check <see cref="IsConfigured"/> to skip instead.</item>
 /// <item>The name is a <see cref="TestDatabaseName"/>.</item>
+/// <item>The database is created with test-optimized settings (<see cref="SettingsSql"/>).</item>
 /// <item>Disposing it drops it when the tests in its scope passed and keeps it when one failed
 /// (<see cref="TestOutcomeTracker"/>); <c>BIFROST_KEEP_TEST_DBS=1</c> keeps every one.</item>
 /// <item>Before the first database a process creates on an engine, stale ones on that server
@@ -95,8 +96,48 @@ public static class TestDatabases
         return database;
     }
 
-    /// <summary>The per-database settings applied right after CREATE DATABASE (none yet).</summary>
-    public static IReadOnlyList<string> SettingsSql(TestEngine engine, string name) => [];
+    /// <summary>
+    /// The per-database settings applied right after CREATE DATABASE. Each trades durability
+    /// (a crash of the container can lose the last moments of committed work) for speed;
+    /// a scratch database never outlives the run that wants it, so nothing is lost. None of them
+    /// changes query results, locking or isolation semantics.
+    /// </summary>
+    public static IReadOnlyList<string> SettingsSql(TestEngine engine, string name) => engine switch
+    {
+        TestEngine.SqlServer =>
+        [
+            // SIMPLE: the log truncates at each checkpoint instead of growing until a log backup
+            // nobody takes. FULL (the model database default on the 2022 image) grows the log on every write.
+            $"ALTER DATABASE [{name}] SET RECOVERY SIMPLE",
+            // FORCED: a commit returns before its log block is hardened; log flushes are batched.
+            // The biggest single win for the many small autocommit writes tests make.
+            $"ALTER DATABASE [{name}] SET DELAYED_DURABILITY = FORCED",
+            // Never close the database when the last connection goes, or shrink it in the background.
+            $"ALTER DATABASE [{name}] SET AUTO_CLOSE OFF",
+            $"ALTER DATABASE [{name}] SET AUTO_SHRINK OFF",
+            // Room for the bulk tests' first writes without an autogrow stall, and modest growth
+            // steps (log growth is zero-filled, so a big step is a long stall). The logical file
+            // names are CREATE DATABASE's defaults.
+            $"ALTER DATABASE [{name}] MODIFY FILE (NAME = N'{name}', SIZE = 32MB, FILEGROWTH = 32MB)",
+            $"ALTER DATABASE [{name}] MODIFY FILE (NAME = N'{name}_log', SIZE = 16MB, FILEGROWTH = 16MB)",
+            // Deliberately left at the defaults: READ_COMMITTED_SNAPSHOT and
+            // ALLOW_SNAPSHOT_ISOLATION. Tests such as SqlServerTreeSyncChildLockTests assert
+            // SQL Server's default locking read behaviour, which RCSI would change.
+        ],
+        TestEngine.Postgres =>
+        [
+            // A commit returns before its WAL is flushed (the server-level setting in
+            // docker-compose.test.yml does the same; this covers a server started without it, e.g. CI).
+            $"ALTER DATABASE \"{name}\" SET synchronous_commit = off",
+            // Tests run thousands of small queries; JIT compilation only costs time on them.
+            $"ALTER DATABASE \"{name}\" SET jit = off",
+        ],
+        // MySQL's durability knobs (innodb_flush_log_at_trx_commit, binary log, doublewrite) are
+        // server-level only; see docker-compose.test.yml. A schema has no per-database setting
+        // that affects write speed.
+        TestEngine.MySql => [],
+        _ => throw new ArgumentOutOfRangeException(nameof(engine), engine, null),
+    };
 
     private static Task EnsureSweptAsync(TestOutcomeTracker tracker, TestEngine engine, string master)
         => Sweeps.GetOrAdd((engine, master), _ => new Lazy<Task>(() => SweepAsync(tracker, engine, master))).Value;

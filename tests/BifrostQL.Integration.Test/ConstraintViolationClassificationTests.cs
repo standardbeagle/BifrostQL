@@ -33,12 +33,13 @@ public sealed class ConstraintViolationClassificationTests
     private static readonly string Suffix = Guid.NewGuid().ToString("N")[..8];
     private static readonly string Parent = $"uv_p_{Suffix}";
     private static readonly string Child = $"uv_c_{Suffix}";
+    private static readonly string ForeignKeyName = $"fk_c_{Suffix}";
 
     private static string[] Ddl(string textType) =>
     [
         $"CREATE TABLE {Parent} (id INT PRIMARY KEY, code {textType} NOT NULL UNIQUE, n INT NOT NULL CONSTRAINT ck_n_{Suffix} CHECK (n >= 0), tag VARCHAR(20) NULL)",
         $"CREATE UNIQUE INDEX ux_{Suffix} ON {Parent} (tag)",
-        $"CREATE TABLE {Child} (id INT PRIMARY KEY, p_id INT NOT NULL, FOREIGN KEY (p_id) REFERENCES {Parent}(id))",
+        $"CREATE TABLE {Child} (id INT PRIMARY KEY, p_id INT NOT NULL, CONSTRAINT {ForeignKeyName} FOREIGN KEY (p_id) REFERENCES {Parent}(id))",
         $"INSERT INTO {Parent} (id, code, n, tag) VALUES (1, 'a', 1, 't')",
     ];
 
@@ -171,10 +172,63 @@ public sealed class ConstraintViolationClassificationTests
         await WithSchema(connection, "VARCHAR(20)", async () =>
         {
             await AssertCheckAndRaise(connection, $"THROW 51000, '{Refusal}', 1;", "51000", null);
-            // A foreign-key conflict shares error 547 and is not a check.
-            BifrostExecutionError.FromDatabaseException(await Fail(connection, ForeignKeyMissing))
-                .ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
         });
+    }
+
+    /// <summary>
+    /// A foreign key refuses both ways: a row naming a parent that does not exist, and the delete
+    /// of a parent a row still references. Each is <c>FOREIGN_KEY_VIOLATION</c> with the fixed
+    /// message, never a conflict or a check; <paramref name="constraintNamed"/> says whether the
+    /// engine's error names the constraint.
+    /// </summary>
+    private static async Task AssertForeignKey(DbConnection connection, bool constraintNamed)
+    {
+        await Exec(connection, $"INSERT INTO {Child} (id, p_id) VALUES (1, 1)");
+        foreach (var sql in new[] { $"INSERT INTO {Child} (id, p_id) VALUES (2, 99)", $"DELETE FROM {Parent} WHERE id = 1" })
+        {
+            var error = BifrostExecutionError.FromDatabaseException(await Fail(connection, sql));
+            error.ErrorCode.Should().Be(BifrostExecutionError.ForeignKeyViolationCode, sql);
+            error.Message.Should().Be(BifrostExecutionError.ForeignKeyViolationMessage, sql);
+            error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.ForeignKey, sql);
+            error.ConstraintName.Should().Be(constraintNamed ? ForeignKeyName : null, sql);
+        }
+    }
+
+    [SkippableFact]
+    public async Task SqlServer_foreign_key_is_a_foreign_key_violation_not_a_check()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+        Skip.If(connectionString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        await using var connection = new SqlConnection(connectionString);
+        // Error 547 is shared with CHECK; the engine's FOREIGN KEY / REFERENCE wording decides.
+        await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
+    }
+
+    [SkippableFact]
+    public async Task MySql_foreign_key_is_a_foreign_key_violation()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
+        Skip.If(connectionString is null, "BIFROST_TEST_MYSQL environment variable not set");
+        await using var connection = new MySqlConnection(connectionString);
+        await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
+    }
+
+    [SkippableFact]
+    public async Task Postgres_foreign_key_is_a_foreign_key_violation()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+        Skip.If(connectionString is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        await using var connection = new NpgsqlConnection(connectionString);
+        await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
+    }
+
+    [Fact]
+    public async Task Sqlite_foreign_key_is_a_foreign_key_violation()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await Exec(connection, "PRAGMA foreign_keys = ON");
+        await WithSchema(connection, "TEXT", () => AssertForeignKey(connection, constraintNamed: false));
     }
 
     [Fact]

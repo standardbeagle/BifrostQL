@@ -70,8 +70,10 @@ namespace BifrostQL.Core.Resolvers
         public const string ExclusionViolationCode = "EXCLUSION_VIOLATION";
 
         /// <summary>
-        /// <see cref="ErrorCode"/> for a foreign-key violation (SQLSTATE <c>23503</c>): the row
-        /// refers to one that does not exist, or the write removes one still referenced.
+        /// <see cref="ErrorCode"/> for a foreign-key violation: the row refers to one that does not
+        /// exist, or the write removes one still referenced. PostgreSQL SQLSTATE <c>23503</c>, MySQL
+        /// errors 1451 and 1452, SQL Server error 547 on a <c>FOREIGN KEY</c> or <c>REFERENCE</c>
+        /// constraint, and SQLite extended code 787.
         /// </summary>
         public const string ForeignKeyViolationCode = "FOREIGN_KEY_VIOLATION";
 
@@ -423,6 +425,14 @@ namespace BifrostQL.Core.Resolvers
                     ConstraintViolation = check,
                 };
 
+            if (FindDialectForeignKeyViolation(ex) is { } foreignKey)
+                return new BifrostExecutionError(ForeignKeyViolationMessage, ex)
+                {
+                    ErrorCode = ForeignKeyViolationCode,
+                    ConstraintName = foreignKey.ConstraintName,
+                    ConstraintViolation = foreignKey,
+                };
+
             if (IsUniqueViolation(ex))
                 return new BifrostExecutionError(ConflictMessage, ex)
                 {
@@ -491,6 +501,63 @@ namespace BifrostQL.Core.Resolvers
             }
             return null;
         }
+
+        /// <summary>
+        /// The foreign-key violation the exception chain reports on an engine with no
+        /// foreign-key SQLSTATE (PostgreSQL's <c>23503</c> is read by
+        /// <see cref="FindIntegrityViolation"/>), read from each driver's code:
+        /// <list type="bullet">
+        /// <item>MySQL: server error 1451 <c>ER_ROW_IS_REFERENCED_2</c> or 1452
+        /// <c>ER_NO_REFERENCED_ROW_2</c> (and their pre-5.1 forms 1217 and 1216); the SQLSTATE
+        /// <c>23000</c> is shared with duplicate-key and not-null failures, so the number decides.</item>
+        /// <item>SQL Server: error 547, which a <c>CHECK</c> conflict shares; the engine's
+        /// <c>FOREIGN KEY constraint</c> / <c>REFERENCE constraint</c> wording marks a foreign key,
+        /// so on a server whose messages are not English it stays <c>DATABASE_ERROR</c>.</item>
+        /// <item>SQLite: extended code 787 <c>SQLITE_CONSTRAINT_FOREIGNKEY</c>, which names no
+        /// constraint.</item>
+        /// </list>
+        /// No table is named on these engines.
+        /// </summary>
+        private static DatabaseConstraintViolation? FindDialectForeignKeyViolation(Exception ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is not DbException db)
+                    continue;
+                if (db.Data[MySqlServerErrorCodeKey] is MySqlRowIsReferencedErrorCode or MySqlNoReferencedRowErrorCode
+                    or MySqlLegacyRowIsReferencedErrorCode or MySqlLegacyNoReferencedRowErrorCode)
+                    return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, Capture(MySqlForeignKeyName, db.Message), null, null);
+                if (db.Data[SqlServerErrorNumberKey] is SqlServerConstraintConflictNumber
+                    && Capture(SqlServerForeignKeyName, db.Message) is { } sqlServerName)
+                    return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, sqlServerName, null, null);
+                if (SqliteExtendedErrorCode(db) is SqliteForeignKeyExtendedCode)
+                    return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, null, null, null);
+            }
+            return null;
+        }
+
+        /// <summary>MySQL 1451/1452: <c>… a foreign key constraint fails (`db`.`t`, CONSTRAINT `name` FOREIGN KEY …</c>.</summary>
+        private static readonly Regex MySqlForeignKeyName =
+            new(@"CONSTRAINT `(?<name>[^`]+)` FOREIGN KEY", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>SQL Server 547: <c>The DELETE statement conflicted with the REFERENCE constraint "name". …</c></summary>
+        private static readonly Regex SqlServerForeignKeyName =
+            new(@"\b(?:FOREIGN KEY|REFERENCE) constraint ""(?<name>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>MySQL 1451 <c>ER_ROW_IS_REFERENCED_2</c>: a delete or update of a referenced row.</summary>
+        private const int MySqlRowIsReferencedErrorCode = 1451;
+
+        /// <summary>MySQL 1452 <c>ER_NO_REFERENCED_ROW_2</c>: a reference to a row that does not exist.</summary>
+        private const int MySqlNoReferencedRowErrorCode = 1452;
+
+        /// <summary>MySQL 1217 <c>ER_ROW_IS_REFERENCED</c>, the pre-5.1 form of 1451.</summary>
+        private const int MySqlLegacyRowIsReferencedErrorCode = 1217;
+
+        /// <summary>MySQL 1216 <c>ER_NO_REFERENCED_ROW</c>, the pre-5.1 form of 1452.</summary>
+        private const int MySqlLegacyNoReferencedRowErrorCode = 1216;
+
+        /// <summary>SQLite <c>SQLITE_CONSTRAINT_FOREIGNKEY</c>.</summary>
+        private const int SqliteForeignKeyExtendedCode = 787;
 
         private static string? Capture(Regex pattern, string text)
         {

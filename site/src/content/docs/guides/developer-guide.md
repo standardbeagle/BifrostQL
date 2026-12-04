@@ -258,7 +258,7 @@ Each query log entry carries a `CorrelationId`, assigned once per GraphQL reques
 | `CONFLICT` | Unique or primary-key violation, or other conflict with stored rows |
 | `DATABASE_ERROR` | Database failure no narrower code describes; raw text is hidden unless `BIFROST_EXPOSE_DB_ERRORS` is set |
 | `EXCLUSION_VIOLATION` | Exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`) |
-| `FOREIGN_KEY_VIOLATION` | Foreign-key violation (SQLSTATE `23503`) |
+| `FOREIGN_KEY_VIOLATION` | Foreign-key violation, on every dialect (PostgreSQL SQLSTATE `23503`) |
 | `INVALID_VALUE` | Value the database could not read as its column's type |
 | `NOT_FOUND` | Unknown table or key, malformed address, or row scoped away by the read pipeline |
 | `STATEMENT_TIMEOUT` | Statement cancelled by the database or driver at its time limit |

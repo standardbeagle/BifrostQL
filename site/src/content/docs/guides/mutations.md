@@ -610,11 +610,21 @@ constraint's name in `extensions.constraint`, so a client can tell which rule th
 Name constraints for the rule they hold: the name is the one schema detail that reaches the client.
 The statement and the refused values never do.
 
-The code and the name come from the driver's SQLSTATE and constraint field, which only PostgreSQL
-reports: SQL Server and SQLite give no SQLSTATE, and MySQL gives `23000` for every integrity
-violation. On those dialects a unique violation is `CONFLICT` with no `constraint`, and a
-foreign-key violation stays `DATABASE_ERROR`. Any other integrity violation (a `NOT NULL`) is
-`DATABASE_ERROR` on every dialect.
+The SQLSTATE column is PostgreSQL's. SQL Server and SQLite give no SQLSTATE, and MySQL gives
+`23000` for every integrity violation, so on those dialects each kind is recognized by the driver's
+own error code. A unique violation is `CONFLICT` with no `constraint`. An exclusion constraint
+exists only on PostgreSQL. Any other integrity violation (a `NOT NULL`) is `DATABASE_ERROR` on
+every dialect.
+
+A foreign key is `FOREIGN_KEY_VIOLATION` on every dialect, either way it refuses (a row naming a
+parent that does not exist, or a delete of a row still referenced):
+
+| Dialect | Recognized by | `extensions.constraint` |
+|---------|---------------|-------------------------|
+| PostgreSQL | SQLSTATE `23503` | the constraint's name |
+| MySQL | error 1451 or 1452 (1217 or 1216 on old servers) | the constraint's name |
+| SQL Server | error 547 with the engine's `FOREIGN KEY constraint "…"` or `REFERENCE constraint "…"` wording | the constraint's name |
+| SQLite | extended code 787 (`SQLITE_CONSTRAINT_FOREIGNKEY`) | absent: SQLite names no constraint |
 
 A `CHECK` is `CHECK_VIOLATION` with `extensions.constraint` on every dialect, recognized by each
 driver's code:
@@ -627,7 +637,7 @@ driver's code:
 | SQLite | extended code 275 (`SQLITE_CONSTRAINT_CHECK`) | the constraint's name, or its expression when the check is unnamed |
 
 SQL Server reports a check and a foreign key under the same error 547, so its English message
-wording tells them apart. On a server whose messages are in another language, a check stays
+wording tells them apart. On a server whose messages are in another language, both stay
 `DATABASE_ERROR`.
 
 A unique violation is recognized by the driver's own error code, never its message: MySQL error
@@ -756,7 +766,7 @@ Common `errors[].extensions.code` values returned by mutations (see the full gen
 | `PARTIAL_PRIMARY_KEY` | A write supplied only part of a composite primary key |
 | `CONFLICT` | Unique/primary-key violation, stale `concurrency-token`, or concurrent state-machine change |
 | `EXCLUSION_VIOLATION` | PostgreSQL exclusion constraint violation (`23P01`) |
-| `FOREIGN_KEY_VIOLATION` | Foreign-key constraint violation (`23503` on PostgreSQL) |
+| `FOREIGN_KEY_VIOLATION` | Foreign-key constraint violation, on every dialect (`23503` on PostgreSQL) |
 | `CHECK_VIOLATION` | `CHECK` constraint violation, with the constraint's name, on every dialect |
 | `VALIDATION_FAILED` | A database error whose code is listed in `db-error-passthrough`, with the database's message |
 | `ACCESS_DENIED` | Refused by policy, tenant check, or read-only internal table guard |

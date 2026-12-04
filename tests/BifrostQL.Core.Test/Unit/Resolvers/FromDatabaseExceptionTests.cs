@@ -169,15 +169,61 @@ public class FromDatabaseExceptionTests
         error.ConstraintViolation.ConstraintName.Should().Be("orders_qty_positive", dialect);
     }
 
+    // SQL Server error 547 covers a CHECK and a foreign key; the engine's wording decides, and
+    // a foreign key refuses both ways (INSERT names a missing parent, DELETE removes a referenced one).
+    [Theory]
+    [InlineData("The INSERT statement conflicted with the FOREIGN KEY constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.customers\", column 'id'.")]
+    [InlineData("The DELETE statement conflicted with the REFERENCE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'customer_id'.")]
+    public void FromDatabaseException_SqlServerForeignKeyConflict_SharesError547_AndIsAForeignKey(string message)
+    {
+        var error = BifrostExecutionError.FromDatabaseException(SqlServerError("547", message));
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.ForeignKeyViolationCode);
+        error.Message.Should().Be(BifrostExecutionError.ForeignKeyViolationMessage);
+        error.ConstraintName.Should().Be("FK_orders_customer");
+        error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.ForeignKey);
+    }
+
     [Fact]
-    public void FromDatabaseException_SqlServerForeignKeyConflict_SharesError547_AndIsNotACheck()
+    public void FromDatabaseException_SqlServer547_InAnotherLanguage_StaysADatabaseError()
     {
         var error = BifrostExecutionError.FromDatabaseException(SqlServerError("547",
-            "The INSERT statement conflicted with the FOREIGN KEY constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.customers\", column 'id'."));
+            "Die INSERT-Anweisung steht in Konflikt mit der FOREIGN KEY-Einschränkung 'FK_orders_customer'."));
 
         error.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+    }
+
+    [Theory]
+    [InlineData(1451, "Cannot delete or update a parent row: a foreign key constraint fails (`shop`.`orders`, CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`))")]
+    [InlineData(1452, "Cannot add or update a child row: a foreign key constraint fails (`shop`.`orders`, CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`))")]
+    public void FromDatabaseException_MySqlForeignKey_IsAForeignKeyViolation_NamingTheConstraint(int number, string message)
+    {
+        var error = BifrostExecutionError.FromDatabaseException(MySqlError(number, message));
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.ForeignKeyViolationCode);
+        error.ConstraintName.Should().Be("fk_orders_customer");
+        error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.ForeignKey);
+    }
+
+    [Fact]
+    public void FromDatabaseException_MySqlNotNull_SharesSqlState23000_AndIsNotAForeignKey()
+    {
+        BifrostExecutionError.FromDatabaseException(MySqlError(1048, "Column 'name' cannot be null"))
+            .ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+    }
+
+    [Fact]
+    public void FromDatabaseException_SqliteForeignKey_IsAForeignKeyViolation_AndATriggerQuotingIt_IsNot()
+    {
+        // SQLITE_CONSTRAINT_FOREIGNKEY (787) names no constraint.
+        var foreignKey = new Microsoft.Data.Sqlite.SqliteException("SQLite Error 19: 'FOREIGN KEY constraint failed'.", 19, 787);
+        var error = BifrostExecutionError.FromDatabaseException(foreignKey);
+        error.ErrorCode.Should().Be(BifrostExecutionError.ForeignKeyViolationCode);
         error.ConstraintName.Should().BeNull();
-        error.ConstraintViolation.Should().BeNull();
+
+        // SQLITE_CONSTRAINT_TRIGGER (1811): the same words are the trigger's, so the code decides.
+        var raised = new Microsoft.Data.Sqlite.SqliteException("SQLite Error 19: 'FOREIGN KEY constraint failed'.", 19, 1811);
+        BifrostExecutionError.FromDatabaseException(raised).ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
     }
 
     [Fact]

@@ -373,7 +373,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `DATABASE_ERROR` | A database failure no narrower code describes. The message is fixed text unless `BIFROST_EXPOSE_DB_ERRORS` is set (local debugging only). |
 | `EXCLUSION_VIOLATION` | An exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`): the row conflicts with a stored one under the constraint's operators, such as two overlapping bookings of one room. |
 | `FILE_TOO_LARGE` | The file is larger than the bucket's or the column's `maxsize`. |
-| `FOREIGN_KEY_VIOLATION` | A foreign-key violation (SQLSTATE `23503`): the row refers to one that does not exist, or the write removes one still referenced. |
+| `FOREIGN_KEY_VIOLATION` | A foreign-key violation: the row refers to one that does not exist, or the write removes one still referenced. PostgreSQL SQLSTATE `23503`, MySQL errors 1451 and 1452, SQL Server error 547 on a `FOREIGN KEY` or `REFERENCE` constraint, and SQLite extended code 787. |
 | `INVALID_BATCH_ACTION` | A batch action named none of insert, update, delete and upsert, or more than one. The whole batch is refused before any action runs. |
 | `INVALID_FILTER_OPERATOR` | A filter that names an operator outside this vocabulary; the dialect attaches it instead of guessing. Programmatic `QueryModel.TableFilter` callers (protocol adapters) classify on it as retry-with-different-input; a silent fallback to `=` would match the wrong rows. |
 | `INVALID_STORAGE_KEY` | A file key is absolute or contains a `..` segment, so it would resolve outside the bucket. |

@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsrs && vite build",
     "preview": "vite preview",
-    "check": "pnpm --filter @standardbeagle/edit-db build && pnpm --filter @bifrostql/binary-client build && tsc --noEmit",
+    "check": "pnpm --filter @standardbeagle/edit-db build && pnpm --filter @bifrostql/binary-client build && tsrs --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -36,6 +36,7 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react-swc": "^4.3.3",
     "jsdom": "^31.0.1",
+    "tsrs": "7.1.0-beta.tsrs9",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

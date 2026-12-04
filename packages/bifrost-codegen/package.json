@@ -20,8 +20,8 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc",
-    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "build": "tsrs",
+    "check": "tsrs --noEmit && tsrs --noEmit -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "coverage": "vitest run --coverage"
@@ -41,6 +41,7 @@
   "devDependencies": {
     "@types/node": "^26.6.7",
     "@vitest/coverage-v8": "^5.1.2",
+    "tsrs": "7.1.0-beta.tsrs9",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },

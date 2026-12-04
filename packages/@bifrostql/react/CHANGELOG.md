@@ -147,6 +147,12 @@ the call-site update it requires.
   could hand a bulk action rows the user could no longer see. The selection
   now clears whenever the set of rows the query matches changes; paging and
   sorting still keep it, and `selection.clearSelection()` is unchanged.
+- **Table exports neutralise spreadsheet formulas.** A CSV, Excel (TSV) or
+  clipboard export wrote cell text such as `=HYPERLINK(...)` or `@SUM(...)` as
+  is, so opening the file in a spreadsheet ran it (CSV injection). A cell that
+  starts with `=`, `+`, `-`, `@`, a tab or a carriage return now gets a
+  leading `'`, per the OWASP guidance, headers included. Plain numbers such as
+  `-5` are left alone.
 
 ### Changed
 

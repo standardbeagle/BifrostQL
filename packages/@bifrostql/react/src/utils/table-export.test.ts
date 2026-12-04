@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   escapeCsvValue,
   formatExportValue,
+  neutralizeFormula,
   rowsToCsv,
   rowsToTsv,
   rowsToJson,
@@ -23,6 +24,37 @@ describe('escapeCsvValue', () => {
     expect(escapeCsvValue('say "hi"')).toBe('"say ""hi"""');
     expect(escapeCsvValue('line1\nline2')).toBe('"line1\nline2"');
     expect(escapeCsvValue('carriage\rreturn')).toBe('"carriage\rreturn"');
+  });
+});
+
+describe('CSV injection (OWASP)', () => {
+  it.each(['=1+1', '+cmd', '-2+3', '@SUM(A1)', '\tx', '\rx'])(
+    'prefixes %j with a quote so it is read as text',
+    (value) => {
+      expect(neutralizeFormula(value)).toBe(`'${value}`);
+    },
+  );
+
+  it('quotes a neutralised cell that also needs CSV quoting', () => {
+    expect(escapeCsvValue('=HYPERLINK("http://x","y")')).toBe(
+      `"'=HYPERLINK(""http://x"",""y"")"`,
+    );
+  });
+
+  it('leaves plain numbers and ordinary text alone', () => {
+    expect(escapeCsvValue(-5)).toBe('-5');
+    expect(escapeCsvValue('+1.5e3')).toBe('+1.5e3');
+    expect(escapeCsvValue('a=b')).toBe('a=b');
+  });
+
+  it('neutralises formula cells in CSV and TSV exports, headers included', () => {
+    const rows = [{ name: '=cmd|"/c calc"!A0', n: -3 }];
+    expect(rowsToCsv(rows, ['name', 'n'], ['@head', 'n'])).toBe(
+      `'@head,n\n"'=cmd|""/c calc""!A0",-3`,
+    );
+    expect(rowsToTsv(rows, ['name', 'n'], ['@head', 'n'])).toBe(
+      `'@head\tn\n'=cmd|"/c calc"!A0\t-3`,
+    );
   });
 });
 

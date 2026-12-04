@@ -1,8 +1,24 @@
 import type { ExportFormatter } from '../hooks/use-bifrost-table.types';
 
+const FORMULA_START = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+/**
+ * Neutralise a cell a spreadsheet would run as a formula (CSV injection):
+ * text starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a
+ * leading `'`, per the OWASP guidance, so Excel, LibreOffice and Sheets
+ * show it as text. A plain number such as `-5` is left alone: it cannot
+ * call anything, and prefixing it would turn every negative into text.
+ */
+export function neutralizeFormula(text: string): string {
+  return FORMULA_START.test(text) && !PLAIN_NUMBER.test(text)
+    ? `'${text}`
+    : text;
+}
+
 export function escapeCsvValue(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  const str = neutralizeFormula(String(value));
   if (
     str.includes(',') ||
     str.includes('"') ||
@@ -50,14 +66,13 @@ export function rowsToTsv(
   headers: string[],
   formatters?: Record<string, ExportFormatter>,
 ): string {
-  const headerLine = headers.join('\t');
+  // Pasted or opened in a spreadsheet, a TSV cell runs as a formula too.
+  const cell = (text: string) => neutralizeFormula(text).replace(/\t/g, ' ');
+  const headerLine = headers.map(cell).join('\t');
   const dataLines = rows.map((row) =>
     fields
       .map((field) =>
-        formatExportValue(row[field], field, row, formatters).replace(
-          /\t/g,
-          ' ',
-        ),
+        cell(formatExportValue(row[field], field, row, formatters)),
       )
       .join('\t'),
   );

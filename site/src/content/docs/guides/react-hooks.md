@@ -593,6 +593,12 @@ Both branches are plain column filters, so the whole search runs on the server a
 - **Errors.** If the child read fails, the table searches its own fields only and exposes the error as `search.viaError` (`search.error` in `renderToolbar`); `BifrostTable` says so in the toolbar.
 - The search filter always goes to the server, even with `clientSideFilter` on, because the child keys exist only there. It is combined with the table's other filters by `and`.
 
+### Export
+
+`useBifrostTable`'s `export` writes the visible columns, in their current order, as CSV (`exportCsv`), a tab-separated `.xls` (`exportExcel`), JSON (`exportJson`) or tab-separated text on the clipboard (`copyToClipboard`). `export.formatters` (`{ [field]: (value, field, row) => string }`) renders a column's cells; `export.filename` names the file. `BifrostTable` shows an Export CSV button with `exportable`.
+
+A spreadsheet runs a cell that starts with `=`, `+`, `-` or `@` as a formula. Every CSV and tab-separated export therefore prefixes such a cell, and one starting with a tab or a carriage return, with `'` (the OWASP CSV-injection guidance), headers included; a plain number such as `-5` is left as it is.
+
 ## A ready-made editor
 
 If you want a pre-built admin UI instead of assembling screens from hooks, use the [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/), which renders a schema-driven CRUD interface from a single `<Editor>` component.

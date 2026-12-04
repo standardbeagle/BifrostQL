@@ -67,21 +67,12 @@ public sealed class ConstraintViolationClassificationTests
 
     private static async Task WithSchema(DbConnection connection, string textType, Func<Task> body)
     {
+        // Server engines run in the test's own database (TestDatabases), SQLite in memory, so
+        // nothing here outlives the test or shows up in a catalog another test reads.
         await connection.OpenAsync();
         foreach (var statement in Ddl(textType))
             await Exec(connection, statement);
-        try
-        {
-            await body();
-        }
-        finally
-        {
-            if (connection is not SqliteConnection)
-            {
-                await Exec(connection, $"DROP TABLE {Child}");
-                await Exec(connection, $"DROP TABLE {Parent}");
-            }
-        }
+        await body();
     }
 
     private static async Task AssertKinds(DbConnection connection)
@@ -135,9 +126,9 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task MySql_check_is_a_check_violation_and_a_listed_signal_passes_its_message()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        Skip.If(connectionString is null, "BIFROST_TEST_MYSQL environment variable not set");
-        await using var connection = new MySqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "constraint kinds");
+        await using var connection = new MySqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
         {
             await Exec(connection, $"CREATE TRIGGER uv_t_{Suffix} BEFORE INSERT ON {Parent} FOR EACH ROW BEGIN IF NEW.id = 7 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '{Refusal}'; END IF; END");
@@ -152,9 +143,9 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task Postgres_check_is_a_check_violation_and_a_listed_raise_passes_its_message_and_constraint()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
-        Skip.If(connectionString is null, "BIFROST_TEST_POSTGRES environment variable not set");
-        await using var connection = new NpgsqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "constraint kinds");
+        await using var connection = new NpgsqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
         {
             await AssertCheckAndRaise(connection,
@@ -166,9 +157,9 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task SqlServer_check_is_a_check_violation_and_a_listed_throw_passes_its_message()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        Skip.If(connectionString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
-        await using var connection = new SqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
+        await using var connection = new SqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
         {
             await AssertCheckAndRaise(connection, $"THROW 51000, '{Refusal}', 1;", "51000", null);
@@ -197,9 +188,9 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task SqlServer_foreign_key_is_a_foreign_key_violation_not_a_check()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        Skip.If(connectionString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
-        await using var connection = new SqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
+        await using var connection = new SqlConnection(db.ConnectionString);
         // Error 547 is shared with CHECK; the engine's FOREIGN KEY / REFERENCE wording decides.
         await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
     }
@@ -207,18 +198,18 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task MySql_foreign_key_is_a_foreign_key_violation()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        Skip.If(connectionString is null, "BIFROST_TEST_MYSQL environment variable not set");
-        await using var connection = new MySqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "constraint kinds");
+        await using var connection = new MySqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
     }
 
     [SkippableFact]
     public async Task Postgres_foreign_key_is_a_foreign_key_violation()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
-        Skip.If(connectionString is null, "BIFROST_TEST_POSTGRES environment variable not set");
-        await using var connection = new NpgsqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "constraint kinds");
+        await using var connection = new NpgsqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
     }
 
@@ -247,9 +238,9 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task MySql_duplicate_key_is_a_conflict_and_a_value_echoing_the_phrase_is_not()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        Skip.If(connectionString is null, "BIFROST_TEST_MYSQL environment variable not set");
-        await using var connection = new MySqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "constraint kinds");
+        await using var connection = new MySqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
         {
             await AssertKinds(connection);
@@ -263,9 +254,9 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task Postgres_unique_violation_is_a_conflict_and_a_value_echoing_the_phrase_is_invalid()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
-        Skip.If(connectionString is null, "BIFROST_TEST_POSTGRES environment variable not set");
-        await using var connection = new NpgsqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "constraint kinds");
+        await using var connection = new NpgsqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
         {
             await AssertKinds(connection);
@@ -280,9 +271,9 @@ public sealed class ConstraintViolationClassificationTests
     [SkippableFact]
     public async Task SqlServer_duplicate_key_is_a_conflict_and_a_value_echoing_the_phrase_is_not()
     {
-        var connectionString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        Skip.If(connectionString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
-        await using var connection = new SqlConnection(connectionString);
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
+        await using var connection = new SqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
         {
             await AssertKinds(connection);

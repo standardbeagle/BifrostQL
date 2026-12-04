@@ -13,8 +13,33 @@ namespace BifrostQL.Integration.Test.SqlServer;
 /// text, so a <c>bit</c>'s cells read NULL), labels that cannot be identifiers (empty, over
 /// 128 characters), and labels that one collation folds together.
 /// </summary>
-public sealed class SqlServerPivotLabelTests
+public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabelTests.ScratchDatabase>
 {
+    /// <summary>
+    /// The class's own database: the tests create tables, and a table created in the server's
+    /// shared default database is visible to every other test host reading that catalog.
+    /// </summary>
+    public sealed class ScratchDatabase : IAsyncLifetime
+    {
+        public TestDatabase? Database { get; private set; }
+
+        public async Task InitializeAsync()
+        {
+            if (TestDatabases.IsConfigured(TestEngine.SqlServer))
+                Database = await TestDatabases.CreateAsync(TestEngine.SqlServer, "pivot_label");
+        }
+
+        public async Task DisposeAsync()
+        {
+            if (Database is not null)
+                await Database.DisposeAsync();
+        }
+    }
+
+    private readonly ScratchDatabase _scratch;
+
+    public SqlServerPivotLabelTests(ScratchDatabase scratch) => _scratch = scratch;
+
     private static readonly Guid First = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
 
     [SkippableTheory]
@@ -23,8 +48,8 @@ public sealed class SqlServerPivotLabelTests
     [InlineData("label")]
     public async Task Pivot_cells_match_their_values_for_each_pivot_column_type(string pivotColumn)
     {
-        var connString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        Skip.If(string.IsNullOrEmpty(connString), "BIFROST_TEST_SQLSERVER not set");
+        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        var connString = _scratch.Database!.ConnectionString;
 
         var table = $"bq_pivot_{Guid.NewGuid():N}";
         await using var conn = new SqlConnection(connString);
@@ -76,8 +101,8 @@ public sealed class SqlServerPivotLabelTests
     [InlineData(128)]
     public async Task Pivot_label_that_cannot_be_an_identifier_keeps_its_cell(int labelLength)
     {
-        var connString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        Skip.If(string.IsNullOrEmpty(connString), "BIFROST_TEST_SQLSERVER not set");
+        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        var connString = _scratch.Database!.ConnectionString;
 
         var label = new string('x', labelLength);
         var table = $"bq_pivot_{Guid.NewGuid():N}";
@@ -120,8 +145,8 @@ public sealed class SqlServerPivotLabelTests
     [InlineData("   ", false)]
     public async Task Pivot_labels_that_differ_only_by_trailing_spaces_keep_their_cells(string literal, bool collides)
     {
-        var connString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        Skip.If(string.IsNullOrEmpty(connString), "BIFROST_TEST_SQLSERVER not set");
+        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        var connString = _scratch.Database!.ConnectionString;
 
         var table = $"bq_pivot_{Guid.NewGuid():N}";
         await using var conn = new SqlConnection(connString);
@@ -214,8 +239,8 @@ public sealed class SqlServerPivotLabelTests
     [InlineData("co\u00ADop", "coop")]
     public async Task Pivot_labels_equal_only_under_collation_folding_keep_their_cells(string first, string second)
     {
-        var connString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        Skip.If(string.IsNullOrEmpty(connString), "BIFROST_TEST_SQLSERVER not set");
+        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        var connString = _scratch.Database!.ConnectionString;
 
         var table = $"bq_pivot_{Guid.NewGuid():N}";
         await using var conn = new SqlConnection(connString);

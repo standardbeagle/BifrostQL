@@ -25,6 +25,15 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.33; not yet on NuGet.
 
+### Added
+
+- **Postmark email sink, set by configuration.** A `Cdc:Postmark` section (`ServerToken`, `From`, optional `AggregatePrefix` default `email.`, optional `MessageStream`) sends every outbox row whose `aggregate` starts with the prefix through Postmark's `/email/withTemplate`: the template alias is the rest of the aggregate, and `To`, `TemplateModel`, `Cc`, `Bcc`, `ReplyTo`, `Tag` and `MessageStream` come from the payload. Other rows still go to the webhook or NATS sink, if one is configured. A section with no `ServerToken` or `From` fails host startup. Postmark refusals that no retry can fix (422 with error code 300, 402, 403, 406, 1101, 1109, 1122 or 1123) dead-letter the row at once; 401, other 422 codes, 429, 5xx and network faults retry with the dispatcher's backoff. See [Postmark email sink](/BifrostQL/guides/cdc-events/#postmark-email-sink).
+- **`EventDeliveryResult.PermanentFailure`.** A custom `IEventSink` can return it to dead-letter a row on the first attempt, without using up the attempt budget or backing off the dispatcher.
+
+### Changed
+
+- **Outbox rows whose `aggregate` names no table are delivered.** A row written straight into the outbox by SQL, a trigger or a scheduled job (for example `email.invitation`) is an application event: its CloudEvents `subject` is the outbox row id, and each such row is its own ordering key. Before, the dispatcher failed these rows as an unknown aggregate and dead-lettered them after 5 attempts.
+
 ### Packages
 
 - **npm `@bifrostql/types` and `@bifrostql/react` 0.4.2** (published 2026-12-01, signed with provenance): the client fixes and dependency updates on `main` since 0.4.1. `@bifrostql/react` 0.4.2 depends on `@bifrostql/types` 0.4.2. npm packages now publish through npm trusted publishing instead of a stored token.

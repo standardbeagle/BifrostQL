@@ -325,53 +325,35 @@ namespace BifrostQL.Server
             // (via the same PathCache the dispatcher uses), so rotating the comma-separated value
             // takes effect on the next delivery with no restart. Core stays hosting-free: this is
             // pure DI wiring in Server, mirroring the slice-4a dispatcher/hosted-service split.
+            //
+            // A `Cdc:Postmark` section puts the Postmark email sink IN FRONT of that choice: rows
+            // whose aggregate starts with its prefix go to Postmark, every other row to the sink
+            // chosen above (AggregatePrefixRoutingSink). The section is parsed by
+            // PostmarkSinkSettings.FromConfiguration, which is also the validator: a section missing
+            // its token or From throws here, when the dispatcher's hosted service is built at startup.
+            services.AddHttpClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName, client =>
+            {
+                client.BaseAddress = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultBaseAddress;
+                client.Timeout = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultTimeout;
+            });
             services.TryAddSingleton<BifrostQL.Core.Modules.Cdc.IEventSink>(sp =>
             {
                 var config = sp.GetRequiredService<IConfiguration>();
-                var natsUrl = config[BifrostQL.Core.Modules.Cdc.NatsEventSink.UrlConfigKey];
-                var webhookUrl = config[BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey];
+                var postmark = BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings.FromConfiguration(config);
+                var defaultSink = SelectDefaultCdcSink(sp, config);
+                if (postmark is null)
+                    return defaultSink!; // null when nothing is configured — the dispatcher tolerates a null sink and idles.
 
-                return BifrostQL.Core.Modules.Cdc.CdcSinkSelector.Select(
-                    natsUrl,
-                    buildNats: () =>
-                    {
-                        var connection = new NATS.Client.Core.NatsConnection(
-                            new NATS.Client.Core.NatsOpts { Url = natsUrl! });
-                        var publisher = new BifrostQL.Core.Modules.Cdc.NatsConnectionPublisher(connection);
-                        return new BifrostQL.Core.Modules.Cdc.NatsEventSink(
-                            publisher,
-                            logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.NatsEventSink>>());
-                    },
-                    webhookUrl,
-                    buildWebhook: () =>
-                    {
-                        if (!Uri.TryCreate(webhookUrl, UriKind.Absolute, out var endpoint))
-                            throw new InvalidOperationException(
-                                $"'{BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey}' is not an absolute URL: '{webhookUrl}'.");
-
-                        var pathCache = sp.GetRequiredService<Core.Schema.PathCache<GraphQL.Inputs>>();
-                        return new BifrostQL.Core.Modules.Cdc.WebhookEventSink(
-                            new System.Net.Http.HttpClient(),
-                            endpoint,
-                            // Awaited, never blocked: the first delivery after a cache reset
-                            // triggers the endpoint's full model load here. Resolves from the
-                            // FIRST endpoint — the same one the OutboxDispatcher drains, which
-                            // warns when more than one endpoint is registered (CDC is
-                            // single-endpoint; secret and outbox stay coupled to that one).
-                            activeSecrets: async cancellationToken =>
-                            {
-                                // WaitAsync because PathCache has no token-aware overload: a
-                                // delivery cancelled mid model-load (dispatcher shutdown, hung DB)
-                                // must stop waiting even though the underlying load runs on.
-                                var inputs = await pathCache.GetFirstValueAsync().WaitAsync(cancellationToken);
-                                var model = inputs is not null && inputs.TryGetValue("model", out var m)
-                                    ? m as BifrostQL.Core.Model.IDbModel
-                                    : null;
-                                return BifrostQL.Core.Modules.Cdc.WebhookEventSink.ParseSecrets(
-                                    model?.GetMetadataValue(BifrostQL.Core.Model.MetadataKeys.Cdc.WebhookSecret));
-                            },
-                            logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.WebhookEventSink>>());
-                    })!; // null when neither URL is set — the dispatcher tolerates a null sink and idles.
+                var postmarkSink = new BifrostQL.Core.Modules.Cdc.PostmarkEventSink(
+                    sp.GetRequiredService<System.Net.Http.IHttpClientFactory>()
+                        .CreateClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName),
+                    postmark,
+                    sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
+                return new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
+                    postmark.AggregatePrefix,
+                    postmarkSink,
+                    defaultSink,
+                    sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
             });
 
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Cdc.OutboxDispatcher(
@@ -399,6 +381,55 @@ namespace BifrostQL.Server
             // purge delete is pipeline-routed and per-tenant-scoped; a host with no retain/ttl
             // metadata idles without touching the database and picks up a reload that adds one.
             RegisterRetentionPurgeServices(services);
+        }
+
+        // The single webhook/NATS choice (CdcSinkSelector): NATS, then webhook, then none (null).
+        private static BifrostQL.Core.Modules.Cdc.IEventSink? SelectDefaultCdcSink(IServiceProvider sp, IConfiguration config)
+        {
+            var natsUrl = config[BifrostQL.Core.Modules.Cdc.NatsEventSink.UrlConfigKey];
+            var webhookUrl = config[BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey];
+
+            return BifrostQL.Core.Modules.Cdc.CdcSinkSelector.Select(
+                natsUrl,
+                buildNats: () =>
+                {
+                    var connection = new NATS.Client.Core.NatsConnection(
+                        new NATS.Client.Core.NatsOpts { Url = natsUrl! });
+                    var publisher = new BifrostQL.Core.Modules.Cdc.NatsConnectionPublisher(connection);
+                    return new BifrostQL.Core.Modules.Cdc.NatsEventSink(
+                        publisher,
+                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.NatsEventSink>>());
+                },
+                webhookUrl,
+                buildWebhook: () =>
+                {
+                    if (!Uri.TryCreate(webhookUrl, UriKind.Absolute, out var endpoint))
+                        throw new InvalidOperationException(
+                            $"'{BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey}' is not an absolute URL: '{webhookUrl}'.");
+
+                    var pathCache = sp.GetRequiredService<Core.Schema.PathCache<GraphQL.Inputs>>();
+                    return new BifrostQL.Core.Modules.Cdc.WebhookEventSink(
+                        new System.Net.Http.HttpClient(),
+                        endpoint,
+                        // Awaited, never blocked: the first delivery after a cache reset
+                        // triggers the endpoint's full model load here. Resolves from the
+                        // FIRST endpoint — the same one the OutboxDispatcher drains, which
+                        // warns when more than one endpoint is registered (CDC is
+                        // single-endpoint; secret and outbox stay coupled to that one).
+                        activeSecrets: async cancellationToken =>
+                        {
+                            // WaitAsync because PathCache has no token-aware overload: a
+                            // delivery cancelled mid model-load (dispatcher shutdown, hung DB)
+                            // must stop waiting even though the underlying load runs on.
+                            var inputs = await pathCache.GetFirstValueAsync().WaitAsync(cancellationToken);
+                            var model = inputs is not null && inputs.TryGetValue("model", out var m)
+                                ? m as BifrostQL.Core.Model.IDbModel
+                                : null;
+                            return BifrostQL.Core.Modules.Cdc.WebhookEventSink.ParseSecrets(
+                                model?.GetMetadataValue(BifrostQL.Core.Model.MetadataKeys.Cdc.WebhookSecret));
+                        },
+                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.WebhookEventSink>>());
+                }); // null when neither URL is set.
         }
 
         /// <summary>

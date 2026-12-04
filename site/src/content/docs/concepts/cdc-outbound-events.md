@@ -60,7 +60,8 @@ dbo.orders {
 Metadata alone only writes rows to the outbox table. `AddBifrostQL` registers the
 background `OutboxDispatcher` automatically, but the dispatcher stays idle until
 you configure a delivery sink (`Cdc:WebhookUrl` or `Cdc:NatsUrl`, with NATS taking
-precedence if both are set) or register a custom `IEventSink` in DI before
+precedence if both are set, and the `Cdc:Postmark` email sink in front of either for
+rows whose `aggregate` starts with its prefix) or register a custom `IEventSink` in DI before
 `AddBifrostQL`. See [Delivery](/BifrostQL/guides/cdc-events/#delivery) for sink
 configuration.
 

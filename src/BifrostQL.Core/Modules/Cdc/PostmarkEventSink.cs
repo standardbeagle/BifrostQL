@@ -1,0 +1,279 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+
+namespace BifrostQL.Core.Modules.Cdc
+{
+    /// <summary>
+    /// An <see cref="IEventSink"/> that sends each outbox event as a Postmark template email
+    /// (<c>POST /email/withTemplate</c>). The template alias is the event's aggregate after the
+    /// configured prefix (<c>email.invitation</c> → <c>invitation</c>); the event payload carries
+    /// <c>To</c> and, optionally, <c>TemplateModel</c>, <c>Cc</c>, <c>Bcc</c>, <c>ReplyTo</c>,
+    /// <c>Tag</c> and <c>MessageStream</c> (names matched case-insensitively). When the payload
+    /// has no <c>TemplateModel</c>, the whole payload is the template model.
+    ///
+    /// <para><b>Classification.</b> 2xx is delivered. A 422 whose Postmark <c>ErrorCode</c> says
+    /// the message itself can never be sent (<see cref="PermanentErrorCodes"/>: invalid request or
+    /// address, inactive recipient, template not found, bad template model) is a
+    /// <see cref="EventDeliveryResult.PermanentFailure"/> and the dispatcher dead-letters the row.
+    /// Everything else (401, other 422 codes such as an unconfirmed sender or a pending account,
+    /// 429, 5xx, timeouts, network faults) is transient: the dispatcher's backoff and attempt
+    /// budget apply, because an operator can fix those without changing the row. A payload with
+    /// no usable <c>To</c> is permanent and is never sent.</para>
+    ///
+    /// <para><b>Hygiene.</b> The server token is sent only in the
+    /// <see cref="ServerTokenHeader"/> header and never logged. Log lines carry the template
+    /// alias, the HTTP status, the Postmark error code and the event id, never a recipient
+    /// address, the payload, or Postmark's error message (which can quote the address).</para>
+    /// </summary>
+    public sealed class PostmarkEventSink : IEventSink
+    {
+        /// <summary>The <c>IHttpClientFactory</c> client name the host registers for this sink.</summary>
+        public const string HttpClientName = "BifrostQL.Cdc.Postmark";
+
+        /// <summary>The Postmark API base address.</summary>
+        public static readonly Uri DefaultBaseAddress = new("https://api.postmarkapp.com/");
+
+        /// <summary>The per-request timeout the host sets on the sink's HTTP client.</summary>
+        public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+        /// <summary>The header carrying the Postmark server API token.</summary>
+        public const string ServerTokenHeader = "X-Postmark-Server-Token";
+
+        /// <summary>The template-send path, relative to the base address.</summary>
+        public const string WithTemplatePath = "email/withTemplate";
+
+        /// <summary>
+        /// Postmark 422 error codes that no retry can fix, because the message itself is
+        /// unsendable: 300 invalid email request (for example an invalid <c>To</c>), 402 invalid
+        /// JSON, 403 invalid request field, 406 inactive recipient, 1101 template not found,
+        /// 1109 no template data, 1122 invalid template model, 1123 conflicting template fields.
+        /// </summary>
+        public static readonly IReadOnlySet<int> PermanentErrorCodes =
+            new HashSet<int> { 300, 402, 403, 406, 1101, 1109, 1122, 1123 };
+
+        private static readonly string[] AddressFields = { "Cc", "Bcc", "ReplyTo" };
+        private static readonly string[] ReservedPayloadFields =
+            { "To", "Cc", "Bcc", "ReplyTo", "Tag", "MessageStream", "TemplateModel" };
+
+        private readonly HttpClient _http;
+        private readonly PostmarkSinkSettings _settings;
+        private readonly ILogger? _logger;
+
+        /// <param name="http">The HTTP client. Its <see cref="HttpClient.BaseAddress"/> is used when
+        /// set, otherwise <see cref="DefaultBaseAddress"/>. The host creates it from
+        /// <c>IHttpClientFactory</c> with <see cref="DefaultTimeout"/>.</param>
+        /// <param name="settings">The parsed <c>Cdc:Postmark</c> section.</param>
+        /// <param name="logger">Optional logger.</param>
+        public PostmarkEventSink(HttpClient http, PostmarkSinkSettings settings, ILogger? logger = null)
+        {
+            _http = http ?? throw new ArgumentNullException(nameof(http));
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _logger = logger;
+        }
+
+        /// <inheritdoc />
+        public async ValueTask<EventDeliveryResult> DeliverAsync(
+            JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
+        {
+            if (envelope is null) throw new ArgumentNullException(nameof(envelope));
+
+            var aggregate = envelope["source"]?.GetValue<string>() ?? "";
+            var alias = TemplateAlias(aggregate, _settings.AggregatePrefix);
+            if (alias is null)
+            {
+                _logger?.LogWarning(
+                    "CDC Postmark sink received event {Id} whose aggregate has no template alias after the prefix; dead-lettering.",
+                    idempotencyKey);
+                return EventDeliveryResult.PermanentFailure;
+            }
+
+            var body = BuildBody(envelope, alias, idempotencyKey, _settings);
+            if (body is null)
+            {
+                _logger?.LogWarning(
+                    "CDC Postmark event {Id} (template {Template}) has no usable 'To' or a non-text address field in its payload; dead-lettering.",
+                    idempotencyKey, alias);
+                return EventDeliveryResult.PermanentFailure;
+            }
+
+            using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body.ToJsonString()));
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            var uri = new Uri(_http.BaseAddress ?? DefaultBaseAddress, WithTemplatePath);
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.TryAddWithoutValidation(ServerTokenHeader, _settings.ServerToken);
+
+            try
+            {
+                using var response = await _http.SendAsync(request, cancellationToken);
+                if (response.IsSuccessStatusCode)
+                    return EventDeliveryResult.Delivered;
+
+                int? errorCode = response.StatusCode == (HttpStatusCode)422
+                    ? await ReadErrorCodeAsync(response, cancellationToken)
+                    : null;
+                var result = Classify(response.StatusCode, errorCode);
+                _logger?.LogWarning(
+                    "CDC Postmark send for event {Id} (template {Template}) returned {Status} with error code {ErrorCode}; {Outcome}.",
+                    idempotencyKey, alias, (int)response.StatusCode, errorCode,
+                    result == EventDeliveryResult.PermanentFailure ? "dead-lettering" : "will retry");
+                return result;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw; // Dispatcher shutdown.
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                // Network fault or the client timeout (a TaskCanceledException the caller did not
+                // ask for): transient. Exception type only, never a message.
+                _logger?.LogWarning(
+                    "CDC Postmark send for event {Id} (template {Template}) failed ({Error}); will retry.",
+                    idempotencyKey, alias, ex.GetType().Name);
+                return EventDeliveryResult.TransientFailure;
+            }
+        }
+
+        /// <summary>
+        /// The template alias for <paramref name="aggregate"/>: the text after
+        /// <paramref name="prefix"/>, or null when the aggregate does not start with the prefix
+        /// (ordinal) or nothing follows it.
+        /// </summary>
+        public static string? TemplateAlias(string aggregate, string prefix)
+        {
+            if (aggregate is null || !aggregate.StartsWith(prefix, StringComparison.Ordinal))
+                return null;
+            var alias = aggregate[prefix.Length..].Trim();
+            return alias.Length == 0 ? null : alias;
+        }
+
+        /// <summary>
+        /// Maps a non-2xx Postmark response to a delivery result: a 422 with a code in
+        /// <see cref="PermanentErrorCodes"/> is permanent; every other status or code is transient.
+        /// </summary>
+        public static EventDeliveryResult Classify(HttpStatusCode status, int? errorCode)
+        {
+            if ((int)status is >= 200 and < 300)
+                return EventDeliveryResult.Delivered;
+            if (status == (HttpStatusCode)422 && errorCode is int code && PermanentErrorCodes.Contains(code))
+                return EventDeliveryResult.PermanentFailure;
+            return EventDeliveryResult.TransientFailure;
+        }
+
+        // Builds the /email/withTemplate body, or null when the payload has no usable To or an
+        // address field that is not text.
+        internal static JsonObject? BuildBody(
+            JsonObject envelope, string alias, string idempotencyKey, PostmarkSinkSettings settings)
+        {
+            if (envelope["data"] is not JsonObject payload)
+                return null;
+
+            var to = TextField(payload, "To", out var toValid);
+            if (!toValid || string.IsNullOrWhiteSpace(to))
+                return null;
+
+            var body = new JsonObject
+            {
+                ["From"] = settings.From,
+                ["To"] = to,
+                ["TemplateAlias"] = alias,
+            };
+
+            foreach (var field in AddressFields)
+            {
+                var value = TextField(payload, field, out var valid);
+                if (!valid)
+                    return null;
+                if (!string.IsNullOrWhiteSpace(value))
+                    body[field] = value;
+            }
+
+            var tag = TextField(payload, "Tag", out var tagValid);
+            if (tagValid && !string.IsNullOrWhiteSpace(tag))
+                body["Tag"] = tag;
+
+            var stream = TextField(payload, "MessageStream", out var streamValid);
+            if (streamValid && !string.IsNullOrWhiteSpace(stream))
+                body["MessageStream"] = stream;
+            else if (settings.MessageStream is not null)
+                body["MessageStream"] = settings.MessageStream;
+
+            body["TemplateModel"] = TryGet(payload, "TemplateModel", out var model) && model is JsonObject
+                ? model.DeepClone()
+                : ModelFromPayload(payload);
+
+            // Postmark has no idempotency header; the event id rides in the message metadata so a
+            // redelivered email can be matched to its outbox row.
+            body["Metadata"] = new JsonObject { ["bifrost-event-id"] = idempotencyKey };
+            return body;
+        }
+
+        // The whole payload, minus the routing fields, when no explicit TemplateModel is given.
+        private static JsonObject ModelFromPayload(JsonObject payload)
+        {
+            var model = new JsonObject();
+            foreach (var (name, value) in payload)
+            {
+                if (Array.Exists(ReservedPayloadFields, f => string.Equals(f, name, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                model[name] = value?.DeepClone();
+            }
+            return model;
+        }
+
+        // A string field by case-insensitive name. valid is false when present but not a JSON string.
+        private static string? TextField(JsonObject payload, string name, out bool valid)
+        {
+            valid = true;
+            if (!TryGet(payload, name, out var node) || node is null)
+                return null;
+            if (node is JsonValue value && value.TryGetValue<string>(out var text))
+                return text;
+            valid = false;
+            return null;
+        }
+
+        private static bool TryGet(JsonObject payload, string name, out JsonNode? node)
+        {
+            foreach (var (key, value) in payload)
+            {
+                if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    node = value;
+                    return true;
+                }
+            }
+            node = null;
+            return false;
+        }
+
+        // Reads Postmark's ErrorCode from a 422 body. The body's Message is never read onto a log.
+        private static async Task<int?> ReadErrorCodeAsync(HttpResponseMessage response, CancellationToken ct)
+        {
+            try
+            {
+                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                       && doc.RootElement.TryGetProperty("ErrorCode", out var code)
+                       && code.TryGetInt32(out var value)
+                    ? value
+                    : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+    }
+}

@@ -160,7 +160,10 @@ namespace BifrostQL.Core.Modules.Cdc
                 return ComputeBackoff(attempts, jitter(), BaseBackoff, MaxBackoff);
             // Rows the subscription routed to nobody were stamped too: they used up batch
             // slots, so a batch full of them still means more rows are queued.
-            return outcome.Delivered + outcome.Consumed >= batchSize ? TimeSpan.Zero : DefaultPollInterval;
+            // Rows dead-lettered on a permanent refusal likewise used up slots.
+            return outcome.Delivered + outcome.Consumed + outcome.DeadLettered >= batchSize
+                ? TimeSpan.Zero
+                : DefaultPollInterval;
         }
 
         private bool _warnedMultiEndpoint;
@@ -239,6 +242,10 @@ namespace BifrostQL.Core.Modules.Cdc
         /// it is never re-dispatched (the eligible read excludes dead rows) and never deleted —
         /// it stays operator-inspectable. A dead-letter is logged with aggregate + op + attempts
         /// only; the payload and any secret are never logged.</para>
+        ///
+        /// <para>A <see cref="EventDeliveryResult.PermanentFailure"/> dead-letters the row at once
+        /// (attempts incremented, dead flag set) without feeding the backoff; the key's next row
+        /// is tried in the same pass.</para>
         ///
         /// <para>A per-row exception from the sink or envelope build is caught, logged, and
         /// treated as a transient failure. No-ops when no outbox is configured.</para>
@@ -328,6 +335,7 @@ namespace BifrostQL.Core.Modules.Cdc
             }
 
             var delivered = 0;
+            var deadLettered = 0;
             var failedAttemptCounts = new List<int>();
 
             foreach (var group in keyed.GroupBy(k => k.Key))
@@ -372,6 +380,21 @@ namespace BifrostQL.Core.Modules.Cdc
                         continue; // Same key may have a later row; deliver it next, still in id order.
                     }
 
+                    if (result == EventDeliveryResult.PermanentFailure)
+                    {
+                        // The downstream refused this event for good: dead-letter it now rather
+                        // than spending the attempt budget and backing the whole loop off. The
+                        // dead row no longer holds its key, so the key's next row goes next.
+                        await MarkDeadAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                        deadLettered++;
+                        logger?.LogWarning(
+                            "CDC event dead-lettered: the sink refused it permanently: aggregate={Aggregate} op={Op} id={Id}.",
+                            row[MetadataKeys.Cdc.ColAggregate],
+                            row[MetadataKeys.Cdc.ColOp],
+                            row[MetadataKeys.Cdc.ColId]);
+                        continue;
+                    }
+
                     // Transient failure: bump attempts, leave dispatched_at null. Dead-letter
                     // once the budget is exhausted; either way STOP this key (so same-key order
                     // holds) but let the outer loop keep draining OTHER keys.
@@ -400,7 +423,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // Feed the SOONEST-eligible failing key into the backoff so the loop retries as
             // soon as the least-delayed key is due; null when the pass had no failures.
             var failedAttempts = failedAttemptCounts.Count == 0 ? (int?)null : failedAttemptCounts.Min();
-            return new DrainOutcome(delivered, failedAttempts, consumed);
+            return new DrainOutcome(delivered, failedAttempts, consumed, deadLettered);
         }
 
         /// <summary>
@@ -507,7 +530,8 @@ namespace BifrostQL.Core.Modules.Cdc
 
         /// <summary>
         /// Computes the CloudEvents <c>subject</c> — the row's primary key — from the payload
-        /// column, honouring composite keys (all key columns joined, never just the first).
+        /// column, honouring composite keys (all key columns joined, never just the first). An
+        /// application event (an aggregate that names no table) uses the outbox row id.
         /// </summary>
         private static string ComputeSubject(IDbModel model, IReadOnlyDictionary<string, object?> row)
         {
@@ -515,8 +539,16 @@ namespace BifrostQL.Core.Modules.Cdc
             if (string.IsNullOrWhiteSpace(aggregate))
                 throw new InvalidOperationException("Outbox row has a blank 'aggregate' column.");
 
-            var table = ModelTableReference.Find(model, aggregate)
-                ?? throw new InvalidOperationException($"Outbox row references unknown aggregate '{aggregate}'.");
+            var table = ModelTableReference.Find(model, aggregate);
+            if (table is null)
+            {
+                // An application event: a row written straight into the outbox (by SQL, a
+                // trigger, a scheduled job) whose aggregate names no table, such as
+                // 'email.invitation'. It has no primary key to order by, so each event is its own
+                // key and its subject is the outbox row id.
+                return Convert.ToString(row[MetadataKeys.Cdc.ColId], CultureInfo.InvariantCulture)
+                    ?? throw new InvalidOperationException("Outbox row has no 'id'.");
+            }
 
             var keyColumns = table.KeyColumns.Select(k => k.ColumnName).ToList();
             if (keyColumns.Count == 0)
@@ -583,11 +615,12 @@ namespace BifrostQL.Core.Modules.Cdc
     /// <summary>
     /// The result of one <see cref="OutboxDispatcher.DrainOnceAsync"/> pass. <see cref="Delivered"/>
     /// counts rows delivered to the sink; <see cref="Consumed"/> counts rows the subscription
-    /// routed to nobody (stamped without delivery); <see cref="FailedAttempts"/> is the post-increment attempt count of
+    /// routed to nobody (stamped without delivery); <see cref="DeadLettered"/> counts rows the sink
+    /// refused permanently (dead-lettered at once); <see cref="FailedAttempts"/> is the post-increment attempt count of
     /// the row that hit a transient failure (null when the pass had none), which the loop feeds
     /// into <see cref="OutboxDispatcher.ComputeBackoff"/>.
     /// </summary>
-    internal readonly record struct DrainOutcome(int Delivered, int? FailedAttempts, int Consumed = 0)
+    internal readonly record struct DrainOutcome(int Delivered, int? FailedAttempts, int Consumed = 0, int DeadLettered = 0)
     {
         public static readonly DrainOutcome Idle = new(0, null);
     }

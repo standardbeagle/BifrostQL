@@ -5,10 +5,10 @@ using System.Threading.Tasks;
 namespace BifrostQL.Core.Modules.Cdc
 {
     /// <summary>
-    /// The outcome a sink reports for one delivery attempt. A sink reports only
-    /// success or a transient (retryable) failure — it never decides retry policy,
-    /// never touches the outbox table, and never re-schedules. The dispatcher owns
-    /// attempt counting and backoff; the sink owns only the wire.
+    /// The outcome a sink reports for one delivery attempt: success, a transient
+    /// (retryable) failure, or a permanent failure that no retry can fix. A sink never
+    /// decides retry policy, never touches the outbox table, and never re-schedules. The
+    /// dispatcher owns attempt counting, backoff and dead-lettering; the sink owns only the wire.
     /// </summary>
     public enum EventDeliveryResult
     {
@@ -18,6 +18,11 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>The sink could not deliver right now (network, 5xx, throttle). The dispatcher
         /// increments the attempt counter and re-schedules with backoff. NOT a permanent error.</summary>
         TransientFailure,
+
+        /// <summary>The downstream refused this event for a reason retrying cannot change (an
+        /// invalid recipient, a template that does not exist). The dispatcher dead-letters the
+        /// row at once, without spending the rest of its attempt budget or backing off.</summary>
+        PermanentFailure,
     }
 
     /// <summary>
@@ -36,9 +41,10 @@ namespace BifrostQL.Core.Modules.Cdc
     {
         /// <summary>
         /// Attempts to deliver one CloudEvents envelope. Return
-        /// <see cref="EventDeliveryResult.Delivered"/> on success or
+        /// <see cref="EventDeliveryResult.Delivered"/> on success,
         /// <see cref="EventDeliveryResult.TransientFailure"/> when the send should be
-        /// retried later. Throwing is tolerated (the dispatcher treats an escaped
+        /// retried later, or <see cref="EventDeliveryResult.PermanentFailure"/> when the
+        /// downstream refused this event for good. Throwing is tolerated (the dispatcher treats an escaped
         /// exception as a transient failure and logs it server-side), but returning a
         /// result is preferred.
         ///

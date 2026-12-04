@@ -315,6 +315,121 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PermanentFailure_DeadLettersAtOnce_WithoutBackoff_AndTheKeyMovesOn()
+    {
+        // Two rows on ONE key: the sink refuses the first for good. It is dead-lettered on its
+        // first attempt (not after the budget), the pass reports no backoff, and the key's next
+        // row is still delivered in the same pass.
+        var refused = await SeedRowAsync(1, "insert");
+        var next = await SeedRowAsync(1, "update");
+        var sink = new ScriptedSink(env =>
+            env["id"]!.ToString() == refused.ToString()
+                ? EventDeliveryResult.PermanentFailure
+                : EventDeliveryResult.Delivered);
+
+        var outcome = await DrainAsync(sink, maxAttempts: 5);
+
+        outcome.FailedAttempts.Should().BeNull("a permanent refusal does not back the loop off");
+        outcome.DeadLettered.Should().Be(1);
+        outcome.Delivered.Should().Be(1);
+
+        var (dispatched, attempts, dead) = await ReadRowAsync(refused);
+        dead.Should().BeTrue("a permanent refusal dead-letters on the first attempt");
+        attempts.Should().Be(1);
+        dispatched.Should().BeFalse();
+        (await ReadRowAsync(next)).dispatched.Should().BeTrue("the dead row no longer holds its key");
+
+        await DrainAsync(sink, maxAttempts: 5);
+        sink.ReceivedIds.Should().Equal(refused.ToString(), next.ToString());
+    }
+
+    // Seeds a row the way SQL (a trigger, a scheduled job) writes one straight into the outbox.
+    private async Task<long> SeedRawAsync(string aggregate, string payload)
+    {
+        await using var cmd = new SqliteCommand(
+            """
+            INSERT INTO __outbox(aggregate, op, payload, created_at)
+            VALUES (@aggregate, 'insert', @payload, '2026-07-15T10:00:00.0000000');
+            SELECT last_insert_rowid();
+            """, _keepAlive);
+        cmd.Parameters.AddWithValue("@aggregate", aggregate);
+        cmd.Parameters.AddWithValue("@payload", payload);
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task ApplicationEvent_WhoseAggregateNamesNoTable_IsDeliveredWithTheRowIdAsSubject()
+    {
+        // 'email.invitation' names no table and its payload has no key column. Before
+        // application events, ComputeSubject threw ("unknown aggregate") and the row burned its
+        // attempt budget into the dead letter.
+        var first = await SeedRawAsync("email.invitation", """{"To":"ada@example.test"}""");
+        var second = await SeedRawAsync("email.invitation", """{"To":"bob@example.test"}""");
+        var sink = new ScriptedSink(EventDeliveryResult.Delivered);
+
+        var outcome = await DrainAsync(sink);
+
+        outcome.Delivered.Should().Be(2);
+        sink.ReceivedSubjects.Should().Equal(first.ToString(), second.ToString());
+        (await ReadRowAsync(first)).dispatched.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PostmarkRouting_EndToEnd_SqlWrittenEmailRowGoesToPostmark_TableRowToTheDefaultSink()
+    {
+        var email = await SeedRawAsync("email.invitation",
+            """{"To":"ada@example.test","TemplateModel":{"name":"Ada"}}""");
+        var widget = await SeedRowAsync(5);
+        var bounced = await SeedRawAsync("email.reminder", """{"To":"gone@example.test"}""");
+
+        var handler = PostmarkEventSinkTests.StubHandler.Respond(System.Net.HttpStatusCode.OK, """{"ErrorCode":0}""");
+        var postmark = new PostmarkEventSink(
+            new HttpClient(new SwitchingHandler(handler, refuseTo: "gone@example.test"))
+            {
+                BaseAddress = PostmarkEventSink.DefaultBaseAddress,
+            },
+            PostmarkEventSinkTests.Settings());
+        var fallback = new ScriptedSink(EventDeliveryResult.Delivered);
+        var router = new AggregatePrefixRoutingSink("email.", postmark, fallback);
+
+        var outcome = await DrainAsync(router);
+
+        outcome.Delivered.Should().Be(2);
+        outcome.DeadLettered.Should().Be(1, "Postmark's inactive-recipient refusal is permanent");
+        fallback.ReceivedIds.Should().Equal(new[] { widget.ToString() }, "only the table row reaches the default sink");
+        handler.Calls.Should().Be(1);
+        var body = JsonNode.Parse(handler.Body!)!;
+        body["TemplateAlias"]!.GetValue<string>().Should().Be("invitation");
+        body["TemplateModel"]!["name"]!.GetValue<string>().Should().Be("Ada");
+        body["Metadata"]!["bifrost-event-id"]!.GetValue<string>().Should().Be(email.ToString());
+
+        (await ReadRowAsync(email)).dispatched.Should().BeTrue();
+        (await ReadRowAsync(widget)).dispatched.Should().BeTrue();
+        var refused = await ReadRowAsync(bounced);
+        refused.dead.Should().BeTrue();
+        refused.attempts.Should().Be(1);
+    }
+
+    // Answers 422 / ErrorCode 406 (inactive recipient) for one address and forwards the rest.
+    private sealed class SwitchingHandler : DelegatingHandler
+    {
+        private readonly string _refuseTo;
+
+        public SwitchingHandler(HttpMessageHandler inner, string refuseTo) : base(inner) => _refuseTo = refuseTo;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            if (body.Contains(_refuseTo, StringComparison.Ordinal))
+                return new HttpResponseMessage((System.Net.HttpStatusCode)422)
+                {
+                    Content = new StringContent("""{"ErrorCode":406,"Message":"inactive"}"""),
+                };
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task DeadLetter_AfterExactlyMaxAttempts_AndNeverReDispatched()
     {
         // An always-failing sink must dead-letter the row after EXACTLY maxAttempts attempts,

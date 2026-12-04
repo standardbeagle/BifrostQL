@@ -168,20 +168,24 @@ Built-in dispatcher behavior and defaults:
 - **Dead-letter threshold:** after `5` failed delivery attempts,
   the dispatcher increments `attempts` to `5` and sets
   `dead` to `1` (`true` on Postgres). Dead rows are never re-dispatched and
-  never deleted.
+  never deleted. A sink that refuses a row permanently (`EventDeliveryResult.PermanentFailure`,
+  for example Postmark rejecting an inactive recipient) dead-letters it on the first attempt,
+  with `attempts` at `1`, and the dispatcher does not back off.
 - **Single-endpoint limit:** in a multi-database host, `OutboxDispatcher` drains
   only the first registered endpoint's outbox (and logs a warning when multiple
   endpoints are registered), and `WebhookEventSink` reads `webhook-secret` from
   that same first endpoint. Outbox rows in secondary endpoints accumulate
   undelivered even when the sink is healthy.
 
-The dispatcher resolves one `IEventSink`. Two ship: the HTTP webhook sink
-(`Cdc:WebhookUrl`) and the NATS sink (`Cdc:NatsUrl`). When a NATS URL is
-configured NATS wins; otherwise the webhook registration applies. A host that
-configures neither opens no connection and idles. A Kafka sink is not available
-yet.
+The dispatcher resolves one `IEventSink`. Three ship: the HTTP webhook sink
+(`Cdc:WebhookUrl`), the NATS sink (`Cdc:NatsUrl`) and the Postmark email sink
+(`Cdc:Postmark`). When a NATS URL is configured NATS wins over the webhook. A
+`Cdc:Postmark` section sits in front of that choice: rows whose `aggregate` starts
+with its prefix go to Postmark, and every other row goes to NATS or the webhook. A
+host that configures none of them opens no connection and idles. A Kafka sink is
+not available yet.
 
-To plug in a custom `IEventSink` (implementing `DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)` and returning `EventDeliveryResult.Delivered` or `EventDeliveryResult.TransientFailure`), register your singleton before calling `AddBifrostQL`:
+To plug in a custom `IEventSink` (implementing `DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)` and returning `EventDeliveryResult.Delivered`, `EventDeliveryResult.TransientFailure`, or `EventDeliveryResult.PermanentFailure` to dead-letter the row at once), register your singleton before calling `AddBifrostQL`. A custom sink replaces all three built-in sinks:
 
 ```csharp
 builder.Services.AddSingleton<IEventSink, CustomEventSink>();
@@ -400,6 +404,84 @@ stream captures, a timeout, or an error acknowledgement counts as a failed deliv
 the dispatcher backs off, retries, and eventually dead-letters the row instead of losing
 the event.
 
+### Postmark email sink
+
+Add a `Cdc:Postmark` section to send outbox rows as Postmark template emails:
+
+```json
+{
+  "Cdc": {
+    "Postmark": {
+      "ServerToken": "<Postmark server API token>",
+      "From": "Hourbook <noreply@example.com>",
+      "AggregatePrefix": "email.",
+      "MessageStream": "outbound"
+    }
+  }
+}
+```
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `Cdc:Postmark:ServerToken` | yes | none | Postmark server API token, sent as `X-Postmark-Server-Token`. Never logged. |
+| `Cdc:Postmark:From` | yes | none | Sender address; must be a confirmed Postmark sender signature. |
+| `Cdc:Postmark:AggregatePrefix` | no | `email.` | Rows whose `aggregate` starts with this prefix (case-sensitive) go to Postmark. A blank value fails startup. |
+| `Cdc:Postmark:MessageStream` | no | Postmark's default stream | Message stream used when the payload names none. |
+
+If the section is present but `ServerToken` or `From` is missing, the host fails to start
+with an error naming the missing key. Keep the token out of `appsettings.json` in production:
+use an environment variable (`Cdc__Postmark__ServerToken`) or a secret store.
+
+Write an email by inserting an outbox row. SQL, a trigger or a `pg_cron` job can write it; the
+row does not have to come from a GraphQL mutation. The `aggregate` is the prefix followed by the
+Postmark template alias, and the payload carries the recipient and the template model:
+
+```sql
+INSERT INTO __outbox (aggregate, op, payload)
+VALUES ('email.invitation', 'insert',
+        '{"To": "ada@example.com", "Tag": "invitation",
+          "TemplateModel": {"name": "Ada", "link": "https://app.example.com/i/8f2c"}}');
+```
+
+The sink sends `POST https://api.postmarkapp.com/email/withTemplate` with this body:
+
+| Body field | Source |
+|---|---|
+| `From` | `Cdc:Postmark:From` |
+| `To` | payload `To` (required) |
+| `TemplateAlias` | the `aggregate` after the prefix (`email.invitation` → `invitation`) |
+| `TemplateModel` | payload `TemplateModel`; when absent, the whole payload minus the fields in this table |
+| `Cc`, `Bcc`, `ReplyTo`, `Tag` | the payload fields of the same name, when present |
+| `MessageStream` | payload `MessageStream`, else `Cdc:Postmark:MessageStream`, else omitted |
+| `Metadata` | `{"bifrost-event-id": "<outbox id>"}`, so a redelivered email can be matched to its row |
+
+Payload field names match case-insensitively (`to` works as well as `To`). An aggregate such as
+`email.invitation` names no table, so the row is an application event: its CloudEvents `subject`
+is the outbox row id, and each email is delivered on its own, with no ordering against other rows.
+Do not name a real table with the prefix: a table row needs its primary key in the payload.
+
+How each response is handled:
+
+| Response | Result |
+|---|---|
+| 2xx | Delivered; the row is stamped `dispatched_at`. |
+| 422 with `ErrorCode` 300 (invalid request, such as a bad `To`), 402, 403, 406 (inactive recipient), 1101 (template not found), 1109, 1122 or 1123 | Dead-lettered at once: no retry can send this message. |
+| A payload with no `To`, a non-text `To`, `Cc`, `Bcc` or `ReplyTo`, or an aggregate with nothing after the prefix | Dead-lettered at once, without calling Postmark. |
+| 401, any other 422 code (unconfirmed sender, pending account, unknown stream), 429, 5xx, a timeout (30 seconds) or a network fault | Transient: the dispatcher backs off and retries, and dead-letters after 5 attempts. |
+
+After you fix the cause (create the template, confirm the sender), replay a dead-lettered row as
+described in [Diagnosing and replaying failed deliveries](#diagnosing-and-replaying-failed-deliveries).
+
+Rows outside the prefix go to the NATS or webhook sink when one is configured. On a host with
+only the Postmark section, such a row matches no sink and is dead-lettered on its first attempt, so
+it stays in the outbox without holding back email. Log lines name the event id, the template alias,
+the HTTP status and the Postmark error code; they never include the token, a recipient address,
+the payload or Postmark's error message.
+
+Declaring any `subscription-*` key delivers only the tables on `subscription-tables`, and that
+allow-list accepts only real tables, so an active subscription drops `email.*` rows. Do not combine
+the Postmark sink with a subscription.
+
 ### Diagnosing and replaying failed deliveries
 
 Inspect `__outbox` alongside the host logs to separate capture issues from
@@ -410,15 +492,18 @@ delivery issues:
   the database schema (for example `dbo.` on SQLite), or the SQL write bypassed
   BifrostQL.
 - **Rows stay pending (`dispatched_at IS NULL`, `attempts = 0`, `dead = 0`):**
-  check host logs for `no IEventSink is registered` (neither `Cdc:WebhookUrl`
-  nor `Cdc:NatsUrl` configured) or `supports a single endpoint` (multi-database
+  check host logs for `no IEventSink is registered` (none of `Cdc:WebhookUrl`,
+  `Cdc:NatsUrl` or `Cdc:Postmark` configured) or `supports a single endpoint` (multi-database
   host where the table lives on a secondary endpoint). On tables using deferred
   event holds, check whether the row's `state` column is `pending_hold`.
 - **`attempts` increasing with `dispatched_at IS NULL`:** the sink is returning
   transient failures. Host logs report missing `webhook-secret`, non-2xx HTTP
-  status codes, or exception type names without logging payloads or secrets.
+  status codes, Postmark status and error codes, or exception type names without
+  logging payloads or secrets.
 - **`dead = 1` (`dead = true` on Postgres):** the row reached the 5-attempt
-  budget. Host logs record `aggregate`, `op`, `attempts`, and `id`.
+  budget, or (`attempts = 1`) the sink refused it permanently, such as a Postmark
+  inactive recipient or missing template. Host logs record `aggregate`, `op`,
+  `attempts` or the refusal, and `id`.
 
 Inspect dead-lettered rows and check pending backlog:
 

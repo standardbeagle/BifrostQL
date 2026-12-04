@@ -67,6 +67,10 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cors:AllowedOrigins` | string[] | none | Allowed CORS origins in non-Development environments in `BifrostQL.Host` |
 | `Cdc:NatsUrl` | string | none | NATS server URL for the CDC outbox dispatcher; takes precedence over `Cdc:WebhookUrl` when both are set. See [Delivery](/BifrostQL/guides/cdc-events/#delivery) |
 | `Cdc:WebhookUrl` | string | none | Absolute HTTP(S) webhook URL for the CDC outbox dispatcher |
+| `Cdc:Postmark:ServerToken` | string | none | Postmark server API token; turns on the Postmark email sink for outbox rows whose `aggregate` starts with `Cdc:Postmark:AggregatePrefix`. Required, with `From`, when the `Cdc:Postmark` section is present (startup fails otherwise). See [Postmark email sink](/BifrostQL/guides/cdc-events/#postmark-email-sink) |
+| `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
+| `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |
+| `Cdc:Postmark:MessageStream` | string | Postmark default | Message stream used when the row's payload names none |
 
 ### Environment variables
 
@@ -309,7 +313,7 @@ key below is defined in `MetadataKeys.Cdc`.
 With no `subscription-*` key every event is delivered (deliver-all). Unknown
 `subscription-*` keys and a `subscription-tables` entry naming a non-existent
 table fail at model load. The delivery-sink host settings (`Cdc:WebhookUrl`,
-`Cdc:NatsUrl`) live in application configuration, not metadata — see the
+`Cdc:NatsUrl`, `Cdc:Postmark`) live in application configuration, not metadata — see the
 [guide](/BifrostQL/guides/cdc-events/#delivery).
 
 ```json

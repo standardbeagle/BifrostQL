@@ -204,9 +204,32 @@ ORDER BY ns.nspname, t.relname, ci.relname, k.ord;
 ";
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The catalog queries run in one read-only REPEATABLE READ transaction, so they all see one
+    /// snapshot. Under the default READ COMMITTED each statement takes its own snapshot, and a
+    /// table another session created or dropped between the columns query and the tables query
+    /// (a migration running while the host starts) left a table with no column entry and failed
+    /// the read with <see cref="KeyNotFoundException"/>.
+    /// </remarks>
     public async Task<SchemaData> ReadSchemaAsync(DbConnection connection)
     {
-        var cmd = connection.CreateCommand();
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+        await using (var readOnly = connection.CreateCommand())
+        {
+            readOnly.Transaction = transaction;
+            readOnly.CommandText = "SET TRANSACTION READ ONLY";
+            await readOnly.ExecuteNonQueryAsync();
+        }
+
+        var data = await ReadSnapshotAsync(connection, transaction);
+        await transaction.CommitAsync();
+        return data;
+    }
+
+    private static async Task<SchemaData> ReadSnapshotAsync(DbConnection connection, DbTransaction transaction)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = SchemaSql;
 
         await using var reader = await cmd.ExecuteReaderAsync();

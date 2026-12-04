@@ -155,10 +155,21 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index;
 
         await reader.NextResultAsync();
 
-        var tables = (await ReadDtosAsync(reader, r => DbTable.FromReader(
-                r,
-                columns[new TableRef((string)reader["table_catalog"], (string)reader["table_schema"], (string)reader["table_name"])])))
-            .ToList();
+        // The statements of one batch do not share a snapshot of the catalog, so another session's
+        // DDL between the columns query and the tables query shows up in one and not the other: a
+        // table created in between has no columns read, and a table dropped in between leaves its
+        // columns behind. Both are left out, so the read returns the tables it saw whole.
+        var tables = new List<DbTable>();
+        var tableRefs = new HashSet<TableRef>();
+        while (await reader.ReadAsync())
+        {
+            var tableRef = new TableRef((string)reader["table_catalog"], (string)reader["table_schema"], (string)reader["table_name"]);
+            if (!columns.TryGetValue(tableRef, out var tableColumns))
+                continue;
+            tables.Add(DbTable.FromReader(reader, tableColumns));
+            tableRefs.Add(tableRef);
+        }
+        rawColumns = rawColumns.Where(c => tableRefs.Contains(new TableRef(c.TableCatalog, c.TableSchema, c.TableName))).ToArray();
 
         await reader.NextResultAsync();
 

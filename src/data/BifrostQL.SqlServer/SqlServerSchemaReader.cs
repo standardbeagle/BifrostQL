@@ -76,8 +76,10 @@ SELECT C.[TABLE_CATALOG]
             THEN 1 ELSE 0 END [HAS_DEFAULT]
   FROM [INFORMATION_SCHEMA].[COLUMNS] C
   -- Resolve the column by quoted name: OBJECT_ID('s.report.v2') would read a dotted
-  -- table name as db.schema.table and find nothing.
-  LEFT JOIN sys.columns SC
+  -- table name as db.schema.table and find nothing. INNER: the view can list a column of a
+  -- table another session is creating or dropping that OBJECT_ID does not resolve; such a
+  -- column is left out, and its table with it.
+  INNER JOIN sys.columns SC
     ON SC.[object_id] = OBJECT_ID(QUOTENAME(C.[TABLE_SCHEMA]) + '.' + QUOTENAME(C.[TABLE_NAME]))
    AND SC.[name] = C.[COLUMN_NAME]
   ORDER BY C.[TABLE_CATALOG],C.[TABLE_SCHEMA],C.[TABLE_NAME],C.[ORDINAL_POSITION];
@@ -150,10 +152,21 @@ ORDER BY SCHEMA_NAME(t.schema_id), t.name, i.index_id, ic.key_ordinal;
 
         await reader.NextResultAsync();
 
-        var tables = (await ReadDtosAsync(reader, r => DbTable.FromReader(
-                r,
-                columns[new TableRef((string)reader["TABLE_CATALOG"], (string)reader["TABLE_SCHEMA"], (string)reader["TABLE_NAME"])])))
-            .ToList();
+        // The statements of one batch do not share a snapshot of the catalog, so another session's
+        // DDL between the columns query and the tables query shows up in one and not the other: a
+        // table created in between has no columns read, and a table dropped in between leaves its
+        // columns behind. Both are left out, so the read returns the tables it saw whole.
+        var tables = new List<DbTable>();
+        var tableRefs = new HashSet<TableRef>();
+        while (await reader.ReadAsync())
+        {
+            var tableRef = new TableRef((string)reader["TABLE_CATALOG"], (string)reader["TABLE_SCHEMA"], (string)reader["TABLE_NAME"]);
+            if (!columns.TryGetValue(tableRef, out var tableColumns))
+                continue;
+            tables.Add(DbTable.FromReader(reader, tableColumns));
+            tableRefs.Add(tableRef);
+        }
+        rawColumns = rawColumns.Where(c => tableRefs.Contains(new TableRef(c.TableCatalog, c.TableSchema, c.TableName))).ToArray();
 
         await reader.NextResultAsync();
 

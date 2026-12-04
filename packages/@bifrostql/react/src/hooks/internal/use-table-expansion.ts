@@ -1,7 +1,20 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import type { QueryKey } from '@tanstack/react-query';
 import { BifrostContext } from '../../components/bifrost-provider';
 import { executeGraphQL } from '../../utils/graphql-client';
-import { buildGraphqlQuery } from '../../utils/query-builder';
+import { bifrostQueryKey } from '../../utils/invalidation';
+import {
+  buildGraphqlQuery,
+  type GraphqlRequest,
+} from '../../utils/query-builder';
 import {
   keyEqualityFilter,
   type RowKeyColumns,
@@ -17,6 +30,12 @@ export interface UseTableExpansionOptions {
   expandable: boolean;
   childQuery: ChildQueryConfig | undefined;
   rowKey: RowKeyColumns;
+  /**
+   * When the parent rows last arrived (TanStack's `dataUpdatedAt`). Each
+   * later arrival — a refetch, an invalidation, a write elsewhere — marks
+   * every child read stale too, so expanded rows refresh with their parent.
+   */
+  parentDataUpdatedAt?: number;
 }
 
 export interface UseTableExpansionResult {
@@ -24,23 +43,37 @@ export interface UseTableExpansionResult {
   expandedRows: Set<string>;
 }
 
+/** The child read serving one or more expanded rows. */
+interface ChildRead {
+  queryKey: QueryKey;
+  request: GraphqlRequest;
+}
+
+type ChildAnswer = Record<string, PagedResult | undefined>;
+
+const NO_ROWS: ChildRowData = { data: null, loading: false, error: null };
+
 /**
- * Owns row-expansion state plus lazy fetching, caching, and abort handling of
- * child/detail rows for expanded parents.
+ * Owns row-expansion state plus the reads of child/detail rows for expanded
+ * parents. Each child read is a TanStack query under the shared bifrost key
+ * scheme, so a write that invalidates the child table, and every refetch of
+ * the parent rows, refreshes the expanded rows' children.
  */
 export function useTableExpansion({
   expandable,
   childQuery,
   rowKey,
+  parentDataUpdatedAt = 0,
 }: UseTableExpansionOptions): UseTableExpansionResult {
   const bifrostConfig = useContext(BifrostContext);
+  const queryClient = useQueryClient();
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
-  const childCacheRef = useRef<Map<string, unknown[]>>(new Map());
-  const [childLoadingRows, setChildLoadingRows] = useState<Set<string>>(
-    new Set(),
-  );
-  const [childErrors, setChildErrors] = useState<Map<string, Error>>(new Map());
-  const childAbortRef = useRef<Map<string, AbortController>>(new Map());
+  // rowId -> the read that serves it. A row is read once and then kept fresh
+  // by the query cache; `clearChildCache` forgets it.
+  const [reads, setReads] = useState<Map<string, ChildRead>>(new Map());
+  // A row whose read could not be built (mismatched key columns, a missing
+  // parent value) carries the reason instead of a guessed read.
+  const [setupErrors, setSetupErrors] = useState<Map<string, Error>>(new Map());
 
   const toggleExpand = useCallback(
     (rowId: string) => {
@@ -70,11 +103,11 @@ export function useTableExpansion({
     setExpandedRows(new Set());
   }, []);
 
+  const endpoint = bifrostConfig?.endpoint;
+
   const fetchChildData = useCallback(
     (rowId: string, parentRow: Record<string, unknown>) => {
-      if (!childQuery || !bifrostConfig) return;
-      if (childCacheRef.current.has(rowId)) return;
-      if (childLoadingRows.has(rowId)) return;
+      if (!childQuery || endpoint === undefined) return;
 
       // Join every key column. A composite parent key matched on one column
       // would load other parents' children; a mismatched column count or a
@@ -89,7 +122,7 @@ export function useTableExpansion({
           childFilterField,
         ) as AdvancedFilter;
       } catch (err) {
-        setChildErrors((prev) =>
+        setSetupErrors((prev) =>
           new Map(prev).set(
             rowId,
             err instanceof Error ? err : new Error(String(err)),
@@ -98,134 +131,145 @@ export function useTableExpansion({
         return;
       }
 
-      const existing = childAbortRef.current.get(rowId);
-      if (existing) existing.abort();
-      const controller = new AbortController();
-      childAbortRef.current.set(rowId, controller);
-
-      setChildLoadingRows((prev) => {
-        const next = new Set(prev);
-        next.add(rowId);
-        return next;
-      });
-      setChildErrors((prev) => {
-        if (!prev.has(rowId)) return prev;
-        const next = new Map(prev);
-        next.delete(rowId);
-        return next;
-      });
-
-      const { query, variables } = buildGraphqlQuery(childQuery.table, {
+      const request = buildGraphqlQuery(childQuery.table, {
         fields: childQuery.fields,
         filter: childFilter,
       });
-
-      executeGraphQL<Record<string, PagedResult>>(
-        bifrostConfig.endpoint,
-        bifrostConfig.headers ?? {},
-        query,
-        variables,
-        controller.signal,
-        bifrostConfig.getToken,
-        {
-          refreshToken: bifrostConfig.refreshToken,
-          onSessionExpired: bifrostConfig.onSessionExpired,
-        },
-      )
-        .then((data) => {
-          const childData = data[childQuery.table]?.data ?? [];
-          childCacheRef.current.set(rowId, childData);
-          setChildLoadingRows((prev) => {
-            const next = new Set(prev);
-            next.delete(rowId);
-            return next;
+      const existing = reads.get(rowId);
+      if (existing) {
+        // Expanding a row whose read failed tries it again.
+        if (queryClient.getQueryState(existing.queryKey)?.status === 'error') {
+          void queryClient.refetchQueries({
+            queryKey: existing.queryKey,
+            exact: true,
           });
-          childAbortRef.current.delete(rowId);
-        })
-        .catch((err: unknown) => {
-          if (err instanceof Error && err.name === 'AbortError') return;
-          childAbortRef.current.delete(rowId);
-          setChildLoadingRows((prev) => {
-            const next = new Set(prev);
-            next.delete(rowId);
-            return next;
-          });
-          setChildErrors((prev) => {
-            const next = new Map(prev);
-            next.set(
-              rowId,
-              err instanceof Error ? err : new Error(String(err)),
-            );
-            return next;
-          });
-        });
-    },
-    [childQuery, bifrostConfig, childLoadingRows, rowKey],
-  );
-
-  const getChildData = useCallback(
-    (rowId: string): ChildRowData => ({
-      data: (childCacheRef.current.get(rowId) as unknown[] | null) ?? null,
-      loading: childLoadingRows.has(rowId),
-      error: childErrors.get(rowId) ?? null,
-    }),
-    [childLoadingRows, childErrors],
-  );
-
-  const isChildLoading = useCallback(
-    (rowId: string): boolean => childLoadingRows.has(rowId),
-    [childLoadingRows],
-  );
-
-  const childErrorFn = useCallback(
-    (rowId: string): Error | null => childErrors.get(rowId) ?? null,
-    [childErrors],
-  );
-
-  const clearChildCache = useCallback((rowId?: string) => {
-    if (rowId) {
-      childCacheRef.current.delete(rowId);
-      const controller = childAbortRef.current.get(rowId);
-      if (controller) {
-        controller.abort();
-        childAbortRef.current.delete(rowId);
+        }
+        return;
       }
-      // Scoped clear: only this row's transient state. Wiping the whole
-      // loading/error maps here would drop other rows' in-flight spinners and
-      // unread error messages, silently hiding a concurrent fetch's outcome.
-      setChildLoadingRows((prev) => {
-        if (!prev.has(rowId)) return prev;
-        const next = new Set(prev);
-        next.delete(rowId);
-        return next;
+      setReads((prev) => {
+        if (prev.has(rowId)) return prev;
+        return new Map(prev).set(rowId, {
+          queryKey: bifrostQueryKey(endpoint, request.query, request.variables),
+          request,
+        });
       });
-      setChildErrors((prev) => {
+      setSetupErrors((prev) => {
         if (!prev.has(rowId)) return prev;
         const next = new Map(prev);
         next.delete(rowId);
         return next;
       });
-      return;
-    }
+    },
+    [childQuery, endpoint, rowKey, reads, queryClient],
+  );
 
-    childCacheRef.current.clear();
-    for (const controller of childAbortRef.current.values()) {
-      controller.abort();
-    }
-    childAbortRef.current.clear();
-    setChildLoadingRows(new Set());
-    setChildErrors(new Map());
-  }, []);
+  const readList = useMemo(() => [...reads.entries()], [reads]);
+  const results = useQueries({
+    queries: readList.map(([, read]) => ({
+      queryKey: read.queryKey,
+      queryFn: ({ signal }: { signal: AbortSignal }) => {
+        if (!bifrostConfig) {
+          throw new Error(
+            'useBifrostTable must be used within a BifrostProvider',
+          );
+        }
+        return executeGraphQL<ChildAnswer>(
+          bifrostConfig.endpoint,
+          bifrostConfig.headers ?? {},
+          read.request.query,
+          read.request.variables,
+          signal,
+          bifrostConfig.getToken,
+          {
+            refreshToken: bifrostConfig.refreshToken,
+            onSessionExpired: bifrostConfig.onSessionExpired,
+          },
+        );
+      },
+      // A failed child read is reported on its row; expanding it again
+      // retries, rather than a backoff running behind a spinner.
+      retry: false,
+    })),
+  });
 
-  // Abort in-flight child requests on unmount
-  useEffect(() => {
-    const abortMap = childAbortRef.current;
-    return () => {
-      for (const controller of abortMap.values()) {
-        controller.abort();
+  const childTable = childQuery?.table;
+  const getChildData = useCallback(
+    (rowId: string): ChildRowData => {
+      const setupError = setupErrors.get(rowId);
+      if (setupError) return { data: null, loading: false, error: setupError };
+      const index = readList.findIndex(([id]) => id === rowId);
+      if (index === -1) return NO_ROWS;
+      const result = results[index];
+      if (!result) return NO_ROWS;
+      const data =
+        result.data && childTable !== undefined
+          ? ((result.data[childTable]?.data as unknown[] | undefined) ?? [])
+          : null;
+      return {
+        data,
+        loading: result.isLoading,
+        error: result.error ?? null,
+      };
+    },
+    [setupErrors, readList, results, childTable],
+  );
+
+  const isChildLoading = useCallback(
+    (rowId: string): boolean => getChildData(rowId).loading,
+    [getChildData],
+  );
+
+  const childErrorFn = useCallback(
+    (rowId: string): Error | null => getChildData(rowId).error,
+    [getChildData],
+  );
+
+  const clearChildCache = useCallback(
+    (rowId?: string) => {
+      // Scoped clear: only this row's read. Wiping every read here would
+      // drop other rows' in-flight spinners and unread error messages.
+      const one = rowId === undefined ? undefined : reads.get(rowId);
+      const forgotten =
+        rowId === undefined ? [...reads.values()] : one ? [one] : [];
+      const kept =
+        rowId === undefined
+          ? new Map<string, ChildRead>()
+          : new Map([...reads].filter(([id]) => id !== rowId));
+      const stillUsed = new Set(kept.values());
+      for (const read of forgotten) {
+        if (stillUsed.has(read)) continue;
+        void queryClient.cancelQueries({
+          queryKey: read.queryKey,
+          exact: true,
+        });
+        queryClient.removeQueries({ queryKey: read.queryKey, exact: true });
       }
-    };
-  }, []);
+      if (forgotten.length > 0) setReads(kept);
+      setSetupErrors((prev) => {
+        if (rowId === undefined) return prev.size === 0 ? prev : new Map();
+        if (!prev.has(rowId)) return prev;
+        const next = new Map(prev);
+        next.delete(rowId);
+        return next;
+      });
+    },
+    [queryClient, reads],
+  );
+
+  // Children follow their parent: every later arrival of the parent rows
+  // marks the child reads stale, and the observed ones refetch.
+  const lastParentUpdateRef = useRef(parentDataUpdatedAt);
+  useEffect(() => {
+    const previous = lastParentUpdateRef.current;
+    lastParentUpdateRef.current = parentDataUpdatedAt;
+    if (previous === 0 || previous === parentDataUpdatedAt) return;
+    for (const read of new Set(reads.values())) {
+      void queryClient.invalidateQueries({
+        queryKey: read.queryKey,
+        exact: true,
+      });
+    }
+  }, [parentDataUpdatedAt, queryClient, reads]);
 
   return {
     expansion: {

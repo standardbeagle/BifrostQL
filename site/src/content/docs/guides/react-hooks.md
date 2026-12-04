@@ -545,6 +545,8 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
 
 `renderExpandedRow(row, child)` renders the expanded row. `child` is `{ data, loading, error }`, where `data` is the child rows (`null` until they arrive). Without `renderExpandedRow`, a `childQuery` table lists the child rows in a nested table with one column per `childQuery.fields` entry. With the hook, read the same state from `expansion.getChildData(rowId)`.
 
+Child reads live in the query cache, keyed like every other bifrost read. They refresh whenever the parent rows arrive again (`refetch`, a filter or page change, an invalidation of the parent table) and whenever a write invalidates the child table, for example a `useBifrostMutation(buildUpdateMutation('orders'), { invalidateQueries: ['orders'] })`. Expanding a row whose read failed tries it again; `expansion.clearChildCache(rowId?)` forgets a row's read, or every read.
+
 ```tsx
 <BifrostTable
   table="clients"

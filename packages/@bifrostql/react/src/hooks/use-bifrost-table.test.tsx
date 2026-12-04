@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { BifrostProvider } from '../components/bifrost-provider';
 import { useBifrostTable } from './use-bifrost-table';
 import { usePolicy } from './use-policy';
+import { invalidateBifrostQueries } from '../utils/invalidation';
 import type {
   ColumnConfig,
   AggregateConfig,
@@ -1898,6 +1899,119 @@ describe('useBifrostTable', () => {
         result.current.expansion.toggleExpand('1');
       });
       expect(result.current.expansion.expandedRows.size).toBe(0);
+    });
+  });
+
+  describe('child rows follow their parent', () => {
+    const ENDPOINT = 'http://localhost:5000/graphql';
+    const ordersChild = {
+      table: 'orders',
+      fields: ['id'],
+      childFilterField: 'user_id',
+    };
+
+    /** users read answers one row; orders reads answer `orders.current`. */
+    function serve(orders: { current: unknown[] }) {
+      const parent = createFetchMock({ data: { users: paged([{ id: 1 }]) } });
+      return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        if (body.query.includes('orders(')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: () =>
+              Promise.resolve({ data: { orders: paged(orders.current) } }),
+          } as Response);
+        }
+        return parent(input, init);
+      });
+    }
+
+    function withClient(queryClient: QueryClient) {
+      return function Wrapper({ children }: { children: ReactNode }) {
+        return (
+          <QueryClientProvider client={queryClient}>
+            <BifrostProvider config={{ endpoint: ENDPOINT }}>
+              {children}
+            </BifrostProvider>
+          </QueryClientProvider>
+        );
+      };
+    }
+
+    it("re-reads an expanded row's children when the parent refetches", async () => {
+      const orders = { current: [{ id: 10 }] as unknown[] };
+      globalThis.fetch = serve(orders) as unknown as typeof fetch;
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            expandable: true,
+            childQuery: ordersChild,
+          }),
+        { wrapper: createWrapper(ENDPOINT) },
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(1));
+
+      act(() => {
+        result.current.expansion.toggleExpand('1');
+        result.current.expansion.fetchChildData('1', { id: 1 });
+      });
+      await waitFor(() =>
+        expect(result.current.expansion.getChildData('1').data).toEqual([
+          { id: 10 },
+        ]),
+      );
+
+      // The server's children change; the parent list is refetched.
+      orders.current = [{ id: 10 }, { id: 11 }];
+      act(() => {
+        result.current.refetch();
+      });
+
+      await waitFor(() =>
+        expect(result.current.expansion.getChildData('1').data).toEqual([
+          { id: 10 },
+          { id: 11 },
+        ]),
+      );
+    });
+
+    it("re-reads an expanded row's children when a write invalidates the child table", async () => {
+      const orders = { current: [{ id: 10 }] as unknown[] };
+      globalThis.fetch = serve(orders) as unknown as typeof fetch;
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 } },
+      });
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            expandable: true,
+            childQuery: ordersChild,
+          }),
+        { wrapper: withClient(queryClient) },
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(1));
+      act(() => {
+        result.current.expansion.fetchChildData('1', { id: 1 });
+      });
+      await waitFor(() =>
+        expect(result.current.expansion.getChildData('1').data).toHaveLength(1),
+      );
+
+      // What useBifrostMutation({ invalidateQueries: ['orders'] }) does.
+      orders.current = [{ id: 10 }, { id: 11 }];
+      act(() => {
+        invalidateBifrostQueries(queryClient, ENDPOINT, ['orders']);
+      });
+
+      await waitFor(() =>
+        expect(result.current.expansion.getChildData('1').data).toHaveLength(2),
+      );
     });
   });
 

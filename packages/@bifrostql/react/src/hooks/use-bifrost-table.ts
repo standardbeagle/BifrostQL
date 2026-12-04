@@ -262,6 +262,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     expandable,
     childQuery,
     rowKey,
+    parentDataUpdatedAt: queryResult.dataUpdatedAt,
   });
 
   const { columnManagement, visibleColumns, columnOrder } =

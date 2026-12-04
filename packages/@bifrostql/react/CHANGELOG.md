@@ -134,6 +134,13 @@ the call-site update it requires.
   them as a second argument, `(row, { data, loading, error })`, and without a
   renderer a `childQuery` table lists the child rows in a nested table of
   `childQuery.fields`. Renderers that take one argument keep working.
+- **Expanded rows' child rows refresh.** `useBifrostTable` cached each
+  expanded row's children for the life of the table, so a refetch, a filter
+  change or a write never reached them. Child reads are now query-cache
+  entries under the usual bifrost keys: a write that invalidates the child
+  table (`invalidateQueries: ['orders']`) re-reads them, and so does every
+  refetch of the parent rows. Re-expanding a row whose read failed tries it
+  again. `clearChildCache` still forgets a row's read.
 
 ### Deprecated
 

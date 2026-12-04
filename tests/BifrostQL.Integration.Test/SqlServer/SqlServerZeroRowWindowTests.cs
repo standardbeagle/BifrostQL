@@ -7,7 +7,6 @@ using FluentAssertions;
 using GraphQL;
 using GraphQL.SystemTextJson;
 using GraphQLParser;
-using Microsoft.Data.SqlClient;
 
 namespace BifrostQL.Integration.Test.SqlServer;
 
@@ -22,55 +21,31 @@ namespace BifrostQL.Integration.Test.SqlServer;
 [Collection("SqlServerZeroRowWindow")]
 public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyncLifetime
 {
-    private string? _testDbName;
+    private TestDatabase? _db;
     private IDbConnFactory? _factory;
 
     public async Task InitializeAsync()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        if (string.IsNullOrEmpty(masterConnString))
+        if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
             return;
 
-        _testDbName = $"BifrostZeroWindow_{Guid.NewGuid():N}";
-        await using (var master = new SqlConnection(masterConnString))
-        {
-            await master.OpenAsync();
-            await using var create = new SqlCommand($"CREATE DATABASE [{_testDbName}]", master);
-            await create.ExecuteNonQueryAsync();
-        }
-
-        try
-        {
-            var builder = new SqlConnectionStringBuilder(masterConnString) { InitialCatalog = _testDbName };
-            _factory = new SqlServerDbConnFactory(builder.ConnectionString);
-            await base.InitializeAsync(_factory, conn => ExecAsync(conn, """
-                CREATE TABLE customers (id INT PRIMARY KEY, name NVARCHAR(50) NOT NULL);
-                CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT NOT NULL, region NVARCHAR(20) NOT NULL,
-                    CONSTRAINT FK_orders_customers FOREIGN KEY (customer_id) REFERENCES customers(id));
-                """), conn => ExecAsync(conn, """
-                INSERT INTO customers VALUES (1, N'a'), (2, N'b'), (3, N'c');
-                INSERT INTO orders VALUES (10, 1, N'north'), (11, 1, N'south'), (12, 2, N'north');
-                """));
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _testDbName!;
-            _testDbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await base.CleanupAsync();
-                await TestDatabaseDrop.SqlServerAsync(masterConnString, name);
-            });
-        }
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "zero_window");
+        _factory = new SqlServerDbConnFactory(_db.ConnectionString);
+        await base.InitializeAsync(_factory, conn => ExecAsync(conn, """
+            CREATE TABLE customers (id INT PRIMARY KEY, name NVARCHAR(50) NOT NULL);
+            CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT NOT NULL, region NVARCHAR(20) NOT NULL,
+                CONSTRAINT FK_orders_customers FOREIGN KEY (customer_id) REFERENCES customers(id));
+            """), conn => ExecAsync(conn, """
+            INSERT INTO customers VALUES (1, N'a'), (2, N'b'), (3, N'c');
+            INSERT INTO orders VALUES (10, 1, N'north'), (11, 1, N'south'), (12, 2, N'north');
+            """));
     }
 
     public async Task DisposeAsync()
     {
         await base.CleanupAsync();
-        if (_testDbName == null) return;
-        await TestDatabaseDrop.SqlServerAsync(Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER")!, _testDbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     [SkippableFact]

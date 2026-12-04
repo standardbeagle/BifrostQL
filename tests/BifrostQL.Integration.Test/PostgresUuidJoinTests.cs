@@ -83,7 +83,7 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_uuid_join", Ddl, Metadata);
+        _host = await PostgresGraphQlHost.StartAsync("uuid_join", Ddl, Metadata);
     }
 
     public async Task DisposeAsync()

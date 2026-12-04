@@ -15,63 +15,35 @@ namespace BifrostQL.Integration.Test.SchemaLoading;
 public class MySqlSchemaLoadingTests : IAsyncLifetime
 {
     private string? _connectionString;
-    private string? _testDbName;
+    private TestDatabase? _db;
     private IDbModel? _loadedModel;
 
     public async Task InitializeAsync()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        if (masterConnString == null)
+        if (!TestDatabases.IsConfigured(TestEngine.MySql))
         {
-            Skip.If(true, "BIFROST_TEST_MYSQL environment variable not set");
+            Skip.If(true, TestDatabases.NotConfiguredReason(TestEngine.MySql));
             return;
         }
 
-        _testDbName = $"bifrost_schema_test_{Guid.NewGuid():N}";
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "schema_test");
+        _connectionString = _db.ConnectionString;
 
-        // Create test database
-        await using var masterConn = new MySqlConnection(masterConnString);
-        await masterConn.OpenAsync();
-        var createCmd = new MySqlCommand($"CREATE DATABASE `{_testDbName}`", masterConn);
-        await createCmd.ExecuteNonQueryAsync();
+        // Create complex schema
+        await using var conn = new MySqlConnection(_connectionString);
+        await conn.OpenAsync();
+        await CreateComplexSchemaAsync(conn);
 
-        try
-        {
-            var builder = new MySqlConnectionStringBuilder(masterConnString)
-            {
-                Database = _testDbName
-            };
-            _connectionString = builder.ConnectionString;
-
-            // Create complex schema
-            await using var conn = new MySqlConnection(_connectionString);
-            await conn.OpenAsync();
-            await CreateComplexSchemaAsync(conn);
-
-            // Load schema using DbModelLoader
-            var factory = new MySqlDbConnFactory(_connectionString);
-            var metadataLoader = new MetadataLoader(Array.Empty<string>());
-            var loader = new DbModelLoader(factory, metadataLoader);
-            _loadedModel = await loader.LoadAsync();
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _testDbName!;
-            _testDbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await TestDatabaseDrop.MySqlAsync(masterConnString, name);
-            });
-        }
+        // Load schema using DbModelLoader
+        var factory = new MySqlDbConnFactory(_connectionString);
+        var metadataLoader = new MetadataLoader(Array.Empty<string>());
+        var loader = new DbModelLoader(factory, metadataLoader);
+        _loadedModel = await loader.LoadAsync();
     }
 
     public async Task DisposeAsync()
     {
-        if (_testDbName == null) return;
-
-        await TestDatabaseDrop.MySqlAsync(Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL")!, _testDbName);
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     private static async Task CreateComplexSchemaAsync(MySqlConnection conn)

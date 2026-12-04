@@ -30,7 +30,7 @@ public sealed class RawQueryCapCancelPerfTests(ITestOutputHelper output)
     private async Task MeasureAsync(PerfEngine engine, string ddl, string query)
     {
         Skip.If(PerfDatabase.MasterFor(engine) is null, $"{engine} test connection string not set");
-        await using var db = await PerfDatabase.CreateAsync(engine, "bifrost_perf_rawcap", ddl);
+        await using var db = await PerfDatabase.CreateAsync(engine, "perf_rawcap", ddl);
 
         foreach (var (name, run) in new (string, Func<Task>)[]
         {

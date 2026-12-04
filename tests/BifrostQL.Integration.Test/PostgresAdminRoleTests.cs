@@ -25,7 +25,7 @@ public sealed class PostgresAdminRoleTests
     public async Task AnAdminClaim_IsAnOrdinaryGrant_WhenTheModelNamesNoAdminRole()
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
-        await using var host = await PostgresGraphQlHost.StartAsync("bifrost_admin_role", Ddl, new[] { Policy });
+        await using var host = await PostgresGraphQlHost.StartAsync("admin_role", Ddl, new[] { Policy });
 
         (await AccessAsync(host, "admin")).Should().Be(Access.None, "a claim named admin grants nothing the model did not grant");
         (await AccessAsync(host, "staff")).Should().Be(Access.All, "control: the granted role reads, writes and lists the table");
@@ -37,7 +37,7 @@ public sealed class PostgresAdminRoleTests
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_admin_role", Ddl, new[] { ":root { policy-admin-role: ops }", Policy });
+            "admin_role", Ddl, new[] { ":root { policy-admin-role: ops }", Policy });
 
         (await AccessAsync(host, "ops")).Should().Be(Access.All, "the named admin role bypasses the grant on every seam");
         (await AccessAsync(host, "admin")).Should().Be(Access.None, "a claim named admin is not the named role");

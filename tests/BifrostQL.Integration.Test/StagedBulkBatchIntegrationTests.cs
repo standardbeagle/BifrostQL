@@ -1,4 +1,3 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
@@ -24,30 +23,27 @@ namespace BifrostQL.Integration.Test;
 /// </summary>
 public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
 {
-    protected abstract string? MasterConnectionString { get; }
-    protected abstract Task CreateDatabaseAsync(string dbName);
-    protected abstract Task DropDatabaseAsync(string dbName);
-    protected abstract IDbConnFactory CreateConnFactory(string dbName);
+    protected abstract TestEngine Engine { get; }
+    protected abstract IDbConnFactory CreateConnFactory(string connectionString);
     protected abstract string SchemaDdl { get; }
 
-    private string? _dbName;
+    private TestDatabase? _db;
     private IDbConnFactory _connFactory = null!;
 
-    protected bool Available => MasterConnectionString is not null;
+    protected bool Available => TestDatabases.IsConfigured(Engine);
 
     public async Task InitializeAsync()
     {
         if (!Available) return;
-        _dbName = $"bifrost_bulk_{Guid.NewGuid():N}";
-        await CreateDatabaseAsync(_dbName);
-        _connFactory = CreateConnFactory(_dbName);
+        _db = await TestDatabases.CreateAsync(Engine, "staged_bulk");
+        _connFactory = CreateConnFactory(_db.ConnectionString);
         await ExecuteSqlAsync(SchemaDdl);
     }
 
     public async Task DisposeAsync()
     {
-        if (_dbName is null) return;
-        await DropDatabaseAsync(_dbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     private async Task ExecuteSqlAsync(string sql)
@@ -362,22 +358,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
 
 public sealed class PostgresBulkBatchIntegrationTests : StagedBulkBatchIntegrationTestBase
 {
-    protected override string? MasterConnectionString => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    protected override TestEngine Engine => TestEngine.Postgres;
 
-    protected override async Task CreateDatabaseAsync(string dbName)
-    {
-        await using var conn = new Npgsql.NpgsqlConnection(MasterConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE \"{dbName}\"";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.PostgresAsync(MasterConnectionString!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.Ngsql.PostgresDbConnFactory(
-            new Npgsql.NpgsqlConnectionStringBuilder(MasterConnectionString!) { Database = dbName }.ConnectionString);
+    protected override IDbConnFactory CreateConnFactory(string connectionString)
+        => new BifrostQL.Ngsql.PostgresDbConnFactory(connectionString);
 
     protected override string SchemaDdl => """
         CREATE TABLE orders (
@@ -396,22 +380,10 @@ public sealed class PostgresBulkBatchIntegrationTests : StagedBulkBatchIntegrati
 
 public sealed class MySqlBulkBatchIntegrationTests : StagedBulkBatchIntegrationTestBase
 {
-    protected override string? MasterConnectionString => Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
+    protected override TestEngine Engine => TestEngine.MySql;
 
-    protected override async Task CreateDatabaseAsync(string dbName)
-    {
-        await using var conn = new MySqlConnector.MySqlConnection(MasterConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE `{dbName}`";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.MySqlAsync(MasterConnectionString!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.MySql.MySqlDbConnFactory(
-            new MySqlConnector.MySqlConnectionStringBuilder(MasterConnectionString!) { Database = dbName }.ConnectionString);
+    protected override IDbConnFactory CreateConnFactory(string connectionString)
+        => new BifrostQL.MySql.MySqlDbConnFactory(connectionString);
 
     protected override string SchemaDdl => """
         CREATE TABLE orders (

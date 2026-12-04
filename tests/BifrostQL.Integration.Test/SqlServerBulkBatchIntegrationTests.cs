@@ -1,4 +1,3 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
@@ -23,62 +22,40 @@ namespace BifrostQL.Integration.Test;
 /// </summary>
 public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
 {
-    private string? _dbName;
+    private TestDatabase? _db;
     private string? _masterConnString;
     private string _connString = null!;
     private SqlServerDbConnFactory _connFactory = null!;
 
     public async Task InitializeAsync()
     {
-        _masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+        _masterConnString = TestDatabases.MasterConnectionString(TestEngine.SqlServer);
         if (_masterConnString is null)
             return;
 
-        _dbName = $"bifrost_bulk_{Guid.NewGuid():N}";
-        await using (var master = new SqlConnection(_masterConnString))
-        {
-            await master.OpenAsync();
-            await using var create = master.CreateCommand();
-            create.CommandText = $"CREATE DATABASE [{_dbName}]";
-            await create.ExecuteNonQueryAsync();
-        }
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "bulk");
+        _connString = _db.ConnectionString;
+        _connFactory = new SqlServerDbConnFactory(_connString);
 
-        try
-        {
-            _connString = new SqlConnectionStringBuilder(_masterConnString) { InitialCatalog = _dbName }.ConnectionString;
-            _connFactory = new SqlServerDbConnFactory(_connString);
-
-            await ExecuteSqlAsync("""
-                CREATE TABLE orders (
-                    id INT NOT NULL PRIMARY KEY,
-                    tenant_id INT NOT NULL,
-                    status NVARCHAR(50) NOT NULL,
-                    total DECIMAL(18,2) NOT NULL
-                );
-                CREATE TABLE versioned (
-                    id INT NOT NULL PRIMARY KEY,
-                    status NVARCHAR(50) NOT NULL,
-                    version INT NOT NULL
-                );
-                """);
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _dbName!;
-            _dbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await TestDatabaseDrop.SqlServerAsync(_masterConnString, name);
-            });
-        }
+        await ExecuteSqlAsync("""
+            CREATE TABLE orders (
+                id INT NOT NULL PRIMARY KEY,
+                tenant_id INT NOT NULL,
+                status NVARCHAR(50) NOT NULL,
+                total DECIMAL(18,2) NOT NULL
+            );
+            CREATE TABLE versioned (
+                id INT NOT NULL PRIMARY KEY,
+                status NVARCHAR(50) NOT NULL,
+                version INT NOT NULL
+            );
+            """);
     }
 
     public async Task DisposeAsync()
     {
-        if (_dbName is null || _masterConnString is null) return;
-        await TestDatabaseDrop.SqlServerAsync(_masterConnString, _dbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     private async Task ExecuteSqlAsync(string sql)

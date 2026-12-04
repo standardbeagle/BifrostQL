@@ -28,24 +28,24 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
 {
     public const string SkipReason = "BIFROST_TEST_POSTGRES environment variable not set";
 
-    public static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    public static string? Master => TestDatabases.MasterConnectionString(TestEngine.Postgres);
 
-    private readonly string _dbName;
+    private readonly TestDatabase _database;
     private readonly IHost _host;
     private readonly HttpClient _client;
 
     public string ConnectionString { get; }
 
-    private PostgresGraphQlHost(string dbName, string connectionString, IHost host)
+    private PostgresGraphQlHost(TestDatabase database, IHost host)
     {
-        _dbName = dbName;
-        ConnectionString = connectionString;
+        _database = database;
+        ConnectionString = database.ConnectionString;
         _host = host;
         _client = host.GetTestClient();
     }
 
     /// <summary>
-    /// Creates a database named for <paramref name="prefix"/>, runs <paramref name="ddl"/> in it,
+    /// Creates a database (<see cref="TestDatabases.CreateAsync"/>) for <paramref name="purpose"/>, runs <paramref name="ddl"/> in it,
     /// and starts a server over it with <paramref name="metadata"/> rules and any extra
     /// <paramref name="services"/> (hooks, observers) registered beside BifrostQL's own.
     /// <paramref name="beforeBifrost"/> adds middleware ahead of BifrostQL (a host's own error
@@ -54,16 +54,13 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
     /// stays the plain one the test's own reads use.
     /// </summary>
     public static async Task<PostgresGraphQlHost> StartAsync(
-        string prefix, string ddl, IReadOnlyList<string> metadata, Action<IServiceCollection>? services = null,
+        string purpose, string ddl, IReadOnlyList<string> metadata, Action<IServiceCollection>? services = null,
         Action<BifrostSetupOptions>? bifrost = null, Action<IApplicationBuilder>? beforeBifrost = null,
         Action<NpgsqlConnectionStringBuilder>? serverConnection = null)
     {
-        var master = Master ?? throw new InvalidOperationException(SkipReason);
-        var dbName = $"{prefix}_{Guid.NewGuid():N}";
-        await ExecAsync(master, $"CREATE DATABASE \"{dbName}\"");
-        var connectionString = new NpgsqlConnectionStringBuilder(master) { Database = dbName }.ConnectionString;
-        await ExecAsync(connectionString, ddl);
-        var serverBuilder = new NpgsqlConnectionStringBuilder(connectionString);
+        var database = await TestDatabases.CreateAsync(TestEngine.Postgres, purpose);
+        await database.ExecuteAsync(ddl);
+        var serverBuilder = new NpgsqlConnectionStringBuilder(database.ConnectionString);
         serverConnection?.Invoke(serverBuilder);
         var serverConnectionString = serverBuilder.ConnectionString;
 
@@ -113,7 +110,7 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
             });
         }).StartAsync();
 
-        return new PostgresGraphQlHost(dbName, connectionString, host);
+        return new PostgresGraphQlHost(database, host);
     }
 
     /// <summary>Posts <paramref name="query"/> as <paramref name="user"/> holding <paramref name="roles"/>.</summary>
@@ -207,14 +204,6 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await TestDatabaseDrop.PostgresAsync(Master!, _dbName);
-    }
-
-    private static async Task ExecAsync(string connectionString, string sql)
-    {
-        await using var conn = new NpgsqlConnection(connectionString);
-        await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        await cmd.ExecuteNonQueryAsync();
+        await _database.DisposeAsync();
     }
 }

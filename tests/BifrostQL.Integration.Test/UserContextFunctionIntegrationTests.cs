@@ -448,59 +448,35 @@ public sealed class UserContextFunctionIntegrationTests
         private readonly IHost _host;
         private readonly HttpClient _client;
         private readonly string _connectionString;
-        private readonly Func<Task> _drop;
+        private readonly TestDatabase _database;
         private readonly bool _postgres;
 
-        private Host(IHost host, string connectionString, bool postgres, Func<Task> drop)
+        private Host(IHost host, TestDatabase database, bool postgres)
         {
             _host = host;
             _client = host.GetTestClient();
-            _connectionString = connectionString;
+            _connectionString = database.ConnectionString;
             _postgres = postgres;
-            _drop = drop;
+            _database = database;
         }
 
         public ProbeAdapter Adapter => _host.Services.GetRequiredService<ProbeAdapter>();
 
         public static async Task<Host> StartPostgresAsync(string ddl, string[] metadata)
         {
-            var master = PostgresGraphQlHost.Master!;
-            var name = $"bifrost_ucf_{Guid.NewGuid():N}";
-            await PgExecAsync(master, $"CREATE DATABASE \"{name}\"");
-            var cs = new NpgsqlConnectionStringBuilder(master) { Database = name }.ConnectionString;
-            try
-            {
-                await PgExecAsync(cs, ddl);
-                DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, c => new PostgresDbConnFactory(c));
-                return new Host(await BuildAsync(cs, "postgres", metadata), cs, true,
-                    () => TestDatabaseDrop.PostgresAsync(master, name));
-            }
-            catch
-            {
-                await TestDatabaseDrop.PostgresAsync(master, name);
-                throw;
-            }
+            var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "user_context_fn");
+            await PgExecAsync(database.ConnectionString, ddl);
+            DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, c => new PostgresDbConnFactory(c));
+            return new Host(await BuildAsync(database.ConnectionString, "postgres", metadata), database, true);
         }
 
         public static async Task<Host> StartSqlServerAsync(string[] batches, string[] metadata)
         {
-            var master = SqlServerMaster!;
-            var name = $"bifrost_ucf_{Guid.NewGuid():N}";
-            await SqlExecAsync(master, $"CREATE DATABASE [{name}]");
-            var cs = new SqlConnectionStringBuilder(master) { InitialCatalog = name }.ConnectionString;
-            try
-            {
-                foreach (var batch in batches)
-                    await SqlExecAsync(cs, batch);
-                DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, c => new SqlServerDbConnFactory(c));
-                return new Host(await BuildAsync(cs, "sqlserver", metadata), cs, false,
-                    () => TestDatabaseDrop.SqlServerAsync(master, name));
-            }
-            catch
-            {
-                await TestDatabaseDrop.SqlServerAsync(master, name);
-                throw;
-            }
+            var database = await TestDatabases.CreateAsync(TestEngine.SqlServer, "user_context_fn");
+            foreach (var batch in batches)
+                await SqlExecAsync(database.ConnectionString, batch);
+            DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, c => new SqlServerDbConnFactory(c));
+            return new Host(await BuildAsync(database.ConnectionString, "sqlserver", metadata), database, false);
         }
 
         private static Task<IHost> BuildAsync(string connectionString, string provider, string[] metadata)
@@ -587,7 +563,7 @@ public sealed class UserContextFunctionIntegrationTests
             _client.Dispose();
             await _host.StopAsync();
             _host.Dispose();
-            await _drop();
+            await _database.DisposeAsync();
         }
 
         private static async Task PgExecAsync(string cs, string sql)

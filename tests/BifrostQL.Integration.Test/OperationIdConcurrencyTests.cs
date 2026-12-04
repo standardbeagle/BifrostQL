@@ -64,7 +64,7 @@ public sealed class OperationIdConcurrencyTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_operation_id_concurrency", Ddl, Metadata);
+        _host = await PostgresGraphQlHost.StartAsync("operation_id_concurrency", Ddl, Metadata);
     }
 
     public async Task DisposeAsync()

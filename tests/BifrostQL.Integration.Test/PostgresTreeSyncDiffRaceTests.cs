@@ -31,7 +31,7 @@ public sealed class PostgresTreeSyncDiffRaceTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_sync_race", Ddl, Array.Empty<string>(),
+        _host = await PostgresGraphQlHost.StartAsync("sync_race", Ddl, Array.Empty<string>(),
             services => services.AddSingleton<IInTransactionMutationHook>(_hook));
         _hook.ConnectionString = _host.ConnectionString;
     }

@@ -34,9 +34,9 @@ public sealed class PostgresRetentionKeyTypeTests : IAsyncLifetime
         "public.codes { ttl: 1d after expires_at }",
     };
 
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    private static string? Master => TestDatabases.MasterConnectionString(TestEngine.Postgres);
 
-    private string? _dbName;
+    private TestDatabase? _db;
     private string _connectionString = null!;
     private IDbConnFactory _connFactory = null!;
     private PathCache<Inputs> _pathCache = null!;
@@ -44,9 +44,8 @@ public sealed class PostgresRetentionKeyTypeTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (Master is null) return;
-        _dbName = $"bifrost_ret_key_{Guid.NewGuid():N}";
-        await ExecAsync(Master, $"CREATE DATABASE \"{_dbName}\"");
-        _connectionString = new NpgsqlConnectionStringBuilder(Master) { Database = _dbName }.ConnectionString;
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "ret_key");
+        _connectionString = _db.ConnectionString;
         await ExecAsync(_connectionString,
             $"""
             CREATE TABLE sessions (id UUID PRIMARY KEY, expires_at TIMESTAMP NOT NULL);
@@ -69,14 +68,13 @@ public sealed class PostgresRetentionKeyTypeTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_dbName is null) return;
-        await TestDatabaseDrop.PostgresAsync(Master!, _dbName);
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     [SkippableFact]
     public async Task PurgeOnce_UuidBigintAndTextKeys_DeletesEachExpiredRow_KeepsEachLiveRow()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reader = new QueryIntentExecutor(_pathCache, new QueryTransformerService(new FilterTransformersWrap
         {

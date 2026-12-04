@@ -77,19 +77,16 @@ public sealed class OperationIdMySqlConcurrencyTests : IAsyncLifetime
         "*.notes { operation-id: optional }",
     };
 
-    private string? _master;
-    private string _dbName = null!;
+    private TestDatabase? _db;
     private string _connectionString = null!;
     private IHost? _host;
     private HttpClient _client = null!;
 
     public async Task InitializeAsync()
     {
-        _master = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        if (_master is null) return;
-        _dbName = $"bifrost_opid_race_{Guid.NewGuid():N}";
-        await ExecAsync(_master, $"CREATE DATABASE `{_dbName}`");
-        _connectionString = new MySqlConnectionStringBuilder(_master) { Database = _dbName }.ConnectionString;
+        if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "opid_race");
+        _connectionString = _db.ConnectionString;
         foreach (var statement in Ddl)
             await ExecAsync(_connectionString, statement);
 
@@ -130,12 +127,14 @@ public sealed class OperationIdMySqlConcurrencyTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_host is null) return;
-        _client.Dispose();
-        await _host.StopAsync();
-        _host.Dispose();
-        MySqlConnection.ClearAllPools();
-        await TestDatabaseDrop.MySqlAsync(_master!, _dbName);
+        if (_host is not null)
+        {
+            _client.Dispose();
+            await _host.StopAsync();
+            _host.Dispose();
+            MySqlConnection.ClearAllPools();
+        }
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     [SkippableFact]

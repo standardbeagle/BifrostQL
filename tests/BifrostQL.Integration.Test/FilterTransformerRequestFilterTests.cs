@@ -37,7 +37,7 @@ public sealed class FilterTransformerRequestFilterTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_request_filter", Ddl,
+            "request_filter", Ddl,
             new[] { "public.docs { history: enabled }", ":root { history-table: public.__history }" },
             bifrost: options => options.AddFilterTransformers(
                 new IFilterTransformer[] { new OwnerScope(_seen), new HistoryFilterRecorder(_seen) }));

@@ -1,9 +1,7 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using FluentAssertions;
 using GraphQL;
 using GraphQL.SystemTextJson;
-using Microsoft.Data.SqlClient;
 using System.Text.Json;
 
 namespace BifrostQL.Integration.Test.FullIntegration;
@@ -15,13 +13,11 @@ namespace BifrostQL.Integration.Test.FullIntegration;
 [Collection("SqlServerFullIntegration")]
 public class SqlServerFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
 {
-    private string? _connectionString;
-    private string? _testDbName;
+    private TestDatabase? _db;
 
     public async Task InitializeAsync()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        if (masterConnString == null)
+        if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
         {
             // Skip the entire SQL Server suite when no server is available
             // (mirrors the MySQL/Postgres conventions for env-gated suites).
@@ -29,42 +25,16 @@ public class SqlServerFullIntegrationTests : FullIntegrationTestBase, IAsyncLife
             return;
         }
 
-        _testDbName = $"BifrostFullInt_{Guid.NewGuid():N}";
-
-        // Create database
-        await using var masterConn = new SqlConnection(masterConnString);
-        await masterConn.OpenAsync();
-        var createCmd = new SqlCommand($"CREATE DATABASE [{_testDbName}]", masterConn);
-        await createCmd.ExecuteNonQueryAsync();
-
-        var builder = new SqlConnectionStringBuilder(masterConnString) { InitialCatalog = _testDbName };
-        _connectionString = builder.ConnectionString;
-
-        try
-        {
-            var factory = new SqlServerDbConnFactory(_connectionString);
-            await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _testDbName!;
-            _testDbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await base.CleanupAsync();
-                await TestDatabaseDrop.SqlServerAsync(masterConnString, name);
-            });
-        }
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "full_int");
+        var factory = new SqlServerDbConnFactory(_db.ConnectionString);
+        await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
     public async Task DisposeAsync()
     {
         await base.CleanupAsync();
-        if (_testDbName == null) return;
-
-        await TestDatabaseDrop.SqlServerAsync(Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER")!, _testDbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     private static async Task CreateSchemaAsync(System.Data.Common.DbConnection conn)

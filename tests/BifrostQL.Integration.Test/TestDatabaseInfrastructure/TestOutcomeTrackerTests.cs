@@ -1,4 +1,3 @@
-using BifrostQL.TestDb;
 using FluentAssertions;
 using Xunit;
 using Xunit.Abstractions;

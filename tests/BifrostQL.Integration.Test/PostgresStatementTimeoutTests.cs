@@ -42,7 +42,7 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_statement_timeout", Ddl, Array.Empty<string>(),
+            "statement_timeout", Ddl, Array.Empty<string>(),
             services: s => s.AddSingleton<IInTransactionMutationHook>(new ReadsHookSide()),
             beforeBifrost: app => app.Use(CatchTimeout),
             // statement_timeout also applies to the queries that open a connection (Npgsql's type
@@ -159,7 +159,7 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         // Its own server with no statement_timeout, so only the request's token can end the wait.
         var caught = new ConcurrentQueue<bool>();
         await using var host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_statement_cancel", Ddl, Array.Empty<string>(),
+            "statement_cancel", Ddl, Array.Empty<string>(),
             beforeBifrost: app => app.Use(async (context, next) =>
             {
                 try { await next(context); }

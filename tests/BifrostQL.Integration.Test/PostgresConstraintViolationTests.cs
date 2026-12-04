@@ -41,7 +41,7 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_constraint_codes", Ddl, Array.Empty<string>());
+        _host = await PostgresGraphQlHost.StartAsync("constraint_codes", Ddl, Array.Empty<string>());
     }
 
     public async Task DisposeAsync()

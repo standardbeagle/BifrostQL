@@ -29,7 +29,7 @@ public sealed class PostgresHookApplicabilityTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_hook_applies", Ddl, Array.Empty<string>(), services =>
+        _host = await PostgresGraphQlHost.StartAsync("hook_applies", Ddl, Array.Empty<string>(), services =>
         {
             services.AddSingleton<IBeforeCommitMutationHook>(new HookedOnlyBeforeCommit(_calls));
             services.AddSingleton<IInTransactionMutationHook>(new HookedOnlyInTransaction(_calls));

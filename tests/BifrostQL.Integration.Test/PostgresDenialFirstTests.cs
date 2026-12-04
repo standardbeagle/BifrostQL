@@ -35,7 +35,7 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_denial_first", Ddl, Array.Empty<string>(),
+            "denial_first", Ddl, Array.Empty<string>(),
             bifrost: options => options.AddMutationTransformers(new IMutationTransformer[] { new GuardedRefusal() }));
     }
 

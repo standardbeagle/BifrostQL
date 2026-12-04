@@ -18,7 +18,7 @@ public sealed class PostgresPivotRowCeilingTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_pivot_row_ceiling",
+            "pivot_row_ceiling",
             """
             CREATE TABLE orders (id INT PRIMARY KEY, status TEXT NOT NULL, amount INT NOT NULL);
             INSERT INTO orders (id, status, amount) VALUES (1, 'open', 10), (2, 'closed', 20), (3, 'open', 30);

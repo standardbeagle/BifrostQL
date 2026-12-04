@@ -24,7 +24,7 @@ public sealed class PostgresMutationFormsTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_mutation_forms", Ddl,
+            "mutation_forms", Ddl,
             new[] { ":root { mutation-forms: insert, update; operations: purgeOrder[clerk] }" },
             bifrost: options => options.AddOperation<PurgeOrder>());
     }

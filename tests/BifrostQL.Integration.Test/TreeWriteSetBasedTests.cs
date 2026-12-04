@@ -40,7 +40,7 @@ public sealed class TreeWriteSetBasedTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_tree_set_based", Ddl,
+            "tree_set_based", Ddl,
             new[]
             {
                 "public.projects.owner_id { populate: host }",

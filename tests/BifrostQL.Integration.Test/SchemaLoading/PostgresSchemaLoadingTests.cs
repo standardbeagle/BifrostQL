@@ -15,63 +15,35 @@ namespace BifrostQL.Integration.Test.SchemaLoading;
 public class PostgresSchemaLoadingTests : IAsyncLifetime
 {
     private string? _connectionString;
-    private string? _testDbName;
+    private TestDatabase? _db;
     private IDbModel? _loadedModel;
 
     public async Task InitializeAsync()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
-        if (masterConnString == null)
+        if (!TestDatabases.IsConfigured(TestEngine.Postgres))
         {
-            Skip.If(true, "BIFROST_TEST_POSTGRES environment variable not set");
+            Skip.If(true, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
             return;
         }
 
-        _testDbName = $"bifrost_schema_test_{Guid.NewGuid():N}";
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "schema_test");
+        _connectionString = _db.ConnectionString;
 
-        // Create test database
-        await using var masterConn = new NpgsqlConnection(masterConnString);
-        await masterConn.OpenAsync();
-        var createCmd = new NpgsqlCommand($"CREATE DATABASE {_testDbName}", masterConn);
-        await createCmd.ExecuteNonQueryAsync();
+        // Create complex schema
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        await CreateComplexSchemaAsync(conn);
 
-        try
-        {
-            var builder = new NpgsqlConnectionStringBuilder(masterConnString)
-            {
-                Database = _testDbName
-            };
-            _connectionString = builder.ConnectionString;
-
-            // Create complex schema
-            await using var conn = new NpgsqlConnection(_connectionString);
-            await conn.OpenAsync();
-            await CreateComplexSchemaAsync(conn);
-
-            // Load schema using DbModelLoader
-            var factory = new PostgresDbConnFactory(_connectionString);
-            var metadataLoader = new MetadataLoader(Array.Empty<string>());
-            var loader = new DbModelLoader(factory, metadataLoader);
-            _loadedModel = await loader.LoadAsync();
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _testDbName!;
-            _testDbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await TestDatabaseDrop.PostgresAsync(masterConnString, name);
-            });
-        }
+        // Load schema using DbModelLoader
+        var factory = new PostgresDbConnFactory(_connectionString);
+        var metadataLoader = new MetadataLoader(Array.Empty<string>());
+        var loader = new DbModelLoader(factory, metadataLoader);
+        _loadedModel = await loader.LoadAsync();
     }
 
     public async Task DisposeAsync()
     {
-        if (_testDbName == null) return;
-
-        await TestDatabaseDrop.PostgresAsync(Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES")!, _testDbName);
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     private static async Task CreateComplexSchemaAsync(NpgsqlConnection conn)

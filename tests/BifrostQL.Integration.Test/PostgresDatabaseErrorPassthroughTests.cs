@@ -48,7 +48,7 @@ public sealed class PostgresDatabaseErrorPassthroughTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_db_error_passthrough", Ddl,
+            "db_error_passthrough", Ddl,
             new[] { ":root { db-error-passthrough: P0001; operations: logTwice[writer] }" },
             bifrost: options => options.AddOperation<LogTwice>());
     }

@@ -1,11 +1,8 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using BifrostQL.MySql;
 using BifrostQL.Ngsql;
 using BifrostQL.Sqlite;
 using FluentAssertions;
-using MySqlConnector;
-using Npgsql;
 using Xunit;
 
 namespace BifrostQL.Integration.Test.DatabaseEnumeration;
@@ -17,7 +14,7 @@ namespace BifrostQL.Integration.Test.DatabaseEnumeration;
 /// </summary>
 public sealed class PostgresListDatabasesTests
 {
-    private static string? ConnString => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    private static string? ConnString => TestDatabases.MasterConnectionString(TestEngine.Postgres);
 
     [SkippableFact]
     public async Task ListDatabasesAsync_ReturnsNonEmptyList()
@@ -61,31 +58,16 @@ public sealed class PostgresListDatabasesTests
     {
         Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
         var factory = new PostgresDbConnFactory(ConnString!);
-        var testDbName = $"bifrost_enum_test_{Guid.NewGuid():N}";
+        await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "enum_test");
 
-        try
-        {
-            await using var conn = new NpgsqlConnection(ConnString);
-            await conn.OpenAsync();
-            var cmd = conn.CreateCommand();
-            cmd.CommandText = $"CREATE DATABASE \"{testDbName}\"";
-            await cmd.ExecuteNonQueryAsync();
-
-            var databases = await factory.ListDatabasesAsync();
-            databases.Should().Contain(testDbName);
-        }
-        // A failing drop must not replace the test's own failure.
-        catch (Exception testFailure)
-        {
-            await TestDatabaseDrop.RethrowAfterDropAsync(testFailure, () => TestDatabaseDrop.PostgresAsync(ConnString!, testDbName));
-        }
-        await TestDatabaseDrop.PostgresAsync(ConnString!, testDbName);
+        var databases = await factory.ListDatabasesAsync();
+        databases.Should().Contain(db.Name);
     }
 }
 
 public sealed class MySqlListDatabasesTests
 {
-    private static string? ConnString => Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
+    private static string? ConnString => TestDatabases.MasterConnectionString(TestEngine.MySql);
 
     [SkippableFact]
     public async Task ListDatabasesAsync_ReturnsNonEmptyList()
@@ -119,25 +101,10 @@ public sealed class MySqlListDatabasesTests
     {
         Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
         var factory = new MySqlDbConnFactory(ConnString!);
-        var testDbName = $"bifrost_enum_test_{Guid.NewGuid():N}";
+        await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "enum_test");
 
-        try
-        {
-            await using var conn = new MySqlConnection(ConnString);
-            await conn.OpenAsync();
-            var cmd = conn.CreateCommand();
-            cmd.CommandText = $"CREATE DATABASE `{testDbName}`";
-            await cmd.ExecuteNonQueryAsync();
-
-            var databases = await factory.ListDatabasesAsync();
-            databases.Should().Contain(testDbName);
-        }
-        // A failing drop must not replace the test's own failure.
-        catch (Exception testFailure)
-        {
-            await TestDatabaseDrop.RethrowAfterDropAsync(testFailure, () => TestDatabaseDrop.MySqlAsync(ConnString!, testDbName));
-        }
-        await TestDatabaseDrop.MySqlAsync(ConnString!, testDbName);
+        var databases = await factory.ListDatabasesAsync();
+        databases.Should().Contain(db.Name);
     }
 }
 

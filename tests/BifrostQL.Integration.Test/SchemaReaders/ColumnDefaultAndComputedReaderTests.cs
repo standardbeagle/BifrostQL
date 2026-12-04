@@ -1,4 +1,3 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using BifrostQL.MySql;
 using BifrostQL.Ngsql;
@@ -59,42 +58,26 @@ public sealed class ColumnDefaultAndComputedReaderTests
     [SkippableFact]
     public async Task MySql_reader_reports_defaults_and_generated_columns()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        Skip.If(string.IsNullOrEmpty(masterConnString), "BIFROST_TEST_MYSQL not set");
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
 
-        var dbName = $"bq_dflt_{Guid.NewGuid():N}";
-        await using (var master = new MySqlConnection(masterConnString))
-        {
-            await master.OpenAsync();
-            await ExecAsync(master, $"CREATE DATABASE `{dbName}`");
-        }
-        try
-        {
-            var builder = new MySqlConnectionStringBuilder(masterConnString) { Database = dbName };
-            await using var conn = new MySqlConnection(builder.ConnectionString);
-            await conn.OpenAsync();
-            await ExecAsync(conn, """
-                CREATE TABLE items (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    name VARCHAR(50) NOT NULL,
-                    status VARCHAR(20) NOT NULL DEFAULT 'new',
-                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    note VARCHAR(50) NULL,
-                    name_len INT GENERATED ALWAYS AS (CHAR_LENGTH(name)) STORED
-                );
-                """);
+        await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "dflt");
+        await using var conn = new MySqlConnection(db.ConnectionString);
+        await conn.OpenAsync();
+        await ExecAsync(conn, """
+            CREATE TABLE items (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(50) NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'new',
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                note VARCHAR(50) NULL,
+                name_len INT GENERATED ALWAYS AS (CHAR_LENGTH(name)) STORED
+            );
+            """);
 
-            var data = await new MySqlSchemaReader().ReadSchemaAsync(conn);
-            var cols = data.RawColumns.Where(c => c.TableName == "items").ToDictionary(c => c.ColumnName);
+        var data = await new MySqlSchemaReader().ReadSchemaAsync(conn);
+        var cols = data.RawColumns.Where(c => c.TableName == "items").ToDictionary(c => c.ColumnName);
 
-            AssertFlags(cols);
-        }
-        // A failing drop must not replace the test's own failure.
-        catch (Exception testFailure)
-        {
-            await TestDatabaseDrop.RethrowAfterDropAsync(testFailure, () => TestDatabaseDrop.MySqlAsync(masterConnString!, dbName));
-        }
-        await TestDatabaseDrop.MySqlAsync(masterConnString!, dbName);
+        AssertFlags(cols);
     }
 
     [SkippableFact]

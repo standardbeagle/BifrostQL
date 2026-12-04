@@ -649,17 +649,17 @@ public sealed class WriteScopeIntegrationTests
         private readonly IHost _host;
         private readonly HttpClient _client;
         private readonly string _connectionString;
-        private readonly Func<Task> _drop;
+        private readonly TestDatabase _database;
         private readonly bool _postgres;
 
-        private Host(IHost host, string connectionString, bool postgres, RecordingObserver observer, Func<Task> drop)
+        private Host(IHost host, TestDatabase database, bool postgres, RecordingObserver observer)
         {
             _observer = observer;
             _host = host;
             _client = host.GetTestClient();
-            _connectionString = connectionString;
+            _connectionString = database.ConnectionString;
             _postgres = postgres;
-            _drop = drop;
+            _database = database;
         }
 
         public IServiceProvider Services => _host.Services;
@@ -671,45 +671,21 @@ public sealed class WriteScopeIntegrationTests
 
         public static async Task<Host> StartPostgresAsync(string ddl, string[] metadata)
         {
-            var master = PostgresGraphQlHost.Master!;
-            var name = $"bifrost_ws_{Guid.NewGuid():N}";
-            await PgExecAsync(master, $"CREATE DATABASE \"{name}\"");
-            var cs = new NpgsqlConnectionStringBuilder(master) { Database = name }.ConnectionString;
-            try
-            {
-                await PgExecAsync(cs, ddl);
-                DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, c => new PostgresDbConnFactory(c));
-                var observer = new RecordingObserver();
-                return new Host(await BuildAsync(cs, "postgres", metadata, observer), cs, true, observer,
-                    () => TestDatabaseDrop.PostgresAsync(master, name));
-            }
-            catch
-            {
-                await TestDatabaseDrop.PostgresAsync(master, name);
-                throw;
-            }
+            var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "write_scope");
+            await PgExecAsync(database.ConnectionString, ddl);
+            DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, c => new PostgresDbConnFactory(c));
+            var observer = new RecordingObserver();
+            return new Host(await BuildAsync(database.ConnectionString, "postgres", metadata, observer), database, true, observer);
         }
 
         public static async Task<Host> StartSqlServerAsync(string[] batches, string[] metadata)
         {
-            var master = SqlServerMaster!;
-            var name = $"bifrost_ws_{Guid.NewGuid():N}";
-            await SqlExecAsync(master, $"CREATE DATABASE [{name}]");
-            var cs = new SqlConnectionStringBuilder(master) { InitialCatalog = name }.ConnectionString;
-            try
-            {
-                foreach (var batch in batches)
-                    await SqlExecAsync(cs, batch);
-                DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, c => new SqlServerDbConnFactory(c));
-                var observer = new RecordingObserver();
-                return new Host(await BuildAsync(cs, "sqlserver", metadata, observer), cs, false, observer,
-                    () => TestDatabaseDrop.SqlServerAsync(master, name));
-            }
-            catch
-            {
-                await TestDatabaseDrop.SqlServerAsync(master, name);
-                throw;
-            }
+            var database = await TestDatabases.CreateAsync(TestEngine.SqlServer, "write_scope");
+            foreach (var batch in batches)
+                await SqlExecAsync(database.ConnectionString, batch);
+            DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, c => new SqlServerDbConnFactory(c));
+            var observer = new RecordingObserver();
+            return new Host(await BuildAsync(database.ConnectionString, "sqlserver", metadata, observer), database, false, observer);
         }
 
         private static Task<IHost> BuildAsync(string connectionString, string provider, string[] metadata, RecordingObserver observer)
@@ -801,7 +777,7 @@ public sealed class WriteScopeIntegrationTests
             _client.Dispose();
             await _host.StopAsync();
             _host.Dispose();
-            await _drop();
+            await _database.DisposeAsync();
         }
 
         private static async Task PgExecAsync(string cs, string sql)

@@ -32,9 +32,9 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
         ":root { history-table: public.__history }",
     };
 
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    private static string? Master => TestDatabases.MasterConnectionString(TestEngine.Postgres);
 
-    private string? _dbName;
+    private TestDatabase? _db;
     private string _connectionString = null!;
     private IDbConnFactory _connFactory = null!;
     private PathCache<Inputs> _pathCache = null!;
@@ -42,9 +42,8 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (Master is null) return;
-        _dbName = $"bifrost_hist_key_{Guid.NewGuid():N}";
-        await ExecAsync(Master, $"CREATE DATABASE \"{_dbName}\"");
-        _connectionString = new NpgsqlConnectionStringBuilder(Master) { Database = _dbName }.ConnectionString;
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "hist_key");
+        _connectionString = _db.ConnectionString;
         await ExecAsync(_connectionString,
             $"""
             CREATE TABLE people (id UUID PRIMARY KEY, name TEXT NOT NULL, expires_at TIMESTAMP NOT NULL);
@@ -67,14 +66,13 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_dbName is null) return;
-        await TestDatabaseDrop.PostgresAsync(Master!, _dbName);
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     [SkippableFact]
     public async Task ATrailInAJsonbColumn_IsErasedWithTheRow()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         await Writer().ExecuteAsync(new MutationIntent
         {

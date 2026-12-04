@@ -1,4 +1,3 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
@@ -168,7 +167,7 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
     };
 
     private string? _master;
-    private string _dbName = null!;
+    private TestDatabase? _db;
     private string _owner = null!;
     private string _app = null!;
     private string _ownerConn = null!;
@@ -178,17 +177,17 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _master = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+        _master = TestDatabases.MasterConnectionString(TestEngine.Postgres);
         if (_master is null) return;
 
         var suffix = Guid.NewGuid().ToString("N");
-        _dbName = $"bifrost_lp_{suffix}";
         _owner = $"bifrost_lp_owner_{suffix}";
         _app = $"bifrost_lp_app_{suffix}";
 
         await ExecAsync(_master, $"CREATE ROLE {_owner} LOGIN PASSWORD '{Password}'");
         await ExecAsync(_master, $"CREATE ROLE {_app} LOGIN PASSWORD '{Password}'");
-        await ExecAsync(_master, $"CREATE DATABASE {_dbName} OWNER {_owner}");
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "least_privilege",
+            new TestDatabaseOptions { CreateClause = $"OWNER {_owner}" });
         _ownerConn = ConnectionFor(_owner);
         _appConn = ConnectionFor(_app);
 
@@ -204,9 +203,19 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         if (_master is null) return;
-        await TestDatabaseDrop.PostgresAsync(_master, _dbName);
+        if (_db is not null)
+        {
+            // The roles are server-wide, but the database outlives this method: it is dropped only
+            // once the test reports a pass, and kept when it failed. A role that owns the database
+            // or holds grants in it cannot be dropped, so hand everything they own to the admin
+            // login and revoke their grants first. A kept database stays readable for debugging,
+            // owned by the admin login instead of the test's owner role.
+            await ExecAsync(_db.ConnectionString, $"REASSIGN OWNED BY {_owner}, {_app} TO CURRENT_USER; DROP OWNED BY {_owner}, {_app}");
+        }
         await ExecAsync(_master, $"DROP ROLE IF EXISTS {_owner}");
         await ExecAsync(_master, $"DROP ROLE IF EXISTS {_app}");
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     [SkippableFact]
@@ -418,9 +427,8 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
 
     // ---- harness ----
 
-    private string ConnectionFor(string role) => new NpgsqlConnectionStringBuilder(_master)
+    private string ConnectionFor(string role) => new NpgsqlConnectionStringBuilder(_db!.ConnectionString)
     {
-        Database = _dbName,
         Username = role,
         Password = Password,
     }.ConnectionString;

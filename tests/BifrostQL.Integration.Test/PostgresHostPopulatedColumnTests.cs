@@ -32,7 +32,7 @@ public sealed class PostgresHostPopulatedColumnTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_host_populated", Ddl, Metadata,
+            "host_populated", Ddl, Metadata,
             bifrost: options => options.AddMutationTransformers(new IMutationTransformer[] { new StampPerson() }));
     }
 

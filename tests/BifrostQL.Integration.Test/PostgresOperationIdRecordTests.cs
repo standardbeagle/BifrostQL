@@ -67,7 +67,7 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_operation_id_record", Ddl, Metadata);
+        _host = await PostgresGraphQlHost.StartAsync("operation_id_record", Ddl, Metadata);
     }
 
     public async Task DisposeAsync()

@@ -1,4 +1,3 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Model;
@@ -27,17 +26,16 @@ public sealed class SqlServerTreeSyncChildLockTests : IAsyncLifetime
     private const int LockRequestTimeout = 1222;
 
     private string? _master;
-    private string? _dbName;
+    private TestDatabase? _db;
     private string _connectionString = "";
     private IDbModel _model = null!;
 
     public async Task InitializeAsync()
     {
-        _master = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+        _master = TestDatabases.MasterConnectionString(TestEngine.SqlServer);
         if (_master is null) return;
-        _dbName = $"bifrost_sync_lock_{Guid.NewGuid():N}";
-        await ExecAsync(_master, $"CREATE DATABASE [{_dbName}]");
-        _connectionString = new SqlConnectionStringBuilder(_master) { InitialCatalog = _dbName }.ConnectionString;
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "sync_lock");
+        _connectionString = _db.ConnectionString;
         await ExecAsync(_connectionString,
             """
             CREATE TABLE blogs (id INT IDENTITY PRIMARY KEY, name NVARCHAR(100) NOT NULL);
@@ -51,8 +49,8 @@ public sealed class SqlServerTreeSyncChildLockTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_master is null || _dbName is null) return;
-        await TestDatabaseDrop.SqlServerAsync(_master, _dbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     [SkippableFact]

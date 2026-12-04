@@ -40,7 +40,7 @@ public sealed class EavMetaBatchPerfTests(ITestOutputHelper output)
     private async Task MeasureAsync(PerfEngine engine, string ddl)
     {
         Skip.If(PerfDatabase.MasterFor(engine) is null, $"{engine} test connection string not set");
-        await using var db = await PerfDatabase.CreateAsync(engine, "bifrost_perf_eav", ddl);
+        await using var db = await PerfDatabase.CreateAsync(engine, "perf_eav", ddl);
         await using var runner = await PerfGraphQlRunner.CreateAsync(db.Factory,
             new[] { "*.postmeta { eav-parent: posts; eav-fk: post_id; eav-key: meta_key; eav-value: meta_value }" },
             new EavMetaProvider());

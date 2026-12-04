@@ -28,7 +28,7 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
     private const string Expired = "2000-01-02 03:04:05.1234567";
     private const string ExpiredDate = "2000-01-02";
 
-    private string? _dbName;
+    private bool _created;
 
     protected IDbConnFactory ConnFactory { get; private set; } = null!;
 
@@ -39,9 +39,9 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
     /// <summary>The engine's temporal column types, each with the literal its rows are stamped with.</summary>
     protected abstract IReadOnlyList<(string Type, string Literal)> AnchorTypes { get; }
 
-    protected abstract Task CreateDatabaseAsync(string dbName);
-    protected abstract Task DropDatabaseAsync(string dbName);
-    protected abstract IDbConnFactory CreateConnFactory(string dbName);
+    /// <summary>Creates the scratch database and returns a factory for it.</summary>
+    protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
+    protected abstract ValueTask DropDatabaseAsync();
 
     protected static string ExpiredTimestamp => Expired;
     protected static string ExpiredDay => ExpiredDate;
@@ -49,15 +49,14 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (!Available) return;
-        _dbName = $"bifrost_ret_{Guid.NewGuid():N}";
-        await CreateDatabaseAsync(_dbName);
-        ConnFactory = CreateConnFactory(_dbName);
+        _created = true;
+        ConnFactory = await CreateDatabaseAsync();
     }
 
     public async Task DisposeAsync()
     {
-        if (_dbName is null) return;
-        await DropDatabaseAsync(_dbName);
+        if (!_created) return;
+        await DropDatabaseAsync();
     }
 
     [SkippableFact]
@@ -156,28 +155,27 @@ public sealed class SqliteRetentionAnchorRoundTripTests : RetentionAnchorRoundTr
         ("DATE", ExpiredDay),
     };
 
-    private static string ConnectionString(string dbName) => $"Data Source={dbName};Mode=Memory;Cache=Shared";
+    private readonly string _connectionString = $"Data Source=bifrost_ret_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        _keepAlive = new SqliteConnection(ConnectionString(dbName));
+        _keepAlive = new SqliteConnection(_connectionString);
         await _keepAlive.OpenAsync();
+        return new SqliteDbConnFactory(_connectionString);
     }
 
-    protected override async Task DropDatabaseAsync(string dbName)
+    protected override async ValueTask DropDatabaseAsync()
     {
         if (_keepAlive is not null)
             await _keepAlive.DisposeAsync();
     }
-
-    protected override IDbConnFactory CreateConnFactory(string dbName) => new SqliteDbConnFactory(ConnectionString(dbName));
 }
 
 public sealed class PostgresRetentionAnchorRoundTripTests : RetentionAnchorRoundTripTestBase
 {
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    private TestDatabase? _db;
 
-    protected override bool Available => Master is not null;
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.Postgres);
     protected override string TableSchema => "public";
     protected override string KeyType => "INT";
 
@@ -189,29 +187,24 @@ public sealed class PostgresRetentionAnchorRoundTripTests : RetentionAnchorRound
         ("DATE", ExpiredDay),
     };
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        await using var conn = new Npgsql.NpgsqlConnection(Master);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE \"{dbName}\"";
-        await cmd.ExecuteNonQueryAsync();
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "ret_anchor");
+        return new BifrostQL.Ngsql.PostgresDbConnFactory(_db.ConnectionString);
     }
 
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.PostgresAsync(Master!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.Ngsql.PostgresDbConnFactory(
-            new Npgsql.NpgsqlConnectionStringBuilder(Master!) { Database = dbName }.ConnectionString);
+    protected override async ValueTask DropDatabaseAsync()
+    {
+        if (_db is not null) await _db.DisposeAsync();
+    }
 }
 
 public sealed class MySqlRetentionAnchorRoundTripTests : RetentionAnchorRoundTripTestBase
 {
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-    private string? _dbName;
+    private TestDatabase? _db;
 
-    protected override bool Available => Master is not null;
-    protected override string TableSchema => _dbName!;
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.MySql);
+    protected override string TableSchema => _db!.Name;
     protected override string KeyType => "INT";
 
     protected override IReadOnlyList<(string Type, string Literal)> AnchorTypes => new[]
@@ -222,35 +215,26 @@ public sealed class MySqlRetentionAnchorRoundTripTests : RetentionAnchorRoundTri
         ("DATE", ExpiredDay),
     };
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        _dbName = dbName;
-        await using var conn = new MySqlConnector.MySqlConnection(Master);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE `{dbName}`";
-        await cmd.ExecuteNonQueryAsync();
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "ret_anchor");
+        return new BifrostQL.MySql.MySqlDbConnFactory(_db.ConnectionString);
     }
 
-    protected override async Task DropDatabaseAsync(string dbName)
+    protected override async ValueTask DropDatabaseAsync()
     {
-        await using (var pooled = new MySqlConnector.MySqlConnection(ConnectionStringFor(dbName)))
+        if (_db is null) return;
+        await using (var pooled = new MySqlConnector.MySqlConnection(_db.ConnectionString))
             await MySqlConnector.MySqlConnection.ClearPoolAsync(pooled);
-        await TestDatabaseDrop.MySqlAsync(Master!, dbName);
+        await _db.DisposeAsync();
     }
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.MySql.MySqlDbConnFactory(ConnectionStringFor(dbName));
-
-    private static string ConnectionStringFor(string dbName)
-        => new MySqlConnector.MySqlConnectionStringBuilder(Master!) { Database = dbName }.ConnectionString;
 }
 
 public sealed class SqlServerRetentionAnchorRoundTripTests : RetentionAnchorRoundTripTestBase
 {
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+    private TestDatabase? _db;
 
-    protected override bool Available => Master is not null;
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
     protected override string TableSchema => "dbo";
     protected override string KeyType => "INT";
 
@@ -264,18 +248,14 @@ public sealed class SqlServerRetentionAnchorRoundTripTests : RetentionAnchorRoun
         ("DATE", ExpiredDay),
     };
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        await using var conn = new Microsoft.Data.SqlClient.SqlConnection(Master);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE [{dbName}]";
-        await cmd.ExecuteNonQueryAsync();
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "ret_anchor");
+        return new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
     }
 
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.SqlServerAsync(Master!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.SqlServer.SqlServerDbConnFactory(
-            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(Master!) { InitialCatalog = dbName }.ConnectionString);
+    protected override async ValueTask DropDatabaseAsync()
+    {
+        if (_db is not null) await _db.DisposeAsync();
+    }
 }

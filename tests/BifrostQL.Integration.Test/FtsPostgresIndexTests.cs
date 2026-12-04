@@ -1,5 +1,4 @@
 using BifrostQL.Core.QueryModel;
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Ngsql;
 using FluentAssertions;
 using Npgsql;
@@ -18,25 +17,16 @@ namespace BifrostQL.Integration.Test;
 [Collection("FtsPostgresIndex")]
 public sealed class FtsPostgresIndexTests : IAsyncLifetime
 {
-    private string? _masterConnString;
+    private TestDatabase? _db;
     private string? _connectionString;
-    private string? _testDbName;
 
     public async Task InitializeAsync()
     {
-        _masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
-        if (_masterConnString == null)
+        if (!TestDatabases.IsConfigured(TestEngine.Postgres))
             return;
 
-        _testDbName = $"bifrost_fts_idx_{Guid.NewGuid():N}";
-        await using (var master = new NpgsqlConnection(_masterConnString))
-        {
-            await master.OpenAsync();
-            await using var create = new NpgsqlCommand($"CREATE DATABASE {_testDbName}", master);
-            await create.ExecuteNonQueryAsync();
-        }
-
-        _connectionString = new NpgsqlConnectionStringBuilder(_masterConnString) { Database = _testDbName }.ConnectionString;
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "fts_idx");
+        _connectionString = _db.ConnectionString;
         await using var conn = new NpgsqlConnection(_connectionString);
         await conn.OpenAsync();
         await using var ddl = new NpgsqlCommand(@"
@@ -51,8 +41,8 @@ ANALYZE articles;", conn);
 
     public async Task DisposeAsync()
     {
-        if (_testDbName != null)
-            await TestDatabaseDrop.PostgresAsync(_masterConnString!, _testDbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     [SkippableFact]

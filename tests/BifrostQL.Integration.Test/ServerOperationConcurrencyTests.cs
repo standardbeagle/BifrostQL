@@ -1,4 +1,3 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using System.Data.Common;
 using System.Text.Json;
 using BifrostQL.Core.Model;
@@ -25,7 +24,7 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
 {
     private const string Member = "member";
 
-    private string? _dbName;
+    private bool _created;
     private readonly DelegateOperation _queryProbe = new("queryProbe", BifrostOperationKind.Query);
     private readonly DelegateOperation _mutationProbe = new("mutationProbe", BifrostOperationKind.Mutation);
     private readonly StartTimer _startTimer = new();
@@ -37,9 +36,9 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
     protected abstract bool Available { get; }
     protected abstract string TableSchema { get; }
     protected abstract string CreateTablesDdl { get; }
-    protected abstract Task CreateDatabaseAsync(string dbName);
-    protected abstract Task DropDatabaseAsync(string dbName);
-    protected abstract IDbConnFactory CreateConnFactory(string dbName);
+    /// <summary>Creates this test's database and returns a factory for it.</summary>
+    protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
+    protected abstract Task DropDatabaseAsync();
 
     protected DelegateOperation MutationProbe => _mutationProbe;
     protected RecordingMutationObserver MutationsObserved { get; } = new();
@@ -49,9 +48,8 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (!Available) return;
-        _dbName = $"bifrost_op_{Guid.NewGuid():N}";
-        await CreateDatabaseAsync(_dbName);
-        ConnFactory = CreateConnFactory(_dbName);
+        _created = true;
+        ConnFactory = await CreateDatabaseAsync();
         foreach (var statement in CreateTablesDdl.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             await ExecAsync(statement);
 
@@ -88,8 +86,8 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_dbName is null) return;
-        await DropDatabaseAsync(_dbName);
+        if (!_created) return;
+        await DropDatabaseAsync();
     }
 
     [SkippableFact]
@@ -753,21 +751,20 @@ public sealed class SqliteServerOperationQueryTests : ServerOperationQueryTestBa
         CREATE TABLE keyless (label TEXT)
         """;
 
-    private string ConnectionString(string dbName) => $"Data Source={dbName};Mode=Memory;Cache=Shared";
+    private readonly string _connectionString = $"Data Source=bifrost_op_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        _keepAlive = new SqliteConnection(ConnectionString(dbName));
+        _keepAlive = new SqliteConnection(_connectionString);
         await _keepAlive.OpenAsync();
+        return new SqliteDbConnFactory(_connectionString);
     }
 
-    protected override async Task DropDatabaseAsync(string dbName)
+    protected override async Task DropDatabaseAsync()
     {
         if (_keepAlive is not null)
             await _keepAlive.DisposeAsync();
     }
-
-    protected override IDbConnFactory CreateConnFactory(string dbName) => new SqliteDbConnFactory(ConnectionString(dbName));
 
     [Theory]
     [InlineData(false)]
@@ -822,9 +819,9 @@ public sealed class SqliteServerOperationQueryTests : ServerOperationQueryTestBa
 
 public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRowLockTestBase
 {
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    private TestDatabase? _db;
 
-    protected override bool Available => Master is not null;
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.Postgres);
     protected override string TableSchema => "public";
     protected override string TryLockPersonOneSql => "SELECT id FROM people WHERE id = 1 FOR UPDATE NOWAIT";
 
@@ -858,20 +855,17 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         CREATE TABLE measures (id INT PRIMARY KEY, reading REAL NOT NULL, price MONEY NOT NULL, at_time TIME NOT NULL)
         """;
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        await using var conn = new Npgsql.NpgsqlConnection(Master);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE \"{dbName}\"";
-        await cmd.ExecuteNonQueryAsync();
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "server_operation");
+        return new BifrostQL.Ngsql.PostgresDbConnFactory(_db.ConnectionString);
     }
 
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.PostgresAsync(Master!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.Ngsql.PostgresDbConnFactory(
-            new Npgsql.NpgsqlConnectionStringBuilder(Master!) { Database = dbName }.ConnectionString);
+    protected override async Task DropDatabaseAsync()
+    {
+        if (_db is not null)
+            await _db.DisposeAsync();
+    }
 
     [SkippableFact]
     public async Task ACaughtInvalidValueRead_RollsTheOperationBack_WithItsCode()
@@ -1261,11 +1255,10 @@ public sealed class MySqlServerOperationConcurrencyTests : ServerOperationRowLoc
 {
     protected override bool ScopedLockSkipsOtherRows => false;
 
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-    private string? _dbName;
+    private TestDatabase? _db;
 
-    protected override bool Available => Master is not null;
-    protected override string TableSchema => _dbName!;
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.MySql);
+    protected override string TableSchema => _db!.Name;
     protected override string TryLockPersonOneSql => "SELECT id FROM people WHERE id = 1 FOR UPDATE NOWAIT";
 
     protected override string CreateTablesDdl => """
@@ -1284,31 +1277,22 @@ public sealed class MySqlServerOperationConcurrencyTests : ServerOperationRowLoc
         CREATE TABLE keyless (label VARCHAR(50))
         """;
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        _dbName = dbName;
-        await using var conn = new MySqlConnector.MySqlConnection(Master);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE `{dbName}`";
-        await cmd.ExecuteNonQueryAsync();
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "server_operation");
+        return new BifrostQL.MySql.MySqlDbConnFactory(_db.ConnectionString);
     }
 
-    protected override async Task DropDatabaseAsync(string dbName)
+    protected override async Task DropDatabaseAsync()
     {
+        if (_db is null) return;
         // Every test gets its own database and so its own pool, and the concurrent runs fill it.
         // Left alone those idle connections outlive the test by MySqlConnector's idle timeout.
-        await using (var pooled = new MySqlConnector.MySqlConnection(ConnectionStringFor(dbName)))
+        await using (var pooled = new MySqlConnector.MySqlConnection(_db.ConnectionString))
             await MySqlConnector.MySqlConnection.ClearPoolAsync(pooled);
 
-        await TestDatabaseDrop.MySqlAsync(Master!, dbName);
+        await _db.DisposeAsync();
     }
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.MySql.MySqlDbConnFactory(ConnectionStringFor(dbName));
-
-    private static string ConnectionStringFor(string dbName)
-        => new MySqlConnector.MySqlConnectionStringBuilder(Master!) { Database = dbName }.ConnectionString;
 
     /// <summary>
     /// Why the guide says to lock before reading: under InnoDB's REPEATABLE READ the first plain
@@ -1337,9 +1321,9 @@ public sealed class MySqlServerOperationConcurrencyTests : ServerOperationRowLoc
 
 public sealed class SqlServerServerOperationConcurrencyTests : ServerOperationRowLockTestBase
 {
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+    private TestDatabase? _db;
 
-    protected override bool Available => Master is not null;
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
     protected override string TableSchema => "dbo";
     protected override string TryLockPersonOneSql => "SET LOCK_TIMEOUT 0; SELECT id FROM people WITH (UPDLOCK) WHERE id = 1";
 
@@ -1358,18 +1342,15 @@ public sealed class SqlServerServerOperationConcurrencyTests : ServerOperationRo
         CREATE TABLE keyless (label VARCHAR(50) NULL)
         """;
 
-    protected override async Task CreateDatabaseAsync(string dbName)
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
-        await using var conn = new Microsoft.Data.SqlClient.SqlConnection(Master);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE [{dbName}]";
-        await cmd.ExecuteNonQueryAsync();
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "server_operation");
+        return new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
     }
 
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.SqlServerAsync(Master!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.SqlServer.SqlServerDbConnFactory(
-            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(Master!) { InitialCatalog = dbName }.ConnectionString);
+    protected override async Task DropDatabaseAsync()
+    {
+        if (_db is not null)
+            await _db.DisposeAsync();
+    }
 }

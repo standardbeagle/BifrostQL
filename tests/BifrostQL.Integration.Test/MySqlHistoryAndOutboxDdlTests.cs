@@ -35,7 +35,7 @@ public sealed class MySqlHistoryAndOutboxDdlTests : IAsyncLifetime
 {
     private const string SkipReason = "BIFROST_TEST_MYSQL environment variable not set";
 
-    private string? _master;
+    private TestDatabase? _db;
     private string _dbName = null!;
     private string _connectionString = null!;
     private IHost? _host;
@@ -44,11 +44,10 @@ public sealed class MySqlHistoryAndOutboxDdlTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _master = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        if (_master is null) return;
-        _dbName = $"bifrost_hist_outbox_{Guid.NewGuid():N}";
-        await ExecAsync(_master, $"CREATE DATABASE `{_dbName}`");
-        _connectionString = new MySqlConnectionStringBuilder(_master) { Database = _dbName }.ConnectionString;
+        if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "hist_outbox");
+        _dbName = _db.Name;
+        _connectionString = _db.ConnectionString;
 
         await ExecAsync(_connectionString,
             "CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, status VARCHAR(32) NOT NULL, total DECIMAL(10,2) NOT NULL)");
@@ -101,12 +100,14 @@ public sealed class MySqlHistoryAndOutboxDdlTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_host is null) return;
-        _client.Dispose();
-        await _host.StopAsync();
-        _host.Dispose();
-        MySqlConnection.ClearAllPools();
-        await TestDatabaseDrop.MySqlAsync(_master!, _dbName);
+        if (_host is not null)
+        {
+            _client.Dispose();
+            await _host.StopAsync();
+            _host.Dispose();
+            MySqlConnection.ClearAllPools();
+        }
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     [SkippableFact]

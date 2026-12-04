@@ -26,7 +26,7 @@ public sealed class OperationWriteOriginTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_write_origin", Ddl, new[] { ":root { operations: addNote[writer] }" },
+            "write_origin", Ddl, new[] { ":root { operations: addNote[writer] }" },
             bifrost: options => options
                 .AddOperation<AddNote>()
                 .AddMutationTransformers(new IMutationTransformer[] { new OriginRecorder(_seen) }));

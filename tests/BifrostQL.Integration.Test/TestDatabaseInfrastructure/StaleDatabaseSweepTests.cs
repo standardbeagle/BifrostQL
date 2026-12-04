@@ -1,5 +1,4 @@
 using System.Data.Common;
-using BifrostQL.TestDb;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using MySqlConnector;

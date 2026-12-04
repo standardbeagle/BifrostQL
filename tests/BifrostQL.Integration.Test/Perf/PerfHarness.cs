@@ -35,47 +35,33 @@ public sealed class PerfFactAttribute : SkippableFactAttribute
 
 public enum PerfEngine { Postgres, SqlServer }
 
-/// <summary>A scratch database on one engine, dropped on dispose.</summary>
+/// <summary>
+/// A scratch database on one engine, from <see cref="TestDatabases.CreateAsync"/> (so it carries
+/// the test-optimized durability settings; the facts here measure reads and the batch path, and
+/// compare engines and shapes on the same settings).
+/// </summary>
 public sealed class PerfDatabase : IAsyncDisposable
 {
-    private readonly PerfEngine _engine;
-    private readonly string _master;
-    private readonly string _name;
+    private readonly TestDatabase _database;
 
-    public string ConnectionString { get; }
+    public string ConnectionString => _database.ConnectionString;
     public IDbConnFactory Factory { get; }
 
-    private PerfDatabase(PerfEngine engine, string master, string name, string connectionString, IDbConnFactory factory)
+    private PerfDatabase(TestDatabase database, IDbConnFactory factory)
     {
-        _engine = engine;
-        _master = master;
-        _name = name;
-        ConnectionString = connectionString;
+        _database = database;
         Factory = factory;
     }
 
-    public static string? MasterFor(PerfEngine engine) => Environment.GetEnvironmentVariable(
-        engine == PerfEngine.Postgres ? "BIFROST_TEST_POSTGRES" : "BIFROST_TEST_SQLSERVER");
+    public static string? MasterFor(PerfEngine engine) => TestDatabases.MasterConnectionString(ToTestEngine(engine));
 
-    public static async Task<PerfDatabase> CreateAsync(PerfEngine engine, string prefix, string ddl)
+    public static async Task<PerfDatabase> CreateAsync(PerfEngine engine, string purpose, string ddl)
     {
-        var master = MasterFor(engine) ?? throw new InvalidOperationException($"{engine} test connection string not set");
-        var name = $"{prefix}_{Guid.NewGuid():N}";
-        string connectionString;
-        IDbConnFactory factory;
-        if (engine == PerfEngine.Postgres)
-        {
-            await ExecAsync(new NpgsqlConnection(master), $"CREATE DATABASE \"{name}\"");
-            connectionString = new NpgsqlConnectionStringBuilder(master) { Database = name }.ConnectionString;
-            factory = new PostgresDbConnFactory(connectionString);
-        }
-        else
-        {
-            await ExecAsync(new SqlConnection(master), $"CREATE DATABASE [{name}]");
-            connectionString = new SqlConnectionStringBuilder(master) { InitialCatalog = name }.ConnectionString;
-            factory = new SqlServerDbConnFactory(connectionString);
-        }
-        var db = new PerfDatabase(engine, master, name, connectionString, factory);
+        var database = await TestDatabases.CreateAsync(ToTestEngine(engine), purpose);
+        IDbConnFactory factory = engine == PerfEngine.Postgres
+            ? new PostgresDbConnFactory(database.ConnectionString)
+            : new SqlServerDbConnFactory(database.ConnectionString);
+        var db = new PerfDatabase(database, factory);
         await db.ExecAsync(ddl);
         return db;
     }
@@ -94,17 +80,10 @@ public sealed class PerfDatabase : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        if (_engine == PerfEngine.Postgres)
-        {
-            await TestDatabaseDrop.PostgresAsync(_master, _name);
-        }
-        else
-        {
-            await TestDatabaseDrop.SqlServerAsync(_master, _name);
-        }
-    }
+    public ValueTask DisposeAsync() => _database.DisposeAsync();
+
+    private static TestEngine ToTestEngine(PerfEngine engine)
+        => engine == PerfEngine.Postgres ? TestEngine.Postgres : TestEngine.SqlServer;
 }
 
 /// <summary>

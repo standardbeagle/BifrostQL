@@ -14,63 +14,35 @@ namespace BifrostQL.Integration.Test.SchemaLoading;
 public class SqlServerSchemaLoadingTests : IAsyncLifetime
 {
     private string? _connectionString;
-    private string? _testDbName;
+    private TestDatabase? _db;
     private IDbModel? _loadedModel;
 
     public async Task InitializeAsync()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
-        if (masterConnString == null)
+        if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
         {
-            Skip.If(true, "BIFROST_TEST_SQLSERVER environment variable not set");
+            Skip.If(true, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
             return;
         }
 
-        _testDbName = $"BifrostSchemaTest_{Guid.NewGuid():N}";
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "schema_test");
+        _connectionString = _db.ConnectionString;
 
-        // Create test database
-        await using var masterConn = new SqlConnection(masterConnString);
-        await masterConn.OpenAsync();
-        var createCmd = new SqlCommand($"CREATE DATABASE [{_testDbName}]", masterConn);
-        await createCmd.ExecuteNonQueryAsync();
+        // Create complex schema
+        await using var conn = new SqlConnection(_connectionString);
+        await conn.OpenAsync();
+        await CreateComplexSchemaAsync(conn);
 
-        try
-        {
-            var builder = new SqlConnectionStringBuilder(masterConnString)
-            {
-                InitialCatalog = _testDbName
-            };
-            _connectionString = builder.ConnectionString;
-
-            // Create complex schema
-            await using var conn = new SqlConnection(_connectionString);
-            await conn.OpenAsync();
-            await CreateComplexSchemaAsync(conn);
-
-            // Load schema using DbModelLoader
-            var factory = new SqlServerDbConnFactory(_connectionString);
-            var metadataLoader = new MetadataLoader(Array.Empty<string>());
-            var loader = new DbModelLoader(factory, metadataLoader);
-            _loadedModel = await loader.LoadAsync();
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _testDbName!;
-            _testDbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await TestDatabaseDrop.SqlServerAsync(masterConnString, name);
-            });
-        }
+        // Load schema using DbModelLoader
+        var factory = new SqlServerDbConnFactory(_connectionString);
+        var metadataLoader = new MetadataLoader(Array.Empty<string>());
+        var loader = new DbModelLoader(factory, metadataLoader);
+        _loadedModel = await loader.LoadAsync();
     }
 
     public async Task DisposeAsync()
     {
-        if (_testDbName == null) return;
-
-        await TestDatabaseDrop.SqlServerAsync(Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER")!, _testDbName);
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     private static async Task CreateComplexSchemaAsync(SqlConnection conn)

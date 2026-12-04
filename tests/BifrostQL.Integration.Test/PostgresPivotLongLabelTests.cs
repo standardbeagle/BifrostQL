@@ -23,7 +23,7 @@ public sealed class PostgresPivotLongLabelTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_pivot_long_label",
+            "pivot_long_label",
             $"""
             CREATE TABLE orders (id INT PRIMARY KEY, region TEXT NOT NULL, status TEXT NOT NULL, amount INT NOT NULL);
             INSERT INTO orders (id, region, status, amount) VALUES

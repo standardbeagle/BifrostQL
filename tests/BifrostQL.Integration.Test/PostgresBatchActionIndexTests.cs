@@ -46,7 +46,7 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_batch_action_index", Ddl, Metadata);
+        _host = await PostgresGraphQlHost.StartAsync("batch_action_index", Ddl, Metadata);
     }
 
     public async Task DisposeAsync()

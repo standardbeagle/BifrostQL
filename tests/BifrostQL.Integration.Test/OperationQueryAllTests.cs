@@ -33,7 +33,7 @@ public sealed class OperationQueryAllTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_query_all", Ddl,
+            "query_all", Ddl,
             new[] { ":root { max-query-rows: 5; operations: readAll[reader], readWindow[reader] }" },
             bifrost: options => options
                 .AddOperation<ReadAll>()

@@ -1,10 +1,8 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using BifrostQL.MySql;
 using FluentAssertions;
 using GraphQL;
 using GraphQL.Execution;
-using MySqlConnector;
 using System.Text.Json;
 
 namespace BifrostQL.Integration.Test.FullIntegration;
@@ -19,53 +17,26 @@ namespace BifrostQL.Integration.Test.FullIntegration;
 [Collection("MySqlFullIntegration")]
 public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
 {
-    private string? _connectionString;
-    private string? _testDbName;
+    private TestDatabase? _db;
 
     public async Task InitializeAsync()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-        if (masterConnString == null)
+        if (!TestDatabases.IsConfigured(TestEngine.MySql))
         {
             Skip.If(true, "BIFROST_TEST_MYSQL environment variable not set");
             return;
         }
 
-        _testDbName = $"bifrost_full_int_{Guid.NewGuid():N}";
-
-        await using var masterConn = new MySqlConnection(masterConnString);
-        await masterConn.OpenAsync();
-        var createCmd = new MySqlCommand($"CREATE DATABASE `{_testDbName}`", masterConn);
-        await createCmd.ExecuteNonQueryAsync();
-
-        var builder = new MySqlConnectionStringBuilder(masterConnString) { Database = _testDbName };
-        _connectionString = builder.ConnectionString;
-
-        try
-        {
-            var factory = new MySqlDbConnFactory(_connectionString);
-            await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _testDbName!;
-            _testDbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await base.CleanupAsync();
-                await TestDatabaseDrop.MySqlAsync(masterConnString, name);
-            });
-        }
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "full_int");
+        var factory = new MySqlDbConnFactory(_db.ConnectionString);
+        await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
     public async Task DisposeAsync()
     {
         await base.CleanupAsync();
-        if (_testDbName == null) return;
-
-        await TestDatabaseDrop.MySqlAsync(Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL")!, _testDbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     private static async Task CreateSchemaAsync(System.Data.Common.DbConnection conn)

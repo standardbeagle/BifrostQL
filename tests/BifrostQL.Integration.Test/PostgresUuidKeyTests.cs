@@ -33,18 +33,17 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     private const string SecondAbsent = "88888888-8888-8888-8888-888888888888";
     private const string Malformed = "not-a-uuid";
 
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    private static string? Master => TestDatabases.MasterConnectionString(TestEngine.Postgres);
 
-    private string _dbName = null!;
+    private TestDatabase? _db;
     private string _connectionString = null!;
     private readonly List<string> _observedMutations = new();
 
     public async Task InitializeAsync()
     {
         if (Master is null) return;
-        _dbName = $"bifrost_uuid_key_{Guid.NewGuid():N}";
-        await ExecAsync(Master, $"CREATE DATABASE \"{_dbName}\"");
-        _connectionString = new NpgsqlConnectionStringBuilder(Master) { Database = _dbName }.ConnectionString;
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "uuid_key");
+        _connectionString = _db.ConnectionString;
         await ExecAsync(_connectionString,
             $"""
             CREATE TABLE people (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL);
@@ -74,8 +73,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (Master is null) return;
-        await TestDatabaseDrop.PostgresAsync(Master, _dbName);
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     // ---- generated mutations, over HTTP ----
@@ -83,7 +81,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedUpdate_FindsTheRowByItsTextKey()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { people(update: { id: "{{PersonOne}}", name: "renamed" }) }""");
 
@@ -94,7 +92,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedUpdate_TreatsAnUppercaseTextKeyAsTheSameRow()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(update: { id: "{{EntryOne.ToUpperInvariant()}}", note: "edited" }) }""");
 
@@ -105,7 +103,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedUpdate_WritesATextForeignKey()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(update: { id: "{{EntryOne}}", person_id: "{{PersonTwo}}" }) }""");
 
@@ -116,7 +114,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedDelete_FindsTheRowByItsTextKey()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(delete: { id: "{{EntryOne}}" }) }""");
 
@@ -127,7 +125,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedUpsert_UpdatesTheRowATextKeyFinds()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { people(upsert: { id: "{{PersonOne}}", name: "upserted" }) }""");
 
@@ -138,7 +136,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedUpsert_InsertsWhenATextKeyFindsNothing()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { people(upsert: { id: "{{Absent}}", name: "new" }) }""");
 
@@ -149,7 +147,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedInsert_TakesTextKeys_AndAnswersWithTheKeyAsText()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(insert: { id: "{{Absent}}", person_id: "{{PersonTwo}}", note: "typed" }) }""");
 
@@ -163,7 +161,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("1")]
     public async Task GeneratedBatch_FindsRowsByTextKeys_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -208,7 +206,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [MemberData(nameof(SameKeyTwoSpellings))]
     public async Task GeneratedBatch_TreatsTwoSpellingsOfAUuidAsOneRow_OnBothPaths(string first, string second)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         var document = $$"""
             mutation {
                 time_entries_batch(actions: [
@@ -236,7 +234,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("1")]
     public async Task GeneratedBatch_ADeleteAbsorbsAnUpdateInAnotherSpelling_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -258,7 +256,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("1")]
     public async Task GeneratedBatch_RejectPolicy_SeesTwoSpellingsAsADuplicate_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -281,7 +279,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("1")]
     public async Task GeneratedBatch_NamesAWhitespaceWrappedUuid_AndWritesNothing_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -305,7 +303,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task GeneratedBatch_WithTextKeys_StaysOneStatementPerRun()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         AssertNoErrors(await PostAsync(
             $$"""
@@ -352,7 +350,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [MemberData(nameof(MalformedDocuments))]
     public async Task GeneratedDocument_NamesAMalformedUuid_AndWritesNothing(string document)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(document);
 
@@ -365,7 +363,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("1")]
     public async Task GeneratedBatch_NamesAMalformedUuid_AndWritesNothing_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         foreach (var action in new[]
                  {
@@ -392,7 +390,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("insert")]
     public async Task Operation_NamesAMalformedUuid_AndWritesNothing(string call)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall(call, Malformed));
 
@@ -424,7 +422,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("insert")]
     public async Task Operation_TakesATextKey(string call)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall(call, call == "queryByForeignKey" ? PersonOne : EntryOne));
 
@@ -436,7 +434,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task Operation_LockRow_TakesAGuidKeyToo()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("lockByGuid", EntryOne));
 
@@ -446,7 +444,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task Operation_LockRow_StillNamesAMissingRow()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("lock", Absent));
 
@@ -456,7 +454,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task Operation_ACaughtReadFailure_RollsBack_AndTheClientAndObserversSeeIt()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("updateThenCatchFailedRead", EntryOne));
 
@@ -473,7 +471,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("2", "1", "one|edited")]
     public async Task Operation_ATextIntegerKey_FindsItsRow_AndAFractionalOneIsRefused(string key, string? answer, string notes)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("updateCounterByText", key));
 
@@ -491,7 +489,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task Operation_AWriteValidationRefused_EndsTheOperation_EvenWhenCaught()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("catchRefusedKeyThenUpdate", "2.4"));
 
@@ -502,7 +500,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task Operation_ANumericIntegerKey_ComparesAsANumber()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("lessThanDecimal", "1.4"));
 
@@ -516,7 +514,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("previousDateTyped")]
     public async Task Operation_LessThan_FindsThePreviousDate_OfOnePerson(string call)
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await ExecAsync(_connectionString,
             $"""
             INSERT INTO time_entries (person_id, note, date) VALUES
@@ -537,7 +535,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task Operation_LessThan_FindsNothing_WhenNoEarlierRowExists()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await ExecAsync(_connectionString,
             $"INSERT INTO time_entries (person_id, note, date) VALUES ('{PersonOne}', 'the target itself', '2026-11-09')");
 
@@ -550,7 +548,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [SkippableFact]
     public async Task Operation_LessThan_NamesAMalformedDate()
     {
-        Skip.If(Master is null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         AssertInvalidValue(await PostAsync(PreviousDateCall("previousDate", PersonOne, "not-a-date")));
     }

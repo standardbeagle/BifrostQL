@@ -1,4 +1,3 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.QueryModel;
@@ -7,7 +6,6 @@ using BifrostQL.Core.Schema;
 using BifrostQL.Model;
 using FluentAssertions;
 using GraphQL;
-using Microsoft.Data.SqlClient;
 
 namespace BifrostQL.Integration.Test;
 
@@ -24,19 +22,17 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
 {
     private const string EndpointPath = "/graphql";
     private static readonly DateTime At = new DateTime(2000, 1, 2, 3, 4, 5, DateTimeKind.Unspecified).AddMilliseconds(123);
-    private static string? Master => Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+    private static string? Master => TestDatabases.MasterConnectionString(TestEngine.SqlServer);
 
-    private string? _dbName;
+    private TestDatabase? _db;
     private IDbConnFactory _connFactory = null!;
     private PathCache<Inputs> _pathCache = null!;
 
     public async Task InitializeAsync()
     {
         if (Master is null) return;
-        _dbName = $"bifrost_dt_{Guid.NewGuid():N}";
-        await ExecOnMasterAsync($"CREATE DATABASE [{_dbName}]");
-        _connFactory = new BifrostQL.SqlServer.SqlServerDbConnFactory(
-            new SqlConnectionStringBuilder(Master) { InitialCatalog = _dbName }.ConnectionString);
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "datetime_param");
+        _connFactory = new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
 
         await ExecAsync("CREATE TABLE events (id INT PRIMARY KEY, at DATETIME2 NOT NULL, legacy DATETIME NOT NULL)");
         await ExecAsync("INSERT INTO events (id, at, legacy) VALUES (1, '2000-01-02 03:04:05.123', '2000-01-02 03:04:05.123')");
@@ -55,8 +51,8 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_dbName is null) return;
-        await TestDatabaseDrop.SqlServerAsync(Master!, _dbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     [SkippableFact]
@@ -141,15 +137,6 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
     private async Task ExecAsync(string sql)
     {
         await using var conn = _connFactory.GetConnection();
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    private static async Task ExecOnMasterAsync(string sql)
-    {
-        await using var conn = new SqlConnection(Master);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;

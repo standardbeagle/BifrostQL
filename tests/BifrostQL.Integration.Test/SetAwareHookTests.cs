@@ -52,7 +52,7 @@ public sealed class SetAwareHookTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_set_aware_hook", Ddl,
+            "set_aware_hook", Ddl,
             new[]
             {
                 ":root { operations: deltaInto[clerk] }",

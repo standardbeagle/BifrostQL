@@ -56,7 +56,7 @@ public sealed class OperationDeltaTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_operation_delta", Ddl,
+            "operation_delta", Ddl,
             new[]
             {
                 ":root { operations: insertRows[clerk], insertRowsThenThrow[clerk], rewriteStock[clerk], redateAll[clerk] }",

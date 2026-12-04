@@ -1,6 +1,4 @@
-using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Ngsql;
-using Npgsql;
 using Xunit;
 
 namespace BifrostQL.Integration.Test.FullIntegration;
@@ -12,53 +10,26 @@ namespace BifrostQL.Integration.Test.FullIntegration;
 [Collection("PostgresEnumColumn")]
 public class PostgresEnumColumnTests : EnumColumnIntegrationTestBase, IAsyncLifetime
 {
-    private string? _connectionString;
-    private string? _testDbName;
+    private TestDatabase? _db;
 
     public async Task InitializeAsync()
     {
-        var masterConnString = Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
-        if (masterConnString == null)
+        if (!TestDatabases.IsConfigured(TestEngine.Postgres))
         {
             Skip.If(true, "BIFROST_TEST_POSTGRES environment variable not set");
             return;
         }
 
-        _testDbName = $"bifrost_enum_int_{Guid.NewGuid():N}";
-
-        await using var masterConn = new NpgsqlConnection(masterConnString);
-        await masterConn.OpenAsync();
-        var createCmd = new NpgsqlCommand($"CREATE DATABASE {_testDbName}", masterConn);
-        await createCmd.ExecuteNonQueryAsync();
-
-        var builder = new NpgsqlConnectionStringBuilder(masterConnString) { Database = _testDbName };
-        _connectionString = builder.ConnectionString;
-
-        try
-        {
-            var factory = new PostgresDbConnFactory(_connectionString);
-            await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync, EnumMetadataRules);
-        }
-        catch (Exception setupFailure)
-        {
-            // Drop here: DisposeAsync does not run after a failed InitializeAsync. The setup
-            // failure is what the test reports, never a cleanup error.
-            var name = _testDbName!;
-            _testDbName = null;
-            await TestDatabaseDrop.RethrowAfterDropAsync(setupFailure, async () =>
-            {
-                await base.CleanupAsync();
-                await TestDatabaseDrop.PostgresAsync(masterConnString, name);
-            });
-        }
+        _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "enum_int");
+        var factory = new PostgresDbConnFactory(_db.ConnectionString);
+        await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync, EnumMetadataRules);
     }
 
     public async Task DisposeAsync()
     {
         await base.CleanupAsync();
-        if (_testDbName == null) return;
-
-        await TestDatabaseDrop.PostgresAsync(Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES")!, _testDbName);
+        if (_db is not null)
+            await _db.DisposeAsync();
     }
 
     private static async Task CreateSchemaAsync(System.Data.Common.DbConnection conn)

@@ -33,7 +33,7 @@ public sealed class MutationStateSharingTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_mutation_state", Ddl, new[] { ":root { operations: renameWithSeed[writer] }" },
+            "mutation_state", Ddl, new[] { ":root { operations: renameWithSeed[writer] }" },
             services => services.AddSingleton<IInTransactionMutationHook>(new StateReadingHook(_log)),
             options => options
                 .AddOperation<RenameWithSeed>()

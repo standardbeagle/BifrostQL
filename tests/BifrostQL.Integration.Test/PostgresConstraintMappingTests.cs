@@ -34,7 +34,7 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
-            "bifrost_constraint_mapping", Ddl, new[] { ":root { operations: addProject[writer] }" },
+            "constraint_mapping", Ddl, new[] { ":root { operations: addProject[writer] }" },
             services: s => s
                 .AddSingleton(_asked)
                 .AddBifrostDatabaseErrorMapper<ProjectNameMapper>(),

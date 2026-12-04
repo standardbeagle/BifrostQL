@@ -4,7 +4,6 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Resolvers.BulkBatch;
-using BifrostQL.Integration.Test.Infrastructure;
 using FluentAssertions;
 using Xunit;
 
@@ -19,16 +18,15 @@ namespace BifrostQL.Integration.Test;
 /// </summary>
 public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
 {
-    protected abstract string? MasterConnectionString { get; }
-    protected abstract Task CreateDatabaseAsync(string dbName);
-    protected abstract Task DropDatabaseAsync(string dbName);
-    protected abstract IDbConnFactory CreateConnFactory(string dbName);
+    protected abstract TestEngine Engine { get; }
+    protected string? MasterConnectionString => TestDatabases.MasterConnectionString(Engine);
+    protected abstract IDbConnFactory CreateConnFactory(string connectionString);
     /// <summary>Counts the session's temporary tables whose name starts with bifrost_ (SQL Server:
     /// #bifrost_), or null where the engine has no catalog of them (MySQL lists a session's
     /// temporary tables under generated #sql names only).</summary>
     protected abstract string? CountStagingTablesSql { get; }
 
-    private string? _dbName;
+    private TestDatabase? _db;
     private IDbConnFactory _connFactory = null!;
 
     private const string Ddl = "CREATE TABLE items (id INT NOT NULL PRIMARY KEY, label VARCHAR(50) NOT NULL)";
@@ -37,9 +35,8 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (MasterConnectionString is null) return;
-        _dbName = $"bifrost_bulktx_{Guid.NewGuid():N}";
-        await CreateDatabaseAsync(_dbName);
-        _connFactory = CreateConnFactory(_dbName);
+        _db = await TestDatabases.CreateAsync(Engine, "bulktx");
+        _connFactory = CreateConnFactory(_db.ConnectionString);
         await using var conn = await OpenAsync();
         await ExecAsync(conn, null, Ddl);
         await ExecAsync(conn, null, Seed);
@@ -47,7 +44,7 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        if (_dbName is not null) await DropDatabaseAsync(_dbName);
+        if (_db is not null) await _db.DisposeAsync();
     }
 
     private async Task<DbConnection> OpenAsync()
@@ -107,6 +104,9 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
     }
 
     protected abstract string DefaultSchema { get; }
+
+    /// <summary>The scratch database's name (MySQL's schema).</summary>
+    protected string DatabaseName => _db?.Name ?? "";
 
     [SkippableFact]
     public async Task InTransaction_AppliesTheBatch_AndCommitsOnlyWithTheCaller()
@@ -172,23 +172,11 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
 
 public sealed class PostgresBulkBatchInTransactionTests : BulkBatchInTransactionTestBase
 {
-    protected override string? MasterConnectionString => Environment.GetEnvironmentVariable("BIFROST_TEST_POSTGRES");
+    protected override TestEngine Engine => TestEngine.Postgres;
     protected override string DefaultSchema => "public";
 
-    protected override async Task CreateDatabaseAsync(string dbName)
-    {
-        await using var conn = new Npgsql.NpgsqlConnection(MasterConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE \"{dbName}\"";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.PostgresAsync(MasterConnectionString!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.Ngsql.PostgresDbConnFactory(
-            new Npgsql.NpgsqlConnectionStringBuilder(MasterConnectionString!) { Database = dbName }.ConnectionString);
+    protected override IDbConnFactory CreateConnFactory(string connectionString)
+        => new BifrostQL.Ngsql.PostgresDbConnFactory(connectionString);
 
     protected override string? CountStagingTablesSql =>
         "SELECT count(*) FROM pg_class WHERE relpersistence = 't' AND relkind = 'r' AND relname LIKE 'bifrost\\_%' AND pg_table_is_visible(oid)";
@@ -196,48 +184,22 @@ public sealed class PostgresBulkBatchInTransactionTests : BulkBatchInTransaction
 
 public sealed class MySqlBulkBatchInTransactionTests : BulkBatchInTransactionTestBase
 {
-    protected override string? MasterConnectionString => Environment.GetEnvironmentVariable("BIFROST_TEST_MYSQL");
-    protected override string DefaultSchema => _schema;
-    private string _schema = "";
+    protected override TestEngine Engine => TestEngine.MySql;
+    protected override string DefaultSchema => DatabaseName;
 
-    protected override async Task CreateDatabaseAsync(string dbName)
-    {
-        _schema = dbName;
-        await using var conn = new MySqlConnector.MySqlConnection(MasterConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE `{dbName}`";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.MySqlAsync(MasterConnectionString!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.MySql.MySqlDbConnFactory(
-            new MySqlConnector.MySqlConnectionStringBuilder(MasterConnectionString!) { Database = dbName }.ConnectionString);
+    protected override IDbConnFactory CreateConnFactory(string connectionString)
+        => new BifrostQL.MySql.MySqlDbConnFactory(connectionString);
 
     protected override string? CountStagingTablesSql => null;
 }
 
 public sealed class SqlServerBulkBatchInTransactionTests : BulkBatchInTransactionTestBase
 {
-    protected override string? MasterConnectionString => Environment.GetEnvironmentVariable("BIFROST_TEST_SQLSERVER");
+    protected override TestEngine Engine => TestEngine.SqlServer;
     protected override string DefaultSchema => "dbo";
 
-    protected override async Task CreateDatabaseAsync(string dbName)
-    {
-        await using var conn = new Microsoft.Data.SqlClient.SqlConnection(MasterConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"CREATE DATABASE [{dbName}]";
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    protected override Task DropDatabaseAsync(string dbName) => TestDatabaseDrop.SqlServerAsync(MasterConnectionString!, dbName);
-
-    protected override IDbConnFactory CreateConnFactory(string dbName)
-        => new BifrostQL.SqlServer.SqlServerDbConnFactory(
-            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(MasterConnectionString!) { InitialCatalog = dbName }.ConnectionString);
+    protected override IDbConnFactory CreateConnFactory(string connectionString)
+        => new BifrostQL.SqlServer.SqlServerDbConnFactory(connectionString);
 
     // A session's #temp table is visible to it as tempdb..#name, so OBJECT_ID finds only this session's.
     protected override string? CountStagingTablesSql =>

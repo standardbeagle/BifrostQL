@@ -50,7 +50,7 @@ public sealed class PostgresTenantCompositeForeignKeyTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        _host = await PostgresGraphQlHost.StartAsync("bifrost_tenant_composite_fk", Ddl, Metadata);
+        _host = await PostgresGraphQlHost.StartAsync("tenant_composite_fk", Ddl, Metadata);
     }
 
     public async Task DisposeAsync()

@@ -42,7 +42,7 @@ Enum tables are identified by schema and name together. `sales.status` (an enum)
 
 ### Lookup enums vs. column-level `enum-values`
 
-Column-level [`enum-values`](/BifrostQL/reference/metadata-keys/#enum) and [`enum-labels`](/BifrostQL/reference/metadata-keys/#enum) declare static comma-separated lists that BifrostQL exposes in `_dbSchema` metadata for UI clients. They do not emit a GraphQL `enum` type, and the column keeps its underlying scalar type in queries, filters, and mutations. Lookup-table `enum` and `enum-ref` load distinct rows from a database table at schema-build time and generate a typed GraphQL enum (`{Table}Values`) and filter input (`FilterType{Table}ValuesInput`).
+Column-level [`enum-values`](/BifrostQL/reference/metadata-keys/#enum) and [`enum-labels`](/BifrostQL/reference/metadata-keys/#enum) declare static comma-separated lists that BifrostQL exposes in `_dbSchema` metadata for UI clients, and server validation refuses a write of any value outside `enum-values` (`status must be one of: open, closed.`). They do not emit a GraphQL `enum` type, and the column keeps its underlying scalar type in queries, filters, and mutations. Lookup-table `enum` and `enum-ref` load distinct rows from a database table at schema-build time and generate a typed GraphQL enum (`{Table}Values`) and filter input (`FilterType{Table}ValuesInput`).
 
 ## How a column becomes an enum
 

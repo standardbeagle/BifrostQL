@@ -164,7 +164,7 @@ Model load accepts **176** built-in keys: 47 at model scope, 104 at table scope 
 | `enum` | table | Table metadata: marks a lookup table as a GraphQL enum source. Value is `true` (auto-detect the value column), `code` (explicit value column) or `code:label` (value and label columns). |
 | `enum-labels` | table, column | Comma-separated list of display labels for enum values. |
 | `enum-ref` | table, column | Column metadata: forces the column to render as a lookup-table enum, e.g. "enum-ref: dbo.status". |
-| `enum-values` | table, column | Comma-separated list of enum values. |
+| `enum-values` | table, column | Comma-separated list of the values a column accepts. A write of any other value is refused (`<field> must be one of: a, b.`) unless `server-validation` is off; `null` on a nullable column is allowed. `_dbSchema` publishes the same list as `enumValues`. |
 
 ### Feed
 
@@ -385,7 +385,7 @@ Model load accepts **176** built-in keys: 47 at model scope, 104 at table scope 
 | `min` | column | Minimum value for numeric types. |
 | `minlength` | column | Minimum length for strings. |
 | `pattern` | column | Regex pattern for validation. |
-| `pattern-message` | column | Error message for pattern validation. |
+| `pattern-message` | column | The refusal sentence for a `pattern` failure. Without it the column's `title` is used, then `<field> is invalid.` |
 | `required` | column | Whether the field is required. |
 | `server-validation` | table, column | Opt-out switch for server-side validation enforcement. Validation runs by default on Insert/Update; set this to off/false/disabled/none/no/0 (at the table or column level) to turn it off. Legacy enable values (true/enabled/server) are honoured as no-ops since validation is on. |
 | `step` | column | Step value for numeric inputs. |

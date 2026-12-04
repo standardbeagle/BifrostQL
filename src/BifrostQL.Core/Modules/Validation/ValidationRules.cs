@@ -44,8 +44,22 @@ public sealed record ValidationRules
     public int? MinLength { get; init; }
     public int? MaxLength { get; init; }
     public string? Pattern { get; init; }
+
+    /// <summary>
+    /// The refusal for a <see cref="Pattern"/> failure: <c>pattern-message</c>, else the
+    /// column's <c>title</c> (the HTML <c>title</c> attribute's role for a pattern), else
+    /// null and the caller words its own default.
+    /// </summary>
     public string? PatternMessage { get; init; }
     public string? InputType { get; init; }
+
+    /// <summary>
+    /// The values a column accepts, from its <c>enum-values</c> metadata (comma-separated,
+    /// each entry trimmed). <c>_dbSchema</c> publishes this list as <c>enumValues</c> and
+    /// server validation refuses a value outside it, so the two never disagree. Null when
+    /// the column declares none.
+    /// </summary>
+    public IReadOnlyList<string>? EnumValues { get; init; }
 
     /// <summary>
     /// Declared byte length of a binary column (varbinary(16), binary(8)), from
@@ -102,7 +116,9 @@ public sealed record ValidationRules
                 column.GetMetadataValue(MetadataKeys.Validation.MinLength), MetadataKeys.Validation.MinLength),
             MaxLength = metadataMaxLength ?? (isBinary ? null : schemaLength),
             Pattern = Clean(column.GetMetadataValue(MetadataKeys.Validation.Pattern)),
-            PatternMessage = Clean(column.GetMetadataValue(MetadataKeys.Validation.PatternMessage)),
+            PatternMessage = Clean(column.GetMetadataValue(MetadataKeys.Validation.PatternMessage))
+                ?? Clean(column.GetMetadataValue(MetadataKeys.DataType.Title)),
+            EnumValues = column.GetMetadataValue(MetadataKeys.Enum.Values)?.Split(',').Select(v => v.Trim()).ToArray(),
             InputType = Clean(column.GetMetadataValue(MetadataKeys.Validation.InputType)),
             // Recognize the shared on/off switch vocabulary (true/on/yes/1/enabled…)
             // rather than only the literal "true"/"enabled", so a plausibly-truthy

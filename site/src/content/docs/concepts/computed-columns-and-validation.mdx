@@ -228,9 +228,10 @@ Supported built-in rules:
 | `step` | Positive decimal | Numeric columns (offset from `min`, or `0` if unset) | `<field> must be in increments of <step>.` |
 | `minlength` (`min-length`) | Positive integer | String representation of value | `<field> must be at least <n> characters.` |
 | `maxlength` (`max-length`) | Positive integer | String representation of value (defaults to schema length) | `<field> must be at most <n> characters.` |
-| `pattern` | Regular expression (non-backtracking) | String representation of value | `pattern-message`, or `<field> is invalid.` |
+| `pattern` | Regular expression (non-backtracking) | String representation of value | `pattern-message`, else the column's `title`, else `<field> is invalid.` |
 | `pattern-message` | String | Custom error message for `pattern` | Replaces the default `pattern` error |
 | `input-type` | `email` or `url` (`http`/`https`) | Non-empty string values | `<field> must be a valid email address.` / `<field> must be a valid URL.` |
+| `enum-values` | Comma-separated list (each entry trimmed) | String representation of value, compared case-sensitively; `null` passes | `<field> must be one of: <a>, <b>.` |
 
 `min-length` and `max-length` are accepted aliases for `minlength` and `maxlength` (`MetadataKeys.NormalizeKey`). Patterns are always anchored as a full-string match (like the HTML5 `pattern` attribute), even when they start with `^`. Each pattern is compiled once and matched by .NET's non-backtracking engine, so matching takes time linear in the input and a pathological pattern cannot hang a mutation. That engine does not support backreferences or lookarounds: a pattern that uses them is reported as an invalid validation pattern.
 

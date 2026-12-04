@@ -351,11 +351,8 @@ With `true` or a table name, the rules are read from `_dbSchema` once per table 
 
 A `BifrostValidationError` is a `BifrostGraphQLError` shaped like the server's refusal of the same write: one error whose `message` joins every refusal with `"; "`, as the server does, and whose `code` is `INVALID_VALUE` when every refusal is type-derived, else `BIFROST_EXECUTION_ERROR`. One error path handles both. `fieldErrors` adds what the server's error does not carry: each refusal with its field. Nothing was sent, so `useBifrostMutation` keeps the `Idempotency-Key` of an earlier unanswered call for the retry.
 
-Four details differ from the server's write path:
+Two details differ from the server's write path:
 
-- `_dbSchema` publishes a column's `title` metadata as its `patternMessage` when it declares no `pattern-message`. The client shows that text for a pattern failure; the server says `<field> is invalid.`
-
-- `enumValues` is checked on the client (`status must be one of: open, closed.`), as the server checks it in server-rendered forms; the GraphQL write path does not refuse an unlisted value.
 - `_dbSchema`'s `required` is also `true` for a `NOT NULL` column with no default. The client refuses a blank value for it; the server refuses a missing value (the insert input type requires it) and `null` (the database does), but would store an empty string.
 - `_dbSchema` does not say when a table or column sets `server-validation: off`, so the client still checks its rules. Omit `validate`, or pass `validateSchema: false`, for such a table.
 

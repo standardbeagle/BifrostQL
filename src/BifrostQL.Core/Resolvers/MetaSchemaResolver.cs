@@ -143,13 +143,13 @@ namespace BifrostQL.Core.Resolvers
                                     effectiveMin ??= window.Min.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                                     effectiveMax ??= window.Max.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                                 }
-                                // Get enum values from metadata if present
-                                var enumValues = c.GetMetadataValue(MetadataKeys.Enum.Values)?.Split(',').Select(v => v.Trim()).ToArray();
+                                // The accepted values: the same list server validation enforces.
+                                var enumValues = rules.EnumValues;
                                 var enumLabels = c.GetMetadataValue(MetadataKeys.Enum.Labels)?.Split(',').Select(v => v.Trim()).ToArray();
                                 // Labels map to values positionally, so a count mismatch would shift
                                 // every label onto the wrong value. Drop the labels in that case and
                                 // let the client fall back to the raw values rather than mislabel them.
-                                if (enumLabels != null && (enumValues == null || enumLabels.Length != enumValues.Length))
+                                if (enumLabels != null && (enumValues == null || enumLabels.Length != enumValues.Count))
                                     enumLabels = null;
 
                                 return new
@@ -187,7 +187,7 @@ namespace BifrostQL.Core.Resolvers
                                     precision = numericPrecision,
                                     scale = numericScale,
                                     pattern = rules.Pattern,
-                                    patternMessage = rules.PatternMessage ?? c.GetMetadataValue(MetadataKeys.DataType.Title),
+                                    patternMessage = rules.PatternMessage,
                                     inputType = rules.InputType,
                                     defaultValue = c.GetMetadataValue(MetadataKeys.DataType.Default),
                                     enumValues,

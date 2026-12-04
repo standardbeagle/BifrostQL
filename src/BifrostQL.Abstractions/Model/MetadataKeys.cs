@@ -182,7 +182,10 @@ namespace BifrostQL.Core.Model
             /// <summary>Regex pattern for validation.</summary>
             public const string Pattern = "pattern";
 
-            /// <summary>Error message for pattern validation.</summary>
+            /// <summary>
+            /// The refusal sentence for a <c>pattern</c> failure. Without it the column's
+            /// <c>title</c> is used, then <c>&lt;field&gt; is invalid.</c>
+            /// </summary>
             public const string PatternMessage = "pattern-message";
 
             /// <summary>HTML5 input type override.</summary>
@@ -245,7 +248,12 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string Table = "enum";
 
-            /// <summary>Comma-separated list of enum values.</summary>
+            /// <summary>
+            /// Comma-separated list of the values a column accepts. A write of any other
+            /// value is refused (<c>&lt;field&gt; must be one of: a, b.</c>) unless
+            /// <c>server-validation</c> is off; <c>null</c> on a nullable column is allowed.
+            /// <c>_dbSchema</c> publishes the same list as <c>enumValues</c>.
+            /// </summary>
             public const string Values = "enum-values";
 
             /// <summary>Comma-separated list of display labels for enum values.</summary>

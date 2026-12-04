@@ -152,7 +152,7 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
 
     /// <summary>
     /// Runs an encrypted column's declared rules (required, length, range, pattern, input
-    /// type) on its plaintext. Called by <see cref="EncryptOnWriteMutationTransformer"/>
+    /// type, enum values) on its plaintext. Called by <see cref="EncryptOnWriteMutationTransformer"/>
     /// before it replaces the value with a ciphertext envelope; honours the same
     /// table- and column-level <c>server-validation</c> opt-outs as the transformer.
     /// </summary>
@@ -184,6 +184,19 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         ValidateRange(column, rules, value, errors);
         ValidatePattern(column, rules, value, errors);
         ValidateInputType(column, rules, value, errors);
+        ValidateEnum(column, rules, value, errors);
+    }
+
+    // The list is ValidationRules.EnumValues, the one _dbSchema publishes as enumValues.
+    // Compared ordinally on the value's invariant text, as the client compares it.
+    private static void ValidateEnum(ColumnDto column, ValidationRules rules, object? value, List<string> errors)
+    {
+        if (rules.EnumValues is not { Count: > 0 } allowed)
+            return;
+
+        var text = Convert.ToString(value, CultureInfo.InvariantCulture);
+        if (text != null && !allowed.Contains(text, StringComparer.Ordinal))
+            errors.Add($"{column.GraphQlName} must be one of: {string.Join(", ", allowed)}.");
     }
 
     private static void ValidateLength(ColumnDto column, ValidationRules rules, object? value, List<string> errors)

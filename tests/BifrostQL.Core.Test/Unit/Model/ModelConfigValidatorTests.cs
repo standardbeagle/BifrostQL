@@ -432,7 +432,7 @@ public class ModelConfigValidatorTests
     // A fully valid deferrable model except for the history operation subset under
     // test: concurrency token, history target, and both deferred stores all satisfy
     // their contracts, so only the op-subset guard can fail validation.
-    private static IDbModel BuildDeferrableModel(string historyOps)
+    private static IDbModel BuildDeferrableModel(string historyOps, bool withToken = true)
         => DbModelTestFixture.Create()
             .WithModelMetadata(MetadataKeys.History.Table, "dbo.__history")
             .WithTable("Orders", t => t
@@ -442,7 +442,7 @@ public class ModelConfigValidatorTests
                 .WithColumn("version", "int", isNullable: true)
                 .WithMetadata(MetadataKeys.Deferred.Deferrable, MetadataKeys.Deferred.Enabled)
                 .WithMetadata(MetadataKeys.Deferred.UndoWindow, "90d")
-                .WithMetadata(MetadataKeys.Concurrency.Token, "version")
+                .WithMetadata(withToken ? MetadataKeys.Concurrency.Token : "label", "version")
                 .WithMetadata(MetadataKeys.History.Enabled, historyOps))
             .WithTable("__history", WithHistoryContractColumns)
             .WithTable("change_sets", WithChangeSetColumns)
@@ -464,6 +464,22 @@ public class ModelConfigValidatorTests
             .And.Contain(MetadataKeys.Deferred.Deferrable)
             .And.Contain(MetadataKeys.History.Enabled)
             .And.Contain("update").And.Contain("delete");
+    }
+
+    // Undo matches an inserted row by its primary key and the captured concurrency token
+    // alone (DeferredUndoEngine), so the token is the only drift check an undo has: a
+    // deferrable table without one must fail model load, not undo blind.
+    [Fact]
+    public void Validate_Deferrable_WithoutConcurrencyToken_Throws()
+    {
+        var model = BuildDeferrableModel("enabled", withToken: false);
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("dbo.Orders")
+            .And.Contain(MetadataKeys.Deferred.Deferrable)
+            .And.Contain($"requires '{MetadataKeys.Concurrency.Token}'");
     }
 
     [Theory]

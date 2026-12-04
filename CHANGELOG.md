@@ -93,6 +93,10 @@ On `main` after v0.4.33; not yet on NuGet.
 
 - **MCP `bifrost_search` and LDAP substring filters ignore case on PostgreSQL.** Both promise a case-insensitive match but pushed a case-sensitive `LIKE` to the database, so on PostgreSQL `bifrost_search` for "acme" missed "Acme Corp", and an LDAP `(cn=*smith*)` hid "Smith" before the case-insensitive evaluator saw it. Both now push `_icontains` / `_istarts_with` / `_iends_with`. OData `contains()` stays case-sensitive, as the OData spec defines it, and pgwire `LIKE` keeps PostgreSQL's case-sensitive meaning (`ILIKE` is still refused as unsupported).
 
+### Fixed
+
+- **Undoing an insert deletes a row that has NULL columns.** The inverse delete matched the row on every captured column, and `col = NULL` matches nothing, so any imported row with a NULL column was reported in `conflictRows` and kept. It now matches the primary key and the captured concurrency token only, the drift check `deferrable` already requires. A direct SQL write that leaves the token unchanged is no longer seen as drift by an insert's undo; see [Reversal rules and concurrency](/BifrostQL/guides/deferred-effects/#reversal-rules-and-concurrency). Undoing an update already matched by key and token, and undoing a delete re-inserts the captured row; both write NULLs back, now pinned with NULL columns on SQLite and PostgreSQL.
+
 ### Packages
 
 - **npm `@bifrostql/types` and `@bifrostql/react` 0.4.2** (published 2026-12-01, signed with provenance): the client fixes and dependency updates on `main` since 0.4.1. `@bifrostql/react` 0.4.2 depends on `@bifrostql/types` 0.4.2. npm packages now publish through npm trusted publishing instead of a stored token.

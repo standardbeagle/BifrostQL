@@ -284,6 +284,20 @@ The captured concurrency token travels with each inverse. A row that changed sin
 fails its optimistic-concurrency check and counts in `conflictRows` instead of being
 overwritten.
 
+Each inverse finds its row by the primary key and that token, never by the rest of the
+captured image:
+
+| Original write | Inverse | Row matched by | Columns written |
+|---|---|---|---|
+| Insert | Delete | Primary key + post-insert token | None |
+| Update (and soft delete) | Restore in place | Primary key + post-update token | Every captured column, NULLs included |
+| Hard delete | Re-insert | None (the row is gone) | Every captured column, NULLs included |
+
+So NULL columns in the captured row never stop an undo. Drift is detected only through the
+token: every write through BifrostQL advances it, but a direct SQL `UPDATE` that leaves it
+unchanged is not seen. Have such writers advance the token, or use a database-managed token
+such as a SQL Server `rowversion`.
+
 ### Change set states and transitions
 
 | State | Meaning | Valid transitions |

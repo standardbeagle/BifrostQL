@@ -122,7 +122,12 @@ public sealed class DeferredUndoEngine
         var restoringSoftDeletedRow = string.Equals(delta.Op, "update", StringComparison.Ordinal);
         var data = delta.InverseOp switch
         {
-            "delete" => DeserializeObject(delta.AfterImage, "post-write image"),
+            // The inverse of an insert matches its row by the primary key and the recorded
+            // concurrency token (added below), never by the rest of the stored image: every
+            // image column became an equality test, and `col = NULL` matches nothing, so any
+            // NULL column turned the undo into a false conflict. The token is the drift
+            // contract `deferrable` requires; every write through BifrostQL advances it.
+            "delete" => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase),
             "restore" => DeserializeObject(delta.BeforeImage, "before image"),
             _ => throw new BifrostExecutionError("The deferred delta has an invalid inverse operation."),
         };

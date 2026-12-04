@@ -190,21 +190,7 @@ namespace BifrostQL.Server.Ldap
 
                     // One operation at a time: the next request is not read until this one is
                     // answered, so pipelining is bounded by this loop plus TCP backpressure.
-                    var dispatch = await DispatchAsync(wire, request, session, source, ct);
-                    if (request.Operation is LdapBindRequest)
-                    {
-                        if (session.Authenticated && !session.IsAnonymous)
-                            // A credentialed bind is the one action that retires the deadline.
-                            deadline.RetireOnCredentialedAction();
-                        else
-                            // Anonymous or failed: an armed deadline is NEVER moved (a failed
-                            // bind, or an anonymous re-bind, must not slide it or the peer holds
-                            // the slot forever) — the host's re-arm is a no-op while armed. Only
-                            // a session that WAS credentialed — a failed re-bind reset it to
-                            // anonymous (RFC 4511 §4.2.1), or it re-bound anonymously — gets one
-                            // fresh window armed here.
-                            deadline.ReArmOnReturnToAnonymous();
-                    }
+                    var dispatch = await DispatchAsync(wire, request, session, deadline, source, ct);
                     if (!dispatch.KeepOpen)
                         return; // Unbind / fatal op: close the connection
                     if (dispatch.Upgraded is { } upgraded)
@@ -237,7 +223,8 @@ namespace BifrostQL.Server.Ldap
         /// unrecognized protocolOp is a fatal protocol error that closes the connection.
         /// </summary>
         private async Task<LdapDispatch> DispatchAsync(
-            LdapBufferedStream stream, LdapRequest request, LdapSessionState session, string source, CancellationToken ct)
+            LdapBufferedStream stream, LdapRequest request, LdapSessionState session, ProtocolPreAuthDeadline deadline,
+            string source, CancellationToken ct)
         {
             switch (request.Operation)
             {
@@ -254,7 +241,7 @@ namespace BifrostQL.Server.Ldap
                     return LdapDispatch.Continue;
 
                 case LdapBindRequest bind:
-                    await HandleBindAsync(stream, request.MessageId, bind, session, source, ct);
+                    await HandleBindAsync(stream, request.MessageId, bind, session, deadline, source, ct);
                     return LdapDispatch.Continue; // a bind (success or failure) leaves the connection open for retry
 
                 case LdapSearchRequest search:
@@ -459,11 +446,28 @@ namespace BifrostQL.Server.Ldap
         /// (bounded by the per-source / per-account rate limits).
         /// </summary>
         private async Task HandleBindAsync(
-            Stream stream, int messageId, LdapBindRequest bind, LdapSessionState session, string source, CancellationToken ct)
+            Stream stream, int messageId, LdapBindRequest bind, LdapSessionState session, ProtocolPreAuthDeadline deadline,
+            string source, CancellationToken ct)
         {
             try
             {
-                await AnswerBindAsync(stream, messageId, bind, session, source, ct);
+                var response = await BindAsync(messageId, bind, session, source, ct);
+                // The deadline follows the bind's outcome BEFORE the BindResponse is written. A
+                // client that has read Success is entitled to an authenticated session: moving the
+                // deadline after the write left a window in which the pre-auth timer (and the write
+                // bound riding on it) could still close a session the client had been told was
+                // authenticated.
+                if (session.Authenticated && !session.IsAnonymous)
+                    // A credentialed bind is the one action that retires the deadline.
+                    deadline.RetireOnCredentialedAction();
+                else
+                    // Anonymous or failed: an armed deadline is NEVER moved (a failed bind, or an
+                    // anonymous re-bind, must not slide it or the peer holds the slot forever) —
+                    // the re-arm is a no-op while armed. Only a session that WAS credentialed — a
+                    // failed re-bind reset it to anonymous (RFC 4511 §4.2.1), or it re-bound
+                    // anonymously — gets one fresh window armed here.
+                    deadline.ReArmOnReturnToAnonymous();
+                await SendAsync(stream, response, ct);
             }
             finally
             {
@@ -474,8 +478,12 @@ namespace BifrostQL.Server.Ldap
             }
         }
 
-        private async Task AnswerBindAsync(
-            Stream stream, int messageId, LdapBindRequest bind, LdapSessionState session, string source, CancellationToken ct)
+        /// <summary>
+        /// Decides a BindRequest: updates <paramref name="session"/> to the bind's outcome and returns
+        /// the BindResponse to send. The caller writes it once the deadline has followed the outcome.
+        /// </summary>
+        private async Task<byte[]> BindAsync(
+            int messageId, LdapBindRequest bind, LdapSessionState session, string source, CancellationToken ct)
         {
             // TRANSPORT GATE — deliberately the FIRST statement of the bind path, ahead of the
             // authenticator, the rate limiter, the credential store and the hasher. A credentialed
@@ -496,18 +504,16 @@ namespace BifrostQL.Server.Ldap
                 _logger.LogWarning(
                     "ldap credentialed bind from {Source} refused: the connection is not confidential. "
                     + "Use LDAPS or StartTLS.", source);
-                await SendAsync(stream, LdapMessageWriter.BindResponse(
+                return LdapMessageWriter.BindResponse(
                     messageId, LdapResultCode.ConfidentialityRequired,
-                    "a credentialed bind requires a confidential transport (LDAPS or StartTLS)"), ct);
-                return;
+                    "a credentialed bind requires a confidential transport (LDAPS or StartTLS)");
             }
 
             if (_authenticator is null)
             {
-                await SendAsync(stream, LdapMessageWriter.BindResponse(
+                return LdapMessageWriter.BindResponse(
                     messageId, LdapResultCode.UnwillingToPerform,
-                    "bind authentication is not enabled on this listener"), ct);
-                return;
+                    "bind authentication is not enabled on this listener");
             }
 
             var result = await _authenticator.AuthenticateAsync(bind, source, ct);
@@ -525,7 +531,7 @@ namespace BifrostQL.Server.Ldap
                 session.IsAnonymous = false;
                 session.UserContext = null;
             }
-            await SendAsync(stream, LdapMessageWriter.BindResponse(messageId, result.ResultCode, result.DiagnosticMessage), ct);
+            return LdapMessageWriter.BindResponse(messageId, result.ResultCode, result.DiagnosticMessage);
         }
 
         private LdapMessageReader NewReader() => new(

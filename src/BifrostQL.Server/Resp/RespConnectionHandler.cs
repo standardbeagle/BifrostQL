@@ -199,12 +199,10 @@ namespace BifrostQL.Server.Resp
                     // alone dropped every anonymous connection 30 seconds after connect. Such a
                     // session is treated as past the handshake and lives under the idle timeout,
                     // which an active client resets on every command.
-                    if (session.IsAuthenticated)
-                        // A successful AUTH is the one credentialed action that retires the
-                        // deadline. Nothing a peer reaches for free (PING, a failed AUTH, HELLO)
-                        // touches it.
-                        deadline.RetireOnCredentialedAction();
-                    else if (wasAuthenticated)
+                    // A successful AUTH (or HELLO … AUTH) retired the deadline itself, before its
+                    // +OK was written (TryAuthenticateAsync). Nothing a peer reaches for free
+                    // (PING, a failed AUTH, HELLO) touches it.
+                    if (!session.IsAuthenticated && wasAuthenticated)
                         // RESET dropped a credentialed session back to anonymous. The deadline was
                         // retired by its AUTH, so without a fresh window that state would read with
                         // no timeout at all and hold its admission slot forever.
@@ -262,7 +260,7 @@ namespace BifrostQL.Server.Resp
                     if (arguments.Count == 0)
                         continue; // Redis silently ignores an empty multibulk.
 
-                    var keepOpen = await DispatchAsync(stream, session, frame, arguments, ct);
+                    var keepOpen = await DispatchAsync(stream, session, deadline, frame, arguments, ct);
                     if (!keepOpen)
                         return;
                 }
@@ -300,7 +298,8 @@ namespace BifrostQL.Server.Resp
         /// inline; every other name is looked up in the data-command seam, gated by auth.
         /// </summary>
         private async Task<bool> DispatchAsync(
-            Stream stream, RespSession session, RespValue frame, IReadOnlyList<string> arguments, CancellationToken ct)
+            Stream stream, RespSession session, ProtocolPreAuthDeadline deadline, RespValue frame,
+            IReadOnlyList<string> arguments, CancellationToken ct)
         {
             var name = arguments[0].ToUpperInvariant();
             switch (name)
@@ -310,11 +309,11 @@ namespace BifrostQL.Server.Resp
                     return false;
 
                 case RespProtocol.Hello:
-                    await HandleHelloAsync(stream, session, arguments, ct);
+                    await HandleHelloAsync(stream, session, deadline, arguments, ct);
                     return true;
 
                 case RespProtocol.Auth:
-                    await HandleAuthAsync(stream, session, arguments, ct);
+                    await HandleAuthAsync(stream, session, deadline, arguments, ct);
                     return true;
 
                 case RespProtocol.Reset:
@@ -416,7 +415,8 @@ namespace BifrostQL.Server.Resp
         /// AUTH is refused with NOAUTH — the protocol is not switched.
         /// </summary>
         private async Task HandleHelloAsync(
-            Stream stream, RespSession session, IReadOnlyList<string> arguments, CancellationToken ct)
+            Stream stream, RespSession session, ProtocolPreAuthDeadline deadline, IReadOnlyList<string> arguments,
+            CancellationToken ct)
         {
             var requestedProtocol = session.Protocol;
             var index = 1;
@@ -463,7 +463,7 @@ namespace BifrostQL.Server.Resp
                     return;
                 if (!await AdmitAuthAttemptAsync(stream, session, authUser, ct))
                     return;
-                if (!await TryAuthenticateAsync(session, authUser, authPass ?? string.Empty, ct))
+                if (!await TryAuthenticateAsync(session, deadline, authUser, authPass ?? string.Empty, ct))
                 {
                     await Reply(stream, RespValue.Err(RespProtocol.WrongPassError), ct);
                     return;
@@ -483,7 +483,8 @@ namespace BifrostQL.Server.Resp
 
         /// <summary>AUTH &lt;password&gt; (default user) or AUTH &lt;user&gt; &lt;password&gt;.</summary>
         private async Task HandleAuthAsync(
-            Stream stream, RespSession session, IReadOnlyList<string> arguments, CancellationToken ct)
+            Stream stream, RespSession session, ProtocolPreAuthDeadline deadline, IReadOnlyList<string> arguments,
+            CancellationToken ct)
         {
             // Transport gate BEFORE the credential is resolved or compared — the same invariant
             // the LDAP simple-bind gate enforces. The refusal is uniform and names the transport
@@ -514,7 +515,7 @@ namespace BifrostQL.Server.Resp
             if (!await AdmitAuthAttemptAsync(stream, session, user, ct))
                 return;
 
-            if (!await TryAuthenticateAsync(session, user, pass, ct))
+            if (!await TryAuthenticateAsync(session, deadline, user, pass, ct))
             {
                 // Redis keeps the connection usable after a failed AUTH so the client can retry.
                 await Reply(stream, RespValue.Err(RespProtocol.WrongPassError), ct);
@@ -572,7 +573,8 @@ namespace BifrostQL.Server.Resp
         /// false — leaving the session unauthenticated — on an unknown user, a wrong password,
         /// or an identity that does not project (never establishes an anonymous session).
         /// </summary>
-        private async Task<bool> TryAuthenticateAsync(RespSession session, string user, string pass, CancellationToken ct)
+        private async Task<bool> TryAuthenticateAsync(
+            RespSession session, ProtocolPreAuthDeadline deadline, string user, string pass, CancellationToken ct)
         {
             var login = await _credentials.FindAsync(user, ct);
 
@@ -595,6 +597,12 @@ namespace BifrostQL.Server.Resp
                 return false;
 
             session.Authenticate(userContext);
+            // Retired here, before the caller writes +OK: a client that has read the OK is entitled
+            // to an authenticated session. Retiring on the next loop pass left a window in which
+            // the pre-auth timer (and the write bound riding on it) could still close a session
+            // the client had been told was authenticated. This is the one credentialed action
+            // that retires the deadline (invariant 15).
+            deadline.RetireOnCredentialedAction();
             return true;
         }
 

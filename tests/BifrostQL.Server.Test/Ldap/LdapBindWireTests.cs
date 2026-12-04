@@ -344,11 +344,20 @@ namespace BifrostQL.Server.Test.Ldap
             // sleep. The idle timeout is left well beyond the advance: after a credentialed bind
             // the read is bounded by the IDLE window, and moving the clock past that instead
             // would close the connection for the wrong reason and make the fact meaningless.
+            // The advance happens the moment Success is read, so the server must have retired the
+            // deadline before it wrote Success: retired after the write, the advance could fire the
+            // still-armed timer first, and the search reply's write (bounded by that deadline) then
+            // failed and closed the session — the second response read null.
             var clock = new FakeTimeProvider();
             var options = new LdapWireOptions
             {
                 AuthenticationTimeout = TimeSpan.FromMinutes(10),
                 IdleTimeout = TimeSpan.FromHours(4),
+                // Beyond the advance too. Each write arms the write timer and stands it down once
+                // the flush returns; the client can read Success before the server stands it down,
+                // and on an injected clock a 30-minute jump then fires a 1-minute timer that real
+                // time never could, closing the session for a reason this fact is not about.
+                WriteTimeout = TimeSpan.FromDays(1),
             };
             await using var fixture = await LdapFixture.StartAsync(
                 options, authenticator: Authenticator(options), tls: true, timeProvider: clock);

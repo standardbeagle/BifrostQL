@@ -62,7 +62,8 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `BifrostQL:Chat:BaseUrl` | string | none | Optional absolute `https` base URL for Anthropic-Messages-compatible gateways |
 | `BifrostQL:Chat:SystemPrompt` | string | none | Optional system prompt prepended to every chat completion |
 | `BifrostQL:DevIdentity` | string | none | Development/demo-only subject stamped on every request in `BifrostQL.Host`. Refuses to start outside the `Development` and `ChatDemo` environments |
-| `JwtSettings` | object | *required when auth is on* | JWT bearer and OIDC settings (`Authority`, `Audience`, `ClientId`, `ClientSecret`, `Scopes`, `Callback`, `ClaimsIssuer`). When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is absent, startup throws `ArgumentOutOfRangeException` |
+| `JwtSettings` | object | *required when auth is on* | JWT bearer and OIDC settings (`Authority`, `Audience`, `ClientId`, `ClientSecret`, `Scopes`, `Callback`, `ClaimsIssuer`, `Mapper`). When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is absent, startup throws `ArgumentOutOfRangeException` |
+| `JwtSettings:Mapper` | string | none | OIDC claim mapper for the issuer `JwtSettings:Authority` names: `google` or `microsoft365` (case-insensitive). Any other value, or a `Mapper` with no `Authority`, stops startup with `InvalidOperationException`. See [OIDC providers](/BifrostQL/guides/authentication/#oidc-providers-microsoft-365-and-google) |
 | `Cors:AllowedOrigins` | string[] | none | Allowed CORS origins in non-Development environments in `BifrostQL.Host` |
 | `Cdc:NatsUrl` | string | none | NATS server URL for the CDC outbox dispatcher; takes precedence over `Cdc:WebhookUrl` when both are set. See [Delivery](/BifrostQL/guides/cdc-events/#delivery) |
 | `Cdc:WebhookUrl` | string | none | Absolute HTTP(S) webhook URL for the CDC outbox dispatcher |

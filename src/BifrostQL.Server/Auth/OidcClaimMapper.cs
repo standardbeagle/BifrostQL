@@ -225,9 +225,59 @@ namespace BifrostQL.Server.Auth
         public OidcClaimMapperBuilder AddGoogle(string issuer, OidcClaimMapping? mapping = null)
             => Add(issuer, new GoogleClaimMapper(mapping));
 
+        /// <summary>
+        /// Registers the built-in mapper named <paramref name="mapperName"/> (<c>google</c> or
+        /// <c>microsoft365</c>, case-insensitive) for <paramref name="issuer"/>. This is how
+        /// <c>JwtSettings:Mapper</c> registers a mapper for <c>JwtSettings:Authority</c>.
+        /// Throws <see cref="ArgumentException"/> on an unknown name.
+        /// </summary>
+        public OidcClaimMapperBuilder AddNamed(string issuer, string mapperName)
+            => Add(issuer, CreateNamed(mapperName));
+
+        /// <summary>
+        /// The built-in mapper names <see cref="CreateNamed"/> accepts, as written in
+        /// <c>JwtSettings:Mapper</c>.
+        /// </summary>
+        public static IReadOnlyList<string> MapperNames { get; } = new[] { "google", "microsoft365" };
+
+        /// <summary>
+        /// Creates the built-in mapper named <paramref name="mapperName"/>: <c>google</c> gives a
+        /// <see cref="GoogleClaimMapper"/>, <c>microsoft365</c> a <see cref="Microsoft365ClaimMapper"/>
+        /// (case-insensitive, surrounding whitespace ignored). Returns false for any other value.
+        /// </summary>
+        public static bool TryCreateNamed(string? mapperName, out IOidcClaimMapper? mapper)
+        {
+            mapper = BifrostQL.Core.Utils.StringNormalizer.Normalize(mapperName) switch
+            {
+                "google" => new GoogleClaimMapper(),
+                "microsoft365" => new Microsoft365ClaimMapper(),
+                _ => null,
+            };
+            return mapper is not null;
+        }
+
+        /// <summary>
+        /// <see cref="TryCreateNamed"/>, throwing <see cref="ArgumentException"/> naming the
+        /// accepted values when <paramref name="mapperName"/> is not one of them.
+        /// </summary>
+        public static IOidcClaimMapper CreateNamed(string mapperName)
+            => TryCreateNamed(mapperName, out var mapper)
+                ? mapper!
+                : throw new ArgumentException(UnknownMapperMessage(mapperName), nameof(mapperName));
+
+        internal static string UnknownMapperMessage(string? mapperName)
+            => $"'{mapperName}' is not a known OIDC claim mapper. Use one of: {string.Join(", ", MapperNames)}.";
+
         /// <summary>Returns the configured issuer-to-mapper pairs.</summary>
         public IReadOnlyList<KeyValuePair<string, IOidcClaimMapper>> Build() => _mappers;
     }
+
+    /// <summary>
+    /// One issuer-to-mapper pair in the service collection. <c>AddBifrostOidcClaimMappers</c>
+    /// and <c>JwtSettings:Mapper</c> each add these; the one <see cref="OidcClaimMapperRegistry"/>
+    /// is built from all of them, so code and configuration compose.
+    /// </summary>
+    internal sealed record OidcIssuerMapperEntry(string Issuer, IOidcClaimMapper Mapper);
 
     /// <summary>
     /// Maps Microsoft 365 / Entra ID OIDC claims into <see cref="AppIdentity"/>. The Entra

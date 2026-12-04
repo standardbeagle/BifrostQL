@@ -564,6 +564,12 @@ namespace BifrostQL.Server
                     })
             );
 
+            // JwtSettings:Mapper names the built-in OIDC claim mapper for JwtSettings:Authority.
+            // Parsed whenever the section is bound, so a typo fails startup even with auth off.
+            var configuredMapper = ConfiguredOidcMapper(jwtConfig);
+            if (isAuthEnabled && configuredMapper is { } mapperPair)
+                BifrostServiceCollectionExtensions.AddOidcIssuerMappers(services, new[] { mapperPair });
+
             if (isAuthEnabled && jwtConfig is not null)
             {
                 var scopes = new HashSet<string>() { "openid" };
@@ -610,6 +616,29 @@ namespace BifrostQL.Server
                         };
                     });
             }
+        }
+
+        /// <summary>
+        /// The issuer-to-mapper pair <c>JwtSettings:Mapper</c> asks for, keyed by
+        /// <c>JwtSettings:Authority</c> without a trailing slash (the form OIDC providers stamp
+        /// into <c>iss</c>), or null when no mapper is configured. An unknown mapper name, or a
+        /// mapper with no authority, throws <see cref="InvalidOperationException"/>.
+        /// </summary>
+        internal static KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>? ConfiguredOidcMapper(IConfigurationSection? jwtConfig)
+        {
+            var name = jwtConfig?["Mapper"];
+            if (string.IsNullOrWhiteSpace(name))
+                return null;
+
+            if (!BifrostQL.Server.Auth.OidcClaimMapperBuilder.TryCreateNamed(name, out var mapper))
+                throw new InvalidOperationException(
+                    "JwtSettings:Mapper: " + BifrostQL.Server.Auth.OidcClaimMapperBuilder.UnknownMapperMessage(name));
+
+            var authority = jwtConfig!["Authority"]?.Trim().TrimEnd('/');
+            if (string.IsNullOrWhiteSpace(authority))
+                throw new InvalidOperationException(
+                    "JwtSettings:Mapper is set but JwtSettings:Authority is empty. The mapper is registered for the issuer the authority names.");
+            return new KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>(authority, mapper!);
         }
 
         /// <summary>

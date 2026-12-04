@@ -54,6 +54,7 @@ On `main` after v0.4.33; not yet on NuGet.
 
 ### Added
 
+- **`JwtSettings:Mapper: google | microsoft365` registers that OIDC claim mapper for `JwtSettings:Authority`.** A host can sign people in with Google or Microsoft 365 from configuration alone; before, only `AddBifrostOidcClaimMappers` in C# filled the issuer-to-mapper table, so a config-only host never normalized provider claims into the shared identity shape. An unknown value, or a `Mapper` with no `Authority`, stops startup with a message naming the key and the accepted values. Mappers from code and from configuration compose into one issuer table; an issuer registered twice stops startup. `OidcClaimMapperBuilder.AddNamed` registers a built-in mapper by the same name.
 - **A column's `label` reaches every caller in `_dbSchema`.** Non-admin callers got only `display-format` and `display-format-preview` in column `metadata`, so generated lists, forms and export headers showed them raw column names. Column `metadata` now also carries the `label` pair. A table's `label` stays admin-only, because it names the label column and that column may be hidden from the caller; read `labelColumn`, which already falls back to a column the caller can see.
 
 ## 0.4.33 — 2026-11-30 (set-based operation deltas and batch fixes)

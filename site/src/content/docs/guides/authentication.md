@@ -351,7 +351,28 @@ When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is present, `AddBifros
 
 `Scopes` is space-delimited (`openid` is always added automatically). `Callback` (sets `CallbackPath`) and `ClaimsIssuer` are optional.
 
-Pair that configuration with `AddBifrostOidcClaimMappers`, which registers a mapper per OIDC provider keyed by the issuer URL the provider stamps into the `iss` claim. `UseUiAuth()` selects the mapper by issuer and re-issues the cookie in the shared claim shape:
+Each OIDC provider also needs a claim mapper, keyed by the issuer URL the provider stamps into the `iss` claim. `UseUiAuth()` selects the mapper by issuer and re-issues the cookie in the shared claim shape. For one provider, name its mapper in `JwtSettings:Mapper` and no host code is needed:
+
+```json
+{
+  "JwtSettings": {
+    "Authority": "https://accounts.google.com",
+    "ClientId": "<client-id>",
+    "ClientSecret": "<client-secret>",
+    "Scopes": "profile email",
+    "Mapper": "google"
+  }
+}
+```
+
+| `Mapper` value | Registers | Issuer it maps |
+|---|---|---|
+| `google` | `GoogleClaimMapper` | `Authority`, trailing `/` removed (Google's is `https://accounts.google.com`) |
+| `microsoft365` | `Microsoft365ClaimMapper` | `Authority`, trailing `/` removed (Entra's v2 issuer is `https://login.microsoftonline.com/<tenant-id>/v2.0`) |
+
+The value is case-insensitive. Any other value stops startup with `JwtSettings:Mapper: '<value>' is not a known OIDC claim mapper. Use one of: google, microsoft365.`, and so does a `Mapper` with no `Authority`. The value is checked even when `BifrostQL:DisableAuth` is `true`, but the mapper is registered only when auth is on. Configured mappers use the default claim mappings below.
+
+To accept several providers, or to pass a custom `OidcClaimMapping`, register the mappers in code with `AddBifrostOidcClaimMappers`. Code and `JwtSettings:Mapper` compose into one issuer table, in either call order; an issuer registered twice stops startup:
 
 ```csharp
 builder.Services.AddBifrostOidcClaimMappers(mappers =>
@@ -363,7 +384,7 @@ builder.Services.AddBifrostOidcClaimMappers(mappers =>
 
 Two conditions fail closed with `403`:
 
-- An authenticated principal carries an `iss` claim that matches no issuer registered in `AddBifrostOidcClaimMappers`.
+- An authenticated principal carries an `iss` claim that matches no issuer registered by `JwtSettings:Mapper` or `AddBifrostOidcClaimMappers`.
 - An authenticated principal has no subject claim (`sub` or `ClaimTypes.NameIdentifier`). On GraphQL, `BifrostHttpMiddleware` returns `403` (`The caller identity is not accepted by this deployment.`) and logs the missing claim or unmapped issuer server-side.
 
 ### 2. Provider claim mappings
@@ -392,7 +413,7 @@ Subject, email, and name are resolved provider-neutrally — the mapper reads th
 A self-hosted deployment can start with local DB-backed login and add Google or Microsoft 365 login later in configuration without rewriting its authorization rules.
 
 1. **Start with local auth.** `AddBifrostLocalAuth` against the app-user table is enough to sign users in. Tenant isolation, audit columns, and policy checks all work off the `AppIdentity` local login produces.
-2. **Add OIDC when you want it.** Register the claim mappers with `AddBifrostOidcClaimMappers` and add the matching `AddOpenIdConnect` client configuration. Gate it behind a config section so the wiring stays inert until a real issuer and client secret are supplied — see the [HostedSpa sample](https://github.com/standardbeagle/BifrostQL/tree/main/samples/HostedSpa), which ships the OIDC block commented out and runs on local auth only by default.
+2. **Add OIDC when you want it.** Add a `JwtSettings` section with `Mapper: google` or `Mapper: microsoft365` (or register the claim mappers with `AddBifrostOidcClaimMappers`) and add the matching `AddOpenIdConnect` client configuration. Gate it behind a config section so the wiring stays inert until a real issuer and client secret are supplied — see the [HostedSpa sample](https://github.com/standardbeagle/BifrostQL/tree/main/samples/HostedSpa), which ships the OIDC block commented out and runs on local auth only by default.
 3. **Verify claim values before switching providers.** Local and OIDC logins project into the same `UserContext` key names (`tenant_id`, `roles`, `id`, and `user_id`), so downstream security modules never read provider-specific keys. However, the OIDC mapper derives each value from the incoming provider claims and does not automatically link accounts to `app_users` rows: a different subject, an absent `tenant_id`, or different `roles` will change what a user can see or do. Before cutting users over, sign in with a test account on both paths and compare `id`, `tenantId`, `roles`, and `permissions` in the `GET /auth/session` response.
 
 ## JWT bearer tokens

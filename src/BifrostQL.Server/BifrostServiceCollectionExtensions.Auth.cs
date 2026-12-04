@@ -102,6 +102,9 @@ namespace BifrostQL.Server
         /// <c>UseUiAuth()</c> selects a mapper by the principal's <c>iss</c> claim and
         /// re-issues the cookie in the shared local-auth claim shape. Pair with the
         /// <c>AddOpenIdConnect("oauth2", ...)</c> wiring already configured by AddBifrostQL.
+        /// The pairs compose with the one <c>JwtSettings:Mapper</c> registers for
+        /// <c>JwtSettings:Authority</c>, and with earlier calls; an issuer registered twice
+        /// throws <see cref="ArgumentException"/> at registration.
         /// </summary>
         /// <param name="services">The service collection.</param>
         /// <param name="configure">
@@ -119,8 +122,32 @@ namespace BifrostQL.Server
             var builder = new BifrostQL.Server.Auth.OidcClaimMapperBuilder();
             configure(builder);
 
-            services.AddSingleton(new BifrostQL.Server.Auth.OidcClaimMapperRegistry(builder.Build()));
+            AddOidcIssuerMappers(services, builder.Build());
             return services;
+        }
+
+        /// <summary>
+        /// Adds issuer-to-mapper pairs and, once, the <see cref="BifrostQL.Server.Auth.OidcClaimMapperRegistry"/>
+        /// built from every pair in the collection. A blank issuer, a null mapper or an issuer
+        /// already registered throws here, at startup, with the registry's own checks.
+        /// </summary>
+        internal static void AddOidcIssuerMappers(
+            IServiceCollection services,
+            IEnumerable<KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>> pairs)
+        {
+            var existing = services
+                .Select(d => d.ImplementationInstance)
+                .OfType<BifrostQL.Server.Auth.OidcIssuerMapperEntry>()
+                .Select(e => new KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>(e.Issuer, e.Mapper));
+            var added = pairs.ToList();
+            // The registry constructor is the one validator: blank issuer, null mapper, duplicate.
+            _ = new BifrostQL.Server.Auth.OidcClaimMapperRegistry(existing.Concat(added));
+
+            foreach (var pair in added)
+                services.AddSingleton(new BifrostQL.Server.Auth.OidcIssuerMapperEntry(pair.Key, pair.Value));
+            services.TryAddSingleton(sp => new BifrostQL.Server.Auth.OidcClaimMapperRegistry(
+                sp.GetServices<BifrostQL.Server.Auth.OidcIssuerMapperEntry>()
+                    .Select(e => new KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>(e.Issuer, e.Mapper))));
         }
 
         /// <summary>

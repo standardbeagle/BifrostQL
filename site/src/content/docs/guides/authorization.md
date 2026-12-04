@@ -571,6 +571,18 @@ query {
 }
 ```
 
+A grant your SQL checks (a row-level security policy, a view, a function) or your server code
+checks is not in any policy key, so the catalogue cannot find it. List it at the root so a profile
+editor still offers it:
+
+```
+:root { policy-extra-grants: reports.export, billing.refund }
+```
+
+The names join `_policyGrants`, de-duplicated and sorted with the rest. The key grants nothing
+and gates nothing. The list is split like every other grant list (comma-separated, trimmed), and
+model load refuses one that names no grant.
+
 For a `member` caller against the HostedSpa rules above, `roles` is masked (`read-requires: members.manage; deny-mode: null`), so it remains listed with `readable: false` (the other columns are left out of this sample):
 
 ```json

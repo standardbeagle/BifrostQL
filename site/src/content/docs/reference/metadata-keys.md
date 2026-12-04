@@ -25,7 +25,7 @@ rule whose selector matches no table or column is not checked, because no object
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **177** built-in keys: 47 at model scope, 105 at table scope and 43 at column scope (a key can be valid at more than one scope).
+Model load accepts **178** built-in keys: 48 at model scope, 105 at table scope and 43 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -275,6 +275,7 @@ Model load accepts **177** built-in keys: 47 at model scope, 105 at table scope 
 | `policy-actions` | table | Table-level comma-separated list of the actions callers may perform: `read`, `create`, `update`, `delete` (case-insensitive). An action may carry a bracketed grant list, as in `read,delete[projects.manage,invoices.manage]`; the caller must then hold one of the listed grants. An unknown action, an empty bracket (`delete[]`) or a malformed bracket refuses model load. |
 | `policy-admin-role` | model, table | Model-level (`:root`) name of the role that bypasses policy grants. Absent means no role does: a claim spelled `admin` is an ordinary grant unless the model names it here. Declare it on `:root` only: a table-level value that differs from the `:root` value refuses model load. |
 | `policy-default` | model, table | Makes a table with no other policy key deny every action: `deny` refuses read, create, update and delete to every caller except the holder of `policy-admin-role`; `allow` (the default when absent) leaves such a table unrestricted. |
+| `policy-extra-grants` | model | Model-level (`:root`) comma-separated list of grant names (roles or permissions) to add to the `_policyGrants` catalogue: grants your database or server code checks (a row-level security policy, a view, a server operation) that no policy key names, so a profile editor can still offer them. Example: `:root { policy-extra-grants: reports.export, billing.refund }`. It grants nothing and gates nothing. Model load refuses a list with no grant name. |
 | `policy-read-deny` | table | Table-level comma-separated list of columns that may not be read. |
 | `policy-read-deny-roles` | table | Optional table-level comma-separated list of role names the `policy-read-deny` column list applies to. When present, the read-deny columns are blocked only for a caller holding one of these roles; every other non-admin caller may read them. When absent, the read-deny columns are blocked for every non-admin caller (the original unconditional behavior). Mirrors `policy-row-scope-roles`: it role-qualifies a restriction so a finance field can be hidden from officer/member while remaining readable by finance_manager. |
 | `policy-row-scope` | table | Table-level row filter of the form `column = {context-key}`, e.g. `owner_id = {user_id}`: a non-admin caller reads, updates and deletes only rows whose column equals that key's value in their user context. Any other form, or a column that is not on the table, refuses model load. A request from a caller whose user context has no value for the key is refused. |

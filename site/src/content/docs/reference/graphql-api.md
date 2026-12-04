@@ -46,8 +46,8 @@ endpoint. Use this page for the rules and naming, and your printed schema for yo
   There is no subscription type.
 - **Schema-description root fields.** `_dbSchema` (tables and columns as the caller may see them,
   see [_dbSchema Reference](/BifrostQL/reference/db-schema/)), `_grants` (the caller's own grants),
-  `_policyGrants` (every grant name referenced by the model's policy metadata, regardless of who
-  holds them), and `_maxQueryRows` (the row ceiling).
+  `_policyGrants` (every grant name referenced by the model's policy metadata or listed in
+  `policy-extra-grants`, regardless of who holds them), and `_maxQueryRows` (the row ceiling).
 
 The examples below come from this sample database and metadata:
 

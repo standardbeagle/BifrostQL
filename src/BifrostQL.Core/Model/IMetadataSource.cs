@@ -333,6 +333,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Model.DbErrorPassthrough,
             MetadataKeys.Policy.Default,
             MetadataKeys.Policy.AdminRole,
+            MetadataKeys.Policy.ExtraGrants,
             MetadataKeys.RawSql.Enabled,
             MetadataKeys.RawSql.Role,
             MetadataKeys.RawSql.Timeout,

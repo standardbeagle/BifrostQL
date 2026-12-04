@@ -66,6 +66,14 @@ namespace BifrostQL.Core.Model
                 {
                     errors.Add($"  :root [{MetadataKeys.Model.DbErrorPassthrough}]: {ex.Message}");
                 }
+                try
+                {
+                    Auth.PolicyConfigCollector.ExtraGrants(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Policy.ExtraGrants}]: {ex.Message}");
+                }
                 ValidatePrefixGroups(model, errors);
                 ValidateRootStorage(model, errors);
                 try

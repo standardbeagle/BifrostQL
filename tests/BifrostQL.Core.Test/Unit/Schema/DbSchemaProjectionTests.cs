@@ -33,7 +33,13 @@ public sealed class DbSchemaProjectionTests
     /// listed, readable: false). ledger: read behind the `boss` grant, so a member
     /// cannot see the table at all while an admin bypasses the grant.
     /// </summary>
-    private static IDbModel Model() => DbModelTestFixture.Create()
+    private static IDbModel Model() => Fixture().Build();
+
+    private static IDbModel ModelWithExtraGrants(string extraGrants) => Fixture()
+        .WithModelMetadata(MetadataKeys.Policy.ExtraGrants, extraGrants)
+        .Build();
+
+    private static DbModelTestFixture Fixture() => DbModelTestFixture.Create()
         .WithModelMetadata(MetadataKeys.Policy.AdminRole, "admin")
         .WithTable("members", t => t
             .WithSchema("dbo")
@@ -47,8 +53,7 @@ public sealed class DbSchemaProjectionTests
             .WithSchema("dbo")
             .WithPrimaryKey("id")
             .WithColumn("amount", "decimal")
-            .WithMetadata(MetadataKeys.Policy.Actions, "read[boss], update[boss]"))
-        .Build();
+            .WithMetadata(MetadataKeys.Policy.Actions, "read[boss], update[boss]"));
 
     private static IDictionary<string, object?> Ctx(
         string userId, string[] roles, string[]? permissions = null) =>
@@ -293,6 +298,42 @@ public sealed class DbSchemaProjectionTests
 
         grants.Should().BeAssignableTo<IEnumerable<string>>()
             .Subject.Should().Equal("boss", "manager", "rates.view_cost");
+    }
+
+    [Fact]
+    public async Task PolicyGrants_adds_the_roots_extra_grants_deduped_and_sorted_with_the_rest()
+    {
+        // reports.export is used only in SQL; Manager repeats a policy grant in another case.
+        var model = ModelWithExtraGrants(" reports.export ,Manager, ");
+
+        var grants = await new PolicyGrantCatalogueResolver(model)
+            .ResolveAsync(new StubContext(Ctx("u1", MemberRoles)));
+
+        grants.Should().BeAssignableTo<IEnumerable<string>>()
+            .Subject.Should().Equal("boss", "manager", "rates.view_cost", "reports.export");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" , ,")]
+    public void PolicyExtraGrants_naming_no_grant_fails_model_load(string value)
+    {
+        var model = ModelWithExtraGrants(value);
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(":root [policy-extra-grants]: policy-extra-grants must contain comma-separated grant names");
+    }
+
+    [Fact]
+    public void PolicyExtraGrants_with_grant_names_passes_model_load()
+    {
+        var model = ModelWithExtraGrants("reports.export, billing.refund");
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().NotThrow();
     }
 
     [Fact]

@@ -626,6 +626,16 @@ namespace BifrostQL.Core.Model
             public const string WriteScopeExempt = "policy-write-scope-exempt";
 
             /// <summary>
+            /// Model-level (<c>:root</c>) comma-separated list of grant names (roles or
+            /// permissions) to add to the <c>_policyGrants</c> catalogue: grants your database
+            /// or server code checks (a row-level security policy, a view, a server operation)
+            /// that no policy key names, so a profile editor can still offer them. Example:
+            /// <c>:root { policy-extra-grants: reports.export, billing.refund }</c>. It grants
+            /// nothing and gates nothing. Model load refuses a list with no grant name.
+            /// </summary>
+            public const string ExtraGrants = "policy-extra-grants";
+
+            /// <summary>
             /// Table-level comma-separated list of columns a caller may not change on their own
             /// row: an update that writes any listed column on a row whose <see cref="SelfColumn"/>
             /// equals the caller's <c>user_id</c> is refused with an access-denied error. A row whose

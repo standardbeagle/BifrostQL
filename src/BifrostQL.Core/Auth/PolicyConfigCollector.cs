@@ -191,10 +191,30 @@ public static class PolicyConfigCollector
     }
 
     /// <summary>
+    /// The one reading of <c>:root { policy-extra-grants: … }</c>
+    /// (<see cref="MetadataKeys.Policy.ExtraGrants"/>): grant names used only outside policy
+    /// metadata (in SQL or server code), split like every other grant list
+    /// (<see cref="SplitList"/>). Empty when the key is absent. Throws
+    /// <see cref="InvalidOperationException"/> for a list naming no grant, as
+    /// <c>policy-row-scope-exempt</c> and <c>policy-write-scope-exempt</c> are refused;
+    /// ModelConfigValidator calls this at load.
+    /// </summary>
+    public static IReadOnlyList<string> ExtraGrants(IDbModel model)
+    {
+        if (model.GetMetadataValue(MetadataKeys.Policy.ExtraGrants) is not { } raw)
+            return Array.Empty<string>();
+        var grants = SplitList(raw).ToArray();
+        if (grants.Length == 0)
+            throw new InvalidOperationException(
+                $"{MetadataKeys.Policy.ExtraGrants} must contain comma-separated grant names");
+        return grants;
+    }
+
+    /// <summary>
     /// Every grant name referenced anywhere in the model's policy metadata (E18):
     /// action brackets, read/write deny roles, row-scope roles and exemptions, write-scope
-    /// exemptions, and
-    /// per-column read/write-requires. Sorted (ordinal-ignore-case) and de-duplicated —
+    /// exemptions,
+    /// per-column read/write-requires, and the model's <c>policy-extra-grants</c>. Sorted (ordinal-ignore-case) and de-duplicated —
     /// the catalogue an app's profile editor lists. A table whose policy cannot be
     /// parsed contributes nothing: the load-time validator already refuses such a
     /// model, so the catalogue never throws.
@@ -230,6 +250,15 @@ public static class PolicyConfigCollector
             AddAll(WriteScope.ExemptGrants(table));
             foreach (var set in policy.ReadRequires.Values) AddAll(set);
             foreach (var set in policy.WriteRequires.Values) AddAll(set);
+        }
+        try
+        {
+            foreach (var name in ExtraGrants(model))
+                grants.Add(name);
+        }
+        catch (InvalidOperationException)
+        {
+            // Refused at model load; the catalogue never throws.
         }
         return grants.OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ToArray();
     }

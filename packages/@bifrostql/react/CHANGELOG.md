@@ -128,6 +128,12 @@ the call-site update it requires.
   `BifrostTable` row owns its hover state, and the merged theme and its
   context value are memoised. Pass `themeOverrides` as a stable object
   (not an inline literal) to keep the memo effective.
+- **`BifrostTable` shows the child rows `childQuery` reads.** An expanded row
+  fetched its children and then rendered only `renderExpandedRow(row)`, which
+  never saw them, so the read was wasted. `renderExpandedRow` now receives
+  them as a second argument, `(row, { data, loading, error })`, and without a
+  renderer a `childQuery` table lists the child rows in a nested table of
+  `childQuery.fields`. Renderers that take one argument keep working.
 
 ### Deprecated
 

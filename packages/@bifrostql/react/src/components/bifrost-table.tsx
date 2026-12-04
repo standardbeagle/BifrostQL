@@ -13,6 +13,7 @@ import type {
   ColumnConfig,
   PaginationConfig,
   ChildQueryConfig,
+  ChildRowData,
   ExpansionState,
   EditingState,
   RowCapability,
@@ -746,6 +747,52 @@ function RowActionsMenu<T>({
   );
 }
 
+interface ChildRowsProps {
+  rows: unknown[] | null;
+  fields: readonly string[] | undefined;
+  testId: string;
+}
+
+/**
+ * The default body of an expanded `childQuery` row: the child rows in a
+ * nested table, one column per `childQuery.fields` entry (or, without
+ * `fields`, per column the first child row carries).
+ */
+function ChildRows({ rows, fields, testId }: ChildRowsProps) {
+  const theme = useTableTheme();
+  if (rows === null) return null;
+  if (rows.length === 0) {
+    return <div data-testid={testId}>No related rows</div>;
+  }
+  const records = rows as Record<string, unknown>[];
+  const columns =
+    fields && fields.length > 0 ? fields : Object.keys(records[0] ?? {});
+  return (
+    <table style={theme.table} role="table" data-testid={testId}>
+      <thead>
+        <tr style={theme.headerRow} role="row">
+          {columns.map((field) => (
+            <th key={field} style={theme.headerCell} role="columnheader">
+              {field}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {records.map((child, index) => (
+          <tr key={index} style={theme.bodyRow} role="row">
+            {columns.map((field) => (
+              <td key={field} style={theme.bodyCell} role="cell">
+                {formatCellValue(child[field])}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Main BifrostTable component
 // ---------------------------------------------------------------------------
@@ -780,7 +827,7 @@ interface TableRowsProps<T> {
     | undefined;
   renderCell:
     ((value: unknown, row: T, column: ColumnConfig) => ReactNode) | undefined;
-  renderExpandedRow: ((row: T) => ReactNode) | undefined;
+  renderExpandedRow: ((row: T, child: ChildRowData) => ReactNode) | undefined;
   /**
    * The table hook's editing surface. Inline edits are committed through it,
    * so a keystroke actually reaches `onRowUpdate`.
@@ -1112,7 +1159,13 @@ function TableRows<T>({
                     Error: {childData.error.message}
                   </div>
                 ) : renderExpandedRow ? (
-                  renderExpandedRow(row)
+                  renderExpandedRow(row, childData)
+                ) : childQuery ? (
+                  <ChildRows
+                    rows={childData.data}
+                    fields={childQuery.fields}
+                    testId={`child-rows-${key}`}
+                  />
                 ) : null}
               </td>
             </tr>,
@@ -1165,7 +1218,13 @@ export interface BifrostTableProps<
   exportable?: boolean;
   expandable?: boolean;
   childQuery?: ChildQueryConfig;
-  renderExpandedRow?: (row: T) => ReactNode;
+  /**
+   * Renders an expanded row's content. Receives the parent row and, with
+   * `childQuery`, its child rows (`child.data`, `null` until they arrive).
+   * Without it, a `childQuery` table lists the child rows in a nested table
+   * of `childQuery.fields`.
+   */
+  renderExpandedRow?: (row: T, child: ChildRowData) => ReactNode;
   onRowClick?: (row: T) => void;
   rowActions?: RowAction<T>[];
   rowKey?: RowKeyColumns;

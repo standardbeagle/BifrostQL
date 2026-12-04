@@ -539,6 +539,23 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
 />
 ```
 
+### Expanded rows and child queries
+
+`expandable` adds a toggle column; `childQuery={{ table, fields, childFilterField, parentKeyField? }}` reads an expanded row's child rows from another table, matching `childFilterField` (the child's foreign key column or columns) to `parentKeyField` (defaults to `rowKey`). A composite key lists every column on both sides, in the same order.
+
+`renderExpandedRow(row, child)` renders the expanded row. `child` is `{ data, loading, error }`, where `data` is the child rows (`null` until they arrive). Without `renderExpandedRow`, a `childQuery` table lists the child rows in a nested table with one column per `childQuery.fields` entry. With the hook, read the same state from `expansion.getChildData(rowId)`.
+
+```tsx
+<BifrostTable
+  table="clients"
+  columns={columns}
+  childQuery={{ table: 'orders', fields: ['id', 'total'], childFilterField: 'client_id' }}
+  renderExpandedRow={(client, orders) => (
+    <OrderList client={client} orders={orders.data ?? []} />
+  )}
+/>
+```
+
 ### Search, including a related table
 
 `searchFields` matches the search term against the table's own columns (`_contains`, any of them) on the server. `searchVia` also matches it against a child table and keeps the rows that a matching child row points to. Either one shows a search input in `BifrostTable`'s toolbar (theme key `searchInput`); with the hook, call `search.setSearch(term)`. The term is debounced (`searchDebounceMs`, default 300) and a new term returns the table to its first page.

@@ -412,6 +412,65 @@ describe('BifrostTable defaultExpanded', () => {
   });
 });
 
+describe('BifrostTable childQuery rows', () => {
+  const ORDERS = [
+    { id: 10, total: 250, user_id: 1 },
+    { id: 11, total: 975, user_id: 1 },
+  ];
+
+  it('lists the child rows of an expanded row when no renderer is given', async () => {
+    createServer(USERS.slice(0, 2), ORDERS);
+    renderTable({
+      expandable: true,
+      childQuery: {
+        table: 'orders',
+        fields: ['id', 'total'],
+        childFilterField: 'user_id',
+      },
+    });
+    await loaded();
+
+    fireEvent.click(screen.getByTestId('expand-toggle-1'));
+
+    const child = await screen.findByTestId('child-rows-1');
+    const rows = within(child).getAllByRole('row');
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'idtotal',
+      '10250',
+      '11975',
+    ]);
+  });
+
+  it('passes the child rows to renderExpandedRow', async () => {
+    createServer(USERS.slice(0, 2), ORDERS);
+    renderTable({
+      expandable: true,
+      childQuery: {
+        table: 'orders',
+        fields: ['id', 'total'],
+        childFilterField: 'user_id',
+      },
+      renderExpandedRow: (row, child) => (
+        <span>
+          {String(row.name)} has{' '}
+          {(child.data as { total: number }[] | null)
+            ?.map((o) => o.total)
+            .join('+')}
+        </span>
+      ),
+    });
+    await loaded();
+
+    fireEvent.click(screen.getByTestId('expand-toggle-1'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('expanded-row-1')).toHaveTextContent(
+        'Alice has 250+975',
+      ),
+    );
+  });
+});
+
 describe('BifrostTable search', () => {
   it('shows a search input that filters own fields on the server', async () => {
     const server = createServer();

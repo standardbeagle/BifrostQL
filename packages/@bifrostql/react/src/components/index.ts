@@ -28,6 +28,9 @@ export type {
   FilterBuilderProps,
   ExportMenuProps,
   ExportMenuFormat,
+  TableGroupBy,
+  TableToolbarActions,
+  SelectAllControl,
 } from './bifrost-table';
 export {
   getTheme,

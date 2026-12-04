@@ -1,0 +1,533 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  render,
+  screen,
+  within,
+  fireEvent,
+  waitFor,
+  act,
+} from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { DbSchemaProjection } from '@bifrostql/types';
+import { BifrostProvider } from './bifrost-provider';
+import { BifrostTable } from './bifrost-table';
+import type { BifrostTableProps, TableToolbarActions } from './bifrost-table';
+import type { ColumnConfig } from '../hooks/use-bifrost-table';
+import { getTheme } from './table-theme';
+
+const FULL_ACCESS: DbSchemaProjection = {
+  graphQlName: 'users',
+  allowedActions: ['read', 'create', 'update', 'delete'],
+  columns: ['id', 'name', 'team'].map((graphQlName) => ({
+    graphQlName,
+    readable: true,
+    writable: true,
+  })),
+};
+
+const COLUMNS: ColumnConfig[] = [
+  { field: 'id', header: 'ID' },
+  { field: 'name', header: 'Name' },
+  { field: 'team', header: 'Team' },
+];
+
+const USERS = [
+  { id: 1, name: 'Alice', team: 'Red' },
+  { id: 2, name: 'Bob', team: 'Red' },
+  { id: 3, name: 'Cara', team: 'Blue' },
+  { id: 4, name: 'Dan', team: 'Red' },
+];
+
+interface Sent {
+  query: string;
+  variables?: Record<string, unknown>;
+}
+
+/**
+ * `users` reads answer with `rows`; `orders` reads (child rows and searchVia)
+ * answer with `orders`; the policy read grants everything.
+ */
+function createServer(
+  rows: Record<string, unknown>[] = USERS,
+  orders: Record<string, unknown>[] = [],
+) {
+  const sent: Sent[] = [];
+  const respond = (data: unknown) =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: () => Promise.resolve({ data }),
+    } as Response);
+  const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Sent;
+    sent.push(body);
+    if (body.query.includes('_dbSchema')) {
+      return respond({ _grants: [], _dbSchema: [FULL_ACCESS] });
+    }
+    if (body.query.includes('orders(')) {
+      return respond({ orders: { total: orders.length, data: orders } });
+    }
+    return respond({ users: { total: rows.length, data: rows } });
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return {
+    sent,
+    userReads: () => sent.filter((b) => b.query.includes('users(')),
+    orderReads: () => sent.filter((b) => b.query.includes('orders(')),
+  };
+}
+
+function renderTable(props: Partial<BifrostTableProps> = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>
+      <BifrostProvider config={{ endpoint: 'http://localhost:5000/graphql' }}>
+        {children}
+      </BifrostProvider>
+    </QueryClientProvider>
+  );
+  return render(
+    <Wrapper>
+      <BifrostTable
+        table="users"
+        columns={COLUMNS}
+        urlSync={false}
+        {...props}
+      />
+    </Wrapper>,
+  );
+}
+
+let originalFetch: typeof globalThis.fetch;
+beforeEach(() => {
+  originalFetch = globalThis.fetch;
+});
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
+});
+
+async function loaded() {
+  await waitFor(() => expect(screen.getByText('Alice')).toBeInTheDocument());
+}
+
+/** The text of each body row, group rows included, in order. */
+function bodyRowTexts(): string[] {
+  const body = screen
+    .getAllByRole('rowgroup')
+    .find((g) => g.tagName === 'TBODY')!;
+  return within(body)
+    .getAllByRole('row')
+    .map((row) => row.textContent ?? '');
+}
+
+describe('BifrostTable groupBy', () => {
+  it('starts a group row each time the field changes, in row order', async () => {
+    createServer();
+    renderTable({ groupBy: { field: 'team' } });
+    await loaded();
+
+    // Red is two groups: the rows are not regrouped.
+    expect(bodyRowTexts()).toEqual([
+      'Red',
+      '1AliceRed',
+      '2BobRed',
+      'Blue',
+      '3CaraBlue',
+      'Red',
+      '4DanRed',
+    ]);
+  });
+
+  it('renders the group with renderGroup, given the run of rows it heads', async () => {
+    createServer();
+    const renderGroup = vi.fn(
+      (value: unknown, rows: Record<string, unknown>[]) =>
+        `${String(value)} (${rows.length})`,
+    );
+    renderTable({ groupBy: { field: 'team', renderGroup } });
+    await loaded();
+
+    expect(screen.getAllByTestId('group-row-Red')[0]).toHaveTextContent(
+      'Red (2)',
+    );
+    expect(screen.getByTestId('group-row-Blue')).toHaveTextContent('Blue (1)');
+    expect(renderGroup).toHaveBeenCalledWith('Blue', [USERS[2]]);
+  });
+
+  it('spans every column and uses the groupRow theme', async () => {
+    createServer();
+    renderTable({
+      groupBy: { field: 'team' },
+      themeOverrides: { groupRow: { backgroundColor: 'rgb(1, 2, 3)' } },
+    });
+    await loaded();
+
+    const cell = within(screen.getByTestId('group-row-Blue')).getByRole('cell');
+    expect(cell).toHaveAttribute('colspan', '3');
+    expect(cell).toHaveStyle({ backgroundColor: 'rgb(1, 2, 3)' });
+  });
+
+  it('renders no group rows without groupBy', async () => {
+    createServer();
+    renderTable();
+    await loaded();
+
+    expect(screen.queryByTestId(/^group-row-/)).not.toBeInTheDocument();
+  });
+});
+
+describe('BifrostTable selectable', () => {
+  it('checks rows into the selection renderToolbar receives', async () => {
+    createServer();
+    let toolbar: TableToolbarActions | undefined;
+    renderTable({
+      selectable: true,
+      renderToolbar: (actions) => {
+        toolbar = actions;
+        return <span data-testid="count">{actions.selectedRows.length}</span>;
+      },
+    });
+    await loaded();
+
+    fireEvent.click(screen.getByTestId('select-row-2'));
+    fireEvent.click(screen.getByTestId('select-row-4'));
+
+    expect(screen.getByTestId('count')).toHaveTextContent('2');
+    expect(toolbar!.selectedRows).toEqual([USERS[1], USERS[3]]);
+    expect(screen.getByTestId('select-row-2')).toBeChecked();
+    expect(screen.getByTestId('select-row-1')).not.toBeChecked();
+
+    fireEvent.click(screen.getByTestId('select-row-2'));
+    expect(toolbar!.selectedRows).toEqual([USERS[3]]);
+
+    act(() => toolbar!.clearSelection());
+    expect(screen.getByTestId('count')).toHaveTextContent('0');
+  });
+
+  it('select-all checks the page, then clears it', async () => {
+    createServer();
+    renderTable({ selectable: true });
+    await loaded();
+
+    const all = screen.getByTestId('select-all') as HTMLInputElement;
+    fireEvent.click(screen.getByTestId('select-row-1'));
+    expect(all.indeterminate).toBe(true);
+    expect(all).not.toBeChecked();
+
+    fireEvent.click(all);
+    expect(all).toBeChecked();
+    expect(all.indeterminate).toBe(false);
+    expect(screen.getByTestId('selection-count')).toHaveTextContent(
+      '4 selected',
+    );
+
+    fireEvent.click(all);
+    for (const user of USERS) {
+      expect(screen.getByTestId(`select-row-${user.id}`)).not.toBeChecked();
+    }
+  });
+
+  it('a checkbox click does not trigger onRowClick', async () => {
+    createServer();
+    const onRowClick = vi.fn();
+    renderTable({ selectable: true, onRowClick });
+    await loaded();
+
+    fireEvent.click(screen.getByTestId('select-row-1'));
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it('puts the checkbox column first, themed selectCell', async () => {
+    createServer();
+    renderTable({
+      selectable: true,
+      themeOverrides: { selectCell: { width: '41px' } },
+    });
+    await loaded();
+
+    const headers = screen.getAllByRole('columnheader');
+    expect(headers).toHaveLength(4);
+    expect(within(headers[0]).getByTestId('select-all')).toBeInTheDocument();
+    expect(headers[0]).toHaveStyle({ width: '41px' });
+    expect(screen.getByTestId('select-row-1').closest('td')).toHaveStyle({
+      width: '41px',
+    });
+  });
+
+  it('renders no checkbox column unless selectable', async () => {
+    createServer();
+    renderTable();
+    await loaded();
+
+    expect(screen.queryByTestId('select-all')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader')).toHaveLength(3);
+  });
+});
+
+describe('BifrostTable rowActionsMenu', () => {
+  it('shows the actions in one dropdown per row and runs the chosen one', async () => {
+    createServer();
+    const edit = vi.fn();
+    const remove = vi.fn();
+    const onRowClick = vi.fn();
+    renderTable({
+      onRowClick,
+      rowActionsMenu: true,
+      rowActions: [
+        { label: 'Edit', onClick: edit },
+        { label: 'Delete', onClick: remove },
+      ],
+    });
+    await loaded();
+
+    // Closed: no inline buttons, one trigger per row.
+    expect(screen.queryByTestId('action-edit')).not.toBeInTheDocument();
+    const trigger = screen.getByTestId('row-actions-menu-3');
+    expect(trigger).toHaveTextContent('Actions');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const menu = screen.getByRole('menu');
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Edit', 'Delete']);
+
+    fireEvent.click(within(menu).getByText('Delete'));
+    expect(remove).toHaveBeenCalledWith(USERS[2]);
+    expect(edit).not.toHaveBeenCalled();
+    expect(onRowClick).not.toHaveBeenCalled();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('closes on Escape and on a click outside', async () => {
+    createServer();
+    renderTable({
+      rowActionsMenu: { label: 'More' },
+      rowActions: [{ label: 'Edit', onClick: vi.fn() }],
+    });
+    await loaded();
+
+    const trigger = screen.getByTestId('row-actions-menu-1');
+    expect(trigger).toHaveTextContent('More');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('themes the panel actionMenu and each item actionMenuItem', async () => {
+    createServer();
+    renderTable({
+      rowActionsMenu: true,
+      rowActions: [{ label: 'Edit', onClick: vi.fn() }],
+      themeOverrides: {
+        actionMenu: { minWidth: '222px' },
+        actionMenuItem: { paddingLeft: '17px' },
+      },
+    });
+    await loaded();
+
+    fireEvent.click(screen.getByTestId('row-actions-menu-1'));
+    expect(screen.getByRole('menu')).toHaveStyle({ minWidth: '222px' });
+    expect(screen.getByRole('menuitem')).toHaveStyle({ paddingLeft: '17px' });
+  });
+});
+
+describe('BifrostTable defaultExpanded', () => {
+  it('opens every row and fetches its children on load', async () => {
+    const server = createServer(USERS.slice(0, 2), [{ id: 10, user_id: 1 }]);
+    renderTable({
+      defaultExpanded: true,
+      childQuery: { table: 'orders', childFilterField: 'user_id' },
+      renderExpandedRow: (row) => <span>details {String(row.name)}</span>,
+    });
+    await loaded();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('expanded-row-1')).toHaveTextContent(
+        'details Alice',
+      ),
+    );
+    expect(screen.getByTestId('expanded-row-2')).toHaveTextContent(
+      'details Bob',
+    );
+    await waitFor(() => expect(server.orderReads()).toHaveLength(2));
+    expect(server.orderReads().map((r) => r.variables?.filter)).toEqual([
+      { user_id: { _eq: 1 } },
+      { user_id: { _eq: 2 } },
+    ]);
+  });
+
+  it('leaves a row the user collapsed collapsed when the data refetches', async () => {
+    const server = createServer(USERS.slice(0, 2));
+    renderTable({
+      defaultExpanded: true,
+      renderExpandedRow: () => <span>details</span>,
+      searchFields: ['name'],
+      searchDebounceMs: 0,
+    });
+    await loaded();
+    await waitFor(() =>
+      expect(screen.getByTestId('expanded-row-1')).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByTestId('expand-toggle-1'));
+    expect(screen.queryByTestId('expanded-row-1')).not.toBeInTheDocument();
+
+    // A new search refetches: the same rows arrive as fresh objects.
+    const reads = server.userReads().length;
+    fireEvent.change(screen.getByTestId('table-search'), {
+      target: { value: 'a' },
+    });
+    await waitFor(() =>
+      expect(server.userReads().length).toBeGreaterThan(reads),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('expanded-row-2')).toBeInTheDocument(),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByTestId('expanded-row-1')).not.toBeInTheDocument();
+  });
+
+  it('keeps rows closed without defaultExpanded', async () => {
+    createServer(USERS.slice(0, 2));
+    renderTable({ expandable: true, renderExpandedRow: () => 'details' });
+    await loaded();
+
+    expect(screen.getByTestId('expand-toggle-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('expanded-row-1')).not.toBeInTheDocument();
+  });
+});
+
+describe('BifrostTable search', () => {
+  it('shows a search input that filters own fields on the server', async () => {
+    const server = createServer();
+    renderTable({ searchFields: ['name'], searchDebounceMs: 0 });
+    await loaded();
+
+    const input = screen.getByTestId('table-search');
+    expect(input).toHaveAttribute('placeholder', 'Search');
+    fireEvent.change(input, { target: { value: 'ali' } });
+
+    await waitFor(() =>
+      expect(server.userReads().at(-1)?.variables?.filter).toEqual({
+        name: { _contains: 'ali' },
+      }),
+    );
+    expect(input).toHaveValue('ali');
+  });
+
+  it('searchVia ORs the own fields with the child keys and reports truncation', async () => {
+    const server = createServer(USERS, [
+      { user_id: 3 },
+      { user_id: 1 },
+      { user_id: 3 },
+    ]);
+    renderTable({
+      searchFields: ['name'],
+      searchVia: { table: 'orders', fields: ['sku'], key: 'user_id', limit: 2 },
+      searchDebounceMs: 0,
+      themeOverrides: { searchNotice: { color: 'rgb(9, 8, 7)' } },
+    });
+    await loaded();
+
+    fireEvent.change(screen.getByTestId('table-search'), {
+      target: { value: 'widget' },
+    });
+
+    await waitFor(() =>
+      expect(server.userReads().at(-1)?.variables?.filter).toEqual({
+        or: [{ name: { _contains: 'widget' } }, { id: { _in: [3, 1] } }],
+      }),
+    );
+    const notice = await screen.findByTestId('search-notice');
+    expect(notice).toHaveTextContent(/some rows may be missing/);
+    expect(notice).toHaveStyle({ color: 'rgb(9, 8, 7)' });
+    expect(server.orderReads()[0].query).toContain('limit: 3');
+  });
+
+  it('gives renderToolbar the search controls and the truncated flag', async () => {
+    createServer(USERS, [{ user_id: 1 }, { user_id: 2 }]);
+    let toolbar: TableToolbarActions | undefined;
+    renderTable({
+      searchVia: { table: 'orders', fields: ['sku'], key: 'user_id', limit: 1 },
+      searchDebounceMs: 0,
+      renderToolbar: (actions) => {
+        toolbar = actions;
+        return null;
+      },
+    });
+    await loaded();
+    expect(toolbar!.search.truncated).toBe(false);
+
+    act(() => toolbar!.search.setSearch('w'));
+
+    await waitFor(() => expect(toolbar!.search.truncated).toBe(true));
+    expect(toolbar!.search.value).toBe('w');
+    expect(toolbar!.search.error).toBeNull();
+  });
+
+  it('waits searchDebounceMs after the last keystroke before searching', async () => {
+    const server = createServer();
+    renderTable({ searchFields: ['name'], searchDebounceMs: 1500 });
+    await loaded();
+
+    fireEvent.change(screen.getByTestId('table-search'), {
+      target: { value: 'ali' },
+    });
+    // Past the 300 ms default, well before 1500 ms: nothing searched yet.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(
+      server.userReads().some((read) => read.variables?.filter !== undefined),
+    ).toBe(false);
+
+    await waitFor(
+      () =>
+        expect(server.userReads().at(-1)?.variables?.filter).toEqual({
+          name: { _contains: 'ali' },
+        }),
+      { timeout: 3000 },
+    );
+  });
+
+  it('shows no search input without searchFields or searchVia', async () => {
+    createServer();
+    renderTable();
+    await loaded();
+    expect(screen.queryByTestId('table-search')).not.toBeInTheDocument();
+  });
+});
+
+describe('TableTheme X-8 keys', () => {
+  it('every built-in theme defines the new keys', () => {
+    for (const name of ['modern', 'classic', 'minimal', 'dense'] as const) {
+      const theme = getTheme(name);
+      for (const key of [
+        'groupRow',
+        'selectCell',
+        'actionMenu',
+        'actionMenuItem',
+        'searchInput',
+        'searchNotice',
+      ] as const) {
+        expect(
+          Object.keys(theme[key]).length,
+          `${name}.${key}`,
+        ).toBeGreaterThan(0);
+      }
+    }
+  });
+});

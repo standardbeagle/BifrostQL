@@ -8,6 +8,9 @@ import type {
   CompoundFilter,
 } from '../types';
 import type { RowKeyColumns } from '../utils/row-identity';
+import type { SearchViaConfig } from '../utils/table-search';
+
+export type { SearchViaConfig } from '../utils/table-search';
 
 /** Built-in aggregate functions for column summaries. */
 export type AggregateFn = 'sum' | 'avg' | 'min' | 'max' | 'count';
@@ -397,6 +400,17 @@ export interface SearchState {
   requestCount: number;
   lastRequestTime: number | null;
   isStale: boolean;
+  /**
+   * `searchVia` read more child rows than its `limit` (or the server's row
+   * ceiling) allowed, so rows matching only through a child may be missing.
+   * Tell the user to narrow the search. Always `false` without `searchVia`.
+   */
+  truncated: boolean;
+  /**
+   * The `searchVia` child read failed: the search matched the table's own
+   * `searchFields` only.
+   */
+  viaError: Error | null;
 }
 
 export type Breakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
@@ -613,6 +627,20 @@ export interface UseBifrostTableOptions<
   breakpoints?: Partial<BreakpointConfig>;
   virtualScroll?: VirtualScrollConfig;
   searchDebounceMs?: number;
+  /**
+   * Own columns the search term (`search.setSearch`) is matched against on
+   * the server (`_contains`, any of them). Without `searchFields` or
+   * `searchVia`, the term only feeds `search.debouncedSearch`.
+   */
+  searchFields?: readonly string[];
+  /**
+   * Also match the term against a child table's columns, keeping the rows a
+   * matching child row points to. The filter sent is
+   * `or: [<searchFields>…, { <parentKey>: { _in: <child keys> } }]`, plain
+   * columns, so it runs on the server and paging stays correct. A composite
+   * `rowKey` needs `parentKey`. See {@link SearchViaConfig}.
+   */
+  searchVia?: SearchViaConfig;
 }
 
 export interface UseBifrostTableResult<T = Record<string, unknown>> {

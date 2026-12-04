@@ -1,7 +1,9 @@
 import {
   useState,
   useCallback,
+  useEffect,
   useMemo,
+  useRef,
   createContext,
   useContext,
 } from 'react';
@@ -29,7 +31,12 @@ import { rowsToCsv, triggerDownload } from '../utils/table-export';
 import { getTheme } from './table-theme';
 import type { AnyThemeName, TableTheme } from './table-theme';
 import { InlineCellEditor } from './inline-cell-editor';
-import { rowIdentity, type RowKeyColumns } from '../utils/row-identity';
+import {
+  rowIdentity,
+  sameRowKey,
+  type RowKeyColumns,
+} from '../utils/row-identity';
+import type { SearchViaConfig } from '../utils/table-search';
 
 // ---------------------------------------------------------------------------
 // Theme context for composable sub-components
@@ -110,12 +117,22 @@ const SORT_BUTTON_STYLE: CSSProperties = {
   cursor: 'pointer',
 };
 
+/** The header checkbox of a `selectable` table: every row on the page. */
+export interface SelectAllControl {
+  checked: boolean;
+  /** Some, but not all, of the page's rows are selected. */
+  indeterminate: boolean;
+  onToggle: () => void;
+}
+
 export interface TableHeaderProps {
   columns: ColumnConfig[];
   sortState?: SortOption[];
   onSort?: (field: string) => void;
   style?: CSSProperties;
   children?: ReactNode;
+  /** Renders the `__select` column's header as a select-all checkbox. */
+  selectAll?: SelectAllControl;
 }
 
 export function TableHeader({
@@ -124,6 +141,7 @@ export function TableHeader({
   onSort,
   style,
   children,
+  selectAll,
 }: TableHeaderProps) {
   const theme = useTableTheme();
 
@@ -135,6 +153,28 @@ export function TableHeader({
     <thead style={style}>
       <tr style={theme.headerRow} role="row">
         {columns.map((col) => {
+          if (col.field === SELECT_FIELD) {
+            return (
+              <th
+                key={col.field}
+                style={{ ...theme.headerCell, ...theme.selectCell }}
+                role="columnheader"
+              >
+                {selectAll && (
+                  <input
+                    type="checkbox"
+                    aria-label="Select all rows on this page"
+                    data-testid="select-all"
+                    checked={selectAll.checked}
+                    ref={(el) => {
+                      if (el) el.indeterminate = selectAll.indeterminate;
+                    }}
+                    onChange={selectAll.onToggle}
+                  />
+                )}
+              </th>
+            );
+          }
           const sortDir = getSortDirection(sortState, col.field);
           const isSortable =
             col.sortable &&
@@ -587,6 +627,125 @@ export function ExportMenu({
 /** What a cell shows when policy withholds its value, so it never reads as null. */
 const MASKED_CELL = '\u2014';
 
+/** The `selectable` checkbox column's synthetic field. */
+const SELECT_FIELD = '__select';
+
+/**
+ * Group rows for `BifrostTable`'s `groupBy`: a full-width row before each run
+ * of rows sharing `field`'s value, in the order the rows arrive. Sort by
+ * `field` (e.g. `defaultSort`) for one group per value; the table does not
+ * regroup rows the server returned in another order.
+ */
+export interface TableGroupBy<T = Record<string, unknown>> {
+  /** The row field whose change starts a new group. */
+  field: string;
+  /**
+   * Renders the group row's content (a heading, a link). Receives the group
+   * value and the run of rows it heads on this page. Defaults to the value.
+   */
+  renderGroup?: (value: unknown, rows: T[]) => ReactNode;
+}
+
+/**
+ * The row index \u2192 the run of consecutive rows that share `field`'s value,
+ * for the first row of each run only.
+ */
+function groupRuns<T>(data: T[], field: string): Map<number, T[]> {
+  const runs = new Map<number, T[]>();
+  let start = 0;
+  data.forEach((row, index) => {
+    const value = (row as Record<string, unknown>)[field];
+    const previous =
+      index > 0 ? (data[index - 1] as Record<string, unknown>)[field] : value;
+    if (index === 0 || !Object.is(value, previous)) {
+      start = index;
+      runs.set(start, []);
+    }
+    runs.get(start)!.push(row);
+  });
+  return runs;
+}
+
+interface RowActionsMenuProps<T> {
+  row: T;
+  actions: RowAction<T>[];
+  label: string;
+  rowId: string;
+}
+
+/**
+ * The row's actions in one dropdown. Closes on a choice, on Escape and on a
+ * click outside it.
+ */
+function RowActionsMenu<T>({
+  row,
+  actions,
+  label,
+  rowId,
+}: RowActionsMenuProps<T>) {
+  const theme = useTableTheme();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  if (actions.length === 0) return null;
+
+  return (
+    <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
+      <button
+        type="button"
+        style={theme.actionButton}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        data-testid={`row-actions-menu-${rowId}`}
+      >
+        {label} {'\u25be'}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          style={theme.actionMenu}
+          data-testid={`row-actions-list-${rowId}`}
+        >
+          {actions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              role="menuitem"
+              style={theme.actionMenuItem}
+              onClick={() => {
+                setOpen(false);
+                action.onClick(row);
+              }}
+              data-testid={`action-${action.label.toLowerCase()}`}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Main BifrostTable component
 // ---------------------------------------------------------------------------
@@ -627,6 +786,12 @@ interface TableRowsProps<T> {
    * so a keystroke actually reaches `onRowUpdate`.
    */
   editing: EditingState;
+  groupBy: TableGroupBy<T> | undefined;
+  /** Set when the table is `selectable`. */
+  selection:
+    { isSelected: (row: T) => boolean; toggle: (row: T) => void } | undefined;
+  /** The dropdown's button label when `rowActionsMenu` is on. */
+  rowActionsMenuLabel: string | undefined;
 }
 
 interface HoverableRowProps {
@@ -694,8 +859,15 @@ function TableRows<T>({
   renderCell,
   renderExpandedRow,
   editing,
+  groupBy,
+  selection,
+  rowActionsMenuLabel,
 }: TableRowsProps<T>) {
   const theme = useTableTheme();
+  const runs = useMemo(
+    () => (groupBy ? groupRuns(data, groupBy.field) : undefined),
+    [data, groupBy],
+  );
 
   return (
     <>
@@ -735,6 +907,28 @@ function TableRows<T>({
 
         const rows: ReactNode[] = [];
 
+        const run = runs?.get(rowIndex);
+        if (groupBy && run) {
+          const value = rowRecord[groupBy.field];
+          rows.push(
+            <tr
+              key={`__group-${rowIndex}`}
+              role="row"
+              data-testid={`group-row-${String(value)}`}
+            >
+              <td
+                colSpan={visibleColumns.length}
+                role="cell"
+                style={theme.groupRow}
+              >
+                {groupBy.renderGroup
+                  ? groupBy.renderGroup(value, run)
+                  : formatCellValue(value) || MASKED_CELL}
+              </td>
+            </tr>,
+          );
+        }
+
         const rowEditable = rowCan(row, 'update');
         const rowActionsForRow = rowActions?.filter(
           (action) => !action.permission || rowCan(row, action.permission),
@@ -750,6 +944,25 @@ function TableRows<T>({
             testId={`table-row-${key}`}
           >
             {visibleColumns.map((col) => {
+              if (col.field === SELECT_FIELD && selection) {
+                return (
+                  <td
+                    key={SELECT_FIELD}
+                    style={{ ...theme.bodyCell, ...theme.selectCell }}
+                    role="cell"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label="Select row"
+                      checked={selection.isSelected(row)}
+                      onChange={() => selection.toggle(row)}
+                      data-testid={`select-row-${key}`}
+                    />
+                  </td>
+                );
+              }
+
               if (col.field === '__expand') {
                 return (
                   <td
@@ -782,17 +995,26 @@ function TableRows<T>({
                     role="cell"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {rowActionsForRow.map((action) => (
-                      <button
-                        key={action.label}
-                        type="button"
-                        style={theme.actionButton}
-                        onClick={() => action.onClick(row)}
-                        data-testid={`action-${action.label.toLowerCase()}`}
-                      >
-                        {action.label}
-                      </button>
-                    ))}
+                    {rowActionsMenuLabel !== undefined ? (
+                      <RowActionsMenu
+                        row={row}
+                        actions={rowActionsForRow}
+                        label={rowActionsMenuLabel}
+                        rowId={key}
+                      />
+                    ) : (
+                      rowActionsForRow.map((action) => (
+                        <button
+                          key={action.label}
+                          type="button"
+                          style={theme.actionButton}
+                          onClick={() => action.onClick(row)}
+                          data-testid={`action-${action.label.toLowerCase()}`}
+                        >
+                          {action.label}
+                        </button>
+                      ))
+                    )}
                   </td>
                 );
               }
@@ -974,11 +1196,67 @@ export interface BifrostTableProps<
   renderEmpty?: () => ReactNode;
   renderLoading?: () => ReactNode;
   renderError?: (error: Error) => ReactNode;
-  renderToolbar?: (actions: {
-    export: () => void;
-    expandAll: () => void;
-    collapseAll: () => void;
-  }) => ReactNode;
+  renderToolbar?: (actions: TableToolbarActions<T>) => ReactNode;
+  /**
+   * A full-width group row (themed `groupRow`) before each run of rows that
+   * share `field`'s value, rendered by `renderGroup`. Rows are not reordered:
+   * sort by the field for one group per value.
+   */
+  groupBy?: TableGroupBy<T>;
+  /**
+   * A checkbox column (themed `selectCell`) with a select-all for the page.
+   * The selection is `useBifrostTable`'s; `renderToolbar` receives
+   * `selectedRows` and `clearSelection` for bulk actions.
+   */
+  selectable?: boolean;
+  /**
+   * Show each row's `rowActions` as one dropdown (themed `actionMenu` /
+   * `actionMenuItem`) instead of inline buttons. `true` labels the button
+   * "Actions"; pass `{ label }` for another label.
+   */
+  rowActionsMenu?: boolean | { label?: string };
+  /**
+   * Open every row's child rows when it first loads (and fetch them through
+   * `childQuery`). Implies `expandable`. A row the user collapses stays
+   * collapsed.
+   */
+  defaultExpanded?: boolean;
+  /**
+   * Own columns the toolbar search matches (`_contains`, on the server).
+   * Setting this or `searchVia` shows a search input (themed `searchInput`).
+   */
+  searchFields?: readonly string[];
+  /**
+   * Also match the search against a child table and keep the rows its
+   * matches point to; see `useBifrostTable`'s `searchVia`. When the child
+   * read is truncated or fails, the toolbar says so (themed `searchNotice`)
+   * and `renderToolbar` receives `search.truncated` / `search.error`.
+   */
+  searchVia?: SearchViaConfig;
+  /** Placeholder of the toolbar search input. Defaults to "Search". */
+  searchPlaceholder?: string;
+  /** Milliseconds between the last keystroke and the search query. Defaults to 300. */
+  searchDebounceMs?: number;
+}
+
+/** What `BifrostTable`'s `renderToolbar` receives. */
+export interface TableToolbarActions<T = Record<string, unknown>> {
+  export: () => void;
+  expandAll: () => void;
+  collapseAll: () => void;
+  /** The rows checked in a `selectable` table (across pages). */
+  selectedRows: T[];
+  clearSelection: () => void;
+  search: {
+    /** The search input's current text. */
+    value: string;
+    /** Sets the search text; the query follows after the debounce. */
+    setSearch: (value: string) => void;
+    /** `searchVia` read more child matches than it could use; narrow the search. */
+    truncated: boolean;
+    /** The `searchVia` child read failed; only `searchFields` were searched. */
+    error: Error | null;
+  };
 }
 
 export function BifrostTable<T = Record<string, unknown>>(
@@ -998,11 +1276,19 @@ export function BifrostTable<T = Record<string, unknown>>(
     onRowUpdate,
     onSaveError,
     exportable = false,
-    expandable = false,
+    expandable: expandableProp = false,
     childQuery,
     renderExpandedRow,
     onRowClick,
     rowActions,
+    groupBy,
+    selectable = false,
+    rowActionsMenu,
+    defaultExpanded = false,
+    searchFields,
+    searchVia,
+    searchPlaceholder = 'Search',
+    searchDebounceMs,
     rowKey = 'id',
     pagination: paginationConfig,
     defaultSort,
@@ -1022,6 +1308,8 @@ export function BifrostTable<T = Record<string, unknown>>(
     renderToolbar,
     ...bifrostOptions
   } = props;
+
+  const expandable = expandableProp || defaultExpanded;
 
   // An editable table with no write handler renders a working-looking input
   // whose contents go nowhere — the user believes the edit saved. Refuse the
@@ -1059,12 +1347,109 @@ export function BifrostTable<T = Record<string, unknown>>(
     autoSave,
     onRowUpdate,
     onSaveError,
+    searchFields,
+    searchVia,
+    searchDebounceMs,
     ...bifrostOptions,
   });
 
-  const baseColumns = expandable
+  const [searchText, setSearchText] = useState('');
+  const { setSearch: setDebouncedSearch } = table.search;
+  const setSearch = useCallback(
+    (value: string) => {
+      setSearchText(value);
+      setDebouncedSearch(value);
+    },
+    [setDebouncedSearch],
+  );
+  const searchable = Boolean(searchFields?.length || searchVia);
+
+  // Open each row's children the first time the row is seen; a row the user
+  // collapsed afterwards is not reopened when the data refetches.
+  const seenForExpansionRef = useRef<Set<string>>(new Set());
+  const { expansion } = table;
+  useEffect(() => {
+    if (!defaultExpanded) return;
+    const fresh: Array<[string, Record<string, unknown>]> = [];
+    for (const row of table.data) {
+      const record = row as Record<string, unknown>;
+      const id = rowIdentity(record, rowKey);
+      if (!seenForExpansionRef.current.has(id)) {
+        seenForExpansionRef.current.add(id);
+        fresh.push([id, record]);
+      }
+    }
+    if (fresh.length === 0) return;
+    expansion.expandAll([
+      ...expansion.expandedRows,
+      ...fresh.map(([id]) => id),
+    ]);
+    if (childQuery) {
+      for (const [id, record] of fresh) expansion.fetchChildData(id, record);
+    }
+  }, [defaultExpanded, table.data, rowKey, childQuery, expansion]);
+
+  const { selectedRows, toggleRow, selectAll, clearSelection } =
+    table.selection;
+  const isSelected = useCallback(
+    (row: T) =>
+      selectedRows.some((selected) =>
+        sameRowKey(
+          selected as Record<string, unknown>,
+          row as Record<string, unknown>,
+          rowKey,
+        ),
+      ),
+    [selectedRows, rowKey],
+  );
+  const pageSelectedCount = selectable
+    ? table.data.filter(isSelected).length
+    : 0;
+  const allPageSelected =
+    table.data.length > 0 && pageSelectedCount === table.data.length;
+  const toggleSelectAll = useCallback(() => {
+    if (allPageSelected) {
+      // Deselect this page only; rows checked on other pages stay checked.
+      selectAll(
+        selectedRows.filter(
+          (selected) =>
+            !table.data.some((row) =>
+              sameRowKey(
+                row as Record<string, unknown>,
+                selected as Record<string, unknown>,
+                rowKey,
+              ),
+            ),
+        ),
+      );
+    } else {
+      selectAll([
+        ...selectedRows,
+        ...table.data.filter((row) => !isSelected(row)),
+      ]);
+    }
+  }, [
+    allPageSelected,
+    selectAll,
+    selectedRows,
+    table.data,
+    isSelected,
+    rowKey,
+  ]);
+  const rowSelection = useMemo(
+    () => (selectable ? { isSelected, toggle: toggleRow } : undefined),
+    [selectable, isSelected, toggleRow],
+  );
+  const rowActionsMenuLabel = rowActionsMenu
+    ? (typeof rowActionsMenu === 'object' && rowActionsMenu.label) || 'Actions'
+    : undefined;
+
+  const withExpand = expandable
     ? [{ field: '__expand', header: '', width: 40 } as ColumnConfig, ...columns]
     : columns;
+  const baseColumns = selectable
+    ? [{ field: SELECT_FIELD, header: '' } as ColumnConfig, ...withExpand]
+    : withExpand;
 
   const visibleColumns =
     rowActions && rowActions.length > 0
@@ -1107,8 +1492,15 @@ export function BifrostTable<T = Record<string, unknown>>(
 
   const showPagination = table.data.length > 0 || table.pagination.page > 0;
   const showToolbar =
+    searchable ||
+    (selectable && selectedRows.length > 0) ||
     (exportable && table.data.length > 0) ||
     (expandable && table.data.length > 0);
+  const searchNotice = table.search.viaError
+    ? `Related search unavailable: ${table.search.viaError.message}`
+    : table.search.truncated
+      ? 'Too many related matches: some rows may be missing. Narrow the search.'
+      : null;
 
   return (
     <TableThemeContext.Provider value={themeContextValue}>
@@ -1129,6 +1521,14 @@ export function BifrostTable<T = Record<string, unknown>>(
             export: handleExport,
             expandAll: handleExpandAll,
             collapseAll: handleCollapseAll,
+            selectedRows,
+            clearSelection,
+            search: {
+              value: searchText,
+              setSearch,
+              truncated: table.search.truncated,
+              error: table.search.viaError,
+            },
           })
         ) : showToolbar ? (
           <div
@@ -1139,6 +1539,32 @@ export function BifrostTable<T = Record<string, unknown>>(
               gap: '8px',
             }}
           >
+            {searchable && (
+              <input
+                type="search"
+                role="searchbox"
+                aria-label={searchPlaceholder}
+                placeholder={searchPlaceholder}
+                style={theme.searchInput}
+                value={searchText}
+                onChange={(e) => setSearch(e.target.value)}
+                data-testid="table-search"
+              />
+            )}
+            {searchNotice && (
+              <span
+                role="status"
+                style={theme.searchNotice}
+                data-testid="search-notice"
+              >
+                {searchNotice}
+              </span>
+            )}
+            {selectable && selectedRows.length > 0 && (
+              <span style={theme.searchNotice} data-testid="selection-count">
+                {selectedRows.length} selected
+              </span>
+            )}
             {expandable && table.data.length > 0 && (
               <>
                 <button
@@ -1184,6 +1610,15 @@ export function BifrostTable<T = Record<string, unknown>>(
               columns={visibleColumns}
               sortState={table.sorting.current}
               onSort={table.sorting.toggleSort}
+              selectAll={
+                selectable
+                  ? {
+                      checked: allPageSelected,
+                      indeterminate: pageSelectedCount > 0 && !allPageSelected,
+                      onToggle: toggleSelectAll,
+                    }
+                  : undefined
+              }
             />
           )}
           <tbody>
@@ -1215,6 +1650,9 @@ export function BifrostTable<T = Record<string, unknown>>(
                 renderCell={renderCell}
                 renderExpandedRow={renderExpandedRow}
                 editing={table.editing}
+                groupBy={groupBy}
+                selection={rowSelection}
+                rowActionsMenuLabel={rowActionsMenuLabel}
               />
             )}
           </tbody>

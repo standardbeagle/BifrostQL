@@ -33,6 +33,9 @@ export type {
   FilterBuilderProps,
   ExportMenuProps,
   ExportMenuFormat,
+  TableGroupBy,
+  TableToolbarActions,
+  SelectAllControl,
   ThemeName,
   DarkThemeName,
   AnyThemeName,
@@ -129,6 +132,7 @@ export type {
   VirtualScrollState,
   VisibleRange,
   SearchState,
+  SearchViaConfig,
 } from './hooks';
 export {
   buildGraphqlQuery,

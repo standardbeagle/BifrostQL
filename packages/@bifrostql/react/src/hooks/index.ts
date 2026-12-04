@@ -92,4 +92,5 @@ export type {
   VirtualScrollState,
   VisibleRange,
   SearchState,
+  SearchViaConfig,
 } from './use-bifrost-table';

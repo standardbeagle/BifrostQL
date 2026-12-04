@@ -445,7 +445,7 @@ function MemberToolbar({ userId }: { userId: string }) {
 
 ## Build tables with `useBifrostTable` and `BifrostTable`
 
-`useBifrostTable` manages table state without rendering markup: sorting, multi-column filtering, pagination, row selection, expandable rows, column visibility and order, URL sync (`urlSync`, on by default; pass `urlSync: false` to turn it off), client `computed` columns, and `count`/`sum`/`avg`/`min`/`max` aggregates. Use it with your own markup, or render the pre-built `BifrostTable` component (theming, inline editing, CSV export, row actions).
+`useBifrostTable` manages table state without rendering markup: sorting, multi-column filtering, pagination, row selection, expandable rows, column visibility and order, URL sync (`urlSync`, on by default; pass `urlSync: false` to turn it off), client `computed` columns, and `count`/`sum`/`avg`/`min`/`max` aggregates. Use it with your own markup, or render the pre-built `BifrostTable` component (theming, inline editing, CSV export, row actions, grouping, a selection column, server-side search).
 
 Key options: `table`, `columns`, `fields` (defaults to non-computed column fields), `rowKey` (defaults to `'id'`; pass every column in key order such as `['order_id', 'line_no']` for composite primary keys; a `rowKey` you pass is always selected, even when no column shows it, while the `'id'` default is selected only when a column or `fields` names it), `pagination` (`{ pageSize: 25, pageSizeOptions }`), `defaultSort`, `defaultFilter`, `filter` (controlled), `multiSort` (default `false`), `urlSync`, `editable` (default `'auto'`), `identity`, `validateSchema` (default `true`), `onRowUpdate`, `onBatchSave`, `aggregates`, `expandable`, and `childQuery`.
 
@@ -513,6 +513,65 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
   ]}
 />
 ```
+
+### Group, select, menus and default expansion
+
+`BifrostTable` takes four layout props, each styled by its own `TableTheme` key:
+
+| Prop | What it renders | Theme keys |
+|---|---|---|
+| `groupBy={{ field, renderGroup? }}` | A full-width group row each time `field`'s value changes from the row before. `renderGroup(value, rows)` receives the group value and the run of rows it heads on this page; it defaults to the value. Rows are not reordered, so sort by the field (`defaultSort`) for one group per value. | `groupRow` |
+| `selectable` | A checkbox column first, with a select-all checkbox for the page (indeterminate when only some rows are checked). The selection is `useBifrostTable`'s `selection` and survives paging. `renderToolbar` receives `selectedRows` and `clearSelection` for bulk actions. | `selectCell` |
+| `rowActionsMenu` | Each row's `rowActions` in one dropdown instead of inline buttons. `true` labels the button "Actions"; `{ label }` changes it. The menu closes on a choice, on Escape and on a click outside. | `actionMenu`, `actionMenuItem` |
+| `defaultExpanded` | Every row's child rows open when the row first loads, fetched through `childQuery`. Implies `expandable`. A row the user collapses stays collapsed when the data refetches. | (existing expansion keys) |
+
+```tsx
+<BifrostTable
+  table="orders"
+  columns={columns}
+  defaultSort={[{ field: 'status', direction: 'asc' }]}
+  groupBy={{ field: 'status', renderGroup: (status, rows) => `${status} (${rows.length})` }}
+  selectable
+  rowActionsMenu
+  rowActions={[{ label: 'Cancel', permission: 'update', onClick: cancel }]}
+  renderToolbar={({ selectedRows, clearSelection }) => (
+    <button disabled={selectedRows.length === 0} onClick={() => archive(selectedRows).then(clearSelection)}>
+      Archive {selectedRows.length}
+    </button>
+  )}
+/>
+```
+
+### Search, including a related table
+
+`searchFields` matches the search term against the table's own columns (`_contains`, any of them) on the server. `searchVia` also matches it against a child table and keeps the rows that a matching child row points to. Either one shows a search input in `BifrostTable`'s toolbar (theme key `searchInput`); with the hook, call `search.setSearch(term)`. The term is debounced (`searchDebounceMs`, default 300) and a new term returns the table to its first page.
+
+```tsx
+// Find a client by its own name, or by any of its contacts' names or emails.
+<BifrostTable
+  table="clients"
+  columns={columns}
+  rowKey="client_no"
+  searchFields={['name']}
+  searchVia={{ table: 'contacts', fields: ['name', 'email'], key: 'client_id' }}
+/>
+```
+
+For each term, the table first reads the child table's `key` column for the rows matching `fields`, then filters itself with
+
+```js
+// The $filter variable of the table read
+{ or: [{ name: { _contains: "ann" } }, { client_no: { _in: [7, 3] } }] }
+```
+
+Both branches are plain column filters, so the whole search runs on the server and paging and `totalRows` stay correct.
+
+- **Parent key.** The `_in` branch filters the table's `rowKey`, whatever it is named (`client_no` above, not `id`). A composite `rowKey` cannot be matched by one child column, so `searchVia` throws at render unless you name a single parent column with `parentKey` (for example a unique `client_uid` that the child's `key` refers to). It never falls back to the first column of the key.
+- **Keys.** The child keys are de-duplicated and nulls are dropped. When no child row matches, the `_in` branch is left out; an empty `_in: []` is never sent. With no `searchFields` and no child match, the search matches no rows.
+- **Truncation.** The child read selects only `key` and asks for `limit + 1` rows (`limit` defaults to 1000; the server's `max-query-rows` ceiling also caps it). If the extra row comes back, or the server counts more matches than it returned, `search.truncated` is `true`: some rows that match only through a child may be missing. `BifrostTable` then shows "Too many related matches" in the toolbar (theme key `searchNotice`), and `renderToolbar` receives it as `search.truncated`.
+- **Stale answers.** Each term is its own query, so a slow answer for an older term never replaces a newer one: a read whose term is no longer current is aborted. While the child read for a new term is in flight, the table keeps showing the previous search, so the own-field half and the child half of the filter always describe the same term.
+- **Errors.** If the child read fails, the table searches its own fields only and exposes the error as `search.viaError` (`search.error` in `renderToolbar`); `BifrostTable` says so in the toolbar.
+- The search filter always goes to the server, even with `clientSideFilter` on, because the child keys exist only there. It is combined with the table's other filters by `and`.
 
 ## A ready-made editor
 

@@ -8,6 +8,8 @@ import {
   resolveUrlSyncConfig,
 } from '../utils/table-option-resolvers';
 import { mergeFiltersForQuery } from '../utils/table-client-ops';
+import { andFilters } from '../utils/table-search';
+import { useTableSearchFilter } from './internal/use-table-search-filter';
 import { resolveAllowedPageSizes } from '../utils/page-size';
 import { useTableA11y } from './internal/use-table-a11y';
 import { useTableColumnManagement } from './internal/use-table-column-management';
@@ -112,6 +114,8 @@ export function useBifrostTable<T = Record<string, unknown>>(
     breakpoints: breakpointsProp,
     virtualScroll: virtualScrollConfig,
     searchDebounceMs = 300,
+    searchFields,
+    searchVia,
     ...bifrostOptions
   } = options;
 
@@ -173,10 +177,30 @@ export function useBifrostTable<T = Record<string, unknown>>(
   const serverSort =
     !clientSortConfig.enabled && sort.length > 0 ? sort : undefined;
 
+  const {
+    term: searchTerm,
+    via,
+    searchFilter,
+  } = useTableSearchFilter({
+    searchDebounceMs,
+    searchFields,
+    searchVia,
+    rowKey: rowKeyProp,
+    setPage: queryState.pagination.setPage,
+  });
+
   const serverFilter = useMemo(() => {
-    if (clientFilterConfig.enabled) return undefined;
-    return mergeFiltersForQuery(debouncedFilters, compoundFilter);
-  }, [debouncedFilters, compoundFilter, clientFilterConfig.enabled]);
+    const own = clientFilterConfig.enabled
+      ? undefined
+      : mergeFiltersForQuery(debouncedFilters, compoundFilter);
+    // The search always runs on the server: searchVia's keys exist only there.
+    return andFilters(own, searchFilter);
+  }, [
+    debouncedFilters,
+    compoundFilter,
+    clientFilterConfig.enabled,
+    searchFilter,
+  ]);
 
   // The internal fetch runs in the untyped field-name space: sort/filter state
   // also carries computed-column keys that are not on the row type. The row
@@ -313,9 +337,11 @@ export function useBifrostTable<T = Record<string, unknown>>(
   });
 
   const search = useTableSearch({
-    searchDebounceMs,
+    term: searchTerm,
     isLoading: queryResult.isLoading,
     dataLength: dataWithComputed.length,
+    truncated: via.truncated,
+    viaError: via.error,
   });
 
   return {

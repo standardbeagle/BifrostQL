@@ -42,8 +42,39 @@ the call-site update it requires.
   each column's rules in the same `_dbSchema` read. Code that builds a
   `UsePolicyResult` by hand (a test double) must add `rules`; code that
   reads the policy query from the cache by its text must use the new text.
+- **`TableTheme` has six new required keys**: `groupRow`, `selectCell`,
+  `actionMenu`, `actionMenuItem`, `searchInput` and `searchNotice`. Every
+  built-in theme and `createBifrostTheme` fill them; a theme object built by
+  hand and passed as `customTheme` must add them (or build from
+  `createBifrostTheme` and override). `themeOverrides` is unaffected.
+- **`SearchState` has `truncated` and `viaError`.** Code that builds a
+  `SearchState` by hand must add them.
 
 ### Added
+
+- **`BifrostTable` layout props.** `groupBy={{ field, renderGroup }}` puts a
+  full-width group row before each run of rows sharing `field`'s value;
+  `selectable` adds a checkbox column with a page select-all over
+  `useBifrostTable`'s selection, and `renderToolbar` now receives
+  `selectedRows` and `clearSelection`; `rowActionsMenu` shows `rowActions`
+  in one dropdown (closes on a choice, Escape or an outside click);
+  `defaultExpanded` opens each row's child rows on first load and leaves a
+  row the user collapsed collapsed. Themed by the new `TableTheme` keys.
+- **Server-side search with `searchFields` and `searchVia`**, on
+  `useBifrostTable` and `BifrostTable` (which adds a toolbar search input
+  and a `searchDebounceMs` prop). `searchFields` matches the term against
+  the table's own columns. `searchVia: { table, fields, key }` also reads
+  the `key` of child rows matching the term and filters with
+  `or: [<own fields>, { <rowKey>: { _in: keys } }]`, so paging stays on
+  the server. Keys are de-duplicated and an empty `_in` is never sent. The
+  child read asks for `limit + 1` rows (default 1000), and
+  `search.truncated` reports when matches may be missing (also when the
+  server's row ceiling clamped the read); `BifrostTable` says so in the
+  toolbar. A composite `rowKey` needs `parentKey` (it throws at render
+  otherwise). Each term is its own query, so a slow older answer never
+  replaces a newer one, and the table keeps the previous search until the
+  new term's keys arrive. A failed child read falls back to own fields and
+  sets `search.viaError`. A new search returns to the first page.
 
 - **Client-side validation from `_dbSchema`.** `validateRow(rules, row,
   mode)` checks a row against the rules the server publishes per column

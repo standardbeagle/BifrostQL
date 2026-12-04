@@ -30,6 +30,18 @@ export interface TableTheme {
   childLoadingIndicator: CSSProperties;
   toolbar: CSSProperties;
   toolbarButton: CSSProperties;
+  /** The cell of a `groupBy` group row, spanning every column. */
+  groupRow: CSSProperties;
+  /** The checkbox cells of the `selectable` column, header and body. */
+  selectCell: CSSProperties;
+  /** The `rowActionsMenu` dropdown panel. */
+  actionMenu: CSSProperties;
+  /** One action in the `rowActionsMenu` dropdown. */
+  actionMenuItem: CSSProperties;
+  /** The toolbar search input (`searchFields` / `searchVia`). */
+  searchInput: CSSProperties;
+  /** The toolbar notice when a `searchVia` search is truncated or failed. */
+  searchNotice: CSSProperties;
 }
 
 export interface ThemeTokens {
@@ -235,6 +247,60 @@ function buildThemeFromTokens(tokens: Required<ThemeTokens>): TableTheme {
       cursor: 'pointer',
       fontSize: '12px',
       color: tokens.buttonColor,
+    },
+    groupRow: {
+      padding: tokens.padding,
+      backgroundColor: tokens.stripedBg,
+      color: tokens.headerColor,
+      fontWeight: 600,
+      borderBottom: `1px solid ${tokens.headerBorderColor}`,
+    },
+    selectCell: {
+      width: '36px',
+      padding: '0 8px',
+      textAlign: 'center',
+      verticalAlign: 'middle',
+    },
+    actionMenu: {
+      position: 'absolute',
+      right: 0,
+      top: '100%',
+      zIndex: 10,
+      minWidth: '140px',
+      padding: '4px 0',
+      backgroundColor: tokens.surfaceBg,
+      border: `1px solid ${tokens.borderColor}`,
+      borderRadius: tokens.borderRadius,
+      boxShadow:
+        tokens.shadow !== 'none'
+          ? tokens.shadow
+          : '0 4px 12px rgba(0, 0, 0, 0.12)',
+      display: 'flex',
+      flexDirection: 'column',
+    },
+    actionMenuItem: {
+      padding: '6px 12px',
+      border: 'none',
+      background: 'none',
+      textAlign: 'left',
+      cursor: 'pointer',
+      fontSize: tokens.fontSize,
+      color: tokens.bodyColor,
+    },
+    searchInput: {
+      flex: '1 1 auto',
+      maxWidth: '320px',
+      padding: '4px 8px',
+      border: `1px solid ${tokens.buttonBorder}`,
+      borderRadius: tokens.borderRadius,
+      fontSize: tokens.fontSize,
+      color: tokens.bodyColor,
+      background: tokens.bodyBg,
+    },
+    searchNotice: {
+      fontSize: '12px',
+      color: tokens.mutedColor,
+      alignSelf: 'center',
     },
   };
 }

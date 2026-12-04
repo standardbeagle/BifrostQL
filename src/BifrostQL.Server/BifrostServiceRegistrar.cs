@@ -610,8 +610,13 @@ namespace BifrostQL.Server
                     new KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>(bearer.MapperIssuer!, bearerMapper),
                 });
 
+            // JwtSettings:SignOutPath / SignOutOfProvider: the OIDC login's sign-out route. Parsed
+            // whenever the section is bound; UseBifrostQL maps it when the settings are registered.
+            var signOut = jwtConfig is null ? null : BifrostQL.Server.Auth.OidcSignOutSettings.FromConfiguration(jwtConfig);
+
             if (isAuthEnabled && jwtConfig is not null)
             {
+                services.AddSingleton(signOut!);
                 var scopes = new HashSet<string>() { "openid" };
                 foreach (var scope in (jwtConfig["Scopes"] ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {

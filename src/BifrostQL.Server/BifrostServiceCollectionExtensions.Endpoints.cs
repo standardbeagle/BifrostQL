@@ -23,7 +23,9 @@ namespace BifrostQL.Server
 
         /// <summary>
         /// Maps all registered BifrostQL database endpoints to their configured paths.
-        /// Call after AddBifrostEndpoints in the service configuration.
+        /// Call after AddBifrostEndpoints in the service configuration. With auth enabled and
+        /// <c>JwtSettings</c> bound, it also maps the OIDC login's sign-out route,
+        /// <c>POST {JwtSettings:SignOutPath}</c> (default <c>/auth/logout</c>).
         /// </summary>
         public static IApplicationBuilder UseBifrostEndpoints(this IApplicationBuilder app)
         {
@@ -36,7 +38,10 @@ namespace BifrostQL.Server
             // pipeline ordering — the previous single aggregate toggle let a DisableAuth=false
             // endpoint serve anonymous traffic depending on order.
             if (options.IsUsingAuth)
+            {
                 app.UseAuthentication().UseCookiePolicy();
+                BifrostQL.Server.Auth.OidcSignOutEndpoint.MapIfConfigured(app);
+            }
 
             foreach (var endpoint in options.Endpoints)
             {

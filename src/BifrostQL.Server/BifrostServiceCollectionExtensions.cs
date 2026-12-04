@@ -42,7 +42,9 @@ namespace BifrostQL.Server
         /// <see cref="BifrostAuthGateScope.BifrostRoutes"/> gates only the GraphQL endpoint and
         /// the playground, so the host's other routes keep whatever authorization they declare.
         /// Choosing <c>BifrostRoutes</c> widens what an anonymous caller reaches: every host route
-        /// must then carry its own authorization.
+        /// must then carry its own authorization. With auth enabled and <c>JwtSettings</c> bound, it
+        /// also maps the OIDC login's sign-out route, <c>POST {JwtSettings:SignOutPath}</c> (default
+        /// <c>/auth/logout</c>), ahead of the login gate.
         /// </summary>
         public static IApplicationBuilder UseBifrostQL(this IApplicationBuilder app, BifrostAuthGateScope gateScope)
         {
@@ -54,6 +56,10 @@ namespace BifrostQL.Server
             var gateAllRoutes = gateScope == BifrostAuthGateScope.AllRoutes;
 
             app.IfFluent(useAuth, a => a.UseAuthentication().UseCookiePolicy());
+            // The OIDC login's sign-out route sits ahead of the login gate: an expired session can
+            // still sign out, and is never sent to the provider's login first.
+            if (useAuth)
+                BifrostQL.Server.Auth.OidcSignOutEndpoint.MapIfConfigured(app);
             app.IfFluent(useAuth && gateAllRoutes, a => a.UseUiAuth());
             // BifrostRoutes: the playground keeps the interactive login redirect, matched on its
             // exact path (it defaults to "/", which a prefix match would turn into every route).

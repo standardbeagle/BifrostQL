@@ -413,6 +413,40 @@ When the provider sends an `email_verified` claim that is not `true`, the mapped
 
 The mapper is selected by the id_token's `iss` claim. ASP.NET's OpenIdConnect handler deletes `iss` from the signed-in principal by default; the handler BifrostQL registers from `JwtSettings` keeps it so the mapper can run. A host that registers its own `AddOpenIdConnect` handler and wants a mapper to run on it must do the same with `options.ClaimActions.Remove("iss")`.
 
+### 3. Signing out
+
+With auth on and `JwtSettings` present, `UseBifrostQL()` (and `UseBifrostEndpoints()`) maps a sign-out route for the OIDC login at `JwtSettings:SignOutPath`, default `/auth/logout`, ahead of the login gate:
+
+```json
+{
+  "JwtSettings": {
+    "SignOutPath": "/auth/logout",
+    "SignOutOfProvider": false
+  }
+}
+```
+
+| Request | Answer |
+|---|---|
+| `POST` with `Content-Type: application/json` (no body is read) | Ends the login cookie and returns `204`. |
+| The same, with `SignOutOfProvider: true` | Ends the login cookie and returns `200` with `{"redirect": "<end-session URL>"}`. Navigate the browser there; the provider ends its own session and sends the browser back through `/signout-callback-oidc` to `/`. A provider that publishes no `end_session_endpoint` (Google publishes none) gets `204` and a logged warning: only the BifrostQL cookie ends. |
+| Any other method | `405`. |
+| A `POST` with any other content type | `415`, and nothing is signed out. |
+
+The JSON requirement is the CSRF guard every local-auth `POST` uses: a cross-site form can post, but it cannot send `application/json` without a CORS preflight. It is also why the end-session URL comes back in the body: a page signs out with `fetch`, which cannot follow a cross-origin redirect.
+
+```js
+const res = await fetch('/auth/logout', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  credentials: 'same-origin',
+});
+if (res.status === 200) window.location.assign((await res.json()).redirect);
+else window.location.assign('/');
+```
+
+`SignOutPath` must start with `/`, and `SignOutOfProvider` must be `true` or `false`; any other value stops startup with an `InvalidOperationException` naming the key. When local auth (`AddBifrostLocalAuth`) uses the same path for its `LogoutPath`, BifrostQL maps nothing there and local auth's logout (which also revokes the server-side session) handles it; that collision with `SignOutOfProvider: true` stops startup, because local auth's logout never reaches the provider. A host route at the sign-out path mounted after `UseBifrostQL()` is no longer reached: move it, or set `SignOutPath`.
+
 ### Onboarding path: start local, add OIDC later by configuration
 
 A self-hosted deployment can start with local DB-backed login and add Google or Microsoft 365 login later in configuration without rewriting its authorization rules.

@@ -108,7 +108,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
 
         var result = await UndoAsync(changeSet);
 
-        result.Should().Be(new DeferredUndoResult(changeSet, 0, 1, false));
+        ShouldBe(result, changeSet, 0, Conflict("clients", 1, BifrostExecutionError.ConflictCode));
         (await CountAsync("clients", "id = 1 AND note = 'edited'")).Should().Be(1, "a row edited since the import is kept");
         (await StateAsync(changeSet)).Should().Be("partial");
     }
@@ -142,7 +142,60 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await CountAsync("clients", "id = 1 AND note IS NULL AND region IS NULL AND name = 'Acme'")).Should().Be(1);
     }
 
+    // ---- A database refusal is a conflict row with its reason, and the undo goes on ----
+
+    [SkippableFact]
+    public async Task UndoDelete_OfAProjectWhoseClientIsGone_IsAForeignKeyConflict_AndTheRestIsUndone()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO clients (id, name) VALUES (1, 'Acme'), (2, 'Globex')");
+        await ExecAsync("INSERT INTO projects (id, client_id, name) VALUES (1, 1, 'p1'), (2, 2, 'p2')");
+        // Project 1 is deleted last, so its restore replays first and is refused first.
+        var changeSet = await BatchAsync("projects", Delete(2), Delete(1));
+        await ExecAsync("DELETE FROM clients WHERE id = 1");
+
+        var result = await UndoAsync(changeSet);
+
+        ShouldBe(result, changeSet, 1, Conflict("projects", 1, BifrostExecutionError.ForeignKeyViolationCode));
+        (await CountAsync("projects", "id = 2 AND client_id = 2")).Should().Be(1, "the undo went on after the refusal");
+        (await CountAsync("projects", "id = 1")).Should().Be(0);
+        (await StateAsync(changeSet)).Should().Be("partial");
+    }
+
+    [SkippableFact]
+    public async Task UndoInsert_OfAClientThatNowHasProjects_IsAForeignKeyConflict_AndTheRestIsUndone()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        // Client 1 is imported last, so its delete replays first.
+        var changeSet = await BatchAsync("clients",
+            Insert(new() { ["id"] = 2, ["name"] = "Globex" }),
+            Insert(new() { ["id"] = 1, ["name"] = "Acme" }));
+        await ExecAsync("INSERT INTO projects (id, client_id, name) VALUES (10, 1, 'started since the import')");
+
+        var result = await UndoAsync(changeSet);
+
+        ShouldBe(result, changeSet, 1, Conflict("clients", 1, BifrostExecutionError.ForeignKeyViolationCode));
+        (await CountAsync("clients", "id = 1")).Should().Be(1);
+        (await CountAsync("clients", "id = 2")).Should().Be(0, "the undo went on after the refusal");
+        (await CountAsync("projects", "id = 10")).Should().Be(1);
+        (await StateAsync(changeSet)).Should().Be("partial");
+    }
+
     // ---- helpers ----
+
+    protected DeferredUndoConflict Conflict(string table, long id, string reason)
+        => new($"{TableSchema}.{table}", $"{{\"id\":{id}}}", reason);
+
+    protected static void ShouldBe(DeferredUndoResult result, long changeSet, int undone, params DeferredUndoConflict[] conflicts)
+    {
+        result.ChangeSetId.Should().Be(changeSet);
+        result.UndoneRows.Should().Be(undone);
+        result.ConflictRows.Should().Be(conflicts.Length);
+        result.Conflicts.Should().Equal(conflicts);
+        result.AlreadyUndone.Should().BeFalse();
+    }
+
+    protected static MutationBatchAction Delete(long id) => new(MutationIntentAction.Delete, new Dictionary<string, object?> { ["id"] = id });
 
     protected static MutationIntent Insert(string table, Dictionary<string, object?> data) => new()
     {

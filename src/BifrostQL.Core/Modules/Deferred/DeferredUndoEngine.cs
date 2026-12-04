@@ -81,7 +81,7 @@ public sealed class DeferredUndoEngine
             throw new BifrostExecutionError("The deferred change set is not available for undo.");
 
         var undone = 0;
-        var conflicts = 0;
+        var conflicts = new List<DeferredUndoConflict>();
         foreach (var delta in await LoadDeltasAsync(changeSetId, cancellationToken))
         {
             // Renew the claim before each inverse; a runner that lost it stops here rather
@@ -101,19 +101,39 @@ public sealed class DeferredUndoEngine
                 if (result.AffectedRows == 1)
                     undone++;
                 else
-                    conflicts++;
+                    conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ConflictCode));
             }
-            catch (BifrostExecutionError error) when (string.Equals(error.ErrorCode, "CONFLICT", StringComparison.Ordinal))
+            catch (BifrostExecutionError error) when (IsRowRefusal(error.ErrorCode))
             {
-                conflicts++;
+                // The step's own transaction rolled back; the row keeps its current state.
+                conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, error.ErrorCode!));
             }
         }
 
         claim = await RenewClaimAsync(changeSetId, claim, cancellationToken);
         await SettleHeldEventsAsync(changeSetId, cancellationToken);
-        await SetStateAsync(changeSetId, conflicts == 0 ? Undone : Partial, claim, cancellationToken);
-        return new DeferredUndoResult(changeSetId, undone, conflicts, false);
+        await SetStateAsync(changeSetId, conflicts.Count == 0 ? Undone : Partial, claim, cancellationToken);
+        return new DeferredUndoResult(changeSetId, undone, conflicts.Count, false) { Conflicts = conflicts };
     }
+
+    /// <summary>
+    /// The error codes that refuse one row's inverse: the database or a rule said no to THIS
+    /// row, and asking again gets the same answer until someone changes the data. Such a step is
+    /// recorded as a conflict and the undo goes on to the next delta, ending <c>partial</c>.
+    /// Every other failure (database unreachable, statement timeout, an unclassified database
+    /// error, a malformed delta, cancellation) is not about the row: it propagates, the set stays
+    /// <c>undoing</c>, and a later call resumes it. Before, only <c>CONFLICT</c> counted, so a
+    /// foreign key that now has children, a check or a trigger refusal stopped the undo midway
+    /// after earlier steps had committed, and every resume stopped on the same row again.
+    /// </summary>
+    internal static bool IsRowRefusal(string? errorCode) => errorCode is
+        BifrostExecutionError.ConflictCode
+        or BifrostExecutionError.ForeignKeyViolationCode
+        or BifrostExecutionError.CheckViolationCode
+        or BifrostExecutionError.ExclusionViolationCode
+        or BifrostExecutionError.ValidationFailedCode
+        or BifrostExecutionError.AccessDeniedCode
+        or BifrostExecutionError.InvalidValueCode;
 
     private MutationIntent ToInverseIntent(Delta delta, IDictionary<string, object?> userContext)
     {
@@ -403,4 +423,35 @@ public sealed class DeferredUndoEngine
     private sealed record Delta(string Table, string Pk, string Op, string InverseOp, string? BeforeImage, string? AfterImage);
 }
 
-public sealed record DeferredUndoResult(long ChangeSetId, int UndoneRows, int ConflictRows, bool AlreadyUndone);
+public sealed record DeferredUndoResult(long ChangeSetId, int UndoneRows, int ConflictRows, bool AlreadyUndone)
+{
+    /// <summary>
+    /// One entry per row the undo left in place, newest write first. Its count is
+    /// <see cref="ConflictRows"/>.
+    /// </summary>
+    public IReadOnlyList<DeferredUndoConflict> Conflicts { get; init; } = Array.Empty<DeferredUndoConflict>();
+
+    /// <summary>Value equality, <see cref="Conflicts"/> compared entry by entry.</summary>
+    public bool Equals(DeferredUndoResult? other)
+        => other is not null
+           && ChangeSetId == other.ChangeSetId
+           && UndoneRows == other.UndoneRows
+           && ConflictRows == other.ConflictRows
+           && AlreadyUndone == other.AlreadyUndone
+           && Conflicts.SequenceEqual(other.Conflicts);
+
+    public override int GetHashCode() => HashCode.Combine(ChangeSetId, UndoneRows, ConflictRows, AlreadyUndone, Conflicts.Count);
+}
+
+/// <summary>
+/// A row an undo left in place, and why.
+/// </summary>
+/// <param name="Table">The row's table, schema-qualified, as the change set recorded it.</param>
+/// <param name="Key">The row's primary key as the change set recorded it: a JSON object of key column to value.</param>
+/// <param name="Reason">The <see cref="BifrostExecutionError.ErrorCode"/> that refused the row's
+/// inverse: <c>CONFLICT</c> (the row changed since the write, is gone, is out of the caller's scope,
+/// or a unique key now collides), <c>FOREIGN_KEY_VIOLATION</c> (other rows still reference it, or
+/// it references a row that is gone), <c>CHECK_VIOLATION</c>, <c>EXCLUSION_VIOLATION</c>,
+/// <c>VALIDATION_FAILED</c> (a trigger's listed refusal or a write rule), <c>ACCESS_DENIED</c> or
+/// <c>INVALID_VALUE</c>.</param>
+public sealed record DeferredUndoConflict(string Table, string Key, string Reason);

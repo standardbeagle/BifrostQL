@@ -197,7 +197,10 @@ namespace BifrostQL.Core.Schema
                 }
                 builder.AppendLine("}");
                 if (model.Tables.Any(table => Modules.Deferred.DeferredConfig.FromTable(table).IsDeferrable))
-                    builder.AppendLine("type DeferredUndoResult { changeSetId: ID! undoneRows: Int! conflictRows: Int! alreadyUndone: Boolean! }");
+                {
+                    builder.AppendLine("type DeferredUndoResult { changeSetId: ID! undoneRows: Int! conflictRows: Int! alreadyUndone: Boolean! conflicts: [DeferredUndoConflict!]! }");
+                    builder.AppendLine("type DeferredUndoConflict { table: String! key: String! reason: String! }");
+                }
             }
 
             foreach (var generator in tableGenerators)

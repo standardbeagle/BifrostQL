@@ -250,6 +250,7 @@ mutation {
     undoneRows
     conflictRows
     alreadyUndone
+    conflicts { table key reason }
   }
 }
 ```
@@ -261,7 +262,8 @@ mutation {
       "changeSetId": "42",
       "undoneRows": 1,
       "conflictRows": 0,
-      "alreadyUndone": false
+      "alreadyUndone": false,
+      "conflicts": []
     }
   }
 }
@@ -298,6 +300,53 @@ token: every write through BifrostQL advances it, but a direct SQL `UPDATE` that
 unchanged is not seen. Have such writers advance the token, or use a database-managed token
 such as a SQL Server `rowversion`.
 
+### Conflicts and refusals
+
+An undo never stops at a row it cannot reverse. It leaves that row as it is, records it, and
+goes on to the next one. Each row's inverse runs in its own transaction, so a refused row is
+rolled back alone and the rows already undone stay undone. A set with any such row ends
+`partial`, and each row appears in `conflicts` with the code that refused it:
+
+| `reason` | The row's inverse was refused because |
+|---|---|
+| `CONFLICT` | The row changed since the write (its concurrency token moved), is gone, is outside the caller's tenant or policy scope, or a re-inserted row collides with a unique key |
+| `FOREIGN_KEY_VIOLATION` | Other rows reference the row an undone insert would delete, or a re-inserted row references one that is gone |
+| `CHECK_VIOLATION` | The restored values break a `CHECK` constraint |
+| `EXCLUSION_VIOLATION` | The restored row overlaps another under an exclusion constraint (PostgreSQL) |
+| `VALIDATION_FAILED` | A trigger refused it with a code listed in `db-error-passthrough` |
+| `ACCESS_DENIED` | The caller may not write the table or the row |
+| `INVALID_VALUE` | A captured value no longer reads as its column's type |
+
+```json
+{
+  "data": {
+    "undo": {
+      "changeSetId": "43",
+      "undoneRows": 11,
+      "conflictRows": 1,
+      "alreadyUndone": false,
+      "conflicts": [
+        { "table": "dbo.clients", "key": "{\"id\":7}", "reason": "FOREIGN_KEY_VIOLATION" }
+      ]
+    }
+  }
+}
+```
+
+`table` is the schema-qualified table and `key` the row's primary key as a JSON object, both
+as the change set recorded them. To reverse a conflicted row, resolve the cause (for example,
+move or remove the rows that reference it) and write the change yourself: a `partial` set is
+not replayed.
+
+A failure that is not about the row stops the undo instead: the database cannot be reached
+(`CONNECTION_FAILED`), a statement timed out (`STATEMENT_TIMEOUT`), the database raised an
+error no narrower code describes (`DATABASE_ERROR`, which includes a trigger whose code is
+not listed in `db-error-passthrough`), or the stored delta is unusable. `undo` answers that
+error and the set stays `undoing`. Call `undo` again once the five-minute claim lease has
+passed: it skips the rows already reversed, meets refused rows again and reports them, and
+finishes the rest. List a trigger's refusal code in `db-error-passthrough` so a refusal ends
+the undo as a conflict rather than stopping it.
+
 ### Change set states and transitions
 
 | State | Meaning | Valid transitions |
@@ -306,12 +355,13 @@ such as a SQL Server `rowversion`.
 | `released` | Parked CDC events were moved to `pending` and `applied_at` was stamped | `released -> undoing` (by `undo`; already-dispatched events receive `compensate` events) |
 | `undoing` | An undo runner holds the lease in `reversed_at` and is replaying inverses newest first | `undoing -> undone` (when `conflictRows == 0`); `undoing -> partial` (when `conflictRows > 0`) |
 | `undone` | Terminal; every delta reversed | None. Calling `undo` again returns `undoneRows: 0`, `conflictRows: 0`, `alreadyUndone: true` without changing state |
-| `partial` | Terminal; at least one delta conflicted or affected zero rows | None. Calling `undo` again fails with `"The deferred change set is not available for undo."` |
+| `partial` | Terminal; at least one row was left in place (see [Conflicts and refusals](#conflicts-and-refusals)) | None. Calling `undo` again fails with `"The deferred change set is not available for undo."` and changes nothing |
 
 Timed release runs only when the model declares an `outbox-table` and that table has the `state` column. Without one, a change set stays `held` after its window passes, and `undo` then fails as expired.
 
 An interrupted undo resumes: the engine probes each delta and skips inverses already
-applied. A `held` change set whose `undo_window_expires_at` has passed fails `undo` with
+applied. A fault on one row interrupts it the same way (see
+[Conflicts and refusals](#conflicts-and-refusals)). A `held` change set whose `undo_window_expires_at` has passed fails `undo` with
 `"The deferred change set undo window has expired."`, while a resumed `undoing` set, a
 `released` set, and a rejected approval hold all proceed.
 
@@ -374,6 +424,7 @@ mutation {
     undoneRows
     conflictRows
     alreadyUndone
+    conflicts { table key reason }
   }
 }
 ```
@@ -385,7 +436,8 @@ mutation {
       "changeSetId": "42",
       "undoneRows": 1,
       "conflictRows": 0,
-      "alreadyUndone": false
+      "alreadyUndone": false,
+      "conflicts": []
     }
   }
 }
@@ -413,6 +465,22 @@ directly.
 | `deferredReviewQueue` | Query | None | `[DeferredReviewItem!]!` | Any table sets `hold-events: until-approved` |
 | `approveDeferredChangeSet` | Mutation | `changeSetId: ID!` | `Boolean!` | Any table sets `hold-events: until-approved` |
 | `rejectDeferredChangeSet` | Mutation | `changeSetId: ID!` | `DeferredUndoResult` | Any table sets `hold-events: until-approved` |
+
+```graphql
+type DeferredUndoResult {
+  changeSetId: ID!
+  undoneRows: Int!
+  conflictRows: Int!          # the length of conflicts
+  alreadyUndone: Boolean!
+  conflicts: [DeferredUndoConflict!]!
+}
+
+type DeferredUndoConflict {
+  table: String!              # schema-qualified, as the change set recorded it
+  key: String!                # the row's primary key, a JSON object
+  reason: String!             # the error code that refused the row's inverse
+}
+```
 
 | Condition | `undo` | `approveDeferredChangeSet` | `rejectDeferredChangeSet` |
 |---|---|---|---|

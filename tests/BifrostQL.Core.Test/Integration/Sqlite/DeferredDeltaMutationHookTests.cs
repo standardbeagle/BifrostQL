@@ -89,7 +89,7 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
             "{\"id\":1,\"name\":\"original\",\"version\":1}", "{\"id\":1,\"name\":\"edited\",\"version\":2}");
         await Exec("UPDATE widgets SET name = 'newer', version = 3 WHERE id = 1");
 
-        (await UndoAsync(43)).Should().Be(new DeferredUndoResult(43, 0, 1, false));
+        ShouldBe(await UndoAsync(43), 43, 0, Conflict(1, BifrostExecutionError.ConflictCode));
         (await ScalarAsync("SELECT name || ':' || version FROM widgets WHERE id = 1")).Should().Be("newer:3");
         (await ScalarAsync("SELECT state FROM change_sets WHERE id = 43")).Should().Be("partial");
     }
@@ -104,7 +104,7 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         await Exec("INSERT INTO change_set_deltas VALUES (441,44,'main.widgets','{\"id\":2}','update','restore','{\"id\":2,\"name\":\"two\",\"version\":1}','{\"id\":2,\"name\":\"two-edited\",\"version\":2}','2026-07-20T00:00:00Z')");
         await Exec("UPDATE widgets SET version = 3 WHERE id = 2");
 
-        (await UndoAsync(44)).Should().Be(new DeferredUndoResult(44, 1, 1, false));
+        ShouldBe(await UndoAsync(44), 44, 1, Conflict(2, BifrostExecutionError.ConflictCode));
         Func<Task> retry = async () => await UndoAsync(44);
         await retry.Should().ThrowAsync<BifrostExecutionError>();
     }
@@ -140,7 +140,7 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
             "{\"id\":1,\"name\":\"first\",\"version\":2}", "{\"id\":1,\"name\":\"second\",\"version\":3}");
 
         (await UndoAsync(50)).Should().Be(new DeferredUndoResult(50, 1, 0, false));
-        (await UndoAsync(49)).Should().Be(new DeferredUndoResult(49, 0, 1, false));
+        ShouldBe(await UndoAsync(49), 49, 0, Conflict(1, BifrostExecutionError.ConflictCode));
         (await ScalarAsync("SELECT name || ':' || version FROM widgets WHERE id = 1")).Should().Be("first:4");
         (await ScalarAsync("SELECT state FROM change_sets WHERE id = 49")).Should().Be("partial");
     }
@@ -513,6 +513,161 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         // Inverses replay newest first: the delete of row 2 ran, the older restore of row 1 did not.
         (await CountAsync("widgets", "id=2")).Should().Be(0, "the newest inverse ran before the claim was lost");
         (await ScalarAsync("SELECT name FROM widgets WHERE id=1")).Should().Be("edited", "the runner stopped before the next inverse");
+    }
+
+    // ---- A refused step is a conflict row with its reason; a server fault stops resumably ----
+
+    /// <summary>
+    /// Change set 96 holds two update deltas: widget 1 (older) and widget 2 (newer). Inverses
+    /// replay newest first, so widget 2's restore runs first. <paramref name="widgetTwoBefore"/>
+    /// is the name widget 2's restore writes back; <c>boom</c> fails the table's CHECK.
+    /// </summary>
+    private async Task SeedTwoRowChangeSetAsync(string widgetTwoBefore = "two")
+    {
+        await Exec("INSERT INTO widgets(id, name, version) VALUES (2, 'two-edited', 2)");
+        await Exec("UPDATE widgets SET name = 'one-edited', version = 2 WHERE id = 1");
+        await Exec("INSERT INTO change_sets (id, state, undo_window_expires_at, tables, created_at) VALUES (96, 'held', '2099-01-01T00:00:00Z', '[]', '2026-07-20T00:00:00Z')");
+        await Exec("INSERT INTO change_set_deltas VALUES (960,96,'main.widgets','{\"id\":1}','update','restore','{\"id\":1,\"name\":\"original\",\"version\":1}','{\"id\":1,\"name\":\"one-edited\",\"version\":2}','2026-07-20T00:00:00Z')");
+        await Exec($"INSERT INTO change_set_deltas VALUES (961,96,'main.widgets','{{\"id\":2}}','update','restore','{{\"id\":2,\"name\":\"{widgetTwoBefore}\",\"version\":1}}','{{\"id\":2,\"name\":\"two-edited\",\"version\":2}}','2026-07-20T00:00:00Z')");
+    }
+
+    // One fact per refusal code: the newest step is refused, the undo records it with its code,
+    // goes on to the older step, and ends partial.
+    [Theory]
+    [InlineData(BifrostExecutionError.ConflictCode)]
+    [InlineData(BifrostExecutionError.ForeignKeyViolationCode)]
+    [InlineData(BifrostExecutionError.CheckViolationCode)]
+    [InlineData(BifrostExecutionError.ExclusionViolationCode)]
+    [InlineData(BifrostExecutionError.ValidationFailedCode)]
+    [InlineData(BifrostExecutionError.AccessDeniedCode)]
+    [InlineData(BifrostExecutionError.InvalidValueCode)]
+    public async Task Undo_ARefusedStep_IsAConflictWithItsReason_AndTheUndoGoesOn(string code)
+    {
+        await SeedTwoRowChangeSetAsync();
+        var refusing = new FaultingMutationExecutor(BuildMutationExecutor(_model),
+            intent => KeyOf(intent) == 2 ? new BifrostExecutionError("refused") { ErrorCode = code } : null);
+
+        var result = await new DeferredUndoEngine(_model, new SqliteDbConnFactory(ConnString), refusing)
+            .UndoAsync(96, new Dictionary<string, object?>());
+
+        ShouldBe(result, 96, 1, Conflict(2, code));
+        (await ScalarAsync("SELECT name FROM widgets WHERE id = 1")).Should().Be("original", "the older step ran after the refusal");
+        (await ScalarAsync("SELECT name FROM widgets WHERE id = 2")).Should().Be("two-edited");
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id = 96")).Should().Be("partial");
+    }
+
+    // A fault that is not about the row stops the undo where it is: nothing after it runs, the
+    // set stays `undoing`, and a later call (after the claim lease) finishes it.
+    [Theory]
+    [InlineData(BifrostExecutionError.ConnectionFailedCode)]
+    [InlineData(BifrostExecutionError.DatabaseErrorCode)]
+    [InlineData(BifrostExecutionError.StatementTimeoutCode)]
+    [InlineData(BifrostExecutionError.NotFoundCode)]
+    [InlineData(null)]
+    public async Task Undo_AServerFault_StopsAndStaysResumable(string? code)
+    {
+        await SeedTwoRowChangeSetAsync();
+        var clock = DateTimeOffset.Parse("2090-01-01T00:00:00Z");
+        var faulting = new FaultingMutationExecutor(BuildMutationExecutor(_model),
+            intent => KeyOf(intent) == 2 ? new BifrostExecutionError("database down") { ErrorCode = code } : null);
+
+        Func<Task> run = async () => await new DeferredUndoEngine(_model, new SqliteDbConnFactory(ConnString), faulting, () => clock)
+            .UndoAsync(96, new Dictionary<string, object?>());
+
+        (await run.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode.Should().Be(code);
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id = 96")).Should().Be("undoing");
+        (await ScalarAsync("SELECT name FROM widgets WHERE id = 1")).Should().Be("one-edited", "the undo stopped at the fault");
+
+        clock = clock + DeferredUndoEngine.ClaimLease + TimeSpan.FromSeconds(1);
+        var resumed = await new DeferredUndoEngine(_model, new SqliteDbConnFactory(ConnString), BuildMutationExecutor(_model), () => clock)
+            .UndoAsync(96, new Dictionary<string, object?>());
+
+        resumed.Should().Be(new DeferredUndoResult(96, 2, 0, false));
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id = 96")).Should().Be("undone");
+    }
+
+    // A real CHECK refusal (SQLite extended code 275), then a server fault on the next step.
+    // The resume meets the same refusal again and reports it once, applies the remaining step,
+    // and ends partial; a further undo of the partial set changes nothing.
+    [Fact]
+    public async Task Undo_ResumingAfterARefusalAndAFault_ReportsTheRefusalOnce_AndEndsPartial()
+    {
+        await SeedTwoRowChangeSetAsync(widgetTwoBefore: "boom");
+        var clock = DateTimeOffset.Parse("2090-01-01T00:00:00Z");
+        var faulting = new FaultingMutationExecutor(BuildMutationExecutor(_model),
+            intent => KeyOf(intent) == 1 ? new BifrostExecutionError("database down") { ErrorCode = BifrostExecutionError.ConnectionFailedCode } : null);
+
+        Func<Task> first = async () => await new DeferredUndoEngine(_model, new SqliteDbConnFactory(ConnString), faulting, () => clock)
+            .UndoAsync(96, new Dictionary<string, object?>());
+        await first.Should().ThrowAsync<BifrostExecutionError>();
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id = 96")).Should().Be("undoing");
+
+        clock = clock + DeferredUndoEngine.ClaimLease + TimeSpan.FromSeconds(1);
+        var resumed = await new DeferredUndoEngine(_model, new SqliteDbConnFactory(ConnString), BuildMutationExecutor(_model), () => clock)
+            .UndoAsync(96, new Dictionary<string, object?>());
+
+        ShouldBe(resumed, 96, 1, Conflict(2, BifrostExecutionError.CheckViolationCode));
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id = 96")).Should().Be("partial");
+        (await ScalarAsync("SELECT name || ':' || version FROM widgets WHERE id = 1")).Should().Be("original:3");
+        (await ScalarAsync("SELECT name || ':' || version FROM widgets WHERE id = 2")).Should().Be("two-edited:2");
+
+        Func<Task> again = async () => await UndoAsync(96);
+        await again.Should().ThrowAsync<BifrostExecutionError>().WithMessage("*not available*");
+        (await ScalarAsync("SELECT name || ':' || version FROM widgets WHERE id = 1")).Should().Be("original:3", "a partial set is never replayed");
+    }
+
+    [Fact]
+    public async Task GraphQlUndo_ReportsEachConflictRowWithItsReason()
+    {
+        await SeedTwoRowChangeSetAsync(widgetTwoBefore: "boom");
+        var executor = BuildMutationExecutor(_model);
+        await using var provider = new ServiceCollection().AddSingleton<IMutationIntentExecutor>(executor).BuildServiceProvider();
+        var schema = DbSchema.FromModel(_model);
+
+        var result = await new DocumentExecuter().ExecuteAsync(options =>
+        {
+            options.Schema = schema;
+            options.Query = "mutation { undo(changeSetId: 96) { undoneRows conflictRows conflicts { table key reason } } }";
+            options.RequestServices = provider;
+            options.UserContext = new Dictionary<string, object?>();
+            options.Extensions = new Inputs(new Dictionary<string, object?>
+            {
+                ["connFactory"] = new SqliteDbConnFactory(ConnString), ["model"] = _model,
+                ["tableReaderFactory"] = new SqlExecutionManager(_model, schema, BifrostQL.Core.Modules.NullQueryTransformerService.Instance),
+            });
+        });
+
+        result.Errors.Should().BeNullOrEmpty();
+        var undo = JsonDocument.Parse(GraphQlJson(result)).RootElement.GetProperty("data").GetProperty("undo");
+        undo.GetProperty("undoneRows").GetInt32().Should().Be(1);
+        undo.GetProperty("conflictRows").GetInt32().Should().Be(1);
+        var conflict = undo.GetProperty("conflicts").EnumerateArray().Should().ContainSingle().Subject;
+        conflict.GetProperty("table").GetString().Should().Be("main.widgets");
+        conflict.GetProperty("key").GetString().Should().Be("{\"id\":2}");
+        conflict.GetProperty("reason").GetString().Should().Be("CHECK_VIOLATION");
+    }
+
+    private static long KeyOf(MutationIntent intent) => Convert.ToInt64(intent.PrimaryKey![0]);
+
+    private static DeferredUndoConflict Conflict(long id, string reason) => new("main.widgets", $"{{\"id\":{id}}}", reason);
+
+    private static void ShouldBe(DeferredUndoResult result, long changeSetId, int undone, params DeferredUndoConflict[] conflicts)
+    {
+        result.ChangeSetId.Should().Be(changeSetId);
+        result.UndoneRows.Should().Be(undone);
+        result.ConflictRows.Should().Be(conflicts.Length);
+        result.Conflicts.Should().Equal(conflicts);
+        result.AlreadyUndone.Should().BeFalse();
+    }
+
+    /// <summary>Throws the exception <paramref name="fault"/> picks for an intent, else runs it.</summary>
+    private sealed class FaultingMutationExecutor(IMutationIntentExecutor inner, Func<MutationIntent, Exception?> fault) : IMutationIntentExecutor
+    {
+        public Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
+            => fault(intent) is { } error ? Task.FromException<MutationIntentResult>(error) : inner.ExecuteAsync(intent, cancellationToken);
+
+        public Task<MutationBatchIntentResult> ExecuteBatchAsync(MutationBatchIntent intent, CancellationToken cancellationToken = default)
+            => inner.ExecuteBatchAsync(intent, cancellationToken);
     }
 
     private sealed class GatedMutationExecutor(IMutationIntentExecutor inner) : IMutationIntentExecutor

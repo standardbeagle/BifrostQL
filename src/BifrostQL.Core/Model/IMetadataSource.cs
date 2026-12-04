@@ -107,6 +107,8 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Batch.MaxSize,
             MetadataKeys.Batch.BulkThreshold,
             MetadataKeys.Batch.DuplicatePolicy,
+            // Operator sentences for named constraint refusals (ConstraintMessages).
+            MetadataKeys.Validation.ConstraintMessages,
             MetadataKeys.FilteredUpdate.Enabled,
             MetadataKeys.FilteredUpdate.MaxAffected,
             MetadataKeys.DataType.Type,

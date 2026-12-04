@@ -227,6 +227,49 @@ describe('executeGraphQL', () => {
       ]);
     });
 
+    it('ties a refusal naming columns to those fields, like a client-side field error', async () => {
+      const error = (await refusal([
+        {
+          message: 'Another client already uses this email.',
+          extensions: {
+            code: 'CONFLICT',
+            constraint: 'clients_email_unique',
+            columns: ['email', 'tenant_ref'],
+            actionIndex: 1,
+          },
+        },
+        { message: 'Bare' },
+      ])) as BifrostGraphQLError;
+
+      expect(error.fieldErrors).toEqual([
+        {
+          field: 'email',
+          message: 'Another client already uses this email.',
+          code: 'CONFLICT',
+        },
+        {
+          field: 'tenant_ref',
+          message: 'Another client already uses this email.',
+          code: 'CONFLICT',
+        },
+      ]);
+    });
+
+    it('ties no field when no error names columns, or names them malformed', async () => {
+      const error = (await refusal([
+        { message: 'Generic', extensions: { code: 'CONFLICT' } },
+        {
+          message: 'Odd',
+          extensions: { code: 'CHECK_VIOLATION', columns: 'email' },
+        },
+        { message: 'Mixed', extensions: { columns: [3, 'name'] } },
+      ])) as BifrostGraphQLError;
+
+      expect(error.fieldErrors).toEqual([
+        { field: 'name', message: 'Mixed', code: 'BIFROST_EXECUTION_ERROR' },
+      ]);
+    });
+
     describe('deciding whether an error is an auth failure', () => {
       function expired(reply: unknown) {
         globalThis.fetch = createFetchMock(reply);

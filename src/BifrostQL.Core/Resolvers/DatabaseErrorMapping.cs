@@ -5,8 +5,8 @@ namespace BifrostQL.Core.Resolvers
 {
     /// <summary>
     /// The one place a database error's answer is chosen after BifrostQL classified it: a host's
-    /// <see cref="IDatabaseErrorMapper"/>s first, then the model's
-    /// <c>db-error-passthrough</c> list. Called where a GraphQL field's
+    /// <see cref="IDatabaseErrorMapper"/>s first, then the model's <c>constraint-messages</c>,
+    /// then its <c>db-error-passthrough</c> list. Called where a GraphQL field's
     /// <see cref="BifrostExecutionError"/> becomes the client's error
     /// (<see cref="BifrostDispatcher"/>), so a generated write, a <c>_batch</c>, a tree write and a
     /// server operation are answered alike.
@@ -15,7 +15,10 @@ namespace BifrostQL.Core.Resolvers
     {
         /// <summary>
         /// The answer for <paramref name="error"/>: the first non-null answer of the registered
-        /// mappers for its <see cref="BifrostExecutionError.ConstraintViolation"/>; else, when the
+        /// mappers for its <see cref="BifrostExecutionError.ConstraintViolation"/>; else, for a
+        /// classified constraint refusal whose constraint a table lists in
+        /// <c>constraint-messages</c>, that sentence with the same code and constraint and the
+        /// listed columns' GraphQL field names; else, when the
         /// driver error it wraps has a code <paramref name="model"/> lists in
         /// <c>db-error-passthrough</c>, <c>VALIDATION_FAILED</c> with the database's message;
         /// else <paramref name="error"/> itself. A mapper that throws fails the field: its
@@ -32,6 +35,9 @@ namespace BifrostQL.Core.Resolvers
                 }
             }
 
+            if (model is not null && FromConstraintMessages(error, model) is { } worded)
+                return worded;
+
             if (model is null
                 || BifrostExecutionError.FromListedDatabaseError(error, PassthroughCodes(model)) is not { } passed)
                 return error;
@@ -47,6 +53,37 @@ namespace BifrostQL.Core.Resolvers
             {
                 ErrorCode = wire.ErrorCode,
                 ConstraintName = passed.ConstraintName,
+            };
+        }
+
+        private static readonly HashSet<string> ConstraintCodes = new(StringComparer.Ordinal)
+        {
+            BifrostExecutionError.ConflictCode,
+            BifrostExecutionError.ForeignKeyViolationCode,
+            BifrostExecutionError.CheckViolationCode,
+            BifrostExecutionError.ExclusionViolationCode,
+        };
+
+        /// <summary>
+        /// The operator's sentence for a unique, foreign-key, check or exclusion refusal whose
+        /// constraint is listed in a table's <c>constraint-messages</c>, or null. Only a refusal
+        /// BifrostQL classified itself (it carries <see cref="BifrostExecutionError.ConstraintViolation"/>)
+        /// qualifies, so a hook's error that happens to carry a code is never reworded.
+        /// </summary>
+        private static BifrostExecutionError? FromConstraintMessages(BifrostExecutionError error, IDbModel model)
+        {
+            if (error.ConstraintViolation is null
+                || error.ErrorCode is not { } code || !ConstraintCodes.Contains(code)
+                || error.ConstraintName is not { Length: > 0 } constraint
+                || ConstraintMessages.Find(model, constraint) is not { } message)
+                return null;
+
+            return new BifrostExecutionError(message.Sentence, error)
+            {
+                ErrorCode = code,
+                ConstraintName = constraint,
+                ConstraintViolation = error.ConstraintViolation,
+                Columns = message.Columns.Count > 0 ? message.Columns.Select(c => c.GraphQlName).ToArray() : null,
             };
         }
 

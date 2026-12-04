@@ -50,6 +50,16 @@ export class BifrostGraphQLError extends Error {
   readonly code?: string;
   /** Every error the server sent, unchanged. */
   readonly errors: readonly GraphQLErrorEntry[];
+  /**
+   * The refusals the server tied to fields, in the shape
+   * {@link BifrostValidationError} uses, so one form path shows a client-side
+   * and a server-side refusal under the field. The server ties a constraint
+   * refusal to fields when its table's `constraint-messages` lists columns for
+   * the constraint (`extensions.columns`): each listed field gets the error's
+   * message and code. A batch's `BatchError.failed.index` says which
+   * operation it was. Empty when no error names a field.
+   */
+  readonly fieldErrors: readonly FieldValidationError[];
 
   constructor(errors: readonly GraphQLErrorEntry[]) {
     super(errors.map((error) => error.message).join(', '));
@@ -57,7 +67,25 @@ export class BifrostGraphQLError extends Error {
     this.code = errors.find((error) => error.extensions?.code)?.extensions
       ?.code;
     this.errors = errors;
+    this.fieldErrors = serverFieldErrors(errors);
   }
+}
+
+/** Each `extensions.columns` field of each error, as a {@link FieldValidationError}. */
+function serverFieldErrors(
+  errors: readonly GraphQLErrorEntry[],
+): FieldValidationError[] {
+  const fieldErrors: FieldValidationError[] = [];
+  for (const error of errors) {
+    const columns = error.extensions?.columns;
+    if (!Array.isArray(columns)) continue;
+    const code = error.extensions?.code ?? 'BIFROST_EXECUTION_ERROR';
+    for (const field of columns) {
+      if (typeof field !== 'string') continue;
+      fieldErrors.push({ field, message: error.message, code });
+    }
+  }
+  return fieldErrors;
 }
 
 /**

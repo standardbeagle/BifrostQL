@@ -668,6 +668,52 @@ A unique violation is recognized by the driver's own error code, never its messa
 quote the refused value in other errors, so a value that happens to read "duplicate key" never
 turns an invalid-value or truncation error into `CONFLICT`.
 
+### Wording a constraint refusal
+
+The generic sentences above can't say "This client still has projects", and a form can't tell
+which field to show them under. List the constraint on a table with `constraint-messages`:
+
+```
+public.clients { constraint-messages: projects_client_fk = This client still has projects. Archive it instead. | clients_email_unique[email] = Another client already uses this email. }
+```
+
+Entries are separated by `|`, each `constraint_name[column, ...] = Sentence.`:
+
+- The constraint name is the database's name for it, matched without regard to case.
+- The bracket is optional. It names database columns of the table carrying the key, and the
+  error lists their GraphQL field names in `extensions.columns`.
+- The sentence is everything after the first `=`, trimmed. It cannot contain `|`. A sentence with
+  `;` needs the whole value in backticks, like any metadata value.
+
+`|` separates entries, as in `transitions`, because a sentence has commas. The bracket is the
+`name[list]` form `operations` and `policy-actions` use.
+
+A write refused by a listed unique, foreign-key, check or exclusion constraint answers with the
+sentence. It keeps its `extensions.code` and `extensions.constraint`:
+
+```json
+{ "message": "Another client already uses this email.",
+  "extensions": { "code": "CONFLICT", "constraint": "clients_email_unique", "columns": ["email"] } }
+```
+
+A constraint can be listed on any table, not only the one it is defined on: a foreign key that
+refuses deleting a client, `projects_client_fk`, can be worded on `clients`. Each constraint
+name may be listed on one table only, because the database does not always say which table a
+violation belongs to. Model load refuses an entry with no `=` or no sentence, an empty or
+malformed bracket, a column the table does not have, and a constraint listed twice, on one table
+or on two.
+
+It works where the database names the constraint: every kind on PostgreSQL, a foreign key and a
+check on MySQL and SQL Server, a check on SQLite (see the tables above). A unique violation on
+MySQL, SQL Server or SQLite names no constraint, so it keeps `A conflicting record already
+exists.`.
+
+A registered `IDatabaseErrorMapper` that answers the violation wins over the sentence. The
+sentence also wins over `db-error-passthrough` for these four kinds. It applies to every GraphQL
+field, a `_batch` included (with `extensions.actionIndex`). Other front doors (gRPC, OData, MCP,
+pgwire, RESP and the other adapters) keep their own refusal text: they never forward an error's
+message, and they have no slot for the columns.
+
 ### Passing a trigger's message through
 
 A trigger or a function that refuses a write with its own sentence ("This week is locked. Ask an

@@ -76,8 +76,13 @@ export interface FieldValidationError {
   field: string;
   /** The server's sentence for this refusal (`email must be a valid email address.`). */
   message: string;
-  /** What the server would put in `extensions.code` for this refusal alone. */
-  code: ValidationErrorCode;
+  /**
+   * What the server would put in `extensions.code` for this refusal alone. A
+   * client-side check gives a {@link ValidationErrorCode}; a server refusal
+   * tied to a field (`BifrostGraphQLError.fieldErrors`) carries the server's
+   * code, such as `CONFLICT` or `FOREIGN_KEY_VIOLATION`.
+   */
+  code: ValidationErrorCode | (string & {});
   /** Batch only: the operation's index in the array passed to `mutate`. */
   index?: number;
   /** Batch only: the table the operation targets. */

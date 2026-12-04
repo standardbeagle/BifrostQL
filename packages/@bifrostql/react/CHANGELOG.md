@@ -49,6 +49,7 @@ the call-site update it requires.
   `createBifrostTheme` and override). `themeOverrides` is unaffected.
 - **`SearchState` has `truncated` and `viaError`.** Code that builds a
   `SearchState` by hand must add them.
+- **`FieldValidationError.code` is `ValidationErrorCode | string`.** A server refusal tied to a field carries the server's code (`CONFLICT`, `FOREIGN_KEY_VIOLATION`, …). Code that assigns `code` to a `ValidationErrorCode` variable needs a narrowing check.
 
 ### Added
 
@@ -147,6 +148,7 @@ the call-site update it requires.
   the original index (in the operations passed to `mutate`) of the operation the server
   named in `extensions.actionIndex`. It is absent when the server names none: a refusal of
   the whole document, or a lost connection.
+- **`BifrostGraphQLError.fieldErrors`.** Every GraphQL error now has `fieldErrors`. A server refusal that carries `extensions.columns` (a constraint listed in the table's `constraint-messages`) lists each field as `{ field, message, code }`, the shape `BifrostValidationError.fieldErrors` uses, so one form path shows client- and server-side refusals under their fields. Empty when no error names a field.
 
 ### Fixed
 

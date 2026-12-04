@@ -70,6 +70,14 @@ namespace BifrostQL.Core.Resolvers
         public int? ActionIndex { get; set; }
 
         /// <summary>
+        /// The GraphQL field names a refusal is about, for a screen to show it under those
+        /// fields. It reaches the client as <c>extensions.columns</c>. BifrostQL sets it when a
+        /// table's <c>constraint-messages</c> lists columns for the constraint that refused the
+        /// write; null otherwise.
+        /// </summary>
+        public IReadOnlyList<string>? Columns { get; init; }
+
+        /// <summary>
         /// <see cref="ErrorCode"/> for a unique or primary-key violation (PostgreSQL SQLSTATE
         /// <c>23505</c>), and for other conflicts with the stored rows.
         /// </summary>

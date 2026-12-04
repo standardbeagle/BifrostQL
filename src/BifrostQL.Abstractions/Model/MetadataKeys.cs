@@ -188,6 +188,24 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string PatternMessage = "pattern-message";
 
+            /// <summary>
+            /// Table-level sentences for database constraint refusals, so a screen can say "This
+            /// client still has projects" and put the error under a field. Entries are separated by
+            /// <c>|</c>, each <c>constraint_name[column, ...] = Sentence.</c>; the bracket is
+            /// optional and names database columns of this table. When a write is refused by a
+            /// listed unique, foreign-key, check or exclusion constraint, the GraphQL error answers
+            /// with the sentence instead of the generic one, keeps its <c>extensions.code</c> and
+            /// <c>extensions.constraint</c>, and adds <c>extensions.columns</c> with the columns'
+            /// GraphQL field names. Example:
+            /// <c>public.clients { constraint-messages: projects_client_fk = This client still has projects. Archive it instead. | clients_email_unique[email] = Another client already uses this email. }</c>
+            /// <para>The sentence is operator-written metadata and reaches GraphQL clients only;
+            /// the other front doors keep their own refusal text. A host
+            /// <c>IDatabaseErrorMapper</c> that answers the violation wins. Model load refuses an
+            /// entry without <c>=</c> or a sentence, an unknown column, and a constraint listed
+            /// twice, on one table or on two.</para>
+            /// </summary>
+            public const string ConstraintMessages = "constraint-messages";
+
             /// <summary>HTML5 input type override.</summary>
             public const string InputType = "input-type";
 

@@ -11,8 +11,9 @@ namespace BifrostQL.Core.Resolvers
     /// not tell a denial from a conflict without matching message text. An error with no code
     /// keeps that derived code. A constraint violation's
     /// <see cref="BifrostExecutionError.ConstraintName"/> becomes <c>extensions.constraint</c>,
-    /// and a batch action's <see cref="BifrostExecutionError.ActionIndex"/> becomes
-    /// <c>extensions.actionIndex</c>.
+    /// a batch action's <see cref="BifrostExecutionError.ActionIndex"/> becomes
+    /// <c>extensions.actionIndex</c>, and <see cref="BifrostExecutionError.Columns"/> becomes
+    /// <c>extensions.columns</c>.
     /// </summary>
     internal static class BifrostGraphQlError
     {
@@ -27,6 +28,8 @@ namespace BifrostQL.Core.Resolvers
                 graphQlError.Code = error.ErrorCode;
             if (error.ConstraintName is { Length: > 0 } constraint)
                 graphQlError.AddExtension("constraint", constraint);
+            if (error.Columns is { Count: > 0 } columns)
+                graphQlError.AddExtension("columns", columns.ToArray());
             if ((actionIndex ?? error.ActionIndex) is { } index)
                 graphQlError.AddExtension("actionIndex", index);
             return graphQlError;

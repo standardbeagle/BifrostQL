@@ -318,7 +318,7 @@ The write hooks run the same check when you pass `validate`. A row that breaks a
 
 ```tsx
 import {
-  BifrostValidationError,
+  BifrostGraphQLError,
   buildInsertMutation,
   useBifrostBatch,
   useBifrostDiff,
@@ -334,7 +334,8 @@ const batch = useBifrostBatch({ validate: true });
 try {
   await insert.mutateAsync({ detail: draft });
 } catch (error) {
-  if (error instanceof BifrostValidationError) {
+  if (error instanceof BifrostGraphQLError) {
+    // A client-side refusal, or a server one the schema ties to fields.
     setFieldErrors(error.fieldErrors); // [{ field, message, code }]
   }
 }
@@ -349,7 +350,9 @@ try {
 
 With `true` or a table name, the rules are read from `_dbSchema` once per table and `identity`, under the same cache entry `usePolicy(table, { identity })` uses, so a screen that already shows the policy sends no extra request. If that read fails, or the table is not projected for the caller, the write goes to the server unchecked; the server enforces the same rules either way.
 
-A `BifrostValidationError` is a `BifrostGraphQLError` shaped like the server's refusal of the same write: one error whose `message` joins every refusal with `"; "`, as the server does, and whose `code` is `INVALID_VALUE` when every refusal is type-derived, else `BIFROST_EXECUTION_ERROR`. One error path handles both. `fieldErrors` adds what the server's error does not carry: each refusal with its field. Nothing was sent, so `useBifrostMutation` keeps the `Idempotency-Key` of an earlier unanswered call for the retry.
+A `BifrostValidationError` is a `BifrostGraphQLError` shaped like the server's refusal of the same write: one error whose `message` joins every refusal with `"; "`, as the server does, and whose `code` is `INVALID_VALUE` when every refusal is type-derived, else `BIFROST_EXECUTION_ERROR`. One error path handles both. `fieldErrors` adds each refusal with its field. Nothing was sent, so `useBifrostMutation` keeps the `Idempotency-Key` of an earlier unanswered call for the retry.
+
+Every `BifrostGraphQLError` has `fieldErrors`. From the server it lists each field of an error that carries `extensions.columns`, which a constraint refusal does when its table's [`constraint-messages`](/BifrostQL/guides/mutations/#wording-a-constraint-refusal) lists columns for it: `{ field, message, code }` with the server's sentence and code (`CONFLICT`, `FOREIGN_KEY_VIOLATION`, `CHECK_VIOLATION`, `EXCLUSION_VIOLATION`). It is empty when no error names a field. In a batch, `BatchError.failed.index` says which operation it was.
 
 Two details differ from the server's write path:
 

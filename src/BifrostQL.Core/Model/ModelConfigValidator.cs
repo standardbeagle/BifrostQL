@@ -43,6 +43,9 @@ namespace BifrostQL.Core.Model
         {
             var errors = new List<string>();
 
+            // constraint-messages: the runtime parser, per table, plus one owner per constraint.
+            errors.AddRange(Resolvers.ConstraintMessages.Validate(model));
+
             if (model.Metadata != null)
             {
                 ValidateMetadataKeyCasing(

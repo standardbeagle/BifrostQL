@@ -25,7 +25,7 @@ rule whose selector matches no table or column is not checked, because no object
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **176** built-in keys: 47 at model scope, 104 at table scope and 43 at column scope (a key can be valid at more than one scope).
+Model load accepts **177** built-in keys: 47 at model scope, 105 at table scope and 43 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -379,6 +379,7 @@ Model load accepts **176** built-in keys: 47 at model scope, 104 at table scope 
 
 | Key | Applies to | Description |
 |---|---|---|
+| `constraint-messages` | table | Table-level sentences for database constraint refusals, so a screen can say "This client still has projects" and put the error under a field. Entries are separated by `\|`, each `constraint_name[column, ...] = Sentence.`; the bracket is optional and names database columns of this table. When a write is refused by a listed unique, foreign-key, check or exclusion constraint, the GraphQL error answers with the sentence instead of the generic one, keeps its `extensions.code` and `extensions.constraint`, and adds `extensions.columns` with the columns' GraphQL field names. Example: `public.clients { constraint-messages: projects_client_fk = This client still has projects. Archive it instead. \| clients_email_unique[email] = Another client already uses this email. }` |
 | `input-type` | column | HTML5 input type override. |
 | `max` | column | Maximum value for numeric types. |
 | `maxlength` | column | Maximum length for strings. |

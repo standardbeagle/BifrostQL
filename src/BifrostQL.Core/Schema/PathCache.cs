@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace BifrostQL.Core.Schema
@@ -65,6 +66,19 @@ namespace BifrostQL.Core.Schema
         }
 
         /// <summary>
+        /// The value for <paramref name="path"/> when its load has already completed successfully;
+        /// false while it is unloaded, loading, or its last load failed. Never starts a load, so a
+        /// synchronous caller can ask what is known without blocking on the database.
+        /// </summary>
+        internal bool TryGetLoaded(string path, out T value)
+        {
+            if (_schemas.TryGetValue(path, out var cache) && cache.TryGetCompleted(out value))
+                return true;
+            value = default!;
+            return false;
+        }
+
+        /// <summary>
         /// Clears the cached value for a path so the loader re-executes on next access.
         /// </summary>
         public void Reset(string path)
@@ -111,6 +125,18 @@ namespace BifrostQL.Core.Schema
                     _task = _loader();
                 return _task;
             }
+        }
+
+        public bool TryGetCompleted(out T value)
+        {
+            var current = Volatile.Read(ref _task);
+            if (current is { IsCompletedSuccessfully: true })
+            {
+                value = current.Result;
+                return true;
+            }
+            value = default!;
+            return false;
         }
 
         public void Reset()

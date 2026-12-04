@@ -27,6 +27,13 @@ namespace BifrostQL.Server
         public ClaimsPrincipal? User { get; init; }
 
         /// <summary>
+        /// The provider-neutral identity this context was projected from, or null for a context
+        /// built without a principal. The <c>user-context-function</c> step reads the user id and
+        /// email from it rather than from context keys a raw claim could have shaped.
+        /// </summary>
+        internal AppIdentity? Identity { get; private set; }
+
+        /// <summary>
         /// Keys compare case-insensitively, as every owned-key check and every downstream context
         /// copy (audit observer, workflow trigger and executor) does. With ordinal keys, raw claim
         /// types differing only in case, or a raw <c>User</c> claim beside <c>user</c>, made those
@@ -48,6 +55,7 @@ namespace BifrostQL.Server
             // local-user logins and OIDC logins both populate the user context the same
             // way (tenant/roles/audit keys consumed by the security modules).
             var identity = BuildAppIdentity(User, oidcMapper);
+            Identity = identity;
             var mapper = new IdentityContextMapper();
             foreach (var kv in mapper.ToUserContext(identity))
                 this[kv.Key] = kv.Value;

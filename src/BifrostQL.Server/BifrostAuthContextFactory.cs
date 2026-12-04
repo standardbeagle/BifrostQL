@@ -17,9 +17,11 @@ namespace BifrostQL.Server
     /// (the caller translates that to 403/error, never a degraded identity).
     /// Every shipped gate awaits <see cref="CreateUserContextAsync"/>, the projection that can run a
     /// registered <see cref="IGrantResolver"/>; a host factory or a third-party adapter does the same.
-    /// The synchronous <see cref="CreateUserContext"/> cannot await the resolver, so with one
-    /// registered the default factory's sync call refuses an authenticated caller (throws) rather
-    /// than block on it.
+    /// The default factory also calls the model's <c>user-context-function</c> here, before the
+    /// resolver (<see cref="UserContextFunctionStep"/>).
+    /// The synchronous <see cref="CreateUserContext"/> cannot await the resolver or the function, so
+    /// with a resolver registered, or a function possibly configured, the default factory's sync call
+    /// refuses an authenticated caller (throws) rather than block on it.
     /// </summary>
     public interface IBifrostAuthContextFactory
     {
@@ -97,6 +99,13 @@ namespace BifrostQL.Server
                 throw new InvalidOperationException(
                     "An IGrantResolver is registered, and the synchronous CreateUserContext cannot run it " +
                     "without blocking. The caller is refused; Bifrost's transport gates project asynchronously.");
+            // The user-context function is a database call too. Until every endpoint model has
+            // loaded and none declares it, this path cannot rule it out without blocking, so it
+            // refuses rather than serve the claims-only context.
+            if (UserContextFunctionStep.MayApply(context.RequestServices))
+                throw new InvalidOperationException(
+                    "A user-context-function may be configured, and the synchronous CreateUserContext cannot call it " +
+                    "without blocking. The caller is refused; Bifrost's transport gates project asynchronously.");
             return new BifrostContext(context);
         }
 
@@ -113,6 +122,13 @@ namespace BifrostQL.Server
                 return new Dictionary<string, object?>();
 
             var userContext = new BifrostContext(context);
+            // The model's user-context-function first, so the grant resolver sees the tenant, id and
+            // roles the database supplied. No row, an error or a misconfigured host throws, and
+            // every gate refuses the caller: never a fall-back to the claims-only context.
+            // A caller that passes no provider still gets the step from the request's own one: the
+            // function is the model's, not a scoped service, so there is no scope to get wrong.
+            if ((services ?? context.RequestServices) is { } stepServices)
+                await UserContextFunctionStep.ApplyAsync(context, stepServices, userContext, cancellationToken);
             var resolver = services?.GetService<IGrantResolver>();
             if (resolver is not null)
                 await ApplyGrantResolverAsync(context, services!, resolver, userContext, cancellationToken);

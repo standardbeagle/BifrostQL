@@ -33,7 +33,7 @@ Every authentication path (local login, OIDC, JWT) converges on the same provide
 
 | Claim | Default key | Carries | Read by |
 |-------|-------------|---------|---------|
-| Tenant ID | `tenant_id` | The caller's primary tenant identifier (`AppIdentity.TenantId`; omitted when null) | `TenantFilterTransformer`, `TenantMutationTransformer` |
+| Tenant ID | `tenant_id` | The caller's primary tenant identifier (`AppIdentity.TenantId`, or the `user-context-function`'s `tenant_id` column; omitted when null) | `TenantFilterTransformer`, `TenantMutationTransformer` |
 | Tenant IDs | `tenant_ids` | Every organization/tenant the caller belongs to (`AppIdentity.OrgIds`) | `AutoFilterTransformer` |
 | User ID | `user_id` | The explicit user identifier (`AppIdentity.Id`) | Custom modules / app code |
 | Audit user key | `id` (`DefaultUserAuditKey`); configured via model metadata `user-audit-key` | Which claim populates `created-by`, `updated-by`, `deleted-by`, and `soft-delete-by` | `AuditMutationTransformer` |
@@ -42,7 +42,7 @@ Every authentication path (local login, OIDC, JWT) converges on the same provide
 
 `tenant_id` is the singular active tenant; `tenant_ids` is the full membership set. `IdentityContextMapper` writes `AppIdentity.Id` under both `id` (its default audit key) and `user_id`. Model metadata `user-audit-key` is required when any column uses an actor populator (`created-by`, `updated-by`, `deleted-by`, or `soft-delete-by`) and can point to either `user_id` or `id`.
 
-BifrostQL does not query `roles` or `role_permissions` automatically when building an identity. Populate `roles` from your authentication provider or claim mapper, and register a per-request grant resolver with `AddBifrostGrantResolver` to union permissions from `role_permissions` into the `permissions` context key. See [Authentication](/BifrostQL/guides/authentication/).
+BifrostQL does not query `roles` or `role_permissions` on its own. Two ways bring them from the database. By configuration, name a SQL function with `:root { user-context-function: public.sign_in_context }`: its single row supplies `tenant_id`, `tenant_ids` and any other key, and its `roles` and `permissions` columns are unioned into the caller's (see [Loading the user context from a SQL function](/BifrostQL/guides/authentication/#loading-the-user-context-from-a-sql-function-user-context-function)). In host code, register a per-request grant resolver with `AddBifrostGrantResolver` to union permissions into the `permissions` key. Otherwise `roles` comes from your authentication provider or claim mapper. See [Authentication](/BifrostQL/guides/authentication/).
 
 Claim values are coerced to the target column's database type when a `tenant-filter` or `auto-filter` predicate, a policy row scope or a tenant insert pin is built. For example, a string `"42"` claim binds as `bigint` when the scoped column is `bigint`. An array claim on `auto-filter` (such as `tenant_ids`) has each element coerced the same way. A value that cannot be coerced is refused with `ACCESS_DENIED` and the error "Tenant context value is invalid for the target column."; the read does not run.
 

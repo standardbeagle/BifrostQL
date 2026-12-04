@@ -25,7 +25,7 @@ rule whose selector matches no table or column is not checked, because no object
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **172** built-in keys: 45 at model scope, 102 at table scope and 43 at column scope (a key can be valid at more than one scope).
+Model load accepts **173** built-in keys: 46 at model scope, 102 at table scope and 43 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -334,6 +334,7 @@ Model load accepts **172** built-in keys: 45 at model scope, 102 at table scope 
 | `auto-filter-bypass-role` | model | Model-level role name that bypasses auto filters. |
 | `tenant-context-key` | model | Model-level user-context key for resolving tenant IDs. |
 | `tenant-filter` | table | Table-level column used for tenant isolation. |
+| `user-context-function` | model | Model-level schema-qualified name of a SQL table function (e.g. `public.sign_in_context`) that supplies the signed-in caller's user context. BifrostQL calls it with `(user_id, email)` each time it builds an identity, passing the email only when the provider has not marked it unverified. Each column of its single row becomes a user-context key, `tenant_id` included; a `roles` or `permissions` column is added to the caller's own. No row refuses the caller, and a failing call refuses it too. A column named after an identity key (`user_id`, `id`, `sub`, `email`, …) refuses every caller. PostgreSQL and SQL Server only: model load refuses the key on SQLite and MySQL. |
 
 ### Soft delete
 

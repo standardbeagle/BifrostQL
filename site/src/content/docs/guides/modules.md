@@ -122,7 +122,9 @@ By default, BifrostQL looks for `tenant_id` in the user context. Change the user
 ":root { tenant-context-key: org_id; }"
 ```
 
-The identity mapper still writes the identity's tenant under `tenant_id`, so `org_id` must come from a single-valued claim of that type on the principal. A caller without one is refused. See [Changing claim keys](/BifrostQL/guides/authentication/#changing-claim-keys).
+The identity mapper still writes the identity's tenant under `tenant_id`, so `org_id` must come from a single-valued claim of that type on the principal, or from a column of that name returned by the model's `user-context-function`. A caller without one is refused. See [Changing claim keys](/BifrostQL/guides/authentication/#changing-claim-keys).
+
+The tenant can come from the database: name a SQL function with `:root { user-context-function: public.sign_in_context }` and its `tenant_id` column replaces the provider's. See [Loading the user context from a SQL function](/BifrostQL/guides/authentication/#loading-the-user-context-from-a-sql-function-user-context-function).
 
 ## Automatic claim filters
 

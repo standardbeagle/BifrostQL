@@ -104,7 +104,8 @@ namespace BifrostQL.Server.Test
             var identityCarrier = new DefaultHttpContext { RequestServices = _services };
             if (request.Principal is not null)
                 identityCarrier.User = request.Principal;
-            var userContext = _authFactory.CreateUserContext(identityCarrier);
+            var userContext = await _authFactory.CreateUserContextAsync(
+                identityCarrier, identityCarrier.RequestServices, cancellationToken);
 
             // Codec: translate the echo request into a programmatic query tree built
             // against the endpoint's cached model.
@@ -148,7 +149,8 @@ namespace BifrostQL.Server.Test
             var identityCarrier = new DefaultHttpContext { RequestServices = _services };
             if (request.Principal is not null)
                 identityCarrier.User = request.Principal;
-            var userContext = _authFactory.CreateUserContext(identityCarrier);
+            var userContext = await _authFactory.CreateUserContextAsync(
+                identityCarrier, identityCarrier.RequestServices, cancellationToken);
 
             try
             {

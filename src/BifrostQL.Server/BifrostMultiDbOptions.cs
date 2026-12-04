@@ -319,6 +319,11 @@ namespace BifrostQL.Server
 
             services.AddSingleton(this);
             services.AddSingleton(BuildPathCache());
+            var userContextFunctions = new UserContextFunctionDeclarations();
+            foreach (var endpoint in _endpoints)
+                userContextFunctions.Add(endpoint.Path.ToLowerInvariant(),
+                    endpoint.Metadata, endpoint.MetadataSources);
+            services.AddSingleton(userContextFunctions);
             services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
 
             BifrostServiceRegistrar.RegisterWorkflowServices(services);

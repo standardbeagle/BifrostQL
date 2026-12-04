@@ -97,6 +97,23 @@ public abstract class SqlDialectBase : ISqlDialect
             : $"{EscapeIdentifier(schema)}.{EscapeIdentifier(tableName)}";
 
     /// <inheritdoc />
+    /// <remarks>Null here: SQLite and MySQL have no table-valued functions. PostgreSQL and SQL
+    /// Server override it.</remarks>
+    public virtual string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences) => null;
+
+    /// <summary>
+    /// <c>SELECT * FROM schema.fn(p1, p2)</c>, the call shape PostgreSQL and SQL Server share
+    /// for a table function. The overriding dialects delegate here.
+    /// </summary>
+    protected string SelectFromTableFunction(string schema, string functionName, IReadOnlyList<string> parameterReferences)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        ArgumentException.ThrowIfNullOrWhiteSpace(functionName);
+        ArgumentNullException.ThrowIfNull(parameterReferences);
+        return $"SELECT * FROM {TableReference(schema, functionName)}({string.Join(", ", parameterReferences)})";
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// No fast path by default: Postgres's reltuples and MySQL's information_schema
     /// counts are estimates that can drift far from the truth (both are refreshed

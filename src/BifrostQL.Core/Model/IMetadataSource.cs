@@ -341,6 +341,9 @@ namespace BifrostQL.Core.Model
             MetadataKeys.AppSchema.PrefixGroups,
             MetadataKeys.Security.TenantContextKey,
             MetadataKeys.Security.AutoFilterBypassRole,
+            // The SQL table function that supplies the caller's user context (security: a
+            // miscased key must be flagged, not silently leave the claims-only context).
+            MetadataKeys.Security.UserContextFunction,
             MetadataKeys.Operations.Exposed,
             MetadataKeys.Operations.Tenant,
             // Caller operation ids for mutation server operations (model-level mode).

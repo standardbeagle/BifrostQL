@@ -67,6 +67,14 @@ namespace BifrostQL.Core.Model
                 }
                 try
                 {
+                    UserContextFunctionConfig.FromModel(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Security.UserContextFunction}]: {ex.Message}");
+                }
+                try
+                {
                     Schema.SchemaGenerator.IsRawSqlEnabled(model);
                 }
                 catch (InvalidOperationException ex)

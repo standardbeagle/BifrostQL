@@ -366,6 +366,21 @@ namespace BifrostQL.Core.Model
 
             /// <summary>Model-level role name that bypasses auto filters.</summary>
             public const string AutoFilterBypassRole = "auto-filter-bypass-role";
+
+            /// <summary>
+            /// Model-level schema-qualified name of a SQL table function (e.g.
+            /// <c>public.sign_in_context</c>) that supplies the signed-in caller's user context.
+            /// BifrostQL calls it with <c>(user_id, email)</c> each time it builds an identity, passing
+            /// the email only when the provider has not marked it unverified. Each column of its single
+            /// row becomes a user-context key, <c>tenant_id</c> included; a <c>roles</c> or
+            /// <c>permissions</c> column is added to the caller's own. No row refuses the caller, and a
+            /// failing call refuses it too. A column named after an identity key (<c>user_id</c>,
+            /// <c>id</c>, <c>sub</c>, <c>email</c>, …) refuses every caller. PostgreSQL and SQL Server
+            /// only: model load refuses the key on SQLite and MySQL.
+            /// <para>Parsed by <c>UserContextFunctionConfig.Parse</c> (model load and every call);
+            /// invoked by the default <c>IBifrostAuthContextFactory</c> before the grant resolver.</para>
+            /// </summary>
+            public const string UserContextFunction = "user-context-function";
         }
 
         /// <summary>

@@ -15,6 +15,11 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.Postgres);
 
     /// <inheritdoc />
+    /// <remarks>PostgreSQL: a set-returning function (<c>RETURNS TABLE</c> or <c>RETURNS SETOF</c>), which may write when declared <c>VOLATILE</c>.</remarks>
+    public override string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences)
+        => SelectFromTableFunction(schema, functionName, parameterReferences);
+
+    /// <inheritdoc />
     public override RawSqlValidationResult ValidateReadOnlySql(string sql) => RawSqlValidator.Validate(sql);
 
     /// <inheritdoc />

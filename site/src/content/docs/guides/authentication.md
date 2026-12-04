@@ -46,6 +46,7 @@ For an HTTP caller, the user context also includes raw claims from the authentic
 - **Values arrive as string arrays.** Each raw claim type is stored as a `string[]` (for example, `region` holds `["us-east"]`).
 - **Keys compare case-insensitively.** Claim types differing only in case (`groups` and `Groups`) merge into one key holding all their values, and a raw claim never overwrites an existing key in another case (for example, a raw `User` claim beside `user` is dropped).
 - **Mapper-owned keys are never copied from raw claims.** Even when the mapper leaves `tenant_id` empty, a raw `tenant_id` claim is ignored rather than assigning a tenant to a tenant-less identity, so the tenant filter refuses that caller.
+- **A `user-context-function` writes after the mapper.** When the model names one, its columns replace these keys (`tenant_id` included) and add to `roles` and `permissions`; see [Loading the user context from a SQL function](#loading-the-user-context-from-a-sql-function-user-context-function).
 - **Metadata keys select a dictionary key without renaming mapped keys.** `tenant-context-key` and `user-audit-key` name the key a module reads from this dictionary; they do not change the names `IdentityContextMapper` writes (see [Changing claim keys](#changing-claim-keys)).
 
 ## Local-user login
@@ -528,6 +529,72 @@ For additional row-level filters, map columns to claims with `auto-filter`:
 "dbo.orders { auto-filter: organization_id:org_id,region_id:region; }"
 ```
 
+## Loading the user context from a SQL function (`user-context-function`)
+
+When who a person is in your application lives in the database (their account, their person row, their grants, the ids they may see), let a SQL function supply the user context. Name it once at model level:
+
+```text
+":root { user-context-function: public.sign_in_context }"
+```
+
+Each time BifrostQL builds a caller's identity, it calls the function with two parameters, the caller's `user_id` (the provider subject) and their email, and merges the function's single row into the user context:
+
+```sql
+CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
+RETURNS TABLE (tenant_id text, person_id uuid, roles text[], visible_person_ids uuid[])
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+  -- First sign-in: bind the subject to the invited person with this verified email.
+  UPDATE people p SET auth_subject = p_subject, status = 'active'
+   WHERE p.email = p_email AND p.auth_subject IS NULL AND p.status <> 'archived';
+  -- person_grants() and visible_people() stand for your own SQL returning text[] and uuid[].
+  RETURN QUERY
+    SELECT p.account_id, p.id, person_grants(p.id), visible_people(p.id)
+      FROM people p
+     WHERE p.auth_subject = p_subject AND p.status <> 'archived';
+END $$;
+```
+
+Metadata then reads the keys like any claim: `tenant-filter` reads `tenant_id`, `user-audit-key: person_id` stamps actors, `policy-*` rules, transition brackets and bypass roles read `roles`, and `auto-filter: person_id:visible_person_ids` reads the array.
+
+### What the row does to the context
+
+| Column | Effect |
+|---|---|
+| Any column | Becomes a user-context key of the same name, replacing the provider's value. `tenant_id` and `tenant_ids` may come from here. |
+| `roles`, `permissions` | Unioned with the token's own (case-insensitive). An array column, or a comma-separated string on engines without arrays (`'staff, reviewer'`). |
+| An array column | Stays an array claim, so `auto-filter` compiles it to `IN`. An empty array matches no rows. |
+| A NULL column | Removes the key, so a NULL `tenant_id` leaves the caller with no tenant (refused by `tenant-filter`), never the provider's. |
+| A reserved column | Refuses every caller (see below). |
+
+### Who is refused
+
+- **No row: 403.** The person is unknown, archived, or bound to another subject. The HTTP mounts answer `403` ("The caller identity is not accepted by this deployment."); pgwire, RESP and LDAP refuse the login; gRPC and MCP refuse the call.
+- **The function fails: refused, never served from claims.** A database error, more than one row, or two columns with the same name is logged as a server fault (Error level, with the cause) and the caller is refused the same way. BifrostQL never falls back to the claims-only context, and the driver's text never reaches the caller.
+- **A reserved column refuses everyone.** A column named `user_id`, `id`, `sub`, `iss`, `user`, `email`, `email_verified`, `operation_id`, the name-identifier or email claim type, or any name starting with `_` or `bifrost` would let the database rewrite who the caller is, which audit columns, history actors and policy identities record. The check runs on the result's column names before any row is read, so it fails on the first sign-in after the function is deployed, not on some later caller. Return the person's id under a name of your own (`person_id`) and point `user-audit-key` at it.
+
+### The email and `email_verified`
+
+The function receives the email from the identity only, never from a client. When the provider sends an `email_verified` claim (Google and most OIDC providers do) and it is not `true`, the function receives `NULL` for the email, so an unverified address can never match a person. A provider that sends no such claim (Microsoft Entra ID, local auth) is trusted as is. Microsoft's `email` claim is not always verified, so match by email only to bind the subject on first sign-in, and from then on match by subject, as the example does: a later change of email at the provider can then never move a subject onto another person.
+
+### Transaction, cost and caching
+
+- **Its own short transaction.** The call runs on its own connection in its own transaction. It commits only when the caller is admitted (exactly one row, no reserved column), so a first-sign-in binding the function writes persists only for an accepted sign-in. No row, two rows, a reserved column or an error roll it back.
+- **Writing needs PostgreSQL.** On PostgreSQL the function can write (declare it `VOLATILE`). SQL Server forbids side effects in functions, so an inline or multi-statement table-valued function there can only read; bind subjects some other way and match on email and subject together.
+- **Once per projection, never cached.** Like the grant resolver, the function runs every time an identity is projected, so a change in the database takes effect on the next request: once per HTTP request, binary WebSocket message, gRPC call and MCP tool call, and once per connection login on pgwire, RESP and LDAP (see [When the resolver runs by transport](#when-the-resolver-runs-by-transport)). Nothing caches the result; only the policy gate built from it is shared within one request scope. Keep the function cheap and its write idempotent, since it runs on every request.
+- **Before the grant resolver.** The function runs first, so an `IGrantResolver` sees the database's `tenant_id`, roles and permissions in its `AppIdentity`.
+
+### Every front door
+
+The function runs inside the default `IBifrostAuthContextFactory.CreateUserContextAsync`, the one projection every front door awaits: the GraphQL, OData, S3, feeds, chat, app-metadata, saved-objects and binary WebSocket mounts, gRPC, MCP, pgwire, RESP and LDAP. A fixed service identity (the Prometheus scrape identity) is projected the same way, so the function must answer for it too, or the scrape is refused. A host factory that decorates the default one must await its `CreateUserContextAsync`. The synchronous `CreateUserContext` cannot call the function without blocking, so it refuses an authenticated caller whenever a function is named, or might be (an endpoint with a metadata source whose model has not loaded yet).
+
+### Configuration rules
+
+- **Schema-qualified, quoted.** The value is exactly `schema.function`, each part letters, digits and underscores. A bare name is refused because PostgreSQL would resolve it through `search_path`, where a same-named function in another schema could answer. Both parts are quoted through the database's identifier quoting, so `public.Sign_In` calls `"public"."Sign_In"` (case-sensitive on PostgreSQL). The two arguments are always bound parameters.
+- **PostgreSQL and SQL Server only.** Model load refuses the key on SQLite and MySQL, which have no table-valued functions.
+- **One endpoint per host.** Identity is host-wide. In a multi-database host at most one endpoint may name a function, and its connection runs the call; two endpoints naming one refuse every authenticated caller. The key is read from the endpoint's base model, so a profile's metadata cannot add or change it.
+- **Hosts that name no function pay nothing.** When an endpoint's metadata comes only from the `Metadata` configuration rules, BifrostQL decides at startup whether it names a function, so a host without one never touches the database to build an identity. An endpoint that also reads metadata from a file or database source might get the key from there, so its model is loaded the first time an authenticated caller arrives (it then stays cached); if that load fails, for example because the database is down, the caller is refused rather than served without the function. An endpoint with no connection string configured yet names nothing.
+
 ## Loading grants per request (`IGrantResolver`)
 
 Claims baked into a token live as long as the token does — a JWT issued for weeks still carries the permissions the user had at sign-in. When your capability set lives in the database and a permission change must take effect *when made*, register a grant resolver. It runs once per identity projection for authenticated principals, at the single point every transport assembles the user context. Its result is added to the `permissions` context key before any policy, tenant, or filter module reads the context.
@@ -576,7 +643,7 @@ Every Bifrost gate awaits `IBifrostAuthContextFactory.CreateUserContextAsync`, w
 
 #### Tenant and raw claims in the resolver
 
-The resolver runs before any model is resolved, so `identity.TenantId` holds the mapper's `tenant_id` value, not a custom `tenant-context-key`. If your model sets `tenant-context-key: org_id` from a raw `org_id` claim, `identity.TenantId` is `null` while the tenant filter still scopes by `org_id`.
+The resolver runs before any model is resolved, so `identity.TenantId` holds the `tenant_id` value (the mapper's, or the `user-context-function`'s when the model names one), not a custom `tenant-context-key`. If your model sets `tenant-context-key: org_id` from a raw `org_id` claim, `identity.TenantId` is `null` while the tenant filter still scopes by `org_id`.
 
 To read a custom claim across every transport (including pgwire, RESP, and LDAP, where no `IHttpContextAccessor` exists), read `identity.Claims`: it holds the principal's raw claims as case-insensitive `string[]` values (`identity.Claims.TryGetValue("org_id", out var org)`). Key per-tenant grants on `identity.TenantId` when using the default `tenant_id` key (since an OIDC mapper may produce `TenantId` from a differently named claim like `tid`), and on a single-valued `identity.Claims[<tenant-context-key>]` only when `tenant-context-key` names a raw claim the mapper does not own.
 

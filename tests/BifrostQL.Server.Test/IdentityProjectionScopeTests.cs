@@ -269,6 +269,11 @@ public sealed class IdentityProjectionScopeTests
                 ? Task.FromException<Inputs>(new InvalidOperationException("database down"))
                 : Task.FromResult(new Inputs(new Dictionary<string, object?> { ["model"] = PaymentsModel() })));
             services.AddSingleton(models);
+            // As the production registrar records it: config-only metadata naming no
+            // user-context-function, so identity projection never loads the model.
+            var declarations = new UserContextFunctionDeclarations();
+            declarations.Add("/graphql", Array.Empty<string>(), Array.Empty<BifrostQL.Core.Model.IMetadataSource>());
+            services.AddSingleton(declarations);
             services.AddSingleton<IHttpContextAccessor>(_accessor);
             services.AddBifrostGrantResolver((identity, sp, ct) =>
             {

@@ -41,6 +41,17 @@ public interface ISqlDialect
     string TableReference(string? schema, string tableName);
 
     /// <summary>
+    /// The statement that selects every row of the schema-qualified table function
+    /// <paramref name="schema"/>.<paramref name="functionName"/> called with
+    /// <paramref name="parameterReferences"/> in order (already rendered placeholders, never
+    /// values), or null when the dialect has no table-valued functions. Both identifiers go
+    /// through <see cref="TableReference"/>, so they are quoted, never spliced as raw text.
+    /// Used by <c>user-context-function</c>, whose model-load check refuses a dialect that
+    /// answers null.
+    /// </summary>
+    string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences) => null;
+
+    /// <summary>
     /// Generates the ORDER BY, OFFSET, and LIMIT/FETCH clauses for pagination.
     /// SQL Server uses OFFSET/FETCH NEXT syntax (requires ORDER BY).
     /// PostgreSQL, MySQL, and SQLite use LIMIT/OFFSET syntax.

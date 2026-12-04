@@ -16,6 +16,11 @@ public sealed class SqlServerDialect : SqlDialectBase
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.SqlServer);
 
     /// <inheritdoc />
+    /// <remarks>SQL Server: an inline or multi-statement table-valued function. SQL Server forbids side effects in a function, so it cannot write.</remarks>
+    public override string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences)
+        => SelectFromTableFunction(schema, functionName, parameterReferences);
+
+    /// <inheritdoc />
     /// <remarks>
     /// SQL Server has no read-only transaction, and T-SQL needs no separator between
     /// statements, so after the lexical check the text is parsed with ScriptDom and must

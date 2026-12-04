@@ -107,6 +107,13 @@ the call-site update it requires.
   `@bifrostql/react`.** An app building its own export (an export-all button,
   a report) can write CSV with the table's quoting and formula neutralisation
   and save it the same way, instead of copying them.
+- **Row actions can be hidden or disabled per row.** `RowAction` takes
+  `visible: (row) => boolean`, which leaves the action off rows it does not
+  apply to, and `disabled: (row) => string | false`, which shows it greyed out
+  with the returned reason as its `title` and accessible description
+  (`aria-disabled`, still focusable; a click does nothing and the menu stays
+  open). Both apply to inline actions and to `rowActionsMenu`, on top of
+  `permission`.
 
 ### Fixed
 

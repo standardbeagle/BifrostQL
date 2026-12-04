@@ -493,7 +493,7 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
 - A column takes an editor only when the projection marks it `writable`. A column config's `editable: true` opts a column in, but cannot grant what the server withholds.
 - A column projected `readable: false` renders its cell as `—`, so a withheld value never reads as a null.
 - A changed cell is checked against the column's `_dbSchema` rules from the same projection before it is saved (`validateSchema`, default `true`). A cell that breaks one keeps its editor open with the server's sentence under it (`BifrostTable` renders it with `role="alert"`; the hook exposes it as `editing.getCellError(rowKey, field)`), and the row is not sent. See [Validate before sending](#validate-before-sending).
-- A row carrying `_can { update delete }` follows its own answer; a row without it inherits the table's. Row actions declare the capability they need with `permission: 'update' | 'delete'` and render only where it holds; an action without `permission` always renders.
+- A row carrying `_can { update delete }` follows its own answer; a row without it inherits the table's. Row actions declare the capability they need with `permission: 'update' | 'delete'` and render only where it holds; an action without `permission` always renders. Beyond policy, `visible: (row) => boolean` leaves an action off rows it does not apply to, and `disabled: (row) => string | false` shows it disabled with the returned reason as its `title` and accessible description (it stays focusable, marked `aria-disabled`, and a click does nothing). Both apply inline and in `rowActionsMenu`.
 - If the policy document fails to load, the table renders read-only and `BifrostTable` shows the error above the rows. The hook exposes the projection as `policy`, plus `rowCan(row, action)` and `isColumnMasked(field)` for a custom UI.
 
 ```tsx
@@ -530,7 +530,15 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
   groupBy={{ field: 'status', renderGroup: (status, rows) => `${status} (${rows.length})` }}
   selectable
   rowActionsMenu
-  rowActions={[{ label: 'Cancel', permission: 'update', onClick: cancel }]}
+  rowActions={[
+    {
+      label: 'Cancel',
+      permission: 'update',
+      visible: (order) => order.status !== 'cancelled',
+      disabled: (order) => (order.shipped ? 'Already shipped' : false),
+      onClick: cancel,
+    },
+  ]}
   renderToolbar={({ selectedRows, clearSelection }) => (
     <button disabled={selectedRows.length === 0} onClick={() => archive(selectedRows).then(clearSelection)}>
       Archive {selectedRows.length}

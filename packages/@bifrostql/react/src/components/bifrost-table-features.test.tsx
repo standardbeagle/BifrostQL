@@ -365,6 +365,79 @@ describe('BifrostTable rowActionsMenu', () => {
   });
 });
 
+describe('BifrostTable row action visible and disabled', () => {
+  const actions = (close: () => void, reopen: () => void) => [
+    {
+      label: 'Close',
+      onClick: close,
+      disabled: (row: Record<string, unknown>) =>
+        row.team === 'Blue' ? 'Blue rows are locked' : false,
+    },
+    {
+      label: 'Reopen',
+      onClick: reopen,
+      visible: (row: Record<string, unknown>) => row.team === 'Blue',
+    },
+  ];
+
+  it('hides an action where visible is false and disables it with a reason', async () => {
+    createServer(USERS.slice(1, 3));
+    const close = vi.fn();
+    const reopen = vi.fn();
+    renderTable({ rowActions: actions(close, reopen) });
+    await waitFor(() => expect(screen.getByText('Bob')).toBeInTheDocument());
+
+    const bob = screen.getByTestId('table-row-2');
+    const cara = screen.getByTestId('table-row-3');
+    expect(within(bob).queryByTestId('action-reopen')).not.toBeInTheDocument();
+    expect(within(cara).getByTestId('action-reopen')).toBeInTheDocument();
+
+    const enabled = within(bob).getByTestId('action-close');
+    expect(enabled).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(enabled);
+    expect(close).toHaveBeenCalledTimes(1);
+
+    const locked = within(cara).getByRole('button', {
+      name: /Close/,
+      description: 'Blue rows are locked',
+    });
+    expect(locked).toHaveAttribute('aria-disabled', 'true');
+    expect(locked).toHaveAttribute('title', 'Blue rows are locked');
+    fireEvent.click(locked);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies both to the rowActionsMenu', async () => {
+    createServer(USERS.slice(1, 3));
+    const close = vi.fn();
+    const reopen = vi.fn();
+    renderTable({ rowActionsMenu: true, rowActions: actions(close, reopen) });
+    await waitFor(() => expect(screen.getByText('Cara')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('row-actions-menu-2'));
+    expect(
+      within(screen.getByTestId('row-actions-list-2'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Close']);
+    fireEvent.click(screen.getByTestId('row-actions-menu-2'));
+
+    fireEvent.click(screen.getByTestId('row-actions-menu-3'));
+    const menu = screen.getByTestId('row-actions-list-3');
+    const locked = within(menu).getByRole('menuitem', {
+      name: /Close/,
+      description: 'Blue rows are locked',
+    });
+    expect(locked).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(locked);
+    expect(close).not.toHaveBeenCalled();
+    // The menu stays open on a disabled choice.
+    expect(screen.getByTestId('row-actions-list-3')).toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Reopen' }));
+    expect(reopen).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('BifrostTable defaultExpanded', () => {
   /** Each expanded row's text: the parent's name and its children's ids. */
   const showOrders: BifrostTableProps['renderExpandedRow'] = (row, child) => (

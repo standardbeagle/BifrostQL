@@ -727,19 +727,15 @@ function RowActionsMenu<T>({
           data-testid={`row-actions-list-${rowId}`}
         >
           {actions.map((action) => (
-            <button
+            <RowActionButton
               key={action.label}
-              type="button"
+              action={action}
+              row={row}
+              rowId={rowId}
               role="menuitem"
               style={theme.actionMenuItem}
-              onClick={() => {
-                setOpen(false);
-                action.onClick(row);
-              }}
-              data-testid={`action-${action.label.toLowerCase()}`}
-            >
-              {action.label}
-            </button>
+              onDone={() => setOpen(false)}
+            />
           ))}
         </div>
       )}
@@ -819,6 +815,86 @@ export interface RowAction<T = Record<string, unknown>> {
    * and always renders.
    */
   permission?: RowCapability;
+  /**
+   * Whether the action shows on `row` at all. Omit to always show it (subject
+   * to `permission`). Use it for actions that make no sense for some rows,
+   * such as "Reopen" on a row that is not closed.
+   */
+  visible?: (row: T) => boolean;
+  /**
+   * Why the action cannot run on `row` right now, or `false` when it can.
+   * A disabled action still shows, marked `aria-disabled`, with the reason
+   * as its `title` and accessible description, and clicking it does nothing.
+   */
+  disabled?: (row: T) => string | false;
+}
+
+/** The action's reason for being disabled on `row`, or `null`. */
+function disabledReason<T>(action: RowAction<T>, row: T): string | null {
+  const reason = action.disabled?.(row);
+  return typeof reason === 'string' ? reason : null;
+}
+
+/** Visually hidden, still read by assistive technology. */
+const VISUALLY_HIDDEN: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+};
+
+const DISABLED_ACTION: CSSProperties = { opacity: 0.5, cursor: 'not-allowed' };
+
+interface RowActionButtonProps<T> {
+  action: RowAction<T>;
+  row: T;
+  rowId: string;
+  style: CSSProperties;
+  role?: 'menuitem';
+  /** Runs after the action (closes the menu). */
+  onDone?: () => void;
+}
+
+/**
+ * One row action. A disabled one stays focusable (`aria-disabled`, not the
+ * `disabled` attribute) so keyboard and screen-reader users reach its reason.
+ */
+function RowActionButton<T>({
+  action,
+  row,
+  rowId,
+  style,
+  role,
+  onDone,
+}: RowActionButtonProps<T>) {
+  const reason = disabledReason(action, row);
+  const testId = `action-${action.label.toLowerCase()}`;
+  const reasonId = `${testId}-${rowId}-reason`;
+  return (
+    <button
+      type="button"
+      role={role}
+      style={reason === null ? style : { ...style, ...DISABLED_ACTION }}
+      aria-disabled={reason === null ? undefined : true}
+      aria-describedby={reason === null ? undefined : reasonId}
+      title={reason ?? undefined}
+      onClick={() => {
+        if (reason !== null) return;
+        onDone?.();
+        action.onClick(row);
+      }}
+      data-testid={testId}
+    >
+      {action.label}
+      {reason !== null && (
+        <span id={reasonId} style={VISUALLY_HIDDEN}>
+          {reason}
+        </span>
+      )}
+    </button>
+  );
 }
 
 interface TableRowsProps<T> {
@@ -990,7 +1066,9 @@ function TableRows<T>({
 
         const rowEditable = rowCan(row, 'update');
         const rowActionsForRow = rowActions?.filter(
-          (action) => !action.permission || rowCan(row, action.permission),
+          (action) =>
+            (!action.permission || rowCan(row, action.permission)) &&
+            (!action.visible || action.visible(row)),
         );
         const defaultRowElement = (
           <HoverableRow
@@ -1063,15 +1141,13 @@ function TableRows<T>({
                       />
                     ) : (
                       rowActionsForRow.map((action) => (
-                        <button
+                        <RowActionButton
                           key={action.label}
-                          type="button"
+                          action={action}
+                          row={row}
+                          rowId={key}
                           style={theme.actionButton}
-                          onClick={() => action.onClick(row)}
-                          data-testid={`action-${action.label.toLowerCase()}`}
-                        >
-                          {action.label}
-                        </button>
+                        />
                       ))
                     )}
                   </td>

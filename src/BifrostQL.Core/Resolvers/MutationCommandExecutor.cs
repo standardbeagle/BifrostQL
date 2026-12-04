@@ -222,9 +222,15 @@ namespace BifrostQL.Core.Resolvers
                 : keyColumns.ToDictionary(c => c, c => data.TryGetValue(c, out var v) ? v : null, StringComparer.OrdinalIgnoreCase);
         }
 
-        /// <summary>Whether <paramref name="table"/>'s inserts can share one statement on <paramref name="dialect"/>.</summary>
+        /// <summary>
+        /// Whether <paramref name="table"/>'s inserts can share one statement on <paramref name="dialect"/>.
+        /// Never on a <c>policy-write-scope</c> table: each row's scope check must see the rows
+        /// written before it in the same batch or save level, so each row is checked and written
+        /// in turn.
+        /// </summary>
         internal static bool CanInsertMany(ISqlDialect dialect, IDbTable table)
-            => dialect.OrderedInsertReturningParameterLimit is not null && table.KeyColumns.Any();
+            => dialect.OrderedInsertReturningParameterLimit is not null && table.KeyColumns.Any()
+               && !WriteScope.AppliesTo(table);
 
         /// <summary>
         /// Inserts <paramref name="rows"/>, which all write the same <paramref name="columns"/>, with

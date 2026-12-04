@@ -203,6 +203,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // reads through the write's connection (the tenant foreign-key check) cannot run
             // here. Asked per TABLE, with the transformer's own predicate — never "is such a
             // transformer registered?", which the built-in registration makes constant.
+            // policy-write-scope probes the stored row and the membership tables through the
+            // write's transaction (MutationTransformersWrap runs it after the chain).
+            if (Auth.WriteScope.AppliesTo(table))
+            {
+                reason = "policy-write-scope reads through the write transaction on this table";
+                return false;
+            }
             if (ctx.Transformers.Any(t => t.RequiresWriteTransaction(table)))
             {
                 reason = "a mutation transformer reads through the write transaction on this table";

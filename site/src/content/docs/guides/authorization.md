@@ -90,6 +90,8 @@ generated allow-list.
 | `policy-row-scope` | table | `column = {context-key}` | None; rows are not filtered by a row-scope predicate. |
 | `policy-row-scope-roles` | table | Comma list of grants | Applies `policy-row-scope` to every non-admin caller. |
 | `policy-row-scope-exempt` | table | Comma list of grants | None; no non-admin grant bypasses `policy-row-scope`. |
+| `policy-write-scope` | table | `\|`-joined terms: `column = {key}` or `column in schema.table(member_col: filter_col = {key}[, flag_col])` | None; writes are not scoped by row. |
+| `policy-write-scope-exempt` | table | Comma list of grants | None; no non-admin grant bypasses `policy-write-scope`. |
 | `policy-self-deny` | table | Comma list of column names | None; callers may update listed columns on their own row if otherwise allowed. |
 | `policy-self-column` | table | Single column name | `user_id` (used only when `policy-self-deny` is set on the table). |
 
@@ -153,6 +155,77 @@ Both failure modes are fail-closed and answer with a generic message:
 
 Row scope applies to reads, updates, and deletes. An insert has no existing row to scope,
 so the scope is skipped there — constrain inserts with `policy-actions` instead.
+
+## Scope writes through a membership table
+
+`policy-write-scope` decides which rows a caller may insert, update and delete. Reads are
+untouched: pair it with `policy-row-scope` or `auto-filter` if reads need narrowing too.
+Write a term per way into scope and join them with `|`; a row is in scope when any term
+holds:
+
+```text
+public.time_entries { policy-write-scope: person_id = {person_id} | person_id in public.person_managers(person_id: manager_id = {person_id}) | project_id in public.project_people(project_id: person_id = {person_id}, manages); policy-write-scope-exempt: time.edit_others }
+public.project_tasks { policy-write-scope: project_id in public.project_people(project_id: person_id = {person_id}, manages); policy-write-scope-exempt: projects.edit_all }
+public.people { policy-write-scope: id = {person_id}; policy-write-scope-exempt: people.manage }
+```
+
+There are two term forms:
+
+- `column = {key}`: the row's column equals the user-context key's value. When the key
+  holds an array, the column must be one of its values.
+- `column in schema.table(member_col: filter_col = {key}[, flag_col])`: the row's column
+  is one of the `member_col` values of the membership table's rows whose `filter_col`
+  equals the key (or one of its values). When you name a boolean `flag_col`, only rows
+  where it is true count. `project_id in public.project_people(project_id: person_id = {person_id}, manages)`
+  reads "the row's `project_id` is a project the caller manages".
+
+The keys come from the caller's user context. A [`user-context-function`](/BifrostQL/guides/authentication/)
+can load them, `person_id` and array keys included.
+
+What is checked:
+
+| Write | Checked against |
+|---|---|
+| Insert | The new row: the values written. A column the insert omits counts as `NULL`, so it cannot satisfy a term. |
+| Update | The stored row, so you may only touch rows in scope, and the row as the update leaves it, so you may not move a row out of scope. |
+| Delete | The stored row. |
+
+The check is SQL that runs inside the write's transaction. Membership rows written
+earlier in the same `_batch`, `save` or server operation therefore count. A batch can
+add the caller as a project's manager and then add the project's tasks. On a write-scoped
+table, each row of a batch or save level is checked and written in turn, so the rows
+before it are visible. A `_batch` on the table never takes the set-based bulk path.
+
+A write outside the scope is refused with `ACCESS_DENIED` and the message `The write is
+outside the caller's write scope.`, and the whole write rolls back, the rest of its
+batch or save included. An update or delete whose key matches no row is still the
+zero-row no-op it is on any table. That includes a row another tenant owns, so a
+refusal never reveals that a row exists. A stale `concurrency-token` on a row in scope
+still answers `CONFLICT`.
+
+The scope covers every write path: generated insert, update, upsert and delete, `_batch`,
+`delta`, `save` and `sync`, server operations, and the protocol adapters' writes through
+`IMutationIntentExecutor` (pgwire, OData, gRPC and the rest). A filtered set-update
+(`updateWhere`) is refused on a write-scoped table because it has no key to answer for.
+Use `_batch` instead.
+
+Exemptions and failures:
+
+- The model admin role (`policy-admin-role`) and any grant listed in
+  `policy-write-scope-exempt` bypass the scope. Grants are the caller's roles and
+  permissions, the same ones `policy-actions` brackets check.
+- A key missing from the user context, or null, refuses the write with `ACCESS_DENIED`.
+- An empty array key matches nothing, so a manager of nobody writes only through the
+  other terms.
+- A malformed term, a membership table the model does not have, an unknown column, or a
+  flag column that is not boolean fails model load and names the problem. Name the
+  membership table as `schema.table`. A bare name works only when it is unique across
+  schemas.
+
+Every value is a bound parameter. Every table and column name is resolved against the
+model and quoted by the dialect, never copied from the metadata text. MySQL cannot
+update or delete a table that its own WHERE subquery reads, so on MySQL a membership
+term should not name the scoped table itself.
 
 ## The admin role
 
@@ -561,6 +634,8 @@ client that sends `tenant_id` itself is refused.
 - The **write** transformer maps the mutation to its action (`insert` to create, and so
   on), refuses a denied action or a write-denied column, and attaches the row-scope filter
   to updates and deletes.
+- The **write-scope** check (`policy-write-scope`) runs after the whole write chain, in
+  the write's transaction, so no host transformer list can leave it out.
 
 Neither can be skipped. A protocol adapter reaches data through `IQueryIntentExecutor` or
 `IMutationIntentExecutor`, and both run the full transformer chain, so no front door has an

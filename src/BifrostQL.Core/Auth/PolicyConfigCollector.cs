@@ -192,7 +192,8 @@ public static class PolicyConfigCollector
 
     /// <summary>
     /// Every grant name referenced anywhere in the model's policy metadata (E18):
-    /// action brackets, read/write deny roles, row-scope roles and exemptions, and
+    /// action brackets, read/write deny roles, row-scope roles and exemptions, write-scope
+    /// exemptions, and
     /// per-column read/write-requires. Sorted (ordinal-ignore-case) and de-duplicated —
     /// the catalogue an app's profile editor lists. A table whose policy cannot be
     /// parsed contributes nothing: the load-time validator already refuses such a
@@ -226,6 +227,7 @@ public static class PolicyConfigCollector
             AddAll(policy.WriteDenyRoles);
             AddAll(policy.RowScopeRoles);
             AddAll(policy.RowScopeExemptGrants);
+            AddAll(WriteScope.ExemptGrants(table));
             foreach (var set in policy.ReadRequires.Values) AddAll(set);
             foreach (var set in policy.WriteRequires.Values) AddAll(set);
         }

@@ -555,6 +555,37 @@ namespace BifrostQL.Core.Model
             public const string RowScopeExempt = "policy-row-scope-exempt";
 
             /// <summary>
+            /// Table-level rule for which rows a non-admin caller may insert, update and delete.
+            /// Reads are not affected. One or more terms joined with <c>|</c>; a row is in scope when
+            /// any term holds. A term is <c>column = {key}</c> (the row's column equals the
+            /// user-context key's value, or is one of its values when the key holds an array) or
+            /// <c>column in schema.table(member_col: filter_col = {key}[, flag_col])</c> (the row's
+            /// column is one of the <c>member_col</c> values of the membership table's rows whose
+            /// <c>filter_col</c> equals the key, and whose boolean <c>flag_col</c> is true when one is
+            /// named). For example
+            /// <c>person_id = {person_id} | project_id in public.project_people(project_id: person_id = {person_id}, manages)</c>.
+            /// <para>
+            /// The check runs as SQL inside the write's transaction, so membership rows written
+            /// earlier in the same <c>_batch</c>, save or server operation count. An insert checks
+            /// the new row, a delete the stored row, and an update both: the caller may only touch
+            /// rows in scope and may not move a row out of it. A row outside the scope is refused
+            /// with <c>ACCESS_DENIED</c> and the whole write rolls back; an update or delete of a key
+            /// that matches no row stays a zero-row no-op. A key missing from the user context
+            /// refuses the write with <c>ACCESS_DENIED</c>; an empty array key matches nothing. The
+            /// model admin role and <see cref="WriteScopeExempt"/> grants bypass it. A malformed
+            /// term, or a table or column the model does not have, refuses model load. Filtered
+            /// (set-based) updates are refused on the table, and its batches take the per-row path.
+            /// </para>
+            /// </summary>
+            public const string WriteScope = "policy-write-scope";
+
+            /// <summary>
+            /// Optional table-level comma-separated list of grants (roles or permissions) whose
+            /// holders bypass <see cref="WriteScope"/> on that table, like the model admin role.
+            /// </summary>
+            public const string WriteScopeExempt = "policy-write-scope-exempt";
+
+            /// <summary>
             /// Table-level comma-separated list of columns a caller may not change on their own
             /// row: an update that writes any listed column only matches rows whose
             /// <see cref="SelfColumn"/> differs from the caller's <c>user_id</c>.

@@ -385,6 +385,28 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             conflictOnNoRows = true;
         }
 
+        // policy-write-scope: judged last, against the data the chain settled on and under the
+        // scope every transformer put on the write (so a row another transformer hides reads as
+        // no row), and here rather than as a registered transformer so no host list drops it.
+        // A refusal by an earlier transformer is re-judged when it is not already an access
+        // denial: a state-machine refusal of a row the caller may not write at all (the scoped
+        // state load found nothing) answers ACCESS_DENIED like every other out-of-scope write.
+        if (WriteScope.Binds(table, context.UserContext)
+            && (errors.Length == 0
+                || (errorCode != Resolvers.BifrostExecutionError.AccessDeniedCode && mutationType != MutationType.Insert)))
+        {
+            var outcome = await WriteScopeGuard.EvaluateAsync(table, mutationType, currentData, combinedFilter, context);
+            if (outcome.Denied)
+            {
+                errors = new[] { WriteScope.DeniedMessage };
+                errorCode = Resolvers.BifrostExecutionError.AccessDeniedCode;
+            }
+            else if (errors.Length == 0 && outcome.Filter is not null)
+            {
+                combinedFilter = combinedFilter == null ? outcome.Filter : CombineFilters(combinedFilter, outcome.Filter);
+            }
+        }
+
         return new MutationTransformResult
         {
             MutationType = currentType,

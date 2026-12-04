@@ -106,6 +106,7 @@ namespace BifrostQL.Core.Model
                 ValidateAutoFilter(table, errors);
                 ValidateStateMachine(table, errors);
                 ValidatePolicy(table, model.TypeMapper, errors);
+                ValidateWriteScope(model, table, errors);
                 ValidateCdcTokens(table, errors);
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
@@ -1021,6 +1022,38 @@ namespace BifrostQL.Core.Model
                 grants.Length == 0)
                 errors.Add(Problem(table, MetadataKeys.Policy.RowScopeExempt, raw,
                     "policy-row-scope-exempt must contain comma-separated grant names"));
+        }
+
+        /// <summary>
+        /// <c>policy-write-scope</c> parsed and resolved by the write path's own functions
+        /// (<see cref="Auth.WriteScope.Resolve"/>): a malformed term, or a table or column the model
+        /// does not have, would otherwise load and then refuse every write to the table. An exempt
+        /// list with no grant in it, or an exempt list with no scope, is refused too.
+        /// </summary>
+        private static void ValidateWriteScope(IDbModel model, IDbTable table, List<string> errors)
+        {
+            var raw = table.GetMetadataValue(MetadataKeys.Policy.WriteScope);
+            var exempt = table.GetMetadataValue(MetadataKeys.Policy.WriteScopeExempt);
+            if (raw is not null)
+            {
+                try
+                {
+                    Auth.WriteScope.Resolve(model, table);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteScope, raw, ex.Message));
+                }
+            }
+            if (exempt is not null)
+            {
+                if (Auth.PolicyConfigCollector.SplitList(exempt).Count() == 0)
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeExempt, exempt,
+                        "policy-write-scope-exempt must contain comma-separated grant names"));
+                else if (string.IsNullOrWhiteSpace(raw))
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeExempt, exempt,
+                        "policy-write-scope-exempt has no policy-write-scope on the table to exempt from"));
+            }
         }
 
         /// <summary>

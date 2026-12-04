@@ -104,6 +104,22 @@ namespace BifrostQL.Core.QueryModel
         /// filter+<c>_primaryKey</c> merge, and the filtered-update pipeline ANDing the
         /// caller's WHERE onto the transformers' row scope.
         /// </summary>
+        /// <summary>
+        /// A predicate the mutation path renders itself (the write-scope check, whose membership
+        /// subquery no column/operator node can express). It renders only through
+        /// <see cref="RenderForMutation"/>, with the statement's own parameter collection, so its
+        /// values are bound parameters like every other node's. Engine-built only.
+        /// </summary>
+        internal static TableFilter MutationPredicate(Func<ISqlDialect, SqlParameterCollection, ParameterizedSql> render) =>
+            new()
+            {
+                FilterType = FilterType.And,
+                MutationRenderer = render ?? throw new ArgumentNullException(nameof(render)),
+            };
+
+        /// <summary>Set only by <see cref="MutationPredicate"/>.</summary>
+        internal Func<ISqlDialect, SqlParameterCollection, ParameterizedSql>? MutationRenderer { get; private init; }
+
         public static TableFilter CombineAnd(TableFilter first, TableFilter second) =>
             new()
             {
@@ -427,6 +443,9 @@ namespace BifrostQL.Core.QueryModel
             ArgumentNullException.ThrowIfNull(dialect);
             ArgumentNullException.ThrowIfNull(parameters);
 
+            if (MutationRenderer is not null)
+                return MutationRenderer(dialect, parameters);
+
             // AND combination: every branch is itself a mutation filter.
             if (Next == null && And.Count > 0)
             {
@@ -480,6 +499,9 @@ namespace BifrostQL.Core.QueryModel
             // over the table's validated searchable columns — not a per-column leaf.
             if (FilterType == FilterType.Search)
                 return RenderSearchParts(ctx, alias);
+
+            if (MutationRenderer is not null)
+                throw new BifrostExecutionError("A write-scope predicate renders only on a keyed write.");
 
             if (Next == null)
             {

@@ -61,6 +61,12 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError(
                     $"Filtered update of '{table.TableSchema}.{table.DbName}' is not available on a concurrency-token table — one client version cannot guard many rows. Use the batch mutation instead.");
 
+            // A write scope refuses an out-of-scope row by key; a set-based update has no key to
+            // answer for, so it would only narrow silently.
+            if (Auth.WriteScope.AppliesTo(table))
+                throw new BifrostExecutionError(
+                    $"Filtered update of '{table.TableSchema}.{table.DbName}' is not available on a table with '{MetadataKeys.Policy.WriteScope}'. Use the batch mutation instead.");
+
             if (setData.Count == 0)
                 throw new BifrostExecutionError("Filtered update requires at least one column in 'set'.");
             foreach (var name in setData.Keys)

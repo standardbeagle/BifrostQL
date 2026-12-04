@@ -6,8 +6,9 @@ namespace BifrostQL.Core.Auth;
 
 /// <summary>
 /// Collects every user-context key that a SECURITY filter resolves at request time for a
-/// given model: the policy row-scope placeholders (<c>policy-row-scope: col = {"{key}"}</c>)
-/// and the auto-filter claim keys (<c>auto-filter: col:claim</c>).
+/// given model: the policy row-scope placeholders (<c>policy-row-scope: col = {"{key}"}</c>),
+/// the write-scope placeholders (<c>policy-write-scope</c>) and the auto-filter claim keys
+/// (<c>auto-filter: col:claim</c>).
 ///
 /// <para>The point is the wire-context seam (<see cref="WireContextMerger"/>): a key a
 /// security filter reads is part of the IDENTITY, not the request. If a wire-supplied entry
@@ -30,6 +31,9 @@ internal static class SecurityContextKeyCollector
             {
                 keys.Add(scopeKey);
             }
+
+            foreach (var writeScopeKey in WriteScope.ContextKeys(table))
+                keys.Add(writeScopeKey);
 
             if (table.Metadata.TryGetValue(MetadataKeys.Security.AutoFilter, out var mappingValue) &&
                 mappingValue is string mappingStr && !string.IsNullOrWhiteSpace(mappingStr))

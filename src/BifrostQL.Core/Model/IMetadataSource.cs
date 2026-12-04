@@ -140,6 +140,8 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Policy.RowScope,
             MetadataKeys.Policy.RowScopeRoles,
             MetadataKeys.Policy.RowScopeExempt,
+            MetadataKeys.Policy.WriteScope,
+            MetadataKeys.Policy.WriteScopeExempt,
             MetadataKeys.Policy.SelfDeny,
             MetadataKeys.Policy.SelfColumn,
             // deny-mode is valid at table level (default for all denied columns)

@@ -25,7 +25,7 @@ rule whose selector matches no table or column is not checked, because no object
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **173** built-in keys: 46 at model scope, 102 at table scope and 43 at column scope (a key can be valid at more than one scope).
+Model load accepts **176** built-in keys: 47 at model scope, 104 at table scope and 43 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -284,6 +284,8 @@ Model load accepts **173** built-in keys: 46 at model scope, 102 at table scope 
 | `policy-self-deny` | table | Table-level comma-separated list of columns a caller may not change on their own row: an update that writes any listed column only matches rows whose `policy-self-column` differs from the caller's `user_id`. |
 | `policy-write-deny` | table | Table-level comma-separated list of columns that may not be written. |
 | `policy-write-deny-roles` | table | Optional table-level comma-separated list of role names the `policy-write-deny` column list applies to. When present, the write-deny columns are blocked only for a caller holding one of these roles; every other non-admin caller may write them. When absent, the write-deny columns are blocked for every non-admin caller. Mirrors `policy-read-deny-roles`. |
+| `policy-write-scope` | table | Table-level rule for which rows a non-admin caller may insert, update and delete. Reads are not affected. One or more terms joined with `\|`; a row is in scope when any term holds. A term is `column = {key}` (the row's column equals the user-context key's value, or is one of its values when the key holds an array) or `column in schema.table(member_col: filter_col = {key}[, flag_col])` (the row's column is one of the `member_col` values of the membership table's rows whose `filter_col` equals the key, and whose boolean `flag_col` is true when one is named). For example `person_id = {person_id} \| project_id in public.project_people(project_id: person_id = {person_id}, manages)`. |
+| `policy-write-scope-exempt` | table | Optional table-level comma-separated list of grants (roles or permissions) whose holders bypass `policy-write-scope` on that table, like the model admin role. |
 | `read-requires` | column | Column-level comma-separated list of grants, any one of which a caller must hold to READ the column. Configured via column selectors, mirroring `write-requires`: "public.members.cost_rate { read-requires: rates.view_cost }" A caller holding none of the listed grants gets the column MASKED to null in selections (the default deny mode); the column is still refused as a filter, sort, or aggregate input. |
 | `writable-values` | column | Column-level comma-separated literal values permitted on write. |
 | `write-requires` | column | Column-level comma-separated list of grants, any one of which a caller must hold to write the column. Configured via column selectors, mirroring the audit `populate` rules: "public.users.cost_rate { write-requires: team.manage }" "public.*.cost_rate { write-requires: team.manage }" Presence-keyed: an update that does not send the column is unaffected; sending it — even with the currently stored value — is a write. Never applies to DELETE (a delete carries no writable columns). |

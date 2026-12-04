@@ -109,7 +109,7 @@ public static class MetadataSchemaGenerator
         sb.AppendLine("\tdefaultValue: String");
         sb.AppendLine("\tenumValues: [String!]");
         sb.AppendLine("\tenumLabels: [String!]");
-        sb.AppendLine("\tmetadata: [dbMetadataSchema!]!");
+        sb.AppendLine("\t\"Raw metadata pairs. Admin callers get every pair; other callers get only the display-format, display-format-preview and label pairs, when configured.\"\n\tmetadata: [dbMetadataSchema!]!");
         sb.AppendLine("}");
 
         sb.AppendLine("type dbMetadataSchema { key: String! value: String! }");

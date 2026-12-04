@@ -104,7 +104,7 @@ namespace BifrostQL.Core.Resolvers
                              metadata = isAdmin
                                  ? t.Metadata
                                  : t.Metadata
-                                     .Where(kv => IsPublicDisplayKey(kv.Key))
+                                     .Where(kv => IsPublicTableDisplayKey(kv.Key))
                                      .ToDictionary(kv => kv.Key, kv => kv.Value),
                             columns = listed
                                 .Select(c =>
@@ -195,7 +195,7 @@ namespace BifrostQL.Core.Resolvers
                                      metadata = isAdmin
                                          ? c.Metadata
                                          : c.Metadata
-                                             .Where(kv => IsPublicDisplayKey(kv.Key))
+                                             .Where(kv => IsPublicColumnDisplayKey(kv.Key))
                                              .ToDictionary(kv => kv.Key, kv => kv.Value)
                                 };
                             }),
@@ -303,11 +303,21 @@ namespace BifrostQL.Core.Resolvers
 
         static bool Equal(string? a, string? b) => string.Equals(a, b, StringComparison.InvariantCultureIgnoreCase);
 
-        // The presentation pairs a non-admin caller gets in _dbSchema metadata: the display
-        // formats the client renders with. Every other pair is admin-only.
-        private static bool IsPublicDisplayKey(string key) =>
+        // The presentation pairs a non-admin caller gets in table _dbSchema metadata: the
+        // display formats the client renders with. Every other pair is admin-only. A table's
+        // `label` is not public: it names the label column, which may be one the caller cannot
+        // read; `labelColumn` already publishes the resolved, visibility-checked choice.
+        private static bool IsPublicTableDisplayKey(string key) =>
             string.Equals(key, MetadataKeys.Ui.DisplayFormat, StringComparison.OrdinalIgnoreCase)
             || string.Equals(key, MetadataKeys.Ui.DisplayFormatPreview, StringComparison.OrdinalIgnoreCase);
+
+        // The presentation pairs a non-admin caller gets in column _dbSchema metadata: the
+        // display formats plus the column's display `label`, so generated lists, forms and
+        // export headers show every caller the same heading. The column itself is already
+        // listed to this caller, so its label discloses nothing new.
+        private static bool IsPublicColumnDisplayKey(string key) =>
+            IsPublicTableDisplayKey(key)
+            || string.Equals(key, MetadataKeys.Ui.Label, StringComparison.OrdinalIgnoreCase);
 
         private static string RelationshipKindValue(TableLinkRelationshipKind kind) => kind switch
         {

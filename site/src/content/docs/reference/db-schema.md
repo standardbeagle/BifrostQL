@@ -44,7 +44,7 @@ Four root fields on `database` describe the schema, effective grants, and server
 
 - **Primary keys and indexes.** `primaryKeys` omits any key column the caller cannot see. `indexes` omits any index whose key includes a column not visible to the caller, so a partial column list is never advertised as a usable sort path.
 - **Relationships.** A foreign-key link (`singleJoins` / `multiJoins`) is emitted only when both end tables and all key columns of the link are visible; a polymorphic link also needs its discriminator column (`polymorphicTypeColumn`) to be visible. A foreign key that turns its column into a [lookup-table enum](/BifrostQL/concepts/lookup-table-enums/#fk-navigation-is-suppressed) is not listed in `singleJoins`, matching the GraphQL type, which has no navigation field for it. A many-to-many bridge (`manyToManyJoins`) is emitted only when the source, junction, and target tables and all four link columns are visible.
-- **Raw metadata.** Table and column `metadata` returns the full metadata bag only to admin callers. Non-admin callers receive only the `display-format` and `display-format-preview` entries when present (or `[]` when neither is set), stripping all other keys including `policy-*` rules.
+- **Raw metadata.** Table and column `metadata` returns the full metadata bag only to admin callers. Non-admin callers receive only the `display-format` and `display-format-preview` entries, plus a column's `label`, when present (or `[]` when none is set), stripping all other keys including `policy-*` rules. A table's `label` stays admin-only: it names the label column, which may be one the caller cannot read, so read `labelColumn` instead.
 - **Admin identity and unauthenticated callers.** A caller counts as admin only when holding the role named in `:root { policy-admin-role: <role> }` (see [The admin role](/BifrostQL/guides/authorization/#the-admin-role)). When `policy-admin-role` is unset, no external caller is an admin, even if their token carries a role named `admin`. An unauthenticated caller (including requests on an endpoint with `DisableAuth: true`) is evaluated as an anonymous identity with no grants (`_grants` returns `[]`): tables with no policy metadata remain unrestricted (unless `:root { policy-default: deny }` is set), while policy-bearing tables apply their rules against an empty grant set.
 
 :::note[Changed in 0.4.19]
@@ -62,7 +62,7 @@ Per-caller projection of `_dbSchema`, the `allowedActions`, `readable`, and `wri
 | `labelColumn` | `String!` | GraphQL name of the column used to label a row. Resolved in order: table metadata `label`; if the table has a primary key, the first non-PK column named `name`, `title`, `label`, or `display_name`, else the first non-PK string column (`varchar`, `nvarchar`, `char`, `nchar`, `text`, `ntext`); finally the table's first column. If that column is not visible to the caller or is `visibility: hidden`, falls back to the caller's first visible, non-hidden column. |
 | `isEditable` | `Boolean!` | Compatibility field: `true` when the table has at least one primary-key column. For what the caller may do, read `allowedActions`. |
 | `allowedActions` | `[String!]!` | Subset of `read`, `create`, `update`, `delete` (in that order) that the caller may perform, resolved via the policy evaluator. When a table's policy lists any actions, an omitted action is absent for everyone, admins included. |
-| `metadata` | `[dbMetadataSchema!]!` | Table metadata pairs. Admin callers receive the full bag; non-admin callers receive only `display-format` and `display-format-preview` when set, otherwise `[]`. |
+| `metadata` | `[dbMetadataSchema!]!` | Table metadata pairs. Admin callers receive the full bag; non-admin callers receive only `display-format` and `display-format-preview` when set, otherwise `[]`. The table's `label` is admin-only; `labelColumn` carries the resolved label column. |
 | `multiJoins` | `[dbJoinSchema!]!` | Visible one-to-many (parent-to-child) links originating from this table. |
 | `singleJoins` | `[dbJoinSchema!]!` | Visible many-to-one (child-to-parent) links originating from this table. |
 | `manyToManyJoins` | `[dbManyToManyJoinSchema!]!` | Visible many-to-many bridges originating from this table. |
@@ -105,7 +105,7 @@ Per-caller projection of `_dbSchema`, the `allowedActions`, `readable`, and `wri
 | `defaultValue` | `String` | Default value text from column `default` metadata. |
 | `enumValues` | `[String!]` | Trimmed list of allowed values from `enum-values` metadata. |
 | `enumLabels` | `[String!]` | Trimmed positional display labels from `enum-labels` metadata; `null` when unset or when the label count does not match `enumValues`. |
-| `metadata` | `[dbMetadataSchema!]!` | Column metadata pairs. Admin callers receive the full bag; non-admin callers receive only `display-format` and `display-format-preview` when set, otherwise `[]`. |
+| `metadata` | `[dbMetadataSchema!]!` | Column metadata pairs. Admin callers receive the full bag; non-admin callers receive only `display-format`, `display-format-preview` and `label` when set, otherwise `[]`. Use `label` as the column's heading in generated lists, forms and exports. |
 
 ## dbJoinSchema fields
 

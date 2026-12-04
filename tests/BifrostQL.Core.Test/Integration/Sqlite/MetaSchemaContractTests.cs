@@ -21,7 +21,10 @@ namespace BifrostQL.Core.Test.Integration.Sqlite;
 /// <item>a polymorphic link whose discriminator column the caller may not read was still listed,
 /// naming that column as <c>polymorphicTypeColumn</c>;</item>
 /// <item><c>display-format-preview</c>, which the edit-db client reads, refused model load as an
-/// unknown key and was never returned to a non-admin caller.</item>
+/// unknown key and was never returned to a non-admin caller;</item>
+/// <item>a column's display <c>label</c> reached only admin callers, so generated lists, forms and
+/// export headers showed everyone else the raw column name. A table's <c>label</c> (which names the
+/// label column, possibly one the caller cannot read) stays admin-only.</item>
 /// </list>
 /// </summary>
 public sealed class MetaSchemaContractTests : IAsyncLifetime
@@ -57,12 +60,14 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
         return (model, schema, factory);
     }
 
-    private static async Task<JsonElement> ExecuteAsync((IDbModel Model, ISchema Schema, SqliteDbConnFactory Factory) env, string document)
+    private static async Task<JsonElement> ExecuteAsync((IDbModel Model, ISchema Schema, SqliteDbConnFactory Factory) env, string document, params string[] roles)
     {
         var execution = await new DocumentExecuter().ExecuteAsync(options =>
         {
             options.Schema = env.Schema;
             options.Query = document;
+            if (roles.Length > 0)
+                options.UserContext = new Dictionary<string, object?> { ["user_id"] = "user-1", ["roles"] = roles };
             options.Extensions = new Inputs(new Dictionary<string, object?>
             {
                 ["connFactory"] = env.Factory,
@@ -132,7 +137,7 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
     [Fact]
     public async Task DisplayFormatPreview_Loads_AndReachesANonAdminCaller()
     {
-        var env = await LoadAsync("main.posts.title { display-format: raw; display-format-preview: number; label: Title }");
+        var env = await LoadAsync("main.posts.title { display-format: raw; display-format-preview: number; label: Title; readonly: true }");
 
         var data = await ExecuteAsync(env, "{ _dbSchema { graphQlName columns { dbName metadata { key value } } } }");
 
@@ -140,6 +145,52 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
             .First(c => c.GetProperty("dbName").GetString() == "title");
         var keys = title.GetProperty("metadata").EnumerateArray().Select(m => m.GetProperty("key").GetString()).ToList();
         keys.Should().Contain(new[] { "display-format", "display-format-preview" });
-        keys.Should().NotContain("label", "control: other pairs stay admin-only");
+        keys.Should().NotContain("readonly", "control: other pairs stay admin-only");
+    }
+
+    private static List<(string? Key, string? Value)> Pairs(JsonElement owner) =>
+        owner.GetProperty("metadata").EnumerateArray()
+            .Select(m => (m.GetProperty("key").GetString(), m.GetProperty("value").GetString()))
+            .ToList();
+
+    private static JsonElement Column(JsonElement table, string dbName) =>
+        table.GetProperty("columns").EnumerateArray().First(c => c.GetProperty("dbName").GetString() == dbName);
+
+    private static readonly string[] LabelRules =
+    {
+        ":root { policy-admin-role: admin }",
+        "main.posts { label: author_id }",
+        "main.posts.title { label: Headline; readonly: true }",
+        "main.posts.author_id { visibility: hidden }",
+    };
+
+    private const string LabelDocument =
+        "{ _dbSchema { graphQlName labelColumn metadata { key value } columns { dbName metadata { key value } } } }";
+
+    [Fact]
+    public async Task ColumnLabel_ReachesANonAdminCaller_WithItsValue()
+    {
+        var env = await LoadAsync(LabelRules);
+
+        var data = await ExecuteAsync(env, LabelDocument, "member");
+
+        var pairs = Pairs(Column(Table(data, "posts"), "title"));
+        pairs.Should().ContainSingle(p => p.Key == "label").Which.Value.Should().Be("Headline");
+        pairs.Select(p => p.Key).Should().NotContain("readonly", "control: other column pairs stay admin-only");
+    }
+
+    [Fact]
+    public async Task TableLabel_StaysAdminOnly_BecauseItCanNameAColumnTheCallerCannotSee()
+    {
+        var env = await LoadAsync(LabelRules);
+
+        var member = Table(await ExecuteAsync(env, LabelDocument, "member"), "posts");
+        Pairs(member).Select(p => p.Key).Should().NotContain("label",
+            "the table label names author_id, a hidden column");
+        member.GetProperty("labelColumn").GetString().Should().NotBe("author_id",
+            "the resolved label column falls back when the configured one is hidden");
+
+        var admin = Table(await ExecuteAsync(env, LabelDocument, "admin"), "posts");
+        Pairs(admin).Should().Contain(("label", "author_id"), "control: the admin caller sees the table label pair");
     }
 }

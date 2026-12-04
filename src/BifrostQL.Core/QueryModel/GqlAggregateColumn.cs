@@ -111,7 +111,7 @@ namespace BifrostQL.Core.QueryModel
                 throw new BifrostExecutionError(
                     "Aggregate correlation requires the first link to start at the queried table.");
             var firstHopProjection = $"{TableLinkSql.SourceColumns(firstLink, dialect, firstDirection, columnName: "joinId")}, {TableLinkSql.SourceColumns(firstLink, dialect, firstDirection, columnName: "srcId")}";
-            var firstHop = parent.PagedRowWindowSql(model, dialect, firstHopProjection, parentFilter);
+            var firstHop = parent.PagedRowWindowSql(model, dialect, parameters, firstHopProjection, parentFilter);
             var sql = firstHop.Sql;
 
             // The reader matches srcId against the parent row's ParentKeyColumnDbName value, so

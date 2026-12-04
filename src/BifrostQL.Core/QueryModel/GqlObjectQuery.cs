@@ -62,6 +62,16 @@ namespace BifrostQL.Core.QueryModel
 
         public List<GqlObjectQuery> Links { get; set; } = new();
         public List<string> Sort { get; set; } = new();
+
+        /// <summary>
+        /// The parent table's read filter (tenant, soft-delete, auto-filter, policy row scope)
+        /// for each to-one relationship a <see cref="Sort"/> token orders by
+        /// (<see cref="LinkSortColumns"/>), keyed by link field name. Set by
+        /// <c>QueryTransformerService</c>; a null value means the parent table has no read
+        /// filter. The sort sub-query ANDs it in, so the ordering never reads a parent row the
+        /// caller cannot see (that row's value sorts as NULL, like the link field reading null).
+        /// </summary>
+        internal Dictionary<string, TableFilter?> SortLinkScopes { get; } = new(StringComparer.Ordinal);
         public TableFilter? Filter { get; set; }
         public int? Limit { get; set; }
         public int? Offset { get; set; }
@@ -128,23 +138,68 @@ namespace BifrostQL.Core.QueryModel
         /// identifier escaping used by every pagination call site below, optionally
         /// qualifying each column with an escaped alias prefix (e.g. "b" -> `b`.`col`).
         /// The token's column part is the GraphQL column name; it is mapped back to the
-        /// database column name via <paramref name="table"/> before escaping, so a column
+        /// database column name via the node's table before escaping, so a column
         /// whose GraphQL name differs from its DB name (e.g. "Order Date" -> "Order_Date")
         /// sorts correctly in nested/paged/restricted paths, not only where a projection
         /// alias happens to cover it.
+        /// <para>A to-one relationship token (<c>clients__name_asc</c>,
+        /// <see cref="LinkSortColumns"/>) renders as a correlated scalar sub-query over the
+        /// parent table, ANDed with that table's read filter from <see cref="SortLinkScopes"/>;
+        /// its parameters are added to <paramref name="ctx"/>.</para>
         /// </summary>
-        private static IEnumerable<string>? RenderSortColumns(ISqlDialect dialect, IDbTable? table, IReadOnlyList<string> sort, string? alias = null)
+        private static List<string>? RenderSortColumns(SqlBuildContext ctx, GqlObjectQuery node, string? alias = null)
         {
-            if (!sort.Any())
+            if (!node.Sort.Any())
                 return null;
 
+            var dialect = ctx.Dialect;
+            var table = node.DbTable;
             var prefix = alias == null ? "" : $"{dialect.EscapeIdentifier(alias)}.";
-            return sort.Select(s =>
+            return node.Sort.Select(s =>
             {
-                var (dbName, direction) = ParseSortToken(table, s);
+                var (graphQlName, direction) = SplitSortToken(s);
+                if (LinkSortColumns.TryResolve(table, graphQlName, out var target))
+                    return $"{LinkSortExpression(ctx, node, target, alias)} {direction}";
+                var (dbName, _) = ParseSortToken(table, s);
                 return $"{prefix}{dialect.EscapeIdentifier(dbName)} {direction}";
-            });
+            }).ToList();
         }
+
+        /// <summary>
+        /// <c>(SELECT sortp.col FROM parent sortp WHERE sortp.key = outer.fk AND scope)</c>: the
+        /// parent row's column for a to-one sort token. The outer row is referenced by
+        /// <paramref name="alias"/>, or by the bare table name in an unaliased FROM (as filters
+        /// qualify their columns). The parent is aliased so a self-referencing link still
+        /// correlates to the outer row.
+        /// </summary>
+        private static string LinkSortExpression(SqlBuildContext ctx, GqlObjectQuery node, LinkSortColumns.Target target, string? alias)
+        {
+            var dialect = ctx.Dialect;
+            const string parentAlias = "sortp";
+            var ep = dialect.EscapeIdentifier(parentAlias);
+            var outer = dialect.EscapeIdentifier(alias ?? node.DbTable.DbName);
+            var link = target.Link;
+            var correlation = link.ParentIds.Zip(link.ChildIds,
+                (p, c) => $"{ep}.{dialect.EscapeIdentifier(p.DbName)} = {outer}.{dialect.EscapeIdentifier(c.DbName)}");
+            var wheres = new List<string>(correlation);
+            var joins = "";
+            if (node.SortLinkScopes.TryGetValue(target.LinkName, out var scope) && scope is not null)
+            {
+                var parts = scope.RenderParts(ctx.Model, dialect, ctx.Parameters, parentAlias);
+                joins = parts.Joins;
+                if (!string.IsNullOrWhiteSpace(parts.Where))
+                    wheres.Add($"({parts.Where})");
+            }
+            var parentRef = dialect.TableReference(link.ParentTable.TableSchema, link.ParentTable.DbName);
+            return $"(SELECT {ep}.{dialect.EscapeIdentifier(target.Column.DbName)} FROM {parentRef} {ep}{joins} WHERE {string.Join(" AND ", wheres)})";
+        }
+
+        private static (string GraphQlName, string Direction) SplitSortToken(string token) => token switch
+        {
+            { } when token.EndsWith("_asc") => (token[..^4], "asc"),
+            { } when token.EndsWith("_desc") => (token[..^5], "desc"),
+            _ => throw new BifrostExecutionError($"Unsupported sort token '{token}'; expected suffix '_asc' or '_desc'.")
+        };
 
         /// <summary>
         /// Splits a GraphQL sort token into its database column name and direction,
@@ -154,12 +209,7 @@ namespace BifrostQL.Core.QueryModel
         /// </summary>
         private static (string DbName, string Direction) ParseSortToken(IDbTable? table, string token)
         {
-            var (graphQlName, direction) = token switch
-            {
-                { } when token.EndsWith("_asc") => (token[..^4], "asc"),
-                { } when token.EndsWith("_desc") => (token[..^5], "desc"),
-                _ => throw new BifrostExecutionError($"Unsupported sort token '{token}'; expected suffix '_asc' or '_desc'.")
-            };
+            var (graphQlName, direction) = SplitSortToken(token);
             if (table != null && table.GraphQlLookup.TryGetValue(graphQlName, out var col))
                 return (col.DbName, direction);
             return (graphQlName, direction);
@@ -277,15 +327,17 @@ namespace BifrostQL.Core.QueryModel
         /// the same rows by construction. Keyless tables (views) have no total order
         /// available, so they keep the caller's sort alone.
         /// </summary>
-        private static IEnumerable<string>? RenderPagedSortColumns(ISqlDialect dialect, IDbTable? table, IReadOnlyList<string> sort, string? alias = null)
+        private static IEnumerable<string>? RenderPagedSortColumns(SqlBuildContext ctx, GqlObjectQuery node, string? alias = null)
         {
-            var rendered = RenderSortColumns(dialect, table, sort, alias)?.ToList() ?? new List<string>();
+            var dialect = ctx.Dialect;
+            var table = node.DbTable;
+            var rendered = RenderSortColumns(ctx, node, alias) ?? new List<string>();
             if (table == null)
                 return rendered.Count > 0 ? rendered : null;
 
             var prefix = alias == null ? "" : $"{dialect.EscapeIdentifier(alias)}.";
             var sorted = new HashSet<string>(
-                sort.Select(s => ParseSortToken(table, s).DbName), SqlNameComparer.Instance);
+                node.Sort.Select(s => ParseSortToken(table, s).DbName), SqlNameComparer.Instance);
             rendered.AddRange(table.KeyColumns
                 .Where(c => !sorted.Contains(c.DbName))
                 .Select(c => $"{prefix}{dialect.EscapeIdentifier(c.DbName)} asc"));
@@ -304,7 +356,7 @@ namespace BifrostQL.Core.QueryModel
         /// all select the same rows by construction. <paramref name="projection"/> is
         /// rendered against the unaliased table.
         /// </summary>
-        internal ParameterizedSql PagedRowWindowSql(IDbModel dbModel, ISqlDialect dialect, string projection, ParameterizedSql filter)
+        internal ParameterizedSql PagedRowWindowSql(IDbModel dbModel, ISqlDialect dialect, SqlParameterCollection parameters, string projection, ParameterizedSql filter)
         {
             var tableRef = dialect.TableReference(SchemaName, TableName);
             var select = new ParameterizedSql($"SELECT {projection} FROM {tableRef}", Array.Empty<SqlParameterInfo>());
@@ -314,7 +366,7 @@ namespace BifrostQL.Core.QueryModel
                 return select.Append(EmptyWindowFilter);
             var sortCols = ObjectKeyRange != null
                 ? new[] { $"{ObjectKeySql(dbModel, dialect)} asc" }
-                : RenderPagedSortColumns(dialect, DbTable, Sort);
+                : RenderPagedSortColumns(new SqlBuildContext(dbModel, dialect, parameters), this);
             var pagination = ReadsWholeSet
                 ? dialect.Pagination(sortCols, null, -1)
                 : dialect.Pagination(sortCols, Offset, window);
@@ -422,7 +474,7 @@ namespace BifrostQL.Core.QueryModel
             if (fullColumns.Count > 0)
             {
                 var columnSql = string.Join(",", fullColumns.Select(n => n.ToSelectSql(dbModel, DbTable, dialect, parameters)));
-                sqls[sqlKeyName] = PagedRowWindowSql(dbModel, dialect, columnSql, filter);
+                sqls[sqlKeyName] = PagedRowWindowSql(dbModel, dialect, parameters, columnSql, filter);
             }
 
             if (IncludeResult)
@@ -595,7 +647,7 @@ namespace BifrostQL.Core.QueryModel
                 .Select(i => $"{ea}.{dialect.EscapeIdentifier(JoinKeyNames.JoinIdAt(i, srcCount))}");
             // The primary-key tie-break makes each parent's window a total order, so
             // offset pages neither overlap nor skip rows (RenderPagedSortColumns).
-            var windowOrder = RenderPagedSortColumns(dialect, tableJoin.ConnectedTable.DbTable, tableJoin.ConnectedTable.Sort, "b");
+            var windowOrder = RenderPagedSortColumns(ctx, tableJoin.ConnectedTable, "b");
 
             var pagedSql = dialect.ConnectedPaging(
                 projection,
@@ -636,7 +688,7 @@ namespace BifrostQL.Core.QueryModel
                 return rows.Append(EmptyWindowFilter);
             // Qualified with the connected table's alias: a bridge's junction table may
             // carry a same-named key column, and the key tie-break is added unrequested.
-            var sortCols = RenderPagedSortColumns(dialect, tableJoin.ConnectedTable.DbTable, tableJoin.ConnectedTable.Sort, "b");
+            var sortCols = RenderPagedSortColumns(ctx, tableJoin.ConnectedTable, "b");
             var pagination = dialect.Pagination(sortCols, tableJoin.ConnectedTable.Offset, window);
 
             return rows
@@ -671,7 +723,7 @@ namespace BifrostQL.Core.QueryModel
                 // The inner window is the parent SELECT's own window (same ORDER BY,
                 // offset and clamped limit, see PagedRowWindowSql), so the two land on
                 // the same rows by construction.
-                var inner = query.FromTable.PagedRowWindowSql(dbModel, dialect, projection, filter);
+                var inner = query.FromTable.PagedRowWindowSql(dbModel, dialect, parameters, projection, filter);
 
                 var joinIdNames = string.Join(", ", Enumerable.Range(0, query.Join.FromColumns.Count)
                     .Select(i => dialect.EscapeIdentifier(JoinKeyNames.JoinIdAt(i, query.Join.FromColumns.Count))));

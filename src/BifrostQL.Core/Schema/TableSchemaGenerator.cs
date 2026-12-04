@@ -48,6 +48,17 @@ namespace BifrostQL.Core.Schema
             _table.Columns.Where(c => IsColumnVisible(c) && !IsBlindIndexTarget(c));
 
         /// <summary>
+        /// The columns <paramref name="table"/>'s own row type and sort enum publish (not hidden,
+        /// not a blind-index sibling). <see cref="QueryModel.LinkSortColumns"/> offers the same
+        /// set of a parent table as link sort members.
+        /// </summary>
+        internal static IEnumerable<ColumnDto> PublishedColumns(IDbTable table)
+        {
+            var blindIndexTargets = BlindIndexColumns.TargetsOf(table);
+            return table.Columns.Where(c => IsColumnVisible(c) && !blindIndexTargets.Contains(c.DbName));
+        }
+
+        /// <summary>
         /// Computed columns emitted for this table. The model is required so EAV
         /// parent tables surface their synthesized <c>_meta</c> provider column.
         /// </summary>
@@ -408,6 +419,13 @@ namespace BifrostQL.Core.Schema
             {
                 sb.AppendLine($"    {column.GraphQlName}_asc,");
                 sb.AppendLine($"    {column.GraphQlName}_desc,");
+            }
+            // To-one relationship columns: `<link>__<column>_asc` sorts by the parent row's
+            // column, scoped by the parent table's read filters (LinkSortColumns).
+            foreach (var target in QueryModel.LinkSortColumns.For(_table))
+            {
+                sb.AppendLine($"    {target.Name}_asc,");
+                sb.AppendLine($"    {target.Name}_desc,");
             }
             sb.AppendLine("}");
             return sb.ToString();

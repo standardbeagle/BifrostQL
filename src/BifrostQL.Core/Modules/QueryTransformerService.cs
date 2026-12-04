@@ -230,6 +230,12 @@ public sealed class QueryTransformerService : IQueryTransformerService
         // traversal scoped on the same pass.
         ScopeFilterTraversals(query.Filter, query.DbTable, model, userContext, query);
 
+        // A sort by a to-one relationship's column (`clients__name_asc`) reads the PARENT
+        // table in a correlated sub-query, which needs the parent's own row scoping for the
+        // same reason as a filter traversal: an ordering over rows the caller cannot see
+        // leaks their values.
+        ScopeSortLinks(query, model, userContext);
+
         // Recursively apply to joined/linked tables
         foreach (var join in query.Joins)
         {
@@ -281,6 +287,31 @@ public sealed class QueryTransformerService : IQueryTransformerService
         filter.TraversedTableFilter = _filterTransformers.GetCombinedFilter(link.ParentTable, traversedContext);
 
         ScopeFilterTraversals(filter.Next, link.ParentTable, model, userContext, query);
+    }
+
+    /// <summary>
+    /// Records, for each to-one relationship a sort token orders by, the parent table's combined
+    /// transformer filter on <see cref="GqlObjectQuery.SortLinkScopes"/>. Resolution goes through
+    /// <see cref="LinkSortColumns"/>, the same map the renderer and the read guards use.
+    /// </summary>
+    private void ScopeSortLinks(GqlObjectQuery query, IDbModel model, IDictionary<string, object?> userContext)
+    {
+        query.SortLinkScopes.Clear();
+        foreach (var token in query.Sort)
+        {
+            if (!LinkSortColumns.TryResolve(query.DbTable, StripSortSuffix(token), out var target)
+                || query.SortLinkScopes.ContainsKey(target.LinkName))
+                continue;
+            var parentContext = new QueryTransformContext
+            {
+                Model = model,
+                UserContext = userContext,
+                QueryType = query.QueryType,
+                Path = query.Path,
+                IsNestedQuery = true,
+            };
+            query.SortLinkScopes[target.LinkName] = _filterTransformers.GetCombinedFilter(target.Link.ParentTable, parentContext);
+        }
     }
 
     private static TableFilter CombineFilters(TableFilter existing, TableFilter additional) =>
@@ -495,8 +526,17 @@ public sealed class QueryTransformerService : IQueryTransformerService
             AddFiltered(query.DbTable, name);
 
         // Sort (`_order`) columns. Tokens are "<GraphQlName>_asc" / "..._desc".
+        // A to-one relationship token (`clients__name_asc`) sorts by the PARENT table's
+        // column, so that table's guards decide it: a masked or denied parent column is
+        // refused exactly like an own one.
         foreach (var s in query.Sort)
-            AddFiltered(query.DbTable, ResolveColumnDbName(query.DbTable, StripSortSuffix(s)));
+        {
+            var name = StripSortSuffix(s);
+            if (LinkSortColumns.TryResolve(query.DbTable, name, out var target))
+                AddFiltered(target.Link.ParentTable, target.Column.DbName);
+            else
+                AddFiltered(query.DbTable, ResolveColumnDbName(query.DbTable, name));
+        }
 
         // An object-key window orders and filters on text computed from every key
         // column: the same position as a sort on those columns.

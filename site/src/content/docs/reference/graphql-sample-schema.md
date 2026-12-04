@@ -194,6 +194,14 @@ enum ordersSortEnum {
   notes_desc
   deleted_at_asc
   deleted_at_desc
+  customers__id_asc
+  customers__id_desc
+  customers__name_asc
+  customers__name_desc
+  customers__email_asc
+  customers__email_desc
+  customers__created_at_asc
+  customers__created_at_desc
 }
 
 enum AggregateOperations {

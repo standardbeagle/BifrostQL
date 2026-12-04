@@ -77,10 +77,22 @@ namespace BifrostQL.Core.Resolvers
             if (rawSort is not { Count: > 0 })
                 return new List<string>();
 
-            return rawSort
+            var tokens = rawSort
                 .Select(s => s?.ToString()
                     ?? throw new BifrostExecutionError($"Null sort token on '{FieldName}'."))
                 .ToList();
+            // The field shares the target's sort enum, which also lists to-one relationship
+            // members (`clients__name_asc`). Trail rows carry no relationships, so refuse
+            // those instead of sending a column the trail table lacks to the database.
+            foreach (var token in tokens)
+            {
+                var name = token.EndsWith("_desc") ? token[..^5] : token.EndsWith("_asc") ? token[..^4] : token;
+                if (name.Contains(LinkSortColumns.Separator, StringComparison.Ordinal)
+                    && !_historyTable.GraphQlLookup.ContainsKey(name))
+                    throw new BifrostExecutionError(
+                        $"'{FieldName}' cannot sort by a related table's column; sort by a column of the trail.");
+            }
+            return tokens;
         }
 
         /// <summary>

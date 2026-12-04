@@ -289,6 +289,26 @@ Sort uses an enum list. Each column has `_asc` and `_desc` variants:
 
 Sort fields are applied in order. The first field is the primary sort, subsequent fields break ties.
 
+### Sorting by a related row's column
+
+A table with a to-one relationship (a foreign key to a parent table) also gets sort members for the parent's columns, named `<relationship>__<column>_asc` and `_desc`, with two underscores. To list projects by client name, then by project name:
+
+```graphql
+{
+  projects(sort: [clients__name_asc, name_asc]) {
+    data { id name clients { name } }
+  }
+}
+```
+
+`<relationship>` is the single-link field name the row type uses (`clients` above). The parent's columns are those its own sort enum lists: hidden and blind-index columns are left out, and polymorphic links get no members.
+
+- **Read scope applies.** The parent value is read with the parent table's own read filters: tenant filter, `auto-filter`, soft delete and policy row scope. A parent row the caller cannot see sorts as `NULL`, as the relationship field reads `null`. Where `NULL` sorts depends on the database: first in ascending order on SQL Server, MySQL and SQLite, last on PostgreSQL.
+- **Column policy applies.** A parent column the caller may not read, or reads masked, is refused as a sort input with `ACCESS_DENIED`, as an own masked column is. An encrypted parent column cannot be sorted by.
+- **Stable pages.** The primary key is still appended as the tie-breaker.
+- **Name collisions.** If the table has its own column whose GraphQL name equals a generated member (a column literally named `clients__name`), the own column keeps the name and the relationship member is left out. A name two relationships would both produce is left out too.
+- The `<table>History` field shares the sort enum but refuses relationship members, since trail rows have no relationships.
+
 ## Pagination
 
 Page through results by advancing `offset` by `limit`:

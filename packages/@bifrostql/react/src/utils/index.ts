@@ -31,6 +31,20 @@ export {
 } from './row-queries';
 export type { DrillScope, DrillRequest } from './row-queries';
 export {
+  buildGroupingRequest,
+  readGroupingResult,
+  buildGroupMemberRequest,
+  groupingPage,
+  compareGroupingRows,
+  GROUPING_BUCKET_CAP,
+} from './grid-grouping';
+export type {
+  GroupingRequest,
+  GroupingResult,
+  GroupingRow,
+  GroupingSort,
+} from './grid-grouping';
+export {
   FILTER_MENU_OPERATORS,
   filterOperatorsFor,
   isFilterOperatorFor,

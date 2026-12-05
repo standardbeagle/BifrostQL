@@ -11,6 +11,10 @@ import type {
 import type { RowKeyColumns } from '../utils/row-identity';
 import type { DrillScope } from '../utils/row-queries';
 import type { SelectionEntry } from '../utils/selection';
+import type { GroupingRow, GroupingSort } from '../utils/grid-grouping';
+import type { GraphqlRequest, TableQueryOptions } from '../utils/query-builder';
+
+export type { GroupingRow, GroupingSort } from '../utils/grid-grouping';
 import type { SearchViaConfig } from '../utils/table-search';
 
 export type { SearchViaConfig } from '../utils/table-search';
@@ -50,6 +54,49 @@ export interface GroupByConfig {
   field: string;
   /** Aggregate configs to compute per group. */
   aggregates: Record<string, AggregateConfig>;
+}
+
+/** Server-side grouping columns and bucket order, see `serverGrouping`. */
+export interface ServerGroupingConfig {
+  /** The column to group by at first (a GraphQL column name). */
+  groupBy?: string;
+  /** A numeric column whose `_sum` each bucket shows. */
+  sumBy?: string;
+  /** Bucket order; defaults to the key ascending. */
+  sort?: GroupingSort;
+}
+
+/**
+ * The table's server-side grouping: one aggregate request counting the rows
+ * the grid's filter matches per value of `groupBy` (and summing `sumBy`),
+ * as edit-db's grouped grid shows them. Buckets come from the server, never
+ * from the page of rows.
+ */
+export interface ServerGroupingState {
+  /** The column grouped by, or `null`: none chosen, or not a column of the table. */
+  groupBy: string | null;
+  /** The summed column, or `null`: none, or not a numeric column. */
+  sumBy: string | null;
+  sort: GroupingSort;
+  setGroupBy: (column: string | null) => void;
+  setSumBy: (column: string | null) => void;
+  setSort: (sort: GroupingSort) => void;
+  /** The buckets, ordered by `sort`. Empty while loading and without `groupBy`. */
+  rows: GroupingRow[];
+  /**
+   * The server had more buckets than one request shows (1000, or one less
+   * than its row ceiling `_maxQueryRows`). A count sort then ranks only the
+   * buckets shown.
+   */
+  truncated: boolean;
+  loading: boolean;
+  /** The grouping read failed, or the server sent no row ceiling to size it. */
+  error: Error | null;
+  /**
+   * The request for one bucket's rows inside the grid's filter (`null` and
+   * `undefined` values are the null bucket). Send it with `useBifrost`.
+   */
+  memberRequest: (value: unknown, options?: TableQueryOptions) => GraphqlRequest;
 }
 
 /** A computed aggregate value with its formatted display string. */
@@ -799,6 +846,13 @@ export interface UseBifrostTableOptions<
    * row of the child table. Leave it `undefined` for an ordinary grid.
    */
   drill?: DrillScope | null;
+  /**
+   * Opt in to server-side grouping (see {@link ServerGroupingState}):
+   * `true`, or the columns to start with. The result's `serverGrouping` is
+   * `null` without it. Needs the server's row ceiling, so it reads
+   * `useDbSchema()` once a column is chosen.
+   */
+  serverGrouping?: boolean | ServerGroupingConfig;
 }
 
 export interface UseBifrostTableResult<T = Record<string, unknown>> {
@@ -853,6 +907,8 @@ export interface UseBifrostTableResult<T = Record<string, unknown>> {
    * current one loads (see {@link UseBifrostTableOptions.keepPreviousRows}).
    */
   isPlaceholderData: boolean;
+  /** Server-side grouping, when `serverGrouping` is set; else `null`. */
+  serverGrouping: ServerGroupingState | null;
   /**
    * The key columns rows are identified by: `rowKey`, else the table's
    * primary key. `[]` for a keyless table and while the key is being read.

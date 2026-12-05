@@ -30,15 +30,23 @@ interface TableSchemaFixture {
   graphQlName: string;
   primaryKeys?: string[] | null;
   columns?: string[];
+  /** GraphQL scalar per column (`paramType`); default `String`. */
+  types?: Record<string, string>;
 }
 
-function projection({ graphQlName, primaryKeys, columns }: TableSchemaFixture) {
+function projection({
+  graphQlName,
+  primaryKeys,
+  columns,
+  types,
+}: TableSchemaFixture) {
   return {
     graphQlName,
     allowedActions: ['read', 'create', 'update', 'delete'],
     ...(primaryKeys !== undefined ? { primaryKeys } : {}),
     columns: (columns ?? ['id', 'name', 'qty']).map((name) => ({
       graphQlName: name,
+      paramType: types?.[name] ?? 'String',
       readable: true,
       writable: true,
     })),
@@ -582,7 +590,7 @@ describe('drill scope', () => {
       all = await result.current.export.fetchAll();
     });
     expect(all!.rows).toEqual([]);
-    expect(h.dataRequests()).toEqual([]);
+    expect(h.dataRequests().map((r) => r.query)).toEqual([]);
   });
 
   it('exports a drill page by page inside the parent scope', async () => {
@@ -761,5 +769,170 @@ describe('FK labels and multi-join previews in the grid', () => {
     const row = result.current.data[0] as Record<string, unknown>;
     expect(readField(row, 'client.label')).toBe('Acme');
     expect(readField(row, 'lines.total')).toBe(42);
+  });
+});
+
+describe('server grouping', () => {
+  const SALES = {
+    graphQlName: 'sales',
+    primaryKeys: ['id'],
+    columns: ['id', 'account', 'region', 'amount'],
+    types: { id: 'Int!', account: 'BigInt', region: 'String', amount: 'Decimal' },
+  };
+  const SALES_COLUMNS: ColumnConfig[] = [
+    { field: 'id', header: 'ID' },
+    { field: 'region', header: 'Region', filterable: true },
+  ];
+  const aggregates = (h: ReturnType<typeof harness>) =>
+    h.dataRequests().filter((r) => r.query.includes('salesAggregate'));
+
+  function groupingServer(buckets: unknown[]) {
+    return (request: BifrostTransportRequest) =>
+      request.query.includes('salesAggregate')
+        ? { data: { salesAggregate: buckets } }
+        : page('sales', [{ id: 0, region: 'eu' }]);
+  }
+
+  it('counts and sums on the server, sized below the row ceiling, keys ordered exactly', async () => {
+    const h = harness(
+      [SALES],
+      groupingServer([
+        { account: '9007199254740993', _count: 1, _sum: { amount: '1.50' } },
+        { account: '10', _count: 5, _sum: { amount: '2' } },
+        { account: '9', _count: 2, _sum: { amount: '3' } },
+        { account: null, _count: 7, _sum: { amount: null } },
+      ]),
+      4,
+    );
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'sales',
+          columns: SALES_COLUMNS,
+          urlSync: false,
+          filterDebounceMs: 0,
+          defaultFilter: { region: { _eq: 'eu' } },
+          serverGrouping: { groupBy: 'account', sumBy: 'amount' },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.serverGrouping?.rows.length).toBe(3),
+    );
+    const read = aggregates(h).at(-1)!;
+    expect(read.query).toBe(
+      'query ($filter: TableFiltersalesInput) { salesAggregate(filter: $filter, groupBy: [account], limit: 4) { account _count _sum { amount } } }',
+    );
+    expect(read.variables).toEqual({ filter: { region: { _eq: 'eu' } } });
+    const grouping = result.current.serverGrouping!;
+    // Ceiling 4: three buckets shown, the fourth is the sentinel.
+    expect(grouping.truncated).toBe(true);
+    expect(grouping.rows).toEqual([
+      { value: '9', count: 2, sum: '3' },
+      { value: '10', count: 5, sum: '2' },
+      { value: '9007199254740993', count: 1, sum: '1.50' },
+    ]);
+
+    act(() => grouping.setSort({ field: 'count', desc: true }));
+    await waitFor(() =>
+      expect(result.current.serverGrouping!.rows.map((r) => r.count)).toEqual([
+        5, 2, 1,
+      ]),
+    );
+  });
+
+  it('builds a bucket’s member read inside the grid filter, null bucket included', async () => {
+    const h = harness([SALES], groupingServer([]), 100);
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'sales',
+          columns: SALES_COLUMNS,
+          urlSync: false,
+          defaultFilter: { region: { _eq: 'eu' } },
+          serverGrouping: { groupBy: 'account' },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.serverGrouping?.groupBy).toBe('account'));
+    const member = result.current.serverGrouping!.memberRequest(
+      '9007199254740993',
+      { fields: ['id'] },
+    );
+    expect(member.variables.filter).toEqual({
+      and: [
+        { region: { _eq: 'eu' } },
+        { account: { _eq: '9007199254740993' } },
+      ],
+    });
+    const nulls = result.current.serverGrouping!.memberRequest(null);
+    expect(nulls.variables.filter).toEqual({
+      and: [{ region: { _eq: 'eu' } }, { account: { _null: true } }],
+    });
+  });
+
+  it('ignores a column the schema does not have, and a sum column that is not numeric', async () => {
+    const h = harness([SALES], groupingServer([]), 100);
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'sales',
+          columns: SALES_COLUMNS,
+          urlSync: false,
+          serverGrouping: { groupBy: 'nope', sumBy: 'region' },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    await waitFor(() => expect(result.current.policy.isLoading).toBe(false));
+    expect(result.current.serverGrouping?.groupBy).toBeNull();
+    expect(aggregates(h)).toEqual([]);
+
+    act(() => result.current.serverGrouping!.setGroupBy('region'));
+    await waitFor(() => expect(aggregates(h)).toHaveLength(1));
+    expect(result.current.serverGrouping?.sumBy).toBeNull();
+    expect(aggregates(h)[0].query).not.toContain('_sum');
+  });
+
+  it('is off without opting in, and refused inside a parent drill', async () => {
+    const h = harness(
+      [SALES, { graphQlName: 'accounts', primaryKeys: ['id'] }],
+      groupingServer([]),
+      100,
+    );
+    const { result } = renderHook(
+      () => ({
+        plain: useBifrostTable({
+          table: 'sales',
+          columns: SALES_COLUMNS,
+          urlSync: false,
+        }),
+        drilled: useBifrostTable({
+          table: 'sales',
+          columns: SALES_COLUMNS,
+          urlSync: false,
+          serverGrouping: { groupBy: 'region' },
+          drill: {
+            kind: 'parent',
+            parentTable: 'accounts',
+            parentKeyColumns: 'id',
+            parentKey: 1,
+            childField: 'sales',
+          },
+        }),
+      }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.drilled.serverGrouping?.error?.message).toMatch(
+        /flat foreign-key drill/,
+      ),
+    );
+    expect(result.current.plain.serverGrouping).toBeNull();
+    expect(aggregates(h)).toEqual([]);
+    // Neither table read the full schema model for a grouping it is not doing.
+    expect(
+      h.requests.filter((r) => r.query.startsWith('query DbSchema')),
+    ).toEqual([]);
   });
 });

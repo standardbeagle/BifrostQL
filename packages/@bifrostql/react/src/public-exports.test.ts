@@ -73,6 +73,26 @@ describe('public export helpers', () => {
     expect(isGraphQLAnswer(new TypeError('Failed to fetch'))).toBe(false);
   });
 
+  it('exports the server grouping builders', () => {
+    const request = publicApi.buildGroupingRequest('sales', 'region', {
+      maxQueryRows: 3,
+    });
+    expect(request.query).toBe(
+      '{ salesAggregate(groupBy: [region], limit: 3) { region _count } }',
+    );
+    expect(
+      publicApi.readGroupingResult(
+        { salesAggregate: [{ region: 'eu', _count: 2 }] },
+        request,
+      ),
+    ).toEqual({ rows: [{ value: 'eu', count: 2, sum: undefined }], truncated: false });
+    expect(publicApi.groupingPage(5000)).toBe(publicApi.GROUPING_BUCKET_CAP);
+    expect(
+      publicApi.buildGroupMemberRequest('sales', 'region', null).variables,
+    ).toEqual({ filter: { region: { _null: true } } });
+    expect(typeof publicApi.compareGroupingRows).toBe('function');
+  });
+
   it('exports useBifrostClient', () => {
     expect(typeof publicApi.useBifrostClient).toBe('function');
   });

@@ -19,6 +19,10 @@ import { useTableExport } from './internal/use-table-export';
 import { useTableFetchAll } from './internal/use-table-fetch-all';
 import { useTableExportSource } from './internal/use-table-export-source';
 import {
+  drillGroupingScope,
+  useTableServerGrouping,
+} from './internal/use-table-server-grouping';
+import {
   rowsScopeKey,
   useTableRowsQuery,
 } from './internal/use-table-rows-query';
@@ -129,6 +133,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     searchVia,
     keepPreviousRows = true,
     drill: drillProp,
+    serverGrouping: serverGroupingConfig,
     ...bifrostOptions
   } = options;
 
@@ -466,6 +471,21 @@ export function useBifrostTable<T = Record<string, unknown>>(
     data: dataAsRecords,
   });
 
+  // The buckets count the rows the grid shows: inside a flat-FK drill that
+  // is the FK scope too. A parent drill has no root filter to count by.
+  const groupingScope = useMemo(
+    () => drillGroupingScope(table, drill, serverFilter),
+    [table, drill, serverFilter],
+  );
+  const serverGrouping = useTableServerGrouping({
+    table,
+    config: serverGroupingConfig,
+    rules: policy.rules,
+    filter: groupingScope.filter,
+    refusal: groupingScope.refusal,
+    identity,
+  });
+
   const search = useTableSearch({
     term: searchTerm,
     isLoading: queryResult.isLoading,
@@ -500,6 +520,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     totalRows: queryResult.total,
     loading: queryResult.isLoading,
     isPlaceholderData: queryResult.isPlaceholderData,
+    serverGrouping,
     rowKey,
     keyless,
     keyPending,

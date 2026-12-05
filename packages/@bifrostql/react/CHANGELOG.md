@@ -383,6 +383,20 @@ the call-site update it requires.
   selection with aliases and arguments. The column's `field` stays the
   path its cells read and is not selected on its own. `gridColumnNames`
   picks the plain columns (large values left out).
+- **`useBifrostTable({ serverGrouping })`: server-side grouping**, ported
+  from edit-db's grouped grid. One `<table>Aggregate(groupBy: [col])`
+  request counts (and with `sumBy`, sums) the rows the grid's filter
+  matches, sized one below the server's `_maxQueryRows` (at most 1000
+  buckets) with a cap+1 sentinel reported as `truncated`. The group-by and
+  sum columns are checked against the table's schema first (a stale or
+  foreign column is ignored, a sum column must be numeric), BigInt and
+  Decimal keys order by value, and `memberRequest(value)` reads one
+  bucket's rows inside the grid filter (`null` is the null bucket). Inside
+  a flat-FK drill the buckets count the drill's rows; a parent drill is
+  refused. The result's `serverGrouping` is `null` without the option.
+  The builders are exported: `buildGroupingRequest`, `readGroupingResult`,
+  `buildGroupMemberRequest`, `groupingPage`, `compareGroupingRows`,
+  `GROUPING_BUCKET_CAP`.
 
 ### Fixed
 

@@ -14,6 +14,7 @@ import type {
   GroupByConfig,
   GroupRow,
 } from '../hooks/use-bifrost-table.types';
+import { readField } from './field-path';
 
 export const DEFAULT_COLUMN_WIDTH = 150;
 
@@ -131,8 +132,8 @@ export function clientSortRows<T>(
       const col = columnMap.get(s.field);
       // A dotted column (`client.name`) reads through the related object,
       // as the cell that shows it does.
-      const aVal = (a as Record<string, unknown>)[s.field];
-      const bVal = (b as Record<string, unknown>)[s.field];
+      const aVal = readField(a as Record<string, unknown>, s.field);
+      const bVal = readField(b as Record<string, unknown>, s.field);
       let cmp: number;
       if (col?.customSort) {
         cmp = col.customSort(aVal, bVal, s.direction);

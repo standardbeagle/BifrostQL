@@ -153,6 +153,9 @@ the call-site update it requires.
 
 ### Fixed
 
+- **Client-side sorting orders a dotted column.** With `clientSideSort`, a
+  sort on `client.name` read `row['client.name']` and left the rows in
+  arrival order; it now reads through the related object.
 - **Client-side filtering applies `_icontains`, `_istarts_with` and
   `_iends_with`.** With `clientSideFilter`, an unknown operator matched every
   row, so these filters kept every row; they now match ignoring case.

@@ -86,6 +86,30 @@ describe('clientSortRows', () => {
     expect(desc.map((r) => r.age)).toEqual([3, 2, 1]);
   });
 
+  it('sorts by a dotted column through the related object', () => {
+    // A nested column (`client.name`) arrives as `{ client: { name } }`; the
+    // server sort is not sent while client-side sort is on.
+    const rows = [
+      { id: 1, client: { name: 'Cora' } },
+      { id: 2, client: { name: 'Abe' } },
+      { id: 3, client: null },
+      { id: 4, client: { name: 'Bea' } },
+    ];
+    const nested: ColumnConfig[] = [{ field: 'client.name', header: 'Client' }];
+    const asc = clientSortRows(
+      rows,
+      [{ field: 'client.name', direction: 'asc' }],
+      nested,
+    );
+    expect(asc.map((r) => r.id)).toEqual([2, 4, 1, 3]);
+    const desc = clientSortRows(
+      rows,
+      [{ field: 'client.name', direction: 'desc' }],
+      nested,
+    );
+    expect(desc.map((r) => r.id)).toEqual([3, 1, 4, 2]);
+  });
+
   it('honors a column custom comparator', () => {
     const custom: ColumnConfig[] = [
       {

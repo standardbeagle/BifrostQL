@@ -172,6 +172,55 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         (await ScalarAsync("SELECT state FROM __outbox WHERE id = 47")).Should().Be("suppressed");
     }
 
+    /// <summary>
+    /// A two-table change set: soft_widgets anyone may write, widgets only an editor. A caller
+    /// without the widgets grant is refused the whole undo before any statement runs: the
+    /// soft_widgets inverse (newest, so it would replay first) does not run either, the set
+    /// stays held with no claim, and its held event stays held. Before, the soft_widgets row
+    /// was restored, the widgets inverse was an ACCESS_DENIED conflict, the event was
+    /// suppressed and the set ended <c>partial</c>, so the editor could never undo it.
+    /// </summary>
+    [Fact]
+    public async Task Undo_ByACallerWhoMayNotWriteOneTableOfTheSet_IsRefusedWhole_AndTheEditorsUndoStillWorks()
+    {
+        var model = await LoadModelAsync(
+            "main.widgets { policy-actions: read, create[editor], update[editor], delete[editor] }",
+            ":root { outbox-table: main.__outbox }");
+        await Exec("UPDATE widgets SET name = 'edited', version = 2 WHERE id = 1");
+        await Exec("UPDATE soft_widgets SET name = 'soft-edited', version = 2 WHERE id = 1");
+        await SeedChangeSetAsync(150, "main.widgets", 1, "update", "restore",
+            "{\"id\":1,\"name\":\"original\",\"version\":1}", "{\"id\":1,\"name\":\"edited\",\"version\":2}");
+        await SeedChangeSetAsync(151, "main.soft_widgets", 1, "update", "restore",
+            "{\"id\":1,\"name\":\"soft-original\",\"version\":1}", "{\"id\":1,\"name\":\"soft-edited\",\"version\":2}");
+        await Exec("UPDATE change_set_deltas SET change_set_id = 150 WHERE id = 151");
+        await Exec("DELETE FROM change_sets WHERE id = 151");
+        await Exec("INSERT INTO __outbox(id,aggregate,op,payload,created_at,attempts,dead,change_set_id,state) VALUES(150,'main.widgets','update','{\"id\":1}','2026-07-20',0,0,150,'pending_hold')");
+        var engine = new DeferredUndoEngine(model, new SqliteDbConnFactory(ConnString), BuildPolicedMutationExecutor(model));
+        var clerk = new Dictionary<string, object?> { ["user_id"] = "clerk", ["roles"] = new[] { "billing_clerk" } };
+
+        var refused = async () => await engine.UndoAsync(150, clerk);
+
+        var error = (await refused.Should().ThrowAsync<BifrostExecutionError>()).Which;
+        error.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        error.Message.Should().Be(DeferredUndoEngine.WriteDeniedMessage);
+        error.Message.Should().NotContain("widgets", "the refusal names no table");
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id = 150")).Should().Be("held");
+        (await CountAsync("change_sets", "id = 150 AND reversed_at IS NULL")).Should().Be(1, "the refusal claims nothing");
+        (await ScalarAsync("SELECT state FROM __outbox WHERE id = 150")).Should().Be("pending_hold");
+        (await CountAsync("__outbox", "change_set_id = 150")).Should().Be(1, "no compensation was queued");
+        (await ScalarAsync("SELECT name || ':' || version FROM soft_widgets WHERE id = 1")).Should().Be("soft-edited:2",
+            "the inverse the clerk could write did not run either");
+        (await ScalarAsync("SELECT name || ':' || version FROM widgets WHERE id = 1")).Should().Be("edited:2");
+
+        var undone = await engine.UndoAsync(150, new Dictionary<string, object?> { ["user_id"] = "editor", ["roles"] = new[] { "editor" } });
+
+        undone.Should().Be(new DeferredUndoResult(150, 2, 0, false));
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id = 150")).Should().Be("undone");
+        (await ScalarAsync("SELECT state FROM __outbox WHERE id = 150")).Should().Be("suppressed");
+        (await ScalarAsync("SELECT name FROM widgets WHERE id = 1")).Should().Be("original");
+        (await ScalarAsync("SELECT name FROM soft_widgets WHERE id = 1")).Should().Be("soft-original");
+    }
+
     [Fact]
     public async Task GraphQlUndo_OnAMultiEndpointHost_ReplaysOnItsOwnEndpointByQualifiedName()
     {
@@ -1030,6 +1079,20 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         return new MutationIntentExecutor(cache, new MutationTransformersWrap { Transformers = new IMutationTransformer[]
         {
             new TenantMutationTransformer(), new SoftDeleteMutationTransformer(), new ConcurrencyMutationTransformer(),
+        }});
+    }
+
+    /// <summary><see cref="BuildMutationExecutor"/> plus the policy transformer, as every host registers it.</summary>
+    private static MutationIntentExecutor BuildPolicedMutationExecutor(IDbModel model)
+    {
+        var cache = new PathCache<Inputs>();
+        cache.AddLoader("/graphql", () => Task.FromResult(new Inputs(new Dictionary<string, object?>
+        {
+            ["model"] = model, ["connFactory"] = new SqliteDbConnFactory(ConnString),
+        })));
+        return new MutationIntentExecutor(cache, new MutationTransformersWrap { Transformers = new IMutationTransformer[]
+        {
+            new PolicyMutationTransformer(), new TenantMutationTransformer(), new SoftDeleteMutationTransformer(), new ConcurrencyMutationTransformer(),
         }});
     }
 

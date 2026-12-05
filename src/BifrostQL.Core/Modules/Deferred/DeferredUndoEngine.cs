@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.Json;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -15,6 +16,12 @@ public sealed class DeferredUndoEngine
     private const string Partial = "partial";
     private const string Undoing = "undoing";
     private const string Released = "released";
+
+    /// <summary>
+    /// The one wire text of an undo refused because the caller may not write a table the change
+    /// set touches. It names no table, so it says nothing about what the set holds.
+    /// </summary>
+    internal const string WriteDeniedMessage = "The caller may not undo this deferred change set.";
     /// <summary>
     /// How long an undo claim stays live without renewal. While a set is <c>undoing</c>,
     /// <c>reversed_at</c> holds the running claim's stamp; a resume may take the set over only
@@ -56,6 +63,13 @@ public sealed class DeferredUndoEngine
         // before its state, expiry, or deltas can say anything about it.
         var tenant = CallerTenant(userContext);
         var changeSet = await LoadChangeSetAsync(changeSetId, tenant, cancellationToken);
+        // Whole-set authorization, before the set's state answers anything and before any
+        // statement that changes it: a caller who may not write every table in the set is
+        // refused outright. Before, the claim, the per-row ACCESS_DENIED conflicts, the held-event
+        // settlement and the terminal `partial` all ran, so any same-tenant caller without a grant
+        // could make a colleague's change permanently un-undoable.
+        var deltas = await LoadDeltasAsync(changeSetId, cancellationToken);
+        await EnsureMayWriteEveryTableAsync(changeSetId, deltas, userContext, cancellationToken);
         if (string.Equals(changeSet.State, Undone, StringComparison.OrdinalIgnoreCase))
             return new DeferredUndoResult(changeSetId, 0, 0, true);
         var resuming = string.Equals(changeSet.State, Undoing, StringComparison.OrdinalIgnoreCase);
@@ -82,7 +96,7 @@ public sealed class DeferredUndoEngine
 
         var undone = 0;
         var conflicts = new List<DeferredUndoConflict>();
-        foreach (var delta in await LoadDeltasAsync(changeSetId, cancellationToken))
+        foreach (var delta in deltas)
         {
             // Renew the claim before each inverse; a runner that lost it stops here rather
             // than racing the new owner.
@@ -140,6 +154,91 @@ public sealed class DeferredUndoEngine
         or BifrostExecutionError.ValidationFailedCode
         or BifrostExecutionError.AccessDeniedCode
         or BifrostExecutionError.InvalidValueCode;
+
+    /// <summary>
+    /// Refuses the whole undo, with <see cref="WriteDeniedMessage"/> and <c>ACCESS_DENIED</c>, when
+    /// any delta's inverse is a write the caller may not make on its table. It asks the
+    /// table-level refusals the write path's own security transformers give before they read a
+    /// row, for the inverse exactly as the engine will send it: <see cref="PolicyMutationTransformer"/>
+    /// (<c>policy-actions</c> grants, column write-deny, <c>writable-values</c>, the self-deny
+    /// user-id requirement), <see cref="TenantMutationTransformer"/> (the tenant claim, and a
+    /// restored row's captured tenant) and the <c>policy-write-scope</c> claims
+    /// (<see cref="WriteScope.ContextValues"/>, unless <see cref="WriteScope.Binds"/> lifts the
+    /// scope). Both transformers are always registered (<c>WithBuiltInMutationTransformers</c>) and
+    /// every profile keeps them, so the answer is the one the chain would give. It runs no
+    /// statement.
+    /// <para>Row-level scopes (<c>policy-row-scope</c>, the write scope over the stored row,
+    /// auto-filter) are not judged here. A row outside them reads to the write path exactly like a
+    /// row that is gone (a zero-row CONFLICT), so a pre-check could not refuse it without either
+    /// telling the caller which rows exist or refusing an honest undo of a row someone has since
+    /// deleted. Such a row stays the per-row conflict it was.</para>
+    /// </summary>
+    private async Task EnsureMayWriteEveryTableAsync(long changeSetId, IReadOnlyList<Delta> deltas,
+        IDictionary<string, object?> userContext, CancellationToken cancellationToken)
+    {
+        var policy = new PolicyMutationTransformer();
+        var tenantGuard = new TenantMutationTransformer();
+        foreach (var delta in deltas)
+        {
+            var table = FindTable(delta.Table);
+            var intent = ToInverseIntent(delta, userContext);
+            var (mutationType, data) = ChainInput(table, intent);
+            var context = new MutationTransformContext
+            {
+                Model = _model,
+                UserContext = userContext,
+                RestoreSoftDeleted = intent.Restore is { IsSoftDeleted: true },
+                RestoreHardDeleted = intent.Restore is { IsSoftDeleted: false },
+                CancellationToken = cancellationToken,
+            };
+            string? refusal;
+            try
+            {
+                refusal = await RefusalAsync(policy, table, mutationType, data, context)
+                    ?? await RefusalAsync(tenantGuard, table, mutationType, data, context);
+                if (refusal is null && WriteScope.Binds(table, userContext))
+                    WriteScope.ContextValues(_model, table, WriteScope.Resolve(_model, table), userContext);
+            }
+            catch (BifrostExecutionError error) when (error.ErrorCode == BifrostExecutionError.AccessDeniedCode)
+            {
+                refusal = error.Message;
+            }
+            if (refusal is not null)
+                throw BifrostErrorSink.Sanitized(WriteDeniedMessage,
+                    $"Deferred undo of change set {changeSetId} refused before any write: the caller may not {mutationType} " +
+                    $"'{table.TableSchema}.{table.DbName}' ({refusal}).",
+                    nameof(DeferredUndoEngine), BifrostExecutionError.AccessDeniedCode);
+        }
+    }
+
+    private static async ValueTask<string?> RefusalAsync(IMutationTransformer transformer, IDbTable table,
+        MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
+    {
+        if (!transformer.AppliesTo(table, mutationType, context))
+            return null;
+        var result = await transformer.TransformAsync(table, mutationType,
+            new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase), context);
+        return result.Errors.Length == 0 ? null : string.Join("; ", result.Errors);
+    }
+
+    /// <summary>
+    /// The mutation type and data the chain sees for an inverse intent, shaped as
+    /// <see cref="MutationIntentExecutor"/> shapes them: a soft-delete restore is an update over
+    /// the split key and SET columns, a hard-delete restore an insert of its data, an inverse
+    /// delete a delete of its data with the key merged in.
+    /// </summary>
+    private static (MutationType, Dictionary<string, object?>) ChainInput(IDbTable table, MutationIntent intent)
+    {
+        if (intent.Restore is { IsSoftDeleted: true })
+            return (MutationType.Update, MutationArgumentBinder.SplitProperties(table, intent.Data, intent.PrimaryKey).data);
+        if (intent.Action == MutationIntentAction.Restore)
+            return (MutationType.Insert, new Dictionary<string, object?>(intent.Data, StringComparer.OrdinalIgnoreCase));
+        var data = new Dictionary<string, object?>(intent.Data, StringComparer.OrdinalIgnoreCase);
+        if (MutationArgumentBinder.ResolvePrimaryKey(table, intent.PrimaryKey) is { } key)
+            foreach (var (name, value) in key)
+                data[name] = value;
+        return (MutationType.Delete, data);
+    }
 
     private MutationIntent ToInverseIntent(Delta delta, IDictionary<string, object?> userContext)
     {
@@ -518,6 +617,8 @@ public sealed record DeferredUndoResult(long ChangeSetId, int UndoneRows, int Co
 /// inverse: <c>CONFLICT</c> (the row changed since the write, is gone, is out of the caller's scope,
 /// or a unique key now collides), <c>FOREIGN_KEY_VIOLATION</c> (other rows still reference it, or
 /// it references a row that is gone), <c>CHECK_VIOLATION</c>, <c>EXCLUSION_VIOLATION</c>,
-/// <c>VALIDATION_FAILED</c> (a trigger's listed refusal or a write rule), <c>ACCESS_DENIED</c> or
+/// <c>VALIDATION_FAILED</c> (a trigger's listed refusal or a write rule), <c>ACCESS_DENIED</c> (the
+/// row is outside the caller's write scope, or is their own and carries a self-deny field; a caller
+/// who may not write the table at all is refused the whole undo before any row runs) or
 /// <c>INVALID_VALUE</c>.</param>
 public sealed record DeferredUndoConflict(string Table, string Key, string Reason);

@@ -288,6 +288,18 @@ another tenant answers `"The deferred change set was not found."`, the same as a
 does not exist, and its state never moves, so ids cannot be used to probe or disturb other
 tenants.
 
+Before it runs anything, the undo also checks that the caller may write every table in the
+change set: each inverse is put to the same table-level refusals a normal write meets
+(`policy-actions` grants, column write rules and `writable-values`, the tenant claim, and the
+claims `policy-write-scope` reads). If any table refuses, the whole undo is refused with
+`"The caller may not undo this deferred change set."` (`extensions.code`: `ACCESS_DENIED`).
+The message names no table. Nothing runs: no inverse, no claim, no held event settled, and
+the set keeps its state, so a colleague in the same tenant without the grant cannot use
+`undo` to block the owner's undo. Row-level scopes (`policy-row-scope`, a row outside the
+caller's `policy-write-scope`, `auto-filter`) are not checked up front. A row out of the
+caller's reach looks to the write path like a row that is gone, so such rows are still
+reported per row (see below).
+
 The captured concurrency token travels with each inverse. A row that changed since capture
 fails its optimistic-concurrency check and counts in `conflictRows` instead of being
 overwritten.
@@ -320,7 +332,7 @@ rolled back alone and the rows already undone stay undone. A set with any such r
 | `CHECK_VIOLATION` | The restored values break a `CHECK` constraint |
 | `EXCLUSION_VIOLATION` | The restored row overlaps another under an exclusion constraint (PostgreSQL) |
 | `VALIDATION_FAILED` | A trigger refused it with a code listed in `db-error-passthrough` |
-| `ACCESS_DENIED` | The caller may not write the table or the row |
+| `ACCESS_DENIED` | The caller may write the table but not this row: it is outside their `policy-write-scope`, or it is their own row and the inverse writes a `policy-self-deny` field. (A caller who may not write a table in the set at all is refused the whole undo before any row runs, see [Reversal rules and concurrency](#reversal-rules-and-concurrency).) |
 | `INVALID_VALUE` | A captured value no longer reads as its column's type |
 
 ```json
@@ -506,7 +518,8 @@ type DeferredUndoConflict {
 | Undo already in progress (live 5-minute lease) | Error `"The deferred change set undo is already in progress."` (`extensions.code`: `CONFLICT`) | Returns `false` (state is `undoing`, not `held`) | Returns `null` (state is `undoing`, not `held`); error `"The deferred change set undo is already in progress."` (`extensions.code`: `CONFLICT`) if the undo started after authorization |
 | Undo window expired on a `held` set | Error `"The deferred change set undo window has expired."` (default code `BIFROST_EXECUTION_ERROR`) | Proceeds (releases events) | Proceeds (runs compensating undo) |
 | State is `partial` or claim raced | Error `"The deferred change set is not available for undo."` (default code `BIFROST_EXECUTION_ERROR`) | Returns `false` | Returns `null` (or error if raced after authorization) |
-| Missing `PolicyAction.Read`, `PolicyAction.Update`, or `approver-role`; or `self-approve: false` refused | Not checked by `undo` (inverse writes enforce each table's own mutation policy) | Returns `false` | Returns `null` |
+| Missing `PolicyAction.Read`, `PolicyAction.Update`, or `approver-role`; or `self-approve: false` refused | Not checked by `undo` | Returns `false` | Returns `null` |
+| The caller may not write a table in the change set (its `policy-actions` grant for the inverse, a column write rule, the tenant claim, or a `policy-write-scope` claim) | Error `"The caller may not undo this deferred change set."` (`extensions.code`: `ACCESS_DENIED`); state and held events unchanged | Not checked (approval writes no row) | Error `"The caller may not undo this deferred change set."` (`extensions.code`: `ACCESS_DENIED`); state and held events unchanged |
 
 ## Held CDC events and their release
 

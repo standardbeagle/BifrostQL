@@ -332,12 +332,9 @@ public sealed class HostileHospitalWriteAttackTests
     [MemberData(nameof(Engines))]
     public async Task Undo_ByASameTenantCallerWhoMayNotWriteTheTable_LeavesTheOwnersChangeSetUndoable(HospitalEngine engine)
     {
-        Skip.If(true,
-            "BUG: DeferredUndoEngine claims the change set before any inverse runs, records the clerk's ACCESS_DENIED "
-            + "inverse as a row conflict, settles the set's held events and ends it in terminal 'partial'. A same-tenant "
-            + "caller with no grant on the table can so make any colleague's change permanently un-undoable "
-            + "('The deferred change set is not available for undo.'). Observed on SQLite, Postgres and MySQL: the clerk's undo answers {undoneRows:0, conflictRows:1}, the set is 'partial', the doctor's undo is refused. The deferred-effects guide documents ACCESS_DENIED "
-            + "('the caller may not write the table') as a per-row partial outcome, so the fix is a behaviour decision.");
+        // A same-tenant caller with no grant on the table is refused the whole undo up front.
+        // Before, the clerk's undo answered {undoneRows:0, conflictRows:1}, ended the set in terminal
+        // 'partial' and settled its held events, so the doctor's own undo was refused.
         await using var w = await StartAsync(engine, "undo_clerk");
         var (host, doors) = (w.Host, w.Doors);
         using var scope = new AssertionScope();
@@ -348,7 +345,11 @@ public sealed class HostileHospitalWriteAttackTests
 
         // The billing clerk: same tenant, no grant at all on prescriptions.
         using (var clerk = await doors.GraphQlAsync(HospitalCaller.Clerk, $"mutation {{ undo(changeSetId: {changeSet}) {{ undoneRows conflictRows }} }}"))
+        {
             HospitalDoors.ErrorCode(clerk).Should().Be("ACCESS_DENIED", clerk.RootElement.GetRawText());
+            Error(clerk).GetProperty("message").GetString().Should().Be("The caller may not undo this deferred change set.",
+                "a fixed text that names no table");
+        }
         (await host.ScalarAsync($"SELECT state FROM {host.Schema.Sql("change_sets")} WHERE id = {changeSet}")).Should().Be("held");
         HospitalOracle.CanonValue(await host.ScalarAsync($"SELECT dosage FROM {host.Schema.Sql("prescriptions")} WHERE id = 401"))
             .Should().Be("9");

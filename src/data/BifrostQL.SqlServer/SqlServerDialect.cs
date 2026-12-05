@@ -92,9 +92,21 @@ public sealed class SqlServerDialect : SqlDialectBase
 
     /// <inheritdoc />
     public override string DateTimeComparisonReference(string placeholder, string? dataType)
+        => LegacyDateTimeReference(placeholder, dataType) ?? placeholder;
+
+    /// <summary>
+    /// The reference for a value bound to a <c>datetime</c> / <c>smalldatetime</c> column, or null
+    /// for any other type. The value goes through <c>datetime2(7)</c> first, then to the column's
+    /// type, so SQL Server does the rounding: <c>datetime</c> to its 1/300 s ticks (a fraction ends
+    /// in .000, .003 or .007), <c>smalldatetime</c> to the minute (below 30 s rounds down, 30 s and above up).
+    /// Text converts straight to <c>datetime</c> only with three fraction digits or fewer, so the
+    /// seven-digit form every read returns (<c>2024-11-03T01:30:00.0030000</c>) failed on write and
+    /// in a filter. Writes and comparisons round the same way, so a value matches the row it wrote.
+    /// </summary>
+    private static string? LegacyDateTimeReference(string placeholder, string? dataType)
     {
         var type = StringNormalizer.NormalizeType(dataType);
-        return type is "datetime" or "smalldatetime" ? $"CAST({placeholder} AS {type})" : placeholder;
+        return type is "datetime" or "smalldatetime" ? $"CAST(CAST({placeholder} AS datetime2(7)) AS {type})" : null;
     }
 
     /// <inheritdoc />
@@ -104,11 +116,15 @@ public sealed class SqlServerDialect : SqlDialectBase
     /// no implicit nvarchar to binary conversion even for NULL, so writing NULL to a
     /// binary/varbinary/image column failed. A byte[] value is already varbinary and the
     /// conversion is a no-op.
+    /// <para>A <c>datetime</c> / <c>smalldatetime</c> column takes its value through
+    /// <c>datetime2(7)</c> (see <see cref="LegacyDateTimeReference"/>).</para>
     /// </remarks>
     public override string CastParameterReference(string placeholder, string? dataType)
-        => StringNormalizer.NormalizeType(dataType) is "binary" or "varbinary" or "image"
-            ? $"CONVERT(varbinary(max), {placeholder})"
-            : placeholder;
+        => StringNormalizer.NormalizeType(dataType) switch
+        {
+            "binary" or "varbinary" or "image" => $"CONVERT(varbinary(max), {placeholder})",
+            _ => LegacyDateTimeReference(placeholder, dataType) ?? placeholder,
+        };
 
     /// <inheritdoc />
     /// <remarks>SQL Server has no unbounded TEXT alias worth using; NVARCHAR(MAX) is the modern form.</remarks>

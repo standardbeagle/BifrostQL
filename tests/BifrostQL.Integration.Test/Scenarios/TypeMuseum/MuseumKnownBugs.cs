@@ -10,10 +10,6 @@ public sealed partial class SqlServerMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("sqlserver-datetime-text",
-            "SQL Server datetime/smalldatetime: a value with more than three fraction digits (the form GraphQL reads return) is bound as text and fails DATABASE_ERROR on write and in GraphQL filters",
-            ["write", "filters"],
-            [("write", "*", "c_datetime"), ("graphql-filter", "c_datetime", "*"), ("graphql-filter", "c_smalldatetime", "*")]),
         new("sqlserver-real-filter",
             "SQL Server real: _eq/_in bind a float(53) parameter, so a real value that is not exactly a double (1.17549435E-38) matches nothing",
             ["filters"],

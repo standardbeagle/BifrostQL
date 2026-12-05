@@ -34,8 +34,8 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
         _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "datetime_param");
         _connFactory = new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
 
-        await ExecAsync("CREATE TABLE events (id INT PRIMARY KEY, at DATETIME2 NOT NULL, legacy DATETIME NOT NULL)");
-        await ExecAsync("INSERT INTO events (id, at, legacy) VALUES (1, '2000-01-02 03:04:05.123', '2000-01-02 03:04:05.123')");
+        await ExecAsync("CREATE TABLE events (id INT PRIMARY KEY, at DATETIME2 NOT NULL, legacy DATETIME NOT NULL, small SMALLDATETIME NULL)");
+        await ExecAsync("INSERT INTO events (id, at, legacy, small) VALUES (1, '2000-01-02 03:04:05.123', '2000-01-02 03:04:05.123', '2000-01-02 03:04:00')");
         await ExecAsync("CREATE TABLE slots (room INT NOT NULL, at DATETIME2 NOT NULL, note VARCHAR(20) NULL, PRIMARY KEY (room, at))");
         await ExecAsync("INSERT INTO slots (room, at, note) VALUES (1, '2000-01-02 03:04:05.123', NULL)");
 
@@ -111,7 +111,50 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
         ((DateTime)(await cmd.ExecuteScalarAsync())!).Should().Be(precise, "datetime2(7) stores 100 ns; nothing may round the value on the way in");
     }
 
-    private async Task<int> CountWhereAsync(string column, DateTime value)
+    // Every read returns a datetime as seven-digit text (2000-01-02T03:04:05.1230000), and a
+    // GraphQL or OData client sends that text back. SQL Server converts text to datetime /
+    // smalldatetime only with three fraction digits or fewer, so the write and the filter failed
+    // with "Conversion failed when converting date and/or time from character string".
+    [SkippableFact]
+    public async Task EqFilter_WithTheSevenDigitTextAReadReturns_OnLegacyDatetimeColumns_FindsTheRow()
+    {
+        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+
+        (await CountWhereAsync("legacy", "2000-01-02T03:04:05.1230000")).Should().Be(1, "datetime holds .123 (stored as .1233...), and the text rounds the same way");
+        (await CountWhereAsync("small", "2000-01-02T03:04:00.0000000")).Should().Be(1, "smalldatetime holds the minute the text names");
+    }
+
+    [SkippableFact]
+    public async Task Insert_TheSevenDigitTextAReadReturns_IntoLegacyDatetimeColumns_RoundsToTheColumn()
+    {
+        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        var writer = new MutationIntentExecutor(_pathCache, new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() });
+
+        await writer.ExecuteAsync(new MutationIntent
+        {
+            Table = "dbo.events",
+            Action = MutationIntentAction.Insert,
+            Data = new Dictionary<string, object?>
+            {
+                ["id"] = 3,
+                ["at"] = "2024-11-03T01:30:00.0030000",
+                ["legacy"] = "2024-11-03T01:30:00.0030000",
+                ["small"] = "2024-11-03T01:30:30.0000000",
+            },
+            Endpoint = EndpointPath,
+        });
+
+        await using var conn = _connFactory.GetConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT CONVERT(varchar(23), legacy, 126), CONVERT(varchar(19), small, 126) FROM events WHERE id = 3";
+        await using var reader = await cmd.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.GetString(0).Should().Be("2024-11-03T01:30:00.003", "datetime rounds .0030000 to its .003 tick");
+        reader.GetString(1).Should().Be("2024-11-03T01:31:00", "smalldatetime rounds 30 s up to the next minute (a cut would keep 01:30)");
+    }
+
+    private async Task<int> CountWhereAsync(string column, object value)
     {
         var model = (IDbModel)(await _pathCache.GetValueAsync(EndpointPath))["model"]!;
         var table = model.GetTableFromDbName("events");

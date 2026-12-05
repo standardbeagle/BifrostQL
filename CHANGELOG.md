@@ -89,6 +89,8 @@ On `main` after v0.4.33; not yet on NuGet.
 
 ### Fixed
 
+- **`POST /_schema-reload` refuses an unacceptable credential with 403, like every other mount.** A credential the deployment cannot project (a token from an OIDC issuer with no claim mapper, a principal with no subject) got `401 Authentication is required.`, which tells the client to sign in again with the same credential. The GraphQL, frontend, binary, chat and workflow mounts answer `403 The caller identity is not accepted by this deployment.`, and the reload trigger now does too. An anonymous caller still gets 401.
+
 - **The `schema-reload-channel` listener releases what it stops and lets reloads finish at shutdown.** Each listen's cancellation token source was cancelled but never disposed when a reload renamed the channel, a reset dropped the listen, or the host stopped, so a long-running desktop session leaked one per change. Each listen now disposes its source when its loop ends. `StopAsync` also returned while a reload started by a `NOTIFY` (or a reconnect) was still running, so the host could dispose services that reload was using. It now waits for those reloads to finish, for no longer than the host's shutdown token allows.
 
 - **A schema reset closes the `schema-reload-channel` listen at once.** After `ResetSchema` (the desktop UI's connection switch), nothing is published for the endpoint until the next request loads a model. Until then, or for good if no request came, the listener kept its `LISTEN` connection open to the database the user had left. `PathCache` now raises `WasReset` for each path it clears, and the listener drops that endpoint's listen when it fires. The next load starts a fresh listen with no catch-up reload.

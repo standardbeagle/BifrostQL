@@ -30,7 +30,9 @@ namespace BifrostQL.Server.SchemaReload
     /// cross-site without a CORS preflight, the same rule the GraphQL endpoint relies on for
     /// state-changing requests; the body is never read.</item>
     /// <item>A projected identity is required whatever the endpoint's <c>DisableAuth</c> says
-    /// (401), through the shared <see cref="BifrostIdentityGate"/>.</item>
+    /// (401), through the shared <see cref="BifrostIdentityGate"/>. A credential that cannot be
+    /// projected (unmapped OIDC issuer, subject-less principal) is refused 403, as on every other
+    /// mount.</item>
     /// <item>The caller must hold the served model's <c>policy-admin-role</c> (403). A model that
     /// names no admin role admits nobody. A model that cannot be loaded leaves no admin role to
     /// check, so the request is refused (503), never admitted.</item>
@@ -77,6 +79,15 @@ namespace BifrostQL.Server.SchemaReload
             }
 
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unprojectable)
+            {
+                // A credential this deployment cannot project (an unmapped OIDC issuer, a principal
+                // with no subject) is refused the way every other mount refuses it: 403 with the one
+                // wire-safe text, not 401, which would invite the client to sign in again with it.
+                await WriteAsync(context, StatusCodes.Status403Forbidden,
+                    new { error = BifrostIdentityRejectedException.WireMessage });
+                return;
+            }
             if (BifrostIdentityGate.Refuses(outcome, requireAuth: true))
             {
                 await WriteAsync(context, StatusCodes.Status401Unauthorized, new { error = UnauthenticatedMessage });

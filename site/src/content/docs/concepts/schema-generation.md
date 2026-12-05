@@ -178,7 +178,7 @@ curl -X POST https://api.example.com/_schema-reload \
 | `503 {"status":"failed","endpoint":"/graphql","schemaHash":"…","error":"…"}` | The reload failed; `schemaHash` is the model still being served. |
 | `409 {"status":"superseded","endpoint":"/graphql","schemaHash":"…","error":"…"}` | A schema reset (`ResetSchema`) landed while the reload ran, so the reloaded model was discarded. The next request loads the schema under the reset's settings. Not a server fault: it is logged at Information. `IBifrostSchemaReloader` reports it as `SchemaReloadResult.Superseded`. |
 | `401` | No signed-in caller. |
-| `403` | The caller does not hold the admin role. |
+| `403` | The caller does not hold the admin role, or presented a credential the deployment cannot accept (an unmapped OIDC issuer, say; the same refusal every HTTP mount gives). |
 | `405` / `415` | Not a `POST`, or not `application/json`. |
 
 `schemaHash` is a fingerprint of the tables, columns and metadata (model, table and column). Hosts that read the same schema and metadata report the same hash, so after a deploy you can check that every instance has the migration, including a change made only to metadata in an `IMetadataSource`. With several endpoints, mount the trigger once per endpoint, each at its own `Path` with `GraphQlEndpoint` naming the endpoint.

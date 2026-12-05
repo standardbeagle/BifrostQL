@@ -20,6 +20,11 @@ namespace BifrostQL.Server.Resp
     /// Redis clients already treat as a terminal permission failure. The category crosses
     /// the wire; the denied table or column never does. See invariant 10.</para>
     ///
+    /// <para>A read a schema reload overtook (<see cref="QueryIntentExecutor.StaleModelCode"/>)
+    /// is answered <c>-TRYAGAIN</c>, the prefix Redis clients already retry, with the fixed
+    /// reload text. Reported as <c>-ERR internal error</c> it told the client the server faulted,
+    /// when sending the command again succeeds.</para>
+    ///
     /// <para>An operation-id refusal is likewise the client's to fix, not a fault to retry. Its
     /// code (<c>OPERATION_ID_REQUIRED</c>, …) is the error prefix, the word Redis clients read as
     /// the error kind, followed by the fixed description from <see cref="OperationIdWireRefusal"/>.</para>
@@ -32,6 +37,8 @@ namespace BifrostQL.Server.Resp
                 return ceiling.WireMessage;
             if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.AccessDeniedCode })
                 return RespProtocol.AccessDeniedError;
+            if (ex is BifrostExecutionError { ErrorCode: QueryIntentExecutor.StaleModelCode })
+                return RespProtocol.SchemaReloadedError;
             if (OperationIdWireRefusal.Of(ex) is var (code, description))
                 return code + " " + description;
             return RespProtocol.InternalError;

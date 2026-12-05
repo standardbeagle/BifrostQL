@@ -225,6 +225,14 @@ namespace BifrostQL.Server.Resp
         public const string AccessDeniedError = "NOPERM this user has no permissions to access the requested resource";
 
         /// <summary>
+        /// Refusal for a read a schema reload overtook: it was built against the model the
+        /// endpoint served when the command started, and a reload swapped in a new one before it
+        /// reached the database, so nothing ran. Uses Redis's <c>-TRYAGAIN</c> prefix, which
+        /// clients treat as retryable, followed by the core's fixed, identifier-free text.
+        /// </summary>
+        public const string SchemaReloadedError = "TRYAGAIN " + BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelMessage;
+
+        /// <summary>
         /// Refusal for a connection arriving when <see cref="RespWireOptions.MaxConnections"/> is
         /// already reached. Written on the raw socket at ACCEPT — before the codec reads a byte and
         /// before AUTH — then the connection closes. Redis answers over-limit clients with

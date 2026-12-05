@@ -439,6 +439,11 @@ naming the denied table or column. An unexpected server-side execution fault is
 answered with a sanitized `-ERR internal error`; the underlying exception is logged
 server-side and never crosses the wire.
 
+A read that a [schema reload](/BifrostQL/concepts/schema-generation/) overtook (an `MGET`
+across tables whose second table was read after the reload swapped models) is answered with
+`-TRYAGAIN The schema was reloaded while this request ran; send the request again.` Nothing
+ran; sending the command again runs it on the new model.
+
 A write to an `operation-id: required` table is refused, because a RESP write cannot carry an
 [operation id](/BifrostQL/guides/mutations/#operation-ids). The reply names the condition with
 its code as the error kind, `-OPERATION_ID_REQUIRED this write requires an operation id.`, so a

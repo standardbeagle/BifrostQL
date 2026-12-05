@@ -42,6 +42,19 @@ namespace BifrostQL.Server.Test.Resp
         }
 
         [Fact]
+        public void SchemaReloadedRefusal_MapsToTryAgain_WithTheFixedTextOnly()
+        {
+            // A read a reload overtook is retryable; the detail (table, endpoint) stays in the log.
+            var stale = new BifrostExecutionError("stale read of main.products on /graphql")
+                { ErrorCode = QueryIntentExecutor.StaleModelCode };
+
+            var mapped = RespCommandError.Map(stale);
+
+            mapped.Should().Be("TRYAGAIN " + QueryIntentExecutor.StaleModelMessage);
+            mapped.Should().NotContain("products").And.NotContain("/graphql");
+        }
+
+        [Fact]
         public void UntaggedExecutionError_StaysGenericInternalError()
         {
             // Anything not positively identified as a denial keeps the sanitized generic

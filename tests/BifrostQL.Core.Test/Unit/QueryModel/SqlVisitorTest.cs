@@ -185,12 +185,69 @@ namespace BifrostQL.Core.QueryModel
                 var filterArg = ctx.Fields.Single().Arguments!.Single(a => a.Name == "filter");
                 var filter = (Dictionary<string, object?>)filterArg.Value!;
                 var rating = (Dictionary<string, object?>)filter["rating"]!;
-                rating["_eq"].Should().Be(1.5d);
+                rating["_eq"].Should().Be(1.5m);
             }
             finally
             {
                 System.Globalization.CultureInfo.CurrentCulture = previous;
             }
+        }
+
+        // A float literal a decimal holds exactly is kept as that decimal: as a double,
+        // 99999999999999.9999 is 100000000000000, which no DECIMAL(18,4) key equals on an
+        // engine that compares exactly (MySQL). A literal no decimal holds stays a double.
+        [Theory]
+        [InlineData("99999999999999.9999", "99999999999999.9999")]
+        [InlineData("-1.50", "-1.50")]
+        [InlineData("1.5e3", "1500")]
+        [InlineData("0.0000000001", "0.0000000001")]
+        public async Task FloatLiteral_ThatADecimalHoldsExactly_StaysThatDecimal(string literal, string expected)
+        {
+            var value = await FilterEqValueAsync(literal);
+            value.Should().BeOfType<decimal>().Which.Should().Be(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        [Theory]
+        [InlineData("1.17549435E-38", 1.17549435E-38)]
+        [InlineData("1.7976931348623157E308", 1.7976931348623157E308)]
+        [InlineData("0.1234567890123456789012345678901", 0.1234567890123456789012345678901)]
+        public async Task FloatLiteral_ThatNoDecimalHoldsExactly_StaysADouble(string literal, double expected)
+        {
+            var value = await FilterEqValueAsync(literal);
+            value.Should().BeOfType<double>().Which.Should().Be(expected);
+        }
+
+        [Theory]
+        [InlineData("float")]
+        [InlineData("double")]
+        [InlineData("real")]
+        [InlineData("double precision")]
+        [InlineData("float(24)")]
+        public void FloatLiteral_OnAFloatingPointColumn_BindsTheDoubleItReadsAs(string columnType)
+        {
+            FloatLiteral.ForColumn(1.1m, columnType).Should().BeOfType<double>().Which.Should().Be(1.1d);
+            FloatLiteral.ForColumn(new List<object?> { 1.1m, null }, columnType).Should().BeEquivalentTo(new List<object?> { 1.1d, null });
+        }
+
+        // An exact column keeps the decimal: a double names a different DECIMAL(18,4) value, and a
+        // different integer past 2^53 (MySQL BIGINT UNSIGNED's maximum, bound by OData as Edm.Decimal).
+        [Theory]
+        [InlineData("decimal(18,4)", "99999999999999.9999")]
+        [InlineData("bigint unsigned", "18446744073709551615")]
+        [InlineData("bigint", "9007199254740993")]
+        [InlineData("int", "1.5")]
+        public void FloatLiteral_OnAnExactColumn_KeepsTheDecimal(string columnType, string literal)
+        {
+            var value = decimal.Parse(literal, System.Globalization.CultureInfo.InvariantCulture);
+            FloatLiteral.ForColumn(value, columnType).Should().BeOfType<decimal>().Which.Should().Be(value);
+        }
+
+        private static async Task<object?> FilterEqValueAsync(string literal)
+        {
+            var ctx = new SqlContext();
+            await new SqlVisitor().VisitAsync(Parser.Parse($"query {{ workshops(filter: {{ rating: {{ _eq: {literal} }} }}) {{ id }} }}"), ctx);
+            var filter = (Dictionary<string, object?>)ctx.Fields.Single().Arguments!.Single(a => a.Name == "filter").Value!;
+            return ((Dictionary<string, object?>)filter["rating"]!)["_eq"];
         }
 
         [Fact]

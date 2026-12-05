@@ -150,6 +150,24 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
         iu.Select(r => r["id"].GetInt32()).Should().Equal(1);
     }
 
+    /// <summary>
+    /// A float literal in a filter is bound exactly, not through a double: 99999999999999.9999 has
+    /// 18 significant digits, and as a double it is 100000000000000, which MySQL compares with the
+    /// DECIMAL(18,4) key exactly and so matched nothing. Its neighbour must still match nothing.
+    /// </summary>
+    [SkippableFact]
+    public async Task Filter_DecimalKeyWithFourteenIntegerDigits_FindsExactlyItsRow()
+    {
+        var hit = ExtractRows(await ExecuteQueryAsync("query { dec_keys(filter: { k: { _eq: 99999999999999.9999 } }) { data { label } } }"), "dec_keys");
+        hit.Select(r => r["label"].GetString()).Should().Equal("big");
+
+        var neighbour = ExtractRows(await ExecuteQueryAsync("query { dec_keys(filter: { k: { _eq: 99999999999999.9998 } }) { data { label } } }"), "dec_keys");
+        neighbour.Should().BeEmpty("99999999999999.9998 is a different key");
+
+        var list = ExtractRows(await ExecuteQueryAsync("query { dec_keys(filter: { k: { _in: [99999999999999.9999, -1.5] } }, sort: [k_asc]) { data { label } } }"), "dec_keys");
+        list.Select(r => r["label"].GetString()).Should().Equal("neg", "big");
+    }
+
     private static long ReadInteger(JsonElement value)
         => value.ValueKind == JsonValueKind.String ? long.Parse(value.GetString()!, System.Globalization.CultureInfo.InvariantCulture) : value.GetInt64();
 

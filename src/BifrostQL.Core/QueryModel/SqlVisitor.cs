@@ -143,7 +143,16 @@ namespace BifrostQL.Core.QueryModel
             // host culture. Convert.ToDouble(string) honours CurrentCulture, so under
             // a comma-decimal culture (de-DE) "1.5" parsed as 15 — a silently wrong
             // filter value. Parse invariant, matching the IntValue path above.
-            var parsed = double.Parse(value.Value.ToString(), System.Globalization.CultureInfo.InvariantCulture);
+            //
+            // A literal a decimal holds exactly stays a decimal: through a double,
+            // 99999999999999.9999 became 100000000000000, which an engine comparing a
+            // DECIMAL key exactly (MySQL) matched with nothing, and the others matched
+            // with its neighbours too. TableFilter turns it back into the same double for
+            // a column that is not exact-numeric, so a float column compares as before.
+            var text = value.Value.ToString();
+            object parsed = FloatLiteral.TryParseExactDecimal(text, out var exact)
+                ? exact
+                : double.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
             context.Set(parsed);
             context.AddValue(parsed);
             return base.VisitFloatValueAsync(value, context);

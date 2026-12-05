@@ -307,6 +307,8 @@ namespace BifrostQL.Core.QueryModel
                 ? dialect.EscapeIdentifier(column.Field)
                 : $"{dialect.EscapeIdentifier(column.Table)}.{dialect.EscapeIdentifier(column.Field)}";
 
+            value = FloatLiteral.ForColumn(value, column.ColumnType);
+
             // Handle NULL comparisons (no parameters needed)
             if (op == FilterOperators.Eq && value == null)
                 return new ParameterizedSql($"{columnRef} IS NULL", Array.Empty<SqlParameterInfo>());

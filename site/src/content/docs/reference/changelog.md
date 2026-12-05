@@ -23,11 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.37; not yet on NuGet.
+On `main` after v0.4.38; not yet on NuGet.
 
-## 0.4.37 — 2026-12-05 (scenario-suite fixes, X-10, typed wire forms)
+## 0.4.38 — 2026-12-05 (scenario-suite fixes, X-10, typed wire forms)
 
-Tag `v0.4.37` · NuGet build pending (recorded once the tag's publish finishes) · npm `@bifrostql/react` and `@bifrostql/types` at the same version. Tags `v0.4.35` and `v0.4.36` failed their release tests on CI (test-side races and MySQL connection exhaustion, fixed here) and published nothing; their changes are here.
+Tag `v0.4.38` · NuGet build pending (recorded once the tag's publish finishes) · npm `@bifrostql/react` and `@bifrostql/types` at the same version. Tags `v0.4.35`, `v0.4.36` and `v0.4.37` failed their release tests on CI (test-side races and MySQL connection exhaustion, fixed here) and published nothing; their changes are here.
 
 ### Breaking
 

@@ -327,9 +327,14 @@ public sealed class ReloadChaosStormTests
             }
             default:
             {
-                // NOTIFY: acknowledged when an HTTP reload queued behind it has answered, since a
-                // reload requested after the notification reads the schema after it too.
+                // NOTIFY: acknowledged once the listener's reload has joined the reloader and
+                // finished, then an HTTP reload behind it has answered. Without the first wait a
+                // notification the listener picked up late reloaded after this step, inside the
+                // next one, and could consume that step's injected load failure (a 503 step
+                // answered 200, seen under release-tier load).
+                var requested = host.Reloads.Requests;
                 await db.ExecuteAsync($"NOTIFY {ChaosHost.NotifyChannel}");
+                await host.Reloads.WaitForCompletedAsync(requested + 1).WaitAsync(TimeSpan.FromSeconds(60));
                 var answer = await host.ReloadViaHttpAsync();
                 answer.Status.Should().Be(HttpStatusCode.OK, answer.Body);
                 break;

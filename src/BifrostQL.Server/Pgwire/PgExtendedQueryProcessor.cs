@@ -662,6 +662,17 @@ namespace BifrostQL.Server.Pgwire
             }
 
             var plan = await _translator.TranslateAsync(_executor, portal.Statement.Sql, portal.Parameters, _userContext, _endpoint, ct);
+            // The portal keeps the translated plan (query tree, filter values, result columns)
+            // until it closes, like catalog rows; it was the one thing a resolved portal held
+            // that no budget saw, and an IN list keeps a second copy of its values in it.
+            var planBytes = PgRetainedSize.Of(plan);
+            if (_portalBytes + planBytes > _maxPortalBytes)
+                throw new PgQueryTranslationException(
+                    $"open portals for this session would retain more than {_maxPortalBytes} bytes of translated plans; "
+                    + "close portals with Close('P') or end the batch with Sync.",
+                    PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            portal.ResolvedBytes = planBytes;
+            _portalBytes += planBytes;
             var resolved = new ResolvedPortal { Columns = plan.Columns, Plan = plan };
             portal.Resolved = resolved;
             return resolved;

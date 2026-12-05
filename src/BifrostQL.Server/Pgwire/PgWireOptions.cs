@@ -102,10 +102,11 @@ namespace BifrostQL.Server.Pgwire
         /// <summary>
         /// Total bytes the open portals of one session may hold: each portal's received Bind
         /// parameter bytes and what the statement it pins holds (text, cached parse, OIDs), the
-        /// catalog rows a catalog-query portal keeps, and the encoded result rows suspended portals
-        /// retain for row-limited Execute resume. Portals close at Sync (end of the implicit
-        /// transaction) or Close('P'), so this bounds what one Sync batch can pin. A Bind that would
-        /// cross it is refused with <c>53400</c>, as is a Describe or Execute whose catalog rows or
+        /// translated plan a portal keeps once it is described or executed, the catalog rows a
+        /// catalog-query portal keeps, and the encoded result rows suspended portals retain for
+        /// row-limited Execute resume. Portals close at Sync (end of the implicit transaction) or
+        /// Close('P'), so this bounds what one Sync batch can pin. A Bind that would cross it is
+        /// refused with <c>53400</c>, as is a Describe or Execute whose plan, catalog rows or
         /// suspension would cross it (before any row is sent). Default 32 MiB.
         /// </summary>
         public long MaxSessionPortalBytes { get; set; } = 32L * 1024 * 1024;

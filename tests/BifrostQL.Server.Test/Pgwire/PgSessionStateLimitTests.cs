@@ -161,10 +161,12 @@ namespace BifrostQL.Server.Test.Pgwire
         [Fact]
         public async Task Suspended_portals_are_capped_by_retained_bytes_and_draining_frees_the_budget()
         {
-            // 10 rows of ~1 KiB: a portal suspended after one row retains ~9 KiB. The budget fits
-            // one such portal but not two, so the second refusal is the SUM binding, not one portal.
+            // 10 rows of ~1 KiB: a portal suspended after one row retains ~9 KiB, plus its
+            // translated plan (each open portal keeps one until Sync, drained or not). The budget
+            // fits one such portal and another's plan, but not two suspensions, so the second
+            // refusal is the SUM binding, not one portal.
             var executor = PgWireTestHarness.UsersExecutor(WideUsers(10, 1000), out _);
-            await using var harness = new PgWireTestHarness(executor, maxSessionPortalBytes: 15_000);
+            await using var harness = new PgWireTestHarness(executor, maxSessionPortalBytes: 18_000);
             var client = (await harness.OpenSessionAsync()).Client;
 
             await client.SendParseAsync("s", "SELECT id, name FROM users");
@@ -299,6 +301,58 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendParseAsync("t", "SELECT id FROM users WHERE id IN (1, 2)");
             await client.SendSyncAsync();
             (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout)).HasError.Should().BeFalse();
+        }
+
+        // A resolved portal keeps its translated plan (query tree with every IN-list value, result
+        // columns, the intent's user context) until Sync or Close('P'). Bind charged the pinned
+        // statement, and Execute then built the plan uncharged, so the plan was a second, unseen
+        // copy of the statement's values.
+        [Fact]
+        public async Task The_translated_plan_a_portal_keeps_is_charged_to_the_portal_budget()
+        {
+            var executor = PgWireTestHarness.UsersExecutor(OneUser(), out _);
+            var sql = "SELECT id FROM users WHERE id IN (" + string.Join(",", Enumerable.Repeat("1", 3000)) + ")";
+            var pinned = PgRetainedSize.Of(new PgSql(sql)) + PgRetainedSize.Oids(0);
+            // Room for the bound portal and its pinned statement, not for a second copy of the list.
+            await using var harness = new PgWireTestHarness(executor, maxSessionPortalBytes: pinned + pinned / 4);
+            var client = (await harness.OpenSessionAsync()).Client;
+
+            await client.SendParseAsync("", sql);
+            await client.SendBindAsync("", "");
+            await client.SendExecuteAsync("");
+            await client.SendSyncAsync();
+            var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+            refused.MessageOrder.Should().Contain(PgWireProtocol.BindComplete, "the bound portal fits the budget");
+            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            refused.Rows.Should().BeEmpty();
+
+            // After Sync the portal and its plan are released: a short statement executes.
+            await client.SendParseAsync("", "SELECT id FROM users WHERE id IN (1, 2)");
+            await client.SendBindAsync("", "");
+            await client.SendExecuteAsync("");
+            await client.SendSyncAsync();
+            var served = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+            served.HasError.Should().BeFalse(served.ErrorMessage);
+            served.Rows.Should().NotBeEmpty();
+        }
+
+        // Control: the same long statement executes when the budget holds both copies.
+        [Fact]
+        public async Task A_portal_whose_plan_fits_the_budget_executes()
+        {
+            var executor = PgWireTestHarness.UsersExecutor(OneUser(), out _);
+            var sql = "SELECT id FROM users WHERE id IN (" + string.Join(",", Enumerable.Repeat("1", 3000)) + ")";
+            var pinned = PgRetainedSize.Of(new PgSql(sql)) + PgRetainedSize.Oids(0);
+            await using var harness = new PgWireTestHarness(executor, maxSessionPortalBytes: pinned * 4);
+            var client = (await harness.OpenSessionAsync()).Client;
+
+            await client.SendParseAsync("", sql);
+            await client.SendBindAsync("", "");
+            await client.SendExecuteAsync("");
+            await client.SendSyncAsync();
+            var served = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+            served.HasError.Should().BeFalse(served.ErrorMessage);
+            served.Rows.Should().NotBeEmpty();
         }
 
         // Parse("s", "", N OIDs) was charged 0 bytes (the empty text) while the statement kept

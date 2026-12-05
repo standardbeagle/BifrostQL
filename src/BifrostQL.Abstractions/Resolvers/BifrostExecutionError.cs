@@ -532,8 +532,8 @@ namespace BifrostQL.Core.Resolvers
         /// <c>ER_NO_REFERENCED_ROW_2</c> (and their pre-5.1 forms 1217 and 1216); the SQLSTATE
         /// <c>23000</c> is shared with duplicate-key and not-null failures, so the number decides.</item>
         /// <item>SQL Server: error 547, which a <c>CHECK</c> conflict shares; the engine's
-        /// <c>FOREIGN KEY constraint</c> / <c>REFERENCE constraint</c> wording marks a foreign key,
-        /// so on a server whose messages are not English it stays <c>DATABASE_ERROR</c>.</item>
+        /// <c>FOREIGN KEY constraint</c> / <c>REFERENCE constraint</c> wording (with <c>SAME TABLE</c>
+        /// for a self-referencing key) marks a foreign key, so on a server whose messages are not English it stays <c>DATABASE_ERROR</c>.</item>
         /// <item>SQLite: extended code 787 <c>SQLITE_CONSTRAINT_FOREIGNKEY</c>, which names no
         /// constraint.</item>
         /// </list>
@@ -561,9 +561,13 @@ namespace BifrostQL.Core.Resolvers
         private static readonly Regex MySqlForeignKeyName =
             new(@"CONSTRAINT `(?<name>[^`]+)` FOREIGN KEY", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
 
-        /// <summary>SQL Server 547: <c>The DELETE statement conflicted with the REFERENCE constraint "name". …</c></summary>
+        /// <summary>
+        /// SQL Server 547: <c>The DELETE statement conflicted with the REFERENCE constraint "name". …</c>
+        /// A self-referencing key says <c>FOREIGN KEY SAME TABLE constraint</c> on a write naming a
+        /// missing row and <c>SAME TABLE REFERENCE constraint</c> on a delete of a referenced one.
+        /// </summary>
         private static readonly Regex SqlServerForeignKeyName =
-            new(@"\b(?:FOREIGN KEY|REFERENCE) constraint ""(?<name>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+            new(@"\b(?:FOREIGN KEY(?: SAME TABLE)?|REFERENCE) constraint ""(?<name>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
 
         /// <summary>MySQL 1451 <c>ER_ROW_IS_REFERENCED_2</c>: a delete or update of a referenced row.</summary>
         private const int MySqlRowIsReferencedErrorCode = 1451;

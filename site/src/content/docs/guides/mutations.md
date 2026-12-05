@@ -646,7 +646,7 @@ parent that does not exist, or a delete of a row still referenced):
 |---------|---------------|-------------------------|
 | PostgreSQL | SQLSTATE `23503` | the constraint's name |
 | MySQL | error 1451 or 1452 (1217 or 1216 on old servers) | the constraint's name |
-| SQL Server | error 547 with the engine's `FOREIGN KEY constraint "…"` or `REFERENCE constraint "…"` wording | the constraint's name |
+| SQL Server | error 547 with the engine's `FOREIGN KEY constraint "…"` or `REFERENCE constraint "…"` wording (`FOREIGN KEY SAME TABLE` / `SAME TABLE REFERENCE` for a key to its own table) | the constraint's name |
 | SQLite | extended code 787 (`SQLITE_CONSTRAINT_FOREIGNKEY`) | absent: SQLite names no constraint |
 
 A `CHECK` is `CHECK_VIOLATION` with `extensions.constraint` on every dialect, recognized by each

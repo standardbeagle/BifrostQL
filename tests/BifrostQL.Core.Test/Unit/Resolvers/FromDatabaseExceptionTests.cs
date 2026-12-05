@@ -174,6 +174,10 @@ public class FromDatabaseExceptionTests
     [Theory]
     [InlineData("The INSERT statement conflicted with the FOREIGN KEY constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.customers\", column 'id'.")]
     [InlineData("The DELETE statement conflicted with the REFERENCE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'customer_id'.")]
+    // A self-referencing key (a manager column pointing at the same table) words both directions
+    // with SAME TABLE, measured on SQL Server 2022.
+    [InlineData("The INSERT statement conflicted with the FOREIGN KEY SAME TABLE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'id'.")]
+    [InlineData("The DELETE statement conflicted with the SAME TABLE REFERENCE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'parent_id'.")]
     public void FromDatabaseException_SqlServerForeignKeyConflict_SharesError547_AndIsAForeignKey(string message)
     {
         var error = BifrostExecutionError.FromDatabaseException(SqlServerError("547", message));

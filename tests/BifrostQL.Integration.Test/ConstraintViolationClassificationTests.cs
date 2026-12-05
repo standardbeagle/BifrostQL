@@ -195,6 +195,32 @@ public sealed class ConstraintViolationClassificationTests
         await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
     }
 
+    /// <summary>
+    /// A self-referencing key: SQL Server words its 547 <c>FOREIGN KEY SAME TABLE</c> on a write
+    /// that names a missing row and <c>SAME TABLE REFERENCE</c> on a delete of a referenced one.
+    /// Both are foreign-key refusals, not <c>DATABASE_ERROR</c>.
+    /// </summary>
+    [SkippableFact]
+    public async Task SqlServer_self_referencing_foreign_key_is_a_foreign_key_violation()
+    {
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
+        await using var connection = new SqlConnection(db.ConnectionString);
+        await connection.OpenAsync();
+        var table = $"uv_self_{Suffix}";
+        var key = $"fk_self_{Suffix}";
+        await Exec(connection, $"CREATE TABLE {table} (id INT PRIMARY KEY, manager_id INT NULL, CONSTRAINT {key} FOREIGN KEY (manager_id) REFERENCES {table}(id))");
+        await Exec(connection, $"INSERT INTO {table} (id, manager_id) VALUES (1, NULL), (2, 1)");
+        foreach (var sql in new[] { $"INSERT INTO {table} (id, manager_id) VALUES (3, 99)", $"UPDATE {table} SET manager_id = 99 WHERE id = 2", $"DELETE FROM {table} WHERE id = 1" })
+        {
+            var error = BifrostExecutionError.FromDatabaseException(await Fail(connection, sql));
+            error.ErrorCode.Should().Be(BifrostExecutionError.ForeignKeyViolationCode, sql);
+            error.Message.Should().Be(BifrostExecutionError.ForeignKeyViolationMessage, sql);
+            error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.ForeignKey, sql);
+            error.ConstraintName.Should().Be(key, sql);
+        }
+    }
+
     [SkippableFact]
     public async Task MySql_foreign_key_is_a_foreign_key_violation()
     {

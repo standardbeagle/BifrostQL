@@ -204,6 +204,7 @@ public sealed class ReloadChaosTests
         var reload = host.ReloadViaHttpAsync();
         await parked.WaitAsync(Bound);
         host.Policy.TenantFiltered = true;
+        var requested = host.Reloads.Requests;
         host.ResetSchema();
         host.Policy.Release();
 
@@ -211,7 +212,11 @@ public sealed class ReloadChaosTests
         answer.Status.Should().Be(HttpStatusCode.Conflict, answer.Body);
         answer.StatusText.Should().Be("superseded");
 
-        // The reset dropped the model; the next request on any door loads it, tenant filter included.
+        // Unwaited, a Postgres listener's catch-up reload swapped the model in the middle of the
+        // doors below and RESP answered TRYAGAIN (CI, v0.4.37).
+        await host.LoadAfterResetAsync(requested);
+
+        // The reset dropped the model; the load forced above read the policy as it is now, tenant filter included.
         AssertAll(await ash.AskEveryDoorAsync(), ChaosHost.Ash, Oracle.Tight with { SecretDenied = false }, "after the reset");
         host.UnexpectedErrors().Should().BeEmpty();
     }

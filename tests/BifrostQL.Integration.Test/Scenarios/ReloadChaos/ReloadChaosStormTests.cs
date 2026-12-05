@@ -235,14 +235,9 @@ public sealed class ReloadChaosStormTests
                         host.Policy.DenySecretToken = next.SecretDenied;
                         var requested = host.Reloads.Requests;
                         host.ResetSchema();
-                        _ = await host.CurrentSchemaHashAsync();
-                        // With a reload channel (Postgres) the reset also stopped the listener, and
-                        // the load just forced starts a new one, whose first LISTEN reloads once to
-                        // catch up. That reload lands whenever the listener connects: unwaited, it
-                        // fell inside the next step, and a burst counted it as a third load. The
-                        // catch-up is the only reload request a reset makes; wait for it to finish.
-                        if (db.Engine == ChaosEngine.Postgres)
-                            await host.Reloads.WaitForCompletedAsync(requested + 1).WaitAsync(TimeSpan.FromSeconds(60));
+                        // Unwaited, a Postgres listener's catch-up reload fell inside the next step
+                        // and a burst counted it as a third load.
+                        await host.LoadAfterResetAsync(requested);
                         timeline.Ack();
                         break;
                     }

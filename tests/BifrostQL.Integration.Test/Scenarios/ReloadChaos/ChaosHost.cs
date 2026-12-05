@@ -138,7 +138,8 @@ internal sealed class ChaosHost : IAsyncDisposable
         // under load), so a test that migrates the database and then reads through the model it
         // has not reloaded yet could have the catch-up publish the migrated model under it. It is
         // the first request the reloader sees; wait until it has finished.
-        if (rules.Any(r => r.Contains("schema-reload-channel:", StringComparison.Ordinal)))
+        host.HasReloadChannel = rules.Any(r => r.Contains("schema-reload-channel:", StringComparison.Ordinal));
+        if (host.HasReloadChannel)
             await host.Reloads.WaitForCompletedAsync(1).WaitAsync(TimeSpan.FromSeconds(60));
 
         var executor = host.Services.GetRequiredService<IQueryIntentExecutor>();
@@ -284,6 +285,26 @@ internal sealed class ChaosHost : IAsyncDisposable
 
     /// <summary><c>BifrostSetupOptions.ResetSchema</c>, as the desktop UI calls it on a connection switch.</summary>
     public void ResetSchema() => _setup.ResetSchema(Services);
+
+    /// <summary>Whether this host listens on a schema-reload channel (Postgres NOTIFY).</summary>
+    public bool HasReloadChannel { get; private set; }
+
+    /// <summary>
+    /// Forces the first load after <see cref="ResetSchema"/> and, on a host with a reload channel,
+    /// waits for the reload that load sets off. The reset stops the channel listener; the forced
+    /// load starts a new one, whose first LISTEN reloads once to catch up, whenever it connects.
+    /// Unwaited, that catch-up publishes a fresh model under whatever the test does next: a request
+    /// in flight then answers the retryable "schema was reloaded" (RESP TRYAGAIN), and a reload
+    /// burst counts it as an extra load. It is the only reload request a reset makes.
+    /// </summary>
+    /// <param name="requestsBeforeReset"><see cref="Reloads"/>' request count read before the reset,
+    /// after any reload the test itself has in flight has joined.</param>
+    public async Task LoadAfterResetAsync(int requestsBeforeReset)
+    {
+        _ = await CurrentSchemaHashAsync();
+        if (HasReloadChannel)
+            await Reloads.WaitForCompletedAsync(requestsBeforeReset + 1).WaitAsync(TimeSpan.FromSeconds(60));
+    }
 
     public async Task<string> CurrentSchemaHashAsync()
     {

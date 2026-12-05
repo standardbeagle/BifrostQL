@@ -432,6 +432,11 @@ namespace BifrostQL.Server.OData
             if (ex.HttpStatus == 401)
                 response.Headers.WWWAuthenticate = $"Basic realm=\"{_options.Realm}\", Bearer";
 
+            // A 503 tells the client when to retry (RFC 9110 §10.2.3). Every OData 503 is a request
+            // that succeeds when sent again (today: SchemaReloaded), so it may be resent at once.
+            if (ex.HttpStatus == 503)
+                response.Headers.RetryAfter = "1";
+
             // OData v4 error format: {"error":{"code":"...","message":"..."}}.
             using var buffer = new MemoryStream();
             using (var writer = new Utf8JsonWriter(buffer))

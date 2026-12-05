@@ -253,7 +253,7 @@ namespace BifrostQL.Server.Resp
 
                 foreach (var i in indices)
                 {
-                    var query = BuildRowQuery(table);
+                    var query = BuildRowQuery(table, userContext);
                     query.Filter = TableFilter.FromPrimaryKey(keys[i].KeyValues, keyColumns, table);
                     query.Limit = 1;
                     var result = await executor.ExecuteAsync(NewIntent(query, userContext, endpoint), cancellationToken);
@@ -264,12 +264,17 @@ namespace BifrostQL.Server.Resp
             return results;
         }
 
-        /// <summary>Renders a resolved row as the documented JSON object (column DB name → value, schema ordinal order).</summary>
+        /// <summary>
+        /// Renders a resolved row as the documented JSON object (column DB name → value, schema
+        /// ordinal order), over the columns the pipeline returned: a column the caller may not
+        /// read is absent, never present as null.
+        /// </summary>
         public static string RowToJson(IReadOnlyDictionary<string, object?> row, IDbTable table)
         {
             var ordered = new Dictionary<string, object?>();
             foreach (var column in OrderedColumns(table))
-                ordered[column.DbName] = row.GetValueOrDefault(column.DbName);
+                if (row.TryGetValue(column.DbName, out var value))
+                    ordered[column.DbName] = value;
             return JsonSerializer.Serialize(ordered, JsonOptions);
         }
 
@@ -351,7 +356,7 @@ namespace BifrostQL.Server.Resp
             CancellationToken cancellationToken)
         {
             var wanted = indices.Select(i => keys[i].KeyValues[0]).Distinct().ToList();
-            var query = BuildRowQuery(table);
+            var query = BuildRowQuery(table, userContext);
             query.Filter = TableFilter.FromObject(
                 new Dictionary<string, object?>
                 {
@@ -422,7 +427,7 @@ namespace BifrostQL.Server.Resp
                     continue;
                 }
 
-                var query = BuildRowQuery(table);
+                var query = BuildRowQuery(table, userContext);
                 query.Filter = TableFilter.FromPrimaryKey(keys[i].KeyValues, keyColumns, table);
                 query.Limit = 1;
                 var single = await executor.ExecuteAsync(NewIntent(query, userContext, endpoint), cancellationToken);
@@ -465,7 +470,7 @@ namespace BifrostQL.Server.Resp
                 branchByToken[token] = branch;
             }
 
-            var query = BuildRowQuery(table);
+            var query = BuildRowQuery(table, userContext);
             query.Filter = TableFilter.FromObject(
                 new Dictionary<string, object?> { ["or"] = branchByToken.Values.ToList() },
                 table);
@@ -521,7 +526,16 @@ namespace BifrostQL.Server.Resp
                 Endpoint = endpoint,
             };
 
-        private static GqlObjectQuery BuildRowQuery(IDbTable table)
+        /// <summary>
+        /// The row read for a key: the caller's READABLE columns, through the same projection
+        /// pgwire's <c>*</c> and the catalog use (<see cref="SchemaReadVisibility"/>, invariant 9).
+        /// Naming every model column put <c>policy-read-deny</c> columns in the request, so the
+        /// policy refused the whole read (<c>-NOPERM</c>) and no row of such a table was reachable.
+        /// The key columns are always selected: the batch paths match returned rows to keys by them.
+        /// A table the caller may not read keeps the full column set, so the pipeline's denial
+        /// answers it exactly as before.
+        /// </summary>
+        private static GqlObjectQuery BuildRowQuery(IDbTable table, IDictionary<string, object?> userContext)
         {
             var query = new GqlObjectQuery
             {
@@ -531,8 +545,15 @@ namespace BifrostQL.Server.Resp
                 GraphQlName = table.GraphQlName,
                 Path = table.GraphQlName,
             };
+            var visible = SchemaReadVisibility.ProjectTable(table, userContext);
+            var readable = visible is null
+                ? null
+                : new HashSet<string>(visible.Columns.Select(c => c.DbName), StringComparer.Ordinal);
             foreach (var column in OrderedColumns(table))
-                query.ScalarColumns.Add(new GqlObjectColumn(column.DbName));
+            {
+                if (readable is null || readable.Contains(column.DbName) || column.IsPrimaryKey)
+                    query.ScalarColumns.Add(new GqlObjectColumn(column.DbName));
+            }
             return query;
         }
 

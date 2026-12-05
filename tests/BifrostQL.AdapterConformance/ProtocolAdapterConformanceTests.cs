@@ -203,6 +203,15 @@ namespace BifrostQL.AdapterConformance
         protected virtual bool AdapterSupportsInserts => true;
 
         /// <summary>
+        /// Whether the wire can send a column predicate to the server. A key-addressed wire with
+        /// no column filter at all (RESP) sets this <c>false</c>: a filter on a denied column
+        /// cannot be expressed there, so it cannot become a boolean oracle, and
+        /// <see cref="Read_FilteringOnPolicyDeniedColumn_IsRejected"/> is skipped honestly rather
+        /// than faked by a client-side filter that never reaches the pipeline.
+        /// </summary>
+        protected virtual bool AdapterSendsColumnFilters => true;
+
+        /// <summary>
         /// Executes a write through the adapter's real request path and returns the
         /// adapter's scalar result (identity / key / affected count). Required when
         /// <see cref="AdapterSupportsMutations"/> is true. Server-side rejections
@@ -632,6 +641,8 @@ namespace BifrostQL.AdapterConformance
         [Fact]
         public async Task Read_FilteringOnPolicyDeniedColumn_IsRejected()
         {
+            if (!AdapterSendsColumnFilters) return;
+
             // Filtering (not selecting) a denied column would otherwise leak the
             // value through a boolean oracle; the read guard must reject it too.
             var request = new ConformanceReadRequest

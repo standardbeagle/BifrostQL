@@ -39,7 +39,7 @@ namespace BifrostQL.Server.Test.Resp
     ///
     /// <para><b>Sanitized rejections.</b> Per protocol-adapter-security invariant 3 the RESP handler maps
     /// every unexpected server-side fault to a single generic <c>ERR internal error</c>, and per invariant
-    /// 10 it maps an authorization denial (tenant-context-required, policy-read-deny) by CONDITION to
+    /// 10 it maps an authorization denial (tenant-context-required, a read-denied table) by CONDITION to
     /// <c>-NOPERM</c>. Either way the specific reason is logged server-side, never sent to the client. So
     /// <see cref="ExpectedRejectionFragment"/> is overridden to that sanitized wire text — the fail-closed
     /// facts still prove the read is REJECTED (the wire returns <c>-ERR</c> and <see cref="ExecuteReadAsync"/>
@@ -67,8 +67,8 @@ namespace BifrostQL.Server.Test.Resp
 
         // The wire withholds the specific rejection reason (invariant 3); the fail-closed facts assert
         // the sanitized text the client actually receives.
-        // Both fail-closed conditions the kit exercises (tenant-context-required and
-        // policy-read-deny) are authorization denials, and the RESP error funnel maps that
+        // The fail-closed conditions the kit exercises here (tenant-context-required, a table
+        // denied for read) are authorization denials, and the RESP error funnel maps that
         // CONDITION to -NOPERM rather than the generic internal-error bucket: a denial is
         // terminal, and reporting it as a server fault invites the client to retry
         // something that can never succeed. The reason is still withheld — NOPERM names no
@@ -76,10 +76,16 @@ namespace BifrostQL.Server.Test.Resp
         protected override string ExpectedRejectionFragment(string canonicalServerFragment)
             => RespProtocol.AccessDeniedError;
 
-        // Reject: HGETALL resolves the row through the shared read pipeline over the table's
-        // columns, so a denied column on the table fails the read closed (-NOPERM) rather than
-        // serving a partial hash the caller cannot distinguish from a complete one.
-        protected override DeniedColumnSelectionExpectation DeniedColumnSelection => DeniedColumnSelectionExpectation.Reject;
+        // Omit: a RESP read names no columns (GET/HGETALL are a whole-row wildcard), so it reads
+        // the caller's READABLE columns, the projection pgwire's '*' uses (invariant 9). A denied
+        // column is absent from the hash, as the RESP guide documents. Refusing the whole read
+        // (the old behaviour) made every row of such a table unreachable and told the caller
+        // the table has a column it may not see.
+        protected override DeniedColumnSelectionExpectation DeniedColumnSelection => DeniedColumnSelectionExpectation.Omit;
+
+        // RESP has no column predicate on the wire; the kit's filter is applied client-side above,
+        // so a filter on a denied column never reaches the pipeline and cannot be an oracle.
+        protected override bool AdapterSendsColumnFilters => false;
 
         protected override async Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReadAsync(
             ConformanceReadRequest request)

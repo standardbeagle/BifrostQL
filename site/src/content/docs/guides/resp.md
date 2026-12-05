@@ -296,7 +296,8 @@ it is never answered with the keys past the ceiling reported as missing. Split t
 keys across several commands.
 
 **Row → JSON shape.** A found row is a JSON object mapping each column's database
-name to its value, in schema ordinal order. A SQL `NULL` is a JSON `null`. Values
+name to its value, in schema ordinal order. Only columns the caller may read appear: a
+`policy-read-deny` column is left out of the object (and out of `HGETALL`), never sent as `null`. A SQL `NULL` is a JSON `null`. Values
 serialize with System.Text.Json Web defaults: numbers/booleans as JSON scalars,
 dates as ISO-8601 strings, byte arrays as base64. The JSON text is returned as a
 RESP bulk string.

@@ -152,13 +152,16 @@ namespace BifrostQL.Mcp
             var userContext = await userContextProvider(cancellationToken).ConfigureAwait(false);
             var table = ResolveTable(model, userContext, requestedTable);
             var tableName = table.DbName;
+            // The intent names the resolved table schema-qualified: a bare DbName that another
+            // schema shares is ambiguous to the executor, so such a table could never be written.
+            var intentTable = MutationIntent.TableNameOf(table);
             var keyColumnCount = table.KeyColumns.Count();
 
             var intent = parameters.Name switch
             {
-                InsertToolName => BuildInsert(tableName, args, endpoint, userContext),
-                UpdateToolName => BuildUpdate(tableName, args, endpoint, userContext, keyColumnCount),
-                DeleteToolName => BuildDelete(tableName, args, endpoint, userContext, keyColumnCount),
+                InsertToolName => BuildInsert(intentTable, args, endpoint, userContext),
+                UpdateToolName => BuildUpdate(intentTable, args, endpoint, userContext, keyColumnCount),
+                DeleteToolName => BuildDelete(intentTable, args, endpoint, userContext, keyColumnCount),
                 _ => throw new ToolPromptException($"Unknown write tool '{parameters.Name}'."),
             };
 

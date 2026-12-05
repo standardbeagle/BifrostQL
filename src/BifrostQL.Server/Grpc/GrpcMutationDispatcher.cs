@@ -39,7 +39,7 @@ namespace BifrostQL.Server.Grpc
         {
             var intent = new MutationIntent
             {
-                Table = table.DbName,
+                Table = MutationIntent.TableNameOf(table),
                 Action = MutationIntentAction.Insert,
                 // Every supplied column becomes insert data (keyed by GraphQL/DB name, case-insensitive);
                 // the pipeline enforces required columns and supplies defaults for the omitted ones. The
@@ -68,7 +68,7 @@ namespace BifrostQL.Server.Grpc
             var (primaryKey, data) = SplitKeyAndData(table, requestValues);
             var intent = new MutationIntent
             {
-                Table = table.DbName,
+                Table = MutationIntent.TableNameOf(table),
                 Action = MutationIntentAction.Update,
                 Data = data,
                 PrimaryKey = primaryKey,
@@ -93,7 +93,7 @@ namespace BifrostQL.Server.Grpc
         {
             var intent = new MutationIntent
             {
-                Table = table.DbName,
+                Table = MutationIntent.TableNameOf(table),
                 Action = MutationIntentAction.Delete,
                 // The adapter supplies no predicate: only the positional PK. A table with soft-delete
                 // metadata is soft-deleted by its transformer — the adapter never special-cases it

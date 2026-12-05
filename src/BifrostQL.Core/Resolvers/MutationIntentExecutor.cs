@@ -70,6 +70,17 @@ public sealed class MutationIntent
     /// </summary>
     public required string Table { get; init; }
 
+    /// <summary>
+    /// The <see cref="Table"/> value that names exactly <paramref name="table"/>: its schema-qualified
+    /// name. A front door that has already resolved an <see cref="IDbTable"/> passes this, never the
+    /// bare <see cref="IDbTable.DbName"/>, which a same-named table in another schema makes ambiguous.
+    /// </summary>
+    public static string TableNameOf(IDbTable table)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return string.IsNullOrEmpty(table.TableSchema) ? table.DbName : $"{table.TableSchema}.{table.DbName}";
+    }
+
     public required MutationIntentAction Action { get; init; }
 
     /// <summary>

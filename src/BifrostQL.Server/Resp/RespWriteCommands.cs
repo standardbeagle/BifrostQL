@@ -341,8 +341,7 @@ namespace BifrostQL.Server.Resp
         /// same name every RESP write to either one missed, though the key had already named the
         /// table unambiguously.
         /// </summary>
-        internal static string IntentTableName(IDbTable table) =>
-            string.IsNullOrEmpty(table.TableSchema) ? table.DbName : $"{table.TableSchema}.{table.DbName}";
+        internal static string IntentTableName(IDbTable table) => MutationIntent.TableNameOf(table);
 
         /// <summary>Builds the UPDATE intent: SET columns in <paramref name="data"/>, PK from the key, identity carried.</summary>
         public static MutationIntent UpdateIntent(

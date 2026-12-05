@@ -61,6 +61,18 @@ namespace BifrostQL.Server.Test.Pgwire
             PgValueEncoder.ToText(local).Should().Be("2026-01-02 03:04:05");
         }
 
+        [Fact]
+        public void A_bytea_column_carries_pg_hex_for_the_base64_the_read_path_hands_over()
+        {
+            // The read path hands a binary value over as base64 (the JSON doors' form); a column
+            // advertised as bytea must still carry pg's \x text, which its client decodes.
+            PgValueEncoder.ToText("AP8Q", "bytea").Should().Be("\\x00ff10");
+            PgValueEncoder.ToText("", "bytea").Should().Be("\\x");
+
+            // Control: a binary column advertised as text (SQL Server varbinary) keeps the base64.
+            PgValueEncoder.ToText("AP8Q", "varbinary").Should().Be("AP8Q");
+        }
+
         private static int[] ReadOids(byte[] body)
         {
             var count = (body[0] << 8) | body[1];

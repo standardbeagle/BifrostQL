@@ -58,10 +58,18 @@ public sealed class PostgresDialectTest
     [InlineData("macaddr")]
     [InlineData("bit")]
     [InlineData("tsvector")]
-    [InlineData("bytea")]
     public void RequiresTextCast_GraphQlStringWithNonStringProviderTypes_ReturnsTrue(string dataType)
     {
         _sut.RequiresTextCast(dataType, "String").Should().BeTrue();
+    }
+
+    [Fact]
+    public void RequiresTextCast_Bytea_ReturnsFalse_SoItReadsAsItsBytes()
+    {
+        // The reader writes a byte[] as base64, like every engine's binary column; the text
+        // cast read PostgreSQL's \x hex instead.
+        _sut.RequiresTextCast("bytea", "String").Should().BeFalse();
+        _sut.RequiresTextCast("bytea").Should().BeFalse();
     }
 
     [Fact]

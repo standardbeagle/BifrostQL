@@ -468,7 +468,8 @@ public sealed class PostgresS3ListingKeyTypeTests : S3ListingKeyTypeTestBase
         new("timestamp", "timestamp", new[] { "'0001-01-01 00:00:00'", "'2024-01-02 03:04:05.123456'", "'9999-12-31 23:59:59.999999'" }),
         new("timestamptz", "timestamptz", new[] { "'2024-01-02 03:04:05+02'", "'2024-01-02 03:04:05.5-05:30'", "'1970-01-01 00:00:00+00'" }),
         new("interval", "interval", new[] { "'1 day 02:03:04'", "'-00:05:00'", "'0'", "'1 year 2 mons'" }),
-        new("bytea", "bytea", new[] { "'\\x'", "'\\x00ff'", "'\\xfbff'" }),
+        // Keyed by base64, as every engine's binary key is; an empty value has no key component.
+        new("bytea", "bytea", new[] { "'\\x00'", "'\\x00ff'", "'\\xfbff'", "'\\xfbffbf'" }),
         new("money", "money", new[] { "12.50", "-1", "0" }),
         new("inet", "inet", new[] { "'10.0.0.1'", "'::1'", "'192.168.0.0/16'" }),
     };

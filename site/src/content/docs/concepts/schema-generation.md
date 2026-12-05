@@ -41,6 +41,8 @@ Each SQL dialect defines its own type mapper:
 | `varchar`, `nvarchar`, `text`, `char` | `String` | `String` | `String` | `String` |
 | `binary`, `varbinary`, `bytea`, `blob` | `String` | `String` | `String` | `String` |
 
+Binary columns (`binary`, `varbinary`, `bytea`, `blob`) read as base64 strings on every engine and every JSON door, and a write takes the same base64. PostgreSQL also accepts its `\x` hex literal on a write.
+
 `BigInt` and `Decimal` are returned as decimal strings (preserving scale for `Decimal`) and accept either a JSON number or a decimal string on input. In mutation inputs, `datetime`, `datetime2`, and `datetimeoffset` on SQL Server, and `datetime` and `timestamp` on MySQL and SQLite, map to `String`; PostgreSQL maps all temporal types to `String` on both reads and writes. All other unmapped database types default to `String`.
 
 Columns that are `NOT NULL` in the database produce non-nullable (`!`) GraphQL output fields, unless column-level read masking (`read-requires`, or `policy-read-deny` with `deny-mode: null`) can replace the value with `null`. Database-computed and generated columns appear on output types and filters, and are excluded from mutation inputs (except a table's `concurrency-token` column, such as a SQL Server `rowversion`, which stays on `Update_<table>`).

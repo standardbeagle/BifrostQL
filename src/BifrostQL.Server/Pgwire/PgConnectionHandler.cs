@@ -646,7 +646,7 @@ namespace BifrostQL.Server.Pgwire
             foreach (var row in rows)
             {
                 for (var i = 0; i < columns.Count; i++)
-                    values[i] = PgValueEncoder.ToText(row.TryGetValue(columns[i].Name, out var v) ? v : null);
+                    values[i] = PgValueEncoder.ToText(row.TryGetValue(columns[i].Name, out var v) ? v : null, columns[i].DataType);
                 await PgProtocolIO.WriteMessageAsync(stream, PgWireProtocol.DataRow,
                     PgBackend.DataRow(values), ct, flush: false);
             }

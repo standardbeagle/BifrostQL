@@ -200,7 +200,9 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override bool RequiresTextCast(string dataType, string graphQlType)
     {
         var t = StringNormalizer.NormalizeType(dataType);
-        if (t is "json" or "jsonb")
+        // bytea is read as its bytes, which every door writes as base64 like any other
+        // engine's binary column; a text cast rendered PostgreSQL's \x hex instead.
+        if (t is "json" or "jsonb" or "bytea")
             return false;
 
         if (IsTemporalType(t) || t is "user-defined")
@@ -231,12 +233,12 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// <inheritdoc />
     /// <remarks>
     /// A column the read projection casts to text (temporal types through
-    /// <c>to_jsonb</c>, uuid, bytea, money, enums, …) is keyed by that very projection.
+    /// <c>to_jsonb</c>, uuid, money, enums, …) is keyed by that very projection.
     /// Native types: integers and numeric by their text (numeric keeps its scale, as the
     /// CLR decimal does), boolean as <c>True</c>/<c>False</c>, <c>char(n)</c> through
     /// <c>format</c> (a cast to text would strip the padding Npgsql returns), and floats
     /// from PostgreSQL's shortest round-trip text (12+, <c>extra_float_digits</c> &gt; 0,
-    /// which Npgsql sets) re-laid out in .NET notation.
+    /// which Npgsql sets) re-laid out in .NET notation, and bytea as base64.
     /// </remarks>
     protected override KeySegmentText RenderKeySegment(ObjectKeySegmentColumn segment)
     {
@@ -262,6 +264,9 @@ public sealed class PostgresDialect : StandardConcatDialectBase
                 return KeySegmentText.AnyText($"CAST({x} AS text)");
             case "character" or "char" or "bpchar":
                 return KeySegmentText.AnyText($"format('%s', {x})");
+            case "bytea":
+                // Base64 as the reader writes a byte[]; encode() breaks lines every 76 chars.
+                return KeySegmentText.Ascii($"replace(encode({x}, 'base64'), chr(10), '')", "+/=");
             default:
                 return Unrenderable(segment);
         }

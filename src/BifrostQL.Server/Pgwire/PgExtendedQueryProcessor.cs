@@ -533,7 +533,7 @@ namespace BifrostQL.Server.Pgwire
         {
             var textValues = new string?[columns.Count];
             for (var c = 0; c < columns.Count; c++)
-                textValues[c] = PgValueEncoder.ToText(row.TryGetValue(columns[c].Name, out var v) ? v : null);
+                textValues[c] = PgValueEncoder.ToText(row.TryGetValue(columns[c].Name, out var v) ? v : null, columns[c].DataType);
             return PgBackend.DataRow(textValues);
         }
 

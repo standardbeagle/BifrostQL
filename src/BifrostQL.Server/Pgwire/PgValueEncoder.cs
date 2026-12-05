@@ -14,6 +14,23 @@ namespace BifrostQL.Server.Pgwire
     /// </summary>
     internal static class PgValueEncoder
     {
+        /// <summary>
+        /// The text of <paramref name="value"/> in a column advertised as <paramref name="dataType"/>.
+        /// A column advertised as <c>bytea</c> (PostgreSQL's own bytea) carries pg's <c>\x</c> hex:
+        /// the shared read path hands a binary value over as base64, the form the JSON doors
+        /// return, and a pg client decoding that as bytea text would read other bytes.
+        /// </summary>
+        public static string? ToText(object? value, string dataType)
+        {
+            if (value is string base64 && PgTypeMap.Map(dataType).Oid == PgTypeMap.OidBytea)
+            {
+                var buffer = new byte[(base64.Length / 4 + 1) * 3];
+                if (Convert.TryFromBase64String(base64, buffer, out var length))
+                    return ToText(buffer.AsSpan(0, length).ToArray());
+            }
+            return ToText(value);
+        }
+
         public static string? ToText(object? value)
         {
             return value switch

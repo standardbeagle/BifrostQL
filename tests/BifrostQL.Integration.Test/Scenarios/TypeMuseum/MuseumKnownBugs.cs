@@ -38,14 +38,6 @@ public sealed partial class PostgresMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("pg-bytea-hex",
-            "PostgreSQL: bytea reads as the \\x hex text of the text projection, not base64 like every other engine, on GraphQL, OData, MCP, RESP and the binary WebSocket; a bytea key does not resolve through them",
-            ["graphql", "ws", "odata", "mcp", "resp", "keys-graphql", "keys-odata", "keys-resp", "culture"],
-            [.. AllRows("graphql", "c_bytea", "c_bytealong"), .. AllRows("binary-ws", "c_bytea", "c_bytealong"),
-             .. AllRows("odata", "c_bytea", "c_bytealong"), .. AllRows("mcp", "c_bytea", "c_bytealong"),
-             .. AllRows("resp", "c_bytea", "c_bytealong"),
-             ("graphql-table", "k_bytea", "*"), ("odata-table", "k_bytea", "*"), ("resp-table", "k_bytea", "*"),
-             ("graphql-key", "k_bytea", "0"), ("graphql-key", "k_bytea", "1"), ("odata-key", "k_bytea", "0"), ("odata-key", "k_bytea", "1")]),
         SharedBugs.BinaryKey("k_bytea", grpc: true),
         new("nonfinite-json",
             "A NaN or ±Infinity in a float column breaks every JSON door: GraphQL answers an empty body, OData/MCP/RESP/binary WS an internal error (JSON has no number for them)",

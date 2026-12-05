@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.34; not yet on NuGet.
 
+### Breaking
+
+- **PostgreSQL `bytea` reads as base64, like every other engine's binary column.** It read as PostgreSQL's `\x` hex text (`"\\x00ff"`) on GraphQL, the binary WebSocket, OData, MCP and RESP, because the dialect projected it through a text cast. It now reads as base64 (`"AP8="`), the form SQL Server, MySQL and SQLite binary columns read as and the form writes already take. gRPC, whose generated schema maps `bytea` to a proto `string` field, carries the same base64 in that field (the field type does not change, so no `.proto` regeneration is needed). pgwire still answers PostgreSQL's own `\x` text under the `bytea` OID. A RESP or S3 key on a `bytea` column now carries the base64 too, so an empty `bytea` key, whose base64 is empty, has no S3 object key, as an empty binary key on the other engines has none. **Migration:** a GraphQL, OData, MCP, RESP, binary-WebSocket or gRPC client that decoded the `\x` hex must decode base64 instead (`Convert.FromBase64String`, `atob`, `base64.b64decode`). A client that wrote the `\x` text it read back keeps working: a write still accepts a `\x` hex literal.
+
 ### Security
 
 - **MCP `bifrost_query` cursors are signed and bound to the caller.** A `nextCursor` was unsigned base64 JSON, so anyone holding one (a shared transcript or agent log) could replay it and anyone could forge one. It is now HMAC-SHA256 signed over the whole query and its issue time, and bound to the caller's identity and the endpoint it was issued on, like the gRPC, OData, RESP and LDAP continuation tokens. Another caller's cursor, a cursor carried to another endpoint, an edited cursor and one older than an hour are each refused with the invalid-cursor prompt, and no read runs. The key is per server process: cursors issued before an upgrade or a restart, or on another instance, are refused, and the agent starts the query again without `page.cursor`.

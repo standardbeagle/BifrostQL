@@ -344,7 +344,7 @@ namespace BifrostQL.Server.Pgwire
                 // failed. This is invariant 10's "same condition, same answer across op classes"
                 // applied inside one adapter: one seam, consulted in the same order everywhere.
                 // A catalog query takes no bind parameters, matching the portal path's guard.
-                var response = _catalog is null
+                var response = _catalog is null || HasPlaceholders(statement)
                     ? null
                     : await _catalog.TryRespondAsync(_executor, statement.Sql, _userContext, _endpoint, ct);
                 if (response is not null)
@@ -599,6 +599,28 @@ namespace BifrostQL.Server.Pgwire
 
         // ---- portal resolution ----------------------------------------------
 
+        /// <summary>
+        /// Whether a statement takes bind parameters: Parse declared parameter types, or its SQL
+        /// names a <c>$N</c>. The catalog responder takes no bind values, so such a statement never
+        /// routes to it, on Describe and on Execute alike. Describe used to ask the catalog
+        /// whatever the statement held while Execute asked only when no value was bound, so the
+        /// same statement described as a catalog result and then failed to execute, and a Bind with
+        /// no values silently matched nothing against the placeholder.
+        /// </summary>
+        private static bool HasPlaceholders(PgPreparedStatement statement)
+        {
+            if (statement.ParameterTypeOids.Length > 0)
+                return true;
+            try
+            {
+                return statement.Sql.Statement.ParameterCount > 0;
+            }
+            catch (PgQueryTranslationException)
+            {
+                return false; // not the subset grammar; the catalog responder decides on its own text
+            }
+        }
+
         /// <summary>Columns + row source of a bound portal, resolved once and cached on it.</summary>
         private sealed class ResolvedPortal
         {
@@ -617,7 +639,7 @@ namespace BifrostQL.Server.Pgwire
             // catalog responder the simple path uses. Parameterized catalog queries are not
             // matched (the responder takes no bind values); they fall to the translator, which
             // rejects an unknown catalog relation honestly.
-            if (_catalog is not null && portal.Parameters.Length == 0)
+            if (_catalog is not null && portal.Parameters.Length == 0 && !HasPlaceholders(portal.Statement))
             {
                 var response = await _catalog.TryRespondAsync(_executor, portal.Statement.Sql, _userContext, _endpoint, ct);
                 if (response is not null)

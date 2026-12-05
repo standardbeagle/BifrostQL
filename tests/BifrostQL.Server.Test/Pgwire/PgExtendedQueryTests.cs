@@ -22,6 +22,50 @@ namespace BifrostQL.Server.Test.Pgwire
             new Dictionary<string, object?> { ["id"] = 2, ["name"] = "bob", ["active"] = false },
         };
 
+        // The catalog responder takes no bind values. Describe('S') asked it whatever the
+        // statement held, while Execute asked only when no value was bound: a catalog query with
+        // $1 described as a catalog result, then failed to execute once a value was bound, and a
+        // Bind with no value silently matched nothing. Both paths now answer the same.
+        [Fact]
+        public async Task A_catalog_query_with_a_placeholder_answers_Describe_and_Execute_alike()
+        {
+            var executor = PgWireTestHarness.UsersExecutor(TwoUsers(), out _);
+            await using var harness = new PgWireTestHarness(executor);
+            var client = (await harness.OpenSessionAsync()).Client;
+            const string sql = "SELECT relname FROM pg_catalog.pg_class WHERE relname = $1";
+
+            await client.SendParseAsync("s", sql);
+            await client.SendDescribeStatementAsync("s");
+            await client.SendSyncAsync();
+            var described = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+
+            await client.SendParseAsync("s", sql);
+            await client.SendBindAsync("", "s", "users");
+            await client.SendExecuteAsync("");
+            await client.SendSyncAsync();
+            var executed = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+
+            await client.SendParseAsync("s", sql);
+            await client.SendBindAsync("", "s");
+            await client.SendExecuteAsync("");
+            await client.SendSyncAsync();
+            var unbound = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+
+            described.HasError.Should().Be(executed.HasError, "one statement gets one answer on both paths");
+            described.ErrorSqlState.Should().Be(executed.ErrorSqlState);
+            unbound.HasError.Should().BeTrue("a placeholder with no bound value is not an empty catalog match");
+
+            // Control: the same catalog query without a placeholder is served on both paths.
+            await client.SendParseAsync("c", "SELECT relname FROM pg_catalog.pg_class");
+            await client.SendDescribeStatementAsync("c");
+            await client.SendBindAsync("", "c");
+            await client.SendExecuteAsync("");
+            await client.SendSyncAsync();
+            var plain = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+            plain.HasError.Should().BeFalse();
+            plain.Rows.Should().NotBeEmpty();
+        }
+
         [Fact]
         public async Task ParseBindExecute_RoundTrips_AndBoundValueReachesFilterAsData()
         {

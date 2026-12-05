@@ -356,6 +356,7 @@ Paging behavior:
 - **Echoed `offset` and `limit`:** `<table>_paged` also exposes `offset: Int` and `limit: Int`, which echo the values sent on the query (returning `null` when omitted, not the resolved defaults).
 - **Row ceiling:** `limit: -1` and any `limit` above the model's `max-query-rows` ceiling clamp to `max-query-rows` (default `10,000`). If `max-query-rows` is set below `100`, an omitted `limit` also clamps to that ceiling. Read the active ceiling from the root `_maxQueryRows` field.
 - **Default order and stable pages:** BifrostQL appends the table's primary-key columns ascending to `ORDER BY` as a tie-breaker after any columns in `sort`. When `sort` is omitted, rows are ordered by primary key ascending. Views and keyless tables have no primary-key tie-breaker, so pass an explicit deterministic `sort` to keep offset pages from overlapping or skipping rows.
+- **A column named twice in `sort`:** the first token wins. `sort: [name_desc, name_asc]` orders by `name_desc`; the repeat is dropped on every engine.
 - **Total count query:** Every root paged query executes a count statement alongside the row `SELECT` — `SELECT COUNT(*)` with the active filter (or SQL Server's partition-catalog count when no filter is active).
 
 ## Selecting fields

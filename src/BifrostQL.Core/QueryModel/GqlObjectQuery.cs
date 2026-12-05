@@ -205,7 +205,10 @@ namespace BifrostQL.Core.QueryModel
             var dialect = ctx.Dialect;
             var table = node.DbTable;
             var prefix = alias == null ? "" : $"{dialect.EscapeIdentifier(alias)}.";
-            return node.Sort.Select(s =>
+            // A column named twice orders by its FIRST token: a later token could only break
+            // ties the first already broke. SQL Server refuses a repeated ORDER BY column
+            // (error 169) where the other engines ignore it, so the repeat is dropped here.
+            return node.Sort.DistinctBy(s => SplitSortToken(s).GraphQlName, StringComparer.Ordinal).Select(s =>
             {
                 var (graphQlName, direction) = SplitSortToken(s);
                 if (LinkSortColumns.TryResolve(table, graphQlName, out var target))

@@ -86,11 +86,20 @@ internal static class PostgresStagingStream
     /// else stays text, so the COPY fails and the per-row path decides whether PostgreSQL accepts it.
     /// The length check is that rule's teeth: .NET parses a whitespace-wrapped "D" that PostgreSQL
     /// refuses, which would write on this path what the per-row path answers with INVALID_VALUE.
+    /// <para>A <c>date</c> is published as a GraphQL String, so it arrives as text too, and
+    /// cost every batch with a date column its fast path the same way (the chunked load's text
+    /// parameters are refused for a date column as well). Only <c>yyyy-MM-dd</c> with a four-digit
+    /// year is converted, a form PostgreSQL reads as the same day.</para>
     /// </summary>
     private static object ToCopyValue(object value, NpgsqlDbType type)
-        => type == NpgsqlDbType.Uuid && value is string { Length: 36 } text && Guid.TryParseExact(text, "D", out var uuid)
-            ? uuid
-            : value;
+        => type switch
+        {
+            NpgsqlDbType.Uuid when value is string { Length: 36 } text && Guid.TryParseExact(text, "D", out var uuid) => uuid,
+            NpgsqlDbType.Date when value is string { Length: 10 } text
+                && DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var day) => day,
+            _ => value,
+        };
 
     /// <summary>
     /// Each staging column's <see cref="NpgsqlDbType"/>, or null for a column Npgsql has none for,

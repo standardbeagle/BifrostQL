@@ -106,6 +106,31 @@ namespace BifrostQL.Server.Test.OData
             act.Should().Throw<ODataProtocolException>().Which.HttpStatus.Should().Be(400);
         }
 
+        /// <summary>
+        /// A date/time literal with no offset names a wall-clock value, not an instant in the
+        /// host's zone. The check parsed it as host-local time and converted it to UTC, so the
+        /// last instant of year 9999 overflowed on a host west of UTC (and year 0001's first on a
+        /// host east of it) and a storable value was refused with 400. Found by the TypeMuseum
+        /// scenario on a UTC-6 host; a UTC host cannot show the failure.
+        /// </summary>
+        [Theory]
+        [InlineData("seen eq '9999-12-31T23:59:59.9999999'")]
+        [InlineData("seen eq '0001-01-01T00:00:00'")]
+        [InlineData("seen in ('0001-01-01T00:00:00', '9999-12-31T23:59:59.9999999')")]
+        public void Date_time_literals_at_the_ends_of_the_calendar_translate_in_any_host_zone(string filter)
+        {
+            ODataFilterTranslator.Translate(Entity(), filter, TypeMapper).Should().NotBeNull();
+        }
+
+        [Theory]
+        [InlineData("seen eq '9999-12-31T23:59:59-01:00'")] // past the end of the calendar in UTC
+        [InlineData("seen eq 'not a time'")]
+        public void Date_time_literals_that_name_no_instant_are_still_rejected(string filter)
+        {
+            var act = () => ODataFilterTranslator.Translate(Entity(), filter, TypeMapper);
+            act.Should().Throw<ODataProtocolException>().Which.HttpStatus.Should().Be(400);
+        }
+
         // ---- fixtures -----------------------------------------------------------------------
 
         private static ColumnDto Column(string dbName, string graphQlName, string dataType, bool isKey = false)
@@ -128,6 +153,7 @@ namespace BifrostQL.Server.Test.OData
                 Column("price", "price", "real"),
                 Column("active", "active", "boolean"),
                 Column("note", "note", "text"),
+                Column("seen", "seen", "datetime2"),
             };
             var table = Substitute.For<IDbTable>();
             table.DbName.Returns("Widgets");

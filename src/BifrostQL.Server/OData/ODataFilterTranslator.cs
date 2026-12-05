@@ -171,7 +171,9 @@ namespace BifrostQL.Server.OData
             {
                 // Validate it is a real instant; bind the canonical text (the query path binds
                 // date filter values as text and lets the dialect cast the column).
-                _ = DateTimeOffset.Parse(literal.Text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                // A literal without an offset is a wall-clock value: read it as UTC, not in the
+                // host's zone, or the calendar's first and last instants overflow on conversion.
+                _ = DateTimeOffset.Parse(literal.Text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
                 return literal.Text;
             }
             catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)

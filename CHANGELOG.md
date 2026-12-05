@@ -51,6 +51,8 @@ On `main` after v0.4.34; not yet on NuGet.
 
 ### Fixed
 
+- **A pgwire statement the backing database refuses no longer ends the client's session.** pgwire answered every database-side failure of a statement with `XX000 internal_error`. Npgsql treats class `XX` as connection-fatal and breaks the connection on it, though the server keeps the session open, so one failing statement (for example, a read of a column dropped in the database before the schema reload) cost a Npgsql client its session, and every later command failed with "Connection is not open". Such a statement now answers `HV000 fdw_error` with the fixed message "the database could not run the statement.", and the session runs the next statement. Genuine internal faults still answer `XX000`.
+
 - **An MCP tool call that a schema reload overtook answers `schema_reloaded`, not `execution_error`.** The core's retryable stale-model refusal fell to the generic `execution_error`, whose text tells the agent that retrying the identical call is unlikely to help (the opposite is true), and it was logged at Error. The tool error now reads `schema_reloaded: The schema was reloaded while this request ran; send the request again.` and the refusal is logged at Debug. Nothing ran, so the identical call succeeds when sent again.
 
 - **A gRPC read that a schema reload overtook answers `UNAVAILABLE`, not `INTERNAL`.** The core's retryable stale-model refusal reached `GrpcStatusMapper` without a mapping and was answered `INTERNAL`, which client retry policies do not retry. `List` and `Get` now answer `UNAVAILABLE` with "The schema was reloaded while this request ran; send the request again." Nothing ran, so the same call succeeds when sent again. `ABORTED` stays reserved for write conflicts.

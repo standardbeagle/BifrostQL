@@ -135,6 +135,19 @@ namespace BifrostQL.Server.Pgwire
         /// </summary>
         public const string SqlStateSerializationFailure = "40001";
 
+        /// <summary>
+        /// fdw_error: the backing database refused the statement (an untagged
+        /// <c>DATABASE_ERROR</c>). Postgres's own code for an error raised by a foreign data
+        /// source, which is what the backing database is to a pgwire client. Chosen over
+        /// XX000 because drivers treat class XX as connection-fatal (Npgsql's
+        /// <c>IsCriticalFailure</c>: 53, 57P01-03, 58, F0, XX), so a statement error would end
+        /// a session the server keeps open. Not a transient class: a blind retry repeats it.
+        /// </summary>
+        public const string SqlStateFdwError = "HV000";
+
+        /// <summary>Message for <see cref="SqlStateFdwError"/>: fixed, identifier-free text (invariant 3).</summary>
+        public const string DatabaseErrorMessage = "the database could not run the statement.";
+
         // SQLSTATE codes used by the extended query protocol + connection admission (slice 5).
         public const string SqlStateQueryCanceled = "57014";        // query_canceled (CancelRequest matched)
         public const string SqlStateTooManyConnections = "53300";   // too_many_connections (over the limit)

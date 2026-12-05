@@ -39,6 +39,12 @@ namespace BifrostQL.Server.Pgwire
             BifrostQL.Core.Resolvers.BifrostExecutionError b
                 when b.ErrorCode == BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelCode
                 => (PgWireProtocol.SqlStateSerializationFailure, BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelMessage),
+            // The backing database refused the statement (a stale model naming a dropped column,
+            // a failed cast in the database). A statement error, not a session error: XX000 made
+            // Npgsql break the connection, though the server keeps the session usable.
+            BifrostQL.Core.Resolvers.BifrostExecutionError b
+                when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.DatabaseErrorCode
+                => (PgWireProtocol.SqlStateFdwError, PgWireProtocol.DatabaseErrorMessage),
             _ => (PgWireProtocol.SqlStateInternalError, PgWireProtocol.InternalQueryErrorMessage),
         };
     }

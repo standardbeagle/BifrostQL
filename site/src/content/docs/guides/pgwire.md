@@ -277,11 +277,16 @@ survives so you can issue another query on the same session:
    schema objects, and the SQLSTATE tells drivers not to retry.
 3. **Query cancellation** — a matched out-of-band `CancelRequest` aborts the in-flight
    query with `57014 query_canceled` (`canceling statement due to user request`).
-4. **Internal execution faults** — any other exception deeper in the pipeline is
+4. **Database errors** — a statement the backing database refused (for example, a
+   column dropped in the database before a schema reload) yields `HV000 fdw_error` with
+   the fixed message `the database could not run the statement.`. It is a statement
+   error: the session stays usable for the next statement.
+5. **Internal execution faults** — any other exception deeper in the pipeline is
    sanitized to `XX000 internal_error` with the fixed message
    `internal error during query execution.`. Its real text is **never** put on the wire,
    because it could carry raw driver or database detail. The full exception is logged
-   server-side; only the sanitized string crosses the wire.
+   server-side; only the sanitized string crosses the wire. Npgsql treats class `XX` as
+   connection-fatal and closes its side of the session on this code.
 
 If a chart query fails with `internal error during query execution.`, check the server
 logs for the underlying exception.
@@ -303,6 +308,7 @@ All SQLSTATE codes pgwire emits:
 | `53400` | `configuration_limit_exceeded` | `ERROR` | Per-session `MaxPreparedStatements`, `MaxPortals`, `MaxSessionStatementBytes`, or `MaxSessionPortalBytes` cap exceeded. |
 | `54000` | `program_limit_exceeded` | `ERROR` | Result exceeds the endpoint's `max-query-rows` ceiling. |
 | `57014` | `query_canceled` | `ERROR` | In-flight query aborted by a matching `CancelRequest`. |
+| `HV000` | `fdw_error` | `ERROR` | The backing database refused the statement (`the database could not run the statement.`). The session stays usable. Not `XX000`, which drivers such as Npgsql treat as connection-fatal. |
 | `XX000` | `internal_error` | `ERROR` | Unhandled execution fault sanitized to `internal error during query execution.`. |
 
 ## Catalog introspection

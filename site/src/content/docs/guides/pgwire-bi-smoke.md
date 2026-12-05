@@ -272,6 +272,10 @@ Confirm for each tool (`psql`, Grafana, and Metabase):
   `information_schema.tables`, `information_schema.columns`). Capture the SQL
   from Grafana's query inspector or Metabase's logs to see which catalog query
   the driver sent.
+- **`HV000` (`the database could not run the statement.`):** The backing
+  database refused the statement, often because the schema changed in the
+  database and BifrostQL has not reloaded it yet. Reload the schema, then
+  check the BifrostQL server logs for the database's own error.
 - **`XX000` (`internal error during query execution.`):** Execution faults
   deeper in the pipeline are sanitized on the wire; check the BifrostQL server
   logs for the underlying exception.

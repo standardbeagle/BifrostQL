@@ -121,6 +121,13 @@ namespace BifrostQL.Server.Test.SchemaReload
             return new StaleReadHost(keepAlive, host);
         }
 
+        /// <summary>Runs SQL on the database directly, bypassing the host (a migration the model has not seen).</summary>
+        public async Task ExecuteSqlAsync(string sql)
+        {
+            await using var cmd = new SqliteCommand(sql, _keepAlive);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
         public async ValueTask DisposeAsync()
         {
             await _host.StopAsync();

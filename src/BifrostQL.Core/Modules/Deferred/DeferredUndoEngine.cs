@@ -369,14 +369,23 @@ public sealed class DeferredUndoEngine
             return string.Equals(delta.InverseOp, "delete", StringComparison.Ordinal);
         if (!string.Equals(delta.InverseOp, "restore", StringComparison.Ordinal))
             return false;
-        var desired = DeserializeObject(delta.BeforeImage, "before image");
+        // The before image is the JSON of the values the history capture read off this same
+        // provider, so the stored value serialized the same way must reproduce it exactly.
+        // Comparing Convert.ToString of the value with the JSON value instead differed for
+        // datetime ("12/31/9999 ..." vs ISO), decimal (scale), uuid, binary (base64) and
+        // culture-formatted numbers, so a resume replayed a reversed row and reported a
+        // false CONFLICT.
+        if (string.IsNullOrWhiteSpace(delta.BeforeImage))
+            throw new BifrostExecutionError("The deferred delta is missing its before image.");
+        var desired = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(delta.BeforeImage)
+            ?? throw new BifrostExecutionError("The deferred delta has an invalid before image.");
         var token = table.GetMetadataValue(MetadataKeys.Concurrency.Token);
         foreach (var pair in desired)
         {
             if (string.Equals(pair.Key, token, StringComparison.OrdinalIgnoreCase)) continue;
             var ordinal = reader.GetOrdinal(pair.Key);
             var actual = reader.IsDBNull(ordinal) ? null : reader.GetValue(ordinal);
-            if (!string.Equals(Convert.ToString(actual), Convert.ToString(pair.Value), StringComparison.Ordinal)) return false;
+            if (!string.Equals(JsonSerializer.Serialize(actual), pair.Value.GetRawText(), StringComparison.Ordinal)) return false;
         }
         return true;
     }

@@ -47,7 +47,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
             $"{TableSchema}.{table} {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled }}";
         Model = await new DbModelLoader(ConnFactory, new MetadataLoader(new[]
         {
-            Deferrable("clients"), Deferrable("projects"), Deferrable("entries"),
+            Deferrable("clients"), Deferrable("projects"), Deferrable("entries"), Deferrable("readings"),
             $":root {{ history-table: {TableSchema}.undo_history }}",
         })).LoadAsync();
 
@@ -235,6 +235,29 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         result.AlreadyUndone.Should().BeFalse();
     }
 
+    /// <summary>
+    /// A resumed undo skips a row whose inverse already ran, judged by comparing the row with
+    /// the delta's before image. That compared Convert.ToString of the stored value with the
+    /// JSON value, which differ for a datetime ("10/27/2024 2:30:00 AM" vs ISO) or a decimal's
+    /// scale, so the resume replayed the inverse against the bumped concurrency token and
+    /// reported a false CONFLICT (found by the TypeMuseum scenario on every engine).
+    /// </summary>
+    [SkippableFact]
+    public async Task ResumedUndo_SkipsARowAlreadyReversed_WhoseValuesAreDatetimeAndDecimal()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO readings (id, taken, amount, version) VALUES (1, '2024-10-27 02:30:00.123456', 1234567.8901, 1)");
+        var changeSet = await WriteAsync(Update("readings", new() { ["id"] = 1, ["taken"] = "2030-01-02T03:04:05", ["amount"] = 2.5m, ["version"] = 1 }));
+
+        // An undo that reversed the row (the inverse bumps the token too) and then stopped,
+        // leaving the set undoing with no live claim.
+        await ExecAsync("UPDATE readings SET taken = '2024-10-27 02:30:00.123456', amount = 1234567.8901, version = version + 1 WHERE id = 1");
+        await ExecAsync($"UPDATE change_sets SET state = 'undoing', reversed_at = NULL WHERE id = {changeSet}");
+
+        ShouldBe(await UndoAsync(changeSet), changeSet, 1);
+        (await StateAsync(changeSet)).Should().Be("undone");
+    }
+
     protected static MutationBatchAction Delete(long id) => new(MutationIntentAction.Delete, new Dictionary<string, object?> { ["id"] = id });
 
     protected static MutationIntent Insert(string table, Dictionary<string, object?> data) => new()
@@ -315,6 +338,7 @@ public sealed class SqliteDeferredUndoDialectTests : DeferredUndoDialectTestBase
         CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INTEGER PRIMARY KEY, client_id INTEGER NULL REFERENCES clients(id), parent_id INTEGER NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INTEGER NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE readings (id INTEGER PRIMARY KEY, taken TEXT NULL, amount NUMERIC NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE undo_history (id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL, changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL);
         CREATE TABLE change_sets (id INTEGER PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TEXT NOT NULL, requester TEXT NULL, tenant TEXT NULL, tables TEXT NOT NULL, created_at TEXT NOT NULL, applied_at TEXT NULL, reversed_at TEXT NULL);
         CREATE TABLE change_set_deltas (id INTEGER PRIMARY KEY, change_set_id INTEGER NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT NULL, after_image TEXT NULL, created_at TEXT NOT NULL)
@@ -347,6 +371,7 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
         CREATE TABLE clients (id INT PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE readings (id INT PRIMARY KEY, taken TIMESTAMP NULL, amount NUMERIC(19,4) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE undo_history (id SERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT, changed_at TIMESTAMPTZ NOT NULL, before TEXT, after TEXT, changed_columns TEXT);
         CREATE TABLE change_sets (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TIMESTAMPTZ NOT NULL, requester TEXT, tenant TEXT, tables TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, applied_at TIMESTAMPTZ, reversed_at TIMESTAMPTZ);
         CREATE TABLE change_set_deltas (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, change_set_id BIGINT NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT, after_image TEXT, created_at TIMESTAMPTZ NOT NULL)
@@ -383,6 +408,7 @@ public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestB
         CREATE TABLE clients (id INT PRIMARY KEY, name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, region NVARCHAR(100) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE readings (id INT PRIMARY KEY, taken DATETIME2 NULL, amount DECIMAL(19,4) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE undo_history (id INT IDENTITY(1,1) PRIMARY KEY, entity NVARCHAR(256) NOT NULL, entity_id NVARCHAR(512) NOT NULL, op NVARCHAR(16) NOT NULL, actor NVARCHAR(256) NULL, changed_at DATETIME2 NOT NULL, before NVARCHAR(MAX) NULL, after NVARCHAR(MAX) NULL, changed_columns NVARCHAR(MAX) NULL);
         CREATE TABLE change_sets (id BIGINT IDENTITY(1,1) PRIMARY KEY, state NVARCHAR(32) NOT NULL, undo_window_expires_at DATETIME2 NOT NULL, requester NVARCHAR(256) NULL, tenant NVARCHAR(128) NULL, tables NVARCHAR(MAX) NOT NULL, created_at DATETIME2 NOT NULL, applied_at DATETIME2 NULL, reversed_at DATETIME2 NULL);
         CREATE TABLE change_set_deltas (id BIGINT IDENTITY(1,1) PRIMARY KEY, change_set_id BIGINT NOT NULL, [table] NVARCHAR(256) NOT NULL, pk NVARCHAR(MAX) NOT NULL, op NVARCHAR(16) NOT NULL, inverse_op NVARCHAR(16) NOT NULL, before_image NVARCHAR(MAX) NULL, after_image NVARCHAR(MAX) NULL, created_at DATETIME2 NOT NULL)

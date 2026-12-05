@@ -31,6 +31,9 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
         END $fn$;
         CREATE TRIGGER notes_no_shouting BEFORE INSERT OR UPDATE ON notes FOR EACH ROW EXECUTE FUNCTION notes_no_shouting();
         INSERT INTO notes (body) VALUES ('first');
+        CREATE TABLE memos (id INT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TRIGGER memos_no_shouting BEFORE INSERT OR UPDATE ON memos FOR EACH ROW EXECUTE FUNCTION notes_no_shouting();
+        INSERT INTO memos VALUES (1, 'a'), (2, 'b'), (3, 'c');
         """;
 
     private static readonly string[] Metadata =
@@ -38,6 +41,7 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
         ":root { db-error-passthrough: P0001 }",
         "public.projects { bulk-batch-threshold: 2 }",
         "public.notes { bulk-batch-threshold: 0 }",
+        "public.memos { bulk-batch-threshold: 2 }",
         "public.notes.kind { enum-values: memo, todo }",
     };
 
@@ -70,6 +74,29 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
 
         AssertActionError(reply, BifrostExecutionError.ConflictCode, 3);
         (await _host.CountAsync("SELECT count(*) FROM projects WHERE code LIKE '%2'")).Should().Be(0);
+    }
+
+    /// <summary>
+    /// A trigger refusal listed in <c>db-error-passthrough</c> on the set-based fast path: the set
+    /// statement cannot say which row the trigger refused, so the batch is replayed per row like
+    /// a constraint refusal, and the answer names the action.
+    /// </summary>
+    [SkippableFact]
+    public async Task SetBasedBatch_ListedTriggerRefusal_IsReplayedPerRow_AndNamesTheAction()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        var reply = await _host!.PostAsync(
+            """
+            mutation { memos_batch(actions: [
+              { update: { id: 1, body: "quiet" } },
+              { update: { id: 2, body: "LOUD" } },
+              { update: { id: 3, body: "calm" } }]) }
+            """);
+
+        AssertActionError(reply, BifrostExecutionError.ValidationFailedCode, 1);
+        PostgresGraphQlHost.FirstError(reply).GetProperty("message").GetString().Should().Be("Notes may not shout.");
+        (await _host.CountAsync("SELECT count(*) FROM memos WHERE body IN ('a', 'b', 'c')")).Should().Be(3);
     }
 
     [SkippableFact]

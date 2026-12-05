@@ -127,12 +127,13 @@ namespace BifrostQL.Core.Resolvers
                     {
                         bulkTotal = await TryExecuteBulkAsync(table, ctx, bulkExecutor, built);
                     }
-                    catch (BifrostExecutionError ex) when (ctx.WriteScope is null && ex.ConstraintViolation is not null)
+                    catch (BifrostExecutionError ex) when (ctx.WriteScope is null && IsRowRefusal(ex, ctx.Model))
                     {
-                        // A set-based statement cannot say which row broke the constraint. The
-                        // bulk path ran in its own transaction, which rolled back, so nothing was
-                        // written: replay the batch on the per-row path, which fails at the
-                        // action that breaks it and names it (extensions.actionIndex).
+                        // A set-based statement cannot say which row broke the constraint (or
+                        // which row a trigger refused). The bulk path ran in its own
+                        // transaction, which rolled back, so nothing was written: replay the
+                        // batch on the per-row path, which fails at the action that breaks it
+                        // and names it (extensions.actionIndex).
                         bulkTotal = null;
                     }
                     if (bulkTotal is not null)
@@ -448,6 +449,16 @@ namespace BifrostQL.Core.Resolvers
             }
             return outcomes;
         }
+
+        /// <summary>
+        /// True when a set-based statement's failure is a refusal of some row rather than of the
+        /// batch: a classified constraint violation, or a driver error whose code the model lists
+        /// in <c>db-error-passthrough</c> (a trigger's own refusal), which the GraphQL answer
+        /// words as <c>VALIDATION_FAILED</c>. The per-row replay names the refused action.
+        /// </summary>
+        private static bool IsRowRefusal(BifrostExecutionError error, IDbModel model)
+            => error.ConstraintViolation is not null
+               || BifrostExecutionError.FromListedDatabaseError(error, DatabaseErrorMapping.PassthroughCodes(model)) is not null;
 
         /// <summary>
         /// Runs one action's work and stamps any error it raises with the action's position

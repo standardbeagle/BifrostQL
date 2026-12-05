@@ -291,7 +291,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         /// Loads the staged rows in chunked multi-row INSERTs. Every value binds as a named
         /// parameter (<c>@r&lt;row&gt;_&lt;col&gt;</c>) so the engine coerces CLR values under
         /// the same rules as the per-row path; chunk size keeps each command's parameter count
-        /// under <see cref="MaxParametersPerChunk"/>.
+        /// under <see cref="MaxParametersPerChunk"/>. A staged column's placeholder takes the
+        /// dialect's cast to the column's type (<see cref="BulkBatchPlan.StagingColumnTypes"/>),
+        /// as the per-row insert's does: PostgreSQL refuses a text parameter for an enum or date
+        /// column, and without the cast a valid batch the stream could not stage failed here too
+        /// and ran on the per-row path.
         /// </summary>
         protected static Task LoadStagingChunkedAsync(
             DbConnection connection, ISqlDialect dialect, string stagingName, BulkBatchPlan plan, CancellationToken ct)
@@ -319,9 +323,9 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 {
                     var row = chunk[r];
                     var placeholders = new List<string>(valuesPerRow);
-                    void Bind(string name, object? value)
+                    void Bind(string name, object? value, string? dataType = null)
                     {
-                        placeholders.Add("@" + name);
+                        placeholders.Add(dialect.CastParameterReference("@" + name, dataType));
                         var p = cmd.CreateParameter();
                         p.ParameterName = name;
                         BifrostQL.Core.Resolvers.DbParameterBinder.SetValue(p, value);
@@ -332,7 +336,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     Bind($"r{r}_grp", row.Group);
                     Bind($"r{r}_cf", row.ConflictOnNoRows);
                     for (var c = 0; c < columns.Count; c++)
-                        Bind($"r{r}_{c}", row.Values.TryGetValue(columns[c], out var v) ? v : null);
+                        Bind($"r{r}_{c}", row.Values.TryGetValue(columns[c], out var v) ? v : null,
+                            plan.StagingColumnTypes is { } types && c < types.Count ? types[c] : null);
                     tuples.Add($"({string.Join(",", placeholders)})");
                 }
                 cmd.CommandText =

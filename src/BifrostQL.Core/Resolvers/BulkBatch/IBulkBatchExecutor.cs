@@ -55,7 +55,16 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         string TableDbName,
         IReadOnlyList<string> StagingColumns,
         IReadOnlyList<BulkStagedAction> Rows,
-        IReadOnlyList<BulkOpGroup> Groups);
+        IReadOnlyList<BulkOpGroup> Groups)
+    {
+        /// <summary>
+        /// Each staging column's type for a parameter bound to it (the column's
+        /// <c>ParameterDataType</c>), in <see cref="StagingColumns"/> order, or null when unknown.
+        /// The chunked staging load casts each placeholder to it, as the per-row insert does, so
+        /// a column PostgreSQL will not assign text to (an enum, a date) loads from a text value.
+        /// </summary>
+        public IReadOnlyList<string?>? StagingColumnTypes { get; init; }
+    }
 
     /// <summary>
     /// The set-based outcome: <see cref="TotalAffected"/> is the database-reported affected-row

@@ -11,7 +11,9 @@ namespace BifrostQL.Integration.Test;
 /// parameters are refused for one too ("column is of type date but expression is of type text"),
 /// so every bulk-sized batch on a table with a date column logged "Bulk batch staging failed" and
 /// ran on the per-row path. The staging stream now converts the canonical <c>yyyy-MM-dd</c> form,
-/// as it does a canonical uuid; any other text still falls back and the per-row path decides.
+/// as it does a canonical uuid; any other text is left to the chunked load. The control that the
+/// warning is still produced when staging really fails is
+/// <c>PostgresBulkBatchChunkedStagingTests.A_label_the_enum_lacks_still_falls_back_and_names_its_action</c>.
 /// </summary>
 public sealed class PostgresBulkBatchDateStagingTests : IAsyncLifetime
 {
@@ -46,22 +48,5 @@ public sealed class PostgresBulkBatchDateStagingTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM fills WHERE trade_day = DATE '2026-03-01' + ((id % 28)) AND quantity = id")).Should().Be(55);
         _logs.Lines.Where(l => l.Category == "BifrostQL.BulkBatch").Select(l => l.Message)
             .Should().NotContain(m => m.Contains("staging failed", StringComparison.Ordinal), "the date column stages by binary COPY");
-    }
-
-    [SkippableFact]
-    public async Task A_date_in_another_form_still_writes_through_the_fallback()
-    {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
-        // "2026-3-5" is not the canonical form: the stream leaves it as text and the batch falls
-        // back to the per-row path, where PostgreSQL reads it as 5 March.
-        var actions = Enumerable.Range(1, 55)
-            .Select(i => $"{{ insert: {{ id: {i}, trade_day: \"{(i == 7 ? "2026-3-5" : "2026-03-05")}\", quantity: {i} }} }}");
-
-        var reply = await _host!.PostAsync($"mutation {{ fills_batch(actions: [{string.Join(", ", actions)}]) }}");
-
-        PostgresGraphQlHost.AssertNoErrors(reply);
-        (await _host.CountAsync("SELECT count(*) FROM fills WHERE trade_day = DATE '2026-03-05'")).Should().Be(55);
-        _logs.Lines.Select(l => l.Message).Should().Contain(m => m.Contains("staging failed", StringComparison.Ordinal),
-            "control: a non-canonical date is not converted, so the warning the fix removes is still produced");
     }
 }

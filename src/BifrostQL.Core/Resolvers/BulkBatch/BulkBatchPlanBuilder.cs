@@ -160,7 +160,12 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 .ToList();
 
             var plan = new BulkBatchPlan(
-                table.TableSchema, table.DbName, stagingColumns, rows, groups);
+                table.TableSchema, table.DbName, stagingColumns, rows, groups)
+            {
+                StagingColumnTypes = stagingColumns
+                    .Select(c => table.ColumnLookup.TryGetValue(c, out var column) ? column.ParameterDataType : null)
+                    .ToList(),
+            };
             return new BuiltBulkBatch(plan, outcomes);
         }
 

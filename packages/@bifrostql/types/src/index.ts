@@ -16,6 +16,12 @@ export type {
   DbSchemaProjection,
   DbSchemaColumnProjection,
   GrantsProjection,
+  DbSchemaTable,
+  DbSchemaColumn,
+  DbSchemaJoin,
+  DbSchemaManyToManyJoin,
+  DbSchemaIndex,
+  DbSchemaMetadataEntry,
 } from './metadata';
 
 export type { SavedObjectType, SavedObject } from './saved-object';

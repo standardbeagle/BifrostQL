@@ -19,6 +19,12 @@ import type {
   DbSchemaProjection,
   DbSchemaColumnProjection,
   GrantsProjection,
+  DbSchemaTable,
+  DbSchemaColumn,
+  DbSchemaJoin,
+  DbSchemaManyToManyJoin,
+  DbSchemaIndex,
+  DbSchemaMetadataEntry,
 } from './index';
 import { Status } from './index';
 
@@ -70,6 +76,111 @@ describe('@bifrostql/types barrel', () => {
       writable: false,
     };
     expectTypeOf(column).toMatchTypeOf<DbSchemaColumnProjection>();
+  });
+
+  it('types the full _dbSchema model as the server serves it', () => {
+    // Field types follow the SDL in MetadataSchemaGenerator.cs:
+    // `primaryKeys: [String!]` is nullable, `min`/`max`/`step` are String,
+    // `precision`/`scale` Float, rules nullable.
+    expectTypeOf<DbSchemaTable>().toMatchTypeOf<DbSchemaProjection>();
+    expectTypeOf<DbSchemaColumn>().toMatchTypeOf<DbSchemaColumnProjection>();
+    expectTypeOf<DbSchemaTable['primaryKeys']>().toEqualTypeOf<
+      string[] | null
+    >();
+    expectTypeOf<DbSchemaColumn['min']>().toEqualTypeOf<string | null>();
+    expectTypeOf<DbSchemaColumn['step']>().toEqualTypeOf<string | null>();
+    expectTypeOf<DbSchemaColumn['precision']>().toEqualTypeOf<number | null>();
+    expectTypeOf<DbSchemaColumn['required']>().toEqualTypeOf<boolean>();
+    expectTypeOf<DbSchemaJoin['fieldName']>().toEqualTypeOf<string>();
+    expectTypeOf<
+      DbSchemaManyToManyJoin['hasPayload']
+    >().toEqualTypeOf<boolean>();
+    expectTypeOf<DbSchemaIndex['columns']>().toEqualTypeOf<string[]>();
+    expectTypeOf<DbSchemaMetadataEntry>().toEqualTypeOf<{
+      key: string;
+      value: string;
+    }>();
+
+    // A composite-key table with a composite to-one link: source and
+    // destination columns pair by position.
+    const column = (
+      graphQlName: string,
+      isPrimaryKey: boolean,
+    ): DbSchemaColumn => ({
+      dbName: graphQlName,
+      graphQlName,
+      readable: true,
+      writable: !isPrimaryKey,
+      paramType: 'Int!',
+      dbType: 'int',
+      isNullable: false,
+      isReadOnly: isPrimaryKey,
+      isPrimaryKey,
+      isIdentity: false,
+      isLargeValue: false,
+      required: true,
+      maxLength: null,
+      minLength: null,
+      min: null,
+      max: null,
+      step: null,
+      precision: null,
+      scale: null,
+      pattern: null,
+      patternMessage: null,
+      inputType: null,
+      defaultValue: null,
+      enumValues: null,
+      enumLabels: null,
+      metadata: [],
+    });
+    const table: DbSchemaTable = {
+      schema: 'dbo',
+      dbName: 'order_lines',
+      graphQlName: 'order_lines',
+      labelColumn: 'line_no',
+      primaryKeys: ['order_id', 'line_no'],
+      isEditable: true,
+      allowedActions: ['read'],
+      metadata: [{ key: 'display-format', value: '{line_no}' }],
+      columns: [column('order_id', true), column('line_no', true)],
+      singleJoins: [
+        {
+          name: 'order',
+          fieldName: 'order',
+          sourceColumnNames: ['order_id', 'region'],
+          destinationTable: 'orders',
+          destinationColumnNames: ['id', 'region'],
+        },
+      ],
+      multiJoins: [],
+      manyToManyJoins: [
+        {
+          name: 'tags',
+          targetTable: 'tags',
+          junctionTable: 'line_tags',
+          junctionTargetField: 'tag',
+          sourceColumnNames: ['order_id', 'line_no'],
+          junctionSourceColumnNames: ['order_id', 'line_no'],
+          junctionTargetColumnNames: ['tag_id'],
+          targetColumnNames: ['id'],
+          hasPayload: false,
+        },
+      ],
+      indexes: [
+        {
+          name: 'PK_order_lines',
+          isUnique: true,
+          isClustered: true,
+          isPrimaryKey: true,
+          columns: ['order_id', 'line_no'],
+        },
+      ],
+    };
+    expectTypeOf(table).toMatchTypeOf<DbSchemaTable>();
+    // A keyless table: the server may answer `primaryKeys: null`.
+    const keyless: DbSchemaTable = { ...table, primaryKeys: null };
+    expectTypeOf(keyless).toMatchTypeOf<DbSchemaTable>();
   });
 
   it('re-exports the filter/query contract types', () => {

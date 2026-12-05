@@ -151,3 +151,122 @@ export interface DbSchemaProjection {
  * (C# `CallerGrantsResolver`, declared in `SchemaGenerator`).
  */
 export type GrantsProjection = string[];
+
+/** One `dbMetadataSchema` pair of a `_dbSchema` table or column. */
+export interface DbSchemaMetadataEntry {
+  key: string;
+  value: string;
+}
+
+/**
+ * One column of the full `_dbSchema` model (`dbColumnSchema`): its types,
+ * key flags, the caller's policy flags and the validation rules the server
+ * enforces on writes. A rule field is `null` when the column declares none.
+ */
+export interface DbSchemaColumn extends DbSchemaColumnProjection {
+  /** Database column name. */
+  dbName: string;
+  /** GraphQL scalar, with `!` when the column is not nullable (`Int!`, `String`). */
+  paramType: string;
+  /** Database type name (`datetime2`, `varchar`, ...). */
+  dbType: string;
+  isNullable: boolean;
+  /** Not writable as data: a key, identity, computed or auto-populated column. */
+  isReadOnly: boolean;
+  /** Part of the table's primary key. */
+  isPrimaryKey: boolean;
+  isIdentity: boolean;
+  /** A large value (text, blob) that list views usually leave out. */
+  isLargeValue: boolean;
+  /** Required on insert, and on update when the field is sent. */
+  required: boolean;
+  maxLength: number | null;
+  minLength: number | null;
+  /** Numeric (`"0.01"`) or ISO date lower bound, as a string. */
+  min: string | null;
+  /** Numeric or ISO date upper bound, as a string. */
+  max: string | null;
+  /** Numeric increment, as a string. */
+  step: string | null;
+  precision: number | null;
+  scale: number | null;
+  pattern: string | null;
+  patternMessage: string | null;
+  /** HTML input hint (`email`, `url`, `date`, ...). */
+  inputType: string | null;
+  defaultValue: string | null;
+  enumValues: string[] | null;
+  /** Labels paired with `enumValues` by position. */
+  enumLabels: string[] | null;
+  /** Admin callers get every pair; others only the public display pairs. */
+  metadata: DbSchemaMetadataEntry[];
+}
+
+/**
+ * A to-one (`singleJoins`) or to-many (`multiJoins`) link of a `_dbSchema`
+ * table (`dbJoinSchema`). Source and destination columns pair by position,
+ * so a composite key lists every column.
+ */
+export interface DbSchemaJoin {
+  name: string;
+  /** The GraphQL field that selects the link on the source table. */
+  fieldName: string;
+  /** Columns of this table, in key order. */
+  sourceColumnNames: string[];
+  /** GraphQL name of the linked table. */
+  destinationTable: string;
+  /** Columns of the linked table, paired with `sourceColumnNames`. */
+  destinationColumnNames: string[];
+}
+
+/** A many-to-many link through a junction table (`dbManyToManyJoinSchema`). */
+export interface DbSchemaManyToManyJoin {
+  name: string;
+  targetTable: string;
+  junctionTable: string;
+  /** The junction table's field that selects the target. */
+  junctionTargetField: string;
+  sourceColumnNames: string[];
+  junctionSourceColumnNames: string[];
+  junctionTargetColumnNames: string[];
+  targetColumnNames: string[];
+  /** The junction table has columns beyond the two keys. */
+  hasPayload: boolean;
+}
+
+/** An index of a `_dbSchema` table (`dbIndexSchema`); columns are GraphQL names in key order. */
+export interface DbSchemaIndex {
+  name: string;
+  isUnique: boolean;
+  isClustered: boolean;
+  isPrimaryKey: boolean;
+  columns: string[];
+}
+
+/**
+ * One table of the full per-caller `_dbSchema` model (`dbTableSchema`), as
+ * `useDbSchema()` in `@bifrostql/react` returns it. A table or column the
+ * caller may not read is absent.
+ */
+export interface DbSchemaTable extends DbSchemaProjection {
+  /** Database schema the table lives in (`dbo`, `public`). */
+  schema: string;
+  /** Database table name. */
+  dbName: string;
+  /** The column that labels a row in pickers and links (a GraphQL name). */
+  labelColumn: string;
+  /**
+   * The caller-visible primary-key columns, in key order. Empty, or `null`
+   * (the field is nullable on the wire), for a table with no key.
+   */
+  primaryKeys: string[] | null;
+  /** The table has a key. Not an authorization answer: read `allowedActions`. */
+  isEditable: boolean;
+  /** Admin callers get every pair; others only the public display pairs. */
+  metadata: DbSchemaMetadataEntry[];
+  columns: DbSchemaColumn[];
+  singleJoins: DbSchemaJoin[];
+  multiJoins: DbSchemaJoin[];
+  manyToManyJoins: DbSchemaManyToManyJoin[];
+  indexes: DbSchemaIndex[];
+}

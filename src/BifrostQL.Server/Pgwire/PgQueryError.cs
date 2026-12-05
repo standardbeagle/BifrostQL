@@ -45,6 +45,12 @@ namespace BifrostQL.Server.Pgwire
             BifrostQL.Core.Resolvers.BifrostExecutionError b
                 when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.DatabaseErrorCode
                 => (PgWireProtocol.SqlStateFdwError, PgWireProtocol.DatabaseErrorMessage),
+            // The database cancelled the statement at its own time limit. Postgres answers its
+            // statement_timeout with 57014 query_canceled, a statement error. XX000 made Npgsql
+            // break the connection, though the server keeps the session usable.
+            BifrostQL.Core.Resolvers.BifrostExecutionError b
+                when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.StatementTimeoutCode
+                => (PgWireProtocol.SqlStateQueryCanceled, PgWireProtocol.StatementTimeoutMessage),
             _ => (PgWireProtocol.SqlStateInternalError, PgWireProtocol.InternalQueryErrorMessage),
         };
     }

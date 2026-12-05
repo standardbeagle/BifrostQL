@@ -178,6 +178,14 @@ namespace BifrostQL.Server.Pgwire
         /// </summary>
         public const string QueryCanceledMessage = "canceling statement due to user request";
 
+        /// <summary>
+        /// Client-safe ErrorResponse message, with <see cref="SqlStateQueryCanceled"/>, for a
+        /// statement the backing database cancelled at its own time limit (a
+        /// <c>STATEMENT_TIMEOUT</c>). PostgreSQL's own wording for its statement_timeout; it
+        /// carries no server-internal detail.
+        /// </summary>
+        public const string StatementTimeoutMessage = "canceling statement due to statement timeout";
+
         /// <summary>Client-safe ErrorResponse message when the connection limit is reached.</summary>
         public const string TooManyConnectionsMessage = "too many connections for the pgwire endpoint";
 

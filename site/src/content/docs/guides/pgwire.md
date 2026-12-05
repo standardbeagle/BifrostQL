@@ -276,7 +276,10 @@ survives so you can issue another query on the same session:
    message omits table and column identifiers so it cannot be used to enumerate denied
    schema objects, and the SQLSTATE tells drivers not to retry.
 3. **Query cancellation** — a matched out-of-band `CancelRequest` aborts the in-flight
-   query with `57014 query_canceled` (`canceling statement due to user request`).
+   query with `57014 query_canceled` (`canceling statement due to user request`). A
+   statement the backing database cancels at its own time limit (PostgreSQL
+   `statement_timeout`, a driver command timeout) also answers `57014`, with
+   `canceling statement due to statement timeout`.
 4. **Database errors** — a statement the backing database refused (for example, a
    column dropped in the database before a schema reload) yields `HV000 fdw_error` with
    the fixed message `the database could not run the statement.`. It is a statement
@@ -306,7 +309,7 @@ All SQLSTATE codes pgwire emits:
 | `40001` | `serialization_failure` | `ERROR` | A [schema reload](/BifrostQL/concepts/schema-generation/) overtook the statement (`The schema was reloaded while this request ran; send the request again.`). Nothing ran and the session stays usable; send the statement again. Drivers and ORMs already treat `40001` as retryable. `57P01` is not used because it tells a driver the connection is ending. |
 | `26000` | `invalid_sql_statement_name` | `ERROR` | Unknown prepared statement or portal in `Bind`, `Describe`, or `Execute`. |
 | `54000` | `program_limit_exceeded` | `ERROR` | Result exceeds the endpoint's `max-query-rows` ceiling, or a per-session `MaxPreparedStatements`, `MaxPortals`, `MaxSessionStatementBytes` or `MaxSessionPortalBytes` cap is exceeded. The message names which. The session stays usable. Not `53400`, which Npgsql treats as connection-fatal (and as transient, so a retry policy would repeat it). |
-| `57014` | `query_canceled` | `ERROR` | In-flight query aborted by a matching `CancelRequest`. |
+| `57014` | `query_canceled` | `ERROR` | In-flight query aborted by a matching `CancelRequest` (`canceling statement due to user request`), or cancelled by the backing database at its own time limit (`canceling statement due to statement timeout`). The session stays usable. |
 | `HV000` | `fdw_error` | `ERROR` | The backing database refused the statement (`the database could not run the statement.`). The session stays usable. Not `XX000`, which drivers such as Npgsql treat as connection-fatal. |
 | `XX000` | `internal_error` | `ERROR` | Unhandled execution fault sanitized to `internal error during query execution.`. |
 

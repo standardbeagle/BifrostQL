@@ -115,6 +115,36 @@ public sealed class PgwireNpgsqlSessionSurvivalTests
         thrown.SqlState.Should().Be("54000");
     }
 
+    [SkippableFact]
+    public async Task A_statement_the_database_times_out_leaves_the_session_usable()
+    {
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        // The server's own database sessions run with statement_timeout at 3 s; the schema load
+        // and the reads below finish well inside it.
+        await using var host = await Host.StartAsync("pgwire npgsql statement timeout", configure: null, statementTimeoutMs: 3000);
+        await using var client = await host.ConnectAsync();
+        (await QueryAsync(client.Connection, "SELECT id FROM items")).Should().HaveCount(2);
+
+        PostgresException thrown;
+        // A second connection holds the table's lock, so the read waits past the timeout.
+        await using (var holder = new NpgsqlConnection(host.Database.ConnectionString))
+        {
+            await holder.OpenAsync();
+            await using var tx = await holder.BeginTransactionAsync();
+            await using (var lockCmd = new NpgsqlCommand("LOCK TABLE items IN ACCESS EXCLUSIVE MODE", holder, tx))
+                await lockCmd.ExecuteNonQueryAsync();
+
+            thrown = (await FluentActions.Awaiting(() => QueryAsync(client.Connection, "SELECT id, name FROM items"))
+                .Should().ThrowAsync<PostgresException>()).Which;
+            await tx.RollbackAsync();
+        }
+
+        // The bug's own signature first: Npgsql broke the connection on the code.
+        await AssertSessionStillServes(client.Connection, thrown, client.Log);
+        thrown.MessageText.Should().Be("canceling statement due to statement timeout");
+        thrown.SqlState.Should().Be("57014", "the database cancelled the statement at its time limit: query_canceled");
+    }
+
     // ------------------------------------------------------------------ client
 
     private static NpgsqlCommand Command(string sql, NpgsqlConnection conn)

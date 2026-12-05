@@ -84,6 +84,18 @@ describe('child-query', () => {
     expect(isChildReadTruncated(2, 2, 2)).toBe(false);
   });
 
+  it('refuses a batch whose one child column is paired with a composite parent key', () => {
+    // A composite rowKey with a single childFilterField: the batch used to
+    // read the first parent column alone, matching children of other parents.
+    const join = resolveChildJoin(
+      { table: 'lines', childFilterField: 'order_no' },
+      ['region', 'order_no'],
+    );
+    expect(() =>
+      buildChildBatchRequest(join, [{ region: 1, order_no: 7 }]),
+    ).toThrow(/must name the same number of columns/);
+  });
+
   it('refuses a limit that is not a positive integer', () => {
     expect(() => resolveChildJoin({ table: 'orders', limit: 0 }, 'id')).toThrow(
       /positive integer/,

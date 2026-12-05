@@ -98,6 +98,13 @@ export function buildChildBatchRequest(
 ): GraphqlRequest {
   let filter: AdvancedFilter;
   if (join.childColumns.length === 1) {
+    if (join.parentColumns.length !== 1) {
+      // Reading one parent column of a composite key would match children
+      // of other parents; the single-row read refuses the same pairing.
+      throw new Error(
+        `Cannot join on key columns: parent key (${join.parentColumns.join(', ')}) and child key (${join.childColumns.join(', ')}) must name the same number of columns.`,
+      );
+    }
     const values = new Set<unknown>();
     for (const row of parentRows) {
       const value = row[join.parentColumns[0]];

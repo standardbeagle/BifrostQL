@@ -2,12 +2,13 @@
 paths:
   - "examples/edit-db/src/**"
   - "src/BifrostQL.UI/frontend/src/**"
+  - "packages/@bifrostql/react/src/**"
 ---
 
 # Composite-PK compliance checklist
 
-Applies to every client surface under `examples/edit-db/src` and
-`src/BifrostQL.UI/frontend/src`. BifrostQL tables can have composite (multi-column)
+Applies to every client surface under `examples/edit-db/src`,
+`src/BifrostQL.UI/frontend/src` and `packages/@bifrostql/react/src`. BifrostQL tables can have composite (multi-column)
 and BigInt primary keys; any UI that identifies, navigates, filters, or mutates a
 row by its key must hold for both. Reviewers: check every item on a PR that touches
 row identity, grid filters, URL/route state, exports, forms, or relationship joins.
@@ -18,6 +19,11 @@ row identity, grid filters, URL/route state, exports, forms, or relationship joi
   first column silently drops the rest of a composite key/FK and mis-targets rows.
 - Guarded by `examples/edit-db/src/lib/pk-hygiene.test.ts` (walks the tree, fails on
   `primaryKeys[?.][0]`). Do not add to its allowlist to sneak a hit through.
+- In `@bifrostql/react` the guard is `packages/@bifrostql/react/src/utils/pk-hygiene.test.ts`
+  (key lists such as `rowKey`, `parentColumns`, `childColumns`, `primaryKeys`, `…ColumnNames`).
+  Its allowlist pins each file's exact hit count. Row keys go through
+  `row-identity.ts` (`resolveRowKey`, `keyEqualityFilter`) and `row-queries.ts`
+  (`rowKeyFilter`, `buildByIdRequest`, `buildRowsByPkRequest`, `buildDrillRequest`).
 - Need the first PK column's type? Use `getPkTypes(table)[0]` / `getPkType(table)`,
   not `primaryKeys[0]`.
 

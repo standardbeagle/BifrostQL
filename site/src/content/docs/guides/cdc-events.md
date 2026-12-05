@@ -160,7 +160,9 @@ Built-in dispatcher behavior and defaults:
 - **Batch size and poll cadence:** reads up to `100` undelivered, non-dead rows
   per pass in `id` order. When a full batch of `100` rows is delivered, or
   stamped as excluded by the subscription, with no failure, the next pass runs immediately; otherwise the dispatcher waits `5`
-  seconds before polling again.
+  seconds before polling again. When a key fails and the batch was full, the
+  same pass reads the next `100` rows, skipping the failed keys' rows, up to
+  `1,000` rows in all, so one stuck key's backlog does not hold back other keys.
 - **Retry backoff:** after a transient sink failure, the dispatcher applies
   bounded exponential backoff with equal jitter: the delay doubles from a `1`-second base up to a
   `5`-minute ceiling, and each wait is drawn from the upper half of that delay, so the first retry

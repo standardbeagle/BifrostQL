@@ -44,6 +44,9 @@ namespace BifrostQL.Core.Modules.Cdc
         private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
         // Rows read per pass: bounds memory and keeps a stuck row from starving shutdown.
         private const int BatchSize = 100;
+        // Pages one pass reads at most when keys that failed this pass fill whole batches: the
+        // pass reads past their pending rows to reach the keys behind them, up to this bound.
+        internal const int MaxScanPages = 10;
         // Default delivery-attempt budget before a row is dead-lettered. This is a
         // delivery-POLICY knob (like the backoff constants above), not a per-table schema
         // concern, so it lives here as a dispatcher option rather than a metadata key.
@@ -234,7 +237,11 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <para><b>Per-key ordering, no global head-of-line stall.</b> When a row's delivery
         /// fails transiently, only THAT key stops for the pass (its later rows stay pending so
         /// same-key events never deliver out of id order) — every OTHER key keeps draining. A
-        /// stuck or backing-off key never blocks healthy keys.</para>
+        /// stuck or backing-off key never blocks healthy keys. When a batch comes back full and a
+        /// key failed in it, the pass reads the next batch (ids after the last one read), still
+        /// skipping the failed keys' rows, up to <see cref="MaxScanPages"/> batches: a stuck key
+        /// that queues a whole batch of its own rows would otherwise fill every pass and stall
+        /// the keys behind it.</para>
         ///
         /// <para><b>Dead-letter.</b> Once a row's attempt count reaches
         /// <paramref name="maxAttempts"/> after a transient failure, its
@@ -274,150 +281,173 @@ namespace BifrostQL.Core.Modules.Cdc
             await using var conn = connFactory.GetConnection();
             await conn.OpenAsync(cancellationToken);
 
-            var rows = await ReadEligibleAsync(conn, dialect, outbox, batchSize, cancellationToken);
-
-            // Route through the model-level subscription BEFORE grouping/delivery. A host
-            // that declares no subscription-* key gets Unrestricted (Active=false): every
-            // row passes and nothing below changes. When Active, a row the subscription
-            // does not deliver (aggregate off the allow-list, or wrong/absent tenant) is
-            // routed to NOBODY — it is stamped dispatched_at so it is CONSUMED and never
-            // recirculates on the next poll, then dropped from this pass. Redaction of the
-            // delivered rows' payloads happens per-row in the delivery loop below.
             var subscription = CdcSubscription.FromModel(model);
             var consumed = 0;
-            if (subscription.Active)
-            {
-                var routable = new List<Dictionary<string, object?>>(rows.Count);
-                foreach (var row in rows)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
-                    var rowTenant = Convert.ToString(row[MetadataKeys.Cdc.ColTenant], CultureInfo.InvariantCulture);
-                    if (!subscription.Delivers(aggregate, rowTenant))
-                    {
-                        await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
-                        consumed++;
-                        continue;
-                    }
-                    routable.Add(row);
-                }
-                rows = routable;
-            }
-
-            // Group by aggregate + subject (composite PK honoured by ComputeSubject) so each
-            // key drains independently. The __outbox table is SHARED across all tracked source
-            // tables, so the subject (PK) alone is not unique: two aggregates that share a PK
-            // value (widgets/1 and orders/1 both subject "1") would collapse into one bucket and
-            // head-of-line-block each other. The key is the (aggregate, subject) value tuple —
-            // distinct aggregates never share a bucket, and the tuple compares component-wise
-            // (ordinal string equality) so there is no "a"+"b" == "ab" concat ambiguity between
-            // the two parts. Rows arrive in id order; GroupBy preserves that within a group. A
-            // row whose subject cannot be computed gets a unique key so it fails on its own
-            // without blocking any real key.
-            var keyed = new List<(Dictionary<string, object?> Row, (string Aggregate, string Subject) Key)>(rows.Count);
-            foreach (var row in rows)
-            {
-                (string Aggregate, string Subject) key;
-                try
-                {
-                    var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
-                    key = (aggregate, ComputeSubject(model, row));
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // Unparseable subject: unique key (row id) under a reserved sentinel aggregate
-                    // (a real aggregate is a table name, never "\0"), so grouping never lumps two
-                    // of these together and it cannot block a real key. Delivery below re-throws
-                    // the same error and converts it to a transient failure.
-                    key = ("\0unparseable", Convert.ToString(row[MetadataKeys.Cdc.ColId], CultureInfo.InvariantCulture) ?? "");
-                }
-                keyed.Add((row, key));
-            }
-
             var delivered = 0;
             var deadLettered = 0;
             var failedAttemptCounts = new List<int>();
-
-            foreach (var group in keyed.GroupBy(k => k.Key))
+            // Keys whose head failed this pass. Their later rows stay pending (same-key order),
+            // and when the batch came back full the pass reads on past them, so a stuck
+            // key with a batch or more of queued rows does not stall every key behind it.
+            var blocked = new HashSet<(string Aggregate, string Subject)>();
+            object? afterId = null;
+            var scanned = 0;
+            while (true)
             {
-                foreach (var (row, _) in group)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
+                var rows = await ReadEligibleAsync(conn, dialect, outbox, batchSize, afterId, cancellationToken);
+                var pageCount = rows.Count;
+                if (pageCount == 0)
+                    break;
+                afterId = rows[^1][MetadataKeys.Cdc.ColId];
+                scanned += pageCount;
 
-                    var currentAttempts = ToInt(row[MetadataKeys.Cdc.ColAttempts]);
-                    EventDeliveryResult result;
+                // Route through the model-level subscription BEFORE grouping/delivery. A host
+                // that declares no subscription-* key gets Unrestricted (Active=false): every
+                // row passes and nothing below changes. When Active, a row the subscription
+                // does not deliver (aggregate off the allow-list, or wrong/absent tenant) is
+                // routed to NOBODY — it is stamped dispatched_at so it is CONSUMED and never
+                // recirculates on the next poll, then dropped from this pass. Redaction of the
+                // delivered rows' payloads happens per-row in the delivery loop below.
+                if (subscription.Active)
+                {
+                    var routable = new List<Dictionary<string, object?>>(rows.Count);
+                    foreach (var row in rows)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
+                        var rowTenant = Convert.ToString(row[MetadataKeys.Cdc.ColTenant], CultureInfo.InvariantCulture);
+                        if (!subscription.Delivers(aggregate, rowTenant))
+                        {
+                            await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            consumed++;
+                            continue;
+                        }
+                        routable.Add(row);
+                    }
+                    rows = routable;
+                }
+
+                // Group by aggregate + subject (composite PK honoured by ComputeSubject) so each
+                // key drains independently. The __outbox table is SHARED across all tracked source
+                // tables, so the subject (PK) alone is not unique: two aggregates that share a PK
+                // value (widgets/1 and orders/1 both subject "1") would collapse into one bucket and
+                // head-of-line-block each other. The key is the (aggregate, subject) value tuple —
+                // distinct aggregates never share a bucket, and the tuple compares component-wise
+                // (ordinal string equality) so there is no "a"+"b" == "ab" concat ambiguity between
+                // the two parts. Rows arrive in id order; GroupBy preserves that within a group. A
+                // row whose subject cannot be computed gets a unique key so it fails on its own
+                // without blocking any real key.
+                var keyed = new List<(Dictionary<string, object?> Row, (string Aggregate, string Subject) Key)>(rows.Count);
+                foreach (var row in rows)
+                {
+                    (string Aggregate, string Subject) key;
                     try
                     {
-                        var subject = ComputeSubject(model, row);
-                        // Strip redacted columns from the payload BEFORE the envelope is
-                        // built, so redaction happens in routing and never reaches the sink.
-                        // Redact preserves key columns, so the subject computed above stays
-                        // correct; the outbox 'tenant' column is not a payload column and is
-                        // untouched (the CloudEvents tenant extension still emits).
-                        if (subscription.Active)
-                            RedactPayload(model, subscription, row);
-                        var envelope = CloudEventEnvelope.Build(row, subject);
-                        // The CloudEvents id is the at-least-once delivery idempotency key.
-                        var idempotencyKey = envelope[MetadataKeys.Cdc.ColId]!.ToString();
-                        result = await sink.DeliverAsync(envelope, idempotencyKey, cancellationToken);
+                        var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
+                        key = (aggregate, ComputeSubject(model, row));
                     }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        throw;
+                        // Unparseable subject: unique key (row id) under a reserved sentinel aggregate
+                        // (a real aggregate is a table name, never "\0"), so grouping never lumps two
+                        // of these together and it cannot block a real key. Delivery below re-throws
+                        // the same error and converts it to a transient failure.
+                        key = ("\0unparseable", Convert.ToString(row[MetadataKeys.Cdc.ColId], CultureInfo.InvariantCulture) ?? "");
                     }
-                    catch (Exception ex)
-                    {
-                        // Never leak payload/exception detail onto a wire; log server-side only.
-                        logger?.LogError(ex, "CDC event delivery failed for outbox row id {Id}; will retry.",
-                            row[MetadataKeys.Cdc.ColId]);
-                        result = EventDeliveryResult.TransientFailure;
-                    }
-
-                    if (result == EventDeliveryResult.Delivered)
-                    {
-                        await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
-                        delivered++;
-                        continue; // Same key may have a later row; deliver it next, still in id order.
-                    }
-
-                    if (result == EventDeliveryResult.PermanentFailure)
-                    {
-                        // The downstream refused this event for good: dead-letter it now rather
-                        // than spending the attempt budget and backing the whole loop off. The
-                        // dead row no longer holds its key, so the key's next row goes next.
-                        await MarkDeadAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
-                        deadLettered++;
-                        logger?.LogWarning(
-                            "CDC event dead-lettered: the sink refused it permanently: aggregate={Aggregate} op={Op} id={Id}.",
-                            row[MetadataKeys.Cdc.ColAggregate],
-                            row[MetadataKeys.Cdc.ColOp],
-                            row[MetadataKeys.Cdc.ColId]);
-                        continue;
-                    }
-
-                    // Transient failure: bump attempts, leave dispatched_at null. Dead-letter
-                    // once the budget is exhausted; either way STOP this key (so same-key order
-                    // holds) but let the outer loop keep draining OTHER keys.
-                    var newAttempts = currentAttempts + 1;
-                    if (newAttempts >= maxAttempts)
-                    {
-                        await MarkDeadAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
-                        // aggregate + op + attempts ONLY — never the payload, never a secret.
-                        logger?.LogWarning(
-                            "CDC event dead-lettered after {Attempts} attempts: aggregate={Aggregate} op={Op} id={Id}.",
-                            newAttempts,
-                            row[MetadataKeys.Cdc.ColAggregate],
-                            row[MetadataKeys.Cdc.ColOp],
-                            row[MetadataKeys.Cdc.ColId]);
-                    }
-                    else
-                    {
-                        await IncrementAttemptsAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
-                    }
-
-                    failedAttemptCounts.Add(newAttempts);
-                    break; // Head-of-line for THIS key only; other keys continue.
+                    keyed.Add((row, key));
                 }
+
+                foreach (var group in keyed.GroupBy(k => k.Key))
+                {
+                    // A key that failed on an earlier page of this pass keeps its rows pending.
+                    if (blocked.Contains(group.Key))
+                        continue;
+                    foreach (var (row, _) in group)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        var currentAttempts = ToInt(row[MetadataKeys.Cdc.ColAttempts]);
+                        EventDeliveryResult result;
+                        try
+                        {
+                            var subject = ComputeSubject(model, row);
+                            // Strip redacted columns from the payload BEFORE the envelope is
+                            // built, so redaction happens in routing and never reaches the sink.
+                            // Redact preserves key columns, so the subject computed above stays
+                            // correct; the outbox 'tenant' column is not a payload column and is
+                            // untouched (the CloudEvents tenant extension still emits).
+                            if (subscription.Active)
+                                RedactPayload(model, subscription, row);
+                            var envelope = CloudEventEnvelope.Build(row, subject);
+                            // The CloudEvents id is the at-least-once delivery idempotency key.
+                            var idempotencyKey = envelope[MetadataKeys.Cdc.ColId]!.ToString();
+                            result = await sink.DeliverAsync(envelope, idempotencyKey, cancellationToken);
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            // Never leak payload/exception detail onto a wire; log server-side only.
+                            logger?.LogError(ex, "CDC event delivery failed for outbox row id {Id}; will retry.",
+                                row[MetadataKeys.Cdc.ColId]);
+                            result = EventDeliveryResult.TransientFailure;
+                        }
+
+                        if (result == EventDeliveryResult.Delivered)
+                        {
+                            await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            delivered++;
+                            continue; // Same key may have a later row; deliver it next, still in id order.
+                        }
+
+                        if (result == EventDeliveryResult.PermanentFailure)
+                        {
+                            // The downstream refused this event for good: dead-letter it now rather
+                            // than spending the attempt budget and backing the whole loop off. The
+                            // dead row no longer holds its key, so the key's next row goes next.
+                            await MarkDeadAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            deadLettered++;
+                            logger?.LogWarning(
+                                "CDC event dead-lettered: the sink refused it permanently: aggregate={Aggregate} op={Op} id={Id}.",
+                                row[MetadataKeys.Cdc.ColAggregate],
+                                row[MetadataKeys.Cdc.ColOp],
+                                row[MetadataKeys.Cdc.ColId]);
+                            continue;
+                        }
+
+                        // Transient failure: bump attempts, leave dispatched_at null. Dead-letter
+                        // once the budget is exhausted; either way STOP this key (so same-key order
+                        // holds) but let the outer loop keep draining OTHER keys.
+                        var newAttempts = currentAttempts + 1;
+                        if (newAttempts >= maxAttempts)
+                        {
+                            await MarkDeadAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            // aggregate + op + attempts ONLY — never the payload, never a secret.
+                            logger?.LogWarning(
+                                "CDC event dead-lettered after {Attempts} attempts: aggregate={Aggregate} op={Op} id={Id}.",
+                                newAttempts,
+                                row[MetadataKeys.Cdc.ColAggregate],
+                                row[MetadataKeys.Cdc.ColOp],
+                                row[MetadataKeys.Cdc.ColId]);
+                        }
+                        else
+                        {
+                            await IncrementAttemptsAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                        }
+
+                        failedAttemptCounts.Add(newAttempts);
+                        blocked.Add(group.Key);
+                        break; // Head-of-line for THIS key only; other keys continue.
+                    }
+                }
+
+                // A short page means the queue is read to its end. Otherwise read on only while a
+                // blocked key is what kept this page from draining, and never past MaxScanPages
+                // pages, so a pass stays bounded.
+                if (pageCount < batchSize || blocked.Count == 0 || scanned >= batchSize * MaxScanPages)
+                    break;
             }
 
             // Feed the SOONEST-eligible failing key into the backoff so the loop retries as
@@ -447,7 +477,7 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         private static async Task<List<Dictionary<string, object?>>> ReadEligibleAsync(
-            DbConnection conn, ISqlDialect dialect, IDbTable outbox, int batchSize, CancellationToken ct)
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox, int batchSize, object? afterId, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
             var columnList = string.Join(",", MetadataKeys.Cdc.OutboxColumns.Select(dialect.EscapeIdentifier));
@@ -457,6 +487,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 $"SELECT {columnList} FROM {tableRef} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} IS NULL " +
                 $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDead)} = @dead " +
+                (afterId is null ? string.Empty : $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} > @afterId ") +
                 (outbox.Columns.Any(c => string.Equals(c.ColumnName, DeferredOutboxColumns.State, StringComparison.OrdinalIgnoreCase))
                     ? $"AND ({dialect.EscapeIdentifier(DeferredOutboxColumns.State)} IS NULL OR {dialect.EscapeIdentifier(DeferredOutboxColumns.State)} = '{DeferredOutboxColumns.Pending}') "
                     : string.Empty) + pagination + ";";
@@ -467,6 +498,13 @@ namespace BifrostQL.Core.Modules.Cdc
             deadParam.ParameterName = "@dead";
             deadParam.Value = false;
             cmd.Parameters.Add(deadParam);
+            if (afterId is not null)
+            {
+                var afterParam = cmd.CreateParameter();
+                afterParam.ParameterName = "@afterId";
+                afterParam.Value = afterId;
+                cmd.Parameters.Add(afterParam);
+            }
 
             var rows = new List<Dictionary<string, object?>>();
             await using var reader = await cmd.ExecuteReaderAsync(ct);

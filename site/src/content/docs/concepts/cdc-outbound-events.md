@@ -253,6 +253,10 @@ The dispatcher drains undelivered, non-dead outbox rows in `id` order and stamps
 - **Per-key ordering.** Events for the same `(aggregate, primary key)` are
   delivered in `id` order. A transient failure head-of-line-blocks only that
   key — other keys keep flowing, so one slow row never stalls the whole stream.
+  When a stuck key's pending rows fill a whole batch, the pass reads on past
+  them, up to 1,000 rows, to reach the keys behind. A stuck key with more than
+  1,000 queued rows still delays the keys after them until its head row is
+  delivered or dead-lettered.
 - **Dead-letter.** After the delivery-attempt budget (default 5) a row is
   flagged `dead`: never re-dispatched, never deleted. It stays in the outbox for
   operator inspection. `aggregate`, `op`, and attempt count are logged; the
@@ -263,7 +267,7 @@ The dispatcher drains undelivered, non-dead outbox rows in `id` order and stamps
   backoff with equal jitter: the cap starts at 1s, doubles per attempt up to 5m, and
   each wait is drawn between half the cap and the full cap (so the first retry waits
   0.5-1s).
-- **Cadence.** A pass reads up to 100 rows. When it delivers a full batch with no
+- **Cadence.** A pass reads 100 rows, and more only past a stuck key (above). When it delivers a full batch with no
   failure, the next pass starts at once, so a backlog drains as fast as the sink
   accepts events. Once a pass comes back short, the dispatcher polls every 5 seconds.
 - **Configurability.** Only the attempt budget (`maxAttempts`) is configurable —

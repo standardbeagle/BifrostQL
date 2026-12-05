@@ -281,6 +281,37 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PerKeyOrdering_StuckKeyFillingTheWholeBatch_DoesNotBlockAHealthyKeyBehindIt()
+    {
+        // Key "1" queues a full batch (3 rows at batch size 3) and its head keeps failing; key
+        // "2"'s one event sits behind them in id order. The pass read only the first batch, so
+        // every pass re-read key "1"'s rows and key "2" waited until key "1" dead-lettered row
+        // by row: one stuck key stalled the whole stream. Key "2" must deliver in the same pass,
+        // and key "1" must keep its order (only its head tried).
+        var stuck = new List<long>();
+        for (var i = 0; i < 3; i++)
+            stuck.Add(await SeedRowAsync(1, op: i == 0 ? "insert" : "update"));
+        var healthy = await SeedRowAsync(2, op: "insert");
+
+        var failKeyOne = new ScriptedSink(env =>
+            env["subject"]!.ToString() == "1"
+                ? EventDeliveryResult.TransientFailure
+                : EventDeliveryResult.Delivered);
+
+        var outcome = await OutboxDispatcher.DrainOnceAsync(
+            _model, _factory, failKeyOne, logger: null, batchSize: 3, maxAttempts: 5, CancellationToken.None);
+
+        (await ReadRowAsync(healthy)).dispatched.Should().BeTrue("key \"2\" drains past the stuck key's full batch");
+        outcome.Delivered.Should().Be(1);
+        outcome.FailedAttempts.Should().Be(1);
+        failKeyOne.ReceivedSubjects.Should().Equal(new[] { "1", "2" },
+            "key \"1\" is tried once at its head and its later rows are never handed over out of order");
+        (await ReadRowAsync(stuck[0])).attempts.Should().Be(1);
+        foreach (var later in stuck.Skip(1))
+            (await ReadRowAsync(later)).Should().Be((false, 0L, false), "key \"1\"'s later rows stay pending behind its head");
+    }
+
+    [Fact]
     public async Task PerKeyOrdering_StuckAggregateDoesNotBlockOtherAggregateSharingPk()
     {
         // The __outbox is shared across ALL tracked tables, so two DIFFERENT aggregates can carry

@@ -31,6 +31,7 @@ import { useTableSelection } from './internal/use-table-selection';
 import { useVirtualScroll } from './internal/use-table-virtual-scroll';
 import { useTableRowKey } from './internal/use-table-row-key';
 import { rowKeyColumnList } from '../utils/row-identity';
+import type { SelectionEntry } from '../utils/selection';
 import type {
   RowCapability,
   TableServerQuery,
@@ -208,8 +209,14 @@ export function useBifrostTable<T = Record<string, unknown>>(
       : policy.primaryKeys;
   const explicitKeyColumns = knownKeyColumns?.join('\u0000') ?? '';
   const fields = useMemo(() => {
-    const base: readonly string[] =
-      fieldsProp ?? columns.filter((c) => !c.computed).map((c) => c.field);
+    // A column with its own `selection` (an FK label block, a multi-join
+    // preview) is read through it; its `field` is the path the cell reads.
+    const own: readonly SelectionEntry[] =
+      fieldsProp ??
+      columns.filter((c) => !c.computed && !c.selection).map((c) => c.field);
+    const selected = columns.flatMap((c) => (c.computed ? [] : c.selection ?? []));
+    const base: readonly SelectionEntry[] =
+      selected.length === 0 ? own : [...own, ...selected];
     if (explicitKeyColumns === '') return base;
     const missing = explicitKeyColumns
       .split('\u0000')

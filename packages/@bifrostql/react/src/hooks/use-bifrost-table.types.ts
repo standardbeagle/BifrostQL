@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import type { RowKeyColumns } from '../utils/row-identity';
 import type { DrillScope } from '../utils/row-queries';
+import type { SelectionEntry } from '../utils/selection';
 import type { SearchViaConfig } from '../utils/table-search';
 
 export type { SearchViaConfig } from '../utils/table-search';
@@ -102,6 +103,16 @@ export interface ColumnConfig {
   editorOptions?: Array<{ label: string; value: string | number }>;
   validate?: CellValidator;
   editorComponent?: (props: CellEditorProps) => unknown;
+  /**
+   * What the table selects for this column, in place of `field`: an FK
+   * label block (`fkLabelFields('client_id', 'client', ['id'], 'name')`, read
+   * with `field: 'client.label'`), a multi-join preview
+   * (`[multiJoinPreviewField('orders', ['id'], 'title')]`, read with
+   * `field: 'orders.total'` and `orders.data`), or any other selection with
+   * aliases and arguments. `field` stays the path the cell reads. Names in
+   * it are validated GraphQL names; user values go in selection variables.
+   */
+  selection?: readonly SelectionEntry[];
 }
 
 /** Props passed to a custom cell editor component. */
@@ -327,7 +338,8 @@ export interface FetchAllOptions {
 export interface TableServerQuery {
   filter: AdvancedFilter | undefined;
   sort: SortOption[] | undefined;
-  fields: readonly string[];
+  /** Field paths, plus any column's `selection` entries. */
+  fields: readonly SelectionEntry[];
 }
 
 /** Every row the table's query matches, as {@link ExportState.fetchAll} read it. */

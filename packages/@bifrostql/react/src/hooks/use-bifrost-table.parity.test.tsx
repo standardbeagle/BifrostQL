@@ -10,6 +10,12 @@ import type { ReactNode } from 'react';
 import { BifrostProvider } from '../components/bifrost-provider';
 import { useBifrostTable } from './use-bifrost-table';
 import { useDbSchema } from './use-db-schema';
+import {
+  fkLabelFields,
+  gridColumnNames,
+  multiJoinPreviewField,
+} from '../utils/grid-selection';
+import { readField } from '../utils/field-path';
 import type { ColumnConfig } from './use-bifrost-table';
 import type {
   BifrostTransportRequest,
@@ -680,5 +686,80 @@ describe('drill scope', () => {
     await waitFor(() =>
       expect(result.current.data[0]).toMatchObject({ order_no: '2' }),
     );
+  });
+});
+
+describe('FK labels and multi-join previews in the grid', () => {
+  it('selects a column’s FK label block and multi-join preview, and the cells read them', async () => {
+    const h = harness(
+      [
+        {
+          graphQlName: 'invoices',
+          primaryKeys: ['id'],
+          columns: ['id', 'client_id', 'region', 'notes'],
+        },
+      ],
+      () =>
+        page('invoices', [
+          {
+            id: 0,
+            client_id: '9007199254740993',
+            region: 'eu',
+            client: { region: 'eu', client_no: '9007199254740993', label: 'Acme' },
+            lines: { total: 42, data: [{ id: 1, sku: 'A' }] },
+          },
+        ]),
+    );
+    const columns = gridColumnNames(
+      [
+        { name: 'id', isPrimaryKey: true },
+        { name: 'notes', isLargeValue: true },
+      ],
+      { omitLargeValues: true },
+    ).map((field) => ({ field, header: field }));
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'invoices',
+          urlSync: false,
+          columns: [
+            ...columns,
+            {
+              field: 'client.label',
+              header: 'Client',
+              // A composite destination key: every key column is selected.
+              selection: [
+                'region',
+                ...fkLabelFields(
+                  'client_id',
+                  'client',
+                  ['region', 'client_no'],
+                  'name',
+                ),
+              ],
+            },
+            {
+              field: 'lines.total',
+              header: 'Lines',
+              selection: [multiJoinPreviewField('lines', ['id'], 'sku')],
+            },
+          ],
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    const flat = h.dataRequests().at(-1)!.query.replace(/\s+/g, ' ');
+    expect(flat).toContain('client { region client_no label: name }');
+    expect(flat).toContain('lines(limit: 11) { total data { id sku } }');
+    expect(flat).toMatch(/\bclient_id\b/);
+    // The cell paths are not selected as fields of their own.
+    expect(flat).not.toContain('client { label }');
+    expect(flat).not.toMatch(/\bnotes\b/);
+    expect(result.current.serverQuery.fields).toContainEqual(
+      multiJoinPreviewField('lines', ['id'], 'sku'),
+    );
+    const row = result.current.data[0] as Record<string, unknown>;
+    expect(readField(row, 'client.label')).toBe('Acme');
+    expect(readField(row, 'lines.total')).toBe(42);
   });
 });

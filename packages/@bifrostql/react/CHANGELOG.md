@@ -135,6 +135,12 @@ the call-site update it requires.
   `truncated` still reports a cut. Migration: pass `export: { maxRows:
   10000 }` to keep the old cap; a test double must answer `limit`/`offset`
   pages rather than one `limit: N+1` read.
+- **`TableServerQuery.fields` (`useBifrostTable().serverQuery.fields`) is
+  `readonly SelectionEntry[]`** (was `readonly string[]`): it carries a
+  column's `selection` entries beside the field paths. Code that treats
+  every entry as a string must narrow with `typeof entry === 'string'`, or
+  hand the list to `buildGraphqlQuery` / `buildSelectionSet`, which take
+  both.
 
 ### Added
 
@@ -370,6 +376,13 @@ the call-site update it requires.
   stay inside the scope. `drill: null` (a drill whose parent is not known)
   is refused: nothing is sent and `error` says why. The previous page is
   never kept on screen across another parent.
+- **`ColumnConfig.selection`: a grid column selects what it shows**, as
+  edit-db's grid does: an FK label block (`fkLabelFields`, read with
+  `field: 'client.label'`), a multi-join count preview
+  (`multiJoinPreviewField`, read with `field: 'orders.total'`), or any
+  selection with aliases and arguments. The column's `field` stays the
+  path its cells read and is not selected on its own. `gridColumnNames`
+  picks the plain columns (large values left out).
 
 ### Fixed
 

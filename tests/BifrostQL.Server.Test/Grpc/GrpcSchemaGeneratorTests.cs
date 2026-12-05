@@ -71,8 +71,12 @@ namespace BifrostQL.Server.Test.Grpc
             var artifacts = GrpcSchemaGenerator.Generate(model, GrpcFieldNumberManifest.Empty(), Admin());
 
             artifacts.ProtoText.Should().MatchRegex(@"optional\s+string\s+nickname");
-            // The non-nullable key column keeps implicit presence.
-            artifacts.ProtoText.Should().NotMatchRegex(@"optional\s+int32\s+id");
+            // In the Row message the non-nullable key column keeps implicit presence.
+            var row = System.Text.RegularExpressions.Regex.Match(artifacts.ProtoText, @"message \w*Row \{[^}]*\}").Value;
+            row.Should().MatchRegex(@"int32\s+id").And.NotMatchRegex(@"optional\s+int32\s+id");
+            // A request key field is declared optional, so a generated client can send id = 0.
+            var get = System.Text.RegularExpressions.Regex.Match(artifacts.ProtoText, @"message Get\w*Request \{[^}]*\}").Value;
+            get.Should().MatchRegex(@"optional\s+int32\s+id");
         }
 
         [Fact]

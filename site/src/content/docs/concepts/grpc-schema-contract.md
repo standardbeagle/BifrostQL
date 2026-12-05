@@ -39,12 +39,12 @@ All generated RPCs live under package `bifrostql` and service `BifrostQuery`. Na
 | Element | Name | Numbering source |
 |---------|------|------------------|
 | Row message | `{Table}Row` | `GrpcFieldNumberManifest` (sorted by field number) |
-| Read-one RPC | `Get{Table}` (`Get{Table}Request` → `Get{Table}Response`) | Key columns in Row manifest order, numbered locally `1..n`; response field `1` is `row` |
+| Read-one RPC | `Get{Table}` (`Get{Table}Request` → `Get{Table}Response`) | Key columns in Row manifest order, each `optional`, numbered locally `1..n`; response field `1` is `row` |
 | Read-page RPC | `List{Table}` (`List{Table}Request` → `List{Table}Response`) | Fixed request fields `1..4`; response fields `rows = 1`, `next_page_token = 2` |
 | Read-stream RPC | `Stream{Table}` (`Stream{Table}Request` → `stream {Table}Row`) | Fixed request fields `1..4`; streams `{Table}Row` messages |
 | Insert RPC (opt-in) | `Insert{Table}` (`Insert{Table}Request` → `Insert{Table}Response`) | All visible columns in Row manifest order, all `optional`, numbered locally `1..n` |
-| Update RPC (opt-in) | `Update{Table}` (`Update{Table}Request` → `Update{Table}Response`) | Required key columns then `optional` non-key columns in Row manifest order, numbered locally `1..n` |
-| Delete RPC (opt-in) | `Delete{Table}` (`Delete{Table}Request` → `Delete{Table}Response`) | Required key columns in Row manifest order, numbered locally `1..n` |
+| Update RPC (opt-in) | `Update{Table}` (`Update{Table}Request` → `Update{Table}Response`) | Required key columns then non-key columns in Row manifest order, all `optional`, numbered locally `1..n` |
+| Delete RPC (opt-in) | `Delete{Table}` (`Delete{Table}Request` → `Delete{Table}Response`) | Required key columns in Row manifest order, each `optional`, numbered locally `1..n` |
 
 The manifest pins `{Table}Row` columns only. Request and response wrapper messages use local `1..n` numbering, with key and column fields ordered by their `{Table}Row` manifest number.
 
@@ -52,7 +52,7 @@ Write RPCs (`Insert`, `Update`, `Delete`) are generated only when both `GrpcWire
 
 ### Primary-key addressing
 
-A row is identified by every primary-key column (`Table.KeyColumns`), in Row manifest order. Single-column, composite, and `bigint` keys use the same message shape. `Get`, `Update`, and `Delete` requests include one non-optional field per key column; omitting any key column fails with `INVALID_ARGUMENT` (`Required primary-key field is missing.`).
+A row is identified by every primary-key column (`Table.KeyColumns`), in Row manifest order. Single-column, composite, and `bigint` keys use the same message shape. `Get`, `Update`, and `Delete` requests include one field per key column. Each key field is declared `optional` (explicit presence), so a key of `0` or `""` reaches the wire: under implicit presence a generated client never writes a default value, and the server would read the key as missing. The server still requires every key field; omitting one fails with `INVALID_ARGUMENT` (`Required primary-key field is missing.`).
 
 A table with no primary key cannot generate a `Get` RPC and aborts startup with `GrpcSchemaException`:
 
@@ -70,7 +70,7 @@ syntax = "proto3";
 package bifrostql;
 
 message GetusersRequest {
-  int32 id = 1;
+  optional int32 id = 1;
 }
 
 message GetusersResponse {
@@ -144,7 +144,7 @@ When any column maps to `google.protobuf.Timestamp`, the output adds `import "go
 
 **Exact numerics.** `decimal`, `numeric`, `money`, and `smallmoney` map to `string` carrying canonical decimal text rather than `double`, preserving exact scale on monetary and high-precision values. `bigint` stays `int64`, which is exact on the protobuf wire.
 
-**proto3 presence.** Nullable columns use proto3 explicit presence (`optional`, emitted with `Proto3Optional` and a synthetic `oneof` in the `FileDescriptorSet`), so a SQL `NULL` is distinguishable on the wire from a typed default (`0`, `""`, `false`). Non-nullable columns use implicit presence.
+**proto3 presence.** Nullable columns use proto3 explicit presence (`optional`, emitted with `Proto3Optional` and a synthetic `oneof` in the `FileDescriptorSet`), so a SQL `NULL` is distinguishable on the wire from a typed default (`0`, `""`, `false`). Non-nullable columns use implicit presence in `{Table}Row`. Request fields that address or write a column (key fields on `Get`/`Update`/`Delete`, every field on `Insert`/`Update`) always use explicit presence.
 
 ## Field-number manifest
 

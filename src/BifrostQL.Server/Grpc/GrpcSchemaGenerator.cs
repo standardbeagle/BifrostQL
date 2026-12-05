@@ -108,7 +108,10 @@ namespace BifrostQL.Server.Grpc
                 {
                     var kind = GrpcProtoTypeMapper.Map(key.EffectiveDataType);
                     if (kind == GrpcScalarKind.Timestamp) usesTimestamp = true;
-                    keyFields.Add(new GrpcField(key.GraphQlName, i++, kind, null, Optional: false, Repeated: false));
+                    // Explicit presence: without 'optional', proto3 never writes a key of 0 or "",
+                    // so a generated client could not address that row (the server reads an absent
+                    // key as missing). Presence changes the generated API, not the wire encoding.
+                    keyFields.Add(new GrpcField(key.GraphQlName, i++, kind, null, Optional: true, Repeated: false));
                 }
                 messages.Add(new GrpcMessage(getRequest, keyFields));
 
@@ -160,9 +163,11 @@ namespace BifrostQL.Server.Grpc
         /// <summary>
         /// Emits the Insert/Update/Delete messages and methods for one write-enabled table. Request
         /// fields are numbered LOCALLY (like the Get request's key fields), not from the manifest — the
-        /// manifest pins only Row columns. Every request field carries a column's proto type; a key
-        /// column is required, a non-key column is proto3-optional (explicit presence) so the client
-        /// sends only what it sets and the pipeline supplies defaults/required-column enforcement.
+        /// manifest pins only Row columns. Every request field carries a column's proto type and is
+        /// proto3-optional (explicit presence). A key column is still required: the server refuses
+        /// a request without it. It is declared optional so a key of 0 or "" reaches the wire. A
+        /// non-key column is optional so the client sends only what it sets and the pipeline
+        /// supplies defaults/required-column enforcement.
         /// Composite keys emit ALL key columns in stable manifest order — never index-zero-reduced
         /// (composite-PK compliance). Every response is a small result message carrying the affected
         /// row count (and, for insert, the generated identity).
@@ -203,7 +208,7 @@ namespace BifrostQL.Server.Grpc
             var updateFields = new List<GrpcField>();
             next = 1;
             foreach (var key in orderedKeys)
-                updateFields.Add(Field(key, next++, optional: false));
+                updateFields.Add(Field(key, next++, optional: true)); // explicit presence, as on Get
             foreach (var column in nonKeyColumns)
                 updateFields.Add(Field(column, next++, optional: true));
             messages.Add(new GrpcMessage(updateRequest, updateFields));
@@ -215,7 +220,7 @@ namespace BifrostQL.Server.Grpc
             var deleteFields = new List<GrpcField>();
             next = 1;
             foreach (var key in orderedKeys)
-                deleteFields.Add(Field(key, next++, optional: false));
+                deleteFields.Add(Field(key, next++, optional: true)); // explicit presence, as on Get
             messages.Add(new GrpcMessage(deleteRequest, deleteFields));
             messages.Add(new GrpcMessage($"Delete{table.GraphQlName}Response", MutationResultFields()));
 

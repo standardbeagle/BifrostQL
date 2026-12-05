@@ -100,7 +100,7 @@ Per visible table `T` (using its `GraphQlName`), under service
 
 | RPC | Kind | Request | Response |
 |-----|------|---------|----------|
-| `GetT` | unary | `GetTRequest` (one field per key column) | `GetTResponse` (`row`) |
+| `GetT` | unary | `GetTRequest` (one `optional` field per key column) | `GetTResponse` (`row`) |
 | `ListT` | unary | `ListTRequest` (`filter`, `order_by`, `page_size`, `page_token`) | `ListTResponse` (`rows`, `next_page_token`) |
 | `StreamT` | server-streaming | `StreamTRequest` (same read fields) | stream of `TRow`; trailer `bifrost-truncated: true` when cut |
 | `InsertT` † | unary | `InsertTRequest` (all columns, optional) | `InsertTResponse` (`affected_rows`, `returned_key`) |

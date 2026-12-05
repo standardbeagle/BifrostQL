@@ -163,6 +163,11 @@ namespace BifrostQL.Server.Test.Grpc
                 {
                     if (!values.TryGetValue(field.Name, out var value) || value is null)
                         continue;
+                    // Encode as protoc-generated code does: a proto3 scalar WITHOUT 'optional' has
+                    // implicit presence, so its default value (0, "", false, empty bytes) is never
+                    // written. Only an 'optional' field carries an explicit zero onto the wire.
+                    if (!field.Optional && !field.Repeated && IsProto3Default(field.Scalar, value))
+                        continue;
                     if (field.Scalar == GrpcScalarKind.Timestamp)
                     {
                         WriteTag(output, field.Number, WireLengthDelimited);
@@ -174,6 +179,16 @@ namespace BifrostQL.Server.Test.Grpc
             }
             return buffer.ToArray();
         }
+
+        private static bool IsProto3Default(GrpcScalarKind? kind, object value) => kind switch
+        {
+            GrpcScalarKind.Int32 or GrpcScalarKind.Int64 => Convert.ToInt64(value, CultureInfo.InvariantCulture) == 0,
+            GrpcScalarKind.Double or GrpcScalarKind.Float => Convert.ToDouble(value, CultureInfo.InvariantCulture) == 0,
+            GrpcScalarKind.Bool => !Convert.ToBoolean(value, CultureInfo.InvariantCulture),
+            GrpcScalarKind.Bytes => ((byte[])value).Length == 0,
+            GrpcScalarKind.Timestamp or null => false,
+            _ => (Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty).Length == 0,
+        };
 
         private static void WriteScalar(CodedOutputStream output, int number, GrpcScalarKind kind, object value)
         {

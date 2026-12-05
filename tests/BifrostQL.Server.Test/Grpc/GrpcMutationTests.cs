@@ -27,6 +27,7 @@ namespace BifrostQL.Server.Test.Grpc
             "*.order_lines { grpc-write: enabled }",
             "*.orders { tenant-filter: tenant_id; grpc-write: enabled }",
             "*.gated_widgets { grpc-write: enabled }",
+            "*.labels { grpc-write: enabled }",
             // readonly_t deliberately carries NO grpc-write metadata.
         };
 
@@ -49,6 +50,10 @@ namespace BifrostQL.Server.Test.Grpc
             "DROP TABLE IF EXISTS gated_widgets",
             "CREATE TABLE gated_widgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
             "CREATE TRIGGER gated_widgets_drop BEFORE INSERT ON gated_widgets WHEN NEW.name = 'drop' BEGIN SELECT RAISE(IGNORE); END",
+            // A text key whose value is the empty string: proto3's default for a string field.
+            "DROP TABLE IF EXISTS labels",
+            "CREATE TABLE labels (code TEXT PRIMARY KEY, name TEXT NOT NULL)",
+            "INSERT INTO labels(code, name) VALUES ('','blank'),('a','A')",
         };
 
         public async Task InitializeAsync()
@@ -117,6 +122,31 @@ namespace BifrostQL.Server.Test.Grpc
         }
 
         // ---- criterion 4: Update reports the REAL affected count via AffectedRows, incl. PK value 0 ----
+
+        // The test client encodes as protoc-generated code does. Key fields were declared without
+        // 'optional', so proto3 implicit presence dropped a key of 0 or "" from the wire and the
+        // server refused it as a missing key: a generated client could never Get, Update or Delete
+        // such a row. Keys now carry explicit presence.
+        [Fact]
+        public async Task A_generated_client_can_address_a_zero_or_empty_key()
+        {
+            (await _client.GetAsync("widgets", new Dictionary<string, object?> { ["id"] = 0 }, User()))!
+                ["name"].Should().Be("zero");
+            (await _client.GetAsync("labels", new Dictionary<string, object?> { ["code"] = "" }, User()))!
+                ["name"].Should().Be("blank");
+
+            (await _client.UpdateAsync("labels",
+                new Dictionary<string, object?> { ["code"] = "", ["name"] = "renamed" }, User()))
+                .AffectedRows.Should().Be(1);
+            (await _client.DeleteAsync("widgets", new Dictionary<string, object?> { ["id"] = 0 }, User()))
+                .AffectedRows.Should().Be(1);
+
+            (await _client.ListAsync("labels", User(), orderBy: "code asc"))
+                .Select(r => r["name"]).Should().Equal("renamed", "A");
+            (await _client.ListAsync("widgets", User(), orderBy: "id asc"))
+                .Select(r => Convert.ToString(r["id"], System.Globalization.CultureInfo.InvariantCulture))
+                .Should().Equal("1", "2");
+        }
 
         [Fact]
         public async Task Update_reports_affected_rows_even_for_primary_key_value_zero()

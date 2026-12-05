@@ -54,8 +54,10 @@ namespace BifrostQL.Server.Test.Ldap
             // 'mail' is published from the 'email' column; the predicate names the column, and the
             // client's value is a VALUE in the predicate, never part of an identifier.
             compiled.Pushdown.Should().ContainKey("email");
+            // A text attribute matches with caseIgnoreMatch, so equality pushes a case-insensitive
+            // prefix match (a superset on every collation) and the evaluator keeps exact matches.
             compiled.Pushdown!["email"].Should().BeEquivalentTo(
-                new Dictionary<string, object?> { ["_eq"] = "alice@example.com" });
+                new Dictionary<string, object?> { ["_istarts_with"] = "alice@example.com" });
         }
 
         [Fact]
@@ -362,18 +364,39 @@ namespace BifrostQL.Server.Test.Ldap
         {
             // Exact, not an approximation: SQL's `col <> v` excludes NULL rows, and an absent
             // attribute makes the assertion Undefined, which is likewise not returned.
-            LdapFilterCompiler.Compile(new LdapFilter.Not(Equality("uid", "alice")), People())
-                .Pushdown!["username"].Should().BeEquivalentTo(
-                    new Dictionary<string, object?> { ["_neq"] = "alice" });
+            LdapFilterCompiler.Compile(new LdapFilter.Not(Equality("uidNumber", "1001")), People())
+                .Pushdown!["uid_number"].Should().BeEquivalentTo(
+                    new Dictionary<string, object?> { ["_neq"] = 1001L });
+        }
+
+        [Theory]
+        [InlineData(LdapProtocol.FilterEqualityMatch, true)]
+        [InlineData(LdapProtocol.FilterApproxMatch, true)]
+        [InlineData(LdapProtocol.FilterGreaterOrEqual, false)]
+        [InlineData(LdapProtocol.FilterLessOrEqual, false)]
+        public void Compile_TextComparison_PushesOnlyWhatCannotDropACaseIgnoreMatch(byte tag, bool pushes)
+        {
+            // A collation decides what SQL '=', '<>' and ordering equate; caseIgnoreMatch decides
+            // what the evaluator returns. Only a case-insensitive prefix match is a superset of
+            // caseIgnore equality on every collation; negated equality and ordering push nothing.
+            var comparison = new LdapFilter.Comparison(tag, "uid", Octets("Alice"));
+
+            var compiled = LdapFilterCompiler.Compile(comparison, People());
+            if (pushes)
+                compiled.Pushdown!["username"].Should().BeEquivalentTo(
+                    new Dictionary<string, object?> { ["_istarts_with"] = "Alice" });
+            else
+                compiled.Pushdown.Should().BeNull();
+            LdapFilterCompiler.Compile(new LdapFilter.Not(comparison), People()).Pushdown.Should().BeNull();
         }
 
         [Fact]
         public void Compile_NestedNot_CancelsOut()
         {
             LdapFilterCompiler.Compile(
-                    new LdapFilter.Not(new LdapFilter.Not(Equality("uid", "alice"))), People())
-                .Pushdown!["username"].Should().BeEquivalentTo(
-                    new Dictionary<string, object?> { ["_eq"] = "alice" });
+                    new LdapFilter.Not(new LdapFilter.Not(Equality("uidNumber", "1001"))), People())
+                .Pushdown!["uid_number"].Should().BeEquivalentTo(
+                    new Dictionary<string, object?> { ["_eq"] = 1001L });
         }
 
         [Fact]
@@ -381,8 +404,8 @@ namespace BifrostQL.Server.Test.Ldap
         {
             var filter = new LdapFilter.Not(new LdapFilter.And(new[]
             {
-                Equality("uid", "alice"),
-                Equality("mail", "alice@example.com"),
+                Equality("uidNumber", "1001"),
+                new LdapFilter.Present("mail"),
             }));
 
             var compiled = LdapFilterCompiler.Compile(filter, People());
@@ -399,6 +422,10 @@ namespace BifrostQL.Server.Test.Ldap
             var filters = new LdapFilter[]
             {
                 Equality("uid", "alice"),
+                Equality("uid", "ALICE"),
+                new LdapFilter.Comparison(LdapProtocol.FilterApproxMatch, "uid", Octets("Alice")),
+                new LdapFilter.Comparison(LdapProtocol.FilterApproxMatch, "objectClass", Octets("inetorgperson")),
+                Ge("cn", "alice"),
                 new LdapFilter.Not(Equality("uid", "alice")),
                 new LdapFilter.Present("mail"),
                 new LdapFilter.Not(new LdapFilter.Present("mail")),

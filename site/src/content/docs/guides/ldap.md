@@ -311,12 +311,12 @@ builder.Services.AddBifrostLdap(o =>
 
 | Filter | Support |
 |--------|---------|
-| `(attr=value)` equality | Pushed down as a parameter, then evaluated exactly. |
+| `(attr=value)` equality | Text attributes ignore case (caseIgnoreMatch) on every database. A text value is pushed down as `_istarts_with`, other syntaxes as `_eq`, then every fetched row is evaluated exactly. A negated text equality is not pushed down. |
 | `(attr=initial*any*final)` substrings | Supported, ignoring case (caseIgnoreSubstringsMatch, pushed down as `_istarts_with` / `_icontains` / `_iends_with`). An escaped literal `*` in a fragment stays a literal. |
-| `(attr>=value)` / `(attr<=value)` | Supported. |
+| `(attr>=value)` / `(attr<=value)` | Supported. Text attributes order ignoring case and are evaluated without pushdown, because no SQL ordering is portable to caseIgnore ordering; other syntaxes are pushed down. |
 | `(attr=*)` present | Supported. |
 | `(&…)` / `(\|…)` / `(!…)` | Supported, bounded by `MaxNestingDepth` and `MaxFilterComponents`. |
-| `(attr~=value)` approximate | Accepted, evaluated as equality (not a phonetic match). |
+| `(attr~=value)` approximate | Accepted, evaluated as equality (not a phonetic match), including `(objectClass~=…)`. |
 | `(attr:rule:=value)` extensibleMatch | **Not supported.** Decoded so the filter tree stays complete, then treated as undefined: it constrains nothing and **matches nothing**. A search using it returns zero entries rather than everything. |
 
 Filter pushdown is a sound **over-approximation**: the pipeline narrows the fetch, and every fetched row is then evaluated exactly before it becomes an entry. A filter can only ever narrow what the bound identity was already permitted to read; there is no code path by which one widens it. Values bind as query parameters and are never concatenated into SQL.

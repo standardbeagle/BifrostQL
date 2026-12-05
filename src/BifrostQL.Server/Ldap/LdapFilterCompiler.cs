@@ -198,7 +198,9 @@ namespace BifrostQL.Server.Ldap
         {
             if (IsObjectClass(comparison.Attribute))
             {
-                var declared = comparison.Tag == LdapProtocol.FilterEqualityMatch
+                // approxMatch is equality here, exactly as the evaluator treats it; compiling it to
+                // match nothing hid every entry the evaluator would have returned.
+                var declared = comparison.Tag is LdapProtocol.FilterEqualityMatch or LdapProtocol.FilterApproxMatch
                                && DeclaresObjectClass(target, Text(comparison.Value));
                 return declared != negated ? LdapCompiledFilter.Unconstrained : LdapCompiledFilter.Never;
             }
@@ -210,6 +212,18 @@ namespace BifrostQL.Server.Ldap
             // Coercing it instead would compare against something the client never asserted.
             if (!TryTypedValue(column, comparison.Value, out var value))
                 return LdapCompiledFilter.Unconstrained;
+
+            // Text attributes match with caseIgnoreMatch in the evaluator, which is the authority.
+            // SQL '=' and ordering follow the column's collation, case-sensitive on SQLite and
+            // PostgreSQL by default, so pushing them as-is fetched too little: (uid=ALICE) found no
+            // 'alice'. The pushdown may only over-approximate, so on a text column:
+            //   equality pushes a case-insensitive prefix match, a superset of caseIgnore equality
+            //     on every dialect, and the evaluator keeps only the exact matches;
+            //   its negation does not push down: '<>' drops whatever the collation equates, and a
+            //     collation can equate values caseIgnore keeps apart (accents, trailing spaces);
+            //   ordering does not push down: no portable SQL ordering is caseIgnore ordering.
+            if (LdapMappingConfig.ColumnSyntax(column.DataType) == LdapSyntax.DirectoryString)
+                return CompileTextComparison(comparison, column, negated);
 
             // Each operator's negation is another exact operator, so both directions push down.
             // SQL's NULL semantics match LDAP's here: `col <> v` excludes NULL rows, and an absent
@@ -229,6 +243,14 @@ namespace BifrostQL.Server.Ldap
                 return LdapCompiledFilter.Unconstrained;
 
             return LdapCompiledFilter.Predicate(Leaf(column, op, value));
+        }
+
+        private static LdapCompiledFilter CompileTextComparison(
+            LdapFilter.Comparison comparison, ColumnDto column, bool negated)
+        {
+            if (negated || comparison.Tag is not (LdapProtocol.FilterEqualityMatch or LdapProtocol.FilterApproxMatch))
+                return LdapCompiledFilter.Unconstrained;
+            return LdapCompiledFilter.Predicate(Leaf(column, FilterOperators.IStartsWith, Text(comparison.Value)));
         }
 
         private static LdapCompiledFilter CompileSubstrings(

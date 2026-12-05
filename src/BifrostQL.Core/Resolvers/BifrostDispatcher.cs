@@ -106,7 +106,8 @@ namespace BifrostQL.Core.Resolvers
                     return await resolver.ResolveAsync(new BifrostFieldContextAdapter(context));
                 }
 
-                return await DbJoinFieldResolver.Instance.ResolveAsync(new BifrostFieldContextAdapter(context));
+                var value = await DbJoinFieldResolver.Instance.ResolveAsync(new BifrostFieldContextAdapter(context));
+                return StringScalarValue.ForField(context.FieldDefinition.ResolvedType, value, () => ColumnDataType(parentTypeName, fieldName));
             }
             catch (BifrostExecutionError ex)
             {
@@ -115,6 +116,12 @@ namespace BifrostQL.Core.Resolvers
                 throw BifrostGraphQlError.From(DatabaseErrorMapping.Apply(ex, context.RequestServices, _model), ex.ActionIndex);
             }
         }
+
+        /// <summary>The declared type of the column behind a row field, when the field is one.</summary>
+        private string? ColumnDataType(string rowTypeName, string fieldName)
+            => _model.TryGetTableByFullGraphQlName(rowTypeName, out var table)
+                ? table.Columns.FirstOrDefault(c => string.Equals(c.GraphQlName, fieldName, StringComparison.Ordinal))?.EffectiveDataType
+                : null;
 
         /// <summary>
         /// Wires this dispatcher as the resolver for all fields via the SchemaBuilder API.

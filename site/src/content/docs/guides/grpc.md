@@ -325,13 +325,13 @@ Each column's effective SQL type maps to a proto3 wire type. `decimal`,
 
 | SQL type | proto3 type |
 |----------|-------------|
-| `int`, `smallint`, `tinyint`; PostgreSQL `integer` (`int4`), `int2`; MySQL `tinyint unsigned`, `smallint unsigned`, `mediumint unsigned` | `int32` |
+| `int`, `smallint`, `tinyint`; PostgreSQL `integer` (`int4`), `int2`; MySQL `tinyint unsigned`, `smallint unsigned`, `mediumint unsigned` | `int32` (`int64` on SQLite, which stores every integer as 8 bytes) |
 | `bigint`; PostgreSQL `int8`; MySQL `int unsigned`, `bit(2)`…`bit(63)` | `int64` |
 | MySQL `bigint unsigned`, `bit(64)` | `uint64` |
 | `decimal`, `numeric`, `money`, `smallmoney` | `string` (canonical decimal text) |
-| `float`; PostgreSQL `double precision` (`float8`) | `double` |
+| `float`, `double`, `double precision` (`float8`) | `double` |
 | `real`; PostgreSQL `float4` | `float` (`double` on SQLite, which stores `REAL` as 8 bytes) |
-| `bit`; PostgreSQL `boolean`; MySQL `tinyint(1)` / `bool`, `bit(1)` | `bool` |
+| `bit`; PostgreSQL and SQLite `boolean`; MySQL `tinyint(1)` / `bool`, `bit(1)` | `bool` |
 | `datetime`, `datetime2`, `datetimeoffset`, `smalldatetime`, `date`; PostgreSQL `timestamp without time zone`, `timestamp with time zone` (`timestamptz`); `timestamp` on every engine but SQL Server | `google.protobuf.Timestamp` |
 | `binary`, `varbinary`, `image`, `rowversion`, SQL Server `timestamp`; PostgreSQL `bytea` | `bytes` |
 | anything else (PostgreSQL `uuid`, `text`, `json`/`jsonb`, `time`, `interval`, enums, arrays, …) | `string` |

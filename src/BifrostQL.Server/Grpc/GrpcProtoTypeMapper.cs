@@ -71,7 +71,8 @@ namespace BifrostQL.Server.Grpc
                 "bigint unsigned" => GrpcScalarKind.UInt64,
                 // ADR decimal strategy: exact decimal text, never a lossy double.
                 "decimal" or "numeric" or "money" or "smallmoney" => GrpcScalarKind.String,
-                "float" or "double precision" or "float8" => GrpcScalarKind.Double,
+                // SQLite and MySQL spell the 8-byte double DOUBLE; PostgreSQL double precision/float8.
+                "float" or "double" or "double precision" or "float8" => GrpcScalarKind.Double,
                 "real" or "float4" => typeMapper is null || typeMapper.IsSinglePrecisionFloat(effectiveDataType)
                     ? GrpcScalarKind.Float
                     : GrpcScalarKind.Double,

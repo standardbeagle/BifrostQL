@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BifrostQL.Core.Resolvers;
+using Microsoft.Extensions.DependencyInjection;
 using BifrostQL.Integration.Test.Infrastructure;
 using FluentAssertions;
 using Host = BifrostQL.Integration.Test.WriteScopeIntegrationTests.Host;
@@ -139,5 +140,77 @@ public sealed class SelfDenyIntegrationTests
         (await host.ScalarAsync("SELECT access_level FROM people WHERE id = 1")).Should().Be("admin");
         (await host.ScalarAsync("SELECT access_level FROM people WHERE id = 3")).Should().Be("admin");
         (await host.ScalarAsync("SELECT access_level FROM people WHERE id = 4")).Should().Be("member");
+    }
+
+    // ---- policy-self-deny on insert ----
+
+    private static string[] InsertMetadata(string schema) => new[]
+    {
+        $"{schema}.badges {{ policy-actions: read,create,update,delete; policy-self-deny: level; policy-self-column: owner_subject }}",
+    };
+
+    private const string PgInsertDdl =
+        """
+        CREATE TABLE badges (id serial PRIMARY KEY, owner_subject text NULL, level text NULL, name text NOT NULL);
+        """;
+
+    private static readonly string[] SqlInsertDdl =
+    {
+        """
+        CREATE TABLE dbo.badges (id INT IDENTITY(1,1) PRIMARY KEY, owner_subject NVARCHAR(200) NULL,
+            level NVARCHAR(20) NULL, name NVARCHAR(50) NOT NULL);
+        """,
+    };
+
+    [SkippableFact]
+    public async Task Postgres_SelfDeny_RefusesInsertingTheOwnRowWithAProtectedField_OnEveryInsertPath()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await Host.StartPostgresAsync(PgInsertDdl, InsertMetadata("public"));
+        await AssertSelfDenyInsert(host);
+    }
+
+    [SkippableFact]
+    public async Task SqlServer_SelfDeny_RefusesInsertingTheOwnRowWithAProtectedField_OnEveryInsertPath()
+    {
+        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        await using var host = await Host.StartSqlServerAsync(SqlInsertDdl, InsertMetadata("dbo"));
+        await AssertSelfDenyInsert(host);
+    }
+
+    /// <summary>
+    /// ann (user id 'ann') inserts badges through the single insert, <c>_batch</c>, <c>save</c>,
+    /// upsert and the intent executor the adapters write through. Each own row carrying a
+    /// <c>level</c> is refused with the self-deny message and rolls back; rows for someone else
+    /// and her own rows with no level land. Keys are database identities, read back after the
+    /// INSERT.
+    /// </summary>
+    private static async Task AssertSelfDenyInsert(Host host)
+    {
+        const string message = "The caller may not change these fields on their own row.";
+        async Task<long> Count(string where)
+            => Convert.ToInt64(await host.ScalarAsync($"SELECT COUNT(*) FROM badges WHERE {where}"));
+
+        await host.DeniedAsync("mutation { badges(insert: { owner_subject: \"ann\", level: \"admin\", name: \"x-single\" }) }", Ann, message);
+        await host.DeniedAsync(
+            "mutation { badges_batch(actions: [{ insert: { owner_subject: \"bob\", level: \"admin\", name: \"x-batch-1\" } }, " +
+            "{ insert: { owner_subject: \"ann\", level: \"admin\", name: \"x-batch-2\" } }]) }", Ann, message);
+        await host.DeniedAsync("mutation { badges(save: { owner_subject: \"ann\", level: \"admin\", name: \"x-save\" }) }", Ann, message);
+        await host.DeniedAsync("mutation { badges(upsert: { owner_subject: \"ann\", level: \"admin\", name: \"x-upsert\" }) }", Ann, message);
+        var refused = () => host.Services.GetRequiredService<IMutationIntentExecutor>().ExecuteAsync(new MutationIntent
+        {
+            Table = "badges",
+            Action = MutationIntentAction.Insert,
+            Data = new Dictionary<string, object?> { ["owner_subject"] = "ann", ["level"] = "admin", ["name"] = "x-intent" },
+            UserContext = new Dictionary<string, object?> { ["user_id"] = "ann", ["roles"] = new[] { "member" } },
+        });
+        (await refused.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await Count("name LIKE 'x-%'")).Should().Be(0, "every refused insert rolled back, the batch's first row too");
+
+        // Controls: a protected value on someone else's row, and her own row without one.
+        await host.OkAsync("mutation { badges(insert: { owner_subject: \"bob\", level: \"admin\", name: \"bob\" }) }", Ann);
+        await host.OkAsync("mutation { badges(insert: { owner_subject: \"ann\", name: \"mine\" }) }", Ann);
+        (await Count("name IN ('bob', 'mine')")).Should().Be(2);
     }
 }

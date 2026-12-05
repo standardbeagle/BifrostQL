@@ -260,11 +260,19 @@ namespace BifrostQL.Core.Resolvers
         /// Whether <paramref name="table"/>'s inserts can share one statement on <paramref name="dialect"/>.
         /// Never on a <c>policy-write-scope</c> table: each row's scope check must see the rows
         /// written before it in the same batch or save level, so each row is checked and written
-        /// in turn.
+        /// in turn. Never on a <c>policy-self-deny</c> table either: each inserted row is re-read
+        /// to refuse the caller's own row (SelfDenyGuard.InsertCheck).
         /// </summary>
         internal static bool CanInsertMany(ISqlDialect dialect, IDbTable table)
             => dialect.OrderedInsertReturningParameterLimit is not null && table.KeyColumns.Any()
-               && !WriteScope.AppliesTo(table);
+               && !ChecksEachInsertedRow(table);
+
+        /// <summary>
+        /// Whether every inserted row of <paramref name="table"/> is re-read after its statement
+        /// (<c>policy-write-scope</c>, <c>policy-self-deny</c>), so its inserts take one statement each.
+        /// </summary>
+        internal static bool ChecksEachInsertedRow(IDbTable table)
+            => WriteScope.AppliesTo(table) || PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0;
 
         /// <summary>
         /// Inserts <paramref name="rows"/>, which all write the same <paramref name="columns"/>, with
@@ -282,8 +290,8 @@ namespace BifrostQL.Core.Resolvers
         {
             // A write-scoped table checks each inserted row before the next is written
             // (CanInsertMany keeps it off this path); never write its rows unchecked.
-            if (WriteScope.AppliesTo(table))
-                throw new InvalidOperationException("A policy-write-scope table inserts one row per statement.");
+            if (ChecksEachInsertedRow(table))
+                throw new InvalidOperationException("A policy-write-scope or policy-self-deny table inserts one row per statement.");
             var parameterLimit = dialect.OrderedInsertReturningParameterLimit
                 ?? throw new BifrostExecutionError(
                     $"Inserting many rows in one statement needs a database that returns their keys in row order; {dialect.GetType().Name} does not.");

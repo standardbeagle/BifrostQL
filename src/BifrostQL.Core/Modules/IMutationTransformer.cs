@@ -87,8 +87,21 @@ public sealed class MutationTransformResult
     /// in-transaction hooks: a row outside the caller's write scope throws <c>ACCESS_DENIED</c>,
     /// rolling the write back. No-op when the table has no write scope for this caller.
     /// </summary>
-    internal ValueTask EnsureInsertedRowInScopeAsync(IReadOnlyDictionary<string, object?> data, object? identity, int affectedRows)
-        => InsertedRowCheck is null ? ValueTask.CompletedTask : InsertedRowCheck.EnsureInScopeAsync(data, identity, affectedRows);
+    internal async ValueTask EnsureInsertedRowInScopeAsync(IReadOnlyDictionary<string, object?> data, object? identity, int affectedRows)
+    {
+        if (InsertedRowCheck is not null)
+            await InsertedRowCheck.EnsureInScopeAsync(data, identity, affectedRows);
+        if (SelfDenyInsertCheck is not null)
+            await SelfDenyInsertCheck.EnsureNotOwnAsync(data, identity, affectedRows);
+    }
+
+    /// <summary>
+    /// Set by the wrap on an insert into a <c>policy-self-deny</c> table by a caller with a user
+    /// id: the check the insert path runs right after its statement, refusing a row that is the
+    /// caller's own and carries a self-deny field (<see cref="SelfDenyGuard.InsertCheck"/>).
+    /// Only the engine sets it.
+    /// </summary>
+    internal SelfDenyGuard.InsertCheck? SelfDenyInsertCheck { get; init; }
 
     /// <summary>
     /// Aborts the mutation when the transformer chain reported <see cref="Errors"/>,
@@ -428,6 +441,12 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             }
         }
 
+        // policy-self-deny on insert: judged after the statement, on the row as stored, so a self
+        // column the engine, a default or a trigger fills counts like one the client sent.
+        SelfDenyGuard.InsertCheck? selfDenyInsertCheck = null;
+        if (errors.Length == 0 && currentType == MutationType.Insert)
+            selfDenyInsertCheck = SelfDenyGuard.InsertCheck.For(table, currentData, context);
+
         // policy-write-scope: judged last, against the data the chain settled on and under the
         // scope every transformer put on the write (so a row another transformer hides reads as
         // no row), and here rather than as a registered transformer so no host list drops it.
@@ -462,6 +481,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             StateTransition = stateTransition,
             ConflictOnNoRows = conflictOnNoRows,
             InsertedRowCheck = insertedRowCheck,
+            SelfDenyInsertCheck = selfDenyInsertCheck,
         };
     }
 

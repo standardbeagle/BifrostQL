@@ -302,8 +302,19 @@ caller's own user id is refused the same way, so a caller cannot set a denied fi
 on someone else's (or nobody's) row and then take the row over, or give their own
 row away and take it back. Writing the self column to another id, or to `NULL`, is
 an ordinary update. A caller with no `user_id` in context is refused
-with the same generic message as a missing row-scope value. Inserts and deletes
-are unaffected: there is no existing row to protect.
+with the same generic message as a missing row-scope value.
+
+Inserts are held to the rule too, so a caller cannot delete their own row and
+insert it again with new values. After the INSERT, in the same transaction, the
+row is read back by its key. If its self column holds the caller's user id, the
+insert is refused with `ACCESS_DENIED` and the same message when it wrote any
+listed column, or when a listed column it left out holds a non-NULL value (a
+column default). It doesn't matter who filled the self column: the client, a
+`populate: created-by` audit column, a default or a trigger. An insert whose key
+can't be read back (for example a SQL Server `uniqueidentifier` key filled by
+`NEWID()`) is refused the same way, and inserts into the table take one statement
+per row. A caller with no `user_id` owns no row, so the insert rule doesn't apply
+to them. Deletes are unaffected.
 
 ```text
 public.users {

@@ -641,18 +641,25 @@ namespace BifrostQL.Core.Model
             /// equals the caller's <c>user_id</c> is refused with an access-denied error. A row whose
             /// <see cref="SelfColumn"/> is null is no one's own row. An update that sets the
             /// <see cref="SelfColumn"/> itself to the caller's <c>user_id</c> is refused too, so a
-            /// caller cannot take over a row whose listed columns they just changed.
+            /// caller cannot take over a row whose listed columns they just changed. An insert whose
+            /// stored <see cref="SelfColumn"/> is the caller's <c>user_id</c> (sent by the client, or
+            /// filled by the server, a default or a trigger) is refused when it writes any listed
+            /// column or leaves one to a non-NULL default, so a caller cannot delete their own row
+            /// and insert it again with new values.
             /// <para>
             /// Example: <c>"dbo.users { policy-actions: read,update; policy-self-deny: role_id; policy-self-column: id }"</c>.
-            /// Applies to update only (create and delete are unaffected), to every caller including
+            /// Applies to update and insert (delete is unaffected), to every caller including
             /// the <see cref="AdminRole"/> holder, and even when the caller holds a
             /// <see cref="WriteRequires"/> grant on the column. A caller whose user context has no
-            /// <c>user_id</c> is refused with an access-denied error. Absent means no self rule.
+            /// <c>user_id</c> is refused with an access-denied error on an update; on an insert no row
+            /// can be theirs, so the insert rule does not apply. Absent means no self rule.
             /// Every listed name must be a column on the table, or model load is refused. Like any
             /// policy key it makes the table policy-governed, so without <see cref="Actions"/> every
             /// non-admin caller is denied every action. Read by <c>PolicyConfigCollector</c>; bound by
             /// <c>PolicyMutationTransformer</c>, enforced after the transformer chain by
-            /// <c>SelfDenyGuard</c>, and reported in the row's <c>_can.update</c> from the same SQL.
+            /// <c>SelfDenyGuard</c> (an insert re-reads its row by key after the statement, and one whose
+            /// key cannot be read back is refused), and reported in the row's <c>_can.update</c> from
+            /// the same SQL.
             /// </para>
             /// </summary>
             public const string SelfDeny = "policy-self-deny";

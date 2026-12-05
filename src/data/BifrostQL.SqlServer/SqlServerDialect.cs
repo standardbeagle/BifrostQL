@@ -98,6 +98,19 @@ public sealed class SqlServerDialect : SqlDialectBase
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// A binary column takes its parameter through <c>CONVERT(varbinary(max), …)</c>. A NULL
+    /// value binds as an untyped DBNull, which SqlClient sends as nvarchar, and SQL Server allows
+    /// no implicit nvarchar to binary conversion even for NULL, so writing NULL to a
+    /// binary/varbinary/image column failed. A byte[] value is already varbinary and the
+    /// conversion is a no-op.
+    /// </remarks>
+    public override string CastParameterReference(string placeholder, string? dataType)
+        => StringNormalizer.NormalizeType(dataType) is "binary" or "varbinary" or "image"
+            ? $"CONVERT(varbinary(max), {placeholder})"
+            : placeholder;
+
+    /// <inheritdoc />
     /// <remarks>SQL Server has no unbounded TEXT alias worth using; NVARCHAR(MAX) is the modern form.</remarks>
     public override string RenderColumnType(SqlColumnKind kind) => kind switch
     {

@@ -60,6 +60,26 @@ public sealed class SqlServerBinaryWriteTests : FullIntegrationTestBase, IAsyncL
         rows[0].GetProperty("blob").GetString().Should().Be(Convert.ToBase64String(everyByte));
     }
 
+    /// <summary>
+    /// A NULL binds as an untyped DBNull, which SqlClient sends as nvarchar, and SQL Server has
+    /// no implicit nvarchar to binary conversion even for NULL: the write failed DATABASE_ERROR
+    /// ("Implicit conversion from data type nvarchar to binary is not allowed").
+    /// </summary>
+    [SkippableFact]
+    public async Task NullInput_ClearsABinaryColumn_OnInsertAndUpdate()
+    {
+        Skip.If(_db is null, "BIFROST_TEST_SQLSERVER not set");
+
+        await MutateAsync("""mutation { exhibits(insert: { id: 3, pair: null, blob: null, name: "none" }) }""");
+        await MutateAsync("""mutation { exhibits(update: { id: 2, pair: "3q0=", blob: "AQ==" }) }""");
+        (await StoredAsync())[2].Pair.Should().Equal(0xDE, 0xAD); // control: the row held bytes
+        await MutateAsync("""mutation { exhibits(update: { id: 2, pair: null, blob: null }) }""");
+
+        var stored = await StoredAsync();
+        stored[3].Should().Be(((byte[]?)null, (byte[]?)null));
+        stored[2].Should().Be(((byte[]?)null, (byte[]?)null));
+    }
+
     private async Task MutateAsync(string mutation)
     {
         var json = await QueryAsync(mutation);

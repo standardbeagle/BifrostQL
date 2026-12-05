@@ -99,12 +99,15 @@ namespace BifrostQL.Server
 
             var identity = userContext.Identity
                 ?? throw new InvalidOperationException("The user context carries no identity to call the user-context function with.");
+            // The model's configured user-audit-key, when the identity already carries it, is as
+            // much who the caller is as user_id: the function may not replace it.
+            var assertedKeys = UserContextFunction.AssertedIdentityKeys(target.Value.Config, userContext);
             var row = await UserContextFunction.InvokeAsync(
                 target.Value.Config, target.Value.ConnFactory, identity.Id, VerifiedEmail(identity, context.User),
-                cancellationToken);
+                cancellationToken, assertedKeys);
             if (row is null)
                 throw new UserContextRefusedException();
-            UserContextFunction.Apply(userContext, row);
+            UserContextFunction.Apply(userContext, row, assertedKeys);
         }
 
         /// <summary>

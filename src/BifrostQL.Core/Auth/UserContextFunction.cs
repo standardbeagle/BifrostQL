@@ -32,6 +32,18 @@ internal sealed class UserContextFunctionConfig
         Name = name;
     }
 
+    /// <summary>
+    /// The identity keys the declaring model itself configures, on top of the default ones in
+    /// <see cref="UserContextFunction.ReservedKeys"/>: its <c>user-audit-key</c>, the claim every
+    /// created-by/updated-by column and history actor is stamped from. The function may supply
+    /// such a key when the caller's identity carries none (the documented <c>person_id</c>
+    /// pattern), but never replace a value the identity already asserts
+    /// (<see cref="UserContextFunction.AssertedIdentityKeys"/>). Empty for a config parsed
+    /// without a model.
+    /// </summary>
+    public IReadOnlySet<string> ConfiguredIdentityKeys { get; private init; } =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The function's schema, exactly as configured (quoted, so case-sensitive on PostgreSQL).</summary>
     public string Schema { get; }
 
@@ -42,7 +54,14 @@ internal sealed class UserContextFunctionConfig
     public static UserContextFunctionConfig? FromModel(IDbModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        return Parse(model.GetMetadataValue(MetadataKeys.Security.UserContextFunction), model.Dialect);
+        var config = Parse(model.GetMetadataValue(MetadataKeys.Security.UserContextFunction), model.Dialect);
+        if (config is null)
+            return null;
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var auditKey = model.GetMetadataValue(MetadataKeys.Audit.UserKey);
+        if (!string.IsNullOrWhiteSpace(auditKey))
+            keys.Add(auditKey.Trim());
+        return new UserContextFunctionConfig(config.Schema, config.Name) { ConfiguredIdentityKeys = keys };
     }
 
     /// <summary>
@@ -136,23 +155,47 @@ internal static class UserContextFunction
     };
 
     /// <summary>
-    /// True for a key a function column may not write: a <see cref="ReservedKeys"/> entry, or a
-    /// key in the engine's own namespace (a leading <c>_</c>, or a <c>bifrost</c> prefix, which
+    /// True for a key a function column may not write: a <see cref="ReservedKeys"/> entry, one of
+    /// <paramref name="configured"/> (from <see cref="AssertedIdentityKeys"/>), or a key in the
+    /// engine's own namespace (a leading <c>_</c>, or a <c>bifrost</c> prefix, which
     /// covers <c>_bifrostProfile</c>, <c>bifrost:operation-id</c>, <c>bifrost.policy.engine-write</c>
     /// and the workflow and scrape markers). Case-insensitive, like the user context.
     /// </summary>
-    internal static bool IsReserved(string key)
+    internal static bool IsReserved(string key, IReadOnlySet<string>? configured = null)
         => ReservedKeys.Contains(key)
+           || (configured is not null && configured.Contains(key.Trim()))
            || key.StartsWith('_')
            || key.StartsWith("bifrost", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The declaring model's configured identity keys (<see cref="UserContextFunctionConfig.ConfiguredIdentityKeys"/>)
+    /// that <paramref name="userContext"/> already holds a non-null value under, from the identity
+    /// projection or the provider's claims. A function column under one of them would rewrite
+    /// the actor the deployment stamps writes with, so it is refused like a default reserved key.
+    /// </summary>
+    internal static IReadOnlySet<string> AssertedIdentityKeys(
+        UserContextFunctionConfig config, IReadOnlyDictionary<string, object?> userContext)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(userContext);
+        var asserted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in config.ConfiguredIdentityKeys)
+        {
+            if (userContext.TryGetValue(key, out var value) && value is not null)
+                asserted.Add(key);
+        }
+        return asserted;
+    }
+
+    /// <summary>
     /// Calls <paramref name="config"/> through <paramref name="factory"/>. Returns the single row
-    /// (column → value, NULL as null), or null when the function returned no row.
+    /// (column → value, NULL as null), or null when the function returned no row. A column under
+    /// <paramref name="assertedKeys"/> (<see cref="AssertedIdentityKeys"/>) is refused like a
+    /// reserved key, before any row is read and before the transaction commits.
     /// </summary>
     public static Task<IReadOnlyDictionary<string, object?>?> InvokeAsync(
         UserContextFunctionConfig config, IDbConnFactory factory, string userId, string? email,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlySet<string>? assertedKeys = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(factory);
@@ -160,7 +203,7 @@ internal static class UserContextFunction
             ?? throw BifrostErrorSink.ServerFault(WireMessage,
                 $"user-context-function {config}: the endpoint's dialect has no table-valued functions.", Site);
         return RunAsync(factory.GetConnection(), sql, factory.Dialect.ParameterPrefix, config.ToString(),
-            userId, email, cancellationToken);
+            userId, email, cancellationToken, assertedKeys);
     }
 
     /// <summary>
@@ -171,7 +214,8 @@ internal static class UserContextFunction
     /// </summary>
     internal static async Task<IReadOnlyDictionary<string, object?>?> RunAsync(
         DbConnection connection, string sql, string parameterPrefix, string functionName,
-        string userId, string? email, CancellationToken cancellationToken)
+        string userId, string? email, CancellationToken cancellationToken,
+        IReadOnlySet<string>? configuredReserved = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
@@ -197,7 +241,7 @@ internal static class UserContextFunction
                     names[i] = reader.GetName(i);
                     if (string.IsNullOrWhiteSpace(names[i]))
                         violation = $"column {i + 1} has no name";
-                    else if (IsReserved(names[i]))
+                    else if (IsReserved(names[i], configuredReserved))
                         violation = $"column '{names[i]}' names a reserved identity key";
                     else if (!seen.Add(names[i]))
                         violation = $"column '{names[i]}' appears twice (names compare case-insensitively)";
@@ -253,15 +297,17 @@ internal static class UserContextFunction
     /// string for engines without arrays); every other column replaces the provider-derived value
     /// of the same key, and a NULL column removes it (the identity mapper's rule for a missing
     /// tenant), so the security modules see no value rather than a stale provider one. A reserved
-    /// key throws: <see cref="RunAsync"/> refuses it first, this is the backstop.
+    /// key, one of <paramref name="configuredReserved"/> included, throws: <see cref="RunAsync"/>
+    /// refuses it first, this is the backstop.
     /// </summary>
-    public static void Apply(IDictionary<string, object?> userContext, IReadOnlyDictionary<string, object?> row)
+    public static void Apply(IDictionary<string, object?> userContext, IReadOnlyDictionary<string, object?> row,
+        IReadOnlySet<string>? configuredReserved = null)
     {
         ArgumentNullException.ThrowIfNull(userContext);
         ArgumentNullException.ThrowIfNull(row);
         foreach (var (key, value) in row)
         {
-            if (IsReserved(key))
+            if (IsReserved(key, configuredReserved))
                 throw new InvalidOperationException($"user-context-function column '{key}' names a reserved identity key.");
 
             if (string.Equals(key, MetadataKeys.Auth.DefaultRolesContextKey, StringComparison.OrdinalIgnoreCase))

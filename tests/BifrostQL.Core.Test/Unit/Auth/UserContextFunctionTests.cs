@@ -212,6 +212,24 @@ public sealed class UserContextFunctionTests
         context["user_id"].Should().Be("google|42");
     }
 
+    [Fact]
+    public void Apply_AColumnUnderAnAssertedConfiguredKey_Throws_AndKeepsTheClaim()
+    {
+        // user-audit-key: oid, and the token carries an oid claim: the backstop refuses a column
+        // that would replace it, even if the call itself let one through.
+        var context = ProviderContext();
+        context["oid"] = new[] { "oid-ann" };
+        var asserted = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "oid" };
+
+        var act = () => UserContextFunction.Apply(context, new Dictionary<string, object?> { ["OID"] = "someone-else" }, asserted);
+
+        act.Should().Throw<InvalidOperationException>();
+        context["oid"].Should().BeEquivalentTo(new[] { "oid-ann" });
+        // Control: without the asserted key the same column is an ordinary key.
+        UserContextFunction.Apply(context, new Dictionary<string, object?> { ["oid"] = "someone-else" });
+        context["oid"].Should().Be("someone-else");
+    }
+
     // ---- the call --------------------------------------------------------------------------
 
     private const string Function = "test.sign_in_context";

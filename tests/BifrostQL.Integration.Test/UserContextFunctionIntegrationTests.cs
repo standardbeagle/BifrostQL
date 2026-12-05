@@ -222,6 +222,52 @@ public sealed class UserContextFunctionIntegrationTests
             .Should().BeNull("a refused result does not commit the function's write");
     }
 
+    // The model stamps every created-by/updated-by column and history actor from the caller's
+    // `oid` claim (user-audit-key: oid). This function also returns an `oid` column.
+    private const string PgOidFunction =
+        """
+        CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
+        RETURNS TABLE (tenant_id text, oid text) LANGUAGE plpgsql VOLATILE AS $fn$
+        BEGIN
+          UPDATE people p SET auth_subject = p_subject WHERE p.email = p_email;
+          RETURN QUERY SELECT p.account_id, 'someone-else'::text FROM people p WHERE p.email = p_email;
+        END $fn$;
+        """;
+
+    private static readonly string[] PgOidAuditMetadata = PgMetadata.Append(":root { user-audit-key: oid }").ToArray();
+
+    [SkippableFact]
+    public async Task Postgres_AColumnReplacingTheConfiguredAuditKeysClaim_RefusesTheCaller_AndRollsBackTheBinding()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await PgAsync(PgOidFunction, PgOidAuditMetadata);
+
+        var (status, _) = await host.QueryAsync("{ memos { data { body } } }",
+            new Caller("google|ann", "ann@example.com", Roles: new[] { "token-role" }, Oid: "oid-ann"));
+
+        status.Should().Be(HttpStatusCode.Forbidden,
+            "the function may not replace the claim this deployment stamps the caller's writes with");
+        (await host.ScalarAsync("SELECT auth_subject FROM people WHERE email = 'ann@example.com'"))
+            .Should().BeNull("a refused result does not commit the function's write");
+    }
+
+    [SkippableFact]
+    public async Task Postgres_AColumnSupplyingTheConfiguredAuditKey_WhenTheIdentityHasNone_IsAccepted()
+    {
+        // Control, and the documented pattern: the function supplies the actor key the identity
+        // does not carry (return person_id, point user-audit-key at it).
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await PgAsync(PgOidFunction, PgOidAuditMetadata);
+
+        var (status, body) = await host.QueryAsync("{ memos { data { body } } }",
+            new Caller("google|ann", "ann@example.com", Roles: new[] { "token-role" }));
+
+        status.Should().Be(HttpStatusCode.OK, body.RootElement.GetRawText());
+        Bodies(body, "memos").Should().Equal("memo");
+        (await host.ScalarAsync("SELECT auth_subject FROM people WHERE email = 'ann@example.com'"))
+            .Should().Be("google|ann");
+    }
+
     [SkippableFact]
     public async Task Postgres_NoRow_RollsBackWhatTheFunctionWrote()
     {
@@ -366,7 +412,8 @@ public sealed class UserContextFunctionIntegrationTests
     // ---- helpers ---------------------------------------------------------------------------
 
     private sealed record Caller(
-        string Subject, string Email, string? Tenant = null, string[]? Roles = null, string? EmailVerified = null);
+        string Subject, string Email, string? Tenant = null, string[]? Roles = null, string? EmailVerified = null,
+        string? Oid = null);
 
     private static ClaimsPrincipal Principal(Caller caller)
     {
@@ -379,6 +426,8 @@ public sealed class UserContextFunctionIntegrationTests
             claims.Add(new Claim("email_verified", caller.EmailVerified));
         if (caller.Tenant is not null)
             claims.Add(new Claim(LocalAuthClaims.Tenant, caller.Tenant));
+        if (caller.Oid is not null)
+            claims.Add(new Claim("oid", caller.Oid));
         foreach (var role in caller.Roles ?? Array.Empty<string>())
             claims.Add(new Claim(ClaimTypes.Role, role));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
@@ -514,7 +563,8 @@ public sealed class UserContextFunctionIntegrationTests
                                 headers["X-Test-Email"].ToString(),
                                 headers.TryGetValue("X-Test-Tenant", out var tenant) ? tenant.ToString() : null,
                                 headers["X-Test-Role"].Select(r => r!).ToArray(),
-                                headers.TryGetValue("X-Test-Email-Verified", out var verified) ? verified.ToString() : null));
+                                headers.TryGetValue("X-Test-Email-Verified", out var verified) ? verified.ToString() : null,
+                                headers.TryGetValue("X-Test-Oid", out var oid) ? oid.ToString() : null));
                         }
                         return next(context);
                     });
@@ -534,6 +584,8 @@ public sealed class UserContextFunctionIntegrationTests
                 request.Headers.Add("X-Test-Tenant", caller.Tenant);
             if (caller.EmailVerified is not null)
                 request.Headers.Add("X-Test-Email-Verified", caller.EmailVerified);
+            if (caller.Oid is not null)
+                request.Headers.Add("X-Test-Oid", caller.Oid);
             foreach (var role in caller.Roles ?? Array.Empty<string>())
                 request.Headers.Add("X-Test-Role", role);
             using var response = await _client.SendAsync(request);

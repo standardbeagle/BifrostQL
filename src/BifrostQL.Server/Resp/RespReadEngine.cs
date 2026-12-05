@@ -374,6 +374,58 @@ namespace BifrostQL.Server.Resp
                 var token = KeyToken(pkColumn, keys[i].KeyValues[0]);
                 results[i] = token is not null && byKey.TryGetValue(token, out var row) ? row : null;
             }
+
+            await ResolveUnmatchedByKeyAsync(
+                executor, keys, indices, table, new[] { pkColumn }, result.Rows.Count, userContext, endpoint, results, cancellationToken);
+        }
+
+        /// <summary>
+        /// A batch maps returned rows back to requested keys by a canonical token, which is exact
+        /// for integer and decimal keys. Any other key type is compared by the DATABASE under its
+        /// own rules (collation, uniqueidentifier and datetime parsing), and those can equate values
+        /// whose invariant strings differ: <c>ALICE</c> and <c>alice</c> under a case-insensitive
+        /// collation, a GUID in upper and lower case, <c>2024-01-01</c> and a datetime. The batch
+        /// fetched such a row but could not tell which key asked for it, so MGET answered nil where
+        /// GET answered the row. A requested key left unmatched while the batch returned rows is
+        /// therefore read alone, through the same single-key read GET uses, so the database decides.
+        /// A batch that returned nothing has nothing a key could have matched, and costs no more.
+        /// </summary>
+        private static async Task ResolveUnmatchedByKeyAsync(
+            IQueryIntentExecutor executor,
+            IReadOnlyList<RespKey> keys,
+            List<int> indices,
+            IDbTable table,
+            IReadOnlyList<ColumnDto> keyColumns,
+            int batchRowCount,
+            IDictionary<string, object?> userContext,
+            string? endpoint,
+            IReadOnlyDictionary<string, object?>?[] results,
+            CancellationToken cancellationToken)
+        {
+            if (batchRowCount == 0 || keyColumns.All(c => ClassifyKeyColumn(c) != KeyColumnKind.Other))
+                return;
+
+            var resolved = new Dictionary<string, IReadOnlyDictionary<string, object?>?>(StringComparer.Ordinal);
+            foreach (var i in indices)
+            {
+                if (results[i] is not null)
+                    continue;
+                // Identical requested keys share one read.
+                var token = CompositeKeyToken(keyColumns, keys[i].KeyValues);
+                if (token is not null && resolved.TryGetValue(token, out var known))
+                {
+                    results[i] = known;
+                    continue;
+                }
+
+                var query = BuildRowQuery(table);
+                query.Filter = TableFilter.FromPrimaryKey(keys[i].KeyValues, keyColumns, table);
+                query.Limit = 1;
+                var single = await executor.ExecuteAsync(NewIntent(query, userContext, endpoint), cancellationToken);
+                results[i] = single.Rows.Count > 0 ? single.Rows[0] : null;
+                if (token is not null)
+                    resolved[token] = results[i];
+            }
         }
 
         /// <summary>
@@ -432,6 +484,9 @@ namespace BifrostQL.Server.Resp
                 var token = CompositeKeyToken(keyColumns, keys[i].KeyValues);
                 results[i] = token is not null && byToken.TryGetValue(token, out var row) ? row : null;
             }
+
+            await ResolveUnmatchedByKeyAsync(
+                executor, keys, indices, table, keyColumns, result.Rows.Count, userContext, endpoint, results, cancellationToken);
         }
 
         /// <summary>

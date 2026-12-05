@@ -5,6 +5,16 @@ import type {
   CompoundFilter,
 } from '../types';
 import { assertFilterOperator, assertGraphqlName } from './graphql-identifiers';
+import { buildSelection, type SelectionEntry } from './selection';
+
+export { buildSelection, buildSelectionSet } from './selection';
+export type {
+  SelectionArgument,
+  SelectionEntry,
+  SelectionField,
+  SelectionResult,
+  SelectionVariable,
+} from './selection';
 
 function isCompoundFilter(filter: AdvancedFilter): filter is CompoundFilter {
   return '_and' in filter || '_or' in filter;
@@ -134,54 +144,47 @@ function buildPaginationArgs(limit?: number, offset?: number): string {
   return parts.join(', ');
 }
 
-type SelectionTree = Map<string, SelectionTree | null>;
+/**
+ * The argument list of a table (or child collection) field: the filter
+ * variable, sort enums and integer pagination, in that order. Empty when
+ * none is set.
+ *
+ * @internal Shared by the root and drill builders.
+ */
+export function tableFieldArguments(options: {
+  filterVariable?: string;
+  sort?: readonly SortOption[];
+  pagination?: { limit?: number; offset?: number };
+}): string {
+  const args: string[] = [];
+  if (options.filterVariable !== undefined) {
+    assertGraphqlName(options.filterVariable, 'variable');
+    args.push(`filter: $${options.filterVariable}`);
+  }
+  if (options.sort && options.sort.length > 0) {
+    args.push(buildSortArgs(options.sort));
+  }
+  if (options.pagination) {
+    const pag = buildPaginationArgs(
+      options.pagination.limit,
+      options.pagination.offset,
+    );
+    if (pag) args.push(pag);
+  }
+  return args.length > 0 ? `(${args.join(', ')})` : '';
+}
 
 /**
- * Turn field paths into a selection set. A plain name selects a column; a
- * dotted path (`client.name`, `_can.update`) selects through a related
- * object, so `['id', 'client.name', 'client.city']` becomes
- * `id client { name city }`. Every segment must be a GraphQL name, so a
- * path can never add text of its own to the document.
+ * {@link QueryOptions} whose `fields` may also hold `SelectionField` entries:
+ * aliases, field arguments and nested selections (see `buildSelection`).
  */
-export function buildSelectionSet(
-  fields: readonly string[],
-  indent = '      ',
-): string {
-  const root: SelectionTree = new Map();
-  for (const path of fields) {
-    const segments = path.split('.');
-    let node = root;
-    segments.forEach((segment, i) => {
-      assertGraphqlName(segment, 'selection field');
-      const leaf = i === segments.length - 1;
-      const existing = node.get(segment);
-      if (leaf) {
-        if (existing) {
-          throw new Error(
-            `Invalid GraphQL selection: "${segments.slice(0, i + 1).join('.')}" is selected both as a field and as a nested selection.`,
-          );
-        }
-        if (existing === undefined) node.set(segment, null);
-        return;
-      }
-      if (existing === null) {
-        throw new Error(
-          `Invalid GraphQL selection: "${segments.slice(0, i + 1).join('.')}" is selected both as a field and as a nested selection.`,
-        );
-      }
-      let child = existing;
-      if (!child) {
-        child = new Map();
-        node.set(segment, child);
-      }
-      node = child;
-    });
-  }
-  const emit = (tree: SelectionTree): string[] =>
-    [...tree].map(([name, sub]) =>
-      sub ? `${name} { ${emit(sub).join(' ')} }` : name,
-    );
-  return emit(root).join(`\n${indent}`);
+export interface TableQueryOptions extends Omit<QueryOptions, 'fields'> {
+  fields?: readonly SelectionEntry[];
+}
+
+/** @internal The `query (...) ` head declaring `definitions`, or nothing. */
+export function operationHead(definitions: readonly string[]): string {
+  return definitions.length > 0 ? `query (${definitions.join(', ')}) ` : '';
 }
 
 /** A GraphQL document plus the variables it declares. */
@@ -224,7 +227,7 @@ export interface GraphqlRequest {
  */
 export function buildGraphqlQuery(
   table: string,
-  options: QueryOptions = {},
+  options: TableQueryOptions = {},
 ): GraphqlRequest {
   const { filter, sort, pagination, fields } = options;
   assertGraphqlName(table, 'table');
@@ -233,25 +236,21 @@ export function buildGraphqlQuery(
   const hasFilter =
     filterInput !== undefined && Object.keys(filterInput).length > 0;
 
-  const args: string[] = [];
-  if (hasFilter) args.push('filter: $filter');
-  if (sort && sort.length > 0) args.push(buildSortArgs(sort));
-  if (pagination) {
-    const pag = buildPaginationArgs(pagination.limit, pagination.offset);
-    if (pag) args.push(pag);
-  }
-
-  const argStr = args.length > 0 ? `(${args.join(', ')})` : '';
-  const head = hasFilter
-    ? `query ($filter: ${tableFilterTypeName(table)}) `
-    : '';
+  const argStr = tableFieldArguments({
+    filterVariable: hasFilter ? 'filter' : undefined,
+    sort,
+    pagination,
+  });
+  const definitions = hasFilter
+    ? [`$filter: ${tableFilterTypeName(table)}`]
+    : [];
   const variables: Record<string, unknown> = hasFilter
     ? { filter: filterInput }
     : {};
 
   if (!fields || fields.length === 0) {
     return {
-      query: `${head}{
+      query: `${operationHead(definitions)}{
   ${table}${argStr} {
     total
   }
@@ -260,14 +259,16 @@ export function buildGraphqlQuery(
     };
   }
 
-  const fieldStr = buildSelectionSet(fields);
+  const selection = buildSelection(fields, '      ', ['filter']);
+  definitions.push(...selection.variableDefinitions);
+  Object.assign(variables, selection.variables);
 
   return {
-    query: `${head}{
+    query: `${operationHead(definitions)}{
   ${table}${argStr} {
     total
     data {
-      ${fieldStr}
+      ${selection.text}
     }
   }
 }`,

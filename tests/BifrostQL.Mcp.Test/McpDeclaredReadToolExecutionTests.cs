@@ -138,7 +138,7 @@ namespace BifrostQL.Mcp.Test
         }
 
         [Fact]
-        public async Task AggregateInclude_CorrelatesToTheRequestedRow_AndNoRelatedRowsIsNull()
+        public async Task AggregateInclude_CorrelatesToTheRequestedRow_AndNoRelatedRowsCountsZeroWithANullSum()
         {
             var (other, _) = await CallAsync(AggregateDocument, "get_customer_order_summary", 2);
             var otherData = other.StructuredContent!.Value.GetProperty("data");
@@ -149,6 +149,8 @@ namespace BifrostQL.Mcp.Test
             var noneData = none.StructuredContent!.Value.GetProperty("data");
             noneData.GetProperty("openOrders_sum").ValueKind.Should().Be(JsonValueKind.Null,
                 "a customer with no orders has no value to aggregate, as on GraphQL _agg");
+            noneData.GetProperty("openOrders_count").GetRawText().Should().Be("0",
+                "a count of no rows is 0, as on GraphQL _agg");
         }
 
         [Fact]

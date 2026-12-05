@@ -65,7 +65,8 @@ public sealed class AggregateRowResultFormTests : IAsyncLifetime
                 FOREIGN KEY (ledger_id) REFERENCES ledgers(id)
             )
             """);
-        await Exec("INSERT INTO ledgers(id, name) VALUES (1, 'wide')");
+        // Ledger 2 has no lines.
+        await Exec("INSERT INTO ledgers(id, name) VALUES (1, 'wide'), (2, 'empty')");
         // 2^53 + 1 is the first integer a double cannot hold; the sum
         // 9007199254740995 rounds to ...996 through a double.
         await Exec(
@@ -115,6 +116,33 @@ public sealed class AggregateRowResultFormTests : IAsyncLifetime
 
         row.GetProperty("n").ValueKind.Should().Be(JsonValueKind.Number);
         row.GetProperty("n").GetRawText().Should().Be("2");
+    }
+
+    /// <summary>
+    /// A parent with no related rows has no group row in the aggregate statement (it joins with
+    /// INNER JOIN). Its <c>Count</c> was read as null; COUNT of nothing is 0. Sum of nothing
+    /// stays null, the control that the empty parent was reached.
+    /// </summary>
+    [Fact]
+    public async Task CountOverNoRelatedRows_IsZero_AndSumIsNull()
+    {
+        var schema = DbSchema.FromModel(_model);
+        var execution = await new DocumentExecuter().ExecuteAsync(options =>
+        {
+            options.Schema = schema;
+            options.Query = "{ ledgers(sort: [id_asc]) { data { id n: _agg(value: { ledger_lines: { column: id } } operation: Count) total: _agg(value: { ledger_lines: { column: ratio } } operation: Sum) } } }";
+            options.Extensions = new Inputs(new Dictionary<string, object?>
+            {
+                ["connFactory"] = new SqliteDbConnFactory(ConnString),
+                ["model"] = _model,
+                ["tableReaderFactory"] = new SqlExecutionManager(_model, schema, BifrostQL.Core.Modules.NullQueryTransformerService.Instance),
+            });
+        });
+
+        execution.Errors.Should().BeNullOrEmpty();
+        using var doc = JsonDocument.Parse(new GraphQLSerializer().Serialize(execution));
+        doc.RootElement.GetProperty("data").GetProperty("ledgers").GetProperty("data").GetRawText()
+            .Should().Be("""[{"id":1,"n":2,"total":7.5},{"id":2,"n":0,"total":null}]""");
     }
 
     [Fact]

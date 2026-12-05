@@ -72,6 +72,13 @@ namespace BifrostQL.Core.QueryModel
         public AggregateOperationType? AggregateType { get; init; }
 
         /// <summary>
+        /// The value for a parent row with no related rows. The aggregate statement joins with
+        /// INNER JOIN, so such a parent has no group row: <c>Count</c> of nothing is 0, as SQL's
+        /// own <c>COUNT</c> is; <c>Sum</c>, <c>Avg</c>, <c>Min</c> and <c>Max</c> of nothing are null.
+        /// </summary>
+        public object? NoRowsValue => AggregateType == AggregateOperationType.Count ? 0 : null;
+
+        /// <summary>
         /// The wire form of this aggregate's values on the GraphQL <c>_agg</c> field
         /// (<c>Int</c>, <c>Decimal</c> or <c>Float</c>, from
         /// <see cref="AggregateSurface.RowAggregateScalar"/>); the reader coerces each

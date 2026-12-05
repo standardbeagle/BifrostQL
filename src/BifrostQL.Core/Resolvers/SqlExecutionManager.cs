@@ -881,7 +881,7 @@ namespace BifrostQL.Core.Resolvers
         /// Each aggregate ran as its own result set (<c>srcId</c> plus the value, grouped
         /// per parent row); it is matched to the root row by the column it joined on, the
         /// same correlation the GraphQL <c>_agg</c> reader uses. A row with no related rows
-        /// gets null, as on <c>_agg</c>. Without this the statement ran and its value was
+        /// gets <see cref="GqlAggregateColumn.NoRowsValue"/>, as on <c>_agg</c>. Without this the statement ran and its value was
         /// dropped, so an intent caller (MCP declared aggregate includes) never saw it.
         /// </summary>
         private static void FlattenAggregateColumns(
@@ -904,7 +904,8 @@ namespace BifrostQL.Core.Resolvers
                 for (var i = 0; i < rows.Count && i < tableData.data.Count; i++)
                 {
                     var parentKey = tableData.data[i][parentKeyIndex];
-                    var value = ReaderEnum.DbConvert(byParent.First(new[] { parentKey })?[valueIndex]);
+                    var group = byParent.First(new[] { parentKey });
+                    var value = group is null ? aggregate.NoRowsValue : ReaderEnum.DbConvert(group[valueIndex]);
                     ((Dictionary<string, object?>)rows[i])[aggregate.FinalColumnGraphQlName] =
                         aggregate.ResultScalar is { } resultScalar
                             ? Schema.AggregateNumberGraphType.Coerce(value, resultScalar)

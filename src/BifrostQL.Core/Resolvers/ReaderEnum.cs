@@ -158,7 +158,8 @@ namespace BifrostQL.Core.Resolvers
                         $"Aggregate correlation column '{aggregate.ParentKeyColumnDbName}' is not present in the base result set for {level.Alias}:{level.GraphQlName}.");
                 var parentKeyValue = table.data[row][parentKeyIndex];
                 var aggregateIndex = GetAggregateIndex(aggregate.SqlKey!, tableData, keyIndex);
-                var value = aggregateIndex.First(new[] { parentKeyValue })?[valueIndex];
+                var group = aggregateIndex.First(new[] { parentKeyValue });
+                var value = group is null ? aggregate.NoRowsValue : group[valueIndex];
                 // Route through the single DbConvert choke point so an all-NULL
                 // SUM/MIN/etc (DBNull) becomes null and does not break GraphQL scalar
                 // serialization — the same conversion ReadPerParentTotal relies on.

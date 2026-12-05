@@ -22,6 +22,19 @@ describe('public export helpers', () => {
     expect(publicApi.useDbSchema).toBe(useDbSchema);
   });
 
+  it('exports the delta save: buildDeltaMutation, buildDeltaVariables and useBifrostDelta', () => {
+    expect(publicApi.buildDeltaMutation('lines')).toBe(
+      'mutation Delta($delta: lines_delta) { lines(delta: $delta) }',
+    );
+    expect(
+      publicApi.buildDeltaVariables({ deleted: [{ a: 0, b: 1, c: 2 }] }, [
+        'a',
+        'b',
+      ]),
+    ).toEqual({ delta: { deleted: [{ a: 0, b: 1 }] } });
+    expect(typeof publicApi.useBifrostDelta).toBe('function');
+  });
+
   it('exports neutralizeFormula', () => {
     expect(publicApi.neutralizeFormula('=1+1')).toBe("'=1+1");
   });

@@ -1,0 +1,53 @@
+{
+  "table": "lines",
+  "primaryKeys": ["order_id", "line_no"],
+  "mixed": {
+    "delta": {
+      "deleted": [{ "order_id": 1, "line_no": 1, "note": "one-one" }],
+      "inserted": [{ "order_id": 2, "line_no": 0, "note": "new" }],
+      "updated": [{ "order_id": 1, "line_no": 0, "note": "renamed" }]
+    },
+    "request": {
+      "query": "mutation Delta($delta: lines_delta) { lines(delta: $delta) }",
+      "variables": {
+        "delta": {
+          "inserted": [{ "order_id": 2, "line_no": 0, "note": "new" }],
+          "updated": [{ "order_id": 1, "line_no": 0, "note": "renamed" }],
+          "deleted": [{ "order_id": 1, "line_no": 1 }]
+        }
+      }
+    },
+    "reply": { "data": { "lines": 3 } }
+  },
+  "failing": {
+    "delta": {
+      "inserted": [
+        { "order_id": 3, "line_no": 0, "note": "new" },
+        { "order_id": 1, "line_no": 2, "note": "duplicate key" }
+      ],
+      "updated": [{ "order_id": 1, "line_no": 0, "note": "renamed" }]
+    },
+    "request": {
+      "query": "mutation Delta($delta: lines_delta) { lines(delta: $delta) }",
+      "variables": {
+        "delta": {
+          "inserted": [
+            { "order_id": 3, "line_no": 0, "note": "new" },
+            { "order_id": 1, "line_no": 2, "note": "duplicate key" }
+          ],
+          "updated": [{ "order_id": 1, "line_no": 0, "note": "renamed" }]
+        }
+      }
+    },
+    "reply": {
+      "data": { "lines": null },
+      "errors": [
+        {
+          "message": "the server's refusal",
+          "path": ["lines"],
+          "extensions": { "code": "CONFLICT", "actionIndex": 1 }
+        }
+      ]
+    }
+  }
+}

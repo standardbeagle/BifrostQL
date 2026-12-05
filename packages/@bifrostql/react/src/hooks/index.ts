@@ -40,6 +40,8 @@ export type {
   BatchResult,
   UseBifrostBatchOptions,
 } from './use-bifrost-batch';
+export { useBifrostDelta } from './use-bifrost-delta';
+export type { UseBifrostDeltaOptions } from './use-bifrost-delta';
 export { useBifrostTable } from './use-bifrost-table';
 export type {
   AggregateFn,

@@ -54,6 +54,7 @@ export {
   useBifrostDiff,
   useBifrostBatch,
   BatchError,
+  useBifrostDelta,
   useBifrostTable,
 } from './hooks';
 export type {
@@ -81,6 +82,7 @@ export type {
   BatchProgress,
   BatchResult,
   UseBifrostBatchOptions,
+  UseBifrostDeltaOptions,
   AggregateFn,
   AggregateFormat,
   AggregateConfig,
@@ -157,6 +159,8 @@ export {
   buildUpdateMutation,
   buildUpsertMutation,
   buildDeleteMutation,
+  buildDeltaMutation,
+  buildDeltaVariables,
   createCrudHelpers,
   diff,
   detectConflicts,
@@ -185,6 +189,8 @@ export type {
   WriteMode,
   GraphqlRequest,
   MutationType,
+  DeltaDocument,
+  DeltaRow,
   DiffStrategy,
   DiffResult,
   UrlTableState,

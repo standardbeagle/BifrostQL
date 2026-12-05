@@ -145,6 +145,19 @@ the call-site update it requires.
   `DbSchemaJoin`, `DbSchemaManyToManyJoin`, `DbSchemaIndex` and
   `DbSchemaMetadataEntry`, typed field by field from the server's
   `dbTableSchema` SDL (`primaryKeys` nullable; `min`/`max`/`step` strings).
+- **`useBifrostDelta`, `buildDeltaMutation` and `buildDeltaVariables`: the
+  collection-diff save.** `useBifrostDelta(table, { primaryKeys })` sends
+  `{ inserted, updated, deleted }` as one `<table>(delta: <table>_delta)`
+  mutation, the document `@standardbeagle/edit-db` sends. The server applies
+  it in one transaction and, at or above the table's `bulk-batch-threshold`,
+  as set-based statements, which `useBifrostBatch` does not. The hook is
+  `useBifrostMutation` underneath: the same `Idempotency-Key`, typed errors
+  and invalidation (default `[table]`). `buildDeltaVariables` refuses an
+  updated or deleted row missing any primary-key column (a key value of `0`
+  counts), reduces each deleted row to its key, and refuses a row with no
+  columns, before anything is sent. The server suite runs the bodies in
+  `src/hooks/__fixtures__/delta-wire-contract.json`
+  (`ReactDeltaWireContractTests`).
 - **Search through a to-one link.** A `searchFields` entry `link.column`
   (`['name', 'code', 'clients.name']`) matches the parent's column and is
   sent as `{ clients: { name: { _contains: term } } }` inside the search's

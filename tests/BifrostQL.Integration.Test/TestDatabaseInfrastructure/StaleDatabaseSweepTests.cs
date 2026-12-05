@@ -41,7 +41,11 @@ public sealed class StaleDatabaseSweepTests
         var deadPastGrace = Crafted(TimeSpan.FromMinutes(30), DeadPid, "sweep_dead_old");
         var deadInGrace = Crafted(TimeSpan.FromMinutes(2), DeadPid, "sweep_dead_new");
         var livePastHardLimit = Crafted(TimeSpan.FromHours(25), Environment.ProcessId, "sweep_live_expired");
-        var liveInHardLimit = Crafted(TimeSpan.FromHours(23), Environment.ProcessId, "sweep_live");
+        // Created now, not backdated: the release tier runs a test process per TFM against the
+        // same server, and their own sweeps judge this name with the real liveness probe, which
+        // (rightly) calls a database older than its owner process dead. A backdated "live" name
+        // was dropped by the other TFM's sweep, so it only looked live to this one.
+        var liveInHardLimit = Crafted(TimeSpan.Zero, Environment.ProcessId, "sweep_live");
         var foreign = $"bftx_sweep_{Guid.NewGuid():N}"[..30];
         var freshLegacy = $"bifrost_test_{Guid.NewGuid():N}";
         var all = new[] { deadPastGrace, deadInGrace, livePastHardLimit, liveInHardLimit, foreign, freshLegacy };
@@ -53,7 +57,10 @@ public sealed class StaleDatabaseSweepTests
             var result = await StaleDatabaseSweep.RunAsync(engine, master!, new StaleDatabasePolicy(), now, OwnerAlive);
 
             result.Failed.Should().BeEmpty();
-            result.Dropped.Should().Contain(new[] { deadPastGrace, livePastHardLimit });
+            // Not "result.Dropped contains them": a concurrent test process's own sweep (same
+            // policy) may drop the dead and expired names first, and then this sweep never sees
+            // them. That they are gone is asserted on the listing below; that this sweep
+            // decides them right is pinned by the policy's unit tests.
             result.Dropped.Should().NotContain(new[] { deadInGrace, liveInHardLimit, foreign, freshLegacy });
 
             var left = (await StaleDatabaseSweep.ListAsync(engine, master!)).Select(d => d.Name).ToHashSet();

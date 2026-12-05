@@ -556,7 +556,7 @@ namespace BifrostQL.Core.QueryModel
                     : table.ColumnLookup.TryGetValue(ColumnName, out var byDb) ? byDb
                     : throw new BifrostExecutionError(
                         $"Filter references unknown column '{ColumnName}' on table '{TableName}'.");
-                var leaf = GetSingleFilterParameterized(dialect, parameters, alias ?? TableName, column.DbName, Next.RelationName, Next.Value, column.DataType);
+                var leaf = GetSingleFilterParameterized(dialect, parameters, alias ?? TableName, column.DbName, Next.RelationName, Next.Value, column.ParameterDataType);
                 return new FilterParts("", leaf.Sql, leaf.Parameters.ToList());
             }
 
@@ -789,7 +789,7 @@ namespace BifrostQL.Core.QueryModel
                         }
                         else
                         {
-                            var filterResult = GetSingleFilterParameterized(dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, filter.Next!.RelationName, filter.Next.Value, parentColumn.DataType);
+                            var filterResult = GetSingleFilterParameterized(dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, filter.Next!.RelationName, filter.Next.Value, parentColumn.ParameterDataType);
                             return (
                                 RelationshipSubquery(link, dialect, scope.Joins, new[] { filterResult.Sql, scope.Where }),
                                 filterResult.Parameters.Concat(scope.Parameters).ToList());
@@ -836,7 +836,7 @@ namespace BifrostQL.Core.QueryModel
                 // render correctly and receive dialect casts (see ResolveRelationshipColumn).
                 var parentColumn = ResolveRelationshipColumn(link, filter.ColumnName);
                 return GetSingleFilterParameterized(
-                    dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, rel.RelationName, rel.Value, parentColumn.DataType);
+                    dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, rel.RelationName, rel.Value, parentColumn.ParameterDataType);
             }
 
             throw new BifrostExecutionError(

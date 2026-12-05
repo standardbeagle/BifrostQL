@@ -58,6 +58,22 @@ namespace BifrostQL.Core.Model
         public string EffectiveDataType => GetMetadataValue(MetadataKeys.DataType.Type) ?? DataType;
 
         /// <summary>
+        /// The quoted, schema-qualified name of a PostgreSQL user-defined column type (an enum, a
+        /// domain over one, a composite), such as <c>"public"."order_side"</c>, read from
+        /// <c>udt_schema</c>/<c>udt_name</c> when <see cref="DataType"/> is <c>USER-DEFINED</c>.
+        /// Null for every other column and on every other engine.
+        /// </summary>
+        public string? UserDefinedTypeName { get; init; }
+
+        /// <summary>
+        /// The type a parameter written to or compared with this column is cast to:
+        /// <see cref="UserDefinedTypeName"/> when there is one, so a text value reaches an enum
+        /// column as that enum, otherwise <see cref="DataType"/>. Pass it wherever SQL renders a
+        /// parameter for this column (<see cref="QueryModel.ISqlDialect.CastParameterReference"/>).
+        /// </summary>
+        public string ParameterDataType => UserDefinedTypeName ?? DataType;
+
+        /// <summary>
         /// Declared maximum length in characters (character types) or bytes (binary
         /// types), from INFORMATION_SCHEMA CHARACTER_MAXIMUM_LENGTH or the SQLite
         /// declared type. Null for unbounded (MAX/text/blob) and non-length types.
@@ -137,6 +153,7 @@ namespace BifrostQL.Core.Model
                 NormalizedName = NormalizeColumn(column),
                 ColumnRef = columnRef,
                  DataType = ResolveDataType(reader),
+                UserDefinedTypeName = ResolveUserDefinedTypeName(reader),
                 // INFORMATION_SCHEMA facts the readers already select. SQL Server
                 // reports -1 for MAX types and MySQL reports lengths beyond
                 // int.MaxValue for LONGTEXT/LONGBLOB; both mean "unbounded" → null.
@@ -182,6 +199,19 @@ namespace BifrostQL.Core.Model
                 "uuid" => "uuid[]",
                 _ => dataType,
             };
+        }
+
+        // PostgreSQL's information_schema reports an enum (or other user-defined) column as
+        // data_type 'USER-DEFINED'; its real type is udt_schema.udt_name. Quoted here, once, so the
+        // dialect can cast to it.
+        private static string? ResolveUserDefinedTypeName(IDataReader reader)
+        {
+            if (!string.Equals((string)reader["DATA_TYPE"], "USER-DEFINED", StringComparison.OrdinalIgnoreCase)
+                || !HasColumn(reader, "UDT_SCHEMA") || !HasColumn(reader, "UDT_NAME")
+                || reader.IsDBNull(reader.GetOrdinal("UDT_SCHEMA")) || reader.IsDBNull(reader.GetOrdinal("UDT_NAME")))
+                return null;
+            static string Quote(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+            return $"{Quote((string)reader["UDT_SCHEMA"])}.{Quote((string)reader["UDT_NAME"])}";
         }
 
         private static bool HasColumn(IDataReader reader, string name)

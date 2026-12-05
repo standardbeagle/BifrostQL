@@ -105,7 +105,7 @@ internal static class SelfDenyGuard
             var column = dialect.EscapeIdentifier(_rule.Column.DbName);
             var uid = parameters.AddParameter(_rule.UserId);
             var own = $"({column} IS NOT NULL AND {column} = " +
-                      $"{DbParameterBinder.ComparisonPlaceholder(dialect, uid.Name, _rule.Column.DataType, _rule.UserId)})";
+                      $"{DbParameterBinder.ComparisonPlaceholder(dialect, uid.Name, _rule.Column.ParameterDataType, _rule.UserId)})";
             var protectedFields = _wroteDeniedColumn || _deniedColumns.Count == 0
                 ? "1 = 1"
                 : string.Join(" OR ", _deniedColumns.Select(c => $"{dialect.EscapeIdentifier(c.DbName)} IS NOT NULL"));

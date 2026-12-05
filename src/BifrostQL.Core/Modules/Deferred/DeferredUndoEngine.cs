@@ -360,7 +360,7 @@ public sealed class DeferredUndoEngine
         var predicates = new List<string>();
         foreach (var column in table.KeyColumns)
         {
-            predicates.Add($"{d.EscapeIdentifier(column.ColumnName)}={DbParameterBinder.ComparisonPlaceholder(d, "@" + column.ColumnName, column.DataType, key[column.ColumnName])}");
+            predicates.Add($"{d.EscapeIdentifier(column.ColumnName)}={DbParameterBinder.ComparisonPlaceholder(d, "@" + column.ColumnName, column.ParameterDataType, key[column.ColumnName])}");
             Add(command, "@" + column.ColumnName, key[column.ColumnName]);
         }
         command.CommandText = $"SELECT * FROM {d.TableReference(table.TableSchema, table.DbName)} WHERE {string.Join(" AND ", predicates)}";
@@ -420,7 +420,7 @@ public sealed class DeferredUndoEngine
                     break;
                 }
                 var name = $"@ref{i}";
-                predicates.Add($"{d.EscapeIdentifier(link.ChildIds[i].ColumnName)}={DbParameterBinder.ComparisonPlaceholder(d, name, link.ChildIds[i].DataType, value)}");
+                predicates.Add($"{d.EscapeIdentifier(link.ChildIds[i].ColumnName)}={DbParameterBinder.ComparisonPlaceholder(d, name, link.ChildIds[i].ParameterDataType, value)}");
                 Add(command, name, value);
             }
             if (nullReference)

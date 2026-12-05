@@ -146,6 +146,13 @@ public sealed class PostgresDialect : StandardConcatDialectBase
         if (string.IsNullOrWhiteSpace(dataType))
             return placeholder;
 
+        // A user-defined column type (ColumnDto.ParameterDataType: an enum such as
+        // "public"."order_side", already quoted from the catalog). Postgres has no implicit
+        // cast from a text parameter to an enum, so without this the write fails with
+        // "column is of type order_side but expression is of type text".
+        if (dataType[0] == '"')
+            return $"{placeholder}::{dataType}";
+
         var t = StringNormalizer.NormalizeType(dataType);
         return NeedsParameterCast(t) ? $"{placeholder}::{t}" : placeholder;
     }

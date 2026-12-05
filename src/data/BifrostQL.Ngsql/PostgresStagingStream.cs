@@ -68,12 +68,16 @@ internal static class PostgresStagingStream
         }
     }
 
-    private static async Task WriteAsync(NpgsqlBinaryImporter importer, object? value, NpgsqlDbType type, CancellationToken ct)
+    private static async Task WriteAsync(NpgsqlBinaryImporter importer, object? value, NpgsqlDbType? type, CancellationToken ct)
     {
         if (value is null or DBNull)
             await importer.WriteNullAsync(ct);
+        else if (type is { } known)
+            await importer.WriteAsync(ToCopyValue(value, known), known, ct);
+        else if (value is string label)
+            await importer.WriteAsync(label, NpgsqlDbType.Text, ct);
         else
-            await importer.WriteAsync(ToCopyValue(value, type), type, ct);
+            throw new NotSupportedException("A non-text value for a staging column with no binary COPY type.");
     }
 
     /// <summary>
@@ -88,20 +92,29 @@ internal static class PostgresStagingStream
             ? uuid
             : value;
 
-    private static async Task<IReadOnlyList<NpgsqlDbType>?> ReadColumnTypesAsync(
+    /// <summary>
+    /// Each staging column's <see cref="NpgsqlDbType"/>, or null for a column Npgsql has none for,
+    /// such as a user-defined enum. A string goes to such a column as text: in binary COPY a value
+    /// carries no type, and an enum's binary input is its label, so the server checks it as it
+    /// would a literal (a label the type lacks is 22P02, and the load falls back). An enum column
+    /// returned null here before, which sent every bulk-sized batch with one to the chunked load,
+    /// whose text parameters PostgreSQL refuses for an enum column, and from there to the per-row
+    /// path. It holds whether or not Npgsql has loaded the type (a type created after the pool
+    /// opened has no name for it to write by).
+    /// </summary>
+    private static async Task<IReadOnlyList<NpgsqlDbType?>?> ReadColumnTypesAsync(
         NpgsqlConnection connection, string stage, IReadOnlyList<string> escapedColumns, CancellationToken ct)
     {
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = $"SELECT {string.Join(",", escapedColumns)} FROM {stage} LIMIT 0;";
         await using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SchemaOnly, ct);
         var schema = reader.GetColumnSchema();
-        var types = new NpgsqlDbType[schema.Count];
+        var types = new NpgsqlDbType?[schema.Count];
         for (var i = 0; i < schema.Count; i++)
         {
-            var npgsqlType = (schema[i] as NpgsqlDbColumn)?.NpgsqlDbType;
-            if (npgsqlType is null)
+            if (schema[i] is not NpgsqlDbColumn column)
                 return null;
-            types[i] = npgsqlType.Value;
+            types[i] = column.NpgsqlDbType;
         }
         return types;
     }

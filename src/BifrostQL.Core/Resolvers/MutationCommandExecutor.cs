@@ -304,7 +304,7 @@ namespace BifrostQL.Core.Resolvers
             var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
             var columnList = string.Join(",", columns.Select(dialect.EscapeIdentifier));
             var returning = string.Join(",", keyColumns.Select(dialect.EscapeIdentifier));
-            var columnTypes = columns.Select(c => table.ColumnLookup.TryGetValue(c, out var col) ? col.DataType : null).ToList();
+            var columnTypes = columns.Select(c => table.ColumnLookup.TryGetValue(c, out var col) ? col.ParameterDataType : null).ToList();
             var rowsPerStatement = Math.Max(1, parameterLimit / columns.Count);
 
             var keys = new object?[rows.Count];

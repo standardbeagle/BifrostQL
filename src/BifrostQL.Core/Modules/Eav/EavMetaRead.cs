@@ -151,7 +151,7 @@ internal sealed class EavMetaRead
     /// </summary>
     public string BindChunk(DbCommand command, IReadOnlyList<object> chunk)
     {
-        var fkDataType = MetaTable.ColumnLookup[Config.ForeignKeyColumn].DataType;
+        var fkDataType = MetaTable.ColumnLookup[Config.ForeignKeyColumn].ParameterDataType;
         var placeholders = new string[chunk.Count];
         for (var i = 0; i < chunk.Count; i++)
         {

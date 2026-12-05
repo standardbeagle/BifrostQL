@@ -154,7 +154,7 @@ public sealed class TreeSyncStateLoader
         IDbTable table, ColumnDto keyCol, object pk, DbConnection conn, CancellationToken cancellationToken)
     {
         var rows = await QueryAsync(table,
-            $"{_dialect.EscapeIdentifier(keyCol.ColumnName)} = {DbParameterBinder.ComparisonPlaceholder(_dialect, "@pk", keyCol.DataType, pk)}",
+            $"{_dialect.EscapeIdentifier(keyCol.ColumnName)} = {DbParameterBinder.ComparisonPlaceholder(_dialect, "@pk", keyCol.ParameterDataType, pk)}",
             new Dictionary<string, object?> { ["@pk"] = pk },
             conn, cancellationToken);
         return rows.Count > 0 ? rows[0] : null;
@@ -166,7 +166,7 @@ public sealed class TreeSyncStateLoader
         LinkConstantPredicate? predicate, DbConnection conn, CancellationToken cancellationToken)
     {
         var grouped = new Dictionary<ParentKey, List<Dictionary<string, object?>>>();
-        var fkDataType = childTable.ColumnLookup[fkColumn].DataType;
+        var fkDataType = childTable.ColumnLookup[fkColumn].ParameterDataType;
         for (var offset = 0; offset < parentPks.Count; offset += ParentKey.MaxKeysPerQuery)
         {
             var chunk = parentPks.Skip(offset).Take(ParentKey.MaxKeysPerQuery).ToList();
@@ -181,7 +181,7 @@ public sealed class TreeSyncStateLoader
             var where = $"{_dialect.EscapeIdentifier(fkColumn)} IN ({string.Join(", ", placeholders)})";
             if (predicate != null)
             {
-                where += $" AND {_dialect.EscapeIdentifier(predicate.Column.ColumnName)} = {DbParameterBinder.ComparisonPlaceholder(_dialect, "@disc", predicate.Column.DataType, predicate.Value)}";
+                where += $" AND {_dialect.EscapeIdentifier(predicate.Column.ColumnName)} = {DbParameterBinder.ComparisonPlaceholder(_dialect, "@disc", predicate.Column.ParameterDataType, predicate.Value)}";
                 parameters["@disc"] = predicate.Value;
             }
 

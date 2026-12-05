@@ -258,7 +258,7 @@ internal static class WriteScope
                 if (value is null)
                     return "NULL";
                 var param = parameters.AddParameter(value);
-                return DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.DataType, value);
+                return DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.ParameterDataType, value);
             }
             return dialect.EscapeIdentifier(column.DbName);
         };
@@ -323,7 +323,7 @@ internal static class WriteScope
         {
             var flag = parameters.AddParameter(true);
             sub.Append(" AND ").Append(alias).Append('.').Append(dialect.EscapeIdentifier(term.FlagColumn.DbName))
-                .Append(" = ").Append(DbParameterBinder.ComparisonPlaceholder(dialect, flag.Name, term.FlagColumn.DataType, true));
+                .Append(" = ").Append(DbParameterBinder.ComparisonPlaceholder(dialect, flag.Name, term.FlagColumn.ParameterDataType, true));
         }
         return $"{target} IN ({sub})";
     }
@@ -333,7 +333,7 @@ internal static class WriteScope
         var placeholders = values.Select(v =>
         {
             var p = parameters.AddParameter(v);
-            return DbParameterBinder.ComparisonPlaceholder(dialect, p.Name, column.DataType, v);
+            return DbParameterBinder.ComparisonPlaceholder(dialect, p.Name, column.ParameterDataType, v);
         }).ToList();
         return placeholders.Count == 1 ? $"= {placeholders[0]}" : $"IN ({string.Join(", ", placeholders)})";
     }

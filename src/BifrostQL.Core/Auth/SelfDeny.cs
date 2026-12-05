@@ -47,7 +47,7 @@ internal static class SelfDeny
             ? dialect.EscapeIdentifier(column.DbName)
             : $"{dialect.EscapeIdentifier(tableAlias)}.{dialect.EscapeIdentifier(column.DbName)}";
         var param = parameters.AddParameter(userId);
-        var placeholder = DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.DataType, userId);
+        var placeholder = DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.ParameterDataType, userId);
         return $"({columnRef} IS NULL OR {columnRef} <> {placeholder})";
     }
 
@@ -68,8 +68,8 @@ internal static class SelfDeny
         {
             var newValue = parameters.AddParameter(value);
             var uid = parameters.AddParameter(rule.UserId);
-            parts.Add($"({DbParameterBinder.ComparisonPlaceholder(dialect, newValue.Name, rule.Column.DataType, value)} <> " +
-                      $"{DbParameterBinder.ComparisonPlaceholder(dialect, uid.Name, rule.Column.DataType, rule.UserId)})");
+            parts.Add($"({DbParameterBinder.ComparisonPlaceholder(dialect, newValue.Name, rule.Column.ParameterDataType, value)} <> " +
+                      $"{DbParameterBinder.ComparisonPlaceholder(dialect, uid.Name, rule.Column.ParameterDataType, rule.UserId)})");
         }
         return parts.Count == 0 ? "1 = 1" : string.Join(" AND ", parts);
     }

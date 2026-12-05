@@ -67,7 +67,7 @@ namespace BifrostQL.Core.Resolvers
             => ToProviderValue(value) is string or char or IEnumerable<string>;
 
         private static string? ColumnType(IDbTable table, string column)
-            => table.ColumnLookup.TryGetValue(column, out var c) ? c.DataType : null;
+            => table.ColumnLookup.TryGetValue(column, out var c) ? c.ParameterDataType : null;
 
         /// <summary>
         /// Resolves a mutation-input key to its database column name. Client input

@@ -192,7 +192,7 @@ Writes are **not supported at all** — this is a read-only surface. There is no
 
 ### Examples
 
-Accepted queries. In order: a multi-predicate `WHERE` with `IN`, `BETWEEN`, `ORDER BY` and `LIMIT`; a forward (many-to-one) single-column FK `INNER JOIN`; and a `$1` placeholder, which needs the extended protocol (a JDBC, Npgsql or libpq prepared statement, or psql `\bind`). The block has no `--` annotations because SQL comments are rejected with `42601`:
+Accepted queries. In order: a multi-predicate `WHERE` with `IN`, `BETWEEN`, `ORDER BY` and `LIMIT`; a forward (many-to-one) single-column FK `INNER JOIN`; and a `$1` placeholder, which needs the extended protocol (a JDBC or libpq prepared statement, psql `\bind`, or an Npgsql command configured as in [Npgsql (.NET)](#npgsql-net)). The block has no `--` annotations because SQL comments are rejected with `42601`:
 
 ```sql
 SELECT id, status, total
@@ -236,10 +236,11 @@ ERROR:  pgwire: unsupported SQL — only SELECT statements are supported.
 
 ### Value formats (extended protocol)
 
-Prepared statements and their parameters/results are **TEXT format only** — the format
-every generic prepared-statement driver defaults to. A **BINARY** parameter or result
-format code in a `Bind` message is rejected with `0A000 feature_not_supported` (binary
-format is not implemented). `CancelRequest` is honored, and the connection cap
+Prepared statements and their parameters/results are **TEXT format only**. JDBC and
+libpq use text by default. Npgsql does not: it asks for binary results and sends typed
+parameters in binary, so it needs the settings in [Npgsql (.NET)](#npgsql-net). A
+**BINARY** parameter or result format code in a `Bind` message is rejected with
+`0A000 feature_not_supported` (binary format is not implemented). `CancelRequest` is honored, and the connection cap
 returns `53300 too_many_connections`.
 
 ### Row limit
@@ -419,6 +420,44 @@ jdbc:postgresql://localhost:5432/bifrost?user=<login>&password=<secret>&ssl=true
 ```text
 postgresql://<login>:<secret>@localhost:5432/bifrost?sslmode=require
 ```
+
+### Npgsql (.NET)
+
+Npgsql works with three settings, all needed because pgwire is text-format only and
+emulates only part of the catalog:
+
+- **`EnableTypeLoading(false)`** on the data source. Npgsql otherwise loads the server's
+  type catalog when a connection opens, with queries outside the read-only subset.
+- **`AllResultTypesAreUnknown = true`** on every command. Npgsql otherwise requests
+  binary results and the `Bind` is refused with `0A000`. Every column then arrives as a
+  string (`reader.GetString(i)`); convert it yourself.
+- **`NpgsqlDbType.Unknown`** on every parameter. A typed parameter (`int`, `DateTime`,
+  even `string` through `AddWithValue`) is sent in binary and refused with `0A000`; an
+  `Unknown` parameter goes as text and the server types it against its column.
+
+```csharp
+using Npgsql;
+using NpgsqlTypes;
+
+var builder = new NpgsqlDataSourceBuilder(
+    "Host=localhost;Port=5432;Database=bifrost;Username=<login>;Password=<secret>;SSL Mode=Require");
+builder.ConfigureTypeLoading(t => t.EnableTypeLoading(false));
+await using var dataSource = builder.Build();
+
+await using var conn = await dataSource.OpenConnectionAsync();
+await using var cmd = new NpgsqlCommand("SELECT id, name FROM orders WHERE status = $1 LIMIT 10", conn)
+{
+    AllResultTypesAreUnknown = true,
+};
+cmd.Parameters.Add(new NpgsqlParameter { Value = "open", NpgsqlDbType = NpgsqlDbType.Unknown });
+
+await using var reader = await cmd.ExecuteReaderAsync();
+while (await reader.ReadAsync())
+    Console.WriteLine($"{int.Parse(reader.GetString(0))} {reader.GetString(1)}");
+```
+
+Npgsql splits a command holding several `;`-separated statements into separate
+statements on the client before sending them, so each one is judged on its own.
 
 ### Grafana / Metabase
 

@@ -402,7 +402,12 @@ namespace BifrostQL.Core.QueryModel
             // re-reading the collection (TakeLast re-sorted the whole set per bind).
             var added = values.Select(v => parameters.AddParameter(v)).ToList();
             var paramRefs = string.Join(",", added.Select(p => DbParameterBinder.ComparisonPlaceholder(dialect, p.Name, columnType, p.Value)));
-            return new ParameterizedSql($"{columnRef} {sqlOp} ({paramRefs})", added);
+            // The column takes the form its values are compared in. A list mixing a DateTime with
+            // text has no one form, so the column stays as stored.
+            var column = values.TrueForAll(v => v?.GetType() == values[0]?.GetType())
+                ? DbParameterBinder.ComparisonColumn(dialect, columnRef, columnType, values[0])
+                : columnRef;
+            return new ParameterizedSql($"{column} {sqlOp} ({paramRefs})", added);
         }
 
         private static ParameterizedSql BuildBetween(ISqlDialect dialect, SqlParameterCollection parameters, string columnRef, string? columnType, string op, object? value)
@@ -422,7 +427,10 @@ namespace BifrostQL.Core.QueryModel
             var p2 = parameters.AddParameter(values[1]);
             var r1 = DbParameterBinder.ComparisonPlaceholder(dialect, p1.Name, columnType, p1.Value);
             var r2 = DbParameterBinder.ComparisonPlaceholder(dialect, p2.Name, columnType, p2.Value);
-            return new ParameterizedSql($"{columnRef} {sqlOp} {r1} AND {r2}",
+            var column = values[0]?.GetType() == values[1]?.GetType()
+                ? DbParameterBinder.ComparisonColumn(dialect, columnRef, columnType, values[0])
+                : columnRef;
+            return new ParameterizedSql($"{column} {sqlOp} {r1} AND {r2}",
                 new[] { p1, p2 });
         }
 
@@ -432,7 +440,8 @@ namespace BifrostQL.Core.QueryModel
             var sqlOp = dialect.GetOperator(op);
             var param = parameters.AddParameter(value);
             var reference = DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, columnType, value);
-            return new ParameterizedSql($"{columnRef} {sqlOp} {reference}",
+            var column = DbParameterBinder.ComparisonColumn(dialect, columnRef, columnType, value);
+            return new ParameterizedSql($"{column} {sqlOp} {reference}",
                 new[] { param });
         }
 

@@ -334,6 +334,18 @@ public interface ISqlDialect
     string DateTimeComparisonReference(string placeholder, string? dataType) => placeholder;
 
     /// <summary>
+    /// Renders the column side of a comparison with <paramref name="value"/>, the counterpart of
+    /// the parameter reference (<see cref="CastParameterReference"/> for text,
+    /// <see cref="DateTimeComparisonReference"/> for a <see cref="DateTime"/>). The default
+    /// returns the column reference unchanged. SQLite stores a datetime as text in whatever
+    /// spelling its writer chose, so it rewrites the column to the form it rewrites the value to.
+    /// </summary>
+    /// <param name="columnReference">The escaped (possibly alias-qualified) column reference.</param>
+    /// <param name="dataType">The column's SQL data type, or null when unknown.</param>
+    /// <param name="value">The value the column is compared with (its CLR type decides the form).</param>
+    string ComparisonColumnReference(string columnReference, string? dataType, object? value) => columnReference;
+
+    /// <summary>
     /// DDL that creates an internal Bifrost table only if it does not already exist,
     /// mapping each <see cref="SqlColumnDefinition"/>'s portable <see cref="SqlColumnKind"/>
     /// to the dialect's concrete storage type. Interpreted dialects emit

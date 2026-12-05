@@ -78,6 +78,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string DateTimeComparisonReference(string placeholder, string? dataType) => placeholder;
 
     /// <inheritdoc />
+    public virtual string ComparisonColumnReference(string columnReference, string? dataType, object? value) => columnReference;
+
+    /// <inheritdoc />
     public virtual bool ComparesAsUuid(string? dataType) => false;
 
     /// <inheritdoc />

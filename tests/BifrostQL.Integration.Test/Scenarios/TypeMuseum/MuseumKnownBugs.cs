@@ -45,13 +45,5 @@ public sealed partial class SqliteMuseum
             "A boolean column (SQLite BOOLEAN) reads as the number 0/1 on OData, MCP and RESP while GraphQL says true/false",
             ["odata", "mcp", "resp", "culture"],
             [.. AllRows("odata", "c_bool"), .. AllRows("mcp", "c_bool"), .. AllRows("resp", "c_bool")]),
-        new("sqlite-datetime-text",
-            "SQLite: DATETIME is stored as text, and filters and key lookups compare the text, not the instant: GraphQL/OData range and equality filters disagree with the instant order, and datetime keys do not resolve through OData, gRPC Get or RESP",
-            ["filters", "keys-odata", "keys-grpc", "keys-resp"],
-            [("graphql-filter", "c_datetime", "*"), ("odata-filter", "c_datetime", "*"),
-             ("odata-key", "k_datetime", "0"), ("odata-key", "k_uuid_dt", "2"),
-             ("grpc-key", "k_datetime", "0"), ("grpc-key", "k_datetime", "1"), ("grpc-key", "k_datetime", "2"),
-             ("grpc-key", "k_uuid_dt", "0"), ("grpc-key", "k_uuid_dt", "1"), ("grpc-key", "k_uuid_dt", "2"),
-             ("resp-table", "k_datetime", "*"), ("resp-table", "k_uuid_dt", "*")]),
     ];
 }

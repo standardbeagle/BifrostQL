@@ -63,6 +63,90 @@ public sealed class SqliteDialect : StandardConcatDialectBase
     {
     }
 
+    private const string Digit4 = "[0-9][0-9][0-9][0-9]";
+    private const string Digit2 = "[0-9][0-9]";
+    private const string DatePattern = Digit4 + "-" + Digit2 + "-" + Digit2;
+    private const string DateTimePattern = DatePattern + "[T ]" + Digit2 + ":" + Digit2 + ":" + Digit2;
+
+    /// <summary>
+    /// True for the declared types BifrostQL reads as a date-time (<c>DATETIME</c>,
+    /// <c>TIMESTAMP</c>; see <see cref="SqliteTypeMapper"/>). SQLite stores them as text.
+    /// </summary>
+    private static bool IsTextDateTime(string? dataType)
+    {
+        if (dataType is null) return false;
+        var type = Core.Utils.StringNormalizer.NormalizeType(dataType);
+        var paren = type.IndexOf('(');
+        if (paren >= 0) type = type[..paren].TrimEnd();
+        return type is "datetime" or "timestamp";
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> (SQL) with a trailing run of zeros, and then a bare <c>.</c>, cut
+    /// from its fraction of a second: <c>2024-03-10T02:30:00.1000000</c> becomes
+    /// <c>2024-03-10T02:30:00.1</c> and <c>…00.0000000</c> becomes <c>…00</c>. A fraction past
+    /// seven digits (the 100 ns a .NET <see cref="DateTime"/> carries) is cut. The separator is
+    /// kept. Text of any other shape (a zone, a date alone, a julian day number) and NULL pass
+    /// through unchanged.
+    /// <para>The result is the spelling .NET and System.Text.Json give a <see cref="DateTime"/>
+    /// (<c>FFFFFFF</c>), and it sorts as text in instant order among values sharing a separator.</para>
+    /// </summary>
+    internal static string TrimmedDateTimeText(string text)
+        => $"CASE WHEN {text} GLOB '{DateTimePattern}.[0-9]*' AND substr({text}, 21) NOT GLOB '*[^0-9]*'"
+            + $" THEN substr({text}, 1, 19) || rtrim(rtrim(substr({text}, 20, 8), '0'), '.')"
+            + $" ELSE {text} END";
+
+    /// <summary>
+    /// The instant <paramref name="text"/> (SQL) names, as canonical text: the separator written
+    /// <c>T</c> (the space is Microsoft.Data.Sqlite's and SQLite's own <c>datetime()</c>
+    /// spelling), the fraction trimmed (<see cref="TrimmedDateTimeText"/>), and a date alone
+    /// given <c>T00:00:00</c>. Text with a zone and NULL pass through unchanged.
+    /// <para>Two spellings of one instant give one text, and the texts sort in instant order, so
+    /// comparing them compares instants. <c>datetime()</c> and <c>julianday()</c> would lose
+    /// everything past the millisecond.</para>
+    /// </summary>
+    internal static string CanonicalDateTimeText(string text)
+    {
+        var dateTime = $"substr({text}, 1, 10) || 'T' || substr({text}, 12, 8)";
+        return $"CASE WHEN {text} GLOB '{DatePattern}' THEN {text} || 'T00:00:00'"
+            + $" WHEN {text} GLOB '{DateTimePattern}' THEN {dateTime}"
+            + $" WHEN {text} GLOB '{DateTimePattern}.[0-9]*' AND substr({text}, 21) NOT GLOB '*[^0-9]*'"
+            + $" THEN {dateTime} || rtrim(rtrim(substr({text}, 20, 8), '0'), '.')"
+            + $" ELSE {text} END";
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// SQLite stores a <c>DATETIME</c> / <c>TIMESTAMP</c> as text and compares the text. A value
+    /// written to one, or text compared with one, has its fraction trimmed
+    /// (<see cref="TrimmedDateTimeText"/>, both sides of a comparison), so the seven-digit form
+    /// a client echoes (<c>0001-01-01T00:00:00.0000000</c>) stores and matches as
+    /// <c>0001-01-01T00:00:00</c>, the form an OData literal, a RESP key and every read spell.
+    /// The separator is the client's: text names a spelling, so a RESP key spelled with a space
+    /// and one spelled with a <c>T</c> stay two keys for two rows.
+    /// </remarks>
+    public override string CastParameterReference(string placeholder, string? dataType)
+        => IsTextDateTime(dataType) ? TrimmedDateTimeText(placeholder) : placeholder;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A <see cref="DateTime"/> is a typed instant (a gRPC <c>Timestamp</c>, a host's
+    /// <see cref="DateTime"/> key): both sides compare as <see cref="CanonicalDateTimeText"/>,
+    /// so a row written in any spelling matches and a range orders by instant. The rewritten
+    /// column cannot use an index on it.
+    /// </remarks>
+    public override string DateTimeComparisonReference(string placeholder, string? dataType)
+        => IsTextDateTime(dataType) ? CanonicalDateTimeText(placeholder) : placeholder;
+
+    /// <inheritdoc />
+    /// <remarks>The column side of <see cref="CastParameterReference"/> (text) and
+    /// <see cref="DateTimeComparisonReference"/> (a <see cref="DateTime"/>).</remarks>
+    public override string ComparisonColumnReference(string columnReference, string? dataType, object? value)
+        => !IsTextDateTime(dataType) ? columnReference
+            : value is DateTime ? CanonicalDateTimeText(columnReference)
+            : value is string ? TrimmedDateTimeText(columnReference)
+            : columnReference;
+
     /// <summary>SQLite <c>datetime()</c> modifier plural (e.g. <c>'3 days'</c>).</summary>
     private static string DateTimeModifierUnit(DateUnit unit) => unit switch
     {

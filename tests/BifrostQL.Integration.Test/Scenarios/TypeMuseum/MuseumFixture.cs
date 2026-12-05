@@ -250,7 +250,9 @@ public static class MuseumValues
         (PostgresMuseum, DateTime dt) => dt.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", Inv),
         (PostgresMuseum, DateOnly d) => d.ToString("yyyy-MM-dd", Inv),
         (PostgresMuseum, TimeSpan t) when kind == Kind.Time => t,
-        (SqliteMuseum, DateTime dt) => dt.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", Inv),
+        // SQLite compares DATETIME as text. A GraphQL write stores the client's spelling with
+        // its fraction trimmed, so the oracle names the instant in that spelling.
+        (SqliteMuseum, DateTime dt) => dt.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", Inv),
         (SqliteMuseum, DateOnly d) => d.ToString("yyyy-MM-dd", Inv),
         (SqliteMuseum, Guid g) => g.ToString("D"),
         (SqliteMuseum, decimal m) => m.ToString(Inv),

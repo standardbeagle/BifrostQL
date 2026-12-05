@@ -53,6 +53,14 @@ namespace BifrostQL.Core.Resolvers
                     ? dialect.DateTimeComparisonReference(placeholder, dataType)
                     : placeholder;
 
+        /// <summary>
+        /// Renders the column side of a comparison with <paramref name="value"/>, the counterpart
+        /// of <see cref="ComparisonPlaceholder"/>'s parameter: unchanged unless the dialect rewrites
+        /// it (<see cref="ISqlDialect.ComparisonColumnReference"/>).
+        /// </summary>
+        public static string ComparisonColumn(ISqlDialect dialect, string columnReference, string? dataType, object? value)
+            => dialect.ComparisonColumnReference(columnReference, dataType, ToProviderValue(value));
+
         private static bool IsSinglePrecision(string? dataType)
             => dataType is not null && StringNormalizer.NormalizeType(dataType) is "real" or "float4";
 
@@ -61,7 +69,7 @@ namespace BifrostQL.Core.Resolvers
         /// value <see cref="AddParameters"/> binds for it.
         /// </summary>
         public static string KeyComparison(ISqlDialect dialect, IDbTable table, string column, object? value)
-            => $"{dialect.EscapeIdentifier(column)}={ComparisonPlaceholder(dialect, dialect.AssignmentPlaceholder(column, null), ColumnType(table, column), value)}";
+            => $"{ComparisonColumn(dialect, dialect.EscapeIdentifier(column), ColumnType(table, column), value)}={ComparisonPlaceholder(dialect, dialect.AssignmentPlaceholder(column, null), ColumnType(table, column), value)}";
 
         private static bool BindsAsText(object? value)
             => ToProviderValue(value) is string or char or IEnumerable<string>;

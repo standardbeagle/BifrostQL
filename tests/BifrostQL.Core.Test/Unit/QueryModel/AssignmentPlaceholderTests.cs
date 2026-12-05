@@ -57,7 +57,7 @@ public sealed class AssignmentPlaceholderTests
     }
 
     [Theory]
-    [InlineData("started_at", "datetime")]
+    [InlineData("started_at", "date")]
     [InlineData("id", "uniqueidentifier")]
     [InlineData("name", "nvarchar")]
     public void OtherDialects_NeverCast(string column, string dataType)
@@ -66,5 +66,16 @@ public sealed class AssignmentPlaceholderTests
         // returns the bare placeholder for every type.
         SqliteDialect.Instance.AssignmentPlaceholder(column, dataType).Should().Be($"@{column}");
         MySqlDialect.Instance.AssignmentPlaceholder(column, dataType).Should().Be($"@{column}");
+    }
+
+    [Theory]
+    [InlineData("datetime")]
+    [InlineData("TIMESTAMP")]
+    public void Sqlite_DateTimeColumn_StoresTheValueWithItsFractionTrimmed(string dataType)
+    {
+        // SQLite compares a DATETIME as text: a write trims the fraction's trailing zeros, the
+        // same rewrite a text comparison applies to both sides (SqliteDialect.CastParameterReference).
+        SqliteDialect.Instance.AssignmentPlaceholder("at", dataType)
+            .Should().Be(SqliteDialect.TrimmedDateTimeText("@at"));
     }
 }

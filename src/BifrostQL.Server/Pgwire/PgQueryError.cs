@@ -33,6 +33,12 @@ namespace BifrostQL.Server.Pgwire
             BifrostQL.Core.Resolvers.BifrostExecutionError b
                 when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.AccessDeniedCode
                 => (PgWireProtocol.SqlStateInsufficientPrivilege, PgWireProtocol.AccessDeniedErrorMessage),
+            // A statement a schema reload overtook did not run and runs on the new model when sent
+            // again: the retryable 40001 with the core's fixed, identifier-free text. Untagged, it
+            // fell to XX000, which reads as a server fault (invariant 10).
+            BifrostQL.Core.Resolvers.BifrostExecutionError b
+                when b.ErrorCode == BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelCode
+                => (PgWireProtocol.SqlStateSerializationFailure, BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelMessage),
             _ => (PgWireProtocol.SqlStateInternalError, PgWireProtocol.InternalQueryErrorMessage),
         };
     }

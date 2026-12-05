@@ -126,6 +126,14 @@ namespace BifrostQL.Server.Pgwire
         public const string SqlStateUndefinedColumn = "42703"; // undefined_column (absent OR read-denied column)
         public const string SqlStateInternalError = "XX000";  // internal_error (execution fault)
         public const string SqlStateInsufficientPrivilege = "42501"; // insufficient_privilege (authorization denial)
+        /// <summary>
+        /// serialization_failure: the statement was overtaken by a schema reload and did not run.
+        /// Chosen over 57P01 (admin_shutdown), which tells a driver the CONNECTION is ending; the
+        /// session survives here. 40001 is the class drivers and ORMs already retry (Npgsql's
+        /// <c>IsTransient</c>, JDBC retry loops), and its meaning (a concurrent change made this
+        /// statement unrunnable as issued; run it again) matches the condition.
+        /// </summary>
+        public const string SqlStateSerializationFailure = "40001";
 
         // SQLSTATE codes used by the extended query protocol + connection admission (slice 5).
         public const string SqlStateQueryCanceled = "57014";        // query_canceled (CancelRequest matched)

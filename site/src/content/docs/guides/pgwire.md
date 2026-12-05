@@ -298,6 +298,7 @@ All SQLSTATE codes pgwire emits:
 | `0A000` | `feature_not_supported` | `ERROR` | Recognized out-of-subset SQL, unemulated catalog relation or catalog join, unsupported frontend message type, or binary format code in `Bind`. |
 | `42703` | `undefined_column` | `ERROR` | Unknown column or a column denied by read policy on a user table. An unknown column on an emulated catalog relation (`pg_catalog.*`, `information_schema.*`) returns `42601` instead. |
 | `42501` | `insufficient_privilege` | `ERROR` | Pipeline authorization policy denial (`permission denied.`). |
+| `40001` | `serialization_failure` | `ERROR` | A [schema reload](/BifrostQL/concepts/schema-generation/) overtook the statement (`The schema was reloaded while this request ran; send the request again.`). Nothing ran and the session stays usable; send the statement again. Drivers and ORMs already treat `40001` as retryable. `57P01` is not used because it tells a driver the connection is ending. |
 | `26000` | `invalid_sql_statement_name` | `ERROR` | Unknown prepared statement or portal in `Bind`, `Describe`, or `Execute`. |
 | `53400` | `configuration_limit_exceeded` | `ERROR` | Per-session `MaxPreparedStatements`, `MaxPortals`, `MaxSessionStatementBytes`, or `MaxSessionPortalBytes` cap exceeded. |
 | `54000` | `program_limit_exceeded` | `ERROR` | Result exceeds the endpoint's `max-query-rows` ceiling. |

@@ -103,7 +103,11 @@ export function usePolicy(
   const queryClient = useQueryClient();
   const result = useQuery<TableSchemaQueryData | GrantsQueryData>({
     queryKey: tableGraphQlName
-      ? tableSchemaQueryKey(bifrostCacheScope(config), tableGraphQlName, identity)
+      ? tableSchemaQueryKey(
+          bifrostCacheScope(config),
+          tableGraphQlName,
+          identity,
+        )
       : grantsQueryKey(bifrostCacheScope(config), identity),
     queryFn: ({ signal }) =>
       tableGraphQlName

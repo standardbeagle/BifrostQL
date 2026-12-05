@@ -76,12 +76,7 @@ export function tableSchemaQueryKey(
   table: string,
   identity?: string,
 ) {
-  return bifrostQueryKey(
-    scope,
-    TABLE_SCHEMA_QUERY,
-    { table },
-    identity ?? '',
-  );
+  return bifrostQueryKey(scope, TABLE_SCHEMA_QUERY, { table }, identity ?? '');
 }
 
 /** One request through the provider's transport, headers and auth hooks. */
@@ -174,11 +169,17 @@ export async function markTableSchemaSourcesStale(
   if (!hasDbSchemaEntry(queryClient, config, identity)) return;
   await Promise.all([
     queryClient.invalidateQueries(
-      { queryKey: dbSchemaQueryKey(bifrostCacheScope(config), identity), exact: true },
+      {
+        queryKey: dbSchemaQueryKey(bifrostCacheScope(config), identity),
+        exact: true,
+      },
       { cancelRefetch: false },
     ),
     queryClient.invalidateQueries(
-      { queryKey: grantsQueryKey(bifrostCacheScope(config), identity), exact: true },
+      {
+        queryKey: grantsQueryKey(bifrostCacheScope(config), identity),
+        exact: true,
+      },
       { cancelRefetch: false },
     ),
   ]);
@@ -209,7 +210,11 @@ export async function loadTableRules(
   identity?: string,
 ): Promise<TableRules | undefined> {
   try {
-    const tableKey = tableSchemaQueryKey(bifrostCacheScope(config), table, identity);
+    const tableKey = tableSchemaQueryKey(
+      bifrostCacheScope(config),
+      table,
+      identity,
+    );
     if (
       queryClient.getQueryData(tableKey) === undefined &&
       hasDbSchemaEntry(queryClient, config, identity)

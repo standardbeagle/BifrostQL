@@ -152,8 +152,7 @@ export function useTableServerGrouping({
     [rules],
   );
   const groupByType = columnType(current.groupBy);
-  const groupBy =
-    enabled && groupByType !== undefined ? current.groupBy : null;
+  const groupBy = enabled && groupByType !== undefined ? current.groupBy : null;
   const sumByType = columnType(current.sumBy);
   const sumBy =
     groupBy !== null && sumByType !== undefined && isSummableScalar(sumByType)

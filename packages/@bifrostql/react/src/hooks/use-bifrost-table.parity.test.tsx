@@ -74,7 +74,9 @@ function harness(
       return {
         data: {
           _grants: [],
-          ...(maxQueryRows !== undefined ? { _maxQueryRows: maxQueryRows } : {}),
+          ...(maxQueryRows !== undefined
+            ? { _maxQueryRows: maxQueryRows }
+            : {}),
           _dbSchema: list,
         },
       };
@@ -87,7 +89,9 @@ function harness(
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
-        <BifrostProvider config={{ endpoint: 'http://test/graphql', transport }}>
+        <BifrostProvider
+          config={{ endpoint: 'http://test/graphql', transport }}
+        >
           {children}
         </BifrostProvider>
       </QueryClientProvider>
@@ -157,7 +161,8 @@ describe('placeholder rows while the next page loads', () => {
       (request) => {
         if (request.query.includes('others')) {
           return new Promise((resolve) => {
-            releaseOther = () => resolve(page('others', [{ id: 9, name: 'z' }]));
+            releaseOther = () =>
+              resolve(page('others', [{ id: 9, name: 'z' }]));
           });
         }
         return page('items', [{ id: 1, name: 'a' }]);
@@ -408,7 +413,11 @@ describe('paged export', () => {
     });
 
     const exportReads = h.dataRequests().slice(before);
-    expect(exportReads.map((r) => /limit: (\d+), offset: (\d+)/.exec(r.query)?.slice(1))).toEqual([
+    expect(
+      exportReads.map((r) =>
+        /limit: (\d+), offset: (\d+)/.exec(r.query)?.slice(1),
+      ),
+    ).toEqual([
       ['3', '0'],
       ['3', '3'],
       ['3', '6'],
@@ -493,7 +502,12 @@ describe('drill scope', () => {
   it('scopes a flat-FK drill to every column of a composite parent key, exactly', async () => {
     const h = harness([LINE_SCHEMA], () =>
       page('lines', [
-        { order_region: 'eu', order_no: '9007199254740993', line_no: 0, qty: 4 },
+        {
+          order_region: 'eu',
+          order_no: '9007199254740993',
+          line_no: 0,
+          qty: 4,
+        },
       ]),
     );
     const { result } = renderHook(
@@ -662,7 +676,9 @@ describe('drill scope', () => {
         and: Array<Record<string, { _eq: unknown }>>;
       };
       const parent = filter.and[1].order_no._eq;
-      const rows = [{ order_region: 'eu', order_no: parent, line_no: 0, qty: 1 }];
+      const rows = [
+        { order_region: 'eu', order_no: parent, line_no: 0, qty: 1 },
+      ];
       if (parent === '2') {
         return new Promise((resolve) => {
           releaseSecond = () => resolve(page('lines', rows));
@@ -714,7 +730,11 @@ describe('FK labels and multi-join previews in the grid', () => {
             id: 0,
             client_id: '9007199254740993',
             region: 'eu',
-            client: { region: 'eu', client_no: '9007199254740993', label: 'Acme' },
+            client: {
+              region: 'eu',
+              client_no: '9007199254740993',
+              label: 'Acme',
+            },
             lines: { total: 42, data: [{ id: 1, sku: 'A' }] },
           },
         ]),
@@ -778,7 +798,12 @@ describe('server grouping', () => {
     graphQlName: 'sales',
     primaryKeys: ['id'],
     columns: ['id', 'account', 'region', 'amount'],
-    types: { id: 'Int!', account: 'BigInt', region: 'String', amount: 'Decimal' },
+    types: {
+      id: 'Int!',
+      account: 'BigInt',
+      region: 'String',
+      amount: 'Decimal',
+    },
   };
   const SALES_COLUMNS: ColumnConfig[] = [
     { field: 'id', header: 'ID' },
@@ -855,7 +880,9 @@ describe('server grouping', () => {
         }),
       { wrapper: h.Wrapper },
     );
-    await waitFor(() => expect(result.current.serverGrouping?.groupBy).toBe('account'));
+    await waitFor(() =>
+      expect(result.current.serverGrouping?.groupBy).toBe('account'),
+    );
     const member = result.current.serverGrouping!.memberRequest(
       '9007199254740993',
       { fields: ['id'] },
@@ -1028,7 +1055,9 @@ describe('pluggable URL codec', () => {
       await waitFor(() => expect(result.current.data).toHaveLength(1));
       const read = h
         .dataRequests()
-        .find((r) => r.query.includes('sales(') || r.query.includes('sales {'))!;
+        .find(
+          (r) => r.query.includes('sales(') || r.query.includes('sales {'),
+        )!;
       expect(read.variables.filter).toEqual({
         account: { _eq: '9007199254740993' },
       });
@@ -1070,7 +1099,10 @@ describe('pluggable URL codec', () => {
       null,
       '',
       `/grid?${new URLSearchParams({
-        cf: JSON.stringify({ 'id) { secret': { _eq: 1 }, region: { _eq: 'eu' } }),
+        cf: JSON.stringify({
+          'id) { secret': { _eq: 1 },
+          region: { _eq: 'eu' },
+        }),
         gb: 'region { x }',
       }).toString()}`,
     );

@@ -50,7 +50,9 @@ function paged(rows: unknown[]) {
 function transportDouble() {
   const requests: BifrostTransportRequest[] = [];
   const transport = vi.fn(
-    async (request: BifrostTransportRequest): Promise<BifrostTransportResponse> => {
+    async (
+      request: BifrostTransportRequest,
+    ): Promise<BifrostTransportResponse> => {
       requests.push(request);
       const q = request.query;
       if (q.includes('_dbSchema')) {
@@ -61,11 +63,15 @@ function transportDouble() {
       if (q.includes('_grants')) return { data: { _grants: ['staff'] } };
       if (q.includes('_batch')) return { data: { users_batch: 1 } };
       if (q.startsWith('mutation')) return { data: { users: 1 } };
-      if (q.includes('orders')) return { data: { orders: paged([{ id: 10 }]) } };
+      if (q.includes('orders'))
+        return { data: { orders: paged([{ id: 10 }]) } };
       return { data: { users: paged([{ id: 1, name: 'Ann' }]) } };
     },
   );
-  return { transport: transport as BifrostTransport & typeof transport, requests };
+  return {
+    transport: transport as BifrostTransport & typeof transport,
+    requests,
+  };
 }
 
 function wrapperFor(config: BifrostConfig, queryClient = newClient()) {
@@ -119,7 +125,9 @@ describe('BifrostConfig.transport carries every request', () => {
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(result.current.data).toEqual({ users: paged([{ id: 1, name: 'Ann' }]) });
+    expect(result.current.data).toEqual({
+      users: paged([{ id: 1, name: 'Ann' }]),
+    });
     expect(double.requests[0]).toMatchObject({
       query: '{ users { total data { id } } }',
       variables: { a: 1 },
@@ -131,7 +139,9 @@ describe('BifrostConfig.transport carries every request', () => {
   it('useBifrostMutation, with its Idempotency-Key', async () => {
     const mutation =
       'mutation Insert($detail: Insert_users) { users(insert: $detail) }';
-    const { result } = renderHook(() => useBifrostMutation(mutation), { wrapper });
+    const { result } = renderHook(() => useBifrostMutation(mutation), {
+      wrapper,
+    });
 
     await act(async () => {
       await result.current.mutateAsync({ detail: { name: 'a' } });
@@ -149,7 +159,8 @@ describe('BifrostConfig.transport carries every request', () => {
     const mutation =
       'mutation Insert($detail: Insert_users) { users(insert: $detail) }';
     const { result } = renderHook(
-      () => useBifrostMutation(mutation, {
+      () =>
+        useBifrostMutation(mutation, {
           validate: { table: 'users', mode: 'insert' },
         }),
       { wrapper },
@@ -221,7 +232,11 @@ describe('BifrostConfig.transport carries every request', () => {
           columns: [{ field: 'id', header: 'Id' }],
           urlSync: false,
           expandable: true,
-          childQuery: { table: 'orders', fields: ['id'], childFilterField: 'user_id' },
+          childQuery: {
+            table: 'orders',
+            fields: ['id'],
+            childFilterField: 'user_id',
+          },
         }),
       { wrapper },
     );
@@ -338,7 +353,11 @@ describe('a transport answer is read like an HTTP answer', () => {
       code: 'CONFLICT',
       errors,
       fieldErrors: [
-        { field: 'name', message: 'Row changed since you read it.', code: 'CONFLICT' },
+        {
+          field: 'name',
+          message: 'Row changed since you read it.',
+          code: 'CONFLICT',
+        },
       ],
     });
   });
@@ -358,23 +377,35 @@ describe('a transport answer is read like an HTTP answer', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(refreshToken).toHaveBeenCalledTimes(1);
-    expect(transport.mock.calls[1][0].headers.Authorization).toBe('Bearer fresh');
+    expect(transport.mock.calls[1][0].headers.Authorization).toBe(
+      'Bearer fresh',
+    );
   });
 });
 
 describe('cacheScope', () => {
   it('keeps two providers on one QueryClient and one endpoint apart', async () => {
     const queryClient = newClient();
-    const a: BifrostTransport = async () => ({ data: { users: paged([{ id: 'a' }]) } });
-    const b: BifrostTransport = async () => ({ data: { users: paged([{ id: 'b' }]) } });
+    const a: BifrostTransport = async () => ({
+      data: { users: paged([{ id: 'a' }]) },
+    });
+    const b: BifrostTransport = async () => ({
+      data: { users: paged([{ id: 'b' }]) },
+    });
     const query = '{ users { total data { id } } }';
 
     const first = renderHook(() => useBifrost(query), {
-      wrapper: wrapperFor({ endpoint: ENDPOINT, transport: a, cacheScope: 'ws:a' }, queryClient),
+      wrapper: wrapperFor(
+        { endpoint: ENDPOINT, transport: a, cacheScope: 'ws:a' },
+        queryClient,
+      ),
     });
     await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
     const second = renderHook(() => useBifrost(query), {
-      wrapper: wrapperFor({ endpoint: ENDPOINT, transport: b, cacheScope: 'ws:b' }, queryClient),
+      wrapper: wrapperFor(
+        { endpoint: ENDPOINT, transport: b, cacheScope: 'ws:b' },
+        queryClient,
+      ),
     });
     await waitFor(() => expect(second.result.current.isSuccess).toBe(true));
 
@@ -400,7 +431,9 @@ describe('cacheScope', () => {
     await waitFor(() => expect(result.current.maxQueryRows).toBe(1));
 
     expect(queryClient.getQueryData(dbSchemaQueryKey('ws:a'))).toBeDefined();
-    expect(queryClient.getQueryData(dbSchemaQueryKey(ENDPOINT))).toBeUndefined();
+    expect(
+      queryClient.getQueryData(dbSchemaQueryKey(ENDPOINT)),
+    ).toBeUndefined();
   });
 
   it("scopes a write hook's invalidation to its own cacheScope", async () => {

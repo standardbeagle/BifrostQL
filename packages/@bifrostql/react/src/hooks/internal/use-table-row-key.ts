@@ -86,7 +86,8 @@ export function useTableRowKey({
   const rowKey = useMemo<RowKeyColumns>(
     () => {
       if (explicit !== undefined) return explicit;
-      if (schemaKeys === undefined || schemaKeys.length === 0) return NO_COLUMNS;
+      if (schemaKeys === undefined || schemaKeys.length === 0)
+        return NO_COLUMNS;
       return schemaKeys.length === 1 ? schemaKeys[0] : [...schemaKeys];
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps

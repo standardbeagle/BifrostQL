@@ -306,10 +306,7 @@ export function useTableA11y<T = Record<string, unknown>>({
             const visField = visibleColumns[colIndex];
             const row = data[rowIndex];
             if (visField && row && isCellEditable(row, visField)) {
-              startEditing(
-                idOf(row),
-                visField,
-              );
+              startEditing(idOf(row), visField);
             }
           }
           break;

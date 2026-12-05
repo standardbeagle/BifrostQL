@@ -90,12 +90,7 @@ export function useBifrost<T = unknown>(
 
   const queryClient = useQueryClient();
   const scope = bifrostCacheScope(config);
-  const queryKey = bifrostQueryKey(
-    scope,
-    query,
-    variables,
-    queryKeySuffix,
-  );
+  const queryKey = bifrostQueryKey(scope, query, variables, queryKeySuffix);
 
   const invalidate = useCallback(
     () =>
@@ -106,7 +101,7 @@ export function useBifrost<T = unknown>(
   );
 
   const placeholderData = keepPreviousData
-    ? <D,>(previousData: D | undefined): D | undefined =>
+    ? <D>(previousData: D | undefined): D | undefined =>
         previousData !== undefined &&
         (keepPreviousData === true || keepPreviousData(previousData))
           ? previousData

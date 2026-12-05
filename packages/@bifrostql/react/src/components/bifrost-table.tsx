@@ -1578,8 +1578,7 @@ export function BifrostTable<T = Record<string, unknown>>(
   const { selectedRows, toggleRow, selectAll, clearSelection } =
     table.selection;
   const isSelected = useCallback(
-    (row: T) =>
-      selectedRows.some((selected) => rowId(selected) === rowId(row)),
+    (row: T) => selectedRows.some((selected) => rowId(selected) === rowId(row)),
     [selectedRows, rowId],
   );
   const pageSelectedCount = selectable
@@ -1602,14 +1601,7 @@ export function BifrostTable<T = Record<string, unknown>>(
         ...table.data.filter((row) => !isSelected(row)),
       ]);
     }
-  }, [
-    allPageSelected,
-    selectAll,
-    selectedRows,
-    table.data,
-    isSelected,
-    rowId,
-  ]);
+  }, [allPageSelected, selectAll, selectedRows, table.data, isSelected, rowId]);
   const rowSelection = useMemo(
     () => (selectable ? { isSelected, toggle: toggleRow } : undefined),
     [selectable, isSelected, toggleRow],

@@ -90,11 +90,7 @@ export {
   buildDeltaMutation,
   buildDeltaVariables,
 } from './mutation-builder';
-export type {
-  MutationType,
-  DeltaDocument,
-  DeltaRow,
-} from './mutation-builder';
+export type { MutationType, DeltaDocument, DeltaRow } from './mutation-builder';
 export { createCrudHelpers } from './crud-helpers';
 export type {
   CrudHelpers,

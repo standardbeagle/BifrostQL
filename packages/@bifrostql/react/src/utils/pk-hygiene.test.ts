@@ -683,7 +683,7 @@ const RULES: Rule[] = [
         /\b\w*(?:key|Key|KEY)\w*\b[^=\n;(){}]*?=\s*\[?\s*['"`]id['"`]\s*\]?/g,
       ),
     guidance:
-      'A key column defaults to the schema\'s primary key (usePolicy(table).primaryKeys, useDbSchema), or to nothing: a keyless table is identified by row index and refuses keyed writes.',
+      "A key column defaults to the schema's primary key (usePolicy(table).primaryKeys, useDbSchema), or to nothing: a keyless table is identified by row index and refuses keyed writes.",
     allow: {},
   },
 ];

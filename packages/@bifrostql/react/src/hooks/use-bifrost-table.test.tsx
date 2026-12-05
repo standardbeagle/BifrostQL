@@ -3183,19 +3183,25 @@ describe('useBifrostTable', () => {
       // The server answers one page and then nothing, while counting 50000.
       let served = false;
       const base = createFetchMock({ data: { users: paged(rows, 50_000) } });
-      globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        const body = JSON.parse(String(init?.body));
-        if (!body.query.includes('_dbSchema') && /offset: [1-9]/.test(body.query)) {
-          served = true;
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            statusText: 'OK',
-            json: () => Promise.resolve({ data: { users: paged([], 50_000) } }),
-          } as Response);
-        }
-        return base(input, init);
-      }) as unknown as typeof fetch;
+      globalThis.fetch = vi.fn(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body));
+          if (
+            !body.query.includes('_dbSchema') &&
+            /offset: [1-9]/.test(body.query)
+          ) {
+            served = true;
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              statusText: 'OK',
+              json: () =>
+                Promise.resolve({ data: { users: paged([], 50_000) } }),
+            } as Response);
+          }
+          return base(input, init);
+        },
+      ) as unknown as typeof fetch;
       const { result } = renderHook(
         () =>
           useBifrostTable({

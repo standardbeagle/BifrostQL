@@ -85,7 +85,10 @@ describe('public export helpers', () => {
         { salesAggregate: [{ region: 'eu', _count: 2 }] },
         request,
       ),
-    ).toEqual({ rows: [{ value: 'eu', count: 2, sum: undefined }], truncated: false });
+    ).toEqual({
+      rows: [{ value: 'eu', count: 2, sum: undefined }],
+      truncated: false,
+    });
     expect(publicApi.groupingPage(5000)).toBe(publicApi.GROUPING_BUCKET_CAP);
     expect(
       publicApi.buildGroupMemberRequest('sales', 'region', null).variables,

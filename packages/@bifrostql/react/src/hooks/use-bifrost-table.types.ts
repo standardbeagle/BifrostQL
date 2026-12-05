@@ -97,7 +97,10 @@ export interface ServerGroupingState {
    * The request for one bucket's rows inside the grid's filter (`null` and
    * `undefined` values are the null bucket). Send it with `useBifrost`.
    */
-  memberRequest: (value: unknown, options?: TableQueryOptions) => GraphqlRequest;
+  memberRequest: (
+    value: unknown,
+    options?: TableQueryOptions,
+  ) => GraphqlRequest;
 }
 
 /** A computed aggregate value with its formatted display string. */

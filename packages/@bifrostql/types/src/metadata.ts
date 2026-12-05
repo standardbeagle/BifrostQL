@@ -17,9 +17,7 @@
  * C# `RelationshipKind` enum, serialized as a camelCase string.
  */
 export type RelationshipKind =
-  | 'foreignKeySelector'
-  | 'childCollection'
-  | 'nestedPanel';
+  'foreignKeySelector' | 'childCollection' | 'nestedPanel';
 
 /**
  * Field-level presentation and behavior metadata. Mirrors C# `FieldMetadata`.

@@ -421,7 +421,7 @@ describe('defaultUrlCodec', () => {
     at('http://localhost/');
   });
 
-  it('keeps react\'s parameter names, grouping as <prefix>_group / <prefix>_groupSum', () => {
+  it("keeps react's parameter names, grouping as <prefix>_group / <prefix>_groupSum", () => {
     at('http://localhost/?other=1');
     writeToUrl(
       {

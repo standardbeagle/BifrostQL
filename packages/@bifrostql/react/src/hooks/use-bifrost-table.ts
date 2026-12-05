@@ -219,7 +219,9 @@ export function useBifrostTable<T = Record<string, unknown>>(
     const own: readonly SelectionEntry[] =
       fieldsProp ??
       columns.filter((c) => !c.computed && !c.selection).map((c) => c.field);
-    const selected = columns.flatMap((c) => (c.computed ? [] : c.selection ?? []));
+    const selected = columns.flatMap((c) =>
+      c.computed ? [] : (c.selection ?? []),
+    );
     const base: readonly SelectionEntry[] =
       selected.length === 0 ? own : [...own, ...selected];
     if (explicitKeyColumns === '') return base;
@@ -358,10 +360,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
       ),
     [debouncedFilters, compoundFilter, searchFilter, table, drill],
   );
-  const { selection, toggleRow } = useTableSelection<T>(
-    sameRow,
-    resultSetKey,
-  );
+  const { selection, toggleRow } = useTableSelection<T>(sameRow, resultSetKey);
 
   const { expansion, expandedRows } = useTableExpansion({
     expandable,

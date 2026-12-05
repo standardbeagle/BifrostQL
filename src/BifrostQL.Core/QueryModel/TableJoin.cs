@@ -150,6 +150,21 @@ namespace BifrostQL.Core.QueryModel
         public string JunctionSourceColumn { get; init; } = null!;
         /// <summary>Junction column referencing the target (matched to target ConnectedColumn).</summary>
         public string JunctionTargetColumn { get; init; } = null!;
+
+        /// <summary>
+        /// The resolved junction table, when the bridge came from the model. The read
+        /// transformers compute its row scope (<see cref="Filter"/>) from it.
+        /// </summary>
+        public IDbTable? JunctionDbTable { get; init; }
+
+        /// <summary>
+        /// The junction table's own read filter (tenant, soft-delete, auto-filter, policy
+        /// row scope), set by <c>QueryTransformerService</c>. A junction row is an
+        /// association: one the caller cannot see (a soft-deleted membership) links nothing,
+        /// so the bridge FROM renders this against the junction alias. Null when the
+        /// junction has no read filter.
+        /// </summary>
+        internal TableFilter? Filter { get; set; }
     }
 
     public class FieldRef

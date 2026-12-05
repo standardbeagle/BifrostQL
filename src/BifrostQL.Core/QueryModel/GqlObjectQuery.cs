@@ -571,8 +571,7 @@ namespace BifrostQL.Core.QueryModel
             IReadOnlyList<SqlParameterInfo> relationParams;
             if (tableJoin.Bridge is { } bridge)
             {
-                fromClause = BuildBridgeFromClause(ctx, tableJoin, bridge, main, connectedTableRef);
-                relationParams = Array.Empty<SqlParameterInfo>();
+                (fromClause, relationParams) = BuildBridgeFromClause(ctx, tableJoin, bridge, main, connectedTableRef);
             }
             else
             {
@@ -610,7 +609,7 @@ namespace BifrostQL.Core.QueryModel
         /// source key (a.JoinId), so the collection is keyed and window-paged per
         /// source parent just like a multi-link.
         /// </summary>
-        private static string BuildBridgeFromClause(SqlBuildContext ctx, TableJoin tableJoin, JunctionBridge bridge, ParameterizedSql main, string connectedTableRef)
+        private static (string From, IReadOnlyList<SqlParameterInfo> Parameters) BuildBridgeFromClause(SqlBuildContext ctx, TableJoin tableJoin, JunctionBridge bridge, ParameterizedSql main, string connectedTableRef)
         {
             var dialect = ctx.Dialect;
             var ea = dialect.EscapeIdentifier("a");
@@ -619,9 +618,28 @@ namespace BifrostQL.Core.QueryModel
             var srcOnClause = string.Join(" AND ", Enumerable.Range(0, tableJoin.FromColumns.Count)
                 .Select(i => $"{ea}.{dialect.EscapeIdentifier(JoinKeyNames.JoinIdAt(i, tableJoin.FromColumns.Count))} = {ej}.{dialect.EscapeIdentifier(bridge.JunctionSourceColumn)}"));
             var tgtOnClause = $"{ej}.{dialect.EscapeIdentifier(bridge.JunctionTargetColumn)} = {eb}.{dialect.EscapeIdentifier(tableJoin.ConnectedColumn)}";
-            return $"FROM ({main.Sql}) {ea}"
+
+            // The junction's own row scope: a junction row the caller cannot see (soft-deleted,
+            // another tenant's, outside a policy row scope) is no association, so the target
+            // behind it is not in the collection. Its predicate joins the junction's ON clause;
+            // a relationship-shaped scope contributes joins that reference the junction alias,
+            // so they follow the junction join and precede the target's.
+            var junctionJoins = "";
+            IReadOnlyList<SqlParameterInfo> junctionParams = Array.Empty<SqlParameterInfo>();
+            if (bridge.Filter is { } junctionFilter)
+            {
+                var parts = junctionFilter.RenderParts(ctx.Model, dialect, ctx.Parameters, "j");
+                if (!string.IsNullOrWhiteSpace(parts.Where))
+                    srcOnClause = $"{srcOnClause} AND ({parts.Where})";
+                junctionJoins = parts.Joins ?? "";
+                junctionParams = parts.Parameters;
+            }
+
+            var from = $"FROM ({main.Sql}) {ea}"
                 + $" INNER JOIN {dialect.TableReference(bridge.JunctionSchema, bridge.JunctionTable)} {ej} ON {srcOnClause}"
+                + junctionJoins
                 + $" INNER JOIN {connectedTableRef} {eb} ON {tgtOnClause}";
+            return (from, junctionParams);
         }
 
         /// <summary>Single-row link (forward FK / _single): no pagination, filter only.</summary>
@@ -885,6 +903,7 @@ namespace BifrostQL.Core.QueryModel
                             JunctionSchema = m2mLink.JunctionTable.TableSchema,
                             JunctionSourceColumn = m2mLink.JunctionSourceColumn.ColumnName,
                             JunctionTargetColumn = m2mLink.JunctionTargetColumn.ColumnName,
+                            JunctionDbTable = m2mLink.JunctionTable,
                         }));
                     continue;
                 }

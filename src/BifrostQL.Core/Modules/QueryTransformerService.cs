@@ -236,6 +236,24 @@ public sealed class QueryTransformerService : IQueryTransformerService
         // leaks their values.
         ScopeSortLinks(query, model, userContext);
 
+        // A many-to-many collection reads its junction table in the bridge FROM, outside
+        // query.Joins' own nodes: scope it like any traversed table, so a junction row the
+        // caller cannot see (a soft-deleted membership) links nothing.
+        foreach (var join in query.Joins)
+        {
+            if (join.Bridge is not { JunctionDbTable: { } junctionTable } bridge)
+                continue;
+            var junctionContext = new QueryTransformContext
+            {
+                Model = model,
+                UserContext = userContext,
+                QueryType = query.QueryType,
+                Path = join.JoinName,
+                IsNestedQuery = true,
+            };
+            bridge.Filter = _filterTransformers.GetCombinedFilter(junctionTable, junctionContext);
+        }
+
         // Recursively apply to joined/linked tables
         foreach (var join in query.Joins)
         {

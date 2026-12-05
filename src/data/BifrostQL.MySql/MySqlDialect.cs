@@ -1,6 +1,7 @@
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.MySql;
 
@@ -84,6 +85,27 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     /// </remarks>
     protected override string LowerConcat(IReadOnlyList<string> loweredParts)
         => $"CONCAT({string.Join(", ", loweredParts)})";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A <c>FLOAT</c> column is projected through <see cref="TextCast(string, string)"/>: MySQL's
+    /// text protocol prints a FLOAT with six significant digits (1.17549435E-38 arrives as
+    /// 1.17549E-38), so the driver reads back a different single than the one stored.
+    /// </remarks>
+    public override bool RequiresTextCast(string dataType, string graphQlType)
+        => IsSinglePrecision(dataType) || base.RequiresTextCast(dataType, graphQlType);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// For a <c>FLOAT</c>, not a text cast: <c>x * 1e0</c> is a DOUBLE expression holding the
+    /// stored single exactly, which the text protocol prints with every digit a double needs
+    /// (MySQL 8.0+ prints the shortest round-trip text). Every door then reads the stored value.
+    /// Multiplying keeps a stored -0 (<c>-0 + 0e0</c> would be +0).
+    /// </remarks>
+    public override string TextCast(string columnExpression, string dataType)
+        => IsSinglePrecision(dataType) ? $"({columnExpression} * 1e0)" : base.TextCast(columnExpression, dataType);
+
+    private static bool IsSinglePrecision(string dataType) => StringNormalizer.NormalizeType(dataType) == "float";
 
     /// <inheritdoc />
     /// <remarks>

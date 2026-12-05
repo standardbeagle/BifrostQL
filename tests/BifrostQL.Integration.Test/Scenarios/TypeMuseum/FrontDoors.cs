@@ -53,8 +53,9 @@ public sealed class FrontDoors(MuseumEngine engine, MuseumHost host, MuseumGraph
         (PostgresMuseum, Kind.Date or Kind.DateTime) => $"{engine.Q(column)}::text",
         (SqlServerMuseum, Kind.Opaque) => $"CAST({engine.Q(column)} AS NVARCHAR(MAX))",
         // MySQL's text protocol prints a FLOAT to six significant digits; widened to DOUBLE it
-        // carries the stored single exactly, and Canon narrows it back.
-        (MySqlMuseum, Kind.Single) => $"({engine.Q(column)} + 0e0)",
+        // carries the stored single exactly, and Canon narrows it back. Multiplied, not added:
+        // -0 + 0e0 is +0, which hid a stored negative zero.
+        (MySqlMuseum, Kind.Single) => $"({engine.Q(column)} * 1e0)",
         _ => engine.Q(column),
     };
 

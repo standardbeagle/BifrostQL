@@ -168,6 +168,18 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
         list.Select(r => r["label"].GetString()).Should().Equal("neg", "big");
     }
 
+    /// <summary>
+    /// A FLOAT reads back as the single it stores, not the six significant digits MySQL prints a
+    /// FLOAT with in its text protocol (1.17549435E-38 came back as 1.17549E-38).
+    /// </summary>
+    [SkippableFact]
+    public async Task Read_Float_KeepsEverySignificantDigitOfTheSingle()
+    {
+        var rows = ExtractRows(await ExecuteQueryAsync("query { floats(sort: [id_asc]) { data { id f d } } }"), "floats");
+        rows.Select(r => (float)r["f"].GetDouble()).Should().Equal(1.17549435E-38f, 3.40282e+38f);
+        rows.Select(r => r["d"].GetDouble()).Should().Equal(2.2250738585072014E-308, 0.1);
+    }
+
     private static long ReadInteger(JsonElement value)
         => value.ValueKind == JsonValueKind.String ? long.Parse(value.GetString()!, System.Globalization.CultureInfo.InvariantCulture) : value.GetInt64();
 

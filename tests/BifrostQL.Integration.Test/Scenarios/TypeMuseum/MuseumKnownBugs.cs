@@ -38,10 +38,6 @@ public sealed partial class PostgresMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("pg-composite-insert",
-            "PostgreSQL: an insert into a composite-key table with no sequence (uuid+timestamp, numeric+varchar) fails DATABASE_ERROR: the dialect reads the new key with lastval(), undefined in the session",
-            ["write"],
-            [("write", "*", "k_uuid_dt"), ("write", "*", "k_dec_str")]),
         new("pg-bytea-hex",
             "PostgreSQL: bytea reads as the \\x hex text of the text projection, not base64 like every other engine, on GraphQL, OData, MCP, RESP and the binary WebSocket; a bytea key does not resolve through them",
             ["graphql", "ws", "odata", "mcp", "resp", "keys-graphql", "keys-odata", "keys-resp", "culture"],

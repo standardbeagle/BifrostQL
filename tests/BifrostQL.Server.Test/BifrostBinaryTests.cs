@@ -126,6 +126,41 @@ namespace BifrostQL.Server.Test
             restored.Errors.Should().ContainSingle().Which.Should().Contain("Partial results");
         }
 
+        /// <summary>
+        /// GraphQL error codes travel as field 14, a repeated string aligned index for index with
+        /// errors (field 6). The "" entry keeps the alignment for an error with no code, so it
+        /// must be written and read back, not dropped. The raw bytes pin the field number, which
+        /// the JS client (packages/bifrost-binary-client) decodes by number.
+        /// </summary>
+        [Fact]
+        public void ErrorCodes_AreField14_AndKeepTheirAlignment()
+        {
+            var msg = new BifrostMessage
+            {
+                Type = BifrostMessageType.Result,
+                Errors = { "denied", "boom" },
+                ErrorCodes = { "ACCESS_DENIED", "" },
+            };
+
+            var bytes = msg.ToBytes();
+            var restored = BifrostMessage.FromBytes(bytes);
+
+            restored.ErrorCodes.Should().Equal("ACCESS_DENIED", "");
+            restored.Errors.Should().Equal("denied", "boom");
+            var code = Encoding.UTF8.GetBytes("ACCESS_DENIED");
+            var expected = new byte[] { (14 << 3) | 2, (byte)code.Length }.Concat(code)
+                .Concat(new byte[] { (14 << 3) | 2, 0 }).ToArray();
+            Convert.ToHexString(bytes).Should().Contain(Convert.ToHexString(expected));
+        }
+
+        [Fact]
+        public void Message_WithoutErrorCodes_WritesNoField14()
+        {
+            var bytes = new BifrostMessage { Type = BifrostMessageType.Result, Errors = { "boom" } }.ToBytes();
+            BifrostMessage.FromBytes(bytes).ErrorCodes.Should().BeEmpty();
+            bytes.Should().NotContain((byte)((14 << 3) | 2));
+        }
+
         [Fact]
         public void LargeRequestId_RoundTrips()
         {

@@ -62,6 +62,9 @@ namespace BifrostQL.Server.Test
                     context.User = DecodePrincipal(header);
                 await next(context);
             });
+            // The HTTP GraphQL front door on the same host, so a parity fact can send one query
+            // down both wires under one identity and compare the codes.
+            app.UseBifrostEndpoints();
             app.UseWebSockets();
             app.UseBifrostBinary(SocketPath, graphqlPath: EndpointPath);
         }
@@ -179,6 +182,23 @@ namespace BifrostQL.Server.Test
         /// </summary>
         private async Task<byte[]> SendAsync(BifrostMessageType type, string query, ClaimsPrincipal? principal, string variablesJson = "")
         {
+            var response = await ExchangeAsync(type, query, principal, variablesJson);
+
+            // Each error reads "CODE: message" when the frame carries its code (ErrorCodes,
+            // index for index with Errors), so the kit's named-refusal facts see the code the
+            // client receives, from the field that carries it.
+            if (response.Type == BifrostMessageType.Error || response.Errors.Count > 0)
+                throw new InvalidOperationException(string.Join(" | ", response.Errors.Select((message, i) =>
+                    i < response.ErrorCodes.Count && response.ErrorCodes[i].Length > 0
+                        ? response.ErrorCodes[i] + ": " + message
+                        : message)));
+
+            return response.Payload;
+        }
+
+        /// <summary>One request frame out, the decoded response frame back, nothing thrown.</summary>
+        private async Task<BifrostMessage> ExchangeAsync(BifrostMessageType type, string query, ClaimsPrincipal? principal, string variablesJson = "")
+        {
             var client = Host.GetTestServer().CreateWebSocketClient();
             client.ConfigureRequest = context =>
             {
@@ -204,11 +224,74 @@ namespace BifrostQL.Server.Test
             var response = BifrostMessage.FromBytes(buffer, 0, received.Count);
 
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+            return response;
+        }
 
-            if (response.Type == BifrostMessageType.Error || response.Errors.Count > 0)
-                throw new InvalidOperationException(string.Join(" | ", response.Errors));
+        // ---- GraphQL error-code parity with the HTTP wire ---------------------
 
-            return response.Payload;
+        /// <summary>
+        /// The same refused request over HTTP GraphQL and over the binary wire, under the same
+        /// identity, carries the same code: HTTP in each error's <c>extensions.code</c>, binary in
+        /// <see cref="BifrostMessage.ErrorCodes"/> (field 14) index for index with
+        /// <see cref="BifrostMessage.Errors"/>, and in the payload's own errors when the frame
+        /// carries one. The message text is equal too: the binary wire no longer rewrites an
+        /// operation-id refusal into <c>CODE: description</c>. One case per refusal kind: a policy
+        /// denial (selecting the policy-read-denied <c>documents.body</c>) and an operation-id
+        /// refusal (an update of the <c>operation-id: required</c> ledger with no id).
+        /// </summary>
+        [Theory]
+        [InlineData(BifrostMessageType.Query, "{ documents { data { id body } } }", "ACCESS_DENIED")]
+        [InlineData(BifrostMessageType.Mutation, "mutation { ledger(update: { id: 1, name: \"unrecorded\" }) }", "OPERATION_ID_REQUIRED")]
+        public async Task RefusedRequest_CarriesTheSameCodeAndMessage_OverHttpAndBinary(
+            BifrostMessageType type, string query, string expectedCode)
+        {
+            var principal = TenantPrincipal("user-a", "tenant-a");
+
+            var http = Host.GetTestServer().CreateClient();
+            http.DefaultRequestHeaders.Add(ClaimsHeader, EncodePrincipal(principal));
+            var httpResponse = await http.PostAsync(EndpointPath, new StringContent(
+                JsonSerializer.Serialize(new { query }), Encoding.UTF8, "application/json"));
+            using var httpBody = JsonDocument.Parse(await httpResponse.Content.ReadAsStringAsync());
+            var httpErrors = httpBody.RootElement.GetProperty("errors").EnumerateArray()
+                .Select(e => (
+                    Message: e.GetProperty("message").GetString(),
+                    Code: e.TryGetProperty("extensions", out var ext) && ext.TryGetProperty("code", out var c)
+                        ? c.GetString() : "")).ToArray();
+            httpErrors.Select(e => e.Code).Should().Contain(expectedCode,
+                "the fixture must actually produce the refusal over HTTP, or the parity below is vacuous");
+
+            var frame = await ExchangeAsync(type, query, principal);
+
+            frame.ErrorCodes.Should().Equal(httpErrors.Select(e => e.Code),
+                "each binary error carries the code HTTP puts in its extensions.code, index for index");
+            frame.Errors.Should().Equal(httpErrors.Select(e => e.Message),
+                "the binary error text is the GraphQL message, not a code-prefixed rewrite");
+            frame.Errors.Should().NotContain(m => m.StartsWith(expectedCode + ":"),
+                "the code travels in its own field, never in the text");
+
+            if (frame.Payload.Length > 0)
+            {
+                using var payload = JsonDocument.Parse(frame.Payload);
+                if (payload.RootElement.TryGetProperty("errors", out var payloadErrors))
+                    payloadErrors.EnumerateArray()
+                        .Select(e => e.TryGetProperty("extensions", out var ext) && ext.TryGetProperty("code", out var c)
+                            ? c.GetString() : "")
+                        .Should().Equal(httpErrors.Select(e => e.Code),
+                            "the payload's own errors carry the same extensions.code as the HTTP body");
+            }
+        }
+
+        /// <summary>
+        /// Control for the parity fact: a request that succeeds writes no
+        /// <see cref="BifrostMessage.ErrorCodes"/> entry, so the field's presence means an error.
+        /// </summary>
+        [Fact]
+        public async Task SuccessfulRequest_CarriesNoErrorCodes()
+        {
+            var frame = await ExchangeAsync(BifrostMessageType.Query, "{ documents { data { id title } } }",
+                TenantPrincipal("user-a", "tenant-a"));
+            frame.Errors.Should().BeEmpty();
+            frame.ErrorCodes.Should().BeEmpty();
         }
 
         // ---- GraphQL encoding / decoding ------------------------------------

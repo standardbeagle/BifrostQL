@@ -39,6 +39,9 @@ namespace BifrostQL.Server
     ///   field 12: last_sequence (uint32, varint) - last received chunk sequence (Resume messages)
     ///   field 13: error_code (string, length-delimited) - machine-readable code of an Error frame
     ///             (<see cref="BinaryErrorCode"/>); absent on frames that carry none
+    ///   field 14: error_codes (repeated string, length-delimited) - the GraphQL code of each entry
+    ///             in errors, index for index ("" for an error with no code); absent when no error
+    ///             carries a code
     ///
     /// This uses Google.Protobuf's CodedOutputStream/CodedInputStream directly
     /// for maximum compatibility with any protobuf client library.
@@ -118,6 +121,14 @@ namespace BifrostQL.Server
         /// </summary>
         public string ErrorCode { get; set; } = "";
 
+        /// <summary>
+        /// The code of each GraphQL error in <see cref="Errors"/>, index for index: the value the
+        /// HTTP wire carries in that error's <c>extensions.code</c>, or "" when the error has none.
+        /// Empty when no error carries a code (and on every frame from a server older than
+        /// field 14), so a reader treats a missing entry as "no code".
+        /// </summary>
+        public List<string> ErrorCodes { get; set; } = new();
+
         // Protobuf field tags (field number << 3 | wire type)
         private const int RequestIdTag = (1 << 3) | 0;        // varint
         private const int TypeTag = (2 << 3) | 0;              // varint
@@ -132,6 +143,7 @@ namespace BifrostQL.Server
         private const int ChunkChecksumTag = (11 << 3) | 0;    // varint
         private const int LastSequenceTag = (12 << 3) | 0;     // varint
         private const int ErrorCodeTag = (13 << 3) | 2;        // length-delimited
+        private const int ErrorCodesTag = (14 << 3) | 2;       // length-delimited (repeated)
 
         /// <summary>
         /// Serializes this message to protobuf wire format: one array of exactly the frame's size.
@@ -242,6 +254,12 @@ namespace BifrostQL.Server
                 output.WriteString(ErrorCode);
             }
 
+            foreach (var code in ErrorCodes)
+            {
+                output.WriteTag(ErrorCodesTag);
+                output.WriteString(code);
+            }
+
             if (Payload.Length > 0)
             {
                 output.WriteTag(PayloadTag);
@@ -283,6 +301,8 @@ namespace BifrostQL.Server
                 size += CodedOutputStream.ComputeTagSize(LastSequenceTag >> 3) + CodedOutputStream.ComputeUInt32Size(LastSequence);
             if (ErrorCode.Length > 0)
                 size += CodedOutputStream.ComputeTagSize(ErrorCodeTag >> 3) + CodedOutputStream.ComputeStringSize(ErrorCode);
+            foreach (var code in ErrorCodes)
+                size += CodedOutputStream.ComputeTagSize(ErrorCodesTag >> 3) + CodedOutputStream.ComputeStringSize(code);
             if (Payload.Length > 0)
                 size += CodedOutputStream.ComputeTagSize(PayloadTag >> 3) + CodedOutputStream.ComputeLengthSize(Payload.Length);
             return size;
@@ -360,6 +380,9 @@ namespace BifrostQL.Server
                         break;
                     case ErrorCodeTag:
                         msg.ErrorCode = input.ReadString();
+                        break;
+                    case ErrorCodesTag:
+                        msg.ErrorCodes.Add(input.ReadString());
                         break;
                     default:
                         input.SkipLastField();

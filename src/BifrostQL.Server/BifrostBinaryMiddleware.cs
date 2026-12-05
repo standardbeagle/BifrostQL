@@ -1383,12 +1383,15 @@ namespace BifrostQL.Server
                     // ever serves a non-GraphQL surface, that surface must map conditions
                     // through its own funnel instead of this pass-through.
                     //
-                    // The envelope's errors are strings, with no slot for the extensions.code
-                    // the HTTP wire carries, so an operation-id refusal leads with its code in
-                    // the text, worded as on the other non-GraphQL wires: the client must act on
-                    // it (send an id, use a new one) and must be able to tell it from a fault.
+                    // Each error's code travels in ErrorCodes (field 14), index for index, so the
+                    // client reads the same extensions.code the HTTP wire carries and can tell a
+                    // refusal it must act on (an operation id, an access denial) from a fault.
+                    // The field is written only when some error has a code.
                     foreach (var error in result.Errors)
-                        response.Errors.Add(OperationIdWireRefusal.TextOfCode(CodeOf(error)) ?? error.Message);
+                        response.Errors.Add(error.Message);
+                    if (result.Errors.Any(e => !string.IsNullOrEmpty(CodeOf(e))))
+                        foreach (var error in result.Errors)
+                            response.ErrorCodes.Add(CodeOf(error) ?? "");
                 }
 
                 if (result.Data != null)
@@ -1438,7 +1441,14 @@ namespace BifrostQL.Server
             {
                 var errors = new ExecutionErrors();
                 foreach (var error in result.Errors)
-                    errors.Add(new ExecutionError(error.Message));
+                {
+                    // The code rides along, so the payload's errors carry the same
+                    // extensions.code as the envelope's ErrorCodes and the HTTP body.
+                    var executionError = new ExecutionError(error.Message);
+                    if (CodeOf(error) is { Length: > 0 } code)
+                        executionError.Code = code;
+                    errors.Add(executionError);
+                }
                 executionResult.Errors = errors;
             }
 

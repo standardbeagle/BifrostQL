@@ -5,7 +5,8 @@ namespace BifrostQL.Server
 {
     /// <summary>
     /// The client-safe wording a non-GraphQL wire carries for an operation-id refusal, shared by
-    /// every adapter error funnel (gRPC, RESP, MCP, the binary transport) so one condition reads the same on each.
+    /// every adapter error funnel (gRPC, RESP, MCP) so one condition reads the same on each. The
+    /// binary transport carries the GraphQL code in its own field (BifrostMessage.ErrorCodes) instead.
     ///
     /// <para>The refusal is a condition the client must act on (send an id, use a new id), not a
     /// server fault, so reporting it as an internal error tells the client to retry a write that
@@ -47,14 +48,6 @@ namespace BifrostQL.Server
         /// </summary>
         public static string? TextOf(Exception error)
             => Text(Of(error));
-
-        /// <summary>
-        /// <c>CODE: description</c> for an error carrying <paramref name="code"/> when it is an
-        /// operation-id refusal, or null otherwise: the form for a wire that receives the
-        /// condition as a GraphQL error code rather than an exception (the binary transport).
-        /// </summary>
-        public static string? TextOfCode(string? code)
-            => Text(OfCode(code));
 
         private static string? Text((string Code, string Description)? refusal)
             => refusal is var (code, description) ? code + ": " + description : null;

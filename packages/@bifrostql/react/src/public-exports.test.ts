@@ -51,4 +51,12 @@ describe('public export helpers', () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
   });
+
+  it('exports isGraphQLAnswer, true for a server answer and false for no answer', () => {
+    const { isGraphQLAnswer, BifrostGraphQLError } = publicApi;
+    expect(isGraphQLAnswer(new BifrostGraphQLError([{ message: 'No.' }]))).toBe(
+      true,
+    );
+    expect(isGraphQLAnswer(new TypeError('Failed to fetch'))).toBe(false);
+  });
 });

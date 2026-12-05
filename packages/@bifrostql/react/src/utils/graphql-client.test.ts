@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   executeGraphQL,
+  executeWithConfig,
+  isGraphQLAnswer,
   BifrostAuthError,
   BifrostGraphQLError,
 } from './graphql-client';
@@ -129,7 +131,9 @@ describe('executeGraphQL', () => {
 
     await expect(
       executeGraphQL('http://localhost/graphql', {}, '{ users { id } }'),
-    ).rejects.toThrow('BifrostQL request failed: 500 Internal Server Error');
+    ).rejects.toThrow(
+      'BifrostQL request failed: HTTP 500 Internal Server Error',
+    );
   });
 
   it('throws on 404 HTTP response', async () => {
@@ -142,7 +146,7 @@ describe('executeGraphQL', () => {
 
     await expect(
       executeGraphQL('http://localhost/graphql', {}, '{ users { id } }'),
-    ).rejects.toThrow('BifrostQL request failed: 404 Not Found');
+    ).rejects.toThrow('BifrostQL request failed: HTTP 404 Not Found');
   });
 
   it('throws with joined messages on GraphQL errors', async () => {
@@ -153,7 +157,7 @@ describe('executeGraphQL', () => {
 
     await expect(
       executeGraphQL('http://localhost/graphql', {}, '{ users { id } }'),
-    ).rejects.toThrow('Field not found, Access denied');
+    ).rejects.toThrow('Field not found; Access denied');
   });
 
   it('throws with single GraphQL error message', async () => {
@@ -202,7 +206,7 @@ describe('executeGraphQL', () => {
       expect(error).toBeInstanceOf(Error);
       expect(error).toMatchObject({
         name: 'BifrostGraphQLError',
-        message: 'Duplicate key, Another',
+        message: 'Duplicate key; Another',
         code: 'CONFLICT',
         errors,
       });
@@ -347,12 +351,63 @@ describe('executeGraphQL', () => {
         },
       );
 
-      it('still reads an error with no code by its message', async () => {
-        const error = await refusal([
-          { message: 'Unauthorized: token expired' },
-        ]);
+      it('never reads an error with no code by its message', async () => {
+        const { settled, refreshToken, onSessionExpired } = expired({
+          errors: [{ message: 'Unauthorized: token expired' }],
+        });
+
+        const error = await settled;
+
+        expect(error).toBeInstanceOf(BifrostGraphQLError);
+        expect(error).not.toBeInstanceOf(BifrostAuthError);
+        expect(refreshToken).not.toHaveBeenCalled();
+        expect(onSessionExpired).not.toHaveBeenCalled();
+      });
+
+      it('reads the fixture refusal with its code stripped (a binary frame) as a refusal', async () => {
+        const reply = wireContract.codedRefusal.reply;
+        const uncoded = {
+          data: reply.data,
+          errors: reply.errors.map(({ message, path }) => ({ message, path })),
+        };
+        const refreshToken = vi.fn();
+        const onSessionExpired = vi.fn();
+
+        const error = await executeWithConfig(
+          {
+            endpoint: 'unused',
+            transport: async () => uncoded,
+            refreshToken,
+            onSessionExpired,
+          },
+          wireContract.codedRefusal.request.query,
+        ).catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(BifrostGraphQLError);
+        expect((error as Error).message).toBe(
+          'You are unauthorized to stop this timer.',
+        );
+        expect(isGraphQLAnswer(error)).toBe(true);
+        expect(refreshToken).not.toHaveBeenCalled();
+        expect(onSessionExpired).not.toHaveBeenCalled();
+      });
+
+      it('keeps HTTP 401 an auth failure', async () => {
+        globalThis.fetch = createFetchMock({}, false, 401);
+        const onSessionExpired = vi.fn();
+
+        const error = await executeGraphQL(
+          'http://localhost/graphql',
+          {},
+          '{ users { id } }',
+          undefined,
+          undefined,
+          undefined,
+          { onSessionExpired },
+        ).catch((caught: unknown) => caught);
 
         expect(error).toBeInstanceOf(BifrostAuthError);
+        expect(onSessionExpired).toHaveBeenCalledWith(error);
       });
 
       it('takes the session flow when any one error of several is an auth failure', async () => {
@@ -376,7 +431,14 @@ describe('executeGraphQL', () => {
           status: 200,
           statusText: 'OK',
           json: () =>
-            Promise.resolve({ errors: [{ message: 'Unauthorized' }] }),
+            Promise.resolve({
+              errors: [
+                {
+                  message: 'Unauthorized',
+                  extensions: { code: 'UNAUTHENTICATED' },
+                },
+              ],
+            }),
         })
         .mockResolvedValueOnce({
           ok: true,
@@ -417,12 +479,54 @@ describe('executeGraphQL', () => {
     });
   });
 
+  it('carries the data of a partial success on the error', async () => {
+    globalThis.fetch = createFetchMock({
+      data: { kept: { id: 1 }, refused: null },
+      errors: [{ message: 'No.', path: ['refused'] }],
+    });
+
+    const error = await executeGraphQL(
+      'http://localhost/graphql',
+      {},
+      '{ kept { id } refused { id } }',
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(BifrostGraphQLError);
+    expect((error as BifrostGraphQLError).data).toEqual({
+      kept: { id: 1 },
+      refused: null,
+    });
+  });
+
+  it('resolves an answer whose errors list is empty with its data', async () => {
+    globalThis.fetch = createFetchMock({ data: { a: 1 }, errors: [] });
+
+    await expect(
+      executeGraphQL('http://localhost/graphql', {}, '{ a }'),
+    ).resolves.toEqual({ a: 1 });
+  });
+
+  it('leaves data undefined when the answer has none', async () => {
+    globalThis.fetch = createFetchMock({
+      data: null,
+      errors: [{ message: 'No.' }],
+    });
+
+    const error = await executeGraphQL(
+      'http://localhost/graphql',
+      {},
+      '{ refused { id } }',
+    ).catch((caught: unknown) => caught);
+
+    expect((error as BifrostGraphQLError).data).toBeUndefined();
+  });
+
   it('throws when response contains no data', async () => {
     globalThis.fetch = createFetchMock({});
 
     await expect(
       executeGraphQL('http://localhost/graphql', {}, '{ users { id } }'),
-    ).rejects.toThrow('BifrostQL response contained no data');
+    ).rejects.toThrow('BifrostQL answer had no data and no errors');
   });
 
   it('prefers error check over missing data', async () => {
@@ -541,7 +645,12 @@ describe('executeGraphQL', () => {
           json: () =>
             Promise.resolve({
               data: null,
-              errors: [{ message: 'Unauthorized: token expired' }],
+              errors: [
+                {
+                  message: 'Unauthorized: token expired',
+                  extensions: { code: 'UNAUTHENTICATED' },
+                },
+              ],
             }),
         })
         .mockResolvedValueOnce({
@@ -714,7 +823,7 @@ describe('executeGraphQL', () => {
           () => 'token',
           { refreshToken },
         ),
-      ).rejects.toThrow('BifrostQL request failed: 500');
+      ).rejects.toThrow('BifrostQL request failed: HTTP 500');
       expect(refreshToken).not.toHaveBeenCalled();
       expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     });

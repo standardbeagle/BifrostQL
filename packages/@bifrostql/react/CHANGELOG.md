@@ -10,6 +10,24 @@ the call-site update it requires.
 
 ### Breaking changes
 
+- **A GraphQL error is an auth failure only by its code.** An error with no
+  `extensions.code` whose message said "unauthorized" or "unauthenticated"
+  used to become a `BifrostAuthError` and fire `refreshToken` /
+  `onSessionExpired`; it is now a `BifrostGraphQLError`. Only HTTP 401 (or a
+  transport's `status: 401`) and the codes `UNAUTHENTICATED` /
+  `UNAUTHORIZED` take the session flow. A gateway or server operation that
+  expires a session must send one of those codes (`ErrorCode =
+  "UNAUTHENTICATED"`) or a 401.
+- **Error text changed.** `BifrostGraphQLError.message` joins the server's
+  messages with `"; "` (was `", "`). A non-2xx response reads
+  `BifrostQL request failed: HTTP 500 Internal Server Error` (was
+  `BifrostQL request failed: 500 Internal Server Error`); a 401 the same
+  way. An answer with neither `data` nor `errors` reads `BifrostQL answer
+  had no data and no errors` (was `BifrostQL response contained no data`).
+  Match on `code`, `instanceof` or `isGraphQLAnswer` instead of the text.
+- **An empty `errors` list is not an error.** An answer with `errors: []`
+  and `data` resolves with the data; it used to throw a
+  `BifrostGraphQLError` with an empty message.
 - **Client-side `_contains`, `_ncontains`, `_starts_with` and `_ends_with`
   are case-sensitive.** With `clientSideFilter` (and on computed columns)
   they used to fold case, unlike the server's `LIKE` and the
@@ -68,6 +86,11 @@ the call-site update it requires.
 
 ### Added
 
+- **`BifrostGraphQLError.data`**: the answer's `data` on a partial success
+  (the fields that resolved), `undefined` when the server sent none.
+- **`isGraphQLAnswer` and the `GraphQLErrorEntry` type are exported**, to
+  tell a server answer from a failure with no answer (only the latter may
+  have applied unseen).
 - **`BifrostConfig.transport`: one seam for every request.** Set it to a
   `BifrostTransport`, `({ query, variables, headers, signal }) =>
   Promise<{ data?, errors?, status?, statusText? }>`, and every GraphQL

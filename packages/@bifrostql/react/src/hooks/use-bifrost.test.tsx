@@ -198,7 +198,7 @@ describe('useBifrost', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(result.current.error?.message).toBe(
-      'Table not found, Permission denied',
+      'Table not found; Permission denied',
     );
   });
 
@@ -213,7 +213,7 @@ describe('useBifrost', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(result.current.error?.message).toBe(
-      'BifrostQL response contained no data',
+      'BifrostQL answer had no data and no errors',
     );
   });
 

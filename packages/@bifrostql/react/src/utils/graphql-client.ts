@@ -41,7 +41,7 @@ export class BifrostAuthError extends Error {
 /**
  * Typed failure surfaced when the server answers with a GraphQL `errors` list
  * that is not an authentication failure. The message is every error's message,
- * joined.
+ * joined with `; `.
  *
  * Use `code` to tell conditions apart (`CONFLICT`, `ACCESS_DENIED`, an
  * application's own code) instead of matching message text.
@@ -61,10 +61,16 @@ export class BifrostGraphQLError extends Error {
    * operation it was. Empty when no error names a field.
    */
   readonly fieldErrors: readonly FieldValidationError[];
+  /**
+   * The answer's `data` when the server sent some alongside the errors (a
+   * partial success: the fields that did resolve), else `undefined`.
+   */
+  readonly data?: unknown;
 
-  constructor(errors: readonly GraphQLErrorEntry[]) {
-    super(errors.map((error) => error.message).join(', '));
+  constructor(errors: readonly GraphQLErrorEntry[], data?: unknown) {
+    super(errors.map((error) => error.message).join('; '));
     this.name = 'BifrostGraphQLError';
+    this.data = data;
     this.code = errors.find((error) => error.extensions?.code)?.extensions
       ?.code;
     this.errors = errors;
@@ -164,18 +170,16 @@ const AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   'UNAUTHORIZED',
 ]);
 
-/** The same decision for an error with no code, read from its message. */
-const AUTH_ERROR_PATTERN = /\b(unauthorized|unauthenticated)\b/i;
-
 /**
- * A code decides when the server sent one, so a refusal whose message happens to
- * say "unauthorized" stays the refusal it is.
+ * Only the code decides. A GraphQL answer is never read by its message, so a
+ * refusal worded "You are unauthorized to …" (with an application code, the
+ * engine's default code, or none, as a binary frame may carry) stays the
+ * refusal it is and does not expire the session. A transport that has no
+ * codes signals an expired session with status 401.
  */
 function isAuthError(error: GraphQLErrorEntry): boolean {
   const code = error.extensions?.code;
-  return code
-    ? AUTH_ERROR_CODES.has(code)
-    : AUTH_ERROR_PATTERN.test(error.message);
+  return code !== undefined && AUTH_ERROR_CODES.has(code);
 }
 
 /**
@@ -308,17 +312,19 @@ function httpTransport(endpoint: string): BifrostTransport {
  */
 function readAnswer<T>(answer: BifrostTransportResponse): T {
   const { status, statusText } = answer;
-  const statusLabel = statusText ? `${status} ${statusText}` : `${status}`;
+  const failed = `BifrostQL request failed: HTTP ${status}${
+    statusText ? ` ${statusText}` : ''
+  }`;
   if (status === 401) {
-    throw new BifrostAuthError(`BifrostQL request failed: ${statusLabel}`);
+    throw new BifrostAuthError(failed);
   }
 
   if (status !== undefined && (status < 200 || status > 299)) {
-    throw new Error(`BifrostQL request failed: ${statusLabel}`);
+    throw new Error(failed);
   }
 
-  if (answer.errors) {
-    const error = new BifrostGraphQLError(answer.errors);
+  if (answer.errors && answer.errors.length > 0) {
+    const error = new BifrostGraphQLError(answer.errors, answer.data ?? undefined);
     if (answer.errors.some(isAuthError)) {
       // The cause marks the failure as a GraphQL answer, not a transport failure.
       throw new BifrostAuthError(error.message, error);
@@ -327,7 +333,7 @@ function readAnswer<T>(answer: BifrostTransportResponse): T {
   }
 
   if (answer.data === undefined) {
-    throw new Error('BifrostQL response contained no data');
+    throw new Error('BifrostQL answer had no data and no errors');
   }
 
   return answer.data as T;

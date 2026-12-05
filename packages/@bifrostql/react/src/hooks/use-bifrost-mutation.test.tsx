@@ -212,7 +212,7 @@ describe('useBifrostMutation', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(result.current.error?.message).toBe(
-      'Validation failed, Missing field',
+      'Validation failed; Missing field',
     );
   });
 

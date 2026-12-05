@@ -43,10 +43,36 @@ export default function App() {
 | `endpoint` | `string` | Required | BifrostQL GraphQL endpoint URL |
 | `headers` | `Record<string, string>` | `{}` | Static HTTP headers sent with every request |
 | `getToken` | `() => string \| null \| Promise<string \| null>` | — | Bearer token provider; sent as `Authorization: Bearer <token>` |
+| `transport` | `BifrostTransport` | HTTP POST to `endpoint` | Sends every GraphQL request instead; see [Custom transport](#custom-transport) |
+| `cacheScope` | `string` | `endpoint` | Names this provider's share of the query cache and of write invalidation |
 | `refreshToken` | `() => string \| null \| void \| Promise<string \| null \| void>` | — | Called on HTTP `401` or a GraphQL auth error; retries the request once with the returned token or a fresh `getToken()` call |
 | `onSessionExpired` | `(error: Error) => void` | — | Called with a `BifrostAuthError` when authentication cannot be recovered |
 | `defaultQueryOptions` | `{ retry?: number \| false; staleTime?: number; gcTime?: number }` | `{ retry: 3 }` | Applied when `BifrostProvider` creates its own internal `QueryClient` |
 | `onError` | `(error: Error) => void` | — | Global mutation error handler when `BifrostProvider` creates its own internal `QueryClient` |
+
+### Custom transport
+
+By default every request is an HTTP POST of `{ query, variables }` to `endpoint`. Set `transport` to send them some other way, such as a binary WebSocket. Every request goes through it: the hooks, `useBifrostTable`'s page, export and child reads, the `_dbSchema` rule read, `useBifrostClient` and `fetchBifrostQuery`. Subscriptions still use `endpoint`.
+
+```ts
+import type { BifrostTransport } from '@bifrostql/react';
+
+const transport: BifrostTransport = async ({ query, variables, headers, signal }) => {
+  const reply = await socket.request({ query, variables, headers }, { signal });
+  return { data: reply.data, errors: reply.errors };
+};
+
+<BifrostProvider config={{ endpoint: '/graphql', transport, cacheScope: 'ws:/graphql' }}>
+```
+
+`headers` already holds the config's headers, the bearer token and a write's `Idempotency-Key`. react reads what the transport returns the same way it reads HTTP:
+
+- `status: 401` starts the session flow (`refreshToken`, then `onSessionExpired`).
+- Any other `status` outside 200-299 is a failure with no answer: a plain `Error`, and a write's next call repeats its idempotency key.
+- An `errors` list is the server's answer: a `BifrostGraphQLError` holding each entry unchanged, with `code` from `extensions.code`.
+- Otherwise `data` is the result.
+
+Leave `status` out when the wire has none. Reject the promise when the server could not be reached. `cacheScope` (default `endpoint`) keys the provider's cache and limits the write hooks' invalidation to it; give each server its own.
 
 ## Hook overview
 
@@ -196,7 +222,7 @@ remove.mutate({ detail: { id: 1 } });
 
 ### Idempotency keys
 
-1. Every call sends an `Idempotency-Key` header with a fresh `crypto.randomUUID()`, so a server that [records operation ids](/BifrostQL/guides/mutations/#operation-ids) applies one intent once.
+1. Every call sends an `Idempotency-Key` header with a fresh v4 UUID from `randomUuid()`, so a server that [records operation ids](/BifrostQL/guides/mutations/#operation-ids) applies one intent once.
 2. When a call ends with no GraphQL answer (the fetch failed or the HTTP status was not 2xx), the hook instance remembers that key and resends it on its next call, even with changed variables.
 3. On a retried key, the server replies with the first result if the input is unchanged, runs a changed input if the first attempt rolled back, or refuses a changed input with `OPERATION_ID_REUSED` if the first attempt applied.
 4. Key memory belongs to that hook instance alone: calls on other hook instances neither reuse nor clear it, so a form's unsettled save keeps its key while other controls write.
@@ -407,7 +433,8 @@ function UserEditor() {
 ```
 
 - `code` is the first entry's `extensions.code` that has one. `ACCESS_DENIED`, `CONFLICT`, and `PENDING_APPROVAL` come from the engine (see [Error codes](/BifrostQL/reference/graphql-api/#error-codes)), and a [server operation](/BifrostQL/guides/server-operations/) can set its own. Field execution errors with no explicit code carry `BIFROST_EXECUTION_ERROR`.
-- `errors` holds every error entry returned by the server (`message`, `path`, `locations`, `extensions`). `message` joins their messages with `", "`.
+- `errors` holds every error entry returned by the server (`message`, `path`, `locations`, `extensions`). `message` joins their messages with `"; "`.
+- `data` is the answer's `data` when the server sent some with the errors (a partial success: the fields that did resolve), else `undefined`.
 - The same `BifrostGraphQLError` reaches `onError`, the hook `error` property (`useBifrost`, `useBifrostQuery`, `useBifrostInfinite`, `useBifrostMutation`), and `executeGraphQL`. On a `BatchError`, it is available at `failed.error` and its code is forwarded to `error.code`.
 
 Three failures carry no `code`:
@@ -415,9 +442,9 @@ Three failures carry no `code`:
 - **`BifrostAuthError`** triggers the [session flow](/BifrostQL/guides/react-native/) (`refreshToken` / `onSessionExpired`) and has no `code`:
   - Raised on HTTP `401` or on a GraphQL error whose `extensions.code` is `UNAUTHENTICATED` or `UNAUTHORIZED`.
   - Any GraphQL error carrying another `extensions.code` stays a `BifrostGraphQLError` regardless of message text (so a server operation returning `NOT_TIMER_OWNER` with "You are unauthorized…" does not log the user out).
-  - Only a GraphQL error with no `extensions.code` is checked by message for `unauthorized` or `unauthenticated`.
-  - Errors raised while executing a field carry a code (`BIFROST_EXECUTION_ERROR` by default), so a server operation that requires re-authentication must set `ErrorCode = "UNAUTHENTICATED"`. Request-setup errors—such as an unknown profile, a profile role refusal, a failed profile load, or a missing connection—carry no `extensions.code` and are judged by message (see [Request Profiles errors](/BifrostQL/guides/profiles/#errors)).
-- **A non-2xx HTTP response** (other than `401`) throws a plain `Error` naming the status, such as HTTP `400` or `403` from the endpoint.
+  - A GraphQL error is never judged by its message. An error with no `extensions.code` (request-setup errors such as an unknown profile or a missing connection, see [Request Profiles errors](/BifrostQL/guides/profiles/#errors), or an answer over a transport that carries no codes) stays a `BifrostGraphQLError`.
+  - Errors raised while executing a field carry a code (`BIFROST_EXECUTION_ERROR` by default), so a server operation that requires re-authentication must set `ErrorCode = "UNAUTHENTICATED"`. A custom [`transport`](#custom-transport) signals an expired session with `status: 401`.
+- **A non-2xx HTTP response** (other than `401`) throws a plain `Error` naming the status (`BifrostQL request failed: HTTP 403 Forbidden`), such as HTTP `400` or `403` from the endpoint.
 - **Client-raised errors**, such as a `useBifrostDiff` conflict or a malformed batch operation, throw plain `Error` instances. The exception is a refusal by [`validate`](#validate-before-sending): a `BifrostValidationError`, which does carry the server's `code`.
 
 ## Read server permissions with `usePolicy`

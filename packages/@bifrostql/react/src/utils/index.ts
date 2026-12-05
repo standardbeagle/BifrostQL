@@ -10,6 +10,7 @@ export {
   BifrostAuthError,
   BifrostGraphQLError,
   BifrostValidationError,
+  isGraphQLAnswer,
 } from './graphql-client';
 export type {
   BifrostAuthHandlers,

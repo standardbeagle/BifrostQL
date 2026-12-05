@@ -212,11 +212,15 @@ public sealed class QueryTransformerService : IQueryTransformerService
                 var declared = i < aggregate.DeclaredLinkFilters.Count
                     ? aggregate.DeclaredLinkFilters[i]
                     : null;
-                aggregate.LinkFilters.Add(declared is null
+                var hopFilter = declared is null
                     ? transformed
                     : transformed is null
                         ? declared
-                        : CombineFilters(declared, transformed));
+                        : CombineFilters(declared, transformed);
+                // A hop's filter may itself traverse a relationship; that sub-query needs the
+                // traversed table's own scope, exactly as on a node's filter (below).
+                ScopeFilterTraversals(hopFilter, destinationTable, model, userContext, query);
+                aggregate.LinkFilters.Add(hopFilter);
             }
         }
 
@@ -252,6 +256,7 @@ public sealed class QueryTransformerService : IQueryTransformerService
                 IsNestedQuery = true,
             };
             bridge.Filter = _filterTransformers.GetCombinedFilter(junctionTable, junctionContext);
+            ScopeFilterTraversals(bridge.Filter, junctionTable, model, userContext, query);
         }
 
         // Recursively apply to joined/linked tables
@@ -328,7 +333,9 @@ public sealed class QueryTransformerService : IQueryTransformerService
                 Path = query.Path,
                 IsNestedQuery = true,
             };
-            query.SortLinkScopes[target.LinkName] = _filterTransformers.GetCombinedFilter(target.Link.ParentTable, parentContext);
+            var scope = _filterTransformers.GetCombinedFilter(target.Link.ParentTable, parentContext);
+            ScopeFilterTraversals(scope, target.Link.ParentTable, model, userContext, query);
+            query.SortLinkScopes[target.LinkName] = scope;
         }
     }
 

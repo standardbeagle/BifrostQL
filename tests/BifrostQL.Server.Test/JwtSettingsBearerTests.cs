@@ -185,6 +185,49 @@ public sealed class JwtSettingsBearerTests
     }
 
     [Fact]
+    public async Task BearerMapper_Microsoft365_MapsTheTokensTenantAndGroups()
+    {
+        // An Entra access token carries its tenant in `tid` and directory groups in `groups`. The
+        // microsoft365 mapper reads those raw claim types, so the bearer scheme must hand them over
+        // under those names, as the mapper's own facts and the OIDC login do.
+        await using var host = await OidcTestHost.StartAsync(new OidcTestProvider(), Bearer(mapper: "microsoft365"),
+            app => app.Map("/tenant", branch => branch.Run(async context =>
+            {
+                var userContext = new BifrostContext(context);
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    tenant = userContext.TryGetValue("tenant_id", out var tenant) ? tenant as string : null,
+                    orgs = userContext.Identity!.OrgIds,
+                });
+            })));
+        var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = ApiIssuer,
+            Audience = Audience,
+            Claims = new Dictionary<string, object>
+            {
+                ["sub"] = "api-sub-1",
+                ["tid"] = "tenant-a",
+                ["groups"] = new[] { "group-1", "group-2" },
+            },
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)), SecurityAlgorithms.HmacSha256),
+        });
+        var request = new HttpRequestMessage(HttpMethod.Get, "/tenant");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var response = await host.Browser().SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        body.GetProperty("tenant").GetString().Should().Be("tenant-a");
+        body.GetProperty("orgs").EnumerateArray().Select(e => e.GetString())
+            .Should().Equal("group-1", "group-2");
+    }
+
+    [Fact]
     public async Task BearerFromAnUnmappedIssuer_IsRefused_WhenMappersAreRegistered()
     {
         // JwtSettings:Mapper maps only the OIDC authority; a valid token from the bearer issuer has

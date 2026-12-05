@@ -112,7 +112,14 @@ namespace BifrostQL.Core.QueryModel
                     "Aggregate correlation requires the first link to start at the queried table.");
             var firstHopProjection = $"{TableLinkSql.SourceColumns(firstLink, dialect, firstDirection, columnName: "joinId")}, {TableLinkSql.SourceColumns(firstLink, dialect, firstDirection, columnName: "srcId")}";
             var firstHop = parent.PagedRowWindowSql(model, dialect, parameters, firstHopProjection, parentFilter);
-            var sql = firstHop.Sql;
+            // One row per key, not per page row: a to-one first hop is keyed by the row's
+            // foreign key, which several page rows can share. Each copy entered the join, so
+            // a key shared by N rows aggregated its parent N times (Sum doubled, Count 2).
+            // The window stays inside, so the page is still the parent SELECT's own. A
+            // to-many first hop is keyed by the referenced (unique) key and needs no DISTINCT.
+            var sql = firstDirection == LinkDirection.ManyToOne
+                ? $"SELECT DISTINCT {joinId}, {srcId} FROM ({firstHop.Sql}) {dialect.EscapeIdentifier("w")}"
+                : firstHop.Sql;
 
             // The reader matches srcId against the parent row's ParentKeyColumnDbName value, so
             // srcId is read the way the parent row reads that column (ColumnReadProjection). It

@@ -468,6 +468,31 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
     }
 
     [SkippableFact]
+    public async Task Aggregate_ToOneFirstHop_RowsSharingTheParentEachCountItOnce()
+    {
+        // Laptop, Mouse and Keyboard all belong to category 1. A to-one first hop is keyed
+        // by the shared foreign key; each product must count its one category once, not
+        // once per product on the page that shares it (3).
+        var query = @"
+            query {
+                products {
+                    data {
+                        productId
+                        _agg(value: { categories: { column: categoryId } } operation: Count)
+                    }
+                }
+            }
+        ";
+
+        var result = await ExecuteQueryAsync(query);
+
+        result.Errors.Should().BeNullOrEmpty();
+        var products = UnwrapPagedRows(result, "products");
+        products.Should().NotBeNull();
+        products!.Select(p => double.Parse(p["_agg"].ToString()!)).Should().OnlyContain(n => n == 1);
+    }
+
+    [SkippableFact]
     public async Task Aggregate_NestedJoinSum_ShouldReturnTotalPrice()
     {
         // Sum prices per category: Electronics 999.99+29.99+79.99=1109.97,

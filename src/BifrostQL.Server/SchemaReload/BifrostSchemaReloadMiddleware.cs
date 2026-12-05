@@ -37,7 +37,8 @@ namespace BifrostQL.Server.SchemaReload
     /// </list>
     /// Success answers 200 <c>{"status":"reloaded","endpoint","schemaHash","changed"}</c>; a
     /// failed reload answers 503 <c>{"status":"failed","endpoint","schemaHash","error"}</c> with
-    /// the hash of the model still being served.
+    /// the hash of the model still being served; a reload a schema reset overtook answers 409
+    /// <c>{"status":"superseded","endpoint","schemaHash","error"}</c>.
     /// </summary>
     internal sealed class BifrostSchemaReloadMiddleware
     {
@@ -117,6 +118,16 @@ namespace BifrostQL.Server.SchemaReload
                     endpoint = result.Endpoint,
                     schemaHash = result.SchemaHash,
                     changed = result.Changed,
+                });
+            else if (result.Superseded)
+                // A reset overtook the reload: the request conflicts with a concurrent change of the
+                // endpoint's settings, not a server fault, and the next request serves the reset's schema.
+                await WriteAsync(context, StatusCodes.Status409Conflict, new
+                {
+                    status = "superseded",
+                    endpoint = result.Endpoint,
+                    schemaHash = result.SchemaHash,
+                    error = result.Error,
                 });
             else
                 await WriteAsync(context, StatusCodes.Status503ServiceUnavailable, new

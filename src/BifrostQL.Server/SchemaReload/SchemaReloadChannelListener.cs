@@ -209,7 +209,10 @@ namespace BifrostQL.Server.SchemaReload
             try
             {
                 var result = await _reloader.ReloadAsync(path);
-                if (!result.Succeeded)
+                if (result.Superseded)
+                    _logger?.LogDebug("Schema reload on {Trigger} for endpoint {Endpoint} was superseded by a schema reset.",
+                        trigger, path);
+                else if (!result.Succeeded)
                     _logger?.LogWarning("Schema reload on {Trigger} for endpoint {Endpoint} failed; the previous schema is still served.",
                         trigger, path);
             }

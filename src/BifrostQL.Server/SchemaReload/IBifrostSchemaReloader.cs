@@ -47,7 +47,16 @@ namespace BifrostQL.Server.SchemaReload
         /// <summary>True when the reload succeeded and the fingerprint differs from the model it replaced.</summary>
         public bool Changed { get; init; }
 
-        /// <summary>Client-safe text when the reload failed; the detail is in the server log.</summary>
+        /// <summary>
+        /// True when a schema reset (<c>BifrostSetupOptions.ResetSchema</c>, used by the desktop UI
+        /// to switch connection) landed while the reload ran. The reset retired the settings the
+        /// reload read, so the reloaded model was discarded and the next request loads the schema
+        /// under the reset's settings. Not a failure of the database or the build: it is logged at
+        /// Information, and <see cref="Succeeded"/> is false because nothing was swapped in.
+        /// </summary>
+        public bool Superseded { get; init; }
+
+        /// <summary>Client-safe text when the reload failed or was superseded; a failure's detail is in the server log.</summary>
         public string? Error { get; init; }
     }
 

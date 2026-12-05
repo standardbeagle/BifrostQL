@@ -22,6 +22,14 @@ namespace BifrostQL.Server.SchemaReload
 
         internal const string Site = nameof(BifrostSchemaReloader);
 
+        /// <summary>
+        /// Client-safe text of a reload a schema reset overtook (<see cref="SchemaReloadResult.Superseded"/>):
+        /// the reset retired the settings the reload read, so its model was discarded, and the
+        /// next request loads one under the reset's settings.
+        /// </summary>
+        internal const string SupersededMessage =
+            "The schema was reset while the reload ran; the reloaded schema was discarded and the next request loads the schema again.";
+
         private readonly PathCache<Inputs> _endpoints;
         private readonly BifrostSchemaReloadOptions _options;
         private readonly TimeProvider _time;
@@ -91,6 +99,23 @@ namespace BifrostQL.Server.SchemaReload
                     Endpoint = path,
                     SchemaHash = hash,
                     Changed = !string.Equals(hash, previousHash, StringComparison.Ordinal),
+                };
+            }
+            catch (PathReloadSupersededException)
+            {
+                // A reset (the desktop UI switching connection) landed while the reload ran. Not a
+                // fault: the reset's own load serves the next request, and the stale model was
+                // discarded on purpose.
+                _logger?.LogInformation(
+                    "Schema reload for endpoint {Endpoint} was superseded by a schema reset; its model was discarded.",
+                    path);
+                return new SchemaReloadResult
+                {
+                    Succeeded = false,
+                    Superseded = true,
+                    Endpoint = path,
+                    SchemaHash = HashOf(path),
+                    Error = SupersededMessage,
                 };
             }
             catch (Exception ex)

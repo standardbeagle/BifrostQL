@@ -10,6 +10,11 @@ the call-site update it requires.
 
 ### Breaking changes
 
+- **Client-side `_contains`, `_ncontains`, `_starts_with` and `_ends_with`
+  are case-sensitive.** With `clientSideFilter` (and on computed columns)
+  they used to fold case, unlike the server's `LIKE` and the
+  `@bifrostql/types` docs. Switch a filter that should ignore case to
+  `_icontains` / `_istarts_with` / `_iends_with`.
 - **Query-cache keys include the endpoint.** `useBifrost` and
   `fetchBifrostQuery` now key on `['bifrost', endpoint, query, vars]`, and
   `useBifrostInfinite` on `['bifrost', endpoint, query, 'infinite', initialPageParam]`.

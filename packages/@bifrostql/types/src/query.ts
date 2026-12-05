@@ -47,11 +47,11 @@ export interface FieldFilter {
   _nin?: Array<string | number>;
   /** String contains the given substring (case-sensitive). */
   _contains?: string;
-  /** String does not contain the given substring. */
+  /** String does not contain the given substring (case-sensitive). */
   _ncontains?: string;
-  /** String starts with the given prefix. */
+  /** String starts with the given prefix (case-sensitive). */
   _starts_with?: string;
-  /** String ends with the given suffix. */
+  /** String ends with the given suffix (case-sensitive). */
   _ends_with?: string;
   /** String contains the given substring, ignoring case (ILIKE on PostgreSQL, LOWER() on the others). */
   _icontains?: string;

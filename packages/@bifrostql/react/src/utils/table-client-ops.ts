@@ -192,32 +192,22 @@ export function matchesFieldFilter(
         )
           return false;
         break;
+      // LIKE on the server, case-sensitive as @bifrostql/types documents
+      // (PostgreSQL's LIKE). Only the `_i*` family below folds case.
       case '_contains':
-        if (
-          typeof value !== 'string' ||
-          !value.toLowerCase().includes((expected as string).toLowerCase())
-        )
+        if (typeof value !== 'string' || !value.includes(expected as string))
           return false;
         break;
       case '_ncontains':
-        if (
-          typeof value !== 'string' ||
-          value.toLowerCase().includes((expected as string).toLowerCase())
-        )
+        if (typeof value !== 'string' || value.includes(expected as string))
           return false;
         break;
       case '_starts_with':
-        if (
-          typeof value !== 'string' ||
-          !value.toLowerCase().startsWith((expected as string).toLowerCase())
-        )
+        if (typeof value !== 'string' || !value.startsWith(expected as string))
           return false;
         break;
       case '_ends_with':
-        if (
-          typeof value !== 'string' ||
-          !value.toLowerCase().endsWith((expected as string).toLowerCase())
-        )
+        if (typeof value !== 'string' || !value.endsWith(expected as string))
           return false;
         break;
       // The case-insensitive family the server answers with ILIKE / LOWER().

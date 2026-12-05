@@ -135,10 +135,24 @@ describe('matchesFieldFilter', () => {
     expect(matchesFieldFilter(5, { _lte: 4 })).toBe(false);
     expect(matchesFieldFilter('a', { _in: ['a', 'b'] })).toBe(true);
     expect(matchesFieldFilter('Hello', { _contains: 'ell' })).toBe(true);
-    expect(matchesFieldFilter('Hello', { _starts_with: 'he' })).toBe(true);
+    expect(matchesFieldFilter('Hello', { _starts_with: 'He' })).toBe(true);
     expect(matchesFieldFilter(null, { _null: true })).toBe(true);
     expect(matchesFieldFilter(5, { _between: [1, 10] })).toBe(true);
     expect(matchesFieldFilter(50, { _between: [1, 10] })).toBe(false);
+  });
+});
+
+describe('matchesFieldFilter: case-sensitive string operators', () => {
+  // `_contains` and its family are LIKE on the server: case-sensitive on
+  // PostgreSQL, as @bifrostql/types documents. Only the `_i*` family folds case.
+  it('does not fold case', () => {
+    expect(matchesFieldFilter('Alice', { _contains: 'lic' })).toBe(true);
+    expect(matchesFieldFilter('Alice', { _contains: 'ALI' })).toBe(false);
+    expect(matchesFieldFilter('Alice', { _ncontains: 'ALI' })).toBe(true);
+    expect(matchesFieldFilter('Alice', { _ncontains: 'Ali' })).toBe(false);
+    expect(matchesFieldFilter('Alice', { _starts_with: 'al' })).toBe(false);
+    expect(matchesFieldFilter('Alice', { _ends_with: 'CE' })).toBe(false);
+    expect(matchesFieldFilter('Alice', { _ends_with: 'ce' })).toBe(true);
   });
 });
 

@@ -367,6 +367,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // built from its output, shares one name space; keys that are already column
         // names (tenant, soft-delete, audit) pass through untouched.
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
+        // Binary columns arrive as base64 text (the form reads emit); bind their bytes.
+        BinaryInputDecoder.Decode(table, currentData);
         var errors = Array.Empty<string>();
         // The classification of the transformer that refused the write: the chain stops at
         // the first one (priority order, so the security band — policy/tenant — is seen

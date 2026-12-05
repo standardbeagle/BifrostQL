@@ -53,9 +53,8 @@ namespace BifrostQL.Server.Test.Grpc
         [Fact]
         public async Task Filter_selects_matching_rows_and_binds_the_literal_as_a_parameter()
         {
-            // SQLite INTEGER maps to the string wire kind (as row values do), so the literal is a
-            // JSON string bound as a text parameter and cast by the dialect.
-            var rows = await _client.ListAsync("widgets", User(), filter: """{ "qty": { "_gte": "30" } }""");
+            // SQLite INTEGER is the int64 wire kind, so the literal is a JSON number.
+            var rows = await _client.ListAsync("widgets", User(), filter: """{ "qty": { "_gte": 30 } }""");
 
             rows.Select(r => Convert.ToInt32(r["id"])).Should().BeEquivalentTo(new[] { 3, 4, 5 });
 
@@ -67,7 +66,7 @@ namespace BifrostQL.Server.Test.Grpc
         [Fact]
         public async Task In_operator_selects_the_listed_values()
         {
-            var rows = await _client.ListAsync("widgets", User(), filter: """{ "id": { "_in": ["1", "3", "5"] } }""");
+            var rows = await _client.ListAsync("widgets", User(), filter: """{ "id": { "_in": [1, 3, 5] } }""");
             rows.Select(r => Convert.ToInt32(r["id"])).Should().BeEquivalentTo(new[] { 1, 3, 5 });
         }
 
@@ -91,7 +90,7 @@ namespace BifrostQL.Server.Test.Grpc
         public async Task An_over_deep_filter_is_invalid_argument_not_a_crash()
         {
             var deep = string.Concat(Enumerable.Repeat("""{ "and": [ """, GrpcReadCaps.MaxFilterDepth + 3))
-                + """{ "qty": { "_eq": "1" } }"""
+                + """{ "qty": { "_eq": 1 } }"""
                 + string.Concat(Enumerable.Repeat(" ] }", GrpcReadCaps.MaxFilterDepth + 3));
 
             var act = () => _client.ListAsync("widgets", User(), filter: deep);
@@ -120,7 +119,7 @@ namespace BifrostQL.Server.Test.Grpc
         [Fact]
         public async Task List_and_stream_yield_the_same_ordered_rows_for_the_same_request()
         {
-            const string filter = """{ "id": { "_gte": "2" } }""";
+            const string filter = """{ "id": { "_gte": 2 } }""";
             const string orderBy = "id desc";
 
             var listRows = await _client.ListAsync("widgets", User(), filter: filter, orderBy: orderBy, pageSize: 10);

@@ -132,18 +132,20 @@ When any column maps to `google.protobuf.Timestamp`, the output adds `import "go
 
 | Effective SQL type | proto3 type |
 |--------------------|-------------|
-| `int`, `smallint`, `tinyint`; MySQL `tinyint unsigned`, `smallint unsigned`, `mediumint unsigned` | `int32` |
-| `bigint`; MySQL `int unsigned`, `bit(2)`…`bit(63)` | `int64` |
+| `int`, `smallint`, `tinyint`; PostgreSQL `integer` (`int4`), `int2`; MySQL `tinyint unsigned`, `smallint unsigned`, `mediumint unsigned` | `int32` |
+| `bigint`; PostgreSQL `int8`; MySQL `int unsigned`, `bit(2)`…`bit(63)` | `int64` |
 | MySQL `bigint unsigned`, `bit(64)` | `uint64` |
 | `decimal`, `numeric`, `money`, `smallmoney` | `string` (canonical decimal text) |
-| `float` | `double` |
-| `real` | `float` (`double` on SQLite, which stores `REAL` as 8 bytes) |
-| `bit`; MySQL `tinyint(1)` / `bool`, `bit(1)` | `bool` |
-| `datetime`, `datetime2`, `datetimeoffset`, `smalldatetime`, `date`; `timestamp` on every engine but SQL Server | `google.protobuf.Timestamp` |
-| `binary`, `varbinary`, `image`, `rowversion`, SQL Server `timestamp` | `bytes` |
-| Any other type (`varchar`, `nvarchar`, `uniqueidentifier`, `time`, etc.) | `string` |
+| `float`; PostgreSQL `double precision` (`float8`) | `double` |
+| `real`; PostgreSQL `float4` | `float` (`double` on SQLite, which stores `REAL` as 8 bytes) |
+| `bit`; PostgreSQL `boolean`; MySQL `tinyint(1)` / `bool`, `bit(1)` | `bool` |
+| `datetime`, `datetime2`, `datetimeoffset`, `smalldatetime`, `date`; PostgreSQL `timestamp without time zone`, `timestamp with time zone` (`timestamptz`); `timestamp` on every engine but SQL Server | `google.protobuf.Timestamp` |
+| `binary`, `varbinary`, `image`, `rowversion`, SQL Server `timestamp`; PostgreSQL `bytea` | `bytes` |
+| Any other type (`varchar`, `nvarchar`, `uniqueidentifier`, `time`; PostgreSQL `uuid`, `text`, `json`/`jsonb`, `time`, `interval`, enums, arrays, etc.) | `string` |
 
 **Exact numerics.** `decimal`, `numeric`, `money`, and `smallmoney` map to `string` carrying canonical decimal text rather than `double`, preserving exact scale on monetary and high-precision values. `bigint` stays `int64`, which is exact on the protobuf wire.
+
+**PostgreSQL date/time.** A `timestamptz` is carried as its instant. A `timestamp` (without time zone) or `date` has no zone, so it is carried as the UTC instant of its wall-clock value: `2024-03-10 02:30` arrives as `2024-03-10T02:30:00Z`, and a write takes the same reading. A `google.protobuf.Timestamp` holds 0001-01-01 to 9999-12-31 only, so a row holding `infinity`, `-infinity` or a BC date cannot be read over gRPC.
 
 **proto3 presence.** Nullable columns use proto3 explicit presence (`optional`, emitted with `Proto3Optional` and a synthetic `oneof` in the `FileDescriptorSet`), so a SQL `NULL` is distinguishable on the wire from a typed default (`0`, `""`, `false`). Non-nullable columns use implicit presence in `{Table}Row`. Request fields that address or write a column (key fields on `Get`/`Update`/`Delete`, every field on `Insert`/`Update`) always use explicit presence.
 

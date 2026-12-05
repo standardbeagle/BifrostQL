@@ -49,6 +49,51 @@ namespace BifrostQL.Server.Test.Grpc
             GrpcProtoTypeMapper.Map(dataType).Should().Be(expected);
         }
 
+        // PostgreSQL's names (information_schema data_type, and the short aliases a type override may
+        // use) through the PostgreSQL mapper; every one of them fell to string before.
+        [Theory]
+        [InlineData("integer", GrpcScalarKind.Int32)]
+        [InlineData("int4", GrpcScalarKind.Int32)]
+        [InlineData("int2", GrpcScalarKind.Int32)]
+        [InlineData("int8", GrpcScalarKind.Int64)]
+        [InlineData("boolean", GrpcScalarKind.Bool)]
+        [InlineData("bool", GrpcScalarKind.Bool)]
+        [InlineData("float4", GrpcScalarKind.Float)]
+        [InlineData("double precision", GrpcScalarKind.Double)]
+        [InlineData("float8", GrpcScalarKind.Double)]
+        [InlineData("timestamp", GrpcScalarKind.Timestamp)]
+        [InlineData("timestamp without time zone", GrpcScalarKind.Timestamp)]
+        [InlineData("timestamp with time zone", GrpcScalarKind.Timestamp)]
+        [InlineData("timestamptz", GrpcScalarKind.Timestamp)]
+        [InlineData("bytea", GrpcScalarKind.Bytes)]
+        [InlineData("numeric", GrpcScalarKind.String)]
+        [InlineData("money", GrpcScalarKind.String)]
+        [InlineData("uuid", GrpcScalarKind.String)]
+        [InlineData("time without time zone", GrpcScalarKind.String)]
+        [InlineData("interval", GrpcScalarKind.String)]
+        [InlineData("jsonb", GrpcScalarKind.String)]
+        [InlineData("ARRAY", GrpcScalarKind.String)]
+        [InlineData("USER-DEFINED", GrpcScalarKind.String)]
+        public void Map_reads_postgres_names(string dataType, GrpcScalarKind expected)
+        {
+            GrpcProtoTypeMapper.Map(dataType, BifrostQL.Ngsql.PostgresTypeMapper.Instance).Should().Be(expected);
+        }
+
+        // An integer name's width comes from the engine's range for it: SQLite stores 64 bits under
+        // every name, so the name PostgreSQL reads as int32 is int64 there.
+        [Fact]
+        public void Map_takes_an_integer_names_width_from_the_dialects_range()
+        {
+            GrpcProtoTypeMapper.Map("integer", BifrostQL.Ngsql.PostgresTypeMapper.Instance).Should().Be(GrpcScalarKind.Int32);
+            GrpcProtoTypeMapper.Map("int", BifrostQL.SqlServer.SqlServerTypeMapper.Instance).Should().Be(GrpcScalarKind.Int32);
+            GrpcProtoTypeMapper.Map("tinyint", BifrostQL.SqlServer.SqlServerTypeMapper.Instance).Should().Be(GrpcScalarKind.Int32);
+            GrpcProtoTypeMapper.Map("int", BifrostQL.MySql.MySqlTypeMapper.Instance).Should().Be(GrpcScalarKind.Int32);
+            GrpcProtoTypeMapper.Map("INTEGER", BifrostQL.Sqlite.SqliteTypeMapper.Instance).Should().Be(GrpcScalarKind.Int64);
+            GrpcProtoTypeMapper.Map("INT", BifrostQL.Sqlite.SqliteTypeMapper.Instance).Should().Be(GrpcScalarKind.Int64);
+            GrpcProtoTypeMapper.Map("smallint", BifrostQL.Sqlite.SqliteTypeMapper.Instance).Should().Be(GrpcScalarKind.Int64);
+            GrpcProtoTypeMapper.Map("integer").Should().Be(GrpcScalarKind.Int32, "no mapper keeps the name's own reading");
+        }
+
         // "timestamp" is SQL Server's rowversion (bytes) and every other engine's date-time; the
         // dialect's mapper decides, and without one the rowversion reading stays.
         [Fact]

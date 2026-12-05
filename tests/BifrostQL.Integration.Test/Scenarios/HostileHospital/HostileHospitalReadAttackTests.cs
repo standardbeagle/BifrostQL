@@ -432,11 +432,6 @@ public sealed class HostileHospitalReadAttackTests
     [MemberData(nameof(Engines))]
     public async Task Grpc_IntegerColumns_TakeIntegerFilterLiterals_OnEveryEngine(HospitalEngine engine)
     {
-        Skip.If(engine == HospitalEngine.Postgres,
-            "BUG: GrpcProtoTypeMapper knows only SQL Server type names, so a PostgreSQL 'integer' column is a proto "
-            + "string and {\"hospital_id\":{\"_eq\":1}} is refused as 'requires a string'. Fixing it changes the wire "
-            + "type of every PostgreSQL int/boolean/timestamp/bytea field, which a checked-in field-number manifest "
-            + "refuses at startup: an operator-facing breaking change, not made here.");
         var doors = await DoorsAsync(engine);
         using var scope = new AssertionScope();
 

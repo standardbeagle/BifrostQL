@@ -112,7 +112,7 @@ namespace BifrostQL.Server.Test.Grpc
 
             // Control: a filter that fits under the ceiling streams complete with no trailer.
             var fits = await client.StreamWithTrailersAsync(
-                "widgets", User(), filter: """{ "id": { "_lte": "2" } }""", orderBy: "id asc");
+                "widgets", User(), filter: """{ "id": { "_lte": 2 } }""", orderBy: "id asc");
             Ids(fits.Rows).Should().Equal(1, 2);
             fits.Trailers.Get(BifrostDynamicGrpcService.TruncatedTrailer).Should().BeNull();
         }

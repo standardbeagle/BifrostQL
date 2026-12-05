@@ -44,7 +44,10 @@ namespace BifrostQL.Server.Grpc
         /// date-time (<c>google.protobuf.Timestamp</c>), and whether a <c>real</c> is a 4-byte single
         /// (proto <c>float</c>) or, on SQLite, an 8-byte double (proto <c>double</c>;
         /// <see cref="ITypeMapper.IsSinglePrecisionFloat"/>). Without one, <c>timestamp</c> keeps the
-        /// rowversion reading and <c>real</c> the single.
+        /// rowversion reading and <c>real</c> the single. An integer name (<c>int</c>, <c>integer</c>,
+        /// <c>smallint</c>, …) is <c>int32</c> unless the mapper's <see cref="ITypeMapper.GetIntegerRange"/>
+        /// for it reaches past <c>int32</c>: SQLite stores every integer as 64 bits whatever the
+        /// declared name, so its <c>INTEGER</c> is <c>int64</c>.
         /// </param>
         public static GrpcScalarKind Map(string effectiveDataType, ITypeMapper? typeMapper = null)
         {
@@ -56,8 +59,10 @@ namespace BifrostQL.Server.Grpc
 
             return normalized switch
             {
-                "int" or "smallint" or "tinyint" => GrpcScalarKind.Int32,
-                "bigint" => GrpcScalarKind.Int64,
+                // PostgreSQL spells them integer/int4, int2 and int8.
+                "int" or "integer" or "int4" or "smallint" or "int2" or "tinyint"
+                    => FitsInt32(typeMapper?.GetIntegerRange(effectiveDataType)) ? GrpcScalarKind.Int32 : GrpcScalarKind.Int64,
+                "bigint" or "int8" => GrpcScalarKind.Int64,
                 // MySQL's refinements of the integer names (ColumnDto.NativeDataType): TINYINT(1) is
                 // its BOOL; UNSIGNED takes the proto type that holds the whole range.
                 "tinyint(1)" => GrpcScalarKind.Bool,
@@ -66,19 +71,24 @@ namespace BifrostQL.Server.Grpc
                 "bigint unsigned" => GrpcScalarKind.UInt64,
                 // ADR decimal strategy: exact decimal text, never a lossy double.
                 "decimal" or "numeric" or "money" or "smallmoney" => GrpcScalarKind.String,
-                "float" => GrpcScalarKind.Double,
-                "real" => typeMapper is null || typeMapper.IsSinglePrecisionFloat(effectiveDataType)
+                "float" or "double precision" or "float8" => GrpcScalarKind.Double,
+                "real" or "float4" => typeMapper is null || typeMapper.IsSinglePrecisionFloat(effectiveDataType)
                     ? GrpcScalarKind.Float
                     : GrpcScalarKind.Double,
-                "bit" => GrpcScalarKind.Bool,
+                "bit" or "boolean" or "bool" => GrpcScalarKind.Bool,
                 "datetime" or "datetime2" or "datetimeoffset" or "smalldatetime" or "date"
+                    or "timestamp without time zone" or "timestamp with time zone" or "timestamptz"
                     => GrpcScalarKind.Timestamp,
                 // SQL Server rowversion/timestamp is an 8-byte binary token, not temporal.
-                "binary" or "varbinary" or "image" or "rowversion" or "timestamp"
+                "binary" or "varbinary" or "image" or "rowversion" or "timestamp" or "bytea"
                     => GrpcScalarKind.Bytes,
                 _ => GrpcScalarKind.String,
             };
         }
+
+        /// <summary>No range (no mapper, or one that asserts none) keeps the name's own 32-bit reading.</summary>
+        private static bool FitsInt32(NumericValueRange? range)
+            => range is not { } r || (r.Min >= int.MinValue && r.Max <= int.MaxValue);
 
         /// <summary>The declared width of a MySQL <c>bit(n)</c>.</summary>
         private static bool TryBitWidth(string normalized, out int bits)

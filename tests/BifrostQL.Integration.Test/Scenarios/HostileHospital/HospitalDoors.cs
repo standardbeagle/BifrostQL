@@ -442,6 +442,17 @@ internal sealed class GrpcRequestBuilder
             case GrpcScalarKind.Bool: Tag(field, 0); _out.WriteBool(Convert.ToBoolean(value, CultureInfo.InvariantCulture)); break;
             case GrpcScalarKind.Double: Tag(field, 1); _out.WriteDouble(Convert.ToDouble(value, CultureInfo.InvariantCulture)); break;
             case GrpcScalarKind.Float: Tag(field, 5); _out.WriteFloat(Convert.ToSingle(value, CultureInfo.InvariantCulture)); break;
+            case GrpcScalarKind.Bytes: Tag(field, 2); _out.WriteBytes(ByteString.CopyFrom(value as byte[] ?? Convert.FromBase64String((string)value))); break;
+            case GrpcScalarKind.Timestamp:
+                Tag(field, 2);
+                _out.WriteMessage(Google.Protobuf.WellKnownTypes.Timestamp.FromDateTime(value switch
+                {
+                    DateTimeOffset dto => dto.UtcDateTime,
+                    DateTime dt => DateTime.SpecifyKind(dt, DateTimeKind.Utc),
+                    _ => DateTimeOffset.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal).UtcDateTime,
+                }));
+                break;
             default: Tag(field, 2); _out.WriteString(Convert.ToString(value, CultureInfo.InvariantCulture) ?? ""); break;
         }
         return this;

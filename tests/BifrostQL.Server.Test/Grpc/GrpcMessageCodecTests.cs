@@ -83,6 +83,40 @@ namespace BifrostQL.Server.Test.Grpc
             (decoded.TryGetValue("empty", out var empty) ? (byte[]?)empty : Array.Empty<byte>()).Should().BeEmpty();
         }
 
+        /// <summary>
+        /// PostgreSQL's temporal columns read as the text the dialect casts them to. A
+        /// <c>timestamptz</c> carries its offset ("+05:30"), which places the instant; a
+        /// <c>timestamp</c> or <c>date</c> has none and reads as UTC, as a DateTime does.
+        /// Convert.ToDateTime shifted an offset value into the host's time zone first.
+        /// </summary>
+        [Fact]
+        public void Encodes_a_date_time_read_as_text_at_the_instant_its_offset_names()
+        {
+            var model = Model(Table("Times",
+                Col("id", "int", pk: true),
+                Col("tz", "datetimeoffset", nullable: true),
+                Col("utc", "datetimeoffset", nullable: true),
+                Col("plain", "datetime2", nullable: true),
+                Col("day", "date", nullable: true)));
+            var rowMessage = GrpcSchemaGenerator.Generate(model, GrpcFieldNumberManifest.Empty(), Admin())
+                .Contract.Messages.Single(m => m.Name == "TimesRow");
+            var row = new Dictionary<string, object?>
+            {
+                ["id"] = 1,
+                ["tz"] = "2024-03-31 01:30:00.123456+05:30",
+                ["utc"] = "9999-12-31 23:59:59.999999+00",
+                ["plain"] = "2024-03-10 02:30:00.000001",
+                ["day"] = "2024-02-29",
+            };
+
+            var decoded = GrpcWireTestClient.DecodeRow(rowMessage, GrpcMessageCodec.EncodeRow(rowMessage, row));
+
+            decoded["tz"].Should().Be(new DateTime(2024, 3, 30, 20, 0, 0, DateTimeKind.Utc).AddTicks(1234560));
+            decoded["utc"].Should().Be(new DateTime(9999, 12, 31, 23, 59, 59, DateTimeKind.Utc).AddTicks(9999990));
+            decoded["plain"].Should().Be(new DateTime(2024, 3, 10, 2, 30, 0, DateTimeKind.Utc).AddTicks(10));
+            decoded["day"].Should().Be(new DateTime(2024, 2, 29, 0, 0, 0, DateTimeKind.Utc));
+        }
+
         private static IDictionary<string, object?> Admin() =>
             new Dictionary<string, object?> { ["user_id"] = "u", ["roles"] = new[] { "admin" } };
 

@@ -239,6 +239,11 @@ namespace BifrostQL.Server.Grpc
         {
             DateTimeOffset dto => Timestamp.FromDateTimeOffset(dto),
             DateTime dt => Timestamp.FromDateTime(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
+            // A date/time the dialect reads as text (PostgreSQL's temporal types): its offset, when it
+            // has one ("2024-03-31 01:30:00+00"), places the instant; without one it is read as UTC,
+            // as a DateTime is. Convert.ToDateTime would shift an offset value into the host's zone.
+            string text => Timestamp.FromDateTime(DateTimeOffset.Parse(
+                text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).UtcDateTime),
             _ => Timestamp.FromDateTime(DateTime.SpecifyKind(
                 Convert.ToDateTime(value, CultureInfo.InvariantCulture), DateTimeKind.Utc)),
         };

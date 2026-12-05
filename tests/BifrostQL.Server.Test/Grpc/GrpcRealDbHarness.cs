@@ -14,6 +14,10 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using BifrostQL.Sqlite;
+using BifrostQL.Ngsql;
+using BifrostQL.MySql;
+using BifrostQL.SqlServer;
+using BifrostQL.TestDb;
 
 namespace BifrostQL.Server.Test.Grpc
 {
@@ -42,6 +46,10 @@ namespace BifrostQL.Server.Test.Grpc
         private readonly Action<IServiceCollection>? _configureServices;
         private readonly SqlCaptureObserver _sqlCapture = new();
         private SqliteConnection _keepAlive = null!;
+        // Set by StartOnEngineAsync: a scratch typed-engine database instead of in-memory SQLite.
+        private TestEngine? _engine;
+        private string _purpose = string.Empty;
+        private TestDatabase? _database;
         private IHost _host = null!;
         private GrpcChannel _channel = null!;
 
@@ -71,12 +79,52 @@ namespace BifrostQL.Server.Test.Grpc
             return harness;
         }
 
+        /// <summary>
+        /// The same fixture on a typed engine: a scratch SQL Server, PostgreSQL or MySQL database from
+        /// <see cref="TestDatabases.CreateAsync"/>, for wire types only the engine's own driver values
+        /// show (PostgreSQL <c>integer</c>, <c>boolean</c>, <c>timestamptz</c>, <c>bytea</c>).
+        /// </summary>
+        public static async Task<GrpcRealDbHarness> StartOnEngineAsync(
+            TestEngine engine, string purpose, string[] metadataRules, string[] seedSql, GrpcWireOptions? grpcOptions = null)
+        {
+            var options = grpcOptions ?? new GrpcWireOptions();
+            options.Endpoint = EndpointPath;
+            var harness = new GrpcRealDbHarness(purpose, metadataRules, seedSql, options, null)
+            {
+                _engine = engine,
+                _purpose = purpose,
+            };
+            await harness.InitializeAsync();
+            return harness;
+        }
+
         private async Task InitializeAsync()
         {
-            _keepAlive = new SqliteConnection(_connString);
-            await _keepAlive.OpenAsync();
-            foreach (var sql in _seedSql)
-                await Exec(sql);
+            var provider = "sqlite";
+            var connString = _connString;
+            if (_engine is { } engine)
+            {
+                _database = await TestDatabases.CreateAsync(engine, _purpose);
+                foreach (var sql in _seedSql)
+                    await _database.ExecuteAsync(sql);
+                connString = _database.ConnectionString;
+                DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
+                DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+                DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
+                provider = engine switch
+                {
+                    TestEngine.Postgres => "postgres",
+                    TestEngine.MySql => "mysql",
+                    _ => "sqlserver",
+                };
+            }
+            else
+            {
+                _keepAlive = new SqliteConnection(_connString);
+                await _keepAlive.OpenAsync();
+                foreach (var sql in _seedSql)
+                    await Exec(sql);
+            }
 
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             var builder = WebApplication.CreateBuilder();
@@ -85,8 +133,8 @@ namespace BifrostQL.Server.Test.Grpc
             {
                 o.AddEndpoint(e =>
                 {
-                    e.ConnectionString = _connString;
-                    e.Provider = "sqlite";
+                    e.ConnectionString = connString;
+                    e.Provider = provider;
                     e.Path = EndpointPath;
                     e.Metadata = _metadataRules;
                     e.MetadataSources = _metadataSources;
@@ -161,6 +209,8 @@ namespace BifrostQL.Server.Test.Grpc
             }
             if (_keepAlive is not null)
                 await _keepAlive.DisposeAsync();
+            if (_database is not null)
+                await _database.DisposeAsync();
         }
 
         private sealed class SqlCaptureObserver : IQueryObserver

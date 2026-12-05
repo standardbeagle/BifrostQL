@@ -49,6 +49,10 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.38; not yet on NuGet.
 
+### Fixed
+
+- **A schema reset that lands while a reload publishes no longer leaves a LISTEN open on the old database.** With a `schema-reload-channel`, the listener could handle a publish after a reset had already retired its model (the desktop UI switching connection in that instant), and start a listen, holding a connection to the database the user had left until the next load. The listener now acts only on a publish whose model is still served; a newer publish that overtook an older one is handled the same way.
+
 ## 0.4.38 — 2026-12-05 (scenario-suite fixes, X-10, typed wire forms)
 
 Tag `v0.4.38` · NuGet build pending (recorded once the tag's publish finishes) · npm `@bifrostql/react` and `@bifrostql/types` at the same version. Tags `v0.4.35`, `v0.4.36` and `v0.4.37` failed their release tests on CI (test-side races and MySQL connection exhaustion, fixed here) and published nothing; their changes are here.

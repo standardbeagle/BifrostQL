@@ -36,6 +36,9 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     private Inputs? _served;
     // When set, every load waits for it: holds a notification-triggered reload in flight.
     private TaskCompletionSource? _loadGate;
+    // When set, runs once inside the cache's Published event, after the cache swapped the value in
+    // and before the listener's own handler (subscribed later) sees it.
+    private Action? _duringPublish;
 
     public async Task InitializeAsync()
     {
@@ -49,7 +52,11 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
             Volatile.Write(ref _lastBuilt, inputs);
             return inputs;
         });
-        _cache.Published += (_, inputs) => Volatile.Write(ref _served, inputs);
+        _cache.Published += (_, inputs) =>
+        {
+            Volatile.Write(ref _served, inputs);
+            Interlocked.Exchange(ref _duringPublish, null)?.Invoke();
+        };
         _cache.WasReset += _ => Volatile.Write(ref _served, null);
         var options = new BifrostSchemaReloadOptions
         {
@@ -190,6 +197,35 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         await WaitForAsync(() => _loads == 4);
         moved.Notify();
         await WaitForAsync(() => _loads == 5);
+    }
+
+    [Fact]
+    public async Task A_reset_that_overtakes_a_publish_leaves_nothing_listening()
+    {
+        // The desktop UI's connection switch can reset the cache after a reload swapped its model
+        // in and before the listener handled that publish. The model it carries is retired: a
+        // listen started for it holds a connection to the database the user left.
+        var connection = await ListeningAsync();
+        var overtaken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _duringPublish = () =>
+        {
+            _cache.Reset(Path);
+            overtaken.TrySetResult();
+        };
+
+        connection.Notify();
+
+        await overtaken.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await connection.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(200);
+        _listener.ChannelOf(Path).Should().BeNull("the reset retired the model that publish carried");
+        _source.Connections.Should().Be(1, "no connection opens for the retired model");
+
+        // Control: a publish that is still served after the reset does listen.
+        await _cache.GetValueAsync(Path);
+        var again = await _source.NextConnectionAsync();
+        again.Channel.Should().Be("bifrost_schema");
+        _listener.ChannelOf(Path).Should().Be("bifrost_schema");
     }
 
     [Fact]

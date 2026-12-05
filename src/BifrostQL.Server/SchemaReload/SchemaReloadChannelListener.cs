@@ -154,6 +154,15 @@ namespace BifrostQL.Server.SchemaReload
             {
                 if (!_started || _disposed != 0)
                     return;
+                // The cache swaps a value in before it raises Published, and clears it before it
+                // raises WasReset, so a reset (or a newer publish) can overtake this publish
+                // before this handler runs. Its model is then retired: a listen started for it
+                // would hold a connection to a database nothing serves any more (the desktop UI
+                // switched away), or replace the newer publish's listen. Act only on the value
+                // still served. OnReset takes the same lock, so a reset after this check removes
+                // whatever this publish starts.
+                if (!_endpoints.TryGetLoaded(path, out var served) || !ReferenceEquals(served, inputs))
+                    return;
                 _listens.TryGetValue(path, out var running);
                 if (running is not null && string.Equals(running.Channel, channel, StringComparison.Ordinal)
                     && Equals(running.Source, source))

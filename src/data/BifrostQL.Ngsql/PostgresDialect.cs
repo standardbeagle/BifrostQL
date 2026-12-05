@@ -85,14 +85,18 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// session's <c>lastval()</c>, which is only defined when a sequence was advanced and
     /// throws "lastval is not yet defined in this session" for uuid/non-sequence keys.
     ///
-    /// Composite (or absent) primary keys fall back to <c>lastval()</c> (return null):
-    /// a multi-column key can't be projected into the single scalar identity the caller
-    /// reads via ExecuteScalar, and changing that contract is out of scope here.
+    /// A composite (or absent) primary key can't be projected into the single scalar identity
+    /// the caller reads via ExecuteScalar, so the insert returns <c>NULL</c> as its identity:
+    /// the written key columns name the row (<c>MutationCommandExecutor.InsertedKey</c>). It
+    /// must not fall back to <c>lastval()</c>: on a session that has advanced no sequence that
+    /// throws "lastval is not yet defined in this session", so the insert failed with
+    /// <c>DATABASE_ERROR</c>, and on a pooled session that has, it returns some other table's
+    /// sequence value.
     /// </remarks>
     public override string? ReturningIdentityClauseFor(IReadOnlyList<string> keyColumns)
     {
         if (keyColumns.Count != 1)
-            return null;
+            return " RETURNING NULL AS ID";
         return $" RETURNING {EscapeIdentifier(keyColumns[0])} AS ID";
     }
 

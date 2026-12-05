@@ -34,17 +34,17 @@ public sealed class ReturningIdentityTests
     }
 
     [Fact]
-    public void Postgres_CompositeKey_FallsBackToLastval()
+    public void Postgres_CompositeKey_ReturnsNullIdentity_NotLastval()
     {
-        // A composite key can't project into the single scalar identity the caller reads,
-        // so it returns null and the caller falls back to SELECT lastval().
-        PostgresDialect.Instance.ReturningIdentityClauseFor(new[] { "a", "b" }).Should().BeNull();
+        // A composite key can't project into the single scalar identity the caller reads, and
+        // lastval() throws on a session that advanced no sequence, so the insert returns NULL.
+        PostgresDialect.Instance.ReturningIdentityClauseFor(new[] { "a", "b" }).Should().Be(" RETURNING NULL AS ID");
     }
 
     [Fact]
-    public void Postgres_NoKey_FallsBackToLastval()
+    public void Postgres_NoKey_ReturnsNullIdentity_NotLastval()
     {
-        PostgresDialect.Instance.ReturningIdentityClauseFor(System.Array.Empty<string>()).Should().BeNull();
+        PostgresDialect.Instance.ReturningIdentityClauseFor(System.Array.Empty<string>()).Should().Be(" RETURNING NULL AS ID");
     }
 
     [Fact]

@@ -1,0 +1,183 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Text.Json.Nodes;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Cdc;
+using BifrostQL.Core.Schema;
+using BifrostQL.Model;
+using BifrostQL.MySql;
+using BifrostQL.Ngsql;
+using BifrostQL.SqlServer;
+using BifrostQL.TestDb;
+using FluentAssertions;
+using GraphQL;
+
+namespace BifrostQL.Integration.Test;
+
+/// <summary>
+/// Two hosts drain one CDC outbox at once. With the outbox's claim columns
+/// (<c>claimed_by</c>, <c>claimed_until</c>), each dispatcher pass claims the rows it delivers, so
+/// no row is delivered twice and every key's events still arrive in id order across both hosts.
+/// Before the claim, both dispatchers read and delivered the same rows. Each engine runs two real
+/// <see cref="OutboxDispatcher"/> loops (the hosted service's own <c>RunAsync</c>) against one
+/// database.
+/// </summary>
+public sealed class OutboxConcurrentDispatcherTests
+{
+    // 150 keys with two events each: key k's first event has id k, its second id 150 + k. So the
+    // first window one host locks holds only first events, the other host's next window holds the
+    // remaining first events and the second events of the keys the first host holds, and both
+    // hosts deliver.
+    private const int Keys = 150;
+
+    [SkippableTheory]
+    [InlineData(TestEngine.Postgres)]
+    [InlineData(TestEngine.SqlServer)]
+    [InlineData(TestEngine.MySql)]
+    public async Task TwoDispatchers_DeliverEachRowOnce_AndEachKeyInIdOrder(TestEngine engine)
+    {
+        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        await using var db = await TestDatabases.CreateAsync(engine, "outbox_two_hosts");
+        foreach (var statement in Ddl(engine))
+            await db.ExecuteAsync(statement);
+        await SeedAsync(db);
+
+        var schema = engine switch
+        {
+            TestEngine.Postgres => "public",
+            TestEngine.SqlServer => "dbo",
+            _ => db.Name,
+        };
+        var deliveries = new ConcurrentQueue<(string Host, long Id, string Subject, long Sequence)>();
+        long sequence = 0;
+        // Host a holds its first delivery until host b has delivered something, so the two
+        // really drain at once: a keeps its claimed rows in flight while b works around them.
+        var bDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var aWaited = 0;
+        using var cts = new CancellationTokenSource();
+        var hosts = new[] { "a", "b" }.Select(async host =>
+        {
+            var factory = Factory(engine, db.ConnectionString);
+            var model = await new DbModelLoader(factory, new MetadataLoader(new[]
+            {
+                $"{schema}.widgets {{ emit-events: insert,update }}",
+                $":root {{ outbox-table: {schema}.__outbox }}",
+            })).LoadAsync();
+            var cache = new PathCache<Inputs>();
+            cache.AddLoader("/graphql", () => Task.FromResult(new Inputs(new Dictionary<string, object?>
+            {
+                ["model"] = model,
+                ["connFactory"] = factory,
+            })));
+            var sink = new RecordingSink(async envelope =>
+            {
+                if (host == "b")
+                    bDelivered.TrySetResult();
+                else if (Interlocked.Exchange(ref aWaited, 1) == 0)
+                    await Task.WhenAny(bDelivered.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+                deliveries.Enqueue((host, long.Parse(envelope["id"]!.ToString()), envelope["subject"]!.ToString(),
+                    Interlocked.Increment(ref sequence)));
+                await Task.Delay(2);
+            });
+            await new OutboxDispatcher(cache, sink, jitter: () => 0.0).RunAsync(cts.Token);
+        }).ToList();
+
+        var deadline = DateTime.UtcNow.AddSeconds(90);
+        while (DateTime.UtcNow < deadline && await UndispatchedAsync(db) > 0)
+            await Task.Delay(200);
+        cts.Cancel();
+        await Task.WhenAll(hosts);
+
+        (await UndispatchedAsync(db)).Should().Be(0, "both hosts together drain the outbox");
+        var all = deliveries.ToList();
+        all.GroupBy(d => d.Id).Where(g => g.Count() > 1).Select(g => g.Key)
+            .Should().BeEmpty("a claimed row is delivered by one host only");
+        all.Should().HaveCount(Keys * 2);
+        foreach (var key in all.GroupBy(d => d.Subject))
+            key.OrderBy(d => d.Sequence).Select(d => d.Id).Should().BeInAscendingOrder(
+                $"key {key.Key}'s events arrive in id order whichever host delivers them");
+        bDelivered.Task.IsCompleted.Should().BeTrue("control: host b delivered while host a held its first claim");
+        all.Select(d => d.Host).Distinct().Should().HaveCount(2, "control: both hosts drained at the same time");
+    }
+
+    private static IDbConnFactory Factory(TestEngine engine, string connectionString) => engine switch
+    {
+        TestEngine.Postgres => new PostgresDbConnFactory(connectionString),
+        TestEngine.SqlServer => new SqlServerDbConnFactory(connectionString),
+        _ => new MySqlDbConnFactory(connectionString),
+    };
+
+    // The documented outbox DDL plus the two claim columns.
+    private static string[] Ddl(TestEngine engine) => engine switch
+    {
+        TestEngine.Postgres => new[]
+        {
+            "CREATE TABLE public.widgets (id INT PRIMARY KEY, name TEXT NOT NULL)",
+            """
+            CREATE TABLE public.__outbox (
+                id BIGSERIAL PRIMARY KEY, aggregate TEXT NOT NULL, op TEXT NOT NULL, payload JSONB NOT NULL,
+                tenant TEXT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), dispatched_at TIMESTAMPTZ NULL,
+                attempts INT NOT NULL DEFAULT 0, dead BOOLEAN NOT NULL DEFAULT false,
+                claimed_by TEXT NULL, claimed_until TIMESTAMPTZ NULL)
+            """,
+        },
+        TestEngine.SqlServer => new[]
+        {
+            "CREATE TABLE dbo.widgets (id INT PRIMARY KEY, name NVARCHAR(64) NOT NULL)",
+            """
+            CREATE TABLE dbo.__outbox (
+                id BIGINT IDENTITY(1,1) PRIMARY KEY, aggregate NVARCHAR(256) NOT NULL, op NVARCHAR(16) NOT NULL,
+                payload NVARCHAR(MAX) NOT NULL, tenant NVARCHAR(128) NULL,
+                created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), dispatched_at DATETIME2 NULL,
+                attempts INT NOT NULL DEFAULT 0, dead BIT NOT NULL DEFAULT 0,
+                claimed_by NVARCHAR(64) NULL, claimed_until DATETIME2 NULL)
+            """,
+        },
+        _ => new[]
+        {
+            "CREATE TABLE widgets (id INT PRIMARY KEY, name VARCHAR(64) NOT NULL)",
+            """
+            CREATE TABLE __outbox (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY, aggregate VARCHAR(256) NOT NULL, op VARCHAR(16) NOT NULL,
+                payload JSON NOT NULL, tenant VARCHAR(128) NULL,
+                created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), dispatched_at DATETIME(6) NULL,
+                attempts INT NOT NULL DEFAULT 0, dead TINYINT(1) NOT NULL DEFAULT 0,
+                claimed_by VARCHAR(64) NULL, claimed_until DATETIME(6) NULL)
+            """,
+        },
+    };
+
+    private static async Task SeedAsync(TestDatabase db)
+    {
+        var aggregate = db.Engine switch
+        {
+            TestEngine.Postgres => "public.widgets",
+            TestEngine.SqlServer => "dbo.widgets",
+            _ => $"{db.Name}.widgets",
+        };
+        var values = new List<string>();
+        foreach (var op in new[] { "insert", "update" })
+            for (var key = 1; key <= Keys; key++)
+                values.Add($"('{aggregate}', '{op}', '{{\"id\":{key},\"name\":\"w{key}\"}}')");
+        // One statement, so the ids follow the VALUES order: key k's insert is id k, its update 150 + k.
+        await db.ExecuteAsync($"INSERT INTO __outbox (aggregate, op, payload) VALUES {string.Join(", ", values)}");
+    }
+
+    private static async Task<long> UndispatchedAsync(TestDatabase db)
+    {
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM __outbox WHERE dispatched_at IS NULL";
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync());
+    }
+
+    private sealed class RecordingSink(Func<JsonObject, Task> onDeliver) : IEventSink
+    {
+        public async ValueTask<EventDeliveryResult> DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
+        {
+            await onDeliver(envelope);
+            return EventDeliveryResult.Delivered;
+        }
+    }
+}

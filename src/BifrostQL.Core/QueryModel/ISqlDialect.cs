@@ -431,6 +431,23 @@ public interface ISqlDialect
     string UpdateLockClause => "";
 
     /// <summary>
+    /// Table hint for a queue-claim read: take an update lock on each row read and skip rows
+    /// another transaction has locked, instead of waiting for them. SQL Server emits
+    /// <c>" WITH (UPDLOCK, READPAST, ROWLOCK)"</c>; dialects that lock with a statement suffix
+    /// use <see cref="SkipLockedClause"/> instead. Includes its leading space; empty composes to
+    /// the plain read. The CDC outbox dispatcher claims rows with it.
+    /// </summary>
+    string SkipLockedTableHint => "";
+
+    /// <summary>
+    /// Statement suffix for a queue-claim read, the counterpart of
+    /// <see cref="SkipLockedTableHint"/>: PostgreSQL and MySQL 8 emit
+    /// <c>" FOR UPDATE SKIP LOCKED"</c>; SQL Server (hint-based) and SQLite (one writer at a
+    /// time) emit nothing. Includes its leading space.
+    /// </summary>
+    string SkipLockedClause => "";
+
+    /// <summary>
     /// The statement that opens an explicit transaction, emitted directly as SQL
     /// on the connection (rather than the ADO.NET DbTransaction API) so the
     /// transaction boundary is visible in the generated SQL. SQL Server uses

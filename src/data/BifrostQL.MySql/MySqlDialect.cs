@@ -44,6 +44,9 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     public override string UpdateLockClause => " FOR UPDATE";
 
     /// <inheritdoc />
+    public override string SkipLockedClause => " FOR UPDATE SKIP LOCKED";
+
+    /// <inheritdoc />
     /// <remarks>MySQL has no <c>DEFAULT VALUES</c>; an empty column list is its spelling.</remarks>
     public override string EmptyInsertValues => "() VALUES()";
 

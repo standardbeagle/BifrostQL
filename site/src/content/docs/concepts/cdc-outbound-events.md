@@ -121,6 +121,13 @@ writer and dispatcher expect these runtime types:
 | `dispatched_at` | Nullable UTC timestamp (or text on SQLite) | Set by the dispatcher on delivery or subscription filtering (`NULL` = undelivered). |
 | `attempts` | Non-null integer (default `0`) | Delivery attempt counter. |
 | `dead` | Non-null boolean or 0/1 integer (default `false`/`0`) | Dead-letter flag once attempts are exhausted. |
+| `claimed_by` | Optional. Nullable string (64 characters is enough) | The dispatcher pass that claimed the row for delivery. |
+| `claimed_until` | Optional. Nullable UTC timestamp (or text on SQLite) | When that claim lapses and another host may take the row. |
+
+The two claim columns are needed only when more than one host runs the
+dispatcher against the same outbox (see
+[Several hosts](#several-hosts)). Add both or neither: model load refuses an
+outbox with only one of them.
 
 ### DDL
 
@@ -136,7 +143,10 @@ CREATE TABLE dbo.__outbox (
     created_at     DATETIME2        NOT NULL DEFAULT SYSUTCDATETIME(),
     dispatched_at  DATETIME2        NULL,
     attempts       INT              NOT NULL DEFAULT 0,
-    dead           BIT              NOT NULL DEFAULT 0
+    dead           BIT              NOT NULL DEFAULT 0,
+    -- Optional: needed only when several hosts run the dispatcher.
+    claimed_by     NVARCHAR(64)     NULL,
+    claimed_until  DATETIME2        NULL
 );
 -- Drain index: undelivered, non-dead rows in write order.
 CREATE INDEX IX___outbox_undispatched ON dbo.__outbox (id) WHERE dispatched_at IS NULL AND dead = 0;
@@ -154,7 +164,10 @@ CREATE TABLE public.__outbox (
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     dispatched_at  TIMESTAMPTZ NULL,
     attempts       INT         NOT NULL DEFAULT 0,
-    dead           BOOLEAN     NOT NULL DEFAULT false
+    dead           BOOLEAN     NOT NULL DEFAULT false,
+    -- Optional: needed only when several hosts run the dispatcher.
+    claimed_by     TEXT        NULL,
+    claimed_until  TIMESTAMPTZ NULL
 );
 CREATE INDEX ix___outbox_undispatched ON public.__outbox (id) WHERE dispatched_at IS NULL AND dead = false;
 ```
@@ -171,7 +184,10 @@ CREATE TABLE __outbox (
     created_at     DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     dispatched_at  DATETIME(6)  NULL,
     attempts       INT          NOT NULL DEFAULT 0,
-    dead           TINYINT(1)   NOT NULL DEFAULT 0
+    dead           TINYINT(1)   NOT NULL DEFAULT 0,
+    -- Optional: needed only when several hosts run the dispatcher.
+    claimed_by     VARCHAR(64)  NULL,
+    claimed_until  DATETIME(6)  NULL
 );
 CREATE INDEX ix___outbox_undispatched ON __outbox (dead, dispatched_at, id);
 ```
@@ -278,6 +294,42 @@ The dispatcher drains undelivered, non-dead outbox rows in `id` order and stamps
 - **Outbox retention.** The dispatcher never deletes rows — neither dispatched
   rows nor dead-lettered rows. Pruning rows where `dispatched_at IS NOT NULL` is
   an operator maintenance task.
+
+### Several hosts
+
+Every host that registers BifrostQL runs the dispatcher. When several hosts
+share one database, give the outbox the two claim columns. Each pass then
+claims the rows it is about to deliver. It locks them briefly, skipping rows
+another host is claiming at that moment (`FOR UPDATE SKIP LOCKED` on Postgres
+and MySQL 8, `UPDLOCK, READPAST, ROWLOCK` on SQL Server), and stamps them with
+its token and a two-minute lease:
+
+- **No row is delivered twice by two live hosts.** A row under another host's
+  claim is left alone.
+- **Per-key order holds across hosts.** A row another host holds also holds back
+  every later event of its key on this host, so a key's events are delivered in
+  `id` order whichever host delivers them.
+- **A stopped host's rows are retried.** A pass renews a row's claim just before
+  delivering it. Once a host stops, its claims lapse after two minutes and
+  another host delivers those rows. A delivery that runs longer than the lease
+  can be repeated, which the at-least-once contract already allows.
+- **Clocks.** Claims are stamped with each host's UTC clock, so host clocks must
+  agree to well within two minutes.
+
+To add the columns to an existing outbox:
+
+```sql
+-- SQL Server
+ALTER TABLE dbo.__outbox ADD claimed_by NVARCHAR(64) NULL, claimed_until DATETIME2 NULL;
+-- Postgres
+ALTER TABLE public.__outbox ADD COLUMN claimed_by TEXT NULL, ADD COLUMN claimed_until TIMESTAMPTZ NULL;
+-- MySQL
+ALTER TABLE __outbox ADD COLUMN claimed_by VARCHAR(64) NULL, ADD COLUMN claimed_until DATETIME(6) NULL;
+```
+
+Without the columns, only one host may drain the outbox: a second host reads and
+delivers the same rows. On SQL Server, Postgres and MySQL the dispatcher logs a
+warning once when the outbox has no claim columns.
 
 :::caution[Single-endpoint dispatcher]
 On a multi-database host, `OutboxDispatcher` drains only the first registered

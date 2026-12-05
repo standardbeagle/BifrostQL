@@ -173,6 +173,11 @@ Built-in dispatcher behavior and defaults:
   never deleted. A sink that refuses a row permanently (`EventDeliveryResult.PermanentFailure`,
   for example Postmark rejecting an inactive recipient) dead-letters it on the first attempt,
   with `attempts` at `1`, and the dispatcher does not back off.
+- **Several hosts:** when more than one host runs the dispatcher against one
+  outbox, add the optional `claimed_by` and `claimed_until` columns. Each pass
+  then claims the rows it delivers, so no row goes out twice and each key stays
+  in `id` order across hosts. See
+  [Several hosts](/BifrostQL/concepts/cdc-outbound-events/#several-hosts).
 - **Single-endpoint limit:** in a multi-database host, `OutboxDispatcher` drains
   only the first registered endpoint's outbox (and logs a warning when multiple
   endpoints are registered), and `WebhookEventSink` reads `webhook-secret` from

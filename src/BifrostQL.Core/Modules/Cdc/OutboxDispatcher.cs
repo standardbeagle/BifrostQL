@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Linq;
@@ -47,6 +48,11 @@ namespace BifrostQL.Core.Modules.Cdc
         // Pages one pass reads at most when keys that failed this pass fill whole batches: the
         // pass reads past their pending rows to reach the keys behind them, up to this bound.
         internal const int MaxScanPages = 10;
+        // How long a claim on an outbox row (claimed_by / claimed_until) lasts. The pass renews a
+        // row's claim just before delivering it, so only a host that stopped (crashed, or stuck
+        // longer than this in one delivery) loses it; another host then retries the row. Host
+        // clocks must agree to well within this.
+        internal static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(2);
         // Default delivery-attempt budget before a row is dead-lettered. This is a
         // delivery-POLICY knob (like the backoff constants above), not a per-table schema
         // concern, so it lives here as a dispatcher option rather than a metadata key.
@@ -124,6 +130,7 @@ namespace BifrostQL.Core.Modules.Cdc
                         }
                         else
                         {
+                            WarnOnceWithoutClaimColumns(model, connFactory.Dialect, outboxName);
                             var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize, _maxAttempts, cancellationToken);
                             delay = NextDelay(outcome, BatchSize, _jitter);
                         }
@@ -170,6 +177,27 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         private bool _warnedMultiEndpoint;
+        private bool _warnedNoClaimColumns;
+
+        // An outbox without claim columns can be drained by one dispatcher only: a second host
+        // would read and deliver the same rows. Say so once, so a scaled-out deployment that
+        // has not added the columns learns why it sees duplicates.
+        private void WarnOnceWithoutClaimColumns(IDbModel model, ISqlDialect dialect, string outboxName)
+        {
+            // A database with no row-level claim lock (SQLite: one writer, typically one host)
+            // is not scaled out, so the warning would only be noise there.
+            if (_warnedNoClaimColumns || (dialect.SkipLockedClause.Length == 0 && dialect.SkipLockedTableHint.Length == 0))
+                return;
+            var outbox = ModelTableReference.Find(model, outboxName);
+            if (outbox is null || OutboxLeaseColumns.Present(outbox))
+                return;
+            _warnedNoClaimColumns = true;
+            _logger?.LogWarning(
+                "CDC outbox '{Outbox}' has no '{ClaimedBy}' and '{ClaimedUntil}' columns, so only one host may run " +
+                "the dispatcher against it: a second host would deliver the same events again, and out of order. " +
+                "Add both columns to drain it from several hosts.",
+                outboxName, OutboxLeaseColumns.ClaimedBy, OutboxLeaseColumns.ClaimedUntil);
+        }
 
         private async Task<(IDbModel? Model, IDbConnFactory? ConnFactory)> ResolveAsync()
         {
@@ -243,6 +271,17 @@ namespace BifrostQL.Core.Modules.Cdc
         /// that queues a whole batch of its own rows would otherwise fill every pass and stall
         /// the keys behind it.</para>
         ///
+        /// <para><b>Several hosts.</b> When the outbox has the claim columns
+        /// (<see cref="OutboxLeaseColumns"/>), each window is read and claimed in one short
+        /// transaction: the pass locks the window's rows that no other transaction is locking
+        /// (<see cref="ISqlDialect.SkipLockedTableHint"/> / <see cref="ISqlDialect.SkipLockedClause"/>),
+        /// takes those whose claim is free or lapsed, and stamps them with its token and a
+        /// <see cref="ClaimLease"/> lease. A row it could not take (another host is claiming it
+        /// or holds a live claim) blocks its key, like a failed row, so no host delivers a key's
+        /// later event while an earlier one is in another host's hands. Each row's claim is
+        /// renewed just before delivery and cleared when it is delivered, dead-lettered or
+        /// retried; a stopped key gives back its remaining claims.</para>
+        ///
         /// <para><b>Held events.</b> A deferred change set's parked event (state
         /// <c>pending_hold</c>) is read but never delivered while held, and it holds its key the
         /// way a failed row does, so a later event for the same row cannot overtake it. Release
@@ -270,7 +309,9 @@ namespace BifrostQL.Core.Modules.Cdc
             ILogger? logger,
             int batchSize,
             int maxAttempts,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            TimeSpan? claimLease = null,
+            Func<DateTime>? utcNow = null)
         {
             var outboxName = model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
             if (string.IsNullOrWhiteSpace(outboxName))
@@ -287,98 +328,137 @@ namespace BifrostQL.Core.Modules.Cdc
             await using var conn = connFactory.GetConnection();
             await conn.OpenAsync(cancellationToken);
 
+            var clock = utcNow ?? (() => DateTime.UtcNow);
+            var lease = claimLease ?? ClaimLease;
+            // This pass's claim token: rows this pass claimed carry it in claimed_by, so a
+            // renewal or release touches only them, never another host's (or an older pass's).
+            var token = OutboxLeaseColumns.Present(outbox) ? Guid.NewGuid().ToString("N") : null;
+
             var subscription = CdcSubscription.FromModel(model);
             var consumed = 0;
             var delivered = 0;
             var deadLettered = 0;
             var failedAttemptCounts = new List<int>();
-            // Keys whose head failed this pass. Their later rows stay pending (same-key order),
-            // and when the batch came back full the pass reads on past them, so a stuck
-            // key with a batch or more of queued rows does not stall every key behind it.
+            // Keys this pass may not deliver past: a failed head row, a held event, or a row
+            // another host holds (claimed, or being claimed right now). Their later rows stay
+            // pending (same-key order), and when the batch came back full the pass reads on past
+            // them, so a stuck key with a batch or more of queued rows does not stall the rest.
             var blocked = new HashSet<(string Aggregate, string Subject)>();
             object? afterId = null;
             var scanned = 0;
             while (true)
             {
-                var rows = await ReadEligibleAsync(conn, dialect, outbox, batchSize, afterId, cancellationToken);
-                var pageCount = rows.Count;
-                if (pageCount == 0)
-                    break;
-                afterId = rows[^1][MetadataKeys.Cdc.ColId];
-                scanned += pageCount;
-
-                // Route through the model-level subscription BEFORE grouping/delivery. A host
-                // that declares no subscription-* key gets Unrestricted (Active=false): every
-                // row passes and nothing below changes. When Active, a row the subscription
-                // does not deliver (aggregate off the allow-list, or wrong/absent tenant) is
-                // routed to NOBODY — it is stamped dispatched_at so it is CONSUMED and never
-                // recirculates on the next poll, then dropped from this pass. Redaction of the
-                // delivered rows' payloads happens per-row in the delivery loop below.
-                if (subscription.Active)
+                // Phase 1: read the next window of undelivered rows and decide, in id order, which
+                // this pass delivers. With claim columns this runs in one short transaction that
+                // locks the window's free rows, skipping rows another host is locking, and stamps
+                // the chosen rows with this pass's claim; the lock is released at commit.
+                List<Dictionary<string, object?>> rows;
+                var claimed = new List<(Dictionary<string, object?> Row, (string Aggregate, string Subject) Key)>();
+                DbTransaction? transaction = token is null
+                    ? null
+                    : await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+                try
                 {
-                    var routable = new List<Dictionary<string, object?>>(rows.Count);
+                    rows = await ReadEligibleAsync(conn, transaction, dialect, outbox, batchSize, afterId, cancellationToken);
+                    if (rows.Count == 0)
+                    {
+                        if (transaction is not null)
+                            await transaction.CommitAsync(cancellationToken);
+                        break;
+                    }
+                    afterId = rows[^1][MetadataKeys.Cdc.ColId];
+                    scanned += rows.Count;
+
+                    // The rows this pass may take: with claim columns, those it locked whose claim
+                    // is free or expired; without them (one dispatcher per outbox), every row.
+                    var free = token is null
+                        ? null
+                        : await LockFreeRowsAsync(conn, transaction!, dialect, outbox,
+                            rows[0][MetadataKeys.Cdc.ColId], afterId, clock(), cancellationToken);
+
                     foreach (var row in rows)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
-                        var rowTenant = Convert.ToString(row[MetadataKeys.Cdc.ColTenant], CultureInfo.InvariantCulture);
-                        // A held row is not consumed while held: release decides its fate.
-                        if (!IsHeld(row) && !subscription.Delivers(aggregate, rowTenant))
+                        var mine = free is null || free.Contains(IdKey(row[MetadataKeys.Cdc.ColId]));
+                        var held = IsHeld(row);
+
+                        // Route through the model-level subscription BEFORE delivery. A host that
+                        // declares no subscription-* key gets Unrestricted (Active=false): every
+                        // row passes. When Active, a row the subscription does not deliver
+                        // (aggregate off the allow-list, or wrong/absent tenant) is routed to
+                        // NOBODY: it is stamped dispatched_at so it is CONSUMED and never
+                        // recirculates. It blocks no key. A held row is not consumed while held:
+                        // release decides its fate. Redaction happens per row at delivery.
+                        if (subscription.Active && !held)
                         {
-                            await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
-                            consumed++;
+                            var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
+                            var rowTenant = Convert.ToString(row[MetadataKeys.Cdc.ColTenant], CultureInfo.InvariantCulture);
+                            if (!subscription.Delivers(aggregate, rowTenant))
+                            {
+                                if (mine)
+                                {
+                                    await StampDispatchedAsync(conn, transaction, dialect, outbox, token is not null,
+                                        row[MetadataKeys.Cdc.ColId], cancellationToken);
+                                    consumed++;
+                                }
+                                continue;
+                            }
+                        }
+
+                        var key = KeyOf(model, row);
+                        if (blocked.Contains(key))
+                            continue;
+                        // A held event keeps its key, as a failed one does: the key's later events
+                        // wait until the hold is released (then this row goes first) or discarded.
+                        // A row another host holds keeps its key the same way, so this host never
+                        // delivers a later event of a key whose earlier one is still in flight.
+                        if (held || !mine)
+                        {
+                            blocked.Add(key);
                             continue;
                         }
-                        routable.Add(row);
+                        claimed.Add((row, key));
                     }
-                    rows = routable;
+
+                    if (transaction is not null)
+                    {
+                        if (claimed.Count > 0)
+                            await ClaimAsync(conn, transaction, dialect, outbox, claimed.Select(c => c.Row[MetadataKeys.Cdc.ColId]).ToList(),
+                                token!, clock() + lease, cancellationToken);
+                        await transaction.CommitAsync(cancellationToken);
+                    }
+                }
+                catch
+                {
+                    if (transaction is not null)
+                        await transaction.RollbackAsync(CancellationToken.None);
+                    throw;
+                }
+                finally
+                {
+                    if (transaction is not null)
+                        await transaction.DisposeAsync();
                 }
 
-                // Group by aggregate + subject (composite PK honoured by ComputeSubject) so each
-                // key drains independently. The __outbox table is SHARED across all tracked source
-                // tables, so the subject (PK) alone is not unique: two aggregates that share a PK
-                // value (widgets/1 and orders/1 both subject "1") would collapse into one bucket and
-                // head-of-line-block each other. The key is the (aggregate, subject) value tuple —
-                // distinct aggregates never share a bucket, and the tuple compares component-wise
-                // (ordinal string equality) so there is no "a"+"b" == "ab" concat ambiguity between
-                // the two parts. Rows arrive in id order; GroupBy preserves that within a group. A
-                // row whose subject cannot be computed gets a unique key so it fails on its own
-                // without blocking any real key.
-                var keyed = new List<(Dictionary<string, object?> Row, (string Aggregate, string Subject) Key)>(rows.Count);
-                foreach (var row in rows)
+                // Phase 2: deliver each key's claimed rows in id order. Rows arrive in id order and
+                // GroupBy keeps that order within a group.
+                foreach (var group in claimed.GroupBy(c => c.Key))
                 {
-                    (string Aggregate, string Subject) key;
-                    try
-                    {
-                        var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
-                        key = (aggregate, ComputeSubject(model, row));
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        // Unparseable subject: unique key (row id) under a reserved sentinel aggregate
-                        // (a real aggregate is a table name, never "\0"), so grouping never lumps two
-                        // of these together and it cannot block a real key. Delivery below re-throws
-                        // the same error and converts it to a transient failure.
-                        key = ("\0unparseable", Convert.ToString(row[MetadataKeys.Cdc.ColId], CultureInfo.InvariantCulture) ?? "");
-                    }
-                    keyed.Add((row, key));
-                }
-
-                foreach (var group in keyed.GroupBy(k => k.Key))
-                {
-                    // A key that failed on an earlier page of this pass keeps its rows pending.
-                    if (blocked.Contains(group.Key))
-                        continue;
-                    foreach (var (row, _) in group)
+                    var keyRows = group.Select(c => c.Row).ToList();
+                    for (var index = 0; index < keyRows.Count; index++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+                        var row = keyRows[index];
+                        var id = row[MetadataKeys.Cdc.ColId];
 
-                        // A held event keeps its key, as a failed one does: the key's later
-                        // events wait until the hold is released (then this row goes first)
-                        // or discarded.
-                        if (IsHeld(row))
+                        // Renew this row's claim just before delivering it. A claim that expired
+                        // while earlier rows were delivered may have been taken by another host:
+                        // then this key stops here, and the new owner delivers it in order.
+                        if (token is not null
+                            && !await RenewClaimAsync(conn, dialect, outbox, id, token, clock() + lease, cancellationToken))
                         {
                             blocked.Add(group.Key);
+                            await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken);
                             break;
                         }
 
@@ -406,14 +486,13 @@ namespace BifrostQL.Core.Modules.Cdc
                         catch (Exception ex)
                         {
                             // Never leak payload/exception detail onto a wire; log server-side only.
-                            logger?.LogError(ex, "CDC event delivery failed for outbox row id {Id}; will retry.",
-                                row[MetadataKeys.Cdc.ColId]);
+                            logger?.LogError(ex, "CDC event delivery failed for outbox row id {Id}; will retry.", id);
                             result = EventDeliveryResult.TransientFailure;
                         }
 
                         if (result == EventDeliveryResult.Delivered)
                         {
-                            await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            await StampDispatchedAsync(conn, null, dialect, outbox, token is not null, id, cancellationToken);
                             delivered++;
                             continue; // Same key may have a later row; deliver it next, still in id order.
                         }
@@ -423,38 +502,41 @@ namespace BifrostQL.Core.Modules.Cdc
                             // The downstream refused this event for good: dead-letter it now rather
                             // than spending the attempt budget and backing the whole loop off. The
                             // dead row no longer holds its key, so the key's next row goes next.
-                            await MarkDeadAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            await MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
                             deadLettered++;
                             logger?.LogWarning(
                                 "CDC event dead-lettered: the sink refused it permanently: aggregate={Aggregate} op={Op} id={Id}.",
                                 row[MetadataKeys.Cdc.ColAggregate],
                                 row[MetadataKeys.Cdc.ColOp],
-                                row[MetadataKeys.Cdc.ColId]);
+                                id);
                             continue;
                         }
 
                         // Transient failure: bump attempts, leave dispatched_at null. Dead-letter
                         // once the budget is exhausted; either way STOP this key (so same-key order
-                        // holds) but let the outer loop keep draining OTHER keys.
+                        // holds) and give back its later claimed rows, but let the pass keep
+                        // draining OTHER keys.
                         var newAttempts = currentAttempts + 1;
                         if (newAttempts >= maxAttempts)
                         {
-                            await MarkDeadAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            await MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
                             // aggregate + op + attempts ONLY — never the payload, never a secret.
                             logger?.LogWarning(
                                 "CDC event dead-lettered after {Attempts} attempts: aggregate={Aggregate} op={Op} id={Id}.",
                                 newAttempts,
                                 row[MetadataKeys.Cdc.ColAggregate],
                                 row[MetadataKeys.Cdc.ColOp],
-                                row[MetadataKeys.Cdc.ColId]);
+                                id);
                         }
                         else
                         {
-                            await IncrementAttemptsAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
+                            await IncrementAttemptsAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
                         }
 
                         failedAttemptCounts.Add(newAttempts);
                         blocked.Add(group.Key);
+                        if (token is not null)
+                            await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken);
                         break; // Head-of-line for THIS key only; other keys continue.
                     }
                 }
@@ -462,7 +544,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 // A short page means the queue is read to its end. Otherwise read on only while a
                 // blocked key is what kept this page from draining, and never past MaxScanPages
                 // pages, so a pass stays bounded.
-                if (pageCount < batchSize || blocked.Count == 0 || scanned >= batchSize * MaxScanPages)
+                if (rows.Count < batchSize || blocked.Count == 0 || scanned >= batchSize * MaxScanPages)
                     break;
             }
 
@@ -470,6 +552,151 @@ namespace BifrostQL.Core.Modules.Cdc
             // soon as the least-delayed key is due; null when the pass had no failures.
             var failedAttempts = failedAttemptCounts.Count == 0 ? (int?)null : failedAttemptCounts.Min();
             return new DrainOutcome(delivered, failedAttempts, consumed, deadLettered);
+        }
+
+        // The (aggregate, subject) grouping key. The __outbox table is SHARED across all tracked
+        // source tables, so the subject (PK) alone is not unique: two aggregates that share a PK
+        // value (widgets/1 and orders/1 both subject "1") must not collapse into one key. The
+        // tuple compares component-wise (ordinal), so there is no "a"+"b" == "ab" ambiguity. A row
+        // whose subject cannot be computed gets a unique key (its row id under a reserved
+        // sentinel aggregate a real table name never is), so it fails on its own without blocking
+        // any real key; delivery re-throws the same error and converts it to a transient failure.
+        private static (string Aggregate, string Subject) KeyOf(IDbModel model, IReadOnlyDictionary<string, object?> row)
+        {
+            try
+            {
+                var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
+                return (aggregate, ComputeSubject(model, row));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return ("\0unparseable", Convert.ToString(row[MetadataKeys.Cdc.ColId], CultureInfo.InvariantCulture) ?? "");
+            }
+        }
+
+        // Row ids compare across reads by their invariant text: a provider may return the same id
+        // as int in one read and long in another.
+        private static string IdKey(object? id) => Convert.ToString(id, CultureInfo.InvariantCulture) ?? "";
+
+        // Locks the window's undelivered rows (ids firstId..lastId) that no other transaction is
+        // locking, and returns those whose claim is free or expired. A row another host is
+        // claiming right now is skipped (SKIP LOCKED / READPAST), and a row whose claim is live
+        // is left alone: both are missing from the result, so phase 1 blocks their keys. The lease
+        // columns are read here, under the lock, not from the window read, so a claim another
+        // host committed between the two reads is seen.
+        private static async Task<HashSet<string>> LockFreeRowsAsync(
+            DbConnection conn, DbTransaction transaction, ISqlDialect dialect, IDbTable outbox,
+            object? firstId, object? lastId, DateTime now, CancellationToken ct)
+        {
+            var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
+            var id = dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId);
+            var sql =
+                $"SELECT {id}, {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} " +
+                $"FROM {tableRef}{dialect.SkipLockedTableHint} " +
+                $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} IS NULL " +
+                $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDead)} = @dead " +
+                $"AND {id} >= @firstId AND {id} <= @lastId{dialect.SkipLockedClause};";
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = sql;
+            AddParameter(cmd, "@dead", false);
+            AddParameter(cmd, "@firstId", firstId);
+            AddParameter(cmd, "@lastId", lastId);
+
+            var free = new HashSet<string>(StringComparer.Ordinal);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var until = await reader.IsDBNullAsync(1, ct) ? null : ToUtc(reader.GetValue(1));
+                if (until is null || until.Value <= now)
+                    free.Add(IdKey(reader.GetValue(0)));
+            }
+            return free;
+        }
+
+        private static async Task ClaimAsync(
+            DbConnection conn, DbTransaction transaction, ISqlDialect dialect, IDbTable outbox,
+            IReadOnlyList<object?> ids, string token, DateTime until, CancellationToken ct)
+        {
+            var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
+            var values = new Dictionary<string, object?> { ["claimedBy"] = token, ["claimedUntil"] = until };
+            var names = new List<string>(ids.Count);
+            for (var i = 0; i < ids.Count; i++)
+            {
+                values[$"id{i}"] = ids[i];
+                names.Add($"@id{i}");
+            }
+            var sql =
+                $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy, " +
+                $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = @claimedUntil " +
+                $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} IN ({string.Join(", ", names)});";
+            await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, values, cancellationToken: ct);
+        }
+
+        // Extends this pass's claim on one row; false when the row is no longer this pass's
+        // (its claim expired and another host took it, or it was delivered meanwhile).
+        private static async Task<bool> RenewClaimAsync(
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox, object? id, string token, DateTime until, CancellationToken ct)
+        {
+            var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
+            var sql =
+                $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = @claimedUntil " +
+                $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id " +
+                $"AND {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy " +
+                $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} IS NULL;";
+            var affected = await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, new Dictionary<string, object?>
+            {
+                ["claimedUntil"] = until,
+                ["id"] = id,
+                ["claimedBy"] = token,
+            }, cancellationToken: ct);
+            return affected == 1;
+        }
+
+        // Gives back this pass's claims on rows it will not deliver (a key that stopped), so
+        // another host or the next pass can take them without waiting for the lease to expire.
+        private static async Task ReleaseClaimsAsync(
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox,
+            IEnumerable<Dictionary<string, object?>> rows, string token, CancellationToken ct)
+        {
+            var ids = rows.Select(r => r[MetadataKeys.Cdc.ColId]).ToList();
+            if (ids.Count == 0)
+                return;
+            var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
+            var values = new Dictionary<string, object?> { ["claimedBy"] = token };
+            var names = new List<string>(ids.Count);
+            for (var i = 0; i < ids.Count; i++)
+            {
+                values[$"id{i}"] = ids[i];
+                names.Add($"@id{i}");
+            }
+            var sql =
+                $"UPDATE {tableRef} SET {ClearClaimSql(dialect)} " +
+                $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} IN ({string.Join(", ", names)}) " +
+                $"AND {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy;";
+            await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, values, cancellationToken: ct);
+        }
+
+        private static string ClearClaimSql(ISqlDialect dialect)
+            => $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = NULL, " +
+               $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = NULL";
+
+        private static DateTime? ToUtc(object value) => value switch
+        {
+            DateTime dt => dt.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : dt.ToUniversalTime(),
+            DateTimeOffset dto => dto.UtcDateTime,
+            string text when DateTime.TryParse(text, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
+            // An unreadable claim stamp is treated as live: never take a row another host may hold.
+            _ => DateTime.MaxValue,
+        };
+
+        private static void AddParameter(DbCommand cmd, string name, object? value)
+        {
+            var parameter = cmd.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value ?? DBNull.Value;
+            cmd.Parameters.Add(parameter);
         }
 
         /// <summary>
@@ -493,7 +720,7 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         private static async Task<List<Dictionary<string, object?>>> ReadEligibleAsync(
-            DbConnection conn, ISqlDialect dialect, IDbTable outbox, int batchSize, object? afterId, CancellationToken ct)
+            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable outbox, int batchSize, object? afterId, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
             var hasState = HasStateColumn(outbox);
@@ -517,6 +744,7 @@ namespace BifrostQL.Core.Modules.Cdc
                     : string.Empty) + pagination + ";";
 
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = transaction;
             cmd.CommandText = sql;
             var deadParam = cmd.CreateParameter();
             deadParam.ParameterName = "@dead";
@@ -544,13 +772,14 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         private static async Task StampDispatchedAsync(
-            DbConnection conn, ISqlDialect dialect, IDbTable outbox, object? id, CancellationToken ct)
+            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable outbox, bool clearClaim, object? id, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
             var sql =
-                $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} = @dispatchedAt " +
+                $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} = @dispatchedAt" +
+                (clearClaim ? $", {ClearClaimSql(dialect)} " : " ") +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id;";
-            await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, new Dictionary<string, object?>
+            await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, new Dictionary<string, object?>
             {
                 ["dispatchedAt"] = DateTime.UtcNow,
                 ["id"] = id,
@@ -558,12 +787,14 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         private static async Task IncrementAttemptsAsync(
-            DbConnection conn, ISqlDialect dialect, IDbTable outbox, object? id, CancellationToken ct)
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox, bool clearClaim, object? id, CancellationToken ct)
         {
             var attemptsCol = dialect.EscapeIdentifier(MetadataKeys.Cdc.ColAttempts);
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
+            // The claim is given back with the failure, so the retry is any host's to take.
             var sql =
-                $"UPDATE {tableRef} SET {attemptsCol} = {attemptsCol} + 1 " +
+                $"UPDATE {tableRef} SET {attemptsCol} = {attemptsCol} + 1" +
+                (clearClaim ? $", {ClearClaimSql(dialect)} " : " ") +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id;";
             await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, new Dictionary<string, object?>
             {
@@ -575,13 +806,14 @@ namespace BifrostQL.Core.Modules.Cdc
         // the eligible read excludes the row from every future pass. The row is left in place
         // (never deleted) for operator inspection.
         private static async Task MarkDeadAsync(
-            DbConnection conn, ISqlDialect dialect, IDbTable outbox, object? id, CancellationToken ct)
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox, bool clearClaim, object? id, CancellationToken ct)
         {
             var attemptsCol = dialect.EscapeIdentifier(MetadataKeys.Cdc.ColAttempts);
             var deadCol = dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDead);
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
             var sql =
-                $"UPDATE {tableRef} SET {attemptsCol} = {attemptsCol} + 1, {deadCol} = @dead " +
+                $"UPDATE {tableRef} SET {attemptsCol} = {attemptsCol} + 1, {deadCol} = @dead" +
+                (clearClaim ? $", {ClearClaimSql(dialect)} " : " ") +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id;";
             await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, new Dictionary<string, object?>
             {

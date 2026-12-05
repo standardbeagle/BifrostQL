@@ -69,6 +69,9 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override string UpdateLockClause => " FOR UPDATE";
 
     /// <inheritdoc />
+    public override string SkipLockedClause => " FOR UPDATE SKIP LOCKED";
+
+    /// <inheritdoc />
     /// <remarks>
     /// For a single-column primary key, RETURNING the real key column makes the insert
     /// work for ANY key type — serial/bigserial, uuid (server-default gen_random_uuid()),

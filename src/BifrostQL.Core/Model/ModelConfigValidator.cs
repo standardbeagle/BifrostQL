@@ -1356,6 +1356,16 @@ namespace BifrostQL.Core.Model
                     $"{string.Join(", ", MetadataKeys.Cdc.OutboxColumns)}.");
             }
 
+            // The claim columns are optional but go together: with one alone the dispatcher
+            // could not claim rows, and would silently run as if it were the only host.
+            if (Modules.Cdc.OutboxLeaseColumns.Partial(outboxTable))
+            {
+                errors.Add(
+                    $"  :root [{MetadataKeys.Cdc.OutboxTable}]: outbox table '{outboxName}' has only one of the claim " +
+                    $"columns {Modules.Cdc.OutboxLeaseColumns.ClaimedBy} and {Modules.Cdc.OutboxLeaseColumns.ClaimedUntil}; " +
+                    "add both (several hosts draining the outbox) or neither (one host).");
+            }
+
             // A table holding its events (hold-events) parks each one in the outbox with a
             // change-set id and a state, the same two columns OutboxMutationHook writes and
             // DeferredOutboxReleaseEngine releases by. Without them every held write fails.

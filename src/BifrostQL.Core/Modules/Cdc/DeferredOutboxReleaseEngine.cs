@@ -15,6 +15,33 @@ public static class DeferredOutboxColumns
 }
 
 /// <summary>
+/// The optional claim columns of the CDC outbox. When the outbox has both, each dispatcher pass
+/// claims the rows it delivers (<see cref="ClaimedBy"/> holds the pass's token,
+/// <see cref="ClaimedUntil"/> when the claim lapses), so several hosts can drain one outbox
+/// without delivering a row twice or a key out of order. Without them a dispatcher assumes it is
+/// the only one draining the outbox.
+/// </summary>
+public static class OutboxLeaseColumns
+{
+    /// <summary>Nullable text: the claiming pass's token.</summary>
+    public const string ClaimedBy = "claimed_by";
+
+    /// <summary>Nullable UTC timestamp: when the claim lapses and another host may take the row.</summary>
+    public const string ClaimedUntil = "claimed_until";
+
+    /// <summary>Whether <paramref name="outbox"/> carries both claim columns.</summary>
+    public static bool Present(IDbTable outbox)
+        => Has(outbox, ClaimedBy) && Has(outbox, ClaimedUntil);
+
+    /// <summary>Whether <paramref name="outbox"/> carries exactly one of the two claim columns (a misconfiguration).</summary>
+    public static bool Partial(IDbTable outbox)
+        => Has(outbox, ClaimedBy) != Has(outbox, ClaimedUntil);
+
+    private static bool Has(IDbTable outbox, string column)
+        => outbox.Columns.Any(c => string.Equals(c.ColumnName, column, StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
 /// Atomically makes expired held change sets and their parked events dispatchable. One pass
 /// claims at most <see cref="DefaultBatchSize"/> change sets, oldest id first, with two
 /// set-based UPDATEs, so a backlog after downtime is worked off in short transactions instead

@@ -280,6 +280,12 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string UpdateLockClause => "";
 
     /// <inheritdoc />
+    public virtual string SkipLockedTableHint => "";
+
+    /// <inheritdoc />
+    public virtual string SkipLockedClause => "";
+
+    /// <inheritdoc />
     /// <remarks>SQL Server requires <c>BEGIN TRANSACTION</c>; LIMIT/OFFSET dialects override with <c>BEGIN</c>.</remarks>
     public virtual string BeginTransactionSql => "BEGIN TRANSACTION;";
 

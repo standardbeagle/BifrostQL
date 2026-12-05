@@ -47,6 +47,24 @@ namespace BifrostQL.Server.Test.S3
             userContext.Should().ContainKey("user");
         }
 
+        // An AWS client URI-encodes the object key ONCE when it signs (a space is %20). The server read
+        // the request path through PathString.ToString(), which is already escaped, and encoded it
+        // again (%2520), so every key with a space or a non-ASCII character failed SignatureDoesNotMatch.
+        [Theory]
+        [InlineData("/bucket/a b.txt")]
+        [InlineData("/bucket/café.txt")]
+        [InlineData("/bucket/x{1}|y.txt")]
+        public async Task A_key_that_needs_percent_encoding_verifies_header_signed_and_presigned(string path)
+        {
+            var header = S3TestSigner.BuildHeaderSigned(signTime: SignTime, path: path);
+            (await Verifier(StoreWith()).VerifyAsync(header.Request, CancellationToken.None))
+                .Should().NotBeEmpty();
+
+            var presigned = S3TestSigner.BuildPresigned(signTime: SignTime, path: path, expires: 3600);
+            (await Verifier(StoreWith()).VerifyAsync(presigned.Request, CancellationToken.None))
+                .Should().NotBeEmpty();
+        }
+
         [Fact]
         public async Task Presigned_get_valid_signature_projects_identity()
         {

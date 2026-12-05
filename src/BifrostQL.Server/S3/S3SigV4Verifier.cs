@@ -83,7 +83,9 @@ namespace BifrostQL.Server.S3
 
             var canonicalHeaders = BuildSignedHeaders(request, parsed, isPresigned);
             var canonicalQuery = BuildCanonicalQuery(request, isPresigned);
-            var canonicalUri = S3SigV4.CanonicalUri((request.PathBase + request.Path).ToString());
+            // The DECODED path, encoded once. PathString.ToString() is already escaped, and encoding
+            // that again turned a key like "a b" into a%2520b, which no AWS client signs.
+            var canonicalUri = S3SigV4.CanonicalUri((request.PathBase + request.Path).Value ?? string.Empty);
 
             var canonicalRequest = S3SigV4.BuildCanonicalRequest(
                 request.Method,

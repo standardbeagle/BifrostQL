@@ -49,8 +49,9 @@ public sealed class IntentModelSnapshotTests
 
         var act = () => reads.ExecuteAsync(new QueryIntent { Query = stale, UserContext = TenantA() });
 
-        (await act.Should().ThrowAsync<BifrostExecutionError>())
-            .Which.Message.Should().Be(QueryIntentExecutor.StaleModelMessage);
+        var refusal = (await act.Should().ThrowAsync<BifrostExecutionError>()).Which;
+        refusal.Message.Should().Be(QueryIntentExecutor.StaleModelMessage);
+        refusal.ErrorCode.Should().Be(QueryIntentExecutor.StaleModelCode, "adapters answer the refusal as retryable by its code");
 
         // Control: the same read built against the reloaded model runs, under the new rule.
         var fresh = await reads.ExecuteAsync(new QueryIntent

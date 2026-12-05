@@ -217,6 +217,39 @@ namespace BifrostQL.Server.Test.OData
             value.Should().NotContain("auditLog");   // create-only → not readable by a non-admin
         }
 
+        /// <summary>
+        /// A read that straddles a schema reload is refused by the intent executor with
+        /// <see cref="QueryIntentExecutor.StaleModelCode"/>. It is retryable, so it answers 503
+        /// with the retry text, not the generic 500 InternalError that hid it and logged it at
+        /// Error. The same message without the code is the control: the mapping keys on the code.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_read_refused_by_a_schema_reload_answers_503_with_the_retry_text(bool tagged)
+        {
+            var reads = Substitute.For<IQueryIntentExecutor>();
+            reads.GetModelAsync(Arg.Any<string?>()).Returns<Task<IDbModel>>(_ => throw BifrostErrorSink.Sanitized(
+                QueryIntentExecutor.StaleModelMessage, "test", "test", tagged ? QueryIntentExecutor.StaleModelCode : null));
+            var ctx = new DefaultHttpContext { User = ODataTestAuth.Principal() };
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = "/orders";
+
+            var (status, _, body) = await Run(Build(reads: reads), ctx);
+
+            if (tagged)
+            {
+                status.Should().Be(503);
+                ErrorOf(body).GetProperty("code").GetString().Should().Be("SchemaReloaded");
+                ErrorOf(body).GetProperty("message").GetString().Should().Be(QueryIntentExecutor.StaleModelMessage);
+            }
+            else
+            {
+                status.Should().Be(500);
+                ErrorOf(body).GetProperty("code").GetString().Should().Be("InternalError");
+            }
+        }
+
         [Fact]
         public async Task Metadata_returns_csdl_xml_document()
         {

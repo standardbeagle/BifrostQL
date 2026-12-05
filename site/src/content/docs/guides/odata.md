@@ -516,6 +516,7 @@ Content-Type: application/json; charset=utf-8
 | `404` | `NotFound` | The addressed entity set does not exist **or is not visible to this identity** — deliberately indistinguishable, so the endpoint is never an existence oracle for tables the caller may not read. |
 | `405` | `MethodNotAllowed` | Any HTTP method other than `GET` or `HEAD`. Returned before authentication with `Allow: GET, HEAD` (`Only GET and HEAD are supported by the OData endpoint.`). |
 | `429` | `TooManyRequests` | Basic authentication attempt cap exceeded for the client IP (`MaxBasicAuthAttemptsPerSource`) or username (`MaxBasicAuthAttemptsPerAccount`) within `BasicAuthAttemptWindow`, returned before the credential store or hashing runs (`Too many authentication attempts; retry later.`). |
+| `503` | `SchemaReloaded` | A schema reload replaced the model while the read ran. The message is "The schema was reloaded while this request ran; send the request again."; sending the request again runs it on the new model. |
 | `500` | `InternalError` | An unexpected internal error. The message is a generic sanitized string; full detail is logged server-side only — a Bifrost-internal exception message is never forwarded onto the wire. |
 
 ## Security guarantees

@@ -115,6 +115,13 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
     public const string StaleModelMessage =
         "The schema was reloaded while this request ran; send the request again.";
 
+    /// <summary>
+    /// The <see cref="BifrostExecutionError.ErrorCode"/> of the <see cref="StaleModelMessage"/>
+    /// refusal, so an adapter can answer it as retryable (OData: 503) instead of as an internal
+    /// error, without reading the message.
+    /// </summary>
+    public const string StaleModelCode = "SCHEMA_RELOADED";
+
     private readonly PathCache<Inputs> _endpoints;
     private readonly IQueryTransformerService _transformerService;
     private readonly IQueryObservers? _observers;
@@ -193,7 +200,8 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
                 StaleModelMessage,
                 $"Query intent for '{query.DbTable.TableSchema}.{query.DbTable.DbName}' on endpoint " +
                 $"'{intent.Endpoint}' was built against a model the endpoint no longer serves (schema reload or reset).",
-                nameof(QueryIntentExecutor));
+                nameof(QueryIntentExecutor),
+                StaleModelCode);
 
         // Engine self-metrics (Prometheus slice-5): resolve the singleton when a scrape surface is
         // registered so intent (adapter) reads record their outcome + transformer duration; null

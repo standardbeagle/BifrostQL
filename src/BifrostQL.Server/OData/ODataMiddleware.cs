@@ -118,6 +118,13 @@ namespace BifrostQL.Server.OData
                 _logger.LogInformation(ex, "OData request denied by authorization policy.");
                 await WriteErrorAsync(context, ODataProtocolException.NotFound());
             }
+            catch (BifrostExecutionError ex) when (ex.ErrorCode == QueryIntentExecutor.StaleModelCode)
+            {
+                // A schema reload replaced the model while this read ran. Retryable, so not the
+                // generic 500 (logged at Error) below: the client is told to send it again.
+                _logger.LogDebug(ex, "OData read straddled a schema reload; answered as retryable.");
+                await WriteErrorAsync(context, ODataProtocolException.SchemaReloaded());
+            }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
                 // Client went away; nothing to write.

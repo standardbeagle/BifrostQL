@@ -103,6 +103,14 @@ namespace BifrostQL.Server.OData
         public static ODataProtocolException NotFound(string message = "The requested entity set was not found.")
             => new("NotFound", 404, message);
 
+        /// <summary>
+        /// The read was built against a model a schema reload replaced while it ran
+        /// (<see cref="BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelCode"/>). 503 with the
+        /// retry text: the request is sound and succeeds when sent again.
+        /// </summary>
+        public static ODataProtocolException SchemaReloaded()
+            => new("SchemaReloaded", 503, BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelMessage);
+
         /// <summary>A sanitized envelope for an unexpected internal error; detail is logged server-side only.</summary>
         public static ODataProtocolException InternalError()
             => new("InternalError", 500, "An internal error occurred.");

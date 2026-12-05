@@ -114,8 +114,9 @@ public sealed class SqlServerTypeMapper : ITypeMapper
     /// <inheritdoc />
     /// <remarks>
     /// datetime cannot store dates before 1753-01-01 and smalldatetime is bounded to
-    /// 1900-01-01..2079-06-06 — both are classic insert-time failures worth refusing
-    /// server-side. datetime2/date/datetimeoffset span 0001..9999 and need no bound.
+    /// 1900-01-01..2079-06-06 23:59 (a value up to 23:59:29.998 rounds down onto the last
+    /// minute) — both are classic insert-time failures worth refusing server-side.
+    /// datetime2/date/datetimeoffset span 0001..9999 and need no bound.
     /// </remarks>
     public TemporalValueRange? GetTemporalRange(string dataType)
         => StringNormalizer.NormalizeType(dataType) switch
@@ -123,7 +124,7 @@ public sealed class SqlServerTypeMapper : ITypeMapper
             "datetime" => new TemporalValueRange(
                 new DateTime(1753, 1, 1), new DateTime(9999, 12, 31, 23, 59, 59, 997)),
             "smalldatetime" => new TemporalValueRange(
-                new DateTime(1900, 1, 1), new DateTime(2079, 6, 6)),
+                new DateTime(1900, 1, 1), new DateTime(2079, 6, 6, 23, 59, 29, 998)),
             _ => null,
         };
 }

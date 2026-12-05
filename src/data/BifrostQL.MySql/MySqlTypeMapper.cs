@@ -106,18 +106,19 @@ public sealed class MySqlTypeMapper : ITypeMapper
 
     /// <inheritdoc />
     /// <remarks>
-    /// DATETIME/DATE are bounded below at 1000-01-01 and TIMESTAMP is the classic
-    /// 1970..2038 window (upper bound conservative: the engine's exact ceiling is
-    /// 2038-01-19 03:14:07 UTC, session-timezone dependent, so refuse only what is
-    /// out of range in EVERY timezone and let the engine arbitrate the sliver).
+    /// DATETIME/DATE are bounded below at 1000-01-01 and above by the last microsecond of
+    /// 9999-12-31 (DATETIME(6) stores it). TIMESTAMP is 1970-01-01 00:00:01 ..
+    /// 2038-01-19 03:14:07.999999 UTC, read in the session time zone, so the window is
+    /// widened by the furthest zones (UTC-12 .. UTC+14): refuse only what is out of range
+    /// in EVERY time zone and let the engine arbitrate the sliver.
     /// </remarks>
     public TemporalValueRange? GetTemporalRange(string dataType)
         => StringNormalizer.NormalizeType(dataType) switch
         {
             "datetime" or "date" => new TemporalValueRange(
-                new DateTime(1000, 1, 1), new DateTime(9999, 12, 31, 23, 59, 59)),
+                new DateTime(1000, 1, 1), new DateTime(9999, 12, 31, 23, 59, 59).AddTicks(9_999_990)),
             "timestamp" => new TemporalValueRange(
-                new DateTime(1970, 1, 2), new DateTime(2038, 1, 18)),
+                new DateTime(1969, 12, 31, 12, 0, 1), new DateTime(2038, 1, 19, 17, 14, 7).AddTicks(9_999_990)),
             _ => null,
         };
 }

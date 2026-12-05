@@ -104,6 +104,75 @@ public sealed class OutboxConcurrentDispatcherTests
         all.Select(d => d.Host).Distinct().Should().HaveCount(2, "control: both hosts drained at the same time");
     }
 
+    [SkippableTheory]
+    [InlineData(TestEngine.SqlServer)]
+    [InlineData(TestEngine.Postgres)]
+    [InlineData(TestEngine.MySql)]
+    public async Task TwoDispatchers_ClaimingInATightLoop_NeverDeadlock(TestEngine engine)
+    {
+        // Two hosts claim the same window over and over. Every delivery fails transiently, so
+        // no row is ever stamped: each pass locks the window's free rows, claims them, gives
+        // the claims back, and the next pass claims again. On SQL Server the claim UPDATE ran
+        // without READPAST: when it scanned the outbox it stopped on a row the other host had
+        // locked (U from its UPDLOCK read, or X from its own claim UPDATE) while holding the
+        // U locks of its own window, the other host did the same, and one pass died as the
+        // deadlock victim (1205), surfacing as "drain pass failed". A pass that throws here is
+        // that failure; the claim must skip the rows another host holds, never wait on them.
+        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        await using var db = await TestDatabases.CreateAsync(engine, "outbox_claim_loop");
+        foreach (var statement in Ddl(engine))
+            await db.ExecuteAsync(statement);
+        await SeedAsync(db);
+
+        var schema = engine switch
+        {
+            TestEngine.Postgres => "public",
+            TestEngine.SqlServer => "dbo",
+            _ => db.Name,
+        };
+        var factory = Factory(engine, db.ConnectionString);
+        var model = await new DbModelLoader(factory, new MetadataLoader(new[]
+        {
+            $"{schema}.widgets {{ emit-events: insert,update }}",
+            $":root {{ outbox-table: {schema}.__outbox }}",
+        })).LoadAsync();
+        var sink = new RecordingSink(_ => Task.CompletedTask, EventDeliveryResult.TransientFailure);
+        // The hosted loop sleeps between passes; the pass itself is what claims, so drive it
+        // back to back (internal, reached by reflection: this assembly does not see Core's internals).
+        var drainOnce = typeof(OutboxDispatcher).GetMethod("DrainOnceAsync",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var passes = new int[2];
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopAt = DateTime.UtcNow.AddSeconds(8);
+        var hosts = Enumerable.Range(0, 2).Select(host => Task.Run(async () =>
+        {
+            await start.Task;
+            // A pass-count floor keeps the loop meaningful on a slow box; the clock and a cap end it.
+            while (passes[host] < 40 || (DateTime.UtcNow < stopAt && passes[host] < 400))
+            {
+                var pass = (Task)drainOnce.Invoke(null, new object?[]
+                {
+                    model, factory, sink, null, 100, int.MaxValue, CancellationToken.None, null, null,
+                })!;
+                await pass;
+                passes[host]++;
+            }
+        })).ToList();
+        start.SetResult();
+
+        var failures = new List<Exception>();
+        foreach (var host in hosts)
+        {
+            try { await host; }
+            catch (Exception ex) { failures.Add(ex); }
+        }
+
+        failures.Select(f => f.GetType().Name + ": " + f.Message).Should().BeEmpty(
+            "two dispatchers claiming one outbox at once skip each other's rows instead of deadlocking");
+        sink.Attempts.Should().BeGreaterThan(0, "control: the passes claimed and tried rows");
+        passes.Should().OnlyContain(p => p >= 40, "control: both hosts ran their claim loop");
+    }
+
     private static IDbConnFactory Factory(TestEngine engine, string connectionString) => engine switch
     {
         TestEngine.Postgres => new PostgresDbConnFactory(connectionString),
@@ -176,12 +245,16 @@ public sealed class OutboxConcurrentDispatcherTests
         return Convert.ToInt64(await cmd.ExecuteScalarAsync());
     }
 
-    private sealed class RecordingSink(Func<JsonObject, Task> onDeliver) : IEventSink
+    private sealed class RecordingSink(Func<JsonObject, Task> onDeliver, EventDeliveryResult result = EventDeliveryResult.Delivered) : IEventSink
     {
+        private int _attempts;
+        public int Attempts => Volatile.Read(ref _attempts);
+
         public async ValueTask<EventDeliveryResult> DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref _attempts);
             await onDeliver(envelope);
-            return EventDeliveryResult.Delivered;
+            return result;
         }
     }
 }

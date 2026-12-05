@@ -633,8 +633,15 @@ namespace BifrostQL.Core.Modules.Cdc
                 values[$"id{i}"] = ids[i];
                 names.Add($"@id{i}");
             }
+            // The rows named here are the ones LockFreeRowsAsync locked in this transaction, so the
+            // skip-locked hint never skips one of them. It matters when the engine scans rather
+            // than seeks: SQL Server's UPDATE then reads every row of the outbox and, without
+            // READPAST, waited on a row another host's claim had locked while this transaction
+            // held its own window's locks; that host did the same and one pass died as the
+            // deadlock victim (1205). PostgreSQL and MySQL (read committed) never lock or wait on
+            // a row the WHERE does not match, and their hint is empty.
             var sql =
-                $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy, " +
+                $"UPDATE {tableRef}{dialect.SkipLockedTableHint} SET {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy, " +
                 $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = {dialect.UtcNowPlusSecondsSql(leaseSeconds)} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} IN ({string.Join(", ", names)});";
             await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, values, cancellationToken: ct);

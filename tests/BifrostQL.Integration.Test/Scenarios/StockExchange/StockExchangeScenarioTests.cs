@@ -368,7 +368,18 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
         var all = deliveries.All;
         all.GroupBy(d => d.OutboxId).Where(g => g.Count() > 1).Select(g => g.Key).Should().BeEmpty("no event is delivered twice");
         all.Should().HaveCount((int)oracle.ExpectedEvents);
-        (await db.CountAsync("SELECT COUNT(*) FROM __outbox WHERE dispatched_at IS NULL")).Should().Be(0);
+        // The dispatcher hands an event to the sink, then stamps dispatched_at in a second
+        // statement, so Drained (the last delivery) can arrive before the last stamp: on a slow
+        // runner (CI, MySQL) one row was still unstamped here. Wait for the stamp the delivery
+        // already earned; a row that never gets one still fails at the deadline.
+        var unstamped = await db.CountAsync("SELECT COUNT(*) FROM __outbox WHERE dispatched_at IS NULL");
+        using (var settle = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+            while (unstamped > 0 && !settle.IsCancellationRequested)
+            {
+                await Task.Delay(50, CancellationToken.None);
+                unstamped = await db.CountAsync("SELECT COUNT(*) FROM __outbox WHERE dispatched_at IS NULL");
+            }
+        unstamped.Should().Be(0, "every delivered event is stamped dispatched_at");
 
         var fills = all.Where(d => d.Aggregate.EndsWith("fills", StringComparison.Ordinal)).ToList();
         fills.Select(d => d.Data["id"]!.GetValue<int>()).Order().Should().Equal(oracle.Fills.Keys.Order(), "every fill emitted one event");

@@ -199,9 +199,11 @@ namespace BifrostQL.Server.Feeds
                 items.Add(new FeedItem
                 {
                     Guid = ComputeItemGuid(table, keyColumns, row, timestamp),
-                    Title = ExpandTemplate(config.TitleTemplate, isTitle: true, table, row) ?? string.Empty,
-                    Body = config.BodyColumn is null ? null : ColumnValue(table, config.BodyColumn, row),
-                    Link = ExpandTemplate(config.LinkTemplate, isTitle: false, table, row),
+                    // Row values may hold characters XML cannot carry; one such row must not fail
+                    // the feed for every reader (FeedXmlText).
+                    Title = FeedXmlText.Clean(ExpandTemplate(config.TitleTemplate, isTitle: true, table, row)) ?? string.Empty,
+                    Body = config.BodyColumn is null ? null : FeedXmlText.Clean(ColumnValue(table, config.BodyColumn, row)),
+                    Link = FeedXmlText.Clean(ExpandTemplate(config.LinkTemplate, isTitle: false, table, row)),
                     Timestamp = timestamp,
                 });
             }

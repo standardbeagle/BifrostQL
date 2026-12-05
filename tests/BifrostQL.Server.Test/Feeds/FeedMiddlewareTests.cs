@@ -183,6 +183,28 @@ namespace BifrostQL.Server.Test.Feeds
             head.Response.ContentLength.Should().Be(get.Response.ContentLength);
         }
 
+        // A row value carrying a character XML 1.0 cannot represent (a C0 control, NUL, a lone
+        // surrogate) is written by any caller who can insert a row. It must not take the feed down for
+        // every reader: the item is served with U+FFFD in place of the character, alongside its sibling.
+        [Theory]
+        [InlineData("/posts.rss")]
+        [InlineData("/posts.atom")]
+        public async Task A_row_value_with_a_character_xml_cannot_carry_still_serves_the_feed(string path)
+        {
+            var rows = Rows(
+                Row(("id", 7), ("published_at", Ts), ("title", "bad\u0001title"), ("body", "nul\0lone\uD800end"), ("slug", "b\u001Fs")),
+                Row(("id", 8), ("published_at", Ts), ("title", "Sibling"), ("body", "fine"), ("slug", "ok")));
+
+            var ctx = await Run(Path: path, bearer: Principal(), reads: ReadsFor(FeedTableFixture.Posts(), rows));
+
+            ctx.Response.StatusCode.Should().Be(200);
+            var doc = System.Xml.Linq.XDocument.Parse(BodyOf(ctx));
+            var titles = doc.Descendants().Where(e => e.Name.LocalName == "title").Select(e => e.Value).ToList();
+            titles.Should().Contain("Post: bad\uFFFDtitle").And.Contain("Post: Sibling");
+            doc.Descendants().Where(e => e.Name.LocalName is "description" or "content" or "summary")
+                .Select(e => e.Value).Should().Contain("nul\uFFFDlone\uFFFDend");
+        }
+
         // ================= conditional GET =================
 
         [Fact]

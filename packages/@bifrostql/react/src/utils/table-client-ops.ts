@@ -14,7 +14,7 @@ import type {
   GroupByConfig,
   GroupRow,
 } from '../hooks/use-bifrost-table.types';
-import { readField } from './field-path';
+import { readField, readGroupField } from './field-path';
 
 export const DEFAULT_COLUMN_WIDTH = 150;
 
@@ -499,8 +499,9 @@ export function computeGroups(
 ): GroupRow[] {
   const groupMap = new Map<unknown, Record<string, unknown>[]>();
   for (const row of data) {
-    // A dotted field (`client.name`) reads through the related object.
-    const key = readField(row, groupBy.field);
+    // A dotted field (`client.name`) reads through the related object; a
+    // path through a to-many relation is refused.
+    const key = readGroupField(row, groupBy.field);
     let group = groupMap.get(key);
     if (!group) {
       group = [];

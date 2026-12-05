@@ -158,6 +158,9 @@ the call-site update it requires.
 
 ### Fixed
 
+- **`groupBy` through a to-many relation throws** (`BifrostTable` and
+  `useBifrostTable`), naming the field, instead of giving every row a group
+  of its own.
 - **`useBifrostTable` `groupBy` reads a dotted field through the related
   object**, as `BifrostTable`'s `groupBy` and the cells do, instead of
   putting every row in one `undefined` group.

@@ -7,7 +7,7 @@ import {
   waitFor,
   act,
 } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { DbSchemaProjection } from '@bifrostql/types';
 import { BifrostProvider } from './bifrost-provider';
@@ -683,6 +683,60 @@ describe('BifrostTable nested fields', () => {
     expect(
       server.sent.find((b) => b.query.includes('__type('))?.variables,
     ).toEqual({ name: 'usersSortEnum' });
+  });
+
+  it('refuses a groupBy field that reads through a to-many relation', async () => {
+    // `contacts.name` is a list per row: there is no one value to group by.
+    // Grouping by it put every row in a group of its own.
+    class Catch extends Component<
+      { children: ReactNode },
+      { error: Error | null }
+    > {
+      state = { error: null as Error | null };
+      static getDerivedStateFromError(error: Error) {
+        return { error };
+      }
+      render() {
+        return this.state.error ? (
+          <p data-testid="caught">{this.state.error.message}</p>
+        ) : (
+          this.props.children
+        );
+      }
+    }
+    createServer([
+      { id: 1, name: 'Alpha', contacts: [{ name: 'Ann' }] },
+      { id: 2, name: 'Beta', contacts: [{ name: 'Ann' }] },
+    ]);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <BifrostProvider
+            config={{ endpoint: 'http://localhost:5000/graphql' }}
+          >
+            <Catch>
+              <BifrostTable
+                table="users"
+                columns={[{ field: 'name', header: 'Name' }]}
+                fields={['id', 'name', 'contacts.name']}
+                groupBy={{ field: 'contacts.name' }}
+                urlSync={false}
+              />
+            </Catch>
+          </BifrostProvider>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByTestId('caught')).toHaveTextContent(
+        /groupBy field "contacts\.name" reads through a list/,
+      );
+      expect(screen.queryByTestId(/^group-row-/)).not.toBeInTheDocument();
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   const MEMBERS = [

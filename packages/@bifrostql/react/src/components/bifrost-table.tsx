@@ -40,7 +40,7 @@ import {
   type RowKeyColumns,
 } from '../utils/row-identity';
 import type { SearchViaConfig } from '../utils/table-search';
-import { isNestedField, readField } from '../utils/field-path';
+import { isNestedField, readField, readGroupField } from '../utils/field-path';
 
 // ---------------------------------------------------------------------------
 // Theme context for composable sub-components
@@ -669,10 +669,11 @@ function groupRuns<T>(data: T[], field: string): Map<number, T[]> {
   const runs = new Map<number, T[]>();
   let start = 0;
   data.forEach((row, index) => {
-    const value = readField(row as Record<string, unknown>, field);
+    // A to-many path has no single value per row: refused, not one group per row.
+    const value = readGroupField(row as Record<string, unknown>, field);
     const previous =
       index > 0
-        ? readField(data[index - 1] as Record<string, unknown>, field)
+        ? readGroupField(data[index - 1] as Record<string, unknown>, field)
         : value;
     if (index === 0 || !Object.is(value, previous)) {
       start = index;
@@ -1060,7 +1061,7 @@ function TableRows<T>({
 
         const run = runs?.get(rowIndex);
         if (groupBy && run) {
-          const value = readField(rowRecord, groupBy.field);
+          const value = readGroupField(rowRecord, groupBy.field);
           rows.push(
             <tr
               key={`__group-${rowIndex}`}

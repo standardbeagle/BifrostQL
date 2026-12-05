@@ -367,6 +367,16 @@ describe('computeGroups', () => {
     expect(groups[0].rows.map((r) => r.id)).toEqual([1, 3]);
     expect(groups[0].aggregates.total.value).toBe(5);
   });
+
+  it('refuses a dotted field that reads through a to-many relation', () => {
+    const data = [
+      { id: 1, contacts: [{ name: 'Ann' }] },
+      { id: 2, contacts: [{ name: 'Ann' }] },
+    ];
+    expect(() =>
+      computeGroups(data, { field: 'contacts.name', aggregates: {} }),
+    ).toThrow(/groupBy field "contacts\.name" reads through a list/);
+  });
 });
 
 describe('countActiveFilters', () => {

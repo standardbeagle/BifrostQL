@@ -30,3 +30,32 @@ export function readField(
 export function isNestedField(field: string): boolean {
   return field.includes('.');
 }
+
+/**
+ * The one value a row has for a `groupBy` field: a column, or a dotted path
+ * through to-one relations (`client.name`). A path through a list (a
+ * to-many relation, `contacts.name`) has no single value per row, so it
+ * throws rather than give each row a group of its own.
+ */
+export function readGroupField(
+  row: Record<string, unknown>,
+  field: string,
+): unknown {
+  if (field in row || !field.includes('.')) return row[field];
+  let value: unknown = row;
+  for (const segment of field.split('.')) {
+    if (value === null || value === undefined) return undefined;
+    if (Array.isArray(value)) throw listGroupError(field);
+    if (typeof value !== 'object') return undefined;
+    value = (value as Record<string, unknown>)[segment];
+  }
+  if (Array.isArray(value)) throw listGroupError(field);
+  return value;
+}
+
+function listGroupError(field: string): Error {
+  return new Error(
+    `groupBy field "${field}" reads through a list (a to-many relation), so a row has no single value to group by. ` +
+      'Group by a column or a path through to-one relations.',
+  );
+}

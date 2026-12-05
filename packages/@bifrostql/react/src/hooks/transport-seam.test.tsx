@@ -17,6 +17,9 @@ import { useBifrostDiff } from './use-bifrost-diff';
 import { useBifrostInfinite } from './use-bifrost-infinite';
 import { useBifrostTable } from './use-bifrost-table';
 import { useBifrostClient } from './use-bifrost-client';
+import { useDbSchema } from './use-db-schema';
+import { usePolicy } from './use-policy';
+import { DB_SCHEMA_QUERY, dbSchemaQueryKey } from '../utils/table-schema';
 import { fetchBifrostQuery } from '../server/fetch-bifrost-query';
 
 /**
@@ -50,8 +53,11 @@ function transportDouble() {
       requests.push(request);
       const q = request.query;
       if (q.includes('_dbSchema')) {
-        return { data: { _grants: [], _dbSchema: [FULL_ACCESS] } };
+        return {
+          data: { _grants: [], _maxQueryRows: 500, _dbSchema: [FULL_ACCESS] },
+        };
       }
+      if (q.includes('_grants')) return { data: { _grants: ['staff'] } };
       if (q.includes('_batch')) return { data: { users_batch: 1 } };
       if (q.startsWith('mutation')) return { data: { users: 1 } };
       if (q.includes('orders')) return { data: { orders: paged([{ id: 10 }]) } };
@@ -252,6 +258,50 @@ describe('BifrostConfig.transport carries every request', () => {
     );
   });
 
+  it('useDbSchema', async () => {
+    const { result } = renderHook(() => useDbSchema(), { wrapper });
+    await waitFor(() => expect(result.current.tables).toHaveLength(1));
+
+    expect(result.current.maxQueryRows).toBe(500);
+    expect(double.requests).toHaveLength(1);
+    expect(double.requests[0].query).toBe(DB_SCHEMA_QUERY);
+    expect(double.requests[0].headers.Authorization).toBe('Bearer tok');
+  });
+
+  it('usePolicy() grants read', async () => {
+    const { result } = renderHook(() => usePolicy(), { wrapper });
+    await waitFor(() => expect(result.current.grants).toEqual(['staff']));
+
+    expect(double.requests.map((r) => r.query)).toEqual([
+      'query Policy { _grants }',
+    ]);
+  });
+
+  it('usePolicy(table) and validate, shared with useDbSchema in one _dbSchema read', async () => {
+    const mutation =
+      'mutation Insert($detail: Insert_users) { users(insert: $detail) }';
+    const { result } = renderHook(
+      () => ({
+        schema: useDbSchema(),
+        policy: usePolicy('users'),
+        write: useBifrostMutation(mutation, {
+          validate: { table: 'users', mode: 'insert' },
+        }),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.policy.can('read')).toBe(true));
+    await act(async () => {
+      await result.current.write.mutateAsync({ detail: { name: 'a' } });
+    });
+
+    const schemaReads = double.requests.filter((r) =>
+      r.query.includes('_dbSchema'),
+    );
+    expect(schemaReads.map((r) => r.query)).toEqual([DB_SCHEMA_QUERY]);
+    expect(result.current.policy.grants).toEqual(['staff']);
+  });
+
   it('fetchBifrostQuery (SSR prefetch)', async () => {
     const queryClient = newClient();
     const rows = await fetchBifrostQuery(queryClient, {
@@ -332,6 +382,24 @@ describe('cacheScope', () => {
     expect(queryClient.getQueryData(['bifrost', 'ws:a', query, {}])).toEqual({
       users: paged([{ id: 'a' }]),
     });
+  });
+
+  it('keys the schema reads by cacheScope', async () => {
+    const queryClient = newClient();
+    const transport: BifrostTransport = async (request) =>
+      request.query.includes('_dbSchema')
+        ? { data: { _maxQueryRows: 1, _dbSchema: [] } }
+        : { data: { _grants: [] } };
+    const { result } = renderHook(() => useDbSchema(), {
+      wrapper: wrapperFor(
+        { endpoint: ENDPOINT, transport, cacheScope: 'ws:a' },
+        queryClient,
+      ),
+    });
+    await waitFor(() => expect(result.current.maxQueryRows).toBe(1));
+
+    expect(queryClient.getQueryData(dbSchemaQueryKey('ws:a'))).toBeDefined();
+    expect(queryClient.getQueryData(dbSchemaQueryKey(ENDPOINT))).toBeUndefined();
   });
 
   it("scopes a write hook's invalidation to its own cacheScope", async () => {

@@ -111,8 +111,8 @@ the call-site update it requires.
   Promise<{ data?, errors?, status?, statusText? }>`, and every GraphQL
   request react makes uses it instead of an HTTP POST to `endpoint`:
   `useBifrost`, the write hooks, `useBifrostInfinite`, `useBifrostTable`'s
-  page, export and child reads, the `_dbSchema` rule read and
-  `fetchBifrostQuery` (which takes `transport` too). react still adds the
+  page, export and child reads, `useDbSchema`, `usePolicy` and the
+  `_dbSchema` rule read, and `fetchBifrostQuery` (which takes `transport` too). react still adds the
   headers, token and `Idempotency-Key`, runs the refresh flow and classifies
   the answer: status 401 is auth, another non-2xx status is a failure with
   no answer, an `errors` list becomes a `BifrostGraphQLError` with each

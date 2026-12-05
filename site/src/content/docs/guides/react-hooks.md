@@ -52,7 +52,7 @@ export default function App() {
 
 ### Custom transport
 
-By default every request is an HTTP POST of `{ query, variables }` to `endpoint`. Set `transport` to send them some other way, such as a binary WebSocket. Every request goes through it: the hooks, `useBifrostTable`'s page, export and child reads, the `_dbSchema` rule read, `useBifrostClient` and `fetchBifrostQuery`. Subscriptions still use `endpoint`.
+By default every request is an HTTP POST of `{ query, variables }` to `endpoint`. Set `transport` to send them some other way, such as a binary WebSocket. Every request goes through it: the hooks, `useBifrostTable`'s page, export and child reads, `useDbSchema`, `usePolicy` and the `_dbSchema` rule read, `useBifrostClient` and `fetchBifrostQuery`. Subscriptions still use `endpoint`.
 
 ```ts
 import type { BifrostTransport } from '@bifrostql/react';

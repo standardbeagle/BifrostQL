@@ -5,6 +5,7 @@ import {
   invalidateBifrostQueries,
   readsOnlySchema,
 } from './invalidation';
+import { DB_SCHEMA_QUERY, TABLE_SCHEMA_QUERY } from './table-schema';
 
 const SCOPE = 'http://h/graphql';
 
@@ -56,6 +57,9 @@ describe('readsOnlySchema', () => {
     ],
     ['an aliased schema field', '{ schema: _dbSchema { graphQlName } }'],
     ['_maxQueryRows', '{ _maxQueryRows }'],
+    ['the grants read', 'query Policy { _grants }'],
+    ['the full model read (useDbSchema)', DB_SCHEMA_QUERY],
+    ['the per-table policy read', TABLE_SCHEMA_QUERY],
     ['introspection', '{ __schema { types { name } } }'],
     [
       'a directive on a schema field',

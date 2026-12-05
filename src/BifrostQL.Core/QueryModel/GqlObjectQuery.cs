@@ -120,6 +120,45 @@ namespace BifrostQL.Core.QueryModel
         /// </summary>
         internal List<GqlObjectColumn> ProjectedPredicates { get; } = new();
 
+        /// <summary>
+        /// Refuses a selected column whose result-set name is one the engine reads itself:
+        /// the reader correlates links, aggregates and <c>_can</c> by column NAME (a link's
+        /// key columns under their DB names, a connected row's <c>src_id</c>, a paged row's
+        /// <c>__rn</c>/<c>__total</c>). A client alias taking such a name displaced the
+        /// engine's column (<see cref="FullColumnNames"/> keeps the first of a name), so
+        /// <c>orders { customer_id: id customers { id } }</c> correlated each order's
+        /// customer by the order's own id. A column read unaliased under its own DB name is
+        /// the engine's column itself and passes. <paramref name="extraNames"/> adds the
+        /// names a connected node's statement projects around its columns.
+        /// </summary>
+        private void RefuseStructuralAliases(IEnumerable<string> extraNames)
+        {
+            var reserved = new HashSet<string>(
+                Joins.SelectMany(j => j.FromColumns)
+                    .Concat(ScalarColumns.Where(c => c.IsProviderComputed).SelectMany(ProviderDependencies))
+                    .Concat(ProjectedPredicates.Select(c => c.GraphQlDbName))
+                    .Concat(AggregateColumns.Count == 0
+                        ? Enumerable.Empty<string>()
+                        : DbTable.KeyColumns.Select(c => c.DbName)
+                            .Concat(AggregateColumns.Where(a => a.Links.Count > 0).Select(a => a.ParentKeyColumnDbName)))
+                    .Concat(extraNames),
+                SqlNameComparer.Instance);
+            if (reserved.Count == 0)
+                return;
+
+            foreach (var column in ScalarColumns)
+            {
+                if (column.IsProviderComputed || column.GraphQlDbName.StartsWith("__", StringComparison.Ordinal))
+                    continue;
+                if (!reserved.Contains(column.GraphQlDbName))
+                    continue;
+                if (column.ComputedColumn is null && SqlNameComparer.Instance.Equals(column.DbDbName, column.GraphQlDbName))
+                    continue;
+                throw new BifrostExecutionError(
+                    $"The alias '{column.GraphQlDbName}' names a column the query reads to resolve a relationship or aggregate. Choose another alias.");
+            }
+        }
+
         public IEnumerable<GqlObjectColumn> FullColumnNames =>
             ScalarColumns
             .Where(c => c.GraphQlDbName.StartsWith("__") == false && !c.IsProviderComputed)
@@ -472,6 +511,7 @@ namespace BifrostQL.Core.QueryModel
             }
 
             ValidateAggregateKeying();
+            RefuseStructuralAliases(Enumerable.Empty<string>());
             ValidateObjectKeyRange();
 
             var fullColumns = AppendAggregateKeyColumns(FullColumnNames.ToList());
@@ -538,6 +578,12 @@ namespace BifrostQL.Core.QueryModel
         {
             var ctx = new SqlBuildContext(dbModel, dialect, parameters);
             var connectedDbTable = tableJoin.ConnectedTable.DbTable;
+            var srcCount = tableJoin.FromColumns.Count;
+            tableJoin.ConnectedTable.RefuseStructuralAliases(
+                Enumerable.Range(0, srcCount).Select(i => JoinKeyNames.SrcIdAt(i, srcCount))
+                    .Concat(tableJoin.ConnectedTable.IncludeResult
+                        ? new[] { PagedKeys.RowNumber, PagedKeys.Total }
+                        : Array.Empty<string>()));
             var joinColumnSql = string.Join(",",
                 tableJoin.ConnectedTable.FullColumnNames.Select(c => c.ToSelectSql(dbModel, connectedDbTable, dialect, parameters, "b", useAsKeyword: true)));
 

@@ -73,9 +73,13 @@ public sealed class OutboxDeferredConnectionTests
         // logged once, under its own message, and later passes retry quietly.
         var passes = 0;
         var pathCache = new PathCache<Inputs>();
+        // The loop stops after its third failing pass, not after a wall-clock budget: CI's runner
+        // once spent a whole 400 ms budget on the first pass. The 30 s cancel only ends a hung loop.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         pathCache.AddLoader("/graphql", () =>
         {
-            Interlocked.Increment(ref passes);
+            if (Interlocked.Increment(ref passes) >= 3)
+                cts.Cancel();
             throw new InvalidOperationException("No factory registered for provider 'SqlServer'.");
         });
         var logger = new FakeLogger<OutboxDispatcher>();
@@ -83,7 +87,6 @@ public sealed class OutboxDeferredConnectionTests
         {
             PollInterval = TimeSpan.FromMilliseconds(10),
         };
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
 
         await dispatcher.RunAsync(cts.Token);
 

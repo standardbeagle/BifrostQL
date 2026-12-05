@@ -20,8 +20,9 @@ row identity, grid filters, URL/route state, exports, forms, or relationship joi
 - Guarded by `examples/edit-db/src/lib/pk-hygiene.test.ts` (walks the tree, fails on
   `primaryKeys[?.][0]`). Do not add to its allowlist to sneak a hit through.
 - In `@bifrostql/react` the guard is `packages/@bifrostql/react/src/utils/pk-hygiene.test.ts`
-  (key lists such as `rowKey`, `parentColumns`, `childColumns`, `primaryKeys`, `…ColumnNames`).
-  Its allowlist pins each file's exact hit count. Row keys go through
+  It follows key data from the API (`primaryKeys`, `keyColumns`, `parentColumns`/`childColumns`,
+  `rowKey`, `…ColumnNames`, the `RowKeyColumns` type) into locals of any name, so renaming
+  does not hide a `[0]`. Its allowlist pins each file's exact hit count. Row keys go through
   `row-identity.ts` (`resolveRowKey`, `keyEqualityFilter`) and `row-queries.ts`
   (`rowKeyFilter`, `buildByIdRequest`, `buildRowsByPkRequest`, `buildDrillRequest`).
 - Need the first PK column's type? Use `getPkTypes(table)[0]` / `getPkType(table)`,

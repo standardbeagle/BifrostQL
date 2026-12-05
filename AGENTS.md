@@ -107,7 +107,7 @@ The new-front-door checklist is in `.claude/rules/protocol-adapter-security.md`.
 
 ## Releases & Changelog
 
-- The NuGet version is `0.4.<CI run number>`, not the tag: tag `v0.4.28` shipped as NuGet `0.4.740`.
+- The NuGet version is `0.4.<CI run number>`, not the tag: tag `v0.4.28` shipped as NuGet `0.4.740`. The tag's CI run also dispatches `npm-publish.yml` (`@standardbeagle/edit-db`) and `bifrostql-npm-publish.yml` (`@bifrostql/types` + `@bifrostql/react`) with the same version; npm trusted publishing names those two workflows, so publish only through them. `@bifrostql/react` 0.4.2 and earlier were dispatched by hand.
 - New `CHANGELOG.md` entries go only under the single top `## Unreleased` heading.
 - At tag time, rename that section to `## 0.4.N — <date> (<theme>)` with a ``Tag `v0.4.N` · NuGet `0.4.<run>` `` line, add a row to `## Versions`, and open a fresh `## Unreleased`. A failed publish's changes roll into the next successful tag's section. Mirror all of it in `site/src/content/docs/reference/changelog.md`.
 - After a tag, bump the package pins in `templates/bifrost/BifrostQLProject.csproj`.

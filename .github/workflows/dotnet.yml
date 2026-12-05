@@ -292,7 +292,7 @@ jobs:
     runs-on: ubuntu-latest
 
     # id-token: write lets NuGet/login request the OIDC token; actions: write starts
-    # npm-publish.yml.
+    # npm-publish.yml and bifrostql-npm-publish.yml.
     permissions:
       contents: read
       id-token: write
@@ -444,5 +444,12 @@ jobs:
         # npm trusted publishing for @standardbeagle/edit-db names npm-publish.yml, so the
         # tag hands the version to that workflow instead of publishing from this job.
         run: gh workflow run npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.4.${{ github.run_number }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: publish @bifrostql npm packages
+        # npm trusted publishing for @bifrostql/types and @bifrostql/react names
+        # bifrostql-npm-publish.yml, so the tag hands it the same version as NuGet and
+        # edit-db (0.4.<run>), keeping every package of one release in lockstep.
+        run: gh workflow run bifrostql-npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.4.${{ github.run_number }}
         env:
           GH_TOKEN: ${{ github.token }}

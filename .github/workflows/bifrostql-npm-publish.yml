@@ -5,6 +5,9 @@ name: Publish @bifrostql packages to npm
 # concrete version stamped here, so consumers install both from the registry
 # with no workspace or submodule coupling. Types publishes first so the react
 # tarball's rewritten dependency is installable the moment it lands.
+#
+# A version tag's CI run (dotnet.yml, pack-publish) dispatches this with 0.4.<run>,
+# the NuGet version. Manual dispatch remains for a re-publish.
 
 on:
   workflow_dispatch:

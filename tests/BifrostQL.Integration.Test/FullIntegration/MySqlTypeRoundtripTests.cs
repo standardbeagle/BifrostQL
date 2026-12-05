@@ -123,6 +123,33 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
         flag.Select(r => r["id"].GetInt32()).Should().Equal(1);
     }
 
+    /// <summary>
+    /// SMALLINT UNSIGNED and INT UNSIGNED take the next wider integer type: 65535 and 4294967295
+    /// read back (they failed OVERFLOW as Short/Int), and are accepted on write and in filters.
+    /// </summary>
+    [SkippableFact]
+    public async Task Unsigned_SmallIntAndInt_ReadWriteAndFilterTheirFullRange()
+    {
+        var row = ExtractSingleRow(await ExecuteQueryAsync("query { int_kinds(filter: { id: { _eq: 1 } }) { data { su iu } } }"), "int_kinds");
+        ReadInteger(row["su"]).Should().Be(65535);
+        ReadInteger(row["iu"]).Should().Be(4294967295);
+
+        var write = await ExecuteQueryAsync("mutation { int_kinds(insert: { id: 4, su: 65534, iu: 4294967294 }) }");
+        write.Errors.Should().BeNullOrEmpty(write.Errors is null ? "" : string.Join("; ", write.Errors.Select(e => e.Message)));
+        await using (var cmd = Connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT CAST(su AS CHAR), CAST(iu AS CHAR) FROM int_kinds WHERE id = 4";
+            await using var reader = await cmd.ExecuteReaderAsync();
+            (await reader.ReadAsync()).Should().BeTrue();
+            new[] { reader.GetString(0), reader.GetString(1) }.Should().Equal("65534", "4294967294");
+        }
+
+        var su = ExtractRows(await ExecuteQueryAsync("query { int_kinds(filter: { su: { _gt: 65534 } }) { data { id } } }"), "int_kinds");
+        su.Select(r => r["id"].GetInt32()).Should().Equal(1);
+        var iu = ExtractRows(await ExecuteQueryAsync("query { int_kinds(filter: { iu: { _gt: 4294967294 } }) { data { id } } }"), "int_kinds");
+        iu.Select(r => r["id"].GetInt32()).Should().Equal(1);
+    }
+
     private static long ReadInteger(JsonElement value)
         => value.ValueKind == JsonValueKind.String ? long.Parse(value.GetString()!, System.Globalization.CultureInfo.InvariantCulture) : value.GetInt64();
 

@@ -24,10 +24,10 @@ Each SQL dialect defines its own type mapper:
 
 | SQL Type | SQL Server | PostgreSQL | MySQL | SQLite |
 |----------|------------|------------|-------|--------|
-| `int`, `integer`, `int4`, `serial`, `mediumint` | `Int` (`int`) | `Int` (`integer`, `int`, `int4`, `serial`) | `Int` (`int`, `integer`, `mediumint`) | `Int` (`integer`, `int`, `mediumint`) |
+| `int`, `integer`, `int4`, `serial`, `mediumint` | `Int` (`int`) | `Int` (`integer`, `int`, `int4`, `serial`) | `Int` (`int`, `integer`, `mediumint`, `smallint unsigned`, `mediumint unsigned`) | `Int` (`integer`, `int`, `mediumint`) |
 | `smallint`, `int2`, `smallserial` | `Short` (`smallint`) | `Short` (`smallint`, `int2`, `smallserial`) | `Short` (`smallint`) | `Short` (`smallint`) |
 | `tinyint` | `Byte` | — | `Short` (`tinyint`), `Byte` (`tinyint unsigned`); `Boolean` for `tinyint(1)` | `Byte` |
-| `bigint`, `int8`, `bigserial` | `BigInt` (`bigint`) | `BigInt` (`bigint`, `int8`, `bigserial`) | `BigInt` (`bigint`) | `BigInt` (`bigint`) |
+| `bigint`, `int8`, `bigserial` | `BigInt` (`bigint`) | `BigInt` (`bigint`, `int8`, `bigserial`) | `BigInt` (`bigint`, `int unsigned`, `bigint unsigned`) | `BigInt` (`bigint`) |
 | `decimal`, `numeric` | `Decimal` | `Decimal` | `Decimal` | `Decimal` |
 | `money`, `smallmoney` | `Decimal` | `String` (`money`) | — | — |
 | `float`, `real`, `double` (`float4`, `float8`, `double precision`) | `Float` | `Float` | `Float` | `Float` |

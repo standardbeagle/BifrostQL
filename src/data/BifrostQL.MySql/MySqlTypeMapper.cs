@@ -48,6 +48,10 @@ public sealed class MySqlTypeMapper : ITypeMapper
         {
             "int" or "integer" or "mediumint" => "Int",
             "smallint" => "Short",
+            // UNSIGNED takes the next wider type: SMALLINT/MEDIUMINT UNSIGNED fit Int, INT
+            // UNSIGNED (to 4294967295) needs BigInt, and BigInt already holds BIGINT UNSIGNED.
+            "smallint unsigned" or "mediumint unsigned" => "Int",
+            "int unsigned" or "bigint unsigned" => "BigInt",
             "tinyint" => "Short",
             "tinyint unsigned" => "Byte",
             "tinyint(1)" or "boolean" or "bool" => "Boolean",
@@ -124,23 +128,24 @@ public sealed class MySqlTypeMapper : ITypeMapper
 
     /// <inheritdoc />
     /// <remarks>
-    /// information_schema reports "int" for both signed INT and INT UNSIGNED — the
-    /// signedness is not captured in the model — so each range is the UNION of the
-    /// signed and unsigned ranges: nothing valid is refused, and everything outside
-    /// the union would fail in the engine whichever signedness applies. The schema reader
-    /// reports an UNSIGNED column's signedness in <see cref="ColumnDto.NativeDataType"/>
-    /// (<c>tinyint unsigned</c>), which gets the exact unsigned range. <c>tinyint(1)</c> is a
-    /// boolean and is not bounded here.
+    /// information_schema's data_type reports "int" for both signed INT and INT UNSIGNED;
+    /// the schema reader carries the UNSIGNED attribute in <see cref="ColumnDto.NativeDataType"/>
+    /// (<c>int unsigned</c>), so a bare name is the signed type and each spelling gets its own
+    /// exact range. <c>tinyint(1)</c> is a boolean and is not bounded here.
     /// </remarks>
     public NumericValueRange? GetIntegerRange(string dataType)
         => StringNormalizer.NormalizeType(dataType) switch
         {
-            "tinyint" => new NumericValueRange(sbyte.MinValue, byte.MaxValue),
+            "tinyint" => new NumericValueRange(sbyte.MinValue, sbyte.MaxValue),
             "tinyint unsigned" => new NumericValueRange(byte.MinValue, byte.MaxValue),
-            "int" or "integer" => new NumericValueRange(int.MinValue, uint.MaxValue),
-            "smallint" => new NumericValueRange(short.MinValue, ushort.MaxValue),
-            "mediumint" => new NumericValueRange(-8388608m, 16777215m),
-            "bigint" => new NumericValueRange(long.MinValue, ulong.MaxValue),
+            "int" or "integer" => new NumericValueRange(int.MinValue, int.MaxValue),
+            "smallint" => new NumericValueRange(short.MinValue, short.MaxValue),
+            "mediumint" => new NumericValueRange(-8388608m, 8388607m),
+            "bigint" => new NumericValueRange(long.MinValue, long.MaxValue),
+            "smallint unsigned" => new NumericValueRange(ushort.MinValue, ushort.MaxValue),
+            "mediumint unsigned" => new NumericValueRange(0m, 16777215m),
+            "int unsigned" => new NumericValueRange(uint.MinValue, uint.MaxValue),
+            "bigint unsigned" => new NumericValueRange(ulong.MinValue, ulong.MaxValue),
             _ => null,
         };
 

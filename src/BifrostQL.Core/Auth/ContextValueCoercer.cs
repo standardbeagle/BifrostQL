@@ -9,7 +9,7 @@ namespace BifrostQL.Core.Auth;
 /// Converts a context claim, a policy literal or a key component to the CLR type of the
 /// column it is compared with. The column's type family comes from the model's dialect
 /// <see cref="ITypeMapper"/> — the same judgement the GraphQL schema is generated from —
-/// so a type the dialect calls <c>Int</c> (Postgres <c>int4</c>, MySQL <c>int unsigned</c>)
+/// so a type the dialect calls <c>Int</c> (Postgres <c>int4</c>, MySQL <c>smallint unsigned</c>)
 /// or <c>Decimal</c> (SQL Server <c>money</c>) coerces as one here too. Before, this class
 /// kept its own name table, which read <c>int4</c> as text and bound a string parameter
 /// against an integer column. The one discriminator the mappers do not carry is uuid

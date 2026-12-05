@@ -66,7 +66,8 @@ SELECT
     -- MySQL 8.0.19+ prints no display width except TINYINT(1); MariaDB prints them all.
     CAST(CASE
         WHEN c.data_type = 'tinyint' AND c.column_type LIKE 'tinyint(1)%' THEN 'tinyint(1)'
-        WHEN c.data_type = 'tinyint' AND c.column_type LIKE '% unsigned%' THEN 'tinyint unsigned'
+        WHEN c.data_type IN ('tinyint', 'smallint', 'mediumint', 'int', 'bigint') AND c.column_type LIKE '% unsigned%'
+            THEN CONCAT(c.data_type, ' unsigned')
         WHEN c.data_type = 'bit' AND c.numeric_precision > 1 THEN CONCAT('bit(', c.numeric_precision, ')')
         ELSE NULL
     END AS CHAR) AS native_data_type,

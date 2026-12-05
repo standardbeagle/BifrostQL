@@ -30,12 +30,6 @@ public sealed partial class MySqlMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("mysql-unsigned-overflow",
-            "MySQL: SMALLINT/INT UNSIGNED are typed Short/Int, so values above the signed range overflow on read (OVERFLOW) and are refused on write",
-            ["write", "graphql", "filters"],
-            [.. AllRows("write", "c_smallint_u", "c_int_u"), .. AllRows("graphql", "c_smallint_u", "c_int_u"),
-             ("graphql-filter", "c_smallint_u", "*"), ("graphql-filter", "c_int_u", "*"),
-             ("odata-filter", "c_smallint_u", "*"), ("odata-filter", "c_int_u", "*")]),
         new("bool-as-number",
             "A boolean column (MySQL BIT(1)) reads as the number 0/1 on OData, MCP and RESP while GraphQL says true/false",
             ["odata", "mcp", "resp", "culture"],

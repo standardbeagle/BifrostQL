@@ -167,10 +167,10 @@ the schema gets the same model as the owner, including composite key order.
 
 | GraphQL scalar | SQL Server | PostgreSQL | MySQL / MariaDB | SQLite |
 |----------------|------------|------------|-----------------|--------|
-| `Int` | `int` | `integer`, `int`, `int4`, `serial` | `int`, `integer`, `mediumint` | `integer`, `int`, `mediumint` |
+| `Int` | `int` | `integer`, `int`, `int4`, `serial` | `int`, `integer`, `mediumint`, `smallint unsigned`, `mediumint unsigned` | `integer`, `int`, `mediumint` |
 | `Short` | `smallint` | `smallint`, `int2`, `smallserial` | `smallint`, `tinyint` | `smallint` |
 | `Byte` | `tinyint` | — | `tinyint unsigned` | `tinyint` |
-| `BigInt` | `bigint` | `bigint`, `int8`, `bigserial` | `bigint`, `bit(2)`…`bit(63)` | `bigint` |
+| `BigInt` | `bigint` | `bigint`, `int8`, `bigserial` | `bigint`, `int unsigned`, `bigint unsigned`, `bit(2)`…`bit(63)` | `bigint` |
 | `Decimal` | `decimal`, `numeric`, `money`, `smallmoney` | `decimal`, `numeric` | `decimal`, `numeric` | `numeric`, `decimal` |
 | `Float` | `float`, `real` | `real`, `float4`, `double precision`, `float8` | `float`, `double`, `real` | `real`, `double`, `float` |
 | `Boolean` | `bit` | `boolean`, `bool` | `tinyint(1)`, `bit(1)`, `boolean`, `bool` | `boolean`, `bit` |
@@ -194,6 +194,7 @@ the schema gets the same model as the owner, including composite key order.
 
 **MySQL**:
 - Only `tinyint(1)` (what `BOOL`/`BOOLEAN` create) and `bit(1)` map to `Boolean`, the way MySQL connectors decide it from the display width in `information_schema.columns.column_type`. Any other `tinyint` is an integer: `Short`, or `Byte` when `UNSIGNED`. A `bit(n)` with n above 1 holds an integer and maps to `BigInt` (`Decimal` for `bit(64)`)
+- `UNSIGNED` integers take the next wider type: `smallint unsigned` and `mediumint unsigned` map to `Int`, `int unsigned` to `BigInt`. `bigint unsigned` stays `BigInt`, which carries any width as a decimal string
 - `enum` columns map to `String`
 - `json` maps to `JSON`
 - Column names are case-insensitive

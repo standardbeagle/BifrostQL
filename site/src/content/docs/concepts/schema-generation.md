@@ -41,7 +41,7 @@ Each SQL dialect defines its own type mapper:
 | `varchar`, `nvarchar`, `text`, `char` | `String` | `String` | `String` | `String` |
 | `binary`, `varbinary`, `bytea`, `blob` | `String` | `String` | `String` | `String` |
 
-Binary columns (`binary`, `varbinary`, `bytea`, `blob`) read as base64 strings on every engine and every JSON door, and a write takes the same base64. PostgreSQL also accepts its `\x` hex literal on a write.
+Binary columns (`binary`, `varbinary`, `bytea`, `blob`) read as base64 strings on every engine and every JSON door, and a write takes the same base64. PostgreSQL also accepts its `\x` hex literal on a write. A filter or key on a binary column takes the same base64: `_eq`, `_neq`, `_in`, ranges and key lookups compare the bytes it names. A value that is not base64 is compared as text.
 
 A NaN or infinity in a `Float` column (PostgreSQL and SQLite store them) is written as the string `"NaN"`, `"Infinity"` or `"-Infinity"` on every JSON door, because JSON has no number for it. A write takes the same strings: the `Float` input accepts them as a variable or a literal.
 

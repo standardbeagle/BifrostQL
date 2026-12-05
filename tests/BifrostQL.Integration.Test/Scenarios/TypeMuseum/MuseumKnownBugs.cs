@@ -6,18 +6,6 @@ namespace BifrostQL.Integration.Test.Scenarios.TypeMuseum;
 // asserted, unexcluded, by the KnownBug theory (skipped as "BUG: ..." unless TYPEMUSEUM_RUN_BUGS=1);
 // the main facts leave its cells out so they keep guarding everything else.
 
-internal static class SharedBugs
-{
-    /// <summary>A binary key: filters and key lookups bind the base64 text the reads emit.</summary>
-    public static KnownBug BinaryKey(string table, bool grpc) => new("binary-key-filter",
-        "A filter or key lookup on a binary key binds the base64 text the reads emit, not its bytes: GraphQL _eq and OData eq find nothing, RESP cannot address the row and gRPC Get answers NOT_FOUND",
-        ["keys-graphql", "keys-odata", "keys-resp", .. grpc ? new[] { "keys-grpc" } : []],
-        [("graphql-key", table, "0"), ("graphql-key", table, "1"),
-         ("odata-key", table, "0"), ("odata-key", table, "1"),
-         ("resp-table", table, "*"),
-         .. grpc ? new[] { ("grpc-key", table, "0"), ("grpc-key", table, "1") } : []]);
-}
-
 public sealed partial class SqlServerMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
@@ -30,16 +18,12 @@ public sealed partial class SqlServerMuseum
             "SQL Server real: _eq/_in bind a float(53) parameter, so a real value that is not exactly a double (1.17549435E-38) matches nothing",
             ["filters"],
             [("graphql-filter", "c_real", "*"), ("odata-filter", "c_real", "*")]),
-        SharedBugs.BinaryKey("k_varbinary", grpc: true),
     ];
 }
 
 public sealed partial class PostgresMuseum
 {
-    public override IReadOnlyList<KnownBug> KnownBugs =>
-    [
-        SharedBugs.BinaryKey("k_bytea", grpc: true),
-    ];
+    public override IReadOnlyList<KnownBug> KnownBugs => [];
 }
 
 public sealed partial class MySqlMuseum
@@ -68,7 +52,6 @@ public sealed partial class MySqlMuseum
             "MySQL: a BIGINT UNSIGNED value above long.MaxValue is refused by OData $filter (400 not an integer) and by RESP key parsing",
             ["keys-odata", "keys-resp", "filters"],
             [("odata-key", "k_bigint_u", "1"), ("resp-table", "k_bigint_u", "*"), ("odata-filter", "c_bigint_u", "*")]),
-        SharedBugs.BinaryKey("k_varbinary", grpc: false),
         new("mysql-float-precision",
             "MySQL: a FLOAT column reads back rounded to six significant digits (1.1754944E-38 as 1.17549E-38) on every door, the text form MySQL prints a FLOAT in",
             ["graphql", "odata", "pgtext", "mcp", "resp", "culture"],
@@ -97,7 +80,6 @@ public sealed partial class SqliteMuseum
             "A boolean column (SQLite BOOLEAN) reads as the number 0/1 on OData, MCP and RESP while GraphQL says true/false",
             ["odata", "mcp", "resp", "culture"],
             [.. AllRows("odata", "c_bool"), .. AllRows("mcp", "c_bool"), .. AllRows("resp", "c_bool")]),
-        SharedBugs.BinaryKey("k_blob", grpc: true),
         new("grpc-sqlite-real-float32",
             "gRPC on SQLite: REAL (an 8-byte double) is mapped to proto float, so ±1.7976931348623157E+308 arrive as ±Infinity and 5E-324 as 0",
             ["grpc", "culture"],

@@ -27,13 +27,42 @@ internal static class BinaryInputDecoder
                 || !table.ColumnLookup.TryGetValue(key, out var column)
                 || !ValidationRules.IsBinaryType(column.DataType))
                 continue;
-            var buffer = new byte[(text.Length / 4 + 1) * 3];
-            if (Convert.TryFromBase64String(text, buffer, out var length))
-                (decoded ??= new()).Add((key, buffer.AsSpan(0, length).ToArray()));
+            if (TryDecode(text, out var bytes))
+                (decoded ??= new()).Add((key, bytes));
         }
         if (decoded is null)
             return;
         foreach (var (key, bytes) in decoded)
             data[key] = bytes;
+    }
+
+    /// <summary>
+    /// A filter or key value compared with a binary column: a base64 string (or each base64
+    /// string of an <c>_in</c>/<c>_between</c> list) becomes the bytes it names, so the comparison
+    /// is with the stored bytes. Anything else, and every value for a non-binary column, is
+    /// returned as it was.
+    /// </summary>
+    public static object? DecodeFilterValue(string? columnType, object? value)
+    {
+        if (!ValidationRules.IsBinaryType(columnType))
+            return value;
+        return value switch
+        {
+            string text => TryDecode(text, out var bytes) ? bytes : text,
+            IEnumerable<object?> list => list.Select(v => v is string t && TryDecode(t, out var b) ? b : v).ToList(),
+            _ => value,
+        };
+    }
+
+    private static bool TryDecode(string text, out byte[] bytes)
+    {
+        var buffer = new byte[(text.Length / 4 + 1) * 3];
+        if (Convert.TryFromBase64String(text, buffer, out var length))
+        {
+            bytes = buffer.AsSpan(0, length).ToArray();
+            return true;
+        }
+        bytes = [];
+        return false;
     }
 }

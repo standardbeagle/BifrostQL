@@ -332,7 +332,13 @@ namespace BifrostQL.Core.QueryModel
                 return new ParameterizedSql($"{columnRef} {dialect.GetOperator(op)} {refSql}", Array.Empty<SqlParameterInfo>());
             }
 
-            return Classify(op) switch
+            var kind = Classify(op);
+            // A binary column reads as base64, so a client compares it with that text: bind the
+            // bytes it names, as a write does (BinaryInputDecoder). The text itself matched nothing.
+            if (kind is OperatorKind.Comparison or OperatorKind.InList or OperatorKind.Between)
+                value = Modules.BinaryInputDecoder.DecodeFilterValue(column.ColumnType, value);
+
+            return kind switch
             {
                 OperatorKind.WildcardLike => BuildWildcardLike(dialect, parameters, columnRef, op, value),
                 OperatorKind.RawLike => BuildRawLike(dialect, parameters, columnRef, op, value),

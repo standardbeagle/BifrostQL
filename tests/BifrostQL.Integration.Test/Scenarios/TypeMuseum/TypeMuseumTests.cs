@@ -51,7 +51,11 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         Skip.If(bug is not null, $"BUG: {bug?.Description}");
     }
 
-    public static IEnumerable<object[]> KnownBugIds => new TEngine().KnownBugs.Select(b => new object[] { b.Id });
+    /// <summary>The theory's one row for an engine with no known bug: xUnit fails a theory with no data.</summary>
+    private const string NoKnownBug = "none";
+
+    public static IEnumerable<object[]> KnownBugIds =>
+        new TEngine().KnownBugs.Select(b => new object[] { b.Id }).DefaultIfEmpty(new object[] { NoKnownBug });
 
     /// <summary>
     /// Each known bug, asserted: the facts it names re-run with its own exclusions lifted, so they
@@ -61,7 +65,8 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
     [MemberData(nameof(KnownBugIds))]
     public async Task KnownBug(string id)
     {
-        var bug = Engine.KnownBugs.Single(b => b.Id == id);
+        Skip.If(id == NoKnownBug, $"{Engine.Name} has no known bug");
+        var bug =Engine.KnownBugs.Single(b => b.Id == id);
         Skip.IfNot(Environment.GetEnvironmentVariable("TYPEMUSEUM_RUN_BUGS") == "1", $"BUG: {bug.Description}");
         SkipUnlessReady();
         _onlyBug = id;

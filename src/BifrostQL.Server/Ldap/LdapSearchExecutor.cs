@@ -130,6 +130,17 @@ namespace BifrostQL.Server.Ldap
                 _logger.LogDebug(ex, "ldap search denied by policy.");
                 return LdapSearchOutcome.Refused(LdapResultCode.InsufficientAccessRights);
             }
+            catch (Core.Resolvers.BifrostExecutionError ex) when (
+                ex.ErrorCode == Core.Resolvers.QueryIntentExecutor.StaleModelCode)
+            {
+                // A schema reload overtook the search: nothing ran, and the same search runs on
+                // the new model when sent again. busy (51) is RFC 4511's transient, retry-later
+                // code; unavailable (52) means a subsystem is offline or shutting down, which this
+                // is not. The diagnostic is the core's fixed, identifier-free text. Untagged, it
+                // fell to operationsError below and was logged at Error as a server fault.
+                _logger.LogDebug(ex, "ldap search overtaken by a schema reload.");
+                return LdapSearchOutcome.Refused(LdapResultCode.Busy, Core.Resolvers.QueryIntentExecutor.StaleModelMessage);
+            }
             catch (Exception ex)
             {
                 // Everything else — a BifrostExecutionError wrapping driver/transformer text, a

@@ -398,6 +398,7 @@ Do not try to model tenancy as DN structure. Map the tables and let the pipeline
 | Credentialed bind on a cleartext transport | `confidentialityRequired` (13) |
 | Any bind failure whatsoever | `invalidCredentials` (49) |
 | Search before binding; anonymous session reaching for data; session with no projected identity; a tenant or policy denial raised by the pipeline (an explicitly named attribute is never the trigger; see [Attributes, members, and the subschema](#attributes-members-and-the-subschema)) | `insufficientAccessRights` (50) |
+| A search a [schema reload](/BifrostQL/concepts/schema-generation/) overtook | `busy` (51), diagnostic `The schema was reloaded while this request ran; send the request again.` Nothing ran; send the search again. (`unavailable` means a subsystem is offline, which this is not.) |
 | StartTLS with no certificate configured | `unavailable` (52) |
 | StartTLS out of order | `operationsError` (1) |
 | Unsupported extended operation (fixed text; the request OID is not echoed); bind or search on a listener with no seam to serve it | `unwillingToPerform` (53) |

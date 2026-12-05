@@ -255,6 +255,7 @@ namespace BifrostQL.Integration.Test.Grpc
             {
                 case GrpcScalarKind.Int32: WriteTag(output, number, 0); output.WriteInt32(Convert.ToInt32(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Int64: WriteTag(output, number, 0); output.WriteInt64(Convert.ToInt64(value, CultureInfo.InvariantCulture)); break;
+                case GrpcScalarKind.UInt64: WriteTag(output, number, 0); output.WriteUInt64(Convert.ToUInt64(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Bool: WriteTag(output, number, 0); output.WriteBool(Convert.ToBoolean(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Double: WriteTag(output, number, 1); output.WriteDouble(Convert.ToDouble(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Float: WriteTag(output, number, 5); output.WriteFloat(Convert.ToSingle(value, CultureInfo.InvariantCulture)); break;
@@ -297,6 +298,7 @@ namespace BifrostQL.Integration.Test.Grpc
         {
             GrpcScalarKind.Int32 => input.ReadInt32(),
             GrpcScalarKind.Int64 => input.ReadInt64(),
+            GrpcScalarKind.UInt64 => input.ReadUInt64(),
             GrpcScalarKind.Bool => input.ReadBool(),
             GrpcScalarKind.Double => input.ReadDouble(),
             GrpcScalarKind.Float => input.ReadFloat(),

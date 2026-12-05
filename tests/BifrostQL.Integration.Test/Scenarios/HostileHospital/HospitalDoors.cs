@@ -438,6 +438,7 @@ internal sealed class GrpcRequestBuilder
         {
             case GrpcScalarKind.Int32: Tag(field, 0); _out.WriteInt32(Convert.ToInt32(value, CultureInfo.InvariantCulture)); break;
             case GrpcScalarKind.Int64: Tag(field, 0); _out.WriteInt64(Convert.ToInt64(value, CultureInfo.InvariantCulture)); break;
+            case GrpcScalarKind.UInt64: Tag(field, 0); _out.WriteUInt64(Convert.ToUInt64(value, CultureInfo.InvariantCulture)); break;
             case GrpcScalarKind.Bool: Tag(field, 0); _out.WriteBool(Convert.ToBoolean(value, CultureInfo.InvariantCulture)); break;
             case GrpcScalarKind.Double: Tag(field, 1); _out.WriteDouble(Convert.ToDouble(value, CultureInfo.InvariantCulture)); break;
             case GrpcScalarKind.Float: Tag(field, 5); _out.WriteFloat(Convert.ToSingle(value, CultureInfo.InvariantCulture)); break;

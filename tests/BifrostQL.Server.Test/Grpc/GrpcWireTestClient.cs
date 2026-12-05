@@ -183,6 +183,7 @@ namespace BifrostQL.Server.Test.Grpc
         private static bool IsProto3Default(GrpcScalarKind? kind, object value) => kind switch
         {
             GrpcScalarKind.Int32 or GrpcScalarKind.Int64 => Convert.ToInt64(value, CultureInfo.InvariantCulture) == 0,
+            GrpcScalarKind.UInt64 => Convert.ToUInt64(value, CultureInfo.InvariantCulture) == 0,
             GrpcScalarKind.Double or GrpcScalarKind.Float => Convert.ToDouble(value, CultureInfo.InvariantCulture) == 0,
             GrpcScalarKind.Bool => !Convert.ToBoolean(value, CultureInfo.InvariantCulture),
             GrpcScalarKind.Bytes => ((byte[])value).Length == 0,
@@ -196,6 +197,7 @@ namespace BifrostQL.Server.Test.Grpc
             {
                 case GrpcScalarKind.Int32: WriteTag(output, number, WireVarint); output.WriteInt32(Convert.ToInt32(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Int64: WriteTag(output, number, WireVarint); output.WriteInt64(Convert.ToInt64(value, CultureInfo.InvariantCulture)); break;
+                case GrpcScalarKind.UInt64: WriteTag(output, number, WireVarint); output.WriteUInt64(Convert.ToUInt64(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Bool: WriteTag(output, number, WireVarint); output.WriteBool(Convert.ToBoolean(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Double: WriteTag(output, number, WireFixed64); output.WriteDouble(Convert.ToDouble(value, CultureInfo.InvariantCulture)); break;
                 case GrpcScalarKind.Float: WriteTag(output, number, WireFixed32); output.WriteFloat(Convert.ToSingle(value, CultureInfo.InvariantCulture)); break;
@@ -253,6 +255,7 @@ namespace BifrostQL.Server.Test.Grpc
         {
             GrpcScalarKind.Int32 => input.ReadInt32(),
             GrpcScalarKind.Int64 => input.ReadInt64(),
+            GrpcScalarKind.UInt64 => input.ReadUInt64(),
             GrpcScalarKind.Bool => input.ReadBool(),
             GrpcScalarKind.Double => input.ReadDouble(),
             GrpcScalarKind.Float => input.ReadFloat(),

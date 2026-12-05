@@ -23,7 +23,7 @@ namespace BifrostQL.Server.Grpc
         {
             if (model is null) throw new ArgumentNullException(nameof(model));
             return model.Tables
-                .Select(t => new VisibleTable(t, t.Columns.ToList()))
+                .Select(t => new VisibleTable(t, t.Columns.ToList()) { TypeMapper = model.TypeMapper })
                 .ToList();
         }
 

@@ -34,6 +34,31 @@ namespace BifrostQL.Server.Test.Grpc
             GrpcProtoTypeMapper.Map(dataType).Should().Be(expected);
         }
 
+        // MySQL's refined names (ColumnDto.NativeDataType) take the proto type that holds the whole range.
+        [Theory]
+        [InlineData("tinyint(1)", GrpcScalarKind.Bool)]
+        [InlineData("bit(8)", GrpcScalarKind.Int64)]
+        [InlineData("bit(64)", GrpcScalarKind.UInt64)]
+        [InlineData("tinyint unsigned", GrpcScalarKind.Int32)]
+        [InlineData("smallint unsigned", GrpcScalarKind.Int32)]
+        [InlineData("mediumint unsigned", GrpcScalarKind.Int32)]
+        [InlineData("int unsigned", GrpcScalarKind.Int64)]
+        [InlineData("bigint unsigned", GrpcScalarKind.UInt64)]
+        public void Map_reads_mysql_refined_names(string dataType, GrpcScalarKind expected)
+        {
+            GrpcProtoTypeMapper.Map(dataType).Should().Be(expected);
+        }
+
+        // "timestamp" is SQL Server's rowversion (bytes) and every other engine's date-time; the
+        // dialect's mapper decides, and without one the rowversion reading stays.
+        [Fact]
+        public void Map_asks_the_dialect_what_timestamp_is()
+        {
+            GrpcProtoTypeMapper.Map("timestamp").Should().Be(GrpcScalarKind.Bytes);
+            GrpcProtoTypeMapper.Map("timestamp", BifrostQL.SqlServer.SqlServerTypeMapper.Instance).Should().Be(GrpcScalarKind.Bytes);
+            GrpcProtoTypeMapper.Map("timestamp", BifrostQL.MySql.MySqlTypeMapper.Instance).Should().Be(GrpcScalarKind.Timestamp);
+        }
+
         [Theory]
         [InlineData("decimal")]
         [InlineData("numeric")]

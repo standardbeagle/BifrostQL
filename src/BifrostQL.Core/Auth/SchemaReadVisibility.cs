@@ -37,6 +37,13 @@ public sealed record VisibleTable
     public IReadOnlyList<ColumnDto> Columns { get; }
 
     /// <summary>
+    /// The model's dialect type mapper, when the projection had the model. A surface that renders
+    /// column types from names (gRPC) asks it what an ambiguous name means: <c>timestamp</c> is SQL
+    /// Server's rowversion and every other engine's date-time.
+    /// </summary>
+    public ITypeMapper? TypeMapper { get; init; }
+
+    /// <summary>
     /// True when <paramref name="name"/> names a readable column of this table, matched
     /// case-insensitively against either its DB name or its GraphQL name. This is the check a
     /// surface must apply at EVERY place a column name appears — display fields, grid columns,
@@ -259,7 +266,7 @@ public static class SchemaReadVisibility
             return null;
         }
 
-        return new VisibleTable(table, VisibleColumns(table, policy, identity));
+        return new VisibleTable(table, VisibleColumns(table, policy, identity)) { TypeMapper = model?.TypeMapper };
     }
 
 

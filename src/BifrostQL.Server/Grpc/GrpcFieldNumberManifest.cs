@@ -95,7 +95,7 @@ namespace BifrostQL.Server.Grpc
                 var currentColumns = visible.Columns
                     .ToDictionary(
                         c => c.GraphQlName,
-                        c => GrpcProtoTypeMapper.ProtoToken(GrpcProtoTypeMapper.Map(c.EffectiveDataType)),
+                        c => GrpcProtoTypeMapper.ProtoToken(GrpcProtoTypeMapper.Map(c.EffectiveDataType, visible.TypeMapper)),
                         StringComparer.Ordinal);
 
                 // Removals: an existing field whose column is gone → reserve its number/name.

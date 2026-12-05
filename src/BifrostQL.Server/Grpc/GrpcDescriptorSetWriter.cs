@@ -110,6 +110,7 @@ namespace BifrostQL.Server.Grpc
         {
             GrpcScalarKind.Int32 => FieldDescriptorProto.Types.Type.Int32,
             GrpcScalarKind.Int64 => FieldDescriptorProto.Types.Type.Int64,
+            GrpcScalarKind.UInt64 => FieldDescriptorProto.Types.Type.Uint64,
             GrpcScalarKind.Double => FieldDescriptorProto.Types.Type.Double,
             GrpcScalarKind.Float => FieldDescriptorProto.Types.Type.Float,
             GrpcScalarKind.Bool => FieldDescriptorProto.Types.Type.Bool,

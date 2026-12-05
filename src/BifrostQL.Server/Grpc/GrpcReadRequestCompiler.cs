@@ -71,7 +71,7 @@ namespace BifrostQL.Server.Grpc
             var orderByText = ReadString(request, OrderByField);
             var pageSize = ResolvePageSize(request, defaultPageSize, maxPageSize);
 
-            var filter = CompileFilter(table, byGraphQlName, filterText);
+            var filter = CompileFilter(table, byGraphQlName, filterText, model.TypeMapper);
             var sort = CompileSort(table, byGraphQlName, orderByText);
             var offset = ResolveOffset(request, table, filterText, orderByText, pageSize, identity, tokenSecret, now, ttl);
 
@@ -145,7 +145,7 @@ namespace BifrostQL.Server.Grpc
         // ---- filter ----------------------------------------------------------------------------
 
         private static TableFilter? CompileFilter(
-            IDbTable table, IReadOnlyDictionary<string, ColumnDto> columns, string? filterText)
+            IDbTable table, IReadOnlyDictionary<string, ColumnDto> columns, string? filterText, ITypeMapper typeMapper)
         {
             if (string.IsNullOrWhiteSpace(filterText))
                 return null;
@@ -164,7 +164,7 @@ namespace BifrostQL.Server.Grpc
             }
 
             var predicateBudget = GrpcReadCaps.MaxFilterPredicates;
-            var dict = TransformNode(root, columns, depth: 1, ref predicateBudget);
+            var dict = TransformNode(root, columns, typeMapper, depth: 1, ref predicateBudget);
 
             try
             {
@@ -186,7 +186,7 @@ namespace BifrostQL.Server.Grpc
         /// <c>and</c>/<c>or</c> block (invariant 6): the cap can never be exceeded by recursion.
         /// </summary>
         private static Dictionary<string, object?> TransformNode(
-            JsonElement node, IReadOnlyDictionary<string, ColumnDto> columns, int depth, ref int predicateBudget)
+            JsonElement node, IReadOnlyDictionary<string, ColumnDto> columns, ITypeMapper typeMapper, int depth, ref int predicateBudget)
         {
             if (depth > GrpcReadCaps.MaxFilterDepth)
                 throw GrpcRequestException.InvalidArgument(
@@ -207,14 +207,14 @@ namespace BifrostQL.Server.Grpc
                     foreach (var element in property.Value.EnumerateArray())
                     {
                         Spend(ref predicateBudget);
-                        operands.Add(TransformNode(element, columns, depth + 1, ref predicateBudget));
+                        operands.Add(TransformNode(element, columns, typeMapper, depth + 1, ref predicateBudget));
                     }
                     result[key] = operands;
                 }
                 else
                 {
                     var column = ResolveColumn(columns, key);
-                    result[column.GraphQlName] = TransformLeaf(column, property.Value, ref predicateBudget);
+                    result[column.GraphQlName] = TransformLeaf(column, property.Value, typeMapper, ref predicateBudget);
                 }
             }
 
@@ -225,7 +225,7 @@ namespace BifrostQL.Server.Grpc
 
         /// <summary>Lowers a <c>{ _op: value, … }</c> leaf into the operator→value dict, one predicate per operator.</summary>
         private static Dictionary<string, object?> TransformLeaf(
-            ColumnDto column, JsonElement value, ref int predicateBudget)
+            ColumnDto column, JsonElement value, ITypeMapper typeMapper, ref int predicateBudget)
         {
             if (value.ValueKind != JsonValueKind.Object)
                 throw GrpcRequestException.InvalidArgument(
@@ -237,7 +237,7 @@ namespace BifrostQL.Server.Grpc
                 Spend(ref predicateBudget);
                 if (!AllowedOperators.Contains(op.Name))
                     throw GrpcRequestException.InvalidArgument($"Unsupported filter operator '{op.Name}'.");
-                predicate[op.Name] = CoerceOperand(column, op.Name, op.Value);
+                predicate[op.Name] = CoerceOperand(column, op.Name, op.Value, typeMapper);
             }
 
             if (predicate.Count == 0)
@@ -246,7 +246,7 @@ namespace BifrostQL.Server.Grpc
             return predicate;
         }
 
-        private static object? CoerceOperand(ColumnDto column, string op, JsonElement value)
+        private static object? CoerceOperand(ColumnDto column, string op, JsonElement value, ITypeMapper typeMapper)
         {
             switch (op)
             {
@@ -259,11 +259,11 @@ namespace BifrostQL.Server.Grpc
                     };
 
                 case FilterOperators.In:
-                    return CoerceList(column, op, value, minCount: 1);
+                    return CoerceList(column, op, value, typeMapper, minCount: 1);
 
                 case FilterOperators.Between:
                 {
-                    var bounds = CoerceList(column, op, value, minCount: 2);
+                    var bounds = CoerceList(column, op, value, typeMapper, minCount: 2);
                     if (bounds.Count != 2)
                         throw GrpcRequestException.InvalidArgument(
                             $"Operator '{op}' on '{column.GraphQlName}' requires exactly two values.");
@@ -271,7 +271,7 @@ namespace BifrostQL.Server.Grpc
                 }
 
                 case FilterOperators.Contains:
-                    if (GrpcProtoTypeMapper.Map(column.EffectiveDataType) != GrpcScalarKind.String)
+                    if (GrpcProtoTypeMapper.Map(column.EffectiveDataType, typeMapper) != GrpcScalarKind.String)
                         throw GrpcRequestException.InvalidArgument(
                             $"Operator '{op}' is only supported on string columns; '{column.GraphQlName}' is not one.");
                     return value.ValueKind == JsonValueKind.String
@@ -279,11 +279,11 @@ namespace BifrostQL.Server.Grpc
                         : throw Mismatch(column, op, "a string");
 
                 default:
-                    return CoerceScalar(column, op, value);
+                    return CoerceScalar(column, op, value, typeMapper);
             }
         }
 
-        private static List<object?> CoerceList(ColumnDto column, string op, JsonElement value, int minCount)
+        private static List<object?> CoerceList(ColumnDto column, string op, JsonElement value, ITypeMapper typeMapper, int minCount)
         {
             if (value.ValueKind != JsonValueKind.Array)
                 throw GrpcRequestException.InvalidArgument(
@@ -295,7 +295,7 @@ namespace BifrostQL.Server.Grpc
                 if (items.Count >= GrpcReadCaps.MaxInListSize)
                     throw GrpcRequestException.InvalidArgument(
                         $"Operator '{op}' list is too large (more than {GrpcReadCaps.MaxInListSize} items).");
-                items.Add(CoerceScalar(column, op, element));
+                items.Add(CoerceScalar(column, op, element, typeMapper));
             }
             if (items.Count < minCount)
                 throw GrpcRequestException.InvalidArgument(
@@ -310,9 +310,9 @@ namespace BifrostQL.Server.Grpc
         /// never an unhandled overflow (invariant 5). Text-mapped kinds (string, decimal, timestamp,
         /// bytes) bind the literal text and let the dialect cast, exactly as the OData path does.
         /// </summary>
-        private static object? CoerceScalar(ColumnDto column, string op, JsonElement value)
+        private static object? CoerceScalar(ColumnDto column, string op, JsonElement value, ITypeMapper typeMapper)
         {
-            var kind = GrpcProtoTypeMapper.Map(column.EffectiveDataType);
+            var kind = GrpcProtoTypeMapper.Map(column.EffectiveDataType, typeMapper);
             switch (kind)
             {
                 case GrpcScalarKind.Int32:
@@ -320,6 +320,13 @@ namespace BifrostQL.Server.Grpc
                     return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var l)
                         ? l
                         : throw Mismatch(column, op, "an integer");
+
+                case GrpcScalarKind.UInt64:
+                    if (value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out var u))
+                        return u;
+                    return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var signed)
+                        ? signed
+                        : throw Mismatch(column, op, "an unsigned integer");
 
                 case GrpcScalarKind.Double:
                 case GrpcScalarKind.Float:

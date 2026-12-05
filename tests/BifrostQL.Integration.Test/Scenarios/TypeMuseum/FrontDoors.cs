@@ -218,7 +218,7 @@ public sealed class FrontDoors(MuseumEngine engine, MuseumHost host, MuseumGraph
 
     private static string? GrpcDefault(GrpcScalarKind? scalar, Kind kind) => scalar switch
     {
-        GrpcScalarKind.Int32 or GrpcScalarKind.Int64 => Canon.FromClr(0L, kind),
+        GrpcScalarKind.Int32 or GrpcScalarKind.Int64 or GrpcScalarKind.UInt64 => Canon.FromClr(0L, kind),
         GrpcScalarKind.Bool => Canon.FromClr(false, kind),
         GrpcScalarKind.Double => Canon.FromClr(0d, kind),
         GrpcScalarKind.Float => Canon.FromClr(0f, kind),

@@ -84,7 +84,7 @@ namespace BifrostQL.Server.Grpc
                 var rowFields = new List<GrpcField>();
                 foreach (var column in v.Columns)
                 {
-                    var kind = GrpcProtoTypeMapper.Map(column.EffectiveDataType);
+                    var kind = GrpcProtoTypeMapper.Map(column.EffectiveDataType, v.TypeMapper);
                     if (kind == GrpcScalarKind.Timestamp) usesTimestamp = true;
                     var number = manifest.NumberOf(rowName, column.GraphQlName)
                         ?? throw new GrpcSchemaException(
@@ -106,7 +106,7 @@ namespace BifrostQL.Server.Grpc
                 foreach (var key in keyColumns
                              .OrderBy(k => manifest.NumberOf(rowName, k.GraphQlName) ?? int.MaxValue))
                 {
-                    var kind = GrpcProtoTypeMapper.Map(key.EffectiveDataType);
+                    var kind = GrpcProtoTypeMapper.Map(key.EffectiveDataType, v.TypeMapper);
                     if (kind == GrpcScalarKind.Timestamp) usesTimestamp = true;
                     // Explicit presence: without 'optional', proto3 never writes a key of 0 or "",
                     // so a generated client could not address that row (the server reads an absent
@@ -186,7 +186,7 @@ namespace BifrostQL.Server.Grpc
             int NumberOf(ColumnDto c) => manifest.NumberOf(rowName, c.GraphQlName) ?? int.MaxValue;
             GrpcField Field(ColumnDto c, int number, bool optional)
             {
-                var kind = GrpcProtoTypeMapper.Map(c.EffectiveDataType);
+                var kind = GrpcProtoTypeMapper.Map(c.EffectiveDataType, v.TypeMapper);
                 if (kind == GrpcScalarKind.Timestamp) usesTimestamp = true;
                 return new GrpcField(c.GraphQlName, number, kind, null, Optional: optional, Repeated: false);
             }

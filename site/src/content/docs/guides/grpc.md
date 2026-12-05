@@ -325,14 +325,15 @@ Each column's effective SQL type maps to a proto3 wire type. `decimal`,
 
 | SQL type | proto3 type |
 |----------|-------------|
-| `int`, `smallint`, `tinyint` | `int32` |
-| `bigint` | `int64` |
+| `int`, `smallint`, `tinyint`; MySQL `tinyint unsigned`, `smallint unsigned`, `mediumint unsigned` | `int32` |
+| `bigint`; MySQL `int unsigned`, `bit(2)`…`bit(63)` | `int64` |
+| MySQL `bigint unsigned`, `bit(64)` | `uint64` |
 | `decimal`, `numeric`, `money`, `smallmoney` | `string` (canonical decimal text) |
 | `float` | `double` |
 | `real` | `float` |
-| `bit` | `bool` |
-| `datetime`, `datetime2`, `datetimeoffset`, `smalldatetime`, `date` | `google.protobuf.Timestamp` |
-| `binary`, `varbinary`, `image`, `rowversion`, `timestamp` | `bytes` |
+| `bit`; MySQL `tinyint(1)` / `bool`, `bit(1)` | `bool` |
+| `datetime`, `datetime2`, `datetimeoffset`, `smalldatetime`, `date`; `timestamp` on every engine but SQL Server | `google.protobuf.Timestamp` |
+| `binary`, `varbinary`, `image`, `rowversion`, SQL Server `timestamp` | `bytes` |
 | anything else | `string` |
 
 Nullable columns are emitted with proto3 explicit presence (`optional`) so a

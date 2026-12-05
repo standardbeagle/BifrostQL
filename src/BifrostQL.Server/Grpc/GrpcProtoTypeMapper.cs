@@ -1,3 +1,4 @@
+using BifrostQL.Core.Model;
 using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Server.Grpc
@@ -11,6 +12,8 @@ namespace BifrostQL.Server.Grpc
     {
         Int32,
         Int64,
+        /// <summary>proto <c>uint64</c>: an unsigned 64-bit column (MySQL <c>BIGINT UNSIGNED</c>).</summary>
+        UInt64,
         Double,
         Float,
         Bool,
@@ -34,12 +37,31 @@ namespace BifrostQL.Server.Grpc
     /// </summary>
     public static class GrpcProtoTypeMapper
     {
-        public static GrpcScalarKind Map(string effectiveDataType)
+        /// <param name="effectiveDataType">The column's <see cref="ColumnDto.EffectiveDataType"/>.</param>
+        /// <param name="typeMapper">
+        /// The model's dialect mapper, which decides what a bare <c>timestamp</c> is: SQL Server's
+        /// rowversion (<see cref="ITypeMapper.IsRowVersion"/>, bytes) or, on every other engine, a
+        /// date-time (<c>google.protobuf.Timestamp</c>). Without one, <c>timestamp</c> keeps the
+        /// rowversion reading.
+        /// </param>
+        public static GrpcScalarKind Map(string effectiveDataType, ITypeMapper? typeMapper = null)
         {
-            return StringNormalizer.NormalizeType(effectiveDataType) switch
+            var normalized = StringNormalizer.NormalizeType(effectiveDataType);
+            if (normalized == "timestamp" && typeMapper is not null && !typeMapper.IsRowVersion(effectiveDataType))
+                return GrpcScalarKind.Timestamp;
+            if (TryBitWidth(normalized, out var bits) && bits > 1)
+                return bits < 64 ? GrpcScalarKind.Int64 : GrpcScalarKind.UInt64;
+
+            return normalized switch
             {
                 "int" or "smallint" or "tinyint" => GrpcScalarKind.Int32,
                 "bigint" => GrpcScalarKind.Int64,
+                // MySQL's refinements of the integer names (ColumnDto.NativeDataType): TINYINT(1) is
+                // its BOOL; UNSIGNED takes the proto type that holds the whole range.
+                "tinyint(1)" => GrpcScalarKind.Bool,
+                "tinyint unsigned" or "smallint unsigned" or "mediumint unsigned" => GrpcScalarKind.Int32,
+                "int unsigned" => GrpcScalarKind.Int64,
+                "bigint unsigned" => GrpcScalarKind.UInt64,
                 // ADR decimal strategy: exact decimal text, never a lossy double.
                 "decimal" or "numeric" or "money" or "smallmoney" => GrpcScalarKind.String,
                 "float" => GrpcScalarKind.Double,
@@ -54,6 +76,15 @@ namespace BifrostQL.Server.Grpc
             };
         }
 
+        /// <summary>The declared width of a MySQL <c>bit(n)</c>.</summary>
+        private static bool TryBitWidth(string normalized, out int bits)
+        {
+            bits = 0;
+            return normalized.StartsWith("bit(", StringComparison.Ordinal) && normalized.EndsWith(')')
+                && int.TryParse(normalized.AsSpan(4, normalized.Length - 5), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out bits);
+        }
+
         /// <summary>
         /// The proto-source type token for a scalar kind (e.g. <c>int64</c>,
         /// <c>google.protobuf.Timestamp</c>). This is the value recorded in the
@@ -64,6 +95,7 @@ namespace BifrostQL.Server.Grpc
         {
             GrpcScalarKind.Int32 => "int32",
             GrpcScalarKind.Int64 => "int64",
+            GrpcScalarKind.UInt64 => "uint64",
             GrpcScalarKind.Double => "double",
             GrpcScalarKind.Float => "float",
             GrpcScalarKind.Bool => "bool",

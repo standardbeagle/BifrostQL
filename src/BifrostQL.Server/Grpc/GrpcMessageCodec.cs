@@ -180,6 +180,10 @@ namespace BifrostQL.Server.Grpc
                     WriteTag(output, number, WireVarint);
                     output.WriteInt64(Convert.ToInt64(value, CultureInfo.InvariantCulture));
                     break;
+                case GrpcScalarKind.UInt64:
+                    WriteTag(output, number, WireVarint);
+                    output.WriteUInt64(Convert.ToUInt64(value, CultureInfo.InvariantCulture));
+                    break;
                 case GrpcScalarKind.Bool:
                     WriteTag(output, number, WireVarint);
                     output.WriteBool(Convert.ToBoolean(value, CultureInfo.InvariantCulture));
@@ -215,6 +219,7 @@ namespace BifrostQL.Server.Grpc
         {
             GrpcScalarKind.Int32 => input.ReadInt32(),
             GrpcScalarKind.Int64 => input.ReadInt64(),
+            GrpcScalarKind.UInt64 => input.ReadUInt64(),
             GrpcScalarKind.Bool => input.ReadBool(),
             GrpcScalarKind.Double => input.ReadDouble(),
             GrpcScalarKind.Float => input.ReadFloat(),

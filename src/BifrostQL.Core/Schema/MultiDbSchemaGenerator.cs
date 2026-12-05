@@ -130,7 +130,8 @@ namespace BifrostQL.Core.Schema
                 // `<table>History` trail field uses them.
                 if (!historyTargets.Contains(generator.Table))
                 {
-                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Insert, IdentityType.None));
+                    if (generator.HasInsertInput)
+                        builder.AppendLine(generator.GetMutationParameterType(MutateActions.Insert, IdentityType.None));
                     builder.AppendLine(generator.GetMutationParameterType(MutateActions.Update, IdentityType.Required));
                     builder.AppendLine(generator.GetMutationParameterType(MutateActions.Upsert, IdentityType.Optional));
                     builder.AppendLine(generator.GetMutationParameterType(MutateActions.Delete, IdentityType.Optional, true));

@@ -111,4 +111,44 @@ public sealed class MutationFormsSchemaTests
 
         act.Should().NotThrow();
     }
+    /// <summary>
+    /// A table the database fills entirely (a SQLite <c>INTEGER PRIMARY KEY</c> rowid, a lone
+    /// identity column) has no insert input field, and GraphQL has no empty input object: it used
+    /// to emit <c>input Insert_t {}</c> and fail the whole schema, taking every other table with it.
+    /// The table keeps its update/upsert/delete forms and its batch, which carries those.
+    /// </summary>
+    [Fact]
+    public void ATableWithOnlyAnIdentityKey_OffersNoInsert_AndTheSchemaStillBuilds()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("orders", t => t.WithSchema("public").WithPrimaryKey("id").WithColumn("total", "int", isNullable: false))
+            .WithTable("tickets", t => t.WithSchema("public").WithColumn("id", "int", isPrimaryKey: true, isIdentity: true))
+            .Build();
+
+        var schema = Schema(model);
+
+        Arguments(schema, "tickets").Should().NotContain("insert").And.Contain(new[] { "update", "upsert", "delete" });
+        TypeNames(schema).Should().NotContain("Insert_tickets").And.Contain("Upsert_tickets");
+        ((IInputObjectGraphType)schema.AllTypes["batch_tickets"]!).Fields.Select(f => f.Name)
+            .Should().BeEquivalentTo("update", "upsert", "delete");
+        // Control: a table with a writable column keeps its insert form.
+        Arguments(schema, "orders").Should().Contain("insert");
+        TypeNames(schema).Should().Contain("Insert_orders");
+    }
+
+    [Fact]
+    public void ATableWithOnlyAnIdentityKey_StillBuilds_WhenTheOnlyListedRowFormIsInsert()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Model.MutationForms, "insert, batch, delta")
+            .WithTable("orders", t => t.WithSchema("public").WithPrimaryKey("id").WithColumn("total", "int", isNullable: false))
+            .WithTable("tickets", t => t.WithSchema("public").WithColumn("id", "int", isPrimaryKey: true, isIdentity: true))
+            .Build();
+
+        var schema = Schema(model);
+
+        TypeNames(schema).Should().NotContain(new[] { "Insert_tickets", "batch_tickets", "tickets_delta" });
+        schema.Mutation!.GetField("tickets_batch").Should().BeNull();
+        schema.Mutation!.GetField("orders_batch").Should().NotBeNull();
+    }
 }

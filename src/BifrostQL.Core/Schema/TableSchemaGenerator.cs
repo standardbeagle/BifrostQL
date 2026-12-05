@@ -441,6 +441,37 @@ namespace BifrostQL.Core.Schema
             var result = new StringBuilder();
             var name = _table.GetActionTypeName(action);
             result.AppendLine($"input {name} {{");
+            foreach (var (column, isNullable) in MutationInputColumns(action, identityType, isDelete))
+            {
+                var insertType = ResolveFieldType(column, isNullable, FieldTypeKind.Insert);
+                result.AppendLine($"\t{column.GraphQlName} : {insertType}");
+            }
+            result.AppendLine("}");
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// Whether the insert input has any field. A table whose every column the database fills
+        /// (a lone identity or rowid key, computed columns) has none, and GraphQL has no empty
+        /// input object, so its insert form is left out rather than breaking the whole schema.
+        /// </summary>
+        public bool HasInsertInput => MutationInputColumns(MutateActions.Insert, IdentityType.None, false).Any();
+
+        /// <summary><paramref name="forms"/> without the forms this table cannot offer (see <see cref="HasInsertInput"/>).</summary>
+        public Modules.MutationForms OfferedForms(Modules.MutationForms forms)
+        {
+            if (HasInsertInput) return forms;
+            forms &= ~Modules.MutationForms.Insert;
+            // batch/delta would carry nothing with no row form left; drop them with it.
+            if ((forms & Modules.MutationForms.BatchRowForms) == Modules.MutationForms.None)
+                forms &= ~Modules.MutationForms.Batch;
+            if ((forms & Modules.MutationForms.DeltaRowForms) == Modules.MutationForms.None)
+                forms &= ~Modules.MutationForms.Delta;
+            return forms;
+        }
+
+        private IEnumerable<(ColumnDto Column, bool IsNullable)> MutationInputColumns(MutateActions action, IdentityType identityType, bool isDelete)
+        {
             foreach (var column in _table.Columns)
             {
                 if (!IsColumnVisible(column))
@@ -493,11 +524,8 @@ namespace BifrostQL.Core.Schema
                 //All columns except primary keys are nullable for delete
                 if (isDelete) isNullable = column.IsPrimaryKey == false;
 
-                var insertType = ResolveFieldType(column, isNullable, FieldTypeKind.Insert);
-                result.AppendLine($"\t{column.GraphQlName} : {insertType}");
+                yield return (column, isNullable);
             }
-            result.AppendLine("}");
-            return result.ToString();
         }
 
         /// <summary>
@@ -647,7 +675,7 @@ namespace BifrostQL.Core.Schema
         {
             var result = new StringBuilder();
             result.AppendLine($"input {DeltaTypeName} {{");
-            if (rows.HasFlag(Modules.MutationForms.Insert))
+            if (rows.HasFlag(Modules.MutationForms.Insert) && HasInsertInput)
                 result.AppendLine($"\tinserted: [{_table.GetActionTypeName(MutateActions.Insert)}!]");
             if (rows.HasFlag(Modules.MutationForms.Update))
                 result.AppendLine($"\tupdated: [{_table.GetActionTypeName(MutateActions.Update)}!]");
@@ -664,7 +692,7 @@ namespace BifrostQL.Core.Schema
             var result = new StringBuilder();
             var name = BatchInputTypeName(_table);
             result.AppendLine($"input {name} {{");
-            if (rows.HasFlag(Modules.MutationForms.Insert))
+            if (rows.HasFlag(Modules.MutationForms.Insert) && HasInsertInput)
                 result.AppendLine($"insert: {_table.GetActionTypeName(MutateActions.Insert)}");
             if (rows.HasFlag(Modules.MutationForms.Update))
                 result.AppendLine($"update: {_table.GetActionTypeName(MutateActions.Update)}");
@@ -754,6 +782,7 @@ namespace BifrostQL.Core.Schema
         /// </summary>
         public string GetInputFieldDefinition(Modules.MutationForms forms = Modules.MutationForms.All)
         {
+            forms = OfferedForms(forms);
             var result = new StringBuilder();
 
             var arguments = new List<string>();
@@ -773,6 +802,9 @@ namespace BifrostQL.Core.Schema
             // metadata means the surface is not merely disabled but unprobeable.
             if (Modules.FilteredUpdateConfig.IsEnabled(_table))
                 arguments.Add($"updateWhere: {UpdateWhereTypeName}");
+            // Every listed form was one this table cannot offer: it has no mutation field.
+            if (arguments.Count == 0)
+                return string.Empty;
 
             result.AppendLine(
                 $"\t{_table.GraphQlName}({string.Join(", ", arguments)}{Modules.ModuleApiRegistry.MutationArgumentsSdl(_table)}) : {MutationResultType()}");
@@ -790,6 +822,7 @@ namespace BifrostQL.Core.Schema
         /// </summary>
         public string GetMutationInputTypes(Modules.MutationForms forms)
         {
+            forms = OfferedForms(forms);
             var batchRows = forms.HasFlag(Modules.MutationForms.Batch) ? forms & Modules.MutationForms.BatchRowForms : Modules.MutationForms.None;
             var deltaRows = forms.HasFlag(Modules.MutationForms.Delta) ? forms & Modules.MutationForms.DeltaRowForms : Modules.MutationForms.None;
             var rowTypes = (forms | batchRows | deltaRows) & Modules.MutationForms.BatchRowForms;

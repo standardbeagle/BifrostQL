@@ -129,7 +129,8 @@ namespace BifrostQL.Core.Schema
             // All table mutation/filter/join types remain global
             foreach (var generator in allTableGenerators)
             {
-                builder.AppendLine(generator.GetMutationParameterType(MutateActions.Insert, IdentityType.None));
+                if (generator.HasInsertInput)
+                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Insert, IdentityType.None));
                 builder.AppendLine(generator.GetMutationParameterType(MutateActions.Update, IdentityType.Required));
                 builder.AppendLine(generator.GetMutationParameterType(MutateActions.Upsert, IdentityType.Optional));
                 builder.AppendLine(generator.GetMutationParameterType(MutateActions.Delete, IdentityType.Optional, true));

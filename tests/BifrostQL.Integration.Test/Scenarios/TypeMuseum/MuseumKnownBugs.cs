@@ -28,16 +28,8 @@ public sealed partial class PostgresMuseum
 
 public sealed partial class MySqlMuseum
 {
-    private static readonly string[] TinyInts = ["c_tinyint", "c_tinyint_u", "c_bit"];
-
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("mysql-tinyint-boolean",
-            "MySQL: every TINYINT (signed or unsigned, any width) and BIT(1) is typed GraphQL Boolean, so values other than 0/1 fail to read (INVALID_OPERATION), are refused on write and in filters, and the binary WebSocket read faults",
-            ["write", "graphql", "ws", "filters", "culture"],
-            [.. AllRows("write", TinyInts), .. AllRows("graphql", TinyInts),
-             .. TinyInts.Select(c => ("graphql-filter", c, "*")), .. TinyInts.Select(c => ("odata-filter", c, "*"))],
-            BrokenDoors: ["binary-ws"]),
         new("mysql-unsigned-overflow",
             "MySQL: SMALLINT/INT UNSIGNED are typed Short/Int, so values above the signed range overflow on read (OVERFLOW) and are refused on write",
             ["write", "graphql", "filters"],

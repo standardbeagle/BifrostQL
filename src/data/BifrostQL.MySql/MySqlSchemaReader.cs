@@ -60,6 +60,16 @@ SELECT
     c.column_default,
     c.is_nullable,
     c.data_type,
+    -- The refinement data_type drops and the type mapper needs (ColumnDto.NativeDataType):
+    -- TINYINT(1) is MySQL's BOOL (connectors read it as a boolean; every other TINYINT is an
+    -- integer), UNSIGNED widens an integer's range, and BIT(n>1) holds an integer, not a flag.
+    -- MySQL 8.0.19+ prints no display width except TINYINT(1); MariaDB prints them all.
+    CAST(CASE
+        WHEN c.data_type = 'tinyint' AND c.column_type LIKE 'tinyint(1)%' THEN 'tinyint(1)'
+        WHEN c.data_type = 'tinyint' AND c.column_type LIKE '% unsigned%' THEN 'tinyint unsigned'
+        WHEN c.data_type = 'bit' AND c.numeric_precision > 1 THEN CONCAT('bit(', c.numeric_precision, ')')
+        ELSE NULL
+    END AS CHAR) AS native_data_type,
     c.character_maximum_length,
     c.character_octet_length,
     c.numeric_precision,

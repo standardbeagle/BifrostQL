@@ -52,10 +52,20 @@ namespace BifrostQL.Core.Model
         public ColumnRef ColumnRef { get; init; } = null!;
         public string DataType { get; init; } = null!;
         /// <summary>
-        /// Returns the effective data type, checking for metadata type override (e.g., "type: json").
+        /// Returns the effective data type, checking for metadata type override (e.g., "type: json"),
+        /// then <see cref="NativeDataType"/>, then <see cref="DataType"/>.
         /// Use this instead of DataType for schema generation and type mapping.
         /// </summary>
-        public string EffectiveDataType => GetMetadataValue(MetadataKeys.DataType.Type) ?? DataType;
+        public string EffectiveDataType => GetMetadataValue(MetadataKeys.DataType.Type) ?? NativeDataType ?? DataType;
+
+        /// <summary>
+        /// The engine's own fuller spelling of the column type, set by a schema reader only where
+        /// <see cref="DataType"/> is too coarse for the dialect's type mapper to type the column:
+        /// MySQL's <c>tinyint(1)</c> (its BOOL), <c>int unsigned</c>, <c>bit(8)</c>. Null otherwise.
+        /// <see cref="EffectiveDataType"/> prefers it, so type mapping sees it; SQL rendering keeps
+        /// using <see cref="DataType"/>. Read from the optional <c>NATIVE_DATA_TYPE</c> column.
+        /// </summary>
+        public string? NativeDataType { get; init; }
 
         /// <summary>
         /// The quoted, schema-qualified name of a PostgreSQL user-defined column type (an enum, a
@@ -152,7 +162,9 @@ namespace BifrostQL.Core.Model
                 GraphQlName = graphQlName,
                 NormalizedName = NormalizeColumn(column),
                 ColumnRef = columnRef,
-                 DataType = ResolveDataType(reader),
+                DataType = ResolveDataType(reader),
+                NativeDataType = HasColumn(reader, "NATIVE_DATA_TYPE") && !reader.IsDBNull(reader.GetOrdinal("NATIVE_DATA_TYPE"))
+                    ? (string)reader["NATIVE_DATA_TYPE"] : null,
                 UserDefinedTypeName = ResolveUserDefinedTypeName(reader),
                 // INFORMATION_SCHEMA facts the readers already select. SQL Server
                 // reports -1 for MAX types and MySQL reports lengths beyond

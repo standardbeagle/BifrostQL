@@ -11,6 +11,7 @@ namespace BifrostQL.Core.Schema;
 /// integers, so every read of such a column failed to resolve. 0 and 1 map to
 /// false and true; any other integer still fails loudly, because coercing it
 /// (to true, say) would hide corrupt data behind a plausible value.
+/// MySqlConnector reads a MySQL <c>BIT(1)</c> as a <see cref="ulong"/>, served the same way.
 /// </summary>
 public sealed class DbBooleanGraphType : BooleanGraphType
 {
@@ -27,6 +28,8 @@ public sealed class DbBooleanGraphType : BooleanGraphType
         int n => FromDatabaseInteger(n, value),
         short n => FromDatabaseInteger(n, value),
         byte n => FromDatabaseInteger(n, value),
+        sbyte n => FromDatabaseInteger(n, value),
+        ulong n => n <= 1 ? FromDatabaseInteger((long)n, value) : ThrowSerializationError(value),
         _ => base.Serialize(value),
     };
 

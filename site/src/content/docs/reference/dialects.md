@@ -168,12 +168,12 @@ the schema gets the same model as the owner, including composite key order.
 | GraphQL scalar | SQL Server | PostgreSQL | MySQL / MariaDB | SQLite |
 |----------------|------------|------------|-----------------|--------|
 | `Int` | `int` | `integer`, `int`, `int4`, `serial` | `int`, `integer`, `mediumint` | `integer`, `int`, `mediumint` |
-| `Short` | `smallint` | `smallint`, `int2`, `smallserial` | `smallint` | `smallint` |
-| `Byte` | `tinyint` | — | — (`tinyint` maps to `Boolean`) | `tinyint` |
-| `BigInt` | `bigint` | `bigint`, `int8`, `bigserial` | `bigint` | `bigint` |
+| `Short` | `smallint` | `smallint`, `int2`, `smallserial` | `smallint`, `tinyint` | `smallint` |
+| `Byte` | `tinyint` | — | `tinyint unsigned` | `tinyint` |
+| `BigInt` | `bigint` | `bigint`, `int8`, `bigserial` | `bigint`, `bit(2)`…`bit(63)` | `bigint` |
 | `Decimal` | `decimal`, `numeric`, `money`, `smallmoney` | `decimal`, `numeric` | `decimal`, `numeric` | `numeric`, `decimal` |
 | `Float` | `float`, `real` | `real`, `float4`, `double precision`, `float8` | `float`, `double`, `real` | `real`, `double`, `float` |
-| `Boolean` | `bit` | `boolean`, `bool` | `tinyint`, `bit`, `boolean`, `bool` | `boolean`, `bit` |
+| `Boolean` | `bit` | `boolean`, `bool` | `tinyint(1)`, `bit(1)`, `boolean`, `bool` | `boolean`, `bit` |
 | `DateTime` | `datetime`, `datetime2`, `smalldatetime` (`datetime`/`datetime2` accept `String` on mutation input) | — (all temporal types map to `String`) | `datetime`, `timestamp` (`String` on mutation input) | `datetime`, `timestamp` (`String` on mutation input) |
 | `DateTimeOffset` | `datetimeoffset` (`String` on mutation input) | — | — | — |
 | `JSON` | `json` | `json`, `jsonb` | `json` | `json` |
@@ -193,7 +193,7 @@ the schema gets the same model as the owner, including composite key order.
 - `text[]` and `integer[]` are exposed as `String` inputs carrying PostgreSQL array literals (for example, `{a,b}`); their bound parameters are explicitly cast to the resolved array type.
 
 **MySQL**:
-- `tinyint` (any display width), `bit`, `boolean`, and `bool` all map to `Boolean`, because `information_schema` reports bare `tinyint` without display width. A `tinyint` column used for small integers is still exposed as `Boolean`
+- Only `tinyint(1)` (what `BOOL`/`BOOLEAN` create) and `bit(1)` map to `Boolean`, the way MySQL connectors decide it from the display width in `information_schema.columns.column_type`. Any other `tinyint` is an integer: `Short`, or `Byte` when `UNSIGNED`. A `bit(n)` with n above 1 holds an integer and maps to `BigInt` (`Decimal` for `bit(64)`)
 - `enum` columns map to `String`
 - `json` maps to `JSON`
 - Column names are case-insensitive

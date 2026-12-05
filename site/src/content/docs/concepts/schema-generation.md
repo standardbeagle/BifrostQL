@@ -26,12 +26,12 @@ Each SQL dialect defines its own type mapper:
 |----------|------------|------------|-------|--------|
 | `int`, `integer`, `int4`, `serial`, `mediumint` | `Int` (`int`) | `Int` (`integer`, `int`, `int4`, `serial`) | `Int` (`int`, `integer`, `mediumint`) | `Int` (`integer`, `int`, `mediumint`) |
 | `smallint`, `int2`, `smallserial` | `Short` (`smallint`) | `Short` (`smallint`, `int2`, `smallserial`) | `Short` (`smallint`) | `Short` (`smallint`) |
-| `tinyint` | `Byte` | — | `Boolean` | `Byte` |
+| `tinyint` | `Byte` | — | `Short` (`tinyint`), `Byte` (`tinyint unsigned`); `Boolean` for `tinyint(1)` | `Byte` |
 | `bigint`, `int8`, `bigserial` | `BigInt` (`bigint`) | `BigInt` (`bigint`, `int8`, `bigserial`) | `BigInt` (`bigint`) | `BigInt` (`bigint`) |
 | `decimal`, `numeric` | `Decimal` | `Decimal` | `Decimal` | `Decimal` |
 | `money`, `smallmoney` | `Decimal` | `String` (`money`) | — | — |
 | `float`, `real`, `double` (`float4`, `float8`, `double precision`) | `Float` | `Float` | `Float` | `Float` |
-| `bit`, `boolean`, `bool` | `Boolean` (`bit`) | `Boolean` (`boolean`, `bool`; `bit` → `String`) | `Boolean` (`bit`, `boolean`, `bool`, `tinyint`) | `Boolean` (`boolean`, `bit`) |
+| `bit`, `boolean`, `bool` | `Boolean` (`bit`) | `Boolean` (`boolean`, `bool`; `bit` → `String`) | `Boolean` (`bit(1)`, `boolean`, `bool`, `tinyint(1)`; `bit(n>1)` → `BigInt`) | `Boolean` (`boolean`, `bit`) |
 | `date` | `String` | `String` | `String` | `String` |
 | `datetime`, `datetime2`, `smalldatetime` | `DateTime` | — | `DateTime` (`datetime`) | `DateTime` (`datetime`) |
 | `timestamp`, `timestamptz`, `rowversion` | `String` (`timestamp` / `rowversion`) | `String` (all temporal types) | `DateTime` (`timestamp`) | `DateTime` (`timestamp`) |

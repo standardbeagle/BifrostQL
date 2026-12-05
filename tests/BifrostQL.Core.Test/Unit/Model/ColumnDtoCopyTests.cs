@@ -29,6 +29,7 @@ public sealed class ColumnDtoCopyTests
         DetectedPrefix = "usr_",
         ColumnRef = new ColumnRef("cat", "dbo", "widgets", "usr_label"),
         DataType = "nvarchar",
+        NativeDataType = "int unsigned",
         UserDefinedTypeName = "\"dbo\".\"label_kind\"",
         CharacterMaxLength = 7,
         NumericPrecision = 11,

@@ -141,6 +141,17 @@ describe('validateRow: declared rules, worded as the server words them', () => {
     expect(messages(status, 'open')).toEqual([]);
   });
 
+  it('enumValues refuses blank text, which the column would store', () => {
+    const status = { graphQlName: 'status', enumValues: ['open', 'closed'] };
+    expect(messages(status, '')).toEqual([
+      'status must be one of: open, closed.',
+    ]);
+    expect(messages(status, '   ')).toEqual([
+      'status must be one of: open, closed.',
+    ]);
+    expect(messages(status, null)).toEqual([]);
+  });
+
   it('collects every refusal for a column, in the server order', () => {
     const code = { graphQlName: 'code', minLength: 4, pattern: '[A-Z]+' };
     expect(messages(code, 'ab')).toEqual([

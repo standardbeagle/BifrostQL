@@ -177,13 +177,19 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
                 errors.Add($"{column.GraphQlName} is required.");
         }
 
-        if (!valuePresent || IsMissing(value))
+        if (!valuePresent || value is null or DBNull)
             return;
 
-        ValidateLength(column, rules, value, errors);
-        ValidateRange(column, rules, value, errors);
-        ValidatePattern(column, rules, value, errors);
-        ValidateInputType(column, rules, value, errors);
+        // A blank string is a value the column stores, not a missing one: it skips length,
+        // range, pattern and input type the way an empty HTML input does, but it is not in the
+        // accepted list, so the list still refuses it.
+        if (!IsMissing(value))
+        {
+            ValidateLength(column, rules, value, errors);
+            ValidateRange(column, rules, value, errors);
+            ValidatePattern(column, rules, value, errors);
+            ValidateInputType(column, rules, value, errors);
+        }
         ValidateEnum(column, rules, value, errors);
     }
 

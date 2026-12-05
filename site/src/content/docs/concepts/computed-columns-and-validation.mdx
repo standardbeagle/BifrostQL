@@ -231,7 +231,7 @@ Supported built-in rules:
 | `pattern` | Regular expression (non-backtracking) | String representation of value | `pattern-message`, else the column's `title`, else `<field> is invalid.` |
 | `pattern-message` | String | Custom error message for `pattern` | Replaces the default `pattern` error |
 | `input-type` | `email` or `url` (`http`/`https`) | Non-empty string values | `<field> must be a valid email address.` / `<field> must be a valid URL.` |
-| `enum-values` | Comma-separated list (each entry trimmed) | String representation of value, compared case-sensitively; `null` passes | `<field> must be one of: <a>, <b>.` |
+| `enum-values` | Comma-separated list (each entry trimmed) | String representation of value, compared case-sensitively; `null` passes, and blank text (`""`, `"  "`) is checked like any other value | `<field> must be one of: <a>, <b>.` |
 
 `min-length` and `max-length` are accepted aliases for `minlength` and `maxlength` (`MetadataKeys.NormalizeKey`). Patterns are always anchored as a full-string match (like the HTML5 `pattern` attribute), even when they start with `^`. Each pattern is compiled once and matched by .NET's non-backtracking engine, so matching takes time linear in the input and a pathological pattern cannot hang a mutation. That engine does not support backreferences or lookarounds: a pattern that uses them is reported as an invalid validation pattern.
 

@@ -139,6 +139,25 @@ public sealed class EnumValuesWriteValidationTests : IAsyncLifetime
         (await CountAsync("note = 'new' AND status IS NULL")).Should().Be(1);
     }
 
+    /// <summary>
+    /// A blank string is a value the column stores, not a missing one: SQLite (like every
+    /// engine) keeps <c>''</c> and <c>'  '</c> as written, and neither is in the list. Before,
+    /// the blank-skips-the-rules gate that suits <c>pattern</c> and lengths let it past the list.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Insert_And_Update_BlankText_IsRefused_AndNothingIsStored(string blank)
+    {
+        var insert = await ExecuteAsync($"mutation {{ tickets(insert: {{ status: \"{blank}\", note: \"new\" }}) }}");
+        Messages(insert).Should().Be(StatusRefusal);
+        (await CountAsync("note = 'new'")).Should().Be(0);
+
+        var update = await ExecuteAsync($"mutation {{ tickets(update: {{ id: 1, status: \"{blank}\" }}) }}");
+        Messages(update).Should().Be(StatusRefusal);
+        (await CountAsync("id = 1 AND status = 'open'")).Should().Be(1);
+    }
+
     [Fact]
     public async Task Update_UnlistedValue_IsRefused_AndTheRowIsUnchanged()
     {

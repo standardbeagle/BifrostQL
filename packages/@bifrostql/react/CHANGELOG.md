@@ -174,6 +174,12 @@ the call-site update it requires.
 - **Client-side filtering applies `_icontains`, `_istarts_with` and
   `_iends_with`.** With `clientSideFilter`, an unknown operator matched every
   row, so these filters kept every row; they now match ignoring case.
+- **`validateRow` refuses blank text outside a column's `enumValues`.** A blank
+  or whitespace-only string skipped every rule, the enum list included, so the
+  form sent `""` to a column whose list does not have it. The list now checks
+  it, as the server does; `null` still passes and blank text still skips
+  length, range, pattern and input type.
+
 - **Composite primary keys.** `useBifrostTable`/`BifrostTable` `rowKey`,
   `childQuery.parentKeyField`/`childFilterField` and `useBifrostDiff`
   `idField` accept a list of key columns. Selection, editing and expansion

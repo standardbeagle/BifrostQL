@@ -187,9 +187,15 @@ function checkColumn(
   if (column.required && (mode === 'insert' || present)) {
     if (!present || isMissing(value)) declared(`${field} is required.`);
   }
-  if (!present || isMissing(value)) return errors;
+  if (!present || value === null || value === undefined) return errors;
 
   const text = valueText(value);
+  // Blank text skips the rules below, as the server's do, but not the enum list:
+  // the column would store it, and it is not a listed value.
+  if (isMissing(value)) {
+    checkEnum(column, field, text, declared);
+    return errors;
+  }
 
   // Length: the server measures the value's string form, whatever its type.
   if (text !== undefined) {
@@ -219,6 +225,18 @@ function checkColumn(
     }
   }
 
+  checkEnum(column, field, text, declared);
+
+  checkTypeDerived(column, field, value, typeDerived);
+  return errors;
+}
+
+function checkEnum(
+  column: ColumnRules,
+  field: string,
+  text: string | undefined,
+  declared: (message: string) => void,
+): void {
   if (
     column.enumValues &&
     column.enumValues.length > 0 &&
@@ -227,9 +245,6 @@ function checkColumn(
   ) {
     declared(`${field} must be one of: ${column.enumValues.join(', ')}.`);
   }
-
-  checkTypeDerived(column, field, value, typeDerived);
-  return errors;
 }
 
 /** Blank as the server reads it: null, or text that is empty or whitespace. */

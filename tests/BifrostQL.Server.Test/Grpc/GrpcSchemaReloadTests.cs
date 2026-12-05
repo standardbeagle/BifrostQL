@@ -1,3 +1,4 @@
+using BifrostQL.Server.Grpc;
 using BifrostQL.Core.Model;
 using BifrostQL.Server.SchemaReload;
 using FluentAssertions;
@@ -85,6 +86,52 @@ namespace BifrostQL.Server.Test.Grpc
             var status = (await act.Should().ThrowAsync<RpcException>()).Which.Status;
             status.StatusCode.Should().Be(StatusCode.Unimplemented);
             status.Detail.Should().Be("Method is unimplemented.");
+        }
+
+        // The write methods are mapped once, for tables that carried 'grpc-write: enabled' at mapping
+        // time. A reload that withdraws the opt-in must close Insert/Update/Delete on the next call,
+        // like a method that was never registered, and must not write the row.
+        [Fact]
+        public async Task A_reload_that_withdraws_grpc_write_refuses_the_next_grpc_write_like_a_missing_method()
+        {
+            var source = new SwitchableMetadataSource
+            {
+                Tables = new Dictionary<string, IDictionary<string, object?>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["main.documents"] = new Dictionary<string, object?> { ["grpc-write"] = "enabled" },
+                },
+            };
+            await using var harness = await GrpcRealDbHarness.StartAsync(
+                "schema-reload-write", Array.Empty<string>(), SeedSql,
+                new GrpcWireOptions { EnableWrites = true }, metadataSources: new[] { source });
+            var client = new GrpcWireTestClient(harness.Invoker, harness.Contract);
+
+            // Control: the opt-in is live before the reload, so the refusal below is the reload's doing.
+            (await client.UpdateAsync("documents",
+                new Dictionary<string, object?> { ["id"] = 1L, ["title"] = "renamed" }, User()))
+                .AffectedRows.Should().Be(1);
+
+            source.Tables = new Dictionary<string, IDictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
+            var reload = await harness.Services.GetRequiredService<IBifrostSchemaReloader>()
+                .ReloadAsync(GrpcRealDbHarness.EndpointPath);
+            reload.Succeeded.Should().BeTrue();
+            reload.Changed.Should().BeTrue();
+
+            var update = () => client.UpdateAsync("documents",
+                new Dictionary<string, object?> { ["id"] = 2L, ["title"] = "written-after-revoke" }, User());
+            var updateStatus = (await update.Should().ThrowAsync<RpcException>()).Which.Status;
+            updateStatus.StatusCode.Should().Be(StatusCode.Unimplemented);
+            updateStatus.Detail.Should().Be("Method is unimplemented.");
+
+            var insert = () => client.InsertAsync("documents",
+                new Dictionary<string, object?> { ["id"] = 3L, ["title"] = "t", ["body"] = "b" }, User());
+            (await insert.Should().ThrowAsync<RpcException>()).Which.Status.StatusCode.Should().Be(StatusCode.Unimplemented);
+
+            var delete = () => client.DeleteAsync("documents", new Dictionary<string, object?> { ["id"] = 1L }, User());
+            (await delete.Should().ThrowAsync<RpcException>()).Which.Status.StatusCode.Should().Be(StatusCode.Unimplemented);
+
+            var rows = await client.ListAsync("documents", User(), orderBy: "id asc");
+            rows.Select(r => r["title"]).Should().Equal("renamed", "second");
         }
 
         /// <summary>Database-sourced metadata the test changes between loads, as a migration would.</summary>

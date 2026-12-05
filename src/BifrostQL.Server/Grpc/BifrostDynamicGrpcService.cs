@@ -147,13 +147,31 @@ namespace BifrostQL.Server.Grpc
             byte[] request, ServerCallContext context, MutationOp op)
             => GrpcStatusMapper.GuardAsync(context, _logger, async () =>
             {
-                // Identity is the FIRST check — an unauthenticated write fails closed before any intent.
+                // A withdrawn opt-in answers like a never-registered method, for every caller, so it
+                // runs before identity (it builds no intent). Identity then fails closed before any intent.
+                var live = await ResolveWritableAsync(table);
                 var userContext = await ResolveIdentityAsync(context);
                 var values = GrpcMessageCodec.DecodeRequest(requestMessage, request);
                 var outcome = await op(
-                    _mutations, table, values, userContext, _options.Endpoint, context.CancellationToken);
+                    _mutations, live, values, userContext, _options.Endpoint, context.CancellationToken);
                 return GrpcMessageCodec.EncodeMutationResponse(responseMessage, outcome);
             });
+
+        /// <summary>
+        /// The write methods were mapped for tables that carried <c>grpc-write: enabled</c> when the
+        /// routes were mapped. The opt-in is re-read from the endpoint's live table (same schema and
+        /// name) on every call, so a schema reload that withdraws it, or removes the table, closes
+        /// Insert/Update/Delete at once, answering like a method that was never registered. The
+        /// pipeline then runs on the live table, as reads do.
+        /// </summary>
+        private async Task<IDbTable> ResolveWritableAsync(IDbTable registered)
+        {
+            var model = await _executor.GetModelAsync(_options.Endpoint);
+            if (!model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
+                || !GrpcSchemaGenerator.GrpcWriteEnabled(live))
+                throw new RpcException(new Status(StatusCode.Unimplemented, GrpcStatusMapper.UnimplementedMethodMessage));
+            return live;
+        }
 
         /// <summary>
         /// Compiles a decoded List/Stream request into a programmatic read through the ONE shared

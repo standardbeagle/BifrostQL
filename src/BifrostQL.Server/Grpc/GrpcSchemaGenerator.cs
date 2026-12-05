@@ -154,7 +154,7 @@ namespace BifrostQL.Server.Grpc
         }
 
         /// <summary>Whether a table opts into the gRPC write RPCs via the per-table allow-list metadata.</summary>
-        private static bool GrpcWriteEnabled(IDbTable table)
+        internal static bool GrpcWriteEnabled(IDbTable table)
             => table.CompareMetadata(MetadataKeys.Grpc.WriteEnabled, MetadataKeys.Grpc.Enabled);
 
         /// <summary>

@@ -50,10 +50,15 @@ public sealed class OutboxConcurrentDispatcherTests
         };
         var deliveries = new ConcurrentQueue<(string Host, long Id, string Subject, long Sequence)>();
         long sequence = 0;
-        // Host a holds its first delivery until host b has delivered something, so the two
-        // really drain at once: a keeps its claimed rows in flight while b works around them.
-        var bDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var aWaited = 0;
+        // Whichever host reaches its first delivery first holds it until the other host reaches
+        // its own, so the two really drain at once: the first keeps its claimed rows in flight
+        // while the second works around them. Either host may load its model first, so the
+        // barrier is symmetric.
+        var started = new Dictionary<string, TaskCompletionSource>
+        {
+            ["a"] = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            ["b"] = new(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
         using var cts = new CancellationTokenSource();
         var hosts = new[] { "a", "b" }.Select(async host =>
         {
@@ -71,10 +76,8 @@ public sealed class OutboxConcurrentDispatcherTests
             })));
             var sink = new RecordingSink(async envelope =>
             {
-                if (host == "b")
-                    bDelivered.TrySetResult();
-                else if (Interlocked.Exchange(ref aWaited, 1) == 0)
-                    await Task.WhenAny(bDelivered.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+                if (started[host].TrySetResult())
+                    await Task.WhenAny(started[host == "a" ? "b" : "a"].Task, Task.Delay(TimeSpan.FromSeconds(20)));
                 deliveries.Enqueue((host, long.Parse(envelope["id"]!.ToString()), envelope["subject"]!.ToString(),
                     Interlocked.Increment(ref sequence)));
                 await Task.Delay(2);
@@ -96,7 +99,8 @@ public sealed class OutboxConcurrentDispatcherTests
         foreach (var key in all.GroupBy(d => d.Subject))
             key.OrderBy(d => d.Sequence).Select(d => d.Id).Should().BeInAscendingOrder(
                 $"key {key.Key}'s events arrive in id order whichever host delivers them");
-        bDelivered.Task.IsCompleted.Should().BeTrue("control: host b delivered while host a held its first claim");
+        started.Values.Should().OnlyContain(s => s.Task.IsCompleted,
+            "control: each host reached a delivery while the other held its first claim");
         all.Select(d => d.Host).Distinct().Should().HaveCount(2, "control: both hosts drained at the same time");
     }
 

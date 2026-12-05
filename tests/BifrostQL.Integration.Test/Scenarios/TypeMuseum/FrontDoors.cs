@@ -63,7 +63,10 @@ public sealed class FrontDoors(MuseumEngine engine, MuseumHost host, MuseumGraph
     {
         (SqliteMuseum, Kind.Guid, byte[] { Length: 16 } b) => new Guid(b),
         (SqliteMuseum, Kind.Bool, long l) => l != 0,
-        (SqliteMuseum, Kind.Decimal, double d) => (decimal)d,
+        // A REAL read as a decimal keeps 15 significant digits on every TFM. The explicit cast
+        // did so up to .NET 10; .NET 11 converts the exact binary value, so 0.0001 read as
+        // 0.0001000000000000000047921736 there.
+        (SqliteMuseum, Kind.Decimal, double d) => decimal.Parse(d.ToString("G15", Inv), NumberStyles.Float, Inv),
         (SqliteMuseum, Kind.Decimal, long l) => (decimal)l,
         (MySqlMuseum, Kind.Bool, sbyte s) => s != 0,
         (MySqlMuseum, Kind.Bool, ulong u) => u != 0,

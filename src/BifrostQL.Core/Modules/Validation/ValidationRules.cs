@@ -225,6 +225,13 @@ public sealed record ValidationRules
     }
 
     /// <summary>
+    /// Floating-point column types across the supported engines (the columns that can hold a
+    /// NaN or an infinity on the engines that store them).
+    /// </summary>
+    public static bool IsFloatingPointType(string? dataType)
+        => BaseTypeName(dataType) is "real" or "float" or "float4" or "float8" or "double" or "double precision";
+
+    /// <summary>
     /// Maps a database type name to its temporal parse family. Postgres reports
     /// verbose names ("timestamp without time zone"), so timestamp/time match on
     /// the leading word and "with time zone" upgrades to an offset-aware kind.

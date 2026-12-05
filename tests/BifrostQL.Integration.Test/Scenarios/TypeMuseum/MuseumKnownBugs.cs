@@ -39,10 +39,6 @@ public sealed partial class PostgresMuseum
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
         SharedBugs.BinaryKey("k_bytea", grpc: true),
-        new("nonfinite-json",
-            "A NaN or ±Infinity in a float column breaks every JSON door: GraphQL answers an empty body, OData/MCP/RESP/binary WS an internal error (JSON has no number for them)",
-            ["nonfinite"],
-            [], BrokenDoors: ["nonfinite"]),
     ];
 }
 
@@ -114,9 +110,5 @@ public sealed partial class SqliteMuseum
              ("grpc-key", "k_datetime", "0"), ("grpc-key", "k_datetime", "1"), ("grpc-key", "k_datetime", "2"),
              ("grpc-key", "k_uuid_dt", "0"), ("grpc-key", "k_uuid_dt", "1"), ("grpc-key", "k_uuid_dt", "2"),
              ("resp-table", "k_datetime", "*"), ("resp-table", "k_uuid_dt", "*")]),
-        new("nonfinite-json",
-            "A ±Infinity in a float column breaks every JSON door: GraphQL answers an empty body, OData/MCP/RESP/binary WS an internal error (JSON has no number for them)",
-            ["nonfinite"],
-            [], BrokenDoors: ["nonfinite"]),
     ];
 }

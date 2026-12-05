@@ -9,6 +9,11 @@ namespace BifrostQL.Mcp;
 
 public static class DeclarativeToolSurface
 {
+    // The MCP defaults plus WireJson's named literals: a NaN or infinity in a row is the string
+    // every JSON door writes, not a serializer fault.
+    private static readonly JsonSerializerOptions RowJsonOptions =
+        BifrostQL.Core.Utils.WireJson.Configure(new JsonSerializerOptions(McpJsonUtilities.DefaultOptions));
+
     public static Tool BuildTool(DeclarativeToolDefinition definition, IDbModel model)
     {
         // Compilation here makes tools/list fail before publishing an invalid surface.
@@ -37,7 +42,7 @@ public static class DeclarativeToolSurface
         var row = result.Rows.FirstOrDefault();
         JsonNode? data = row is null
             ? null
-            : JsonSerializer.SerializeToNode(row, McpJsonUtilities.DefaultOptions);
+            : JsonSerializer.SerializeToNode(row, RowJsonOptions);
         // Every include cut by the built-in ceiling, a narrower declared limit, or
         // the server's max-query-rows is named here: a bare array reads as complete,
         // and a partial collection that looks complete is worse than an explicit one.
@@ -47,7 +52,7 @@ public static class DeclarativeToolSurface
             var collections = await compiled.ExecuteCollectionIncludesWithCountsAsync(arguments, userContext, cancellationToken);
             foreach (var (name, collection) in collections)
             {
-                dataObject[name] = JsonSerializer.SerializeToNode(collection.Rows, McpJsonUtilities.DefaultOptions);
+                dataObject[name] = JsonSerializer.SerializeToNode(collection.Rows, RowJsonOptions);
                 if (collection.Truncated) truncated.Add(name);
             }
         }

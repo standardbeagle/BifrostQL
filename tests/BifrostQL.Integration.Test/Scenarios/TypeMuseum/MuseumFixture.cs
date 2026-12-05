@@ -7,8 +7,7 @@ namespace BifrostQL.Integration.Test.Scenarios.TypeMuseum;
 
 /// <summary>
 /// Builds one engine's museum once per test class: database, schema, host, and the exhibits
-/// written through GraphQL. A value the GraphQL insert cannot carry (NaN and the infinities have no
-/// JSON spelling) or refuses is written with direct SQL instead, so the read facts still see every
+/// written through GraphQL. A value the GraphQL insert refuses is written with direct SQL instead, so the read facts still see every
 /// value; the refusals are kept in <see cref="WriteFailures"/> for the write fact to assert.
 /// </summary>
 public abstract class MuseumFixture<TEngine> : IAsyncLifetime where TEngine : MuseumEngine, new()
@@ -218,8 +217,11 @@ public static class MuseumValues
         wire = value switch
         {
             null => null,
-            double d when double.IsNaN(d) || double.IsInfinity(d) => Unsendable,
-            float f when float.IsNaN(f) || float.IsInfinity(f) => Unsendable,
+            // JSON has no number for the IEEE specials: every door spells them as these strings.
+            double d when double.IsNaN(d) => "NaN",
+            double d when double.IsInfinity(d) => d > 0 ? "Infinity" : "-Infinity",
+            float f when float.IsNaN(f) => "NaN",
+            float f when float.IsInfinity(f) => f > 0 ? "Infinity" : "-Infinity",
             byte[] b => Convert.ToBase64String(b),
             DateOnly d => d.ToString("yyyy-MM-dd", Inv),
             TimeSpan t => t.ToString(@"hh\:mm\:ss\.fffffff", Inv),

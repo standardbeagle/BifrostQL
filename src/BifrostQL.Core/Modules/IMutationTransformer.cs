@@ -369,6 +369,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
         // Binary columns arrive as base64 text (the form reads emit); bind their bytes.
         BinaryInputDecoder.Decode(table, currentData);
+        // A NaN or infinity arrives as the string every JSON door spells it with; bind the double.
+        NonFiniteInputDecoder.Decode(table, currentData);
         var errors = Array.Empty<string>();
         // The classification of the transformer that refused the write: the chain stops at
         // the first one (priority order, so the security band — policy/tenant — is seen

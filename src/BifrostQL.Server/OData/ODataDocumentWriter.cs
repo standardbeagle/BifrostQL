@@ -22,9 +22,10 @@ namespace BifrostQL.Server.OData
         /// Value serialization for entity-collection payloads: web defaults render each CLR value as
         /// its natural JSON type — numbers as numbers, booleans as booleans, <c>null</c> as JSON
         /// null, <see cref="DateTime"/>/<see cref="DateTimeOffset"/> as ISO-8601 strings, byte arrays
-        /// as base64 — matching the coercions the model already applies to a resolved row.
+        /// as base64 — matching the coercions the model already applies to a resolved row. A NaN or
+        /// infinity is the string every JSON door writes (<see cref="BifrostQL.Core.Utils.WireJson"/>).
         /// </summary>
-        private static readonly JsonSerializerOptions ValueJsonOptions = new(JsonSerializerDefaults.Web);
+        private static readonly JsonSerializerOptions ValueJsonOptions = BifrostQL.Core.Utils.WireJson.Options;
         private const string ContainerName = "Container";
         private const string EdmxNs = "http://docs.oasis-open.org/odata/ns/edmx";
         private const string EdmNs = "http://docs.oasis-open.org/odata/ns/edm";

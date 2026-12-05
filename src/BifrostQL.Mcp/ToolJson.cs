@@ -170,7 +170,7 @@ namespace BifrostQL.Mcp
         }
 
         internal static JsonNode? ToJsonNode(object? value) =>
-            value is null ? null : JsonSerializer.SerializeToNode(value);
+            value is null ? null : JsonSerializer.SerializeToNode(value, BifrostQL.Core.Utils.WireJson.Options);
 
         internal static JsonElement? GetArgument(IDictionary<string, JsonElement>? args, string name) =>
             args is not null && args.TryGetValue(name, out var value) ? value : null;

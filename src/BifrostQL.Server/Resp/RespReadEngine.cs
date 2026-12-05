@@ -46,7 +46,8 @@ namespace BifrostQL.Server.Resp
     /// </summary>
     internal static class RespReadEngine
     {
-        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+        // WireJson: a NaN or infinity reads as the string every JSON door writes, not a fault.
+        private static readonly JsonSerializerOptions JsonOptions = BifrostQL.Core.Utils.WireJson.Options;
 
         /// <summary>
         /// Per-model table-name index for key parsing. Every RESP data command parses at least

@@ -222,9 +222,12 @@ public static class Canon
 
     private static string Normalise(string text) => text switch
     {
-        // OData JSON spells the specials INF / -INF / NaN.
-        "Infinity" or "+Infinity" or "inf" or "INF" => "Infinity",
-        "-Infinity" or "-inf" or "-INF" => "-Infinity",
+        // Every JSON door spells the specials "NaN", "Infinity" and "-Infinity" (WireJson), as
+        // PostgreSQL's text does; any other spelling (OData's INF, RESP's inf) is a mismatch.
+        "Infinity" => "Infinity",
+        "-Infinity" => "-Infinity",
+        "NaN" => "NaN",
+        _ when text.Contains("inf", StringComparison.OrdinalIgnoreCase) || text.Contains("nan", StringComparison.OrdinalIgnoreCase) => "!" + text,
         _ => text,
     };
 

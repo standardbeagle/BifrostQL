@@ -607,7 +607,12 @@ namespace BifrostQL.Server
             services.AddGraphQL(b => b
                     // Variables keep a number no decimal or double holds exactly as its own
                     // token, so a JSON column stores it verbatim (ExactNumberInputsJsonConverter).
-                    .AddSystemTextJson(o => o.Converters.Add(new BifrostQL.Core.Schema.ExactNumberInputsJsonConverter()))
+                    // A NaN or infinity in a float column writes as "NaN"/"Infinity"/"-Infinity" (WireJson).
+                    .AddSystemTextJson(o =>
+                    {
+                        o.Converters.Add(new BifrostQL.Core.Schema.ExactNumberInputsJsonConverter());
+                        BifrostQL.Core.Utils.WireJson.Configure(o);
+                    })
                     .AddComplexityAnalyzer(c => GraphQlComplexityLimits.Apply(c, maxDepth, maxComplexity))
                     // Only the keys present in BifrostQL:Logging override: a BifrostLoggingConfiguration
                     // the host registered before AddBifrostQL is the starting point (AddBifrostLogging).

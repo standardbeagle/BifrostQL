@@ -192,8 +192,7 @@ public sealed class TableReadChain
         // A masked column is selection-only: as a predicate it is a value
         // oracle, so it is refused exactly like a read deny.
         if (names.Any(MaskedColumns.Contains))
-            throw new BifrostExecutionError(
-                "The query references a field that is not permitted by authorization policy.")
+            throw new BifrostExecutionError(PolicyFilterTransformer.ColumnReadDeniedMessage)
             { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 
         foreach (var guard in _filterTransformers.OfType<IColumnReadGuard>())

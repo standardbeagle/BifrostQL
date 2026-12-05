@@ -18,8 +18,8 @@ namespace BifrostQL.Server.OData
     /// <see cref="Core.Model.IDbModel"/> resolved through <see cref="IQueryIntentExecutor"/> and
     /// filtered to only the tables/columns/navigations the authenticated caller may READ, using
     /// the same policy gate the query path enforces (fail-closed;
-    /// .claude/rules/protocol-adapter-security.md invariant 4). Entity reads and query options are
-    /// deferred to later slices, so any other authenticated path answers <c>501 NotImplemented</c>.
+    /// .claude/rules/protocol-adapter-security.md invariant 4). Any other single segment is an
+    /// entity-set collection read; a key predicate or navigation path answers <c>400 BadRequest</c>.
     /// The adapter owns only HTTP/OData parsing + encoding; identity comes from the shared factory
     /// and the model from <c>IQueryIntentExecutor</c>, both injected from DI.</para>
     ///
@@ -94,6 +94,16 @@ namespace BifrostQL.Server.OData
             {
                 await WriteErrorAsync(context, ex);
             }
+            catch (BifrostExecutionError ex) when (ex.ErrorCode == BifrostExecutionError.AccessDeniedCode
+                                                   && IsPredicateRefusal(ex))
+            {
+                // A $filter/$orderby on a column the caller may select but not use as a predicate
+                // (masked or encrypted). Raised only after the set resolved against the caller's
+                // projection, and the column is in their $metadata, so this is the caller's request
+                // to change: a 400 naming no column, never the unknown-set 404.
+                _logger.LogInformation(ex, "OData predicate refused by authorization policy.");
+                await WriteErrorAsync(context, ODataProtocolException.PredicateNotPermitted());
+            }
             catch (BifrostExecutionError ex) when (ex.ErrorCode == BifrostExecutionError.AccessDeniedCode)
             {
                 // A fail-closed authorization denial raised at execution (a missing tenant claim,
@@ -120,6 +130,16 @@ namespace BifrostQL.Server.OData
                 await WriteErrorAsync(context, ODataProtocolException.InternalError());
             }
         }
+
+        /// <summary>
+        /// The pipeline's predicate-column refusals. A read-denied column is absent from the caller's
+        /// projection and refused by the translator as an unknown property, so at execution this text
+        /// can only come from a masked or encrypted column used in <c>$filter</c>/<c>$orderby</c>.
+        /// Matched against Core's constants, never forwarded.
+        /// </summary>
+        private static bool IsPredicateRefusal(BifrostExecutionError ex)
+            => ex.Message is Core.Modules.PolicyFilterTransformer.ColumnReadDeniedMessage
+                or Core.Modules.Crypto.EncryptedColumnReadGuard.FilterDeniedMessage;
 
         /// <summary>
         /// Routes an authenticated request. The endpoint root serves the service document;
@@ -149,7 +169,7 @@ namespace BifrostQL.Server.OData
         /// <summary>
         /// Serves an entity-set collection read. The path's single segment names the entity set; a
         /// key predicate (<c>Orders(1)</c>) or a navigation segment is not supported and answers a
-        /// clean 501. The entity set is resolved against the identity-filtered projection, so an
+        /// 400 steering to <c>$filter</c>, before the set is resolved. The entity set is resolved against the identity-filtered projection, so an
         /// unknown OR unauthorized set is a 404 alike (no existence oracle). The read crosses
         /// <see cref="IQueryIntentExecutor"/> with NO adapter-built predicate — tenant/soft-delete
         /// scope is ANDed on by the pipeline — and the resolved rows are serialized as the OData v4
@@ -160,7 +180,7 @@ namespace BifrostQL.Server.OData
         {
             var name = path.Trim('/');
             if (name.Length == 0 || name.Contains('/') || name.Contains('('))
-                throw ODataProtocolException.NotImplemented();
+                throw ODataProtocolException.AddressingNotSupported();
 
             var model = await _reads.GetModelAsync(_options.Endpoint);
             var entities = ODataModelVisibility.Project(model, userContext);

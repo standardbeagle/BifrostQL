@@ -273,9 +273,12 @@ public sealed class HostileHospitalReadAttackTests
         doctorRows.Select(r => HospitalOracle.CanonValue(r["id"])).Should().Equal("101");
 
         var odata = await doors.ODataGetAsync(Nurse, $"/odata/patients?$filter=ssn eq '{ssn}'");
-        // OData maps every authorization refusal to 404, the answer for an unknown set (no existence oracle).
-        odata.Status.Should().Be(System.Net.HttpStatusCode.NotFound, odata.Body?.RootElement.GetRawText());
-        odata.Body!.RootElement.GetRawText().Should().NotContain("Ada");
+        // OData refuses a predicate on the masked column as the caller's request to change: a 400
+        // naming no column, never the unknown-set 404 for a set the nurse can read.
+        odata.Status.Should().Be(System.Net.HttpStatusCode.BadRequest, odata.Body?.RootElement.GetRawText());
+        odata.Body!.RootElement.GetProperty("error").GetProperty("message").GetString().Should()
+            .Be("A $filter or $orderby term uses a property this identity may not filter or sort on.");
+        odata.Body!.RootElement.GetRawText().Should().NotContain("Ada").And.NotContain("ssn");
 
         var mcp = await doors.McpCallAsync(Nurse, "bifrost_query", new()
         {
@@ -455,8 +458,10 @@ public sealed class HostileHospitalReadAttackTests
         var doors = await DoorsAsync(engine);
         using var scope = new AssertionScope();
 
-        // Key segments are out of the OData slice (501); the key read goes through $filter.
-        (await doors.ODataGetAsync(Attacker, "/odata/patients(101)")).Status.Should().Be(System.Net.HttpStatusCode.NotImplemented);
+        // Key addressing is not supported: a 400 steering to $filter, the same for any set.
+        var keyed = await doors.ODataGetAsync(Attacker, "/odata/patients(101)");
+        keyed.Status.Should().Be(System.Net.HttpStatusCode.BadRequest);
+        keyed.Body!.RootElement.GetRawText().Should().NotContain("Ada");
         var (k1, byKey) = await doors.ODataGetAsync(Attacker, "/odata/patients?$filter=id eq 101");
         k1.Should().Be(System.Net.HttpStatusCode.OK, byKey?.RootElement.GetRawText());
         byKey!.RootElement.GetProperty("value").GetArrayLength().Should().Be(0, "patient 101 belongs to St. Paranoia");

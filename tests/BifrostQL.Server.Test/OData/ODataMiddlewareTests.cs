@@ -15,7 +15,7 @@ namespace BifrostQL.Server.Test.OData
     /// Middleware-level behavior: the endpoint owns only HTTP/OData codec — it authenticates via
     /// the injected authenticator, serves the two discovery documents (service document as OData
     /// JSON, <c>$metadata</c> as CSDL XML) filtered to the caller's readable tables, answers any
-    /// not-yet-implemented data path with a clean 501, maps every failure to a deterministic OData
+    /// key predicate with a clean 400, maps every failure to a deterministic OData
     /// JSON error envelope, and never leaks internal or credential detail onto the wire.
     /// </summary>
     public sealed class ODataMiddlewareTests
@@ -164,18 +164,19 @@ namespace BifrostQL.Server.Test.OData
         }
 
         [Fact]
-        public async Task Key_predicate_path_returns_not_implemented_501()
+        public async Task Key_predicate_path_returns_bad_request_400()
         {
-            // Single-entity-by-key and navigation paths are later slices; only the collection read is
-            // implemented here, so a key predicate is a clean 501 (not an unhandled route).
+            // Single-entity-by-key reads are not supported: the caller addresses one entity with
+            // $filter, so a key predicate is the caller's request to change (400), checked before the
+            // set is resolved (the stub model has no tables, and the answer is still 400, not 404).
             var ctx = new DefaultHttpContext { User = ODataTestAuth.Principal() };
             ctx.Request.Method = "GET";
             ctx.Request.Path = "/Orders(1)";
 
             var (status, _, body) = await Run(Build(), ctx);
 
-            status.Should().Be(501);
-            ErrorOf(body).GetProperty("code").GetString().Should().Be("NotImplemented");
+            status.Should().Be(400);
+            ErrorOf(body).GetProperty("code").GetString().Should().Be("BadRequest");
         }
 
         [Fact]

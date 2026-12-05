@@ -639,8 +639,7 @@ public sealed class QueryTransformerService : IQueryTransformerService
         // A masked column is selection-only: as a filter/sort/aggregate input
         // it is a value oracle (the boolean result set or the ordering reveals
         // the denied value), so it is refused exactly like a read deny.
-        const string maskedPredicateMessage =
-            "The query references a field that is not permitted by authorization policy.";
+        const string maskedPredicateMessage = PolicyFilterTransformer.ColumnReadDeniedMessage;
         foreach (var (table, columns) in filteredByTable)
         {
             if (columns.Count == 0)

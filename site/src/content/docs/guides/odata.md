@@ -12,7 +12,7 @@ GraphQL, so tenant isolation, soft-delete invisibility, and policy read guards a
 enforced on the wire — including on `$count` and on `$expand`ed children.
 
 The endpoint is read-only and serves a bounded subset of OData v4 queries,
-rejecting anything outside that surface with a `400`, `405`, or `501` error. There
+rejecting anything outside that surface with a `400` or `405` error. There
 are no mutations (`POST`/`PATCH`/`DELETE`), no `$batch`, no functions or actions,
 no delta links, and no OData v2/v3 compatibility.
 
@@ -259,9 +259,17 @@ Both the service document and `$metadata` are filtered to only the tables,
 columns, and navigations the authenticated caller may READ, using the same policy
 gate the query path enforces.
 
-A key predicate (`/odata/Orders(1)`), a navigation segment
-(`/odata/Orders/Customer`), and any other addressing shape are not part of this
-endpoint and return `501 NotImplemented`.
+Single-entity key reads are not supported. A key predicate (`/odata/Orders(1)`,
+`/odata/Orders(id=1)`), a navigation segment (`/odata/Orders/Customer`), and any
+other addressing shape return `400 BadRequest` with the fixed message `Only
+entity-set collection reads are supported; address one entity with $filter, e.g.
+Orders?$filter=id eq 1.` The shape is checked before the entity set is resolved,
+so the answer is the same for a set that does not exist. To read one entity,
+filter the collection on its key:
+
+```http
+GET /odata/Orders?$filter=id eq 1 HTTP/1.1
+```
 
 ### Sample discovery responses
 
@@ -501,14 +509,13 @@ Content-Type: application/json; charset=utf-8
 
 | Status | `code` | When |
 |--------|--------|------|
-| `400` | `BadRequest` | A malformed request the caller can correct — an unknown/ambiguous property or entity set, a non-integer or out-of-range `$top`/`$skip`, a duplicated or unsupported query option, a `$filter` that exceeds a resource bound, a rejected `$expand` shape, or a bad continuation token. |
+| `400` | `BadRequest` | A malformed request the caller can correct — an unknown/ambiguous property or entity set, a non-integer or out-of-range `$top`/`$skip`, a duplicated or unsupported query option, a `$filter` that exceeds a resource bound, a rejected `$expand` shape, a bad continuation token, a key predicate or navigation path, or a `$filter`/`$orderby` on a column the caller may select but not filter or sort on (a masked `deny-mode: null` column or an encrypted one: `A $filter or $orderby term uses a property this identity may not filter or sort on.`, naming no column). |
 | `401` | `Unauthorized` | Absent, malformed, or invalid credentials. The response carries a `WWW-Authenticate: Basic realm="…", Bearer` challenge. |
 | `403` | `HttpsRequired` | A Basic credential arrived on plain HTTP and `AllowCleartextBasicAuth` is off. Refused before the credential is read. |
 | `403` | `Forbidden` | Authenticated, but the identity is unacceptable — subject-less, unmapped issuer, or an empty projection. |
 | `404` | `NotFound` | The addressed entity set does not exist **or is not visible to this identity** — deliberately indistinguishable, so the endpoint is never an existence oracle for tables the caller may not read. |
 | `405` | `MethodNotAllowed` | Any HTTP method other than `GET` or `HEAD`. Returned before authentication with `Allow: GET, HEAD` (`Only GET and HEAD are supported by the OData endpoint.`). |
 | `429` | `TooManyRequests` | Basic authentication attempt cap exceeded for the client IP (`MaxBasicAuthAttemptsPerSource`) or username (`MaxBasicAuthAttemptsPerAccount`) within `BasicAuthAttemptWindow`, returned before the credential store or hashing runs (`Too many authentication attempts; retry later.`). |
-| `501` | `NotImplemented` | A recognized addressing shape that is out of scope for this endpoint (key predicate, navigation segment). |
 | `500` | `InternalError` | An unexpected internal error. The message is a generic sanitized string; full detail is logged server-side only — a Bifrost-internal exception message is never forwarded onto the wire. |
 
 ## Security guarantees

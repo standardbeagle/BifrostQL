@@ -46,7 +46,11 @@ public sealed class PolicyFilterTransformer : IFilterTransformer, IColumnReadGua
     private const string TableReadDeniedMessage =
         "Access denied by authorization policy.";
 
-    private const string ColumnReadDeniedMessage =
+    /// <summary>
+    /// The refusal for a read-denied column in a query, and for a masked column used as a
+    /// predicate. Shared so the protocol adapters can recognise the condition by its text.
+    /// </summary>
+    internal const string ColumnReadDeniedMessage =
         "The query references a field that is not permitted by authorization policy.";
 
     private readonly PolicyEvaluator _evaluator = new();

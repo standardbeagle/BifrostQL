@@ -18,8 +18,8 @@ namespace BifrostQL.Server.OData
         /// <summary>
         /// Extracts the supported options from <paramref name="query"/>. Throws
         /// <see cref="ODataProtocolException.BadRequest"/> for a duplicated or unknown system query
-        /// option and <see cref="ODataProtocolException.NotImplemented"/> for a recognized but
-        /// deferred one, so an unsupported request never silently degrades to a full-table read.
+        /// or unsupported system query option, so an unsupported request never silently degrades to
+        /// a full-table read.
         /// <c>$skiptoken</c> (server-driven paging continuation) and <c>$skip</c> are mutually
         /// exclusive — the token is authoritative over the offset, so accepting a client
         /// <c>$skip</c> alongside it would be an ambiguous, un-validated offset source.

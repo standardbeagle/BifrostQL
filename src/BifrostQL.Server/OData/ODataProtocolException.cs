@@ -50,13 +50,6 @@ namespace BifrostQL.Server.OData
             => new("Forbidden", 403, message);
 
         /// <summary>
-        /// The request authenticated but its operation is not implemented in this slice
-        /// (service document, metadata, and reads arrive in later slices).
-        /// </summary>
-        public static ODataProtocolException NotImplemented(string message = "The requested OData operation is not implemented.")
-            => new("NotImplemented", 501, message);
-
-        /// <summary>
         /// The request used a method other than GET/HEAD. The OData surface is read-only, so any
         /// other verb is refused with 405 rather than authenticating and serving read data for a
         /// body-carrying write verb (which the surface would silently ignore). Mirrors the Feeds
@@ -73,6 +66,33 @@ namespace BifrostQL.Server.OData
         /// </summary>
         public static ODataProtocolException BadRequest(string message)
             => new("BadRequest", 400, message);
+
+        /// <summary>Text of <see cref="AddressingNotSupported"/>.</summary>
+        internal const string AddressingNotSupportedMessage =
+            "Only entity-set collection reads are supported; address one entity with $filter, e.g. Orders?$filter=id eq 1.";
+
+        /// <summary>
+        /// A key predicate (<c>Orders(1)</c>), a navigation segment (<c>Orders/Customer</c>) or any
+        /// other addressing shape beyond one entity-set segment. The caller can say the same thing
+        /// with <c>$filter</c>, so it is their request to change (400), not a missing server feature.
+        /// Raised before the entity set is resolved, so the answer is the same for a set that does
+        /// not exist (no existence oracle).
+        /// </summary>
+        public static ODataProtocolException AddressingNotSupported()
+            => BadRequest(AddressingNotSupportedMessage);
+
+        /// <summary>Text of <see cref="PredicateNotPermitted"/>.</summary>
+        internal const string PredicateNotPermittedMessage =
+            "A $filter or $orderby term uses a property this identity may not filter or sort on.";
+
+        /// <summary>
+        /// A <c>$filter</c> or <c>$orderby</c> term names a column the caller may select but not use
+        /// as a predicate: a masked column (<c>deny-mode: null</c>) or an encrypted one. The entity
+        /// set and the column are both in the caller's <c>$metadata</c>, so a 400 reveals nothing; the
+        /// text names no column.
+        /// </summary>
+        public static ODataProtocolException PredicateNotPermitted()
+            => BadRequest(PredicateNotPermittedMessage);
 
         /// <summary>
         /// The addressed entity set does not exist — or is not visible to this identity, which is

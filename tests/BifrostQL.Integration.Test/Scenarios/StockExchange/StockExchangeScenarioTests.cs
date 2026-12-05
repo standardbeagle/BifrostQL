@@ -122,7 +122,7 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
         await using (var refused = await ExchangeHost.StartAsync("a", db, new DeliveryLog(), ExchangeHost.Metadata(db, withReloadChannel: true)))
         {
             var reply = await refused.GraphQlAsync("{ instruments { total } }");
-            reply.RootElement.GetProperty("errors")[0].GetProperty("message").GetString().Should().Be("Database connection failed.");
+            reply.RootElement.GetProperty("errors")[0].GetProperty("message").GetString().Should().Be("The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.");
             refused.Logs.Lines.Should().Contain(l => l.Level == LogLevel.Error && l.Message.Contains(ChannelKey, StringComparison.Ordinal),
                 "the load failure is logged naming the key");
         }

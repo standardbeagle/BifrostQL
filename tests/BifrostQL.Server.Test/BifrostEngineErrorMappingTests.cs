@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
@@ -8,7 +9,9 @@ using GraphQL;
 using GraphQL.SystemTextJson;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging.Testing;
 using Xunit;
 
 namespace BifrostQL.Server.Test;
@@ -23,10 +26,12 @@ public sealed class BifrostEngineErrorMappingTests
 {
     private const string DriverText = "A network-related error occurred connecting to db-internal-7.corp:1433";
 
-    private static ServiceProvider Services()
+    private static ServiceProvider Services() => Services(new InvalidOperationException(DriverText));
+
+    private static ServiceProvider Services(Exception loadFault)
     {
         var pathCache = new PathCache<Inputs>();
-        pathCache.AddLoader("/graphql", () => throw new InvalidOperationException(DriverText));
+        pathCache.AddLoader("/graphql", () => throw loadFault);
         var filterTransformers = new FilterTransformersWrap { Transformers = Array.Empty<IFilterTransformer>() };
         var services = new ServiceCollection();
         services.AddSingleton(pathCache);
@@ -78,5 +83,38 @@ public sealed class BifrostEngineErrorMappingTests
 
         httpMessage.Should().Be("Database connection failed.");
         engineResult.Errors.Should().ContainSingle().Which.Message.Should().Be(httpMessage);
+    }
+
+    /// <summary>
+    /// A model its own metadata validation refuses is a configuration fault, not a database one.
+    /// It answered "Database connection failed.", which sent operators to the database, and was
+    /// logged only through the pipeline's own category. It now answers the configuration
+    /// constant and logs the validator's text at Error through <see cref="BifrostErrorSink"/>.
+    /// </summary>
+    [Fact]
+    public async Task Engine_ModelConfigValidationFault_AnswersTheConfigurationConstant_AndLogsTheDetail()
+    {
+        const string ValidatorText = "Metadata validation failed: 'schema-reload-channel' is supported on PostgreSQL only (orders.secret_col).";
+        await using var services = Services(new InvalidOperationException("Model load failed.", new ModelConfigValidationException(ValidatorText)));
+        var engine = new BifrostEngine(new DocumentExecuter(), services.GetRequiredService<PathCache<Inputs>>());
+        var sinkLog = new FakeLogger();
+        var previous = BifrostErrorSink.Logger;
+        BifrostErrorSink.Logger = sinkLog;
+        BifrostResult result;
+        try
+        {
+            result = await engine.ExecuteAsync(
+                new BifrostRequest { Query = "{ __typename }", RequestServices = services }, "/graphql");
+        }
+        finally
+        {
+            BifrostErrorSink.Logger = previous;
+        }
+
+        result.Errors.Should().ContainSingle()
+            .Which.Message.Should().Be("The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.");
+        result.Errors[0].Message.Should().NotContain("secret_col");
+        sinkLog.Collector.GetSnapshot().Should().Contain(r => r.Level == LogLevel.Error
+            && r.Message.Contains(ValidatorText, StringComparison.Ordinal) && r.Exception != null);
     }
 }

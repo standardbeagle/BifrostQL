@@ -40,6 +40,17 @@ namespace BifrostQL.Server
         internal const string ProfileLoadFailedMessage = "The requested profile failed to load.";
 
         /// <summary>
+        /// Wire text when the endpoint's model is refused by its own metadata validation
+        /// (<see cref="ModelConfigValidationException"/>): a server configuration fault, not a
+        /// database one, which only an operator can fix. The validator's text, which names
+        /// tables, columns and metadata values, goes to the log only.
+        /// </summary>
+        internal const string ConfigurationInvalidMessage =
+            "The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.";
+
+        private const string Site = nameof(BifrostExecutionPipeline);
+
+        /// <summary>
         /// Prepares execution, or returns the wire-safe error text for the condition that stopped
         /// it. Every refusal text is a constant (invariant 3); the detail goes to the log only.
         /// </summary>
@@ -84,6 +95,17 @@ namespace BifrostQL.Server
                 // database's schema.
                 logger?.LogWarning("No BifrostQL endpoint configured for request path: {Message}", ex.Message);
                 return (null, UnknownEndpointMessage);
+            }
+            catch (Exception ex) when (FindConfigurationFault(ex) is { } configurationFault)
+            {
+                // The model's metadata failed validation (a key on the wrong engine, a rule naming
+                // a missing column). Every request is refused until an operator fixes the
+                // configuration, so it is a server fault, logged at Error with the validator's
+                // text; the wire says what kind of fault it is, without that text.
+                BifrostErrorSink.Attach(services.GetService<ILoggerFactory>()?.CreateLogger(nameof(BifrostErrorSink)));
+                var refusal = BifrostErrorSink.ServerFault(ConfigurationInvalidMessage,
+                    $"The endpoint's model failed metadata validation: {configurationFault.Message}", Site, ex);
+                return (null, refusal.Message);
             }
             catch (Exception ex)
             {
@@ -138,6 +160,19 @@ namespace BifrostQL.Server
                 services.GetService<BifrostQL.Core.Observers.EngineMetrics>());
 
             return (new BifrostExecutionSetup(model, schema, activeProfile, new Inputs(extensions)), null);
+        }
+
+        /// <summary>The validation fault behind <paramref name="ex"/>, however deeply a loader wrapped it.</summary>
+        private static ModelConfigValidationException? FindConfigurationFault(Exception ex)
+        {
+            for (Exception? current = ex; current is not null; current = current.InnerException)
+            {
+                if (current is ModelConfigValidationException fault)
+                    return fault;
+                if (current is AggregateException aggregate && aggregate.InnerExceptions.Count == 1)
+                    return FindConfigurationFault(aggregate.InnerExceptions[0]);
+            }
+            return null;
         }
     }
 }

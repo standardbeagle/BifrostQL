@@ -23,7 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.33; not yet on NuGet.
+On `main` after v0.4.34; not yet on NuGet.
+
+## 0.4.34 — 2026-12-05 (bug-hunt fixes, schema reload, outbox claims)
+
+Tag `v0.4.34` · NuGet build pending (recorded once the tag's publish finishes)
 
 ### Breaking
 

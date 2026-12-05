@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.34 | 2026-12-05 | pending |
 | v0.4.33 | 2026-11-30 | 0.4.867 |
 | v0.4.32 | 2026-11-29 | 0.4.858 |
 | v0.4.31 | 2026-11-22 | 0.4.837 |
@@ -42,7 +43,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.33; not yet on NuGet.
+On `main` after v0.4.34; not yet on NuGet.
+
+## 0.4.34 — 2026-12-05 (bug-hunt fixes, schema reload, outbox claims)
+
+Tag `v0.4.34` · NuGet build pending (recorded once the tag's publish finishes)
 
 ### Breaking
 

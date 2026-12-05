@@ -6,6 +6,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.ComputedColumns;
 using BifrostQL.Core.Observers;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Utils;
 using GraphQL.Types;
 using GraphQL.Validation;
 using Microsoft.Extensions.DependencyInjection;
@@ -598,7 +599,11 @@ namespace BifrostQL.Core.Resolvers
                     $"Pivot column '{request.PivotColumnGraphQlName}' has {distinctRows.Count} distinct values in scope, " +
                     $"exceeding the limit of {request.MaxPivotColumns}. Add a filter to narrow the pivot column, " +
                     "or pivot on a lower-cardinality column.");
-            var pivotValues = distinctRows.Select(r => ReaderEnum.DbConvert(r.Length > 0 ? r[0] : null)).ToList();
+            // The CASE arms bind each value as the driver read it, so it compares as the
+            // column's own type. The wire form (DbConvert) is only for the label: Npgsql reads
+            // a date as DateOnly, whose ISO string bound as text failed the cross-tab with
+            // "operator does not exist: date = text".
+            var pivotValues = distinctRows.Select(r => r.Length > 0 && r[0] is not DBNull ? r[0] : null).ToList();
 
             // Each pivot value's label is a key of every row's `cells` object, so labels
             // must be unique. Two pivot values whose labels coincide (classically a NULL,
@@ -607,7 +612,8 @@ namespace BifrostQL.Core.Resolvers
             // The result-set columns are aliased by position (PivotSqlGenerator.ColumnAlias),
             // so a label never names a result-set column and cannot collide with a row key.
             // On every dialect each label reaches the server only as a bound parameter.
-            var labels = pivotValues.Select(v => v?.ToString() ?? config.NullLabel).ToList();
+            var pivotColumn = table.ColumnLookup[config.PivotColumn];
+            var labels = pivotValues.Select(v => PivotLabel(ReaderEnum.DbConvert(v), pivotColumn, config.NullLabel)).ToList();
             var duplicate = labels
                 .GroupBy(n => n, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault(g => g.Count() > 1);
@@ -654,6 +660,26 @@ namespace BifrostQL.Core.Resolvers
 
             return BuildPivotPayload(config, request, labels, pivotIndex, pivotRows, truncated, readChain);
         }
+
+        /// <summary>
+        /// The label a pivot value takes as a key of each row's <c>cells</c>. Culture-invariant, so
+        /// the same data gives the same keys on every host: <see cref="object.ToString()"/> wrote
+        /// a <c>date</c> column's value (which SQL Server, Npgsql and MySqlConnector all hand back
+        /// as <see cref="DateTime"/>) in the host's culture with a midnight time, such as
+        /// <c>3/3/2026 12:00:00 AM</c>, and a decimal with the culture's separator. A <c>date</c>
+        /// column's label is <c>yyyy-MM-dd</c>, the form <see cref="ReaderEnum.DbConvert"/> gives a
+        /// <see cref="DateOnly"/>; any other date-time is ISO 8601 round-trip.
+        /// </summary>
+        internal static string PivotLabel(object? value, ColumnDto column, string nullLabel) => value switch
+        {
+            null => nullLabel,
+            DateTime d when string.Equals(StringNormalizer.NormalizeType(column.DataType), "date", StringComparison.Ordinal)
+                => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            DateTime d => d.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset d => d.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            IFormattable f => f.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            _ => value.ToString() ?? nullLabel,
+        };
 
         /// <summary>
         /// Runs one parameterized statement and materializes its single result set as

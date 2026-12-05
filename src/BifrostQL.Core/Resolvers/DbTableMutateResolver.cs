@@ -362,11 +362,10 @@ namespace BifrostQL.Core.Resolvers
 
             var builder = new SaveTreeBuilder();
             var operations = builder.BuildOperations(table, tree);
-            var rootOperation = SaveTreeBuilder.RootOperation(table, tree);
 
             var executor = new TreeSyncExecutor(dialect);
-            var rootId = writeScope is null
-                ? await executor.ExecuteAsync(
+            var (rootId, rootWrite) = writeScope is null
+                ? await executor.ExecuteWithRootWriteAsync(
                     operations, conFactory, mutationTransformers, model, context.UserContext, context.RequestServices,
                     context.CancellationToken)
                 : await executor.ExecuteInScopeAsync(
@@ -374,19 +373,18 @@ namespace BifrostQL.Core.Resolvers
                     context.CancellationToken);
             rootId ??= RootKeyValue(table, tree);
 
-            // Notify with the root's ACTUAL op type (sync hard-codes Insert; an explicit
-            // save knows what the root did).
-            var rootMutationType = rootOperation switch
+            // Observers hear the root's own verb and affected rows, and only when it changed a
+            // row: an explicit update or delete whose key matched nothing (or that a tenant or
+            // policy filter scoped away) is not an error, but it wrote nothing, so no event.
+            if (rootWrite is { } write)
             {
-                TreeSyncOperationType.Update => MutationType.Update,
-                TreeSyncOperationType.Delete => MutationType.Delete,
-                _ => MutationType.Insert,
-            };
-            if (writeScope is null)
-                await MutationNotifier.NotifyMutationAsync(context.RequestServices, model, table, rootMutationType, tree, rootId, context.UserContext);
-            else
-                writeScope.AfterCommit(async () => await MutationNotifier.NotifyMutationAsync(
-                    context.RequestServices, model, table, rootMutationType, tree, rootId, context.UserContext));
+                if (writeScope is null)
+                    await MutationNotifier.NotifyMutationAsync(context.RequestServices, model, table, write.Type, tree, rootId,
+                        context.UserContext, write.AffectedRows);
+                else
+                    writeScope.AfterCommit(async () => await MutationNotifier.NotifyMutationAsync(
+                        context.RequestServices, model, table, write.Type, tree, rootId, context.UserContext, write.AffectedRows));
+            }
             return rootId;
         }
 

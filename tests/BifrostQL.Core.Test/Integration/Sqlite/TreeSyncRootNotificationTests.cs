@@ -114,6 +114,46 @@ public sealed class TreeSyncRootNotificationTests : IAsyncLifetime
         (await ScalarAsync("SELECT COUNT(*) FROM comments WHERE body = 'c'")).Should().Be(1L);
     }
 
+    // An explicit save states its own verbs, so a root update or delete that matches no row
+    // (a missing key, or one a tenant/policy filter scopes away) is not an error. It changed
+    // nothing, so it must raise no event: observers (workflow triggers, metrics) used to hear
+    // it as a write of the caller's submitted data.
+    [Fact]
+    public async Task Save_UpdateOfAnExistingRoot_NotifiesAnUpdate_WithItsAffectedRows()
+    {
+        var observer = new RecordingObserver();
+
+        var result = await ExecuteAsync("mutation { blogs(save: { id: 1, name: \"saved\" }) }", observer);
+
+        result.Errors.Should().BeNullOrEmpty();
+        (await ScalarAsync("SELECT name FROM blogs WHERE id = 1")).Should().Be("saved");
+        observer.Seen.Should().ContainSingle()
+            .Which.Should().Be(("blogs", MutationType.Update, (int?)1));
+    }
+
+    [Fact]
+    public async Task Save_UpdateOfARootThatMatchesNoRow_RaisesNoEvent()
+    {
+        var observer = new RecordingObserver();
+
+        var result = await ExecuteAsync("mutation { blogs(save: { id: 99, name: \"ghost\" }) }", observer);
+
+        result.Errors.Should().BeNullOrEmpty();
+        (await ScalarAsync("SELECT COUNT(*) FROM blogs WHERE id = 99 OR name = 'ghost'")).Should().Be(0L);
+        observer.Seen.Should().BeEmpty("the update matched no row, so nothing was written");
+    }
+
+    [Fact]
+    public async Task Save_DeleteOfARootThatMatchesNoRow_RaisesNoEvent()
+    {
+        var observer = new RecordingObserver();
+
+        var result = await ExecuteAsync("mutation { blogs(save: { id: 99, _op: delete }) }", observer);
+
+        result.Errors.Should().BeNullOrEmpty();
+        observer.Seen.Should().BeEmpty("the delete matched no row, so nothing was written");
+    }
+
     private async Task Exec(string sql)
     {
         await using var cmd = new SqliteCommand(sql, _keepAlive);

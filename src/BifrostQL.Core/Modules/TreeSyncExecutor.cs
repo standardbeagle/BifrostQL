@@ -68,15 +68,34 @@ public sealed class TreeSyncExecutor
         IDictionary<string, object?>? userContext = null,
         IServiceProvider? services = null,
         CancellationToken cancellationToken = default)
+        => (await ExecuteWithRootWriteAsync(
+            operations, connFactory, transformers, model, userContext, services, cancellationToken)).RootId;
+
+    /// <summary>
+    /// <see cref="ExecuteAsync"/>, also reporting what the tree did to the root row: its verb
+    /// and affected-row count, or null when the root wrote no row (an explicit update or delete
+    /// whose key matched nothing, or that a tenant/policy filter scoped away). The save resolver
+    /// notifies write observers from it, so a save that changed nothing at the root raises no
+    /// event.
+    /// </summary>
+    internal async Task<(object? RootId, (MutationType Type, int AffectedRows)? RootWrite)> ExecuteWithRootWriteAsync(
+        IReadOnlyList<TreeSyncOperation> operations,
+        IDbConnFactory connFactory,
+        IMutationTransformers? transformers = null,
+        IDbModel? model = null,
+        IDictionary<string, object?>? userContext = null,
+        IServiceProvider? services = null,
+        CancellationToken cancellationToken = default)
     {
         if (operations.Count == 0)
-            return null;
+            return (null, null);
         GuardNotHistoryTargets(operations, model);
         GuardTreeSize(operations, RootTable(operations));
-        return (await RunInTreeTransactionAsync(connFactory, conn => RunOperationsAsync(
+        var run = await RunInTreeTransactionAsync(connFactory, conn => RunOperationsAsync(
             operations, conn, transaction: null, MutationObserverContext.NewMutationState(),
             connFactory, transformers, model, userContext, services, recordsOperationId: false, cancellationToken),
-            cancellationToken)).RootId;
+            cancellationToken);
+        return (run.RootId, run.RootWrite);
     }
 
     /// <summary>
@@ -209,7 +228,7 @@ public sealed class TreeSyncExecutor
     /// and rollback belong to the scope. A node the approval gate diverts is refused with
     /// <see cref="OperationId.OperationIdExecution.UnsupportedCode"/>.
     /// </summary>
-    internal async Task<object?> ExecuteInScopeAsync(
+    internal async Task<(object? RootId, (MutationType Type, int AffectedRows)? RootWrite)> ExecuteInScopeAsync(
         IReadOnlyList<TreeSyncOperation> operations,
         OperationWriteScope scope,
         IDbConnFactory connFactory,
@@ -220,19 +239,18 @@ public sealed class TreeSyncExecutor
         CancellationToken cancellationToken = default)
     {
         if (operations.Count == 0)
-            return null;
+            return (null, null);
         GuardNotHistoryTargets(operations, model);
         GuardTreeSize(operations, RootTable(operations));
 
-        object? rootId = null;
+        TreeRun run = default;
         await scope.JoinAsync(async (conn, transaction) =>
         {
-            var run = await RunOperationsAsync(
+            run = await RunOperationsAsync(
                 operations, conn, transaction, scope.TransactionState,
                 connFactory, transformers, model, userContext, services, recordsOperationId: true, cancellationToken);
-            rootId = run.RootId;
         });
-        return rootId;
+        return (run.RootId, run.RootWrite);
     }
 
     // RootWrite: the root (depth 0) node's verb and affected rows when it wrote any; null when

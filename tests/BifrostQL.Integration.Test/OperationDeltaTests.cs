@@ -47,6 +47,16 @@ public sealed class OperationDeltaTests : IAsyncLifetime
         INSERT INTO dated SELECT g, 30, DATE '2026-01-01' FROM generate_series(1, 61) g;
         CREATE TRIGGER dated_update_statements AFTER UPDATE ON dated
             REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION count_write();
+        CREATE FUNCTION refuse_dated_staging() RETURNS event_trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() c
+                       JOIN pg_attribute a ON a.attrelid = c.objid
+                       WHERE c.classid = 'pg_class'::regclass AND a.attname = '__c_d') THEN
+                RAISE EXCEPTION 'the test refuses every staging clone of dated';
+            END IF;
+        END $$;
+        CREATE EVENT TRIGGER refuse_dated_staging ON ddl_command_end WHEN TAG IN ('CREATE TABLE AS')
+            EXECUTE FUNCTION refuse_dated_staging();
         """;
 
     private readonly ConcurrentQueue<(string User, bool SawConnection, string? Operation)> _chainRuns = new();
@@ -140,8 +150,9 @@ public sealed class OperationDeltaTests : IAsyncLifetime
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
-        // Text for a date column: binary COPY refuses it and so does the chunked staging INSERT,
-        // so staging fails after the operation has already written row 61.
+        // The event trigger refuses the staging clone of dated (the only table with a staged
+        // __c_d column), so staging fails after the operation has already written row 61. It
+        // fails on the database, whatever values or types the staging load learns to accept.
         var reply = await _host!.PostAsync("""mutation { redateAll }""", "7", "clerk");
 
         PostgresGraphQlHost.AssertNoErrors(reply);
@@ -183,7 +194,7 @@ public sealed class OperationDeltaTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Updates row 61 on its own, then sets the date of rows 1–60 with text values in one delta.
+    /// Updates row 61 on its own, then sets the date of rows 1–60 in one delta.
     /// </summary>
     private sealed class RedateAll : IBifrostOperation
     {
@@ -197,7 +208,7 @@ public sealed class OperationDeltaTests : IAsyncLifetime
             return await context.DeltaAsync("dated", new BifrostDelta
             {
                 Updated = Enumerable.Range(1, 60)
-                    .Select(id => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?> { ["id"] = id, ["d"] = "2026-02-02" }).ToList(),
+                    .Select(id => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?> { ["id"] = id, ["d"] = new DateOnly(2026, 2, 2) }).ToList(),
             });
         }
     }

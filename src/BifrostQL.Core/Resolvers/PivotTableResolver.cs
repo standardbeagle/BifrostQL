@@ -70,7 +70,11 @@ namespace BifrostQL.Core.Resolvers
             var rowKeysArg = context.GetArgument<List<object?>>("rowKeys");
             if (rowKeysArg is not { Count: > 0 })
                 throw new BifrostExecutionError($"Pivot of '{_table.GraphQlName}' requires at least one rowKeys column.");
-            var rowKeyColumns = rowKeysArg.Select(m => ResolveColumn(m, "rowKeys")).ToList();
+            // A row key named twice groups once (the first occurrence is kept), as
+            // <table>Aggregate's groupBy does (GroupedAggregate.GroupColumns).
+            var rowKeyColumns = rowKeysArg.Select(m => ResolveColumn(m, "rowKeys"))
+                .DistinctBy(c => c.DbName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             var pivotColumn = ResolveColumn(context.GetArgument<object?>("pivotColumn"), "pivotColumn");
             var valueColumn = ResolveColumn(context.GetArgument<object?>("valueColumn"), "valueColumn");

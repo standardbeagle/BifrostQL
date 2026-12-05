@@ -35,7 +35,18 @@ namespace BifrostQL.Core.QueryModel
     /// </summary>
     public sealed class GroupedAggregate
     {
-        public required IReadOnlyList<AggregateGroupColumn> GroupColumns { get; init; }
+        /// <summary>
+        /// The group keys, in request order. A column named twice groups once (the first
+        /// occurrence is kept), as a sort token named twice orders once: projected twice
+        /// under one alias, the result set could not be read, and SQL Server refused the
+        /// repeated ORDER BY column.
+        /// </summary>
+        public required IReadOnlyList<AggregateGroupColumn> GroupColumns
+        {
+            get => _groupColumns;
+            init => _groupColumns = value.DistinctBy(g => g.Column.DbName, SqlNameComparer.Instance).ToList();
+        }
+        private readonly IReadOnlyList<AggregateGroupColumn> _groupColumns = Array.Empty<AggregateGroupColumn>();
         public required bool IncludeCount { get; init; }
         public required IReadOnlyList<AggregateValueColumn> ValueColumns { get; init; }
 

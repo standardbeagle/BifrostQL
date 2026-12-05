@@ -71,6 +71,9 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>The wait between passes when there is nothing to drain (tests shorten it).</summary>
         internal TimeSpan PollInterval { get; init; } = DefaultPollInterval;
 
+        /// <summary>The clock the loop waits on between passes (tests inject a fake one).</summary>
+        internal TimeProvider Time { get; init; } = TimeProvider.System;
+
         /// <param name="pathCache">The endpoint cache the GraphQL middleware populates; its
         /// first value carries the resolved <c>model</c> and <c>connFactory</c>.</param>
         /// <param name="sink">The delivery target. Null when no sink is registered — the
@@ -149,7 +152,7 @@ namespace BifrostQL.Core.Modules.Cdc
 
                 try
                 {
-                    await Task.Delay(delay, cancellationToken);
+                    await Task.Delay(delay, Time, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {

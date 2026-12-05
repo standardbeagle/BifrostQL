@@ -638,9 +638,10 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
     {
         // A pass that drained less than a batch means the queue is empty, and the loop waits
         // PollInterval before the next pass. NextDelay returned the 5 s default there instead,
-        // so a shortened PollInterval held only for passes that found no outbox at all. The
-        // second row, written after the first pass, must be delivered within a few poll
-        // intervals, far inside the 5 s the default would wait.
+        // so a shortened PollInterval held only for passes that found no outbox at all.
+        // The loop waits on an injected fake clock: the test reads the wait the loop arms after
+        // the partial-drain pass, then advances exactly PollInterval and expects the second row.
+        // Wall-clock budgets (30 s) only bound a hang; they never decide slow from wrong.
         var cache = new BifrostQL.Core.Schema.PathCache<GraphQL.Inputs>();
         cache.AddLoader("/graphql", () => Task.FromResult(new GraphQL.Inputs(new Dictionary<string, object?>
         {
@@ -656,20 +657,42 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
             (Interlocked.Increment(ref deliveries) == 1 ? first : second).TrySetResult();
             return EventDeliveryResult.Delivered;
         });
+        var poll = TimeSpan.FromMilliseconds(20);
+        var clock = new RecordingClock();
         using var cts = new CancellationTokenSource();
-        var dispatcher = new OutboxDispatcher(cache, sink, jitter: () => 0.0) { PollInterval = TimeSpan.FromMilliseconds(20) };
+        var dispatcher = new OutboxDispatcher(cache, sink, jitter: () => 0.0) { PollInterval = poll, Time = clock };
         var run = dispatcher.RunAsync(cts.Token);
+        try
+        {
+            await first.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var armed = await clock.Armed.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+            armed.Should().Be(poll, "the pass after a partial drain waits PollInterval (20 ms), not the 5 s default");
 
-        await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        await SeedRowAsync(2);
-        var finished = await Task.WhenAny(second.Task, Task.Delay(TimeSpan.FromSeconds(2.5)));
-        var waited = clock.Elapsed;
-        cts.Cancel();
-        await run;
+            await SeedRowAsync(2);
+            clock.Advance(poll);
+            await second.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            deliveries.Should().Be(2, "one PollInterval of clock time runs the pass that delivers the second row");
+        }
+        finally
+        {
+            cts.Cancel();
+            await run;
+        }
+    }
 
-        finished.Should().BeSameAs(second.Task,
-            $"the pass after a partial drain runs PollInterval (20 ms) later, not the 5 s default (waited {waited.TotalMilliseconds:F0} ms)");
+    /// <summary>A fake clock that reports the due time of every timer armed on it, so a test
+    /// reads the wait the dispatcher chose and advances only once it is waiting.</summary>
+    private sealed class RecordingClock : Microsoft.Extensions.Time.Testing.FakeTimeProvider
+    {
+        public global::System.Threading.Channels.Channel<TimeSpan> Armed { get; } =
+            global::System.Threading.Channels.Channel.CreateUnbounded<TimeSpan>();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            Armed.Writer.TryWrite(dueTime);
+            return timer;
+        }
     }
 
     [Fact]

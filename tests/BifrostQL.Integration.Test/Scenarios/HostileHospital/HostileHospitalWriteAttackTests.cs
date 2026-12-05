@@ -81,11 +81,12 @@ public sealed class HostileHospitalWriteAttackTests
             HospitalDoors.ErrorText(u).Should().NotContain("Ada North");
         using (var d = await doors.GraphQlAsync(Attacker, "mutation { patients(delete: { id: 102 }) }"))
             HospitalDoors.ErrorText(d).Should().NotContain("Brook");
+        // A supplied tenant column is overwritten with the caller's tenant, not refused, on GraphQL and RESP alike.
         using (var m = await doors.GraphQlAsync(Attacker, "mutation { patients(update: { id: 107, hospital_id: 1 }) }"))
-            _ = m;
+            HospitalDoors.ErrorText(m).Should().BeEmpty("the tenant column is server-pinned, not refused");
         using (var i = await doors.GraphQlAsync(Attacker,
                    """mutation { patients(insert: { id: 900, hospital_id: 1, ward_id: 10, full_name: "mole", ssn: "000" }) }"""))
-            _ = i;
+            HospitalDoors.ErrorText(i).Should().BeEmpty("the tenant column is server-pinned, not refused");
 
         // RESP: SET, HSET (move), DEL.
         await using (var resp = await doors.RespAsync(Attacker))
@@ -93,7 +94,7 @@ public sealed class HostileHospitalWriteAttackTests
             (await resp.SendAsync("SET", "patients:101", """{"full_name":"pwned-resp"}""")).IsNil.Should().BeTrue("an out-of-scope key affects no row");
             // The tenant column is server-pinned: the HSET is accepted, and the oracle below proves
             // patient 108 is still Mercy Malice's.
-            (await resp.SendAsync("HSET", "patients:108", "hospital_id", "1")).IsError.Should().BeFalse();
+            (await resp.SendAsync("HSET", "patients:108", "hospital_id", "1")).Integer.Should().Be(1, "the row was updated; its tenant was pinned");
             (await resp.SendAsync("DEL", "patients:104")).Integer.Should().Be(0);
         }
 

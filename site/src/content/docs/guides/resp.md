@@ -381,6 +381,14 @@ scope affects zero rows.
 | `MSET <key> <json> [key json …]` | `SET` semantics for many keys: each pair is an **update-only** write (PK from the key, JSON body of non-PK columns). All pairs are validated up front — one malformed pair rejects the whole command with nothing written. A single pair runs as one update intent; multiple pairs are grouped into one batch transaction per table via `ExecuteBatchAsync` (atomic per table, not across tables), and a batch reaching the table's `bulk-batch-threshold` rides the set-based fast path. Unlike Redis's `+OK`, the reply is the integer count of keys that actually updated a row — a missing or scoped-away key is uncounted, indistinguishable from absent. A key repeated in one `MSET` resolves by the table's `batch-duplicate-policy` (default `last-wins`). |
 | `DEL <key> [key …]` | Deletes the addressed rows. Every key is validated up front, so one malformed key rejects the whole command with no partial delete. A single key runs as one delete intent; multiple keys are grouped into one batch transaction per table via `ExecuteBatchAsync` (atomic per table, not across tables). The pipeline decides hard vs soft delete (a table with soft-delete metadata is soft-deleted by its transformer — the adapter never special-cases it). Reply is the integer count of keys that actually deleted a row (a key whose row is missing or out of scope is not counted). |
 
+> **Server-pinned columns.** A `SET`, `HSET` or `MSET` may name the table's
+> `tenant-filter` column, and it is not refused: the pipeline overwrites it with the
+> caller's own tenant, exactly as it does for a GraphQL `update` or `insert` that
+> supplies one (see [Mutation behavior for tenant-owned rows](/BifrostQL/guides/org-model/#mutation-behavior-for-tenant-owned-rows)).
+> The row never moves to another tenant. Because a row was updated, the reply still
+> counts the field: `HSET orders:42 tenant_id other-tenant` answers `(integer) 1` and
+> leaves `tenant_id` as the caller's tenant.
+
 > **Cross-table atomicity.** Multi-key `MSET` and `DEL` commands execute one batch
 > transaction per table. A failure or transformer veto rolls back that table's batch,
 > not batches already committed for other tables in the same command.

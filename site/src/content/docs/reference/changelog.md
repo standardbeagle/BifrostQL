@@ -37,6 +37,7 @@ On `main` after v0.4.34; not yet on NuGet.
 ### Docs
 
 - **The pgwire guide states what Npgsql needs.** It listed Npgsql prepared statements among the clients that work as they are. pgwire is text-format only, and Npgsql asks for binary results and sends typed parameters in binary, both refused with `0A000`. The guide now has an [Npgsql section](/BifrostQL/guides/pgwire/#npgsql-net) with the three settings (`EnableTypeLoading(false)`, `AllResultTypesAreUnknown = true`, `NpgsqlDbType.Unknown` parameters) and a snippet to copy.
+- **The RESP guide says what a write that names the tenant column does.** `SET`, `HSET` and `MSET` may name a table's `tenant-filter` column: it is overwritten with the caller's tenant, not refused, exactly as a GraphQL `update` or `insert` that supplies it, so the row never moves tenant. `HSET` still counts the field in its reply. The guide now says so.
 
 ## 0.4.34 — 2026-12-05 (bug-hunt fixes, schema reload, outbox claims)
 

@@ -212,8 +212,11 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// raises "agtype argument must resolve to a scalar value". format('%s', ...) routes
     /// through the type's output function, which serializes graphid, scalar agtype, and
     /// agtype maps/lists alike (and leaves ordinary types unchanged).
+    /// <para>format renders a NULL argument as an empty string, so NULL is passed through
+    /// explicitly: without the guard every NULL uuid, bytea, enum, date or timestamp read as "".</para>
     /// </remarks>
-    public override string TextCast(string columnExpression) => $"format('%s', {columnExpression})";
+    public override string TextCast(string columnExpression) =>
+        $"CASE WHEN {columnExpression} IS NULL THEN NULL ELSE format('%s', {columnExpression}) END";
 
     /// <inheritdoc />
     /// <remarks>PostgreSQL's <c>ILIKE</c> folds case under the database's locale, so it needs no <c>LOWER()</c>.</remarks>

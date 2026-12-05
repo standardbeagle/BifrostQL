@@ -42,7 +42,7 @@ public sealed class GqlObjectQuerySqlTest
         query.AddSqlParameterized(dbModel, PostgresDialect.Instance, sqls, parameters);
 
         var sql = sqls["edges"].Sql;
-        sql.Should().Contain("format('%s', \"props\") \"props\"");
+        sql.Should().Contain("format('%s', \"props\") END \"props\"");
         sql.Should().NotContain("format('%s', \"name\")");
     }
 
@@ -92,8 +92,8 @@ public sealed class GqlObjectQuerySqlTest
         query.AddSqlParameterized(dbModel, PostgresDialect.Instance, sqls, parameters);
 
         var sql = sqls["hosts"].Sql;
-        sql.Should().Contain("format('%s', \"address\") \"address\"");
-        sql.Should().Contain("format('%s', \"external_id\") \"external_id\"");
+        sql.Should().Contain("format('%s', \"address\") END \"address\"");
+        sql.Should().Contain("format('%s', \"external_id\") END \"external_id\"");
         sql.Should().NotContain("format('%s', \"name\")");
     }
 

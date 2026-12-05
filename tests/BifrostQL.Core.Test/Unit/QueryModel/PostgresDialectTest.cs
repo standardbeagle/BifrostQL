@@ -78,7 +78,7 @@ public sealed class PostgresDialectTest
     {
         // format('%s', ...) — not ::text — so non-scalar agtype (map/list) serializes
         // without raising "agtype argument must resolve to a scalar value".
-        _sut.TextCast("\"properties\"").Should().Be("format('%s', \"properties\")");
+        _sut.TextCast("\"properties\"").Should().Be("CASE WHEN \"properties\" IS NULL THEN NULL ELSE format('%s', \"properties\") END");
     }
 
     [Fact]

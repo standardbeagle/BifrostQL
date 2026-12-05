@@ -348,8 +348,12 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
+            // Count only after the timer is registered with its due time. Counted first, a test
+            // could see the count, Advance, and only then have the timer register, due a whole
+            // backoff after the advanced clock, so the next Advance never fires it.
+            var timer = base.CreateTimer(callback, state, dueTime, period);
             Interlocked.Increment(ref _timers);
-            return base.CreateTimer(callback, state, dueTime, period);
+            return timer;
         }
     }
 

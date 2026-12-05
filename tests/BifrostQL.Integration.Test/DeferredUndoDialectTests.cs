@@ -364,3 +364,39 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
             await _db.DisposeAsync();
     }
 }
+
+/// <summary>
+/// SQL Server has no RETURNING clause, so the change-set store reads its generated id back with
+/// <c>SCOPE_IDENTITY()</c>. A parameterized INSERT runs inside <c>sp_executesql</c>, its own scope,
+/// so that read must share the INSERT's batch: from a second command it returned NULL and every
+/// write to a deferrable table failed with "Deferred change-set store did not return its generated
+/// identity."
+/// </summary>
+public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
+{
+    private TestDatabase? _db;
+
+    protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
+    protected override string TableSchema => "dbo";
+
+    protected override string CreateTablesDdl => """
+        CREATE TABLE clients (id INT PRIMARY KEY, name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, region NVARCHAR(100) NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE undo_history (id INT IDENTITY(1,1) PRIMARY KEY, entity NVARCHAR(256) NOT NULL, entity_id NVARCHAR(512) NOT NULL, op NVARCHAR(16) NOT NULL, actor NVARCHAR(256) NULL, changed_at DATETIME2 NOT NULL, before NVARCHAR(MAX) NULL, after NVARCHAR(MAX) NULL, changed_columns NVARCHAR(MAX) NULL);
+        CREATE TABLE change_sets (id BIGINT IDENTITY(1,1) PRIMARY KEY, state NVARCHAR(32) NOT NULL, undo_window_expires_at DATETIME2 NOT NULL, requester NVARCHAR(256) NULL, tenant NVARCHAR(128) NULL, tables NVARCHAR(MAX) NOT NULL, created_at DATETIME2 NOT NULL, applied_at DATETIME2 NULL, reversed_at DATETIME2 NULL);
+        CREATE TABLE change_set_deltas (id BIGINT IDENTITY(1,1) PRIMARY KEY, change_set_id BIGINT NOT NULL, [table] NVARCHAR(256) NOT NULL, pk NVARCHAR(MAX) NOT NULL, op NVARCHAR(16) NOT NULL, inverse_op NVARCHAR(16) NOT NULL, before_image NVARCHAR(MAX) NULL, after_image NVARCHAR(MAX) NULL, created_at DATETIME2 NOT NULL)
+        """;
+
+    protected override async Task<IDbConnFactory> CreateDatabaseAsync()
+    {
+        _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "undo");
+        return new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
+    }
+
+    protected override async Task DropDatabaseAsync()
+    {
+        if (_db is not null)
+            await _db.DisposeAsync();
+    }
+}

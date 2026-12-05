@@ -198,13 +198,17 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         => string.Equals(left.TableSchema, right.TableSchema, StringComparison.OrdinalIgnoreCase)
            && string.Equals(left.DbName, right.DbName, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Runs the INSERT and reads the generated identity in ONE command, the shape every other
+    /// insert path uses (<c>{insert};SELECT {identity} ID;</c>). SQL Server's
+    /// <c>SCOPE_IDENTITY()</c> is scoped to the batch, and a parameterized command runs inside
+    /// <c>sp_executesql</c>, so a second command read NULL and every write to a deferrable table
+    /// failed on SQL Server.
+    /// </summary>
     private static async ValueTask<object?> InsertAndReadIdentityAsync(
         DbConnection connection, DbTransaction? transaction, string insert, string identity, Dictionary<string, object?> data,
         CancellationToken cancellationToken)
-    {
-        await MutationCommandExecutor.ExecuteNonQuery(connection, transaction, insert, data, cancellationToken: cancellationToken);
-        return await ExecuteScalarAsync(connection, transaction, $"SELECT {identity};", new Dictionary<string, object?>(), cancellationToken);
-    }
+        => await ExecuteScalarAsync(connection, transaction, $"{insert}SELECT {identity} ID;", data, cancellationToken);
 
     private static async ValueTask<object?> ExecuteScalarAsync(
         DbConnection connection, DbTransaction? transaction, string sql, Dictionary<string, object?> data,

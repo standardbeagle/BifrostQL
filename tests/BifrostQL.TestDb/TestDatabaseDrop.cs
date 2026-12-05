@@ -55,9 +55,16 @@ public static class TestDatabaseDrop
         await cmd.ExecuteNonQueryAsync();
     }
 
-    /// <summary>MySQL drops a database with open sessions, so a plain DROP is enough.</summary>
+    /// <summary>
+    /// MySQL drops a database with open sessions, so a plain DROP succeeds. The pools are
+    /// still cleared first, as on the other engines: a dropped database's idle pooled sessions
+    /// otherwise stay connected until the driver's idle timeout, and every runtime of the release
+    /// tier shares one server, so they pile up toward <c>max_connections</c> ("Too many
+    /// connections" on CI). Clearing closes idle sessions only; one in use closes when returned.
+    /// </summary>
     public static async Task MySqlAsync(string masterConnectionString, string databaseName)
     {
+        await MySqlConnection.ClearAllPoolsAsync();
         await using var conn = new MySqlConnection(masterConnectionString);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();

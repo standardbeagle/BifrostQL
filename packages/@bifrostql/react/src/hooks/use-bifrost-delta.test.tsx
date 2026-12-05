@@ -51,12 +51,14 @@ function sentKeys(fetchMock: ReturnType<typeof vi.fn>): string[] {
   );
 }
 
-function setup(queryClient = new QueryClient({
-  defaultOptions: {
-    queries: { retry: false, gcTime: Infinity },
-    mutations: { retry: false },
-  },
-})) {
+function setup(
+  queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: Infinity },
+      mutations: { retry: false },
+    },
+  }),
+) {
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
@@ -64,10 +66,9 @@ function setup(queryClient = new QueryClient({
       </QueryClientProvider>
     );
   }
-  const { result } = renderHook(
-    () => useBifrostDelta(table, { primaryKeys }),
-    { wrapper: Wrapper },
-  );
+  const { result } = renderHook(() => useBifrostDelta(table, { primaryKeys }), {
+    wrapper: Wrapper,
+  });
   return { result, queryClient };
 }
 
@@ -128,19 +129,36 @@ describe('useBifrostDelta', () => {
     expect(next).not.toBe(first);
   });
 
-  it("invalidates the table's queries on this endpoint by default, and no others", async () => {
+  it("invalidates its scope's data queries by default, never another endpoint's or a schema read", async () => {
+    // A table name in invalidateQueries reaches every data query in the provider's scope,
+    // since a query on another table can show this one through a relationship field
+    // (the core client's invalidation rule). Schema-only reads and other endpoints stay.
     const { delta, reply } = wireContract.mixed;
     mockFetch(() => jsonResponse(reply));
     const { result, queryClient } = setup();
     const linesKey = ['bifrost', endpoint, '{ lines { data { note } } }'];
-    const ordersKey = ['bifrost', endpoint, '{ orders { data { id } } }'];
-    queryClient.setQueryData(linesKey, { lines: [] });
-    queryClient.setQueryData(ordersKey, { orders: [] });
+    const ordersKey = [
+      'bifrost',
+      endpoint,
+      '{ orders { data { id lines { note } } } }',
+    ];
+    const schemaKey = ['bifrost', endpoint, '{ _dbSchema { graphQlName } }'];
+    const otherEndpointKey = [
+      'bifrost',
+      'http://other.example/graphql',
+      '{ lines { data { note } } }',
+    ];
+    for (const key of [linesKey, ordersKey, schemaKey, otherEndpointKey])
+      queryClient.setQueryData(key, {});
 
     await settle(result.current.mutateAsync(delta));
 
     expect(queryClient.getQueryState(linesKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(ordersKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(ordersKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(schemaKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(otherEndpointKey)?.isInvalidated).toBe(
+      false,
+    );
   });
 
   it('never sends a row missing a composite-key column', async () => {

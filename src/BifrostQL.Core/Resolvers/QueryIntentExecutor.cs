@@ -89,7 +89,10 @@ public interface IQueryIntentExecutor
     /// Executes a read intent: resolves the endpoint's cached model/connection,
     /// applies all registered filter transformers and column read guards, then
     /// runs the parameterized SQL. Unknown endpoint or table throws; there is no
-    /// fallback.
+    /// fallback. A query built against a model the endpoint no longer serves (a schema
+    /// reload or reset landed after <see cref="GetModelAsync"/>) throws a
+    /// <see cref="BifrostExecutionError"/> with <see cref="QueryIntentExecutor.StaleModelMessage"/>
+    /// rather than run under the replaced model's rules; build the query again and resend it.
     /// </summary>
     Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default);
 }
@@ -104,6 +107,14 @@ public interface IQueryIntentExecutor
 /// </summary>
 public sealed class QueryIntentExecutor : IQueryIntentExecutor
 {
+    /// <summary>
+    /// Client-safe text of a read whose query was built against a model the endpoint replaced
+    /// (a schema reload or reset landed between <see cref="GetModelAsync"/> and
+    /// <see cref="ExecuteAsync"/>). Sending the request again builds it against the current model.
+    /// </summary>
+    public const string StaleModelMessage =
+        "The schema was reloaded while this request ran; send the request again.";
+
     private readonly PathCache<Inputs> _endpoints;
     private readonly IQueryTransformerService _transformerService;
     private readonly IQueryObservers? _observers;
@@ -160,14 +171,28 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
         // model (wrong endpoint, or a stale model after a schema reset). Positive
         // resolve with no fallback — and no caller-supplied name in the error text
         // (finding M31).
+        IDbTable? liveTable;
         var tableFound = intent.HiddenTableAccess is null
-            ? model.TryGetTableFromDbName(query.DbTable.TableSchema, query.DbTable.DbName, out _)
+            ? model.TryGetTableFromDbName(query.DbTable.TableSchema, query.DbTable.DbName, out liveTable)
             : HiddenTableAccess.TryResolve(
-                model, $"{query.DbTable.TableSchema}.{query.DbTable.DbName}", intent.HiddenTableAccess, out _);
+                model, $"{query.DbTable.TableSchema}.{query.DbTable.DbName}", intent.HiddenTableAccess, out liveTable);
         if (!tableFound)
             throw BifrostErrorSink.LookupMiss(
                 "The query intent's table is not part of the endpoint's model.",
                 $"Query intent table miss: '{query.DbTable.DbName}' on endpoint '{intent.Endpoint}'.",
+                nameof(QueryIntentExecutor));
+
+        // One request, one model. The query was built against the model GetModelAsync returned;
+        // a schema reload between that call and this one swapped in a new model, whose tables are
+        // new instances carrying the reloaded metadata. Running the old table under the new model
+        // would apply the OLD table's policy, tenant and soft-delete metadata (the transformers
+        // read query.DbTable) to a request served after a tightening reload, so the stale query is
+        // refused and the caller builds it again against the current model.
+        if (!ReferenceEquals(liveTable, query.DbTable))
+            throw BifrostErrorSink.Sanitized(
+                StaleModelMessage,
+                $"Query intent for '{query.DbTable.TableSchema}.{query.DbTable.DbName}' on endpoint " +
+                $"'{intent.Endpoint}' was built against a model the endpoint no longer serves (schema reload or reset).",
                 nameof(QueryIntentExecutor));
 
         // Engine self-metrics (Prometheus slice-5): resolve the singleton when a scrape surface is

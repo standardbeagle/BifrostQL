@@ -347,7 +347,9 @@ namespace BifrostQL.Core.Resolvers
         /// True when the exception chain holds a driver error whose SQLSTATE says a value could not
         /// be read as its column's type (class 22, the data exceptions a bad input raises). Read from
         /// the SQLSTATE rather than the text, which echoes the value. SQL Server reports no SQLSTATE,
-        /// so its conversion errors stay <c>DATABASE_ERROR</c>.
+        /// so its conversion errors stay <c>DATABASE_ERROR</c>. MySQL refuses a label an
+        /// <c>ENUM</c> or <c>SET</c> column lacks with error 1265 under SQLSTATE <c>01000</c>, so
+        /// that one is read from the server error number.
         /// </summary>
         public static bool IsInvalidValue(Exception? ex)
         {
@@ -355,9 +357,15 @@ namespace BifrostQL.Core.Resolvers
             {
                 if (current is DbException { SqlState: "22P02" or "22007" or "22008" or "22003" })
                     return true;
+                if (current is DbException mySql && mySql.Data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode)
+                    return true;
             }
             return false;
         }
+
+        /// <summary>MySQL error 1265 <c>WARN_DATA_TRUNCATED</c>, an error under strict mode: a value
+        /// the column cannot hold, such as a label its <c>ENUM</c> does not list.</summary>
+        private const int MySqlDataTruncatedErrorCode = 1265;
 
         /// <summary>
         /// PostgreSQL's <c>query_canceled</c>: raised by <c>statement_timeout</c>, and also by a

@@ -3,10 +3,13 @@ import { useCallback, useContext, useRef } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
 import {
   BifrostValidationError,
-  executeGraphQL,
+  executeWithConfig,
   isGraphQLAnswer,
 } from '../utils/graphql-client';
-import { invalidateBifrostQueries } from '../utils/invalidation';
+import {
+  bifrostCacheScope,
+  invalidateBifrostQueries,
+} from '../utils/invalidation';
 import { randomUuid } from '../utils/random-uuid';
 import { loadTableRules } from '../utils/table-schema';
 import {
@@ -128,17 +131,11 @@ export function useBifrostMutation<
       }
       const key = unansweredKey.current ?? randomUuid();
       try {
-        const data = await executeGraphQL<TData>(
-          config.endpoint,
-          { ...config.headers, 'Idempotency-Key': key },
+        const data = await executeWithConfig<TData>(
+          config,
           mutation,
           variables,
-          undefined,
-          config.getToken,
-          {
-            refreshToken: config.refreshToken,
-            onSessionExpired: config.onSessionExpired,
-          },
+          { extraHeaders: { 'Idempotency-Key': key } },
         );
         unansweredKey.current = null;
         return data;
@@ -151,7 +148,7 @@ export function useBifrostMutation<
       if (options.invalidateQueries) {
         invalidateBifrostQueries(
           queryClient,
-          config.endpoint,
+          bifrostCacheScope(config),
           options.invalidateQueries,
         );
       }

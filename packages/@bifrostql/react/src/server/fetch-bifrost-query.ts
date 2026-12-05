@@ -1,12 +1,19 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { executeGraphQL } from '../utils/graphql-client';
-import { bifrostQueryKey } from '../utils/invalidation';
+import {
+  executeWithConfig,
+  type BifrostTransport,
+} from '../utils/graphql-client';
+import { bifrostCacheScope, bifrostQueryKey } from '../utils/invalidation';
 import { buildGraphqlQuery } from '../utils/query-builder';
 import type { PagedResult, QueryOptions } from '../types';
 
 export interface FetchBifrostQueryOptions extends QueryOptions {
   endpoint: string;
   headers?: Record<string, string>;
+  /** Sends the request instead of an HTTP POST to `endpoint`, as `BifrostConfig.transport`. */
+  transport?: BifrostTransport;
+  /** The cache scope the client's provider uses, as `BifrostConfig.cacheScope`. Defaults to `endpoint`. */
+  cacheScope?: string;
   table: string;
   staleTime?: number;
 }
@@ -24,18 +31,29 @@ export async function fetchBifrostQuery<T = unknown>(
   queryClient: QueryClient,
   options: FetchBifrostQueryOptions,
 ): Promise<T> {
-  const { endpoint, headers = {}, table, staleTime, ...queryOptions } = options;
+  const {
+    endpoint,
+    headers = {},
+    transport,
+    cacheScope,
+    table,
+    staleTime,
+    ...queryOptions
+  } = options;
   const { query, variables } = buildGraphqlQuery(table, queryOptions);
-  const queryKey = bifrostQueryKey(endpoint, query, variables);
+  const queryKey = bifrostQueryKey(
+    bifrostCacheScope({ endpoint, cacheScope }),
+    query,
+    variables,
+  );
 
   // The cache stores the raw enveloped response — the same shape useBifrost
   // hydrates from — while the convenience return value is the unwrapped rows.
   await queryClient.prefetchQuery({
     queryKey,
     queryFn: () =>
-      executeGraphQL<{ [key: string]: PagedResult }>(
-        endpoint,
-        headers,
+      executeWithConfig<{ [key: string]: PagedResult }>(
+        { endpoint, headers, transport },
         query,
         variables,
       ),

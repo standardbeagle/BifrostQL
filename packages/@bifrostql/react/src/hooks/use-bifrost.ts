@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useCallback } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
-import { executeGraphQL, defaultRetryDelay } from '../utils/graphql-client';
-import { bifrostQueryKey } from '../utils/invalidation';
+import { executeWithConfig, defaultRetryDelay } from '../utils/graphql-client';
+import { bifrostCacheScope, bifrostQueryKey } from '../utils/invalidation';
 
 /** Options for the {@link useBifrost} hook, forwarded to TanStack Query. */
 export interface UseBifrostOptions {
@@ -80,8 +80,9 @@ export function useBifrost<T = unknown>(
   } = options;
 
   const queryClient = useQueryClient();
+  const scope = bifrostCacheScope(config);
   const queryKey = bifrostQueryKey(
-    config.endpoint,
+    scope,
     query,
     variables,
     queryKeySuffix,
@@ -90,26 +91,15 @@ export function useBifrost<T = unknown>(
   const invalidate = useCallback(
     () =>
       queryClient.invalidateQueries({
-        queryKey: ['bifrost', config.endpoint, query],
+        queryKey: ['bifrost', scope, query],
       }),
-    [queryClient, config.endpoint, query],
+    [queryClient, scope, query],
   );
 
   const result = useQuery<T>({
     queryKey,
     queryFn: ({ signal }) =>
-      executeGraphQL<T>(
-        config.endpoint,
-        config.headers ?? {},
-        query,
-        variables,
-        signal,
-        config.getToken,
-        {
-          refreshToken: config.refreshToken,
-          onSessionExpired: config.onSessionExpired,
-        },
-      ),
+      executeWithConfig<T>(config, query, variables, { signal }),
     enabled,
     // Only forward these when the caller set them. Passing a value
     // unconditionally — even `undefined` — overrides whatever the host

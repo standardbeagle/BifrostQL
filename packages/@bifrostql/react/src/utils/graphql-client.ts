@@ -1,3 +1,4 @@
+import type { BifrostConfig } from '../types';
 import {
   validationCode,
   validationMessage,
@@ -220,54 +221,156 @@ function buildHeaders(
   return merged;
 }
 
+/** One GraphQL request handed to a {@link BifrostTransport}. */
+export interface BifrostTransportRequest {
+  /** The GraphQL document. */
+  query: string;
+  /** The document's variables; an empty object when it has none. */
+  variables: Record<string, unknown>;
+  /**
+   * The request's headers: the config's `headers`, the bearer token from
+   * `getToken` as `Authorization`, and a write's `Idempotency-Key`. A
+   * transport that is not HTTP carries the ones its wire has room for.
+   */
+  headers: Record<string, string>;
+  /** Aborts the request; the transport rejects when it fires. */
+  signal?: AbortSignal;
+}
+
 /**
- * Send one GraphQL request and parse the response.
+ * What a {@link BifrostTransport} got back. react reads it the same way for
+ * every transport:
+ *
+ * - `status` 401 is an auth failure (`BifrostAuthError`, the refresh flow);
+ * - any other `status` outside 200-299 is a failure with no GraphQL answer
+ *   (a plain `Error`; a write repeats its idempotency key on the next call);
+ * - otherwise an `errors` list is the server's GraphQL answer
+ *   (`BifrostGraphQLError`), carried unchanged, `extensions` and all;
+ * - otherwise `data` is the result.
+ *
+ * Leave `status` out when the wire has none (a socket frame). A transport
+ * that cannot reach the server rejects instead of resolving.
+ */
+export interface BifrostTransportResponse {
+  data?: unknown;
+  errors?: GraphQLErrorEntry[];
+  /** The HTTP status, when the wire has one. */
+  status?: number;
+  /** The HTTP status text, used in the error message. */
+  statusText?: string;
+}
+
+/**
+ * Sends one GraphQL request over some wire and resolves with the answer. Set
+ * it as `BifrostConfig.transport` to route every request react makes (hooks,
+ * table reads, exports, schema reads, `useBifrostClient`) somewhere other
+ * than an HTTP POST to `endpoint`, for example a binary WebSocket. react keeps
+ * the token, refresh, error classification and idempotency rules either way.
+ */
+export type BifrostTransport = (
+  request: BifrostTransportRequest,
+) => Promise<BifrostTransportResponse>;
+
+/**
+ * The default transport: an HTTP POST of `{ query, variables }` as JSON to
+ * `endpoint`. `variables` is left out when empty. A non-2xx response is
+ * returned by status alone; its body is not read.
+ */
+function httpTransport(endpoint: string): BifrostTransport {
+  return async ({ query, variables, headers, signal }) => {
+    const body: Record<string, unknown> = { query };
+    if (Object.keys(variables).length > 0) body.variables = variables;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!response.ok) {
+      return { status: response.status, statusText: response.statusText };
+    }
+    const json: GraphQLResponse<unknown> = await response.json();
+    return {
+      status: response.status,
+      data: json.data,
+      errors: json.errors,
+    };
+  };
+}
+
+/**
+ * Read one transport answer.
  *
  * @returns The `data` field on success.
- * @throws {BifrostAuthError} On HTTP `401` or a GraphQL auth error.
+ * @throws {BifrostAuthError} On status `401` or a GraphQL auth error.
  * @throws {BifrostGraphQLError} On any other GraphQL errors.
- * @throws {Error} On other HTTP failures or missing data.
+ * @throws {Error} On other failed statuses or missing data.
  */
-async function sendRequest<T>(
-  endpoint: string,
-  headers: Record<string, string>,
-  body: string,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body,
-    signal,
-  });
-
-  if (response.status === 401) {
-    throw new BifrostAuthError(
-      `BifrostQL request failed: 401 ${response.statusText}`,
-    );
+function readAnswer<T>(answer: BifrostTransportResponse): T {
+  const { status, statusText } = answer;
+  const statusLabel = statusText ? `${status} ${statusText}` : `${status}`;
+  if (status === 401) {
+    throw new BifrostAuthError(`BifrostQL request failed: ${statusLabel}`);
   }
 
-  if (!response.ok) {
-    throw new Error(
-      `BifrostQL request failed: ${response.status} ${response.statusText}`,
-    );
+  if (status !== undefined && (status < 200 || status > 299)) {
+    throw new Error(`BifrostQL request failed: ${statusLabel}`);
   }
 
-  const json: GraphQLResponse<T> = await response.json();
-  if (json.errors) {
-    const error = new BifrostGraphQLError(json.errors);
-    if (json.errors.some(isAuthError)) {
+  if (answer.errors) {
+    const error = new BifrostGraphQLError(answer.errors);
+    if (answer.errors.some(isAuthError)) {
       // The cause marks the failure as a GraphQL answer, not a transport failure.
       throw new BifrostAuthError(error.message, error);
     }
     throw error;
   }
 
-  if (json.data === undefined) {
+  if (answer.data === undefined) {
     throw new Error('BifrostQL response contained no data');
   }
 
-  return json.data;
+  return answer.data as T;
+}
+
+/**
+ * The config fields a request reads: {@link BifrostConfig} or the subset a
+ * caller outside a provider (SSR prefetch) has.
+ */
+export type BifrostRequestConfig = Pick<
+  BifrostConfig,
+  | 'endpoint'
+  | 'headers'
+  | 'getToken'
+  | 'refreshToken'
+  | 'onSessionExpired'
+  | 'transport'
+>;
+
+/**
+ * Run one request with a config's transport (HTTP to `endpoint` when none is
+ * set), headers, token and auth hooks. Every request react makes goes
+ * through here; `extraHeaders` adds per-request headers such as a write's
+ * `Idempotency-Key`.
+ */
+export function executeWithConfig<T>(
+  config: BifrostRequestConfig,
+  query: string,
+  variables?: Record<string, unknown>,
+  options: { signal?: AbortSignal; extraHeaders?: Record<string, string> } = {},
+): Promise<T> {
+  return runRequest<T>(
+    config.transport ?? httpTransport(config.endpoint),
+    { ...config.headers, ...options.extraHeaders },
+    query,
+    variables,
+    options.signal,
+    config.getToken,
+    {
+      refreshToken: config.refreshToken,
+      onSessionExpired: config.onSessionExpired,
+    },
+  );
 }
 
 /**
@@ -316,21 +419,42 @@ export async function executeGraphQL<T>(
   getToken?: () => string | null | Promise<string | null>,
   auth?: BifrostAuthHandlers,
 ): Promise<T> {
-  const requestBody: Record<string, unknown> = { query };
-  if (variables && Object.keys(variables).length > 0) {
-    requestBody.variables = variables;
-  }
-  const body = JSON.stringify(requestBody);
+  return runRequest<T>(
+    httpTransport(endpoint),
+    headers,
+    query,
+    variables,
+    signal,
+    getToken,
+    auth,
+  );
+}
+
+/** Send one request over `transport`, with the token and the one auth retry. */
+async function runRequest<T>(
+  transport: BifrostTransport,
+  headers: Record<string, string>,
+  query: string,
+  variables: Record<string, unknown> | undefined,
+  signal: AbortSignal | undefined,
+  getToken: (() => string | null | Promise<string | null>) | undefined,
+  auth: BifrostAuthHandlers | undefined,
+): Promise<T> {
+  const vars = variables ?? {};
+  const send = async (token: string | null) =>
+    readAnswer<T>(
+      await transport({
+        query,
+        variables: vars,
+        headers: buildHeaders(headers, token),
+        signal,
+      }),
+    );
 
   const token = await resolveToken(getToken);
 
   try {
-    return await sendRequest<T>(
-      endpoint,
-      buildHeaders(headers, token),
-      body,
-      signal,
-    );
+    return await send(token);
   } catch (error) {
     if (!(error instanceof BifrostAuthError)) {
       throw error;
@@ -358,12 +482,7 @@ export async function executeGraphQL<T>(
     }
 
     try {
-      return await sendRequest<T>(
-        endpoint,
-        buildHeaders(headers, refreshedToken),
-        body,
-        signal,
-      );
+      return await send(refreshedToken);
     } catch (retryError) {
       if (retryError instanceof BifrostAuthError) {
         auth.onSessionExpired?.(retryError);

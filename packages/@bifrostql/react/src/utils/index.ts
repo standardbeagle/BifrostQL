@@ -11,7 +11,13 @@ export {
   BifrostGraphQLError,
   BifrostValidationError,
 } from './graphql-client';
-export type { BifrostAuthHandlers, GraphQLErrorEntry } from './graphql-client';
+export type {
+  BifrostAuthHandlers,
+  GraphQLErrorEntry,
+  BifrostTransport,
+  BifrostTransportRequest,
+  BifrostTransportResponse,
+} from './graphql-client';
 export {
   validateRow,
   validateField,

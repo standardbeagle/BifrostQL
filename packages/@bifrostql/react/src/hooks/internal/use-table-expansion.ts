@@ -10,8 +10,8 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import type { QueryKey } from '@tanstack/react-query';
 import { BifrostContext } from '../../components/bifrost-provider';
 import type { BifrostConfig } from '../../types';
-import { executeGraphQL } from '../../utils/graphql-client';
-import { bifrostQueryKey } from '../../utils/invalidation';
+import { executeWithConfig } from '../../utils/graphql-client';
+import { bifrostCacheScope, bifrostQueryKey } from '../../utils/invalidation';
 import type { GraphqlRequest } from '../../utils/query-builder';
 import type { RowKeyColumns } from '../../utils/row-identity';
 import {
@@ -96,17 +96,11 @@ function runChildRead(
   if (!config) {
     throw new Error('useBifrostTable must be used within a BifrostProvider');
   }
-  return executeGraphQL<ChildAnswer>(
-    config.endpoint,
-    config.headers ?? {},
+  return executeWithConfig<ChildAnswer>(
+    config,
     read.request.query,
     read.request.variables,
-    signal,
-    config.getToken,
-    {
-      refreshToken: config.refreshToken,
-      onSessionExpired: config.onSessionExpired,
-    },
+    { signal },
   );
 }
 
@@ -165,14 +159,14 @@ export function useTableExpansion({
     setExpandedRows(new Set());
   }, []);
 
-  const endpoint = bifrostConfig?.endpoint;
+  const scope = bifrostConfig ? bifrostCacheScope(bifrostConfig) : undefined;
 
   const fetchChildDataForRows = useCallback(
     (rows: ReadonlyArray<{ rowId: string; row: Record<string, unknown> }>) => {
-      if (!childQuery || endpoint === undefined) return;
+      if (!childQuery || scope === undefined) return;
       const join = resolveChildJoin(childQuery, rowKey);
       const makeRead = (request: GraphqlRequest): ChildRead => ({
-        queryKey: bifrostQueryKey(endpoint, request.query, request.variables),
+        queryKey: bifrostQueryKey(scope, request.query, request.variables),
         request,
         join,
       });
@@ -252,7 +246,7 @@ export function useTableExpansion({
         return next;
       });
     },
-    [childQuery, endpoint, rowKey, reads, queryClient],
+    [childQuery, scope, rowKey, reads, queryClient],
   );
 
   const fetchChildData = useCallback(

@@ -1,6 +1,6 @@
 import { useCallback, useContext } from 'react';
 import { BifrostContext } from '../../components/bifrost-provider';
-import { executeGraphQL } from '../../utils/graphql-client';
+import { executeWithConfig } from '../../utils/graphql-client';
 import { buildGraphqlQuery } from '../../utils/query-builder';
 import { clientFilterRows, clientSortRows } from '../../utils/table-client-ops';
 import type {
@@ -64,17 +64,11 @@ export function useTableFetchAll({
         sort: serverQuery.sort,
         pagination: { limit: cap + 1 },
       });
-      const answer = await executeGraphQL<Record<string, PagedResult>>(
-        config.endpoint,
-        config.headers ?? {},
+      const answer = await executeWithConfig<Record<string, PagedResult>>(
+        config,
         query,
         variables,
-        signal,
-        config.getToken,
-        {
-          refreshToken: config.refreshToken,
-          onSessionExpired: config.onSessionExpired,
-        },
+        { signal },
       );
       const envelope = answer[table];
       const fetched = (envelope?.data ?? []) as Record<string, unknown>[];

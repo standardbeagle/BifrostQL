@@ -2,7 +2,8 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import type { InfiniteData, QueryKey } from '@tanstack/react-query';
 import { useContext, useCallback } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
-import { executeGraphQL, defaultRetryDelay } from '../utils/graphql-client';
+import { executeWithConfig, defaultRetryDelay } from '../utils/graphql-client';
+import { bifrostCacheScope } from '../utils/invalidation';
 
 /**
  * Options for the {@link useBifrostInfinite} hook.
@@ -111,9 +112,10 @@ export function useBifrostInfinite<TData = unknown, TPageParam = unknown>(
   // keys so the write hooks' invalidation (see `invalidateBifrostQueries`)
   // reaches infinite queries too; the `'infinite'` marker at index 3 can't
   // collide with `useBifrost`'s variables object there.
+  const scope = bifrostCacheScope(config);
   const queryKey: QueryKey = [
     'bifrost',
-    config.endpoint,
+    scope,
     query,
     'infinite',
     initialPageParam,
@@ -124,13 +126,13 @@ export function useBifrostInfinite<TData = unknown, TPageParam = unknown>(
       queryClient.invalidateQueries({
         queryKey: [
           'bifrost',
-          config.endpoint,
+          scope,
           query,
           'infinite',
           initialPageParam,
         ],
       }),
-    [queryClient, config.endpoint, query, initialPageParam],
+    [queryClient, scope, query, initialPageParam],
   );
 
   const result = useInfiniteQuery<
@@ -143,18 +145,7 @@ export function useBifrostInfinite<TData = unknown, TPageParam = unknown>(
     queryKey,
     queryFn: ({ pageParam, signal }) => {
       const variables = buildVariables(pageParam as TPageParam);
-      return executeGraphQL<TData>(
-        config.endpoint,
-        config.headers ?? {},
-        query,
-        variables,
-        signal,
-        config.getToken,
-        {
-          refreshToken: config.refreshToken,
-          onSessionExpired: config.onSessionExpired,
-        },
-      );
+      return executeWithConfig<TData>(config, query, variables, { signal });
     },
     enabled,
     retry,

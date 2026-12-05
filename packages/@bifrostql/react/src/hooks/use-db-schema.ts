@@ -8,6 +8,7 @@ import {
   TABLE_SCHEMA_QUERY,
   type DbSchemaQueryData,
 } from '../utils/table-schema';
+import { bifrostCacheScope } from '../utils/invalidation';
 
 /** Options for {@link useDbSchema}. */
 export interface UseDbSchemaOptions {
@@ -77,6 +78,7 @@ export function useDbSchema(
   const { identity, enabled } = options;
   const config = useContext(BifrostContext);
   const queryClient = useQueryClient();
+  const scope = config ? bifrostCacheScope(config) : undefined;
   const result = useBifrost<DbSchemaQueryData>(DB_SCHEMA_QUERY, undefined, {
     queryKeySuffix: identity ?? '',
     staleTime: Infinity,
@@ -95,11 +97,11 @@ export function useDbSchema(
       // A usePolicy(table) answer for this identity may have been taken from
       // the model just replaced; read it again (from the fresh model).
       queryClient.invalidateQueries({
-        queryKey: ['bifrost', config?.endpoint, TABLE_SCHEMA_QUERY],
+        queryKey: ['bifrost', scope, TABLE_SCHEMA_QUERY],
         predicate: (query) => query.queryKey[4] === (identity ?? ''),
       }),
     );
-  }, [refetch, queryClient, config?.endpoint, identity]);
+  }, [refetch, queryClient, scope, identity]);
   return useMemo(
     () => ({
       tables,

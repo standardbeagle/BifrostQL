@@ -4,7 +4,7 @@ import { BifrostContext } from '../components/bifrost-provider';
 import {
   BifrostGraphQLError,
   BifrostValidationError,
-  executeGraphQL,
+  executeWithConfig,
 } from '../utils/graphql-client';
 import { loadTableRules } from '../utils/table-schema';
 import {
@@ -14,7 +14,10 @@ import {
 } from '../utils/validation';
 import { buildBatchMutation } from '../utils/mutation-builder';
 import type { MutationType } from '../utils/mutation-builder';
-import { invalidateBifrostQueries } from '../utils/invalidation';
+import {
+  bifrostCacheScope,
+  invalidateBifrostQueries,
+} from '../utils/invalidation';
 
 /** A single operation in a batch. */
 export interface BatchOperation {
@@ -417,17 +420,10 @@ export function useBifrostBatch(options: UseBifrostBatchOptions = {}) {
         const { table, query, actions, indices } = batchDocument;
         const settled = position + 1;
         try {
-          const data = await executeGraphQL<Record<string, unknown>>(
-            config.endpoint,
-            config.headers ?? {},
+          const data = await executeWithConfig<Record<string, unknown>>(
+            config,
             query,
             { actions },
-            undefined,
-            config.getToken,
-            {
-              refreshToken: config.refreshToken,
-              onSessionExpired: config.onSessionExpired,
-            },
           );
           const affected = data[`${table}_batch`];
           if (typeof affected !== 'number') {
@@ -476,7 +472,7 @@ export function useBifrostBatch(options: UseBifrostBatchOptions = {}) {
       if (!committed) return;
       invalidateBifrostQueries(
         queryClient,
-        config.endpoint,
+        bifrostCacheScope(config),
         options.invalidateQueries,
       );
     },

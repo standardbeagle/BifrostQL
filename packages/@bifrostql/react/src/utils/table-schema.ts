@@ -5,8 +5,8 @@ import type {
   GrantsProjection,
 } from '@bifrostql/types';
 import type { BifrostConfig } from '../types';
-import { executeGraphQL } from './graphql-client';
-import { bifrostQueryKey } from './invalidation';
+import { executeWithConfig } from './graphql-client';
+import { bifrostCacheScope, bifrostQueryKey } from './invalidation';
 import {
   COLUMN_RULE_FIELDS,
   type ColumnRules,
@@ -61,48 +61,37 @@ export interface DbSchemaQueryData {
 }
 
 /** The cache key of the full model for an identity, as `useDbSchema` reads it. */
-export function dbSchemaQueryKey(endpoint: string, identity?: string) {
-  return bifrostQueryKey(endpoint, DB_SCHEMA_QUERY, undefined, identity ?? '');
+export function dbSchemaQueryKey(scope: string, identity?: string) {
+  return bifrostQueryKey(scope, DB_SCHEMA_QUERY, undefined, identity ?? '');
 }
 
 /** The cache key of the grants read for an identity, as `usePolicy()` reads it. */
-export function grantsQueryKey(endpoint: string, identity?: string) {
-  return bifrostQueryKey(endpoint, GRANTS_QUERY, undefined, identity ?? '');
+export function grantsQueryKey(scope: string, identity?: string) {
+  return bifrostQueryKey(scope, GRANTS_QUERY, undefined, identity ?? '');
 }
 
 /** The cache key of a table's policy-and-rules read, as `usePolicy(table)` reads it. */
 export function tableSchemaQueryKey(
-  endpoint: string,
+  scope: string,
   table: string,
   identity?: string,
 ) {
   return bifrostQueryKey(
-    endpoint,
+    scope,
     TABLE_SCHEMA_QUERY,
     { table },
     identity ?? '',
   );
 }
 
-/** One request with the provider's headers and auth hooks. */
+/** One request through the provider's transport, headers and auth hooks. */
 export function runSchemaQuery<T>(
   config: BifrostConfig,
   query: string,
   variables?: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<T> {
-  return executeGraphQL<T>(
-    config.endpoint,
-    config.headers ?? {},
-    query,
-    variables,
-    signal,
-    config.getToken,
-    {
-      refreshToken: config.refreshToken,
-      onSessionExpired: config.onSessionExpired,
-    },
-  );
+  return executeWithConfig<T>(config, query, variables, { signal });
 }
 
 /** Whether the full model for this identity is in the cache (loaded, loading or failed). */
@@ -113,7 +102,7 @@ function hasDbSchemaEntry(
 ): boolean {
   return (
     queryClient.getQueryCache().find({
-      queryKey: dbSchemaQueryKey(config.endpoint, identity),
+      queryKey: dbSchemaQueryKey(bifrostCacheScope(config), identity),
       exact: true,
     }) !== undefined
   );
@@ -146,7 +135,7 @@ export async function fetchTableSchema(
   }
   const [model, grants] = await Promise.all([
     queryClient.fetchQuery<DbSchemaQueryData>({
-      queryKey: dbSchemaQueryKey(config.endpoint, identity),
+      queryKey: dbSchemaQueryKey(bifrostCacheScope(config), identity),
       queryFn: ({ signal: own }) =>
         runSchemaQuery<DbSchemaQueryData>(
           config,
@@ -157,7 +146,7 @@ export async function fetchTableSchema(
       staleTime: Infinity,
     }),
     queryClient.fetchQuery<GrantsQueryData>({
-      queryKey: grantsQueryKey(config.endpoint, identity),
+      queryKey: grantsQueryKey(bifrostCacheScope(config), identity),
       queryFn: ({ signal: own }) =>
         runSchemaQuery<GrantsQueryData>(config, GRANTS_QUERY, undefined, own),
       staleTime: Infinity,
@@ -185,11 +174,11 @@ export async function markTableSchemaSourcesStale(
   if (!hasDbSchemaEntry(queryClient, config, identity)) return;
   await Promise.all([
     queryClient.invalidateQueries(
-      { queryKey: dbSchemaQueryKey(config.endpoint, identity), exact: true },
+      { queryKey: dbSchemaQueryKey(bifrostCacheScope(config), identity), exact: true },
       { cancelRefetch: false },
     ),
     queryClient.invalidateQueries(
-      { queryKey: grantsQueryKey(config.endpoint, identity), exact: true },
+      { queryKey: grantsQueryKey(bifrostCacheScope(config), identity), exact: true },
       { cancelRefetch: false },
     ),
   ]);
@@ -220,14 +209,14 @@ export async function loadTableRules(
   identity?: string,
 ): Promise<TableRules | undefined> {
   try {
-    const tableKey = tableSchemaQueryKey(config.endpoint, table, identity);
+    const tableKey = tableSchemaQueryKey(bifrostCacheScope(config), table, identity);
     if (
       queryClient.getQueryData(tableKey) === undefined &&
       hasDbSchemaEntry(queryClient, config, identity)
     ) {
       // Rules only: no grants read for a write that is waiting.
       const model = await queryClient.fetchQuery<DbSchemaQueryData>({
-        queryKey: dbSchemaQueryKey(config.endpoint, identity),
+        queryKey: dbSchemaQueryKey(bifrostCacheScope(config), identity),
         queryFn: ({ signal }) =>
           runSchemaQuery<DbSchemaQueryData>(
             config,

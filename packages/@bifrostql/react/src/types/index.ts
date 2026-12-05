@@ -1,3 +1,5 @@
+import type { BifrostTransport } from '../utils/graphql-client';
+
 /** Default TanStack Query options applied to all queries within a {@link BifrostProvider}. */
 export interface BifrostDefaultQueryOptions {
   /** Number of retry attempts for failed queries, or `false` to disable retries. */
@@ -21,8 +23,27 @@ export interface BifrostDefaultQueryOptions {
  * ```
  */
 export interface BifrostConfig {
-  /** The URL of the BifrostQL GraphQL endpoint. */
+  /**
+   * The URL of the BifrostQL GraphQL endpoint. Requests POST here unless
+   * {@link transport} is set; subscriptions always use it.
+   */
   endpoint: string;
+  /**
+   * Sends every GraphQL request react makes instead of an HTTP POST to
+   * {@link endpoint}: queries, writes, table reads, exports, schema reads
+   * and `useBifrostClient`. react still adds the headers and token, runs the
+   * refresh flow and classifies the answer, so a transport only moves bytes.
+   * See {@link BifrostTransport}.
+   */
+  transport?: BifrostTransport;
+  /**
+   * Names this provider's share of the query cache: every key is
+   * `['bifrost', cacheScope, …]`, and the write hooks invalidate only inside
+   * it. Defaults to {@link endpoint}. Set it when a {@link transport}
+   * reaches a server the endpoint URL does not name, so two providers on one
+   * `QueryClient` never serve each other's rows.
+   */
+  cacheScope?: string;
   /** Static HTTP headers sent with every request. */
   headers?: Record<string, string>;
   /**

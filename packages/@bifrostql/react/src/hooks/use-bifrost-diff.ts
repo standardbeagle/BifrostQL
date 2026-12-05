@@ -3,14 +3,17 @@ import { useContext, useRef, useCallback } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
 import {
   BifrostValidationError,
-  executeGraphQL,
+  executeWithConfig,
 } from '../utils/graphql-client';
 import { loadTableRules } from '../utils/table-schema';
 import { validateRow, type TableRules } from '../utils/validation';
 import { buildUpdateMutation } from '../utils/mutation-builder';
 import { diff, detectConflicts } from '../utils/diff-engine';
 import type { DiffStrategy, DiffResult } from '../utils/diff-engine';
-import { invalidateBifrostQueries } from '../utils/invalidation';
+import {
+  bifrostCacheScope,
+  invalidateBifrostQueries,
+} from '../utils/invalidation';
 import {
   resolveRowKey,
   rowIdentity,
@@ -192,24 +195,13 @@ export function useBifrostDiff(options: UseBifrostDiffOptions) {
       }
       const gql = buildUpdateMutation(table);
 
-      return executeGraphQL(
-        config.endpoint,
-        config.headers ?? {},
-        gql,
-        { detail },
-        undefined,
-        config.getToken,
-        {
-          refreshToken: config.refreshToken,
-          onSessionExpired: config.onSessionExpired,
-        },
-      );
+      return executeWithConfig(config, gql, { detail });
     },
     onSuccess: (data) => {
       if (options.invalidateQueries) {
         invalidateBifrostQueries(
           queryClient,
-          config.endpoint,
+          bifrostCacheScope(config),
           options.invalidateQueries,
         );
       }

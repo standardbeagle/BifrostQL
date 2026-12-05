@@ -68,6 +68,24 @@ the call-site update it requires.
 
 ### Added
 
+- **`BifrostConfig.transport`: one seam for every request.** Set it to a
+  `BifrostTransport`, `({ query, variables, headers, signal }) =>
+  Promise<{ data?, errors?, status?, statusText? }>`, and every GraphQL
+  request react makes uses it instead of an HTTP POST to `endpoint`:
+  `useBifrost`, the write hooks, `useBifrostInfinite`, `useBifrostTable`'s
+  page, export and child reads, the `_dbSchema` rule read and
+  `fetchBifrostQuery` (which takes `transport` too). react still adds the
+  headers, token and `Idempotency-Key`, runs the refresh flow and classifies
+  the answer: status 401 is auth, another non-2xx status is a failure with
+  no answer, an `errors` list becomes a `BifrostGraphQLError` with each
+  entry (and its `extensions.code`) unchanged. Subscriptions still use
+  `endpoint`. The types `BifrostTransport`, `BifrostTransportRequest` and
+  `BifrostTransportResponse` are exported.
+- **`BifrostConfig.cacheScope`** names the provider's share of the query
+  cache (`['bifrost', cacheScope, …]`) and of the write hooks'
+  invalidation. It defaults to `endpoint`, so keys are unchanged unless you
+  set it. `fetchBifrostQuery` takes `cacheScope` to prefetch under the same
+  keys.
 - **`randomUuid()`**: a v4 UUID on every runtime. It uses
   `crypto.randomUUID` when present, else `crypto.getRandomValues` (which
   also works on a non-secure origin), else a `Math.random` id with a

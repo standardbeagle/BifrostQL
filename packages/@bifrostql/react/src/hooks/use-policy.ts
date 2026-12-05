@@ -12,6 +12,7 @@ import {
   type GrantsQueryData,
   type TableSchemaQueryData,
 } from '../utils/table-schema';
+import { bifrostCacheScope } from '../utils/invalidation';
 import type { TableRules } from '../utils/validation';
 
 /** Options for {@link usePolicy}. */
@@ -93,8 +94,8 @@ export function usePolicy(
   const queryClient = useQueryClient();
   const result = useQuery<TableSchemaQueryData | GrantsQueryData>({
     queryKey: tableGraphQlName
-      ? tableSchemaQueryKey(config.endpoint, tableGraphQlName, identity)
-      : grantsQueryKey(config.endpoint, identity),
+      ? tableSchemaQueryKey(bifrostCacheScope(config), tableGraphQlName, identity)
+      : grantsQueryKey(bifrostCacheScope(config), identity),
     queryFn: ({ signal }) =>
       tableGraphQlName
         ? fetchTableSchema(

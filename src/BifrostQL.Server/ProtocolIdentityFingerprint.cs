@@ -18,9 +18,24 @@ namespace BifrostQL.Server
     /// string <c>"[a,b]"</c> render differently. Opaque entries (the <c>ClaimsPrincipal</c>,
     /// arbitrary objects) are left out, so one principal's fingerprint is stable across
     /// requests.</para>
+    ///
+    /// <para>The per-issuance JWT claims (<c>exp</c>, <c>iat</c>, <c>nbf</c>, <c>jti</c>) are
+    /// left out too. The bearer path projects every raw claim into the user context, and those
+    /// four differ on every token one principal is issued, so with them a client whose access
+    /// token was refreshed (or that mints one per call) had every continuation token refused
+    /// as another caller's. They describe the token, not who holds it.</para>
     /// </summary>
     internal static class ProtocolIdentityFingerprint
     {
+        /// <summary>
+        /// RFC 7519 claims that describe one issued token (its lifetime and its unique id) rather
+        /// than the principal. Matched case-insensitively, like the user context's own keys.
+        /// </summary>
+        private static readonly HashSet<string> PerIssuanceClaims = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "exp", "iat", "nbf", "jti",
+        };
+
         /// <summary>Hex SHA-256 of the canonical identity; null hashes as its own sentinel.</summary>
         public static string Of(IDictionary<string, object?>? userContext)
         {
@@ -30,6 +45,8 @@ namespace BifrostQL.Server
             var parts = new List<string>(userContext.Count);
             foreach (var entry in userContext)
             {
+                if (PerIssuanceClaims.Contains(entry.Key))
+                    continue;
                 var rendered = RenderClaim(entry.Value);
                 if (rendered is not null)
                     parts.Add(Prefixed(entry.Key) + "=" + rendered);

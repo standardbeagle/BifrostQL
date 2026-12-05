@@ -436,6 +436,22 @@ Checks run at four points in the lifecycle:
 4. **First `tools/call`:** validates `include[].filter` operators and operator
    value shapes (`QueryToolCompiler.CompileFilter`).
 
+After the endpoint's model changes, the model checks from stage 1 run again:
+
+- **Schema reload** (`POST /_schema-reload`, `schema-reload-channel`,
+  `IBifrostSchemaReloader`): the reload runs the stage 1 model checks on the new
+  model before swapping it in. A model that host start would have refused fails
+  the reload the same way. The host logs the mismatch as a server error, the
+  reload reports a failure, and the previous model, which the tools match, keeps
+  serving.
+- **Schema reset** (`ResetSchema`, the desktop UI switching connection): the next
+  model loads without a reload, so no check refuses it. Before each list and
+  call, each tool is checked against the model being served (once per model). A
+  tool the model breaks is left out of `tools/list` and logged at Warning with
+  the mismatch. A call to it answers a tool error, "Tool '<name>' is
+  unavailable: the current schema no longer has a table, column or relation it
+  declares. The server log names the mismatch." The other tools keep serving.
+
 ## Complete example
 
 A complete `mcp-tools.json` combining a detail-gated read tool and a confirmed

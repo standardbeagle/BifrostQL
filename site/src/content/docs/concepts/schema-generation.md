@@ -152,6 +152,7 @@ A reload reads the schema again and builds the new model, its metadata, the prof
 - Every front door uses the new model from its next request, including open sessions: the next GraphQL request or binary WebSocket message, the next pgwire statement, RESP command, LDAP search or MCP tool call.
 - A reload that fails keeps the old model. The host keeps serving it, logs the cause as a server error, and reports the failure to whoever asked for the reload.
 - Every profile that has served a request is rebuilt against the new schema before the swap. If the migration breaks one (its metadata names a dropped column, say), the reload fails and nothing changes.
+- Declarative MCP tools (`AddBifrostMcpTools`) are checked against the new model before the swap, with the same checks host start runs. If the migration breaks a tool, the reload fails and nothing changes. See [Validation stages](/BifrostQL/reference/mcp-declarative-tools/#validation-stages).
 - A schema read that collides with DDL still running can fail; on SQL Server it can be chosen as a deadlock victim. That is a failed reload: it is not retried, and the old model stays. Reload again once the migration has finished.
 
 ### Triggers

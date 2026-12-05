@@ -1,18 +1,38 @@
 using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Server.SchemaReload;
 using Microsoft.Extensions.Hosting;
 
 namespace BifrostQL.Mcp
 {
+    /// <summary>
+    /// Checks the declarative tool document against the endpoint's model: at host start (a
+    /// mismatch refuses to start) and before every schema reload swaps a new model in (a mismatch
+    /// fails that reload the same way, and the previous model, which the tools match, stays).
+    /// </summary>
     public sealed class DeclarativeToolDocumentValidator(
         DeclarativeToolDocumentProvider documents,
-        IQueryIntentExecutor executor) : IHostedService
+        IQueryIntentExecutor executor) : IHostedService, ISchemaReloadCheck
     {
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             var document = await documents.GetAsync(cancellationToken);
             var model = await executor.GetModelAsync();
+            ThrowIfInvalid(document, model);
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        /// <summary>
+        /// Startup validates the one model <c>GetModelAsync()</c> resolves, which exists only on a
+        /// single-endpoint host, so the reload of that endpoint is the one a reload check sees.
+        /// </summary>
+        async Task ISchemaReloadCheck.CheckAsync(string endpoint, IDbModel model, CancellationToken cancellationToken)
+            => ThrowIfInvalid(await documents.GetAsync(cancellationToken), model);
+
+        private static void ThrowIfInvalid(DeclarativeToolDocument document, IDbModel model)
+        {
             var errors = Validate(document, model);
             if (errors.Count != 0)
                 throw new InvalidOperationException(
@@ -20,13 +40,19 @@ namespace BifrostQL.Mcp
                     string.Join(Environment.NewLine, errors.Select(error => $"- {error}")));
         }
 
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
         public static IReadOnlyList<string> Validate(DeclarativeToolDocument document, IDbModel model)
         {
             var errors = new List<string>();
             foreach (var tool in document.Tools)
                 ValidateTool(tool, model, errors);
+            return errors;
+        }
+
+        /// <summary>The problems <paramref name="tool"/> has against <paramref name="model"/>; empty when it matches.</summary>
+        internal static IReadOnlyList<string> Validate(DeclarativeToolDefinition tool, IDbModel model)
+        {
+            var errors = new List<string>();
+            ValidateTool(tool, model, errors);
             return errors;
         }
 

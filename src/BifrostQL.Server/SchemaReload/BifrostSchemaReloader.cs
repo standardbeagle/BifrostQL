@@ -37,10 +37,14 @@ namespace BifrostQL.Server.SchemaReload
         private readonly ConcurrentDictionary<string, SchemaReloadCoalescer> _coalescers = new(StringComparer.Ordinal);
         private int _reloadsStarted;
 
+        private readonly Func<IEnumerable<ISchemaReloadCheck>> _checks;
+
         public BifrostSchemaReloader(
             PathCache<Inputs> endpoints, BifrostSchemaReloadOptions? options = null,
-            TimeProvider? time = null, ILoggerFactory? loggerFactory = null)
+            TimeProvider? time = null, ILoggerFactory? loggerFactory = null,
+            Func<IEnumerable<ISchemaReloadCheck>>? checks = null)
         {
+            _checks = checks ?? (() => Array.Empty<ISchemaReloadCheck>());
             _endpoints = endpoints ?? throw new ArgumentNullException(nameof(endpoints));
             _options = options ?? new BifrostSchemaReloadOptions();
             _time = time ?? TimeProvider.System;
@@ -88,7 +92,8 @@ namespace BifrostQL.Server.SchemaReload
             var previousHash = HashOf(path);
             try
             {
-                var fresh = await _endpoints.ReloadAsync(path, PrepareAsync).ConfigureAwait(false);
+                var fresh = await _endpoints.ReloadAsync(path, (previous, next) => PrepareAsync(path, previous, next))
+                    .ConfigureAwait(false);
                 var hash = ModelOf(fresh) is { } model ? SchemaIdentity.Of(model) : null;
                 _logger?.LogInformation(
                     "Schema reloaded for endpoint {Endpoint}: {SchemaHash} (was {PreviousHash}).",
@@ -140,8 +145,11 @@ namespace BifrostQL.Server.SchemaReload
         /// profiles serving traffic, so a profile the new schema breaks (its metadata names a
         /// dropped column, say) fails the reload instead of failing every request after it.
         /// Profiles never requested stay lazy, as on a first load.
+        /// <para>Then every registered <see cref="ISchemaReloadCheck"/> runs on the new model: a
+        /// component whose startup check would have refused this model (a declarative MCP tool
+        /// naming a dropped column) fails the reload the same way, before the swap.</para>
         /// </summary>
-        private static Task PrepareAsync(Inputs? previous, Inputs fresh)
+        private async Task PrepareAsync(string path, Inputs? previous, Inputs fresh)
         {
             if (fresh.TryGetValue(ProfileModelCacheKey, out var freshValue) && freshValue is ProfileModelCache freshCache
                 && previous is not null
@@ -150,7 +158,9 @@ namespace BifrostQL.Server.SchemaReload
                 foreach (var profile in oldCache.BuiltProfileNames)
                     freshCache.Prebuild(profile);
             }
-            return Task.CompletedTask;
+            if (ModelOf(fresh) is { } model)
+                foreach (var check in _checks())
+                    await check.CheckAsync(path, model, CancellationToken.None).ConfigureAwait(false);
         }
 
         private const string ProfileModelCacheKey = "profileModelCache";

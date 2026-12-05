@@ -254,7 +254,10 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<PathCache<GraphQL.Inputs>>(),
                 sp.GetRequiredService<SchemaReload.BifrostSchemaReloadOptions>(),
                 sp.GetService<TimeProvider>(),
-                sp.GetService<ILoggerFactory>()));
+                sp.GetService<ILoggerFactory>(),
+                // Resolved per reload, not here: a check may depend on services that depend on
+                // the reloader.
+                () => sp.GetServices<SchemaReload.ISchemaReloadCheck>()));
             services.TryAddSingleton(sp => new SchemaReload.SchemaReloadChannelListener(
                 sp.GetRequiredService<PathCache<GraphQL.Inputs>>(),
                 sp.GetRequiredService<SchemaReload.IBifrostSchemaReloader>(),

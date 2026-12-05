@@ -326,6 +326,10 @@ namespace BifrostQL.Mcp
             var model = await executor.GetModelAsync(endpoint);
             foreach (var definition in declarativeTools.Tools)
             {
+                // A tool the current model breaks (loaded after a reset, which no startup or reload
+                // check saw) is withheld, not allowed to fail the list for every other tool.
+                if (!DeclarativeToolAvailability.IsAvailable(definition, model))
+                    continue;
                 if (definition.IsMutation)
                 {
                     // Declared write tools are listed ONLY when the write surface is active,
@@ -622,6 +626,13 @@ namespace BifrostQL.Mcp
             // same funnel as every other op class. The gate check above already refused any
             // role-gated declarative tool the caller may not see.
             var declarative = declarativeTools?.Tools.FirstOrDefault(tool => tool.Name == parameters.Name);
+            if (declarative is { IsMutation: true } && !writesActive)
+                return DisabledWriteSurfaceResult(parameters.Name);
+            // One model for the check and the run: a reload between them could not slip a model
+            // the check never saw under the call.
+            var declarativeModel = declarative is null ? null : await executor.GetModelAsync(endpoint);
+            if (declarative is not null && !DeclarativeToolAvailability.IsAvailable(declarative, declarativeModel!))
+                return ErrorResult(DeclarativeToolAvailability.UnavailableMessage(declarative.Name));
             if (declarative is { IsMutation: true })
             {
                 // ENABLE GATE FIRST — before any param validation, model lookup, or intent
@@ -639,12 +650,11 @@ namespace BifrostQL.Mcp
             }
             if (declarative is not null)
             {
-                var declarativeModel = await executor.GetModelAsync(endpoint);
                 IReadOnlyDictionary<string, JsonElement> arguments = parameters.Arguments is null
                     ? new Dictionary<string, JsonElement>()
                     : new Dictionary<string, JsonElement>(parameters.Arguments);
                 return StructuredResult(await DeclarativeToolSurface.ExecuteAsync(
-                    declarative, declarativeModel, executor, endpoint,
+                    declarative, declarativeModel!, executor, endpoint,
                     arguments, await userContextProvider(cancellationToken), cancellationToken));
             }
 

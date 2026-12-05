@@ -1,3 +1,4 @@
+using BifrostQL.Server.SchemaReload;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -40,6 +41,10 @@ namespace BifrostQL.Mcp
             services.AddSingleton<DeclarativeToolDocumentProvider>();
             services.AddSingleton<DeclarativeToolDocumentValidator>();
             services.AddSingleton<IHostedService>(provider =>
+                provider.GetRequiredService<DeclarativeToolDocumentValidator>());
+            // A schema reload runs the same check before its swap: a model startup would have
+            // refused fails the reload, and the model the tools match stays.
+            services.AddSingleton<ISchemaReloadCheck>(provider =>
                 provider.GetRequiredService<DeclarativeToolDocumentValidator>());
             return services;
         }

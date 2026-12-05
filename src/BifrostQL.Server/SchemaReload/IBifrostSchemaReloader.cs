@@ -1,3 +1,5 @@
+using BifrostQL.Core.Model;
+
 namespace BifrostQL.Server.SchemaReload
 {
     /// <summary>
@@ -26,6 +28,18 @@ namespace BifrostQL.Server.SchemaReload
         /// <param name="cancellationToken">Abandons this caller's wait only, never the reload.</param>
         /// <exception cref="ArgumentException">The endpoint is unknown, or null with several registered.</exception>
         Task<SchemaReloadResult> ReloadAsync(string? endpoint = null, CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
+    /// A startup check that a schema reload must pass too: a component that validates its own
+    /// configuration against the model when the host starts (and refuses to start on a mismatch)
+    /// registers one, so a reload that would have failed that startup check fails the same way
+    /// before the swap and keeps the old model. Throw to fail the reload; the message goes to the
+    /// server log only.
+    /// </summary>
+    internal interface ISchemaReloadCheck
+    {
+        Task CheckAsync(string endpoint, IDbModel model, CancellationToken cancellationToken);
     }
 
     /// <summary>The outcome of one schema reload.</summary>

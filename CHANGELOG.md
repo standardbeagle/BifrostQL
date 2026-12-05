@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.39 | 2026-12-05 | pending |
+| v0.4.39 | 2026-12-05 | 0.4.904 |
 | v0.4.38 | 2026-12-05 | not published (release tests failed) |
 | v0.4.37 | 2026-12-05 | not published (release tests failed) |
 | v0.4.36 | 2026-12-05 | not published (release tests failed) |
@@ -52,7 +52,7 @@ On `main` after v0.4.39; not yet on NuGet.
 
 ## 0.4.39 — 2026-12-05 (scenario-suite fixes, X-10, typed wire forms)
 
-Tag `v0.4.39` · NuGet build pending (recorded once the tag's publish finishes) · npm `@bifrostql/react` and `@bifrostql/types` at the same version. Tags `v0.4.35` to `v0.4.38` failed their release tests on CI (test-side races and MySQL connection exhaustion, fixed here) and published nothing; their changes are here.
+Tag `v0.4.39` · NuGet `0.4.904` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.904`. Tags `v0.4.35` to `v0.4.38` failed their release tests on CI (test-side races and MySQL connection exhaustion, fixed here) and published nothing; their changes are here.
 
 ### Breaking
 

@@ -35,7 +35,7 @@ public sealed class SaveTreeBuilder
     public IReadOnlyList<TreeSyncOperation> BuildOperations(IDbTable table, Dictionary<string, object?> tree)
     {
         var operations = new List<TreeSyncOperation>();
-        WalkNode(table, tree, depth: 0, parentLink: null, parentKnownId: null, parentInstanceId: null, operations);
+        WalkNode(table, tree, depth: 0, parentLink: null, parentKnown: null, parentInstanceId: null, operations);
         return TreeSyncEngine.OrderOperations(operations);
     }
 
@@ -44,7 +44,7 @@ public sealed class SaveTreeBuilder
         Dictionary<string, object?> node,
         int depth,
         TableLinkDto? parentLink,
-        object? parentKnownId,
+        IReadOnlyDictionary<string, object?>? parentKnown,
         string? parentInstanceId,
         List<TreeSyncOperation> operations)
     {
@@ -93,13 +93,13 @@ public sealed class SaveTreeBuilder
             }
             default:
                 thisInstanceId = TreeSyncEngine.AddInsertOperation(
-                    table, scalar, parentLink, parentKnownId, parentInstanceId, depth, operations);
+                    table, scalar, parentLink, parentKnown, parentInstanceId, depth, operations);
                 break;
         }
 
-        // The PK to hand down: an inserted parent has none yet (children defer their FK
-        // to this instance); an updated/deleted parent's key is known.
-        var thisKnownId = TreeSyncEngine.GetSingleKeyValue(table, scalar);
+        // The values to hand down: an inserted parent's row as built (a generated key is not
+        // known yet, so children defer to this instance); an updated/deleted parent's own.
+        var thisKnown = TreeSyncEngine.KnownValues(thisInstanceId != null ? operations[^1].Data : scalar, null);
 
         foreach (var multiLink in table.MultiLinks)
         {
@@ -107,7 +107,7 @@ public sealed class SaveTreeBuilder
             if (children == null)
                 continue;
             foreach (var child in children)
-                WalkNode(multiLink.Value.ChildTable, child, depth + 1, multiLink.Value, thisKnownId, thisInstanceId, operations);
+                WalkNode(multiLink.Value.ChildTable, child, depth + 1, multiLink.Value, thisKnown, thisInstanceId, operations);
         }
     }
 

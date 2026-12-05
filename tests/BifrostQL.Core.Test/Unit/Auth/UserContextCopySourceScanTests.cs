@@ -79,7 +79,6 @@ public sealed class UserContextCopySourceScanTests
         ["BifrostQL.Core/Modules/ConcurrencyMutationTransformer.cs|data"] = 2,
         ["BifrostQL.Core/Modules/EnumValueMutationTransformer.cs|data"] = 1,
         ["BifrostQL.Core/Modules/SoftDeleteMutationTransformer.cs|data"] = 1,
-        ["BifrostQL.Core/Modules/TreeSyncEngine.cs|scalarData"] = 1,
         ["BifrostQL.Core/Modules/Cdc/DeferredOutboxReleaseEngine.cs|values"] = 1,
         ["BifrostQL.Server/Ldap/LdapSearchExecutor.cs|kv => kv.Key, kv => kv.Value"] = 1,
     };

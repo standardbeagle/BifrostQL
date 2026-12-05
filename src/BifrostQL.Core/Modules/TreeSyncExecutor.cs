@@ -321,6 +321,12 @@ public sealed class TreeSyncExecutor
         // their own children, and a table-name-keyed lookup alone would collapse
         // them (attaching the first parent's children to the second parent's PK).
         var idsByInstance = new Dictionary<string, object?>(StringComparer.Ordinal);
+        // Every insert by instance id, so a child can copy the columns of a composite link off
+        // its parent's row (resolved before the parent's own write).
+        var insertsByInstance = new Dictionary<string, TreeSyncOperation>(StringComparer.Ordinal);
+        foreach (var op in operations)
+            if (op.OperationType == TreeSyncOperationType.Insert)
+                insertsByInstance[op.InstanceId] = op;
 
         object? rootId = null;
         string? pendingApproval = null;
@@ -407,7 +413,7 @@ public sealed class TreeSyncExecutor
             cancellationToken.ThrowIfCancellationRequested();
             // Resolve FK links BEFORE transforming so audit / policy see the
             // final data (including the parent PK inserted by an earlier level).
-            ResolveForeignKeys(op, idsByTable, idsByInstance);
+            ResolveForeignKeys(op, idsByTable, idsByInstance, insertsByInstance);
 
             var mutationType = MapMutationType(op.OperationType);
             var logicalMutationType = mutationType;
@@ -622,7 +628,8 @@ public sealed class TreeSyncExecutor
     private static void ResolveForeignKeys(
         TreeSyncOperation op,
         Dictionary<string, object?> idsByTable,
-        Dictionary<string, object?> idsByInstance)
+        Dictionary<string, object?> idsByInstance,
+        Dictionary<string, TreeSyncOperation> insertsByInstance)
     {
         // Prefer the specific parent INSTANCE PK when the engine tagged one — that
         // is the only unambiguous source when several same-table parents each own
@@ -638,6 +645,15 @@ public sealed class TreeSyncExecutor
                 op.Data[fkColumn] = instancePk;
             else if (idsByTable.TryGetValue(parentGraphQlName, out var parentId))
                 op.Data[fkColumn] = parentId;
+        }
+
+        if (op.ParentColumnAssignments.Count > 0
+            && op.ParentInstanceId != null
+            && insertsByInstance.TryGetValue(op.ParentInstanceId, out var parentOp))
+        {
+            foreach (var (childColumn, parentColumn) in op.ParentColumnAssignments)
+                if (parentOp.Data.TryGetValue(parentColumn, out var value))
+                    op.Data[childColumn] = value;
         }
     }
 

@@ -49,6 +49,13 @@ public sealed class TreeSyncOperation
     public Dictionary<string, string> ForeignKeyAssignments { get; init; } = new();
 
     /// <summary>
+    /// Columns copied from the parent instance's row (<see cref="ParentInstanceId"/>) once
+    /// that row's own links are resolved. Key is the child column, value is the parent
+    /// column: the columns of a composite link that are not the parent's single inserted key.
+    /// </summary>
+    public Dictionary<string, string> ParentColumnAssignments { get; init; } = new();
+
+    /// <summary>
     /// Stable identity of THIS operation's inserted row. The executor records the
     /// produced PK under this id so a child can resolve its deferred FK to its own
     /// parent INSTANCE — not merely to the last-inserted row of the parent table.
@@ -125,7 +132,7 @@ public sealed class TreeSyncEngine
         Dictionary<string, object?>? existing)
     {
         var operations = new List<TreeSyncOperation>();
-        DiffNode(table, submitted, existing, depth: 0, parentLink: null, parentKnownId: null, parentInstanceId: null, operations);
+        DiffNode(table, submitted, existing, depth: 0, parentLink: null, parentKnown: null, parentInstanceId: null, operations);
         return OrderOperations(operations);
     }
 
@@ -135,7 +142,7 @@ public sealed class TreeSyncEngine
         Dictionary<string, object?>? existing,
         int depth,
         TableLinkDto? parentLink,
-        object? parentKnownId,
+        IReadOnlyDictionary<string, object?>? parentKnown,
         string? parentInstanceId,
         List<TreeSyncOperation> operations)
     {
@@ -177,48 +184,58 @@ public sealed class TreeSyncEngine
         }
         else
         {
-            thisInstanceId = AddInsertOperation(table, scalarData, parentLink, parentKnownId, parentInstanceId, depth, operations);
+            thisInstanceId = AddInsertOperation(table, scalarData, parentLink, parentKnown, parentInstanceId, depth, operations);
         }
 
-        // The PK to hand down to children: a freshly inserted parent has none yet
-        // (children defer their FK to it), but an existing/PK-bearing parent does.
-        var thisKnownId = GetSingleKeyValue(table, scalarData)
-            ?? (existing != null ? GetSingleKeyValue(table, ExtractScalarData(table, existing)) : null);
+        // The values to hand down to children: an inserted parent's row as built (a generated
+        // key is not known yet, so children defer to it), an existing parent's submitted and
+        // stored values.
+        var thisKnown = thisInstanceId != null
+            ? KnownValues(operations[^1].Data, null)
+            : KnownValues(scalarData, existing != null ? ExtractScalarData(table, existing) : null);
 
-        DiffChildren(table, submitted, existing, depth, thisKnownId, thisInstanceId, operations);
+        DiffChildren(table, submitted, existing, depth, thisKnown, thisInstanceId, operations);
     }
 
     internal static string AddInsertOperation(
         IDbTable table,
         Dictionary<string, object?> scalarData,
         TableLinkDto? parentLink,
-        object? parentKnownId,
+        IReadOnlyDictionary<string, object?>? parentKnown,
         string? parentInstanceId,
         int depth,
         List<TreeSyncOperation> operations)
     {
-        var data = new Dictionary<string, object?>(scalarData);
+        var data = new Dictionary<string, object?>(scalarData, StringComparer.OrdinalIgnoreCase);
         var fkAssignments = new Dictionary<string, string>();
+        var parentColumnAssignments = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? deferredParentInstanceId = null;
         if (parentLink != null)
         {
             var parentGraphQlName = parentLink.ParentTable.GraphQlName;
-            // The child link column receives the parent's PK. A conventional FK
-            // exposes it as a SingleLink; a polymorphic link has none, so fall
-            // back to the link's own child id column (e.g. notes.entity_id).
-            var fkColumn = FindForeignKeyColumn(table, parentGraphQlName)
-                ?? parentLink.ChildId?.ColumnName;
-            if (fkColumn != null)
+            var parentKeys = parentLink.ParentTable.KeyColumns.ToList();
+            // The child's columns come from the link the child is nested under, every column
+            // of it: a child table with two links to one parent (follows_by_follower and
+            // follows_by_followee) takes the column of THIS link, and a composite link
+            // ((repo_id, child_sha) -> commits) wires each column from its parent column.
+            foreach (var (childColumn, parentColumn) in LinkColumnPairs(parentLink))
             {
-                // Existing parent: write its known PK directly. New parent: defer
-                // until the parent insert produces a PK (resolved by the executor),
-                // tagging the SPECIFIC parent instance so two sibling parents of the
-                // same table don't collide on a table-name-keyed lookup.
-                if (parentKnownId != null)
-                    data[fkColumn] = parentKnownId;
-                else
+                // A value the parent already has (an existing parent's key, or an inserted
+                // parent's explicit or already-wired column) is written now. Otherwise it
+                // waits for the parent's write: the parent's inserted single key by table
+                // name (the established path), or any other column read off the parent
+                // instance's row once that row's own links are resolved.
+                if (parentKnown != null && parentKnown.TryGetValue(parentColumn, out var known) && known != null)
+                    data[childColumn] = known;
+                else if (parentKeys.Count == 1
+                         && string.Equals(parentKeys[0].ColumnName, parentColumn, StringComparison.OrdinalIgnoreCase))
                 {
-                    fkAssignments[fkColumn] = parentGraphQlName;
+                    fkAssignments[childColumn] = parentGraphQlName;
+                    deferredParentInstanceId = parentInstanceId;
+                }
+                else if (parentInstanceId != null)
+                {
+                    parentColumnAssignments[childColumn] = parentColumn;
                     deferredParentInstanceId = parentInstanceId;
                 }
             }
@@ -236,6 +253,7 @@ public sealed class TreeSyncEngine
             OperationType = TreeSyncOperationType.Insert,
             Data = data,
             ForeignKeyAssignments = fkAssignments,
+            ParentColumnAssignments = parentColumnAssignments,
             ParentInstanceId = deferredParentInstanceId,
             Depth = depth,
         };
@@ -243,22 +261,12 @@ public sealed class TreeSyncEngine
         return op.InstanceId;
     }
 
-    // Returns the single-column primary-key value if present and non-null,
-    // otherwise null (composite keys and missing values yield null).
-    internal static object? GetSingleKeyValue(IDbTable table, Dictionary<string, object?> data)
-    {
-        var keys = table.KeyColumns.ToList();
-        if (keys.Count != 1)
-            return null;
-        return data.TryGetValue(keys[0].ColumnName, out var val) ? val : null;
-    }
-
     private void DiffChildren(
         IDbTable table,
         Dictionary<string, object?> submitted,
         Dictionary<string, object?>? existing,
         int depth,
-        object? knownId,
+        IReadOnlyDictionary<string, object?>? known,
         string? knownInstanceId,
         List<TreeSyncOperation> operations)
     {
@@ -286,7 +294,7 @@ public sealed class TreeSyncEngine
                     existingByKey.Remove(childKey);
                 }
 
-                DiffNode(childTable, submittedChild, matchingExisting, depth + 1, link, knownId, knownInstanceId, operations);
+                DiffNode(childTable, submittedChild, matchingExisting, depth + 1, link, known, knownInstanceId, operations);
             }
 
             if (_options.DeleteOrphans)
@@ -432,14 +440,37 @@ public sealed class TreeSyncEngine
         }
     }
 
-    private static string? FindForeignKeyColumn(IDbTable childTable, string parentGraphQlName)
+    // (child column, parent column) for each column of the link. A link whose column lists
+    // disagree in length falls back to its first columns (a polymorphic link has one each).
+    private static IEnumerable<(string Child, string Parent)> LinkColumnPairs(TableLinkDto link)
     {
-        foreach (var link in childTable.SingleLinks.Values)
+        var childIds = link.ChildIds;
+        var parentIds = link.ParentIds;
+        if (childIds.Count > 0 && childIds.Count == parentIds.Count)
         {
-            if (string.Equals(link.ParentTable.GraphQlName, parentGraphQlName, StringComparison.OrdinalIgnoreCase))
-                return link.ChildId.ColumnName;
+            for (var i = 0; i < childIds.Count; i++)
+                yield return (childIds[i].ColumnName, parentIds[i].ColumnName);
         }
-        return null;
+        else if (link.ChildId != null && link.ParentId != null)
+            yield return (link.ChildId.ColumnName, link.ParentId.ColumnName);
+    }
+
+    /// <summary>
+    /// The column values a parent hands its children at build time: the first dictionary's
+    /// non-null values, then the second's for columns the first lacks.
+    /// </summary>
+    internal static Dictionary<string, object?> KnownValues(
+        IReadOnlyDictionary<string, object?> primary, IReadOnlyDictionary<string, object?>? fallback)
+    {
+        var known = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        if (fallback != null)
+            foreach (var (column, value) in fallback)
+                if (value != null)
+                    known[column] = value;
+        foreach (var (column, value) in primary)
+            if (value != null)
+                known[column] = value;
+        return known;
     }
 
     internal static List<Dictionary<string, object?>>? ExtractChildList(

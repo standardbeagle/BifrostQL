@@ -16,6 +16,7 @@ import {
   multiJoinPreviewField,
 } from '../utils/grid-selection';
 import { readField } from '../utils/field-path';
+import type { UrlStateCodec, UrlTableState } from '../utils/url-state';
 import type { ColumnConfig } from './use-bifrost-table';
 import type {
   BifrostTransportRequest,
@@ -934,5 +935,164 @@ describe('server grouping', () => {
     expect(
       h.requests.filter((r) => r.query.startsWith('query DbSchema')),
     ).toEqual([]);
+  });
+});
+
+describe('pluggable URL codec', () => {
+  /**
+   * edit-db's grid URL format, as a codec: `cf` (column filters, JSON with
+   * key values as strings), `filter` (the search term), `gb` (group-by),
+   * `sort` (`col:dir`), `page` (one-based). No `<prefix>_` parameters.
+   */
+  const editDbCodec: UrlStateCodec = {
+    read(params) {
+      const state: UrlTableState = {};
+      const cf = params.get('cf');
+      if (cf) state.filter = JSON.parse(cf) as UrlTableState['filter'];
+      const term = params.get('filter');
+      if (term) state.search = term;
+      const gb = params.get('gb');
+      if (gb) state.groupBy = gb;
+      const sort = params.get('sort');
+      if (sort) {
+        const [field, direction] = sort.split(':');
+        state.sort = [{ field, direction: direction as 'asc' | 'desc' }];
+      }
+      const page = params.get('page');
+      if (page) state.page = Number(page) - 1;
+      return state;
+    },
+    write(state, params) {
+      const set = (name: string, value: string | undefined) =>
+        value ? params.set(name, value) : params.delete(name);
+      if ('filter' in state) {
+        set(
+          'cf',
+          state.filter && Object.keys(state.filter).length > 0
+            ? JSON.stringify(state.filter)
+            : undefined,
+        );
+      }
+      if ('search' in state) set('filter', state.search);
+      if ('groupBy' in state) set('gb', state.groupBy);
+      if ('sort' in state) {
+        const first = state.sort?.[0];
+        set('sort', first ? `${first.field}:${first.direction}` : undefined);
+      }
+      if ('page' in state) {
+        set('page', state.page ? String(state.page + 1) : undefined);
+      }
+    },
+  };
+
+  const SALES = {
+    graphQlName: 'sales',
+    primaryKeys: ['id'],
+    columns: ['id', 'account', 'region'],
+    types: { id: 'Int!', account: 'BigInt', region: 'String' },
+  };
+  const SALES_COLUMNS: ColumnConfig[] = [
+    { field: 'id', header: 'ID', sortable: true },
+    { field: 'account', header: 'Account', filterable: true },
+    { field: 'region', header: 'Region' },
+  ];
+  const server = (request: BifrostTransportRequest) =>
+    request.query.includes('salesAggregate')
+      ? { data: { salesAggregate: [] } }
+      : page('sales', [{ id: 0, account: '9007199254740993', region: 'eu' }]);
+
+  it('reads and writes edit-db’s cf / gb / sort parameters, a BigInt key exact both ways', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/grid?${new URLSearchParams({
+        cf: JSON.stringify({ account: { _eq: '9007199254740993' } }),
+        gb: 'region',
+        sort: 'id:desc',
+        keep: 'me',
+      }).toString()}`,
+    );
+    try {
+      const h = harness([SALES], server, 100);
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'sales',
+            columns: SALES_COLUMNS,
+            filterDebounceMs: 0,
+            urlSync: { codec: editDbCodec, debounceMs: 0 },
+            serverGrouping: true,
+          }),
+        { wrapper: h.Wrapper },
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(1));
+      const read = h
+        .dataRequests()
+        .find((r) => r.query.includes('sales(') || r.query.includes('sales {'))!;
+      expect(read.variables.filter).toEqual({
+        account: { _eq: '9007199254740993' },
+      });
+      expect(read.query).toContain('id_desc');
+      await waitFor(() =>
+        expect(
+          h.dataRequests().some((r) => r.query.includes('groupBy: [region]')),
+        ).toBe(true),
+      );
+
+      act(() => result.current.serverGrouping!.setGroupBy('account'));
+      act(() =>
+        result.current.filters.setColumnFilter('account', {
+          _eq: '9007199254740995',
+        }),
+      );
+      await waitFor(() => {
+        const params = new URLSearchParams(window.location.search);
+        expect(params.get('gb')).toBe('account');
+        expect(JSON.parse(params.get('cf')!)).toEqual({
+          account: { _eq: '9007199254740995' },
+        });
+      });
+      const params = new URLSearchParams(window.location.search);
+      // Exact text in the URL: the digits survived, no number rounding.
+      expect(params.get('cf')).toContain('"9007199254740995"');
+      expect(params.get('sort')).toBe('id:desc');
+      expect(params.get('keep')).toBe('me');
+      expect([...params.keys()].filter((k) => k.startsWith('table_'))).toEqual(
+        [],
+      );
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('still checks what a codec read: a field that is not a GraphQL name is dropped', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/grid?${new URLSearchParams({
+        cf: JSON.stringify({ 'id) { secret': { _eq: 1 }, region: { _eq: 'eu' } }),
+        gb: 'region { x }',
+      }).toString()}`,
+    );
+    try {
+      const h = harness([SALES], server, 100);
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'sales',
+            columns: SALES_COLUMNS,
+            urlSync: { codec: editDbCodec },
+            serverGrouping: true,
+          }),
+        { wrapper: h.Wrapper },
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(1));
+      expect(h.dataRequests()[0].variables.filter).toEqual({
+        region: { _eq: 'eu' },
+      });
+      expect(result.current.serverGrouping!.groupBy).toBeNull();
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 });

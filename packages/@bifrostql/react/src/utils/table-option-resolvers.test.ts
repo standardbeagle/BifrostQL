@@ -4,6 +4,7 @@ import {
   resolveClientSideSortConfig,
   resolveUrlSyncConfig,
 } from './table-option-resolvers';
+import { defaultUrlCodec } from './url-state';
 
 describe('resolveUrlSyncConfig', () => {
   it('handles boolean and object forms', () => {
@@ -12,13 +13,17 @@ describe('resolveUrlSyncConfig', () => {
       enabled: true,
       prefix: 'table',
       debounceMs: 500,
+      codec: defaultUrlCodec,
     });
     expect(resolveUrlSyncConfig(undefined).enabled).toBe(true);
     expect(resolveUrlSyncConfig({ prefix: 'q', debounceMs: 100 })).toEqual({
       enabled: true,
       prefix: 'q',
       debounceMs: 100,
+      codec: defaultUrlCodec,
     });
+    const codec = { read: () => ({}), write: () => {} };
+    expect(resolveUrlSyncConfig({ codec }).codec).toBe(codec);
   });
 });
 

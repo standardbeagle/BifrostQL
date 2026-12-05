@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { readFromUrl, writeToUrl } from '../../utils/url-state';
+import {
+  readFromUrl,
+  writeToUrl,
+  type UrlStateCodec,
+} from '../../utils/url-state';
 import { canAccessWindow } from '../../utils/dom-env';
 import { clampPageSize } from '../../utils/page-size';
 import { countActiveFilters } from '../../utils/table-client-ops';
@@ -27,6 +31,7 @@ interface ResolvedUrlSyncConfig {
   enabled: boolean;
   prefix: string;
   debounceMs: number;
+  codec?: UrlStateCodec;
 }
 
 export interface UseTableQueryStateOptions {
@@ -90,7 +95,7 @@ export function useTableQueryState({
   // -------------------------------------------------------------------------
   const initialUrlState = useMemo(() => {
     if (!syncConfig.enabled || !canAccessWindow()) return null;
-    return readFromUrl(syncConfig.prefix);
+    return readFromUrl(syncConfig.prefix, syncConfig.codec);
     // Only read URL on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -245,6 +250,7 @@ export function useTableQueryState({
       writeToUrl(
         { sort, page, pageSize, filter: debouncedFilters },
         syncConfig.prefix,
+        syncConfig.codec,
       );
     }, syncConfig.debounceMs);
 
@@ -261,13 +267,14 @@ export function useTableQueryState({
     syncConfig.enabled,
     syncConfig.prefix,
     syncConfig.debounceMs,
+    syncConfig.codec,
   ]);
 
   useEffect(() => {
     if (!syncConfig.enabled || !canAccessWindow()) return;
 
     const handlePopState = () => {
-      const urlState = readFromUrl(syncConfig.prefix);
+      const urlState = readFromUrl(syncConfig.prefix, syncConfig.codec);
       setSort(urlState.sort ?? [...defaultSort]);
       setFilters(urlState.filter ?? defaultFilter);
       setDebouncedFilters(urlState.filter ?? defaultFilter);
@@ -284,6 +291,7 @@ export function useTableQueryState({
   }, [
     syncConfig.enabled,
     syncConfig.prefix,
+    syncConfig.codec,
     defaultSort,
     defaultFilter,
     allowedPageSizes,

@@ -1,3 +1,4 @@
+import { defaultUrlCodec, type UrlStateCodec } from './url-state';
 import type {
   ClientSideFilterConfig,
   ClientSideSortConfig,
@@ -15,16 +16,28 @@ export function resolveUrlSyncConfig(
   enabled: boolean;
   prefix: string;
   debounceMs: number;
+  codec: UrlStateCodec;
 } {
   if (urlSync === false)
-    return { enabled: false, prefix: 'table', debounceMs: 500 };
+    return {
+      enabled: false,
+      prefix: 'table',
+      debounceMs: 500,
+      codec: defaultUrlCodec,
+    };
   if (urlSync === true || urlSync === undefined) {
-    return { enabled: true, prefix: 'table', debounceMs: 500 };
+    return {
+      enabled: true,
+      prefix: 'table',
+      debounceMs: 500,
+      codec: defaultUrlCodec,
+    };
   }
   return {
     enabled: urlSync.enabled !== false,
     prefix: urlSync.prefix ?? 'table',
     debounceMs: urlSync.debounceMs ?? 500,
+    codec: urlSync.codec ?? defaultUrlCodec,
   };
 }
 

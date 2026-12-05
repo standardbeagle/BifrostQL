@@ -118,6 +118,8 @@ export {
   parseFilter,
   writeToUrl,
   readFromUrl,
+  writeGroupingToUrl,
+  defaultUrlCodec,
 } from './url-state';
-export type { UrlTableState } from './url-state';
+export type { UrlTableState, UrlStateCodec } from './url-state';
 export { rowsToCsv, triggerDownload, neutralizeFormula } from './table-export';

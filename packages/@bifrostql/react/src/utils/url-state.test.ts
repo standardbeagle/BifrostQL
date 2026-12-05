@@ -8,6 +8,8 @@ import {
   readFromUrl,
   sanitizeFilter,
   writeSearchToUrl,
+  writeGroupingToUrl,
+  defaultUrlCodec,
 } from './url-state';
 
 describe('serializeSort', () => {
@@ -395,5 +397,70 @@ describe('SSR compatibility', () => {
     expect(state).toEqual({});
 
     globalThis.window = originalWindow;
+  });
+});
+
+describe('defaultUrlCodec', () => {
+  type ReplaceState = typeof window.history.replaceState;
+  let originalReplaceState: ReplaceState;
+  function at(href: string) {
+    Object.defineProperty(window, 'location', {
+      writable: true,
+      value: { href, search: new URL(href).search },
+    });
+  }
+  beforeEach(() => {
+    originalReplaceState = window.history.replaceState;
+    // The fake location follows each write, as the browser's would.
+    window.history.replaceState = vi.fn<ReplaceState>((_s, _t, url) =>
+      at(String(url)),
+    );
+  });
+  afterEach(() => {
+    window.history.replaceState = originalReplaceState;
+    at('http://localhost/');
+  });
+
+  it('keeps react\'s parameter names, grouping as <prefix>_group / <prefix>_groupSum', () => {
+    at('http://localhost/?other=1');
+    writeToUrl(
+      {
+        sort: [{ field: 'id', direction: 'desc' }],
+        page: 2,
+        pageSize: 50,
+        filter: { account: { _eq: '9007199254740993' } },
+      },
+      'sales',
+    );
+    writeGroupingToUrl({ groupBy: 'region', groupSum: 'amount' }, 'sales');
+    const params = new URLSearchParams(window.location.search);
+    expect([...params.keys()].sort()).toEqual([
+      'other',
+      'sales_filter',
+      'sales_group',
+      'sales_groupSum',
+      'sales_page',
+      'sales_size',
+      'sales_sort',
+    ]);
+    expect(readFromUrl('sales')).toEqual({
+      sort: [{ field: 'id', direction: 'desc' }],
+      page: 2,
+      pageSize: 50,
+      filter: { account: { _eq: '9007199254740993' } },
+      groupBy: 'region',
+      groupSum: 'amount',
+    });
+    // Rewriting the table state leaves the grouping alone; null clears it.
+    writeToUrl({ page: 0 }, 'sales');
+    expect(readFromUrl('sales').groupBy).toBe('region');
+    writeGroupingToUrl({ groupBy: null, groupSum: null }, 'sales');
+    expect(window.location.search).toBe('?other=1');
+  });
+
+  it('is what readFromUrl and writeToUrl use without a codec', () => {
+    const params = new URLSearchParams();
+    defaultUrlCodec.write({ search: 'ann', groupBy: 'region' }, params, 't');
+    expect(params.toString()).toBe('t_search=ann&t_group=region');
   });
 });

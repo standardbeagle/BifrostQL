@@ -397,6 +397,17 @@ the call-site update it requires.
   The builders are exported: `buildGroupingRequest`, `readGroupingResult`,
   `buildGroupMemberRequest`, `groupingPage`, `compareGroupingRows`,
   `GROUPING_BUCKET_CAP`.
+- **Pluggable URL format: `urlSync: { codec }`.** A `UrlStateCodec`
+  (`read(params, prefix)` / `write(state, params, prefix)`) decides which
+  query parameters hold the table's sort, page, page size, filter, search
+  term and server-grouping columns, so an app can keep an existing format
+  (edit-db's `cf` / `filter` / `gb`) and its bookmarks. What a codec reads
+  is still checked (non-GraphQL field names dropped, out-of-range numbers
+  ignored). The default, `defaultUrlCodec`, is the current format,
+  unchanged; it adds `<prefix>_group` / `<prefix>_groupSum` for
+  `serverGrouping`, whose columns now follow the URL when `urlSync` is on.
+  `readFromUrl`, `writeToUrl` take the codec as an optional last argument;
+  `writeGroupingToUrl` and `UrlTableState.groupBy` / `groupSum` are new.
 
 ### Fixed
 

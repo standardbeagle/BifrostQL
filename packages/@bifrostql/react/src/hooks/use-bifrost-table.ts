@@ -484,6 +484,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     filter: groupingScope.filter,
     refusal: groupingScope.refusal,
     identity,
+    urlSync: syncConfig,
   });
 
   const search = useTableSearch({

@@ -1,4 +1,11 @@
-import { useCallback, useContext, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AdvancedFilter } from '@bifrostql/types';
 import { BifrostContext } from '../../components/bifrost-provider';
@@ -22,6 +29,11 @@ import {
 } from '../../utils/grid-grouping';
 import type { TableRules } from '../../utils/validation';
 import { keyEqualityFilter } from '../../utils/row-identity';
+import {
+  readFromUrl,
+  writeGroupingToUrl,
+  type UrlStateCodec,
+} from '../../utils/url-state';
 import type { DrillScope } from '../../utils/row-queries';
 import type { TableQueryOptions } from '../../utils/query-builder';
 import type {
@@ -39,8 +51,12 @@ export interface UseTableServerGroupingOptions {
   identity: string | undefined;
   /** Why grouping cannot run here (reported as `error`, nothing sent). */
   refusal?: string | null;
-  /** A group-by / sum column restored from the URL, read once. */
-  initial?: { groupBy?: string; sumBy?: string };
+  /**
+   * The table's URL sync: the group-by and sum columns are read from the
+   * URL once, on mount, and written back as they change (through the
+   * codec, so edit-db's `gb` parameter can carry them).
+   */
+  urlSync?: { enabled: boolean; prefix: string; codec?: UrlStateCodec };
 }
 
 interface GroupingSelection {
@@ -109,12 +125,19 @@ export function useTableServerGrouping({
   filter,
   identity,
   refusal = null,
-  initial,
+  urlSync,
 }: UseTableServerGroupingOptions): ServerGroupingState | null {
   const enabled = config !== undefined && config !== false;
-  const [selection, setSelection] = useState<GroupingSelection>(() =>
-    seed(table, config, initial),
-  );
+  const syncEnabled =
+    enabled && urlSync?.enabled === true && typeof window !== 'undefined';
+  const [selection, setSelection] = useState<GroupingSelection>(() => {
+    if (!syncEnabled) return seed(table, config, undefined);
+    const fromUrl = readFromUrl(urlSync.prefix, urlSync.codec);
+    return seed(table, config, {
+      groupBy: fromUrl.groupBy,
+      sumBy: fromUrl.groupSum,
+    });
+  });
   // A new table starts over: another table's column is never grouped by.
   const tableChanged = selection.table !== table;
   const current = tableChanged ? seed(table, config, undefined) : selection;
@@ -222,6 +245,28 @@ export function useTableServerGrouping({
     (sort: GroupingSort) => setSelection((prev) => ({ ...prev, sort })),
     [],
   );
+  // The chosen columns follow into the URL, as the user picked them (a
+  // column the schema refused stays out of the request, not the link).
+  const syncPrefix = urlSync?.prefix ?? '';
+  const syncCodec = urlSync?.codec;
+  const written = useRef<string | null>(null);
+  useEffect(() => {
+    if (!syncEnabled) return;
+    const next = JSON.stringify([current.groupBy, current.sumBy]);
+    if (written.current === null) {
+      // Mount: the URL already says what was read from it.
+      written.current = next;
+      return;
+    }
+    if (written.current === next) return;
+    written.current = next;
+    writeGroupingToUrl(
+      { groupBy: current.groupBy, groupSum: current.sumBy },
+      syncPrefix,
+      syncCodec,
+    );
+  }, [syncEnabled, syncPrefix, syncCodec, current.groupBy, current.sumBy]);
+
   const memberRequest = useCallback(
     (value: unknown, options: TableQueryOptions = {}) => {
       if (groupBy === null) {

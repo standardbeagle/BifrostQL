@@ -93,6 +93,15 @@ describe('public export helpers', () => {
     expect(typeof publicApi.compareGroupingRows).toBe('function');
   });
 
+  it('exports defaultUrlCodec and writeGroupingToUrl for a pluggable URL format', () => {
+    const params = new URLSearchParams();
+    publicApi.defaultUrlCodec.write({ groupBy: 'region' }, params, 't');
+    expect(publicApi.defaultUrlCodec.read(params, 't')).toEqual({
+      groupBy: 'region',
+    });
+    expect(typeof publicApi.writeGroupingToUrl).toBe('function');
+  });
+
   it('exports useBifrostClient', () => {
     expect(typeof publicApi.useBifrostClient).toBe('function');
   });

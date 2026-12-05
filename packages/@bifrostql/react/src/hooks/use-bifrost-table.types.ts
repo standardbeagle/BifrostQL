@@ -11,6 +11,7 @@ import type {
 import type { RowKeyColumns } from '../utils/row-identity';
 import type { DrillScope } from '../utils/row-queries';
 import type { SelectionEntry } from '../utils/selection';
+import type { UrlStateCodec } from '../utils/url-state';
 import type { GroupingRow, GroupingSort } from '../utils/grid-grouping';
 import type { GraphqlRequest, TableQueryOptions } from '../utils/query-builder';
 
@@ -702,6 +703,12 @@ export interface UrlSyncConfig {
   enabled?: boolean;
   prefix?: string;
   debounceMs?: number;
+  /**
+   * The URL format. Defaults to react's own (`<prefix>_sort`,
+   * `<prefix>_filter`, ...); pass another to keep an existing format so
+   * bookmarked links keep working. Pass a stable object.
+   */
+  codec?: UrlStateCodec;
 }
 
 export interface ClientSideSortConfig {

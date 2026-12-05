@@ -8,7 +8,11 @@ import {
   resolveSearchParentKey,
   type SearchViaConfig,
 } from '../../utils/table-search';
-import { readFromUrl, writeSearchToUrl } from '../../utils/url-state';
+import {
+  readFromUrl,
+  writeSearchToUrl,
+  type UrlStateCodec,
+} from '../../utils/url-state';
 import { useSearchTerm, type SearchTerm } from './use-table-search';
 import { useTableSearchVia, type SearchViaState } from './use-table-search-via';
 import { useTableSearchLinks } from './use-table-search-links';
@@ -30,7 +34,7 @@ export interface UseTableSearchFilterOptions {
    * URL sync: the term is read from `<prefix>_search` on mount and written
    * back as it changes. Off when `enabled` is false.
    */
-  urlSync?: { enabled: boolean; prefix: string };
+  urlSync?: { enabled: boolean; prefix: string; codec?: UrlStateCodec };
 }
 
 export interface UseTableSearchFilterResult {
@@ -69,7 +73,7 @@ export function useTableSearchFilter({
   // Read once, on mount: the URL seeds the term, then follows it.
   const [seed] = useState(() =>
     urlSync?.enabled && typeof window !== 'undefined'
-      ? (readFromUrl(urlSync.prefix).search ?? '')
+      ? (readFromUrl(urlSync.prefix, urlSync.codec).search ?? '')
       : '',
   );
   const term = useSearchTerm(searchDebounceMs, seed);
@@ -133,12 +137,13 @@ export function useTableSearchFilter({
 
   const syncEnabled = urlSync?.enabled === true;
   const syncPrefix = urlSync?.prefix ?? '';
+  const syncCodec = urlSync?.codec;
   const lastWrittenRef = useRef(seed);
   useEffect(() => {
     if (!syncEnabled || lastWrittenRef.current === trimmed) return;
     lastWrittenRef.current = trimmed;
-    writeSearchToUrl(trimmed, syncPrefix);
-  }, [syncEnabled, syncPrefix, trimmed]);
+    writeSearchToUrl(trimmed, syncPrefix, syncCodec);
+  }, [syncEnabled, syncPrefix, syncCodec, trimmed]);
 
   return { term, via, effectiveTerm, searchFilter };
 }

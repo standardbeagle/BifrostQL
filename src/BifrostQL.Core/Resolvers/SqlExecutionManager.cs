@@ -873,6 +873,7 @@ namespace BifrostQL.Core.Resolvers
                 _dbModel, keyManager, ExtractRoles(userContext), cancellationToken);
 
             var rows = new List<IReadOnlyDictionary<string, object?>>(tableData.data.Count);
+            var booleans = BooleanColumns(query.DbTable, tableData.index.Keys);
             foreach (var row in tableData.data)
             {
                 var map = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -881,7 +882,7 @@ namespace BifrostQL.Core.Resolvers
                     if (ordinal < row.Length)
                         map[column] = IsMaskedColumn(query, query.DbTable, column)
                             ? null
-                            : cryptoRead.Project(query.DbTable, column, ReaderEnum.DbConvert(row[ordinal]));
+                            : cryptoRead.Project(query.DbTable, column, IntentCell(row[ordinal], booleans, column));
                 }
                 rows.Add(map);
             }
@@ -953,7 +954,7 @@ namespace BifrostQL.Core.Resolvers
         /// so two links to one table (billing and shipping address) would write the
         /// same keys and the second would overwrite the first: that intent is refused.
         /// </summary>
-        private static void FlattenSingleLinkJoins(
+        private void FlattenSingleLinkJoins(
             GqlObjectQuery query,
             IDictionary<string, (IDictionary<string, int> index, IList<object?[]> data)> data,
             List<IReadOnlyDictionary<string, object?>> rows,
@@ -979,6 +980,7 @@ namespace BifrostQL.Core.Resolvers
                 var connectedCols = joinData.index
                     .Where(kv => !string.Equals(kv.Key, JoinKeyNames.SrcIdSingle, StringComparison.OrdinalIgnoreCase))
                     .ToList();
+                var booleans = BooleanColumns(join.ConnectedTable.DbTable, connectedCols.Select(c => c.Key));
 
                 // src_id (the parent FK value) → the single joined row.
                 var bySrcId = new Dictionary<object, object?[]>();
@@ -1000,11 +1002,61 @@ namespace BifrostQL.Core.Resolvers
                         map[$"{connectedTable}.{colName}"] =
                             IsMaskedColumn(join.ConnectedTable, join.ConnectedTable.DbTable, colName)
                                 ? null
-                                : cryptoRead.Project(join.ConnectedTable.DbTable, colName, ReaderEnum.DbConvert(jr[idx]));
+                                : cryptoRead.Project(join.ConnectedTable.DbTable, colName, IntentCell(jr[idx], booleans, colName));
                     }
                 }
             }
         }
+
+        /// <summary>
+        /// The result-set columns of <paramref name="table"/> that GraphQL types <c>Boolean</c>
+        /// (the model's type mapper, the decision the schema makes), or null when there are none.
+        /// Result-set labels may be database or GraphQL names, so both name spaces resolve.
+        /// </summary>
+        private HashSet<string>? BooleanColumns(IDbTable table, IEnumerable<string> labels)
+        {
+            HashSet<string>? booleans = null;
+            foreach (var label in labels)
+            {
+                var column = table.ColumnLookup.TryGetValue(label, out var byDb) ? byDb
+                    : table.GraphQlLookup.TryGetValue(label, out var byGraphQl) ? byGraphQl
+                    : null;
+                if (column is not null && _dbModel.TypeMapper.GetGraphQlType(column.EffectiveDataType) == "Boolean")
+                    (booleans ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(label);
+            }
+            return booleans;
+        }
+
+        /// <summary>
+        /// One cell of an intent row, as every protocol adapter (OData, MCP, RESP, LDAP, feeds)
+        /// serializes it: <see cref="ReaderEnum.DbConvert"/>, and a <c>Boolean</c> column's value
+        /// as a <see cref="bool"/>. Engines without a boolean storage type hand back a number
+        /// (SQLite <c>BOOLEAN</c> as <see cref="long"/> 0/1, MySQL <c>BIT(1)</c> as
+        /// <see cref="ulong"/>), which the JSON doors wrote as <c>0</c>/<c>1</c> while GraphQL's
+        /// Boolean scalar said <c>false</c>/<c>true</c>.
+        /// </summary>
+        private static object? IntentCell(object? raw, HashSet<string>? booleans, string label)
+        {
+            var value = ReaderEnum.DbConvert(raw);
+            return booleans is not null && booleans.Contains(label) ? AsBoolean(value) : value;
+        }
+
+        /// <summary>
+        /// A numeric 0 as <c>false</c> and 1 as <c>true</c>; any other value unchanged. A number
+        /// other than 0 or 1 in a column typed Boolean (a SQLite <c>BOOLEAN</c> holding 2) is data,
+        /// not a flag, so it stays the number it is rather than collapsing to <c>true</c>.
+        /// </summary>
+        internal static object? AsBoolean(object? value) => value switch
+        {
+            long or int or short or byte or sbyte or ulong or uint or ushort or decimal
+                => Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture) switch
+                {
+                    0m => false,
+                    1m => true,
+                    _ => value,
+                },
+            _ => value,
+        };
 
         /// <summary>
         /// True when <paramref name="columnName"/> was masked for this caller on

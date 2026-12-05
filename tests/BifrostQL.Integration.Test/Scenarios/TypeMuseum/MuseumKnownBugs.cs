@@ -41,9 +41,5 @@ public sealed partial class SqliteMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("bool-as-number",
-            "A boolean column (SQLite BOOLEAN) reads as the number 0/1 on OData, MCP and RESP while GraphQL says true/false",
-            ["odata", "mcp", "resp", "culture"],
-            [.. AllRows("odata", "c_bool"), .. AllRows("mcp", "c_bool"), .. AllRows("resp", "c_bool")]),
     ];
 }

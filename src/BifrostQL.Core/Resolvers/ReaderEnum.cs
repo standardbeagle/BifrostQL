@@ -185,13 +185,18 @@ namespace BifrostQL.Core.Resolvers
                     ? (IList<object?[]>)Array.Empty<object?[]>()
                     : GetJoinIndex(join.JoinName, tableData, key.Length).Match(key);
                 // A paged parent whose window is empty still gets one row, only to carry
-                // its total (ISqlDialect.ConnectedPaging); it is not on the page.
+                // its total (ISqlDialect.ConnectedPaging); it is not on the page. The windowed
+                // statement has no ORDER BY of its own, and an engine may return a parent's
+                // rows in any order (MySQL re-sorts by the parent alone for the COUNT window),
+                // so the page is put in its sort order by the window's row number.
                 if (connected.IncludeResult && matched.Count > 0)
                 {
                     var rowNumberIdx = tableData.index[QueryModel.PagedKeys.RowNumber];
                     matched = matched
-                        .Where(r => QueryModel.GqlObjectQuery.IsInPagedWindow(
-                            Convert.ToInt64(r[rowNumberIdx]), connected.Offset, connected.Limit))
+                        .Select(r => (Row: r, Number: Convert.ToInt64(r[rowNumberIdx])))
+                        .Where(r => QueryModel.GqlObjectQuery.IsInPagedWindow(r.Number, connected.Offset, connected.Limit))
+                        .OrderBy(r => r.Number)
+                        .Select(r => r.Row)
                         .ToList();
                 }
                 var subTable = new SubTableEnumerable(this, matched, tableData, connected);

@@ -7,6 +7,7 @@ import {
   isGraphQLAnswer,
 } from '../utils/graphql-client';
 import { invalidateBifrostQueries } from '../utils/invalidation';
+import { randomUuid } from '../utils/random-uuid';
 import { loadTableRules } from '../utils/table-schema';
 import {
   validateRow,
@@ -60,7 +61,7 @@ export interface MutationValidation {
  * Hook for executing GraphQL mutations with automatic query invalidation.
  *
  * Every call sends an `Idempotency-Key` header, so a server that records operation ids applies
- * one intent once. A call sends a new `crypto.randomUUID()`, unless it is a retry: this
+ * one intent once. A call sends a new {@link randomUuid} (a v4 UUID, also on a non-secure origin), unless it is a retry: this
  * instance's next call after its last call ended unanswered (the fetch failed or the status was
  * not 2xx), whatever its variables. A retry repeats the key; the server answers an unchanged
  * retry with the first result, runs a changed one when the first rolled back, and refuses it
@@ -125,7 +126,7 @@ export function useBifrostMutation<
           if (errors.length > 0) throw new BifrostValidationError(errors);
         }
       }
-      const key = unansweredKey.current ?? crypto.randomUUID();
+      const key = unansweredKey.current ?? randomUuid();
       try {
         const data = await executeGraphQL<TData>(
           config.endpoint,

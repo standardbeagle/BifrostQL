@@ -45,4 +45,10 @@ describe('public export helpers', () => {
     expect(link.download).toBe('report.csv');
     expect(link.href).toBe('blob:mock');
   });
+
+  it('exports randomUuid, a v4 UUID', () => {
+    expect(publicApi.randomUuid()).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+  });
 });

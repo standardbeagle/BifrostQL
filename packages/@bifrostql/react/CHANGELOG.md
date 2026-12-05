@@ -68,6 +68,11 @@ the call-site update it requires.
 
 ### Added
 
+- **`randomUuid()`**: a v4 UUID on every runtime. It uses
+  `crypto.randomUUID` when present, else `crypto.getRandomValues` (which
+  also works on a non-secure origin), else a `Math.random` id with a
+  monotonic part that never repeats in one process (unique, not
+  unpredictable). react makes every id it sends with it.
 - **`useDbSchema({ identity?, enabled? })`** reads the caller's full
   `_dbSchema` model and `_maxQueryRows` in one request and returns
   `{ tables, maxQueryRows, findTable, isLoading, isError, error, refresh }`,
@@ -84,7 +89,6 @@ the call-site update it requires.
   `DbSchemaJoin`, `DbSchemaManyToManyJoin`, `DbSchemaIndex` and
   `DbSchemaMetadataEntry`, typed field by field from the server's
   `dbTableSchema` SDL (`primaryKeys` nullable; `min`/`max`/`step` strings).
-
 - **Search through a to-one link.** A `searchFields` entry `link.column`
   (`['name', 'code', 'clients.name']`) matches the parent's column and is
   sent as `{ clients: { name: { _contains: term } } }` inside the search's
@@ -197,6 +201,10 @@ the call-site update it requires.
 
 ### Fixed
 
+- **Writes work on a non-secure origin.** `useBifrostMutation` built its
+  `Idempotency-Key` with `crypto.randomUUID()`, which exists only in secure
+  contexts, so every write threw on a LAN IP over plain HTTP (`bifrostui
+  --expose`). Keys now come from `randomUuid()` (see Added).
 - **`validateRow` compares an `enumValues` list on a numeric field by value**,
   as the server now does: on an `Int`, `Short`, `Byte`, `BigInt`, `Float` or
   `Decimal` field, `1.0` (or `"1.0"`) is the listed `1`. A text field still

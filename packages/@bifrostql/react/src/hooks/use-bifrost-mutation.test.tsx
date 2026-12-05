@@ -489,6 +489,33 @@ describe('useBifrostMutation', () => {
       expect(second).not.toBe(first);
     });
 
+    it('sends a v4 key on a non-secure origin, where crypto.randomUUID is missing', async () => {
+      const real = globalThis.crypto;
+      vi.stubGlobal('crypto', {
+        getRandomValues: real.getRandomValues.bind(real),
+      });
+      try {
+        const fetchMock = vi
+          .fn()
+          .mockImplementation(() => Promise.resolve(answered()));
+        globalThis.fetch = fetchMock;
+        const { result } = renderHook(() => useBifrostMutation(insert), {
+          wrapper: createWrapper(),
+        });
+
+        await act(async () => {
+          await result.current.mutateAsync({ detail: { name: 'a' } });
+        });
+
+        expect(result.current.isSuccess).toBe(true);
+        expect(sentKeys(fetchMock)[0]).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('sends the same key when the instance repeats its unanswered call', async () => {
       const fetchMock = vi
         .fn()

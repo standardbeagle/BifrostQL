@@ -50,6 +50,7 @@ namespace BifrostQL.Server.Test.Grpc
             var result = await harness.Services.GetRequiredService<IBifrostSchemaReloader>()
                 .ReloadAsync(GrpcRealDbHarness.EndpointPath);
             result.Succeeded.Should().BeTrue();
+            result.Changed.Should().BeTrue("a metadata-only change is a change of the served model");
 
             var listed = await client.ListAsync("documents", User(), orderBy: "id asc");
             listed.Select(r => r["title"]).Should().Equal("first", "second");

@@ -180,7 +180,7 @@ curl -X POST https://api.example.com/_schema-reload \
 | `403` | The caller does not hold the admin role. |
 | `405` / `415` | Not a `POST`, or not `application/json`. |
 
-`schemaHash` is a fingerprint of the tables, columns and model-level metadata. Hosts that read the same schema report the same hash, so after a deploy you can check that every instance has the migration. With several endpoints, mount the trigger once per endpoint, each at its own `Path` with `GraphQlEndpoint` naming the endpoint.
+`schemaHash` is a fingerprint of the tables, columns and metadata (model, table and column). Hosts that read the same schema and metadata report the same hash, so after a deploy you can check that every instance has the migration, including a change made only to metadata in an `IMetadataSource`. With several endpoints, mount the trigger once per endpoint, each at its own `Path` with `GraphQlEndpoint` naming the endpoint.
 
 **PostgreSQL `NOTIFY`.** Name a channel on `:root`:
 

@@ -89,21 +89,24 @@ namespace BifrostQL.Server.Pgwire
         public int MaxPortals { get; set; } = 200;
 
         /// <summary>
-        /// Total UTF-8 bytes of SQL text the NAMED prepared statements of one session may hold.
-        /// <see cref="MaxPreparedStatements"/> counts statements, not bytes, so on its own it let
-        /// one connection retain 200 frames of SQL (~200 MiB). A Parse that would cross the budget
-        /// is refused with <c>53400</c> and the session survives. The unnamed statement always
-        /// replaces and is exempt. Default 8 MiB.
+        /// Total bytes the NAMED prepared statements of one session may hold: each statement's SQL
+        /// text, its cached parse and its parameter-type OIDs, estimated conservatively, so a short
+        /// SQL text with a large parse (a long <c>IN</c> list) is charged what it keeps. A Parse
+        /// that would cross the budget is refused with <c>53400</c> and the session survives. The
+        /// unnamed statement always replaces and is exempt. Default 8 MiB.
+        /// <para><see cref="MaxPreparedStatements"/> counts statements, not bytes, so on its own it
+        /// let one connection retain 200 frames of SQL (~200 MiB).</para>
         /// </summary>
         public long MaxSessionStatementBytes { get; set; } = 8L * 1024 * 1024;
 
         /// <summary>
         /// Total bytes the open portals of one session may hold: each portal's received Bind
-        /// parameter bytes and the SQL text of the statement it pins, plus the encoded result rows
-        /// suspended portals retain for row-limited Execute resume. Portals close at Sync (end of
-        /// the implicit transaction) or Close('P'), so this bounds what one Sync batch can pin. A
-        /// Bind that would cross it is refused with <c>53400</c>, as is an Execute whose suspension
-        /// would cross it (before any row is sent). Default 32 MiB.
+        /// parameter bytes and what the statement it pins holds (text, cached parse, OIDs), the
+        /// catalog rows a catalog-query portal keeps, and the encoded result rows suspended portals
+        /// retain for row-limited Execute resume. Portals close at Sync (end of the implicit
+        /// transaction) or Close('P'), so this bounds what one Sync batch can pin. A Bind that would
+        /// cross it is refused with <c>53400</c>, as is a Describe or Execute whose catalog rows or
+        /// suspension would cross it (before any row is sent). Default 32 MiB.
         /// </summary>
         public long MaxSessionPortalBytes { get; set; } = 32L * 1024 * 1024;
 

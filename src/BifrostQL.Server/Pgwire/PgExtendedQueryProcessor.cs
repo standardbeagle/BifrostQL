@@ -148,22 +148,26 @@ namespace BifrostQL.Server.Pgwire
                 return;
             }
 
-            // Per-session SQL-text budget. The count cap alone admitted 200 statements of up to a
-            // frame each (~200 MiB per connection); this bounds the bytes the named map retains.
-            // The unnamed statement replaces and stays exempt, bounded by the frame cap.
-            var textBytes = Encoding.UTF8.GetByteCount(sql);
-            var sqlBytes = statementName.Length > 0 ? textBytes : 0;
+            // Per-session statement budget. The count cap alone admitted 200 statements of up to a
+            // frame each (~200 MiB per connection); this bounds what the named map retains. The
+            // charge is what the statement HOLDS, not its UTF-8 length: the UTF-16 text, its cached
+            // subset parse (parsed here, once, so the size is known; a parse failure is cached and
+            // reported where it always was) and the parameter-type OIDs (PgRetainedSize). The
+            // unnamed statement replaces and stays exempt, bounded by the frame cap.
+            var pgSql = new PgSql(sql);
+            var retainedBytes = PgRetainedSize.Of(pgSql) + PgRetainedSize.Oids(paramOids.Count);
+            var sqlBytes = statementName.Length > 0 ? retainedBytes : 0;
             var replacedBytes = statementName.Length > 0 && _statements.TryGetValue(statementName, out var replaced)
                 ? replaced.SqlBytes : 0;
             if (_statementBytes - replacedBytes + sqlBytes > _maxStatementBytes)
             {
                 await FailAsync(PgWireProtocol.SqlStateConfigurationLimitExceeded,
-                    $"prepared statements for this session would exceed {_maxStatementBytes} bytes of SQL text; close some with Close('S').", ct);
+                    $"prepared statements for this session would retain more than {_maxStatementBytes} bytes; close some with Close('S').", ct);
                 return;
             }
 
             _statementBytes += sqlBytes - replacedBytes;
-            _statements[statementName] = new PgPreparedStatement(sql, paramOids.ToArray(), sqlBytes, textBytes);
+            _statements[statementName] = new PgPreparedStatement(pgSql, paramOids.ToArray(), sqlBytes, retainedBytes);
             // A prepared statement replaces the destination name; any portal built from the
             // prior version is implicitly invalidated by a fresh Bind, so nothing else to do.
             await SendEmptyAsync(PgWireProtocol.ParseComplete, ct);
@@ -274,9 +278,9 @@ namespace BifrostQL.Server.Pgwire
             // Bind p1..pN with 1 MiB values, or a fresh 1 MiB statement per portal, pin hundreds
             // of MiB per session with no Sync. The text is charged per portal because which
             // statements a later Parse will orphan is unknown at Bind.
-            var boundBytes = parameterBytes + statement.TextBytes;
+            var boundBytes = parameterBytes + statement.RetainedBytes;
             var replacedPortalBytes = _portals.TryGetValue(portalName, out var replacedPortal)
-                ? replacedPortal.BoundBytes + replacedPortal.RetainedBytes : 0;
+                ? replacedPortal.BoundBytes + replacedPortal.RetainedBytes + replacedPortal.ResolvedBytes : 0;
             if (_portalBytes - replacedPortalBytes + boundBytes > _maxPortalBytes)
             {
                 await FailAsync(PgWireProtocol.SqlStateConfigurationLimitExceeded,
@@ -546,7 +550,7 @@ namespace BifrostQL.Server.Pgwire
             if (!_portals.Remove(name, out var portal))
                 return;
             ReleaseRetained(portal);
-            _portalBytes -= portal.BoundBytes;
+            _portalBytes -= portal.BoundBytes + portal.ResolvedBytes;
         }
 
         /// <summary>
@@ -618,6 +622,17 @@ namespace BifrostQL.Server.Pgwire
                 var response = await _catalog.TryRespondAsync(_executor, portal.Statement.Sql, _userContext, _endpoint, ct);
                 if (response is not null)
                 {
+                    // The portal keeps these rows until it closes (Sync or Close('P')), so they
+                    // are charged to the portal budget like suspended rows; a portal per catalog
+                    // query, Executed without a Sync, otherwise pinned a fresh copy each.
+                    var rowBytes = PgRetainedSize.Of(response.Rows);
+                    if (_portalBytes + rowBytes > _maxPortalBytes)
+                        throw new PgQueryTranslationException(
+                            $"open portals for this session would retain more than {_maxPortalBytes} bytes of catalog rows; "
+                            + "close portals with Close('P') or end the batch with Sync.",
+                            PgWireProtocol.SqlStateConfigurationLimitExceeded);
+                    portal.ResolvedBytes = rowBytes;
+                    _portalBytes += rowBytes;
                     var catalogResolved = new ResolvedPortal { Columns = response.Columns, CatalogRows = response.Rows };
                     portal.Resolved = catalogResolved;
                     return catalogResolved;
@@ -803,9 +818,9 @@ namespace BifrostQL.Server.Pgwire
     /// type OIDs (may be shorter than the actual <c>$N</c> count, in which case the extra
     /// placeholders are inferred). Immutable — re-Parse replaces the map entry.
     /// </summary>
-    /// <param name="SqlBytes">SQL bytes charged to the session statement budget (0 for the unnamed statement).</param>
-    /// <param name="TextBytes">UTF-8 size of the SQL text, charged to every portal bound from the statement.</param>
-    internal sealed record PgPreparedStatement(PgSql Sql, int[] ParameterTypeOids, int SqlBytes = 0, int TextBytes = 0);
+    /// <param name="SqlBytes">Bytes charged to the session statement budget (0 for the unnamed statement).</param>
+    /// <param name="RetainedBytes">What the statement holds (text, cached parse, OIDs; <see cref="PgRetainedSize"/>), charged to every portal bound from it.</param>
+    internal sealed record PgPreparedStatement(PgSql Sql, int[] ParameterTypeOids, long SqlBytes = 0, long RetainedBytes = 0);
 
     /// <summary>
     /// A bound portal: the prepared statement plus this bind's parameter values, and the
@@ -836,10 +851,13 @@ namespace BifrostQL.Server.Pgwire
         public long RetainedBytes { get; set; }
 
         /// <summary>
-        /// Received parameter bytes plus the pinned statement's SQL text, charged to the session
+        /// Received parameter bytes plus what the pinned statement holds, charged to the session
         /// portal budget at Bind and refunded when the portal closes.
         /// </summary>
         public long BoundBytes { get; init; }
+
+        /// <summary>Catalog rows the resolved portal caches, charged to the portal budget until it closes.</summary>
+        public long ResolvedBytes { get; set; }
 
         /// <summary>Next index into <see cref="Retained"/>; advanced by each row-limited Execute.</summary>
         public int Position { get; set; }

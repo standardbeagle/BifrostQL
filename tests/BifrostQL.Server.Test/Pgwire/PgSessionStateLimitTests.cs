@@ -229,9 +229,10 @@ namespace BifrostQL.Server.Test.Pgwire
         {
             // A replaced statement's text stays alive through the portals bound from it, so
             // Parse + Bind(pN) in a loop pinned a fresh frame of SQL per portal that no budget
-            // saw. Each portal is charged the SQL it pins.
+            // saw. Each portal is charged what the statement it pins holds: ~32 KB of UTF-16 text
+            // for 16 K characters, so two fit an 80 KB budget and the third does not.
             var executor = PgWireTestHarness.UsersExecutor(OneUser(), out _);
-            await using var harness = new PgWireTestHarness(executor, maxSessionPortalBytes: 40_000);
+            await using var harness = new PgWireTestHarness(executor, maxSessionPortalBytes: 80_000);
             var client = (await harness.OpenSessionAsync()).Client;
 
             for (var i = 0; i < 3; i++)
@@ -246,11 +247,13 @@ namespace BifrostQL.Server.Test.Pgwire
         }
 
         [Fact]
-        public async Task Named_statements_are_capped_by_total_SQL_bytes()
+        public async Task Named_statements_are_capped_by_total_retained_bytes()
         {
             var executor = PgWireTestHarness.UsersExecutor(OneUser(), out _);
-            var sql = "SELECT id FROM users WHERE id = 1 OR id = 2 OR id = 3"; // 52 bytes
-            await using var harness = new PgWireTestHarness(executor, maxSessionStatementBytes: 100);
+            var sql = "SELECT id FROM users WHERE id = 1 OR id = 2 OR id = 3";
+            // One statement fits, two do not: the budget sits between one and two charges.
+            var one = PgRetainedSize.Of(new PgSql(sql)) + PgRetainedSize.Oids(0);
+            await using var harness = new PgWireTestHarness(executor, maxSessionStatementBytes: one * 3 / 2);
             var client = (await harness.OpenSessionAsync()).Client;
 
             await client.SendParseAsync("s0", sql);
@@ -271,6 +274,76 @@ namespace BifrostQL.Server.Test.Pgwire
             // ...and Close('S') returns the bytes.
             await client.SendCloseStatementAsync("s0");
             await client.SendParseAsync("s1", sql);
+            await client.SendSyncAsync();
+            (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout)).HasError.Should().BeFalse();
+        }
+
+        // The statement budget counted UTF-8 SQL bytes, but a statement also keeps its parse: an
+        // IN list holds a boxed literal and a list slot for every two bytes of "1,". A 6 KB
+        // statement charged 6 KB held well over 100 KB.
+        [Fact]
+        public async Task A_named_statement_is_charged_for_its_cached_parse_not_just_its_text()
+        {
+            var executor = PgWireTestHarness.UsersExecutor(OneUser(), out _);
+            var sql = "SELECT id FROM users WHERE id IN (" + string.Join(",", Enumerable.Repeat("1", 3000)) + ")";
+            System.Text.Encoding.UTF8.GetByteCount(sql).Should().BeLessThan(10_000, "the text alone fits the budget");
+            await using var harness = new PgWireTestHarness(executor, maxSessionStatementBytes: 30_000);
+            var client = (await harness.OpenSessionAsync()).Client;
+
+            await client.SendParseAsync("s", sql);
+            await client.SendSyncAsync();
+            (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout))
+                .ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+
+            // Control: a short statement still fits, so the refusal is the parse's size.
+            await client.SendParseAsync("t", "SELECT id FROM users WHERE id IN (1, 2)");
+            await client.SendSyncAsync();
+            (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout)).HasError.Should().BeFalse();
+        }
+
+        // Parse("s", "", N OIDs) was charged 0 bytes (the empty text) while the statement kept
+        // 4 bytes per OID, up to 128 KiB each.
+        [Fact]
+        public async Task A_named_statement_is_charged_for_its_parameter_type_oids()
+        {
+            var executor = PgWireTestHarness.UsersExecutor(OneUser(), out _);
+            await using var harness = new PgWireTestHarness(executor, maxSessionStatementBytes: 30_000);
+            var client = (await harness.OpenSessionAsync()).Client;
+
+            await client.SendParseAsync("s", "", Enumerable.Repeat(23, 20_000).ToArray());
+            await client.SendSyncAsync();
+            (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout))
+                .ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+
+            await client.SendParseAsync("t", "", 23, 23);
+            await client.SendSyncAsync();
+            (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout)).HasError.Should().BeFalse();
+        }
+
+        // A portal resolved by the catalog responder keeps its rows until Sync or Close('P'). Each
+        // Bind was charged only the short SQL, so portals p0..pN Executed without a Sync each
+        // pinned a fresh copy of the catalog rows that no budget saw.
+        [Fact]
+        public async Task Catalog_rows_a_portal_keeps_are_charged_to_the_portal_budget()
+        {
+            var executor = PgWireTestHarness.UsersExecutor(OneUser(), out _);
+            await using var harness = new PgWireTestHarness(executor, maxSessionPortalBytes: 6_000);
+            var client = (await harness.OpenSessionAsync()).Client;
+
+            await client.SendParseAsync("", "SELECT * FROM information_schema.columns");
+            for (var i = 0; i < 20; i++)
+            {
+                await client.SendBindAsync($"p{i}", "");
+                await client.SendExecuteAsync($"p{i}");
+            }
+            await client.SendSyncAsync();
+            var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
+            refused.Rows.Should().NotBeEmpty("the first catalog portals fit and are served");
+            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+
+            // Sync closed every portal and refunded their rows, so one more fits.
+            await client.SendBindAsync("p0", "");
+            await client.SendExecuteAsync("p0");
             await client.SendSyncAsync();
             (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout)).HasError.Should().BeFalse();
         }

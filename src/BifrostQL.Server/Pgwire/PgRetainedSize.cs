@@ -1,0 +1,118 @@
+namespace BifrostQL.Server.Pgwire
+{
+    /// <summary>
+    /// Conservative estimates of the managed memory a session retains for a statement or a
+    /// portal, so <see cref="PgWireOptions.MaxSessionStatementBytes"/> and
+    /// <see cref="PgWireOptions.MaxSessionPortalBytes"/> bound what is actually held, not just
+    /// the wire bytes. Counting only UTF-8 SQL bytes let an <c>IN (1,1,1,…)</c> list of about
+    /// 1 MiB hold roughly 16× that in its cached parse (one boxed literal and list slot per two
+    /// bytes of text), and let <c>Parse("s", "", 32767 OIDs)</c> hold 128 KiB charged 0.
+    /// <para>Every constant over-estimates the 64-bit runtime's real cost (object header and
+    /// method-table pointer 16 B, reference 8 B, a <c>List&lt;T&gt;</c> grows to at most twice its
+    /// count), so an estimate is never below what is retained.</para>
+    /// </summary>
+    internal static class PgRetainedSize
+    {
+        /// <summary>A small object with a handful of reference or scalar fields.</summary>
+        internal const long Node = 64;
+        /// <summary>A boxed scalar literal (long, decimal, double, bool, DateTime, …).</summary>
+        internal const long Boxed = 32;
+        /// <summary>A list or array header.</summary>
+        internal const long ListHeader = 32;
+        /// <summary>One list slot, doubled for growth slack.</summary>
+        internal const long Slot = 16;
+
+        public static long String(string? value) => value is null ? 0 : 24 + 2L * value.Length;
+
+        /// <summary>The SQL text (a UTF-16 string) plus its cached subset parse, if it parses.</summary>
+        public static long Of(PgSql sql)
+        {
+            var total = Node + String(sql.Text);
+            PgSelectStatement statement;
+            try
+            {
+                statement = sql.Statement;
+            }
+            catch (PgQueryTranslationException)
+            {
+                return total + Node; // the cached parse failure
+            }
+            return total + Of(statement);
+        }
+
+        /// <summary>A parameter-type OID array as the statement keeps it.</summary>
+        public static long Oids(int count) => ListHeader + 4L * count;
+
+        public static long Of(PgSelectStatement statement)
+        {
+            var total = Node + Of(statement.From);
+            total += ListHeader + Slot * statement.Columns.Count;
+            foreach (var column in statement.Columns)
+                total += Of(column);
+            if (statement.Join is { } join)
+                total += Node + Of(join.Table) + Of(join.Left) + Of(join.Right);
+            total += ListHeader + Slot * statement.OrderBy.Count;
+            foreach (var term in statement.OrderBy)
+                total += Node + Of(term.Column);
+            if (statement.Where is not null)
+                total += Of(statement.Where);
+            return total;
+        }
+
+        private static long Of(PgBoolExpr expr)
+        {
+            switch (expr)
+            {
+                case PgBoolCombine combine:
+                {
+                    var total = Node + ListHeader + Slot * combine.Terms.Count;
+                    foreach (var term in combine.Terms)
+                        total += Of(term);
+                    return total;
+                }
+                case PgPredicate predicate:
+                {
+                    var total = Node + Of(predicate.Column) + Value(predicate.Value);
+                    if (predicate.Values is { } values)
+                    {
+                        total += ListHeader + Slot * values.Count;
+                        foreach (var value in values)
+                            total += Value(value);
+                    }
+                    return total;
+                }
+                default:
+                    return Node;
+            }
+        }
+
+        private static long Of(PgTableRef table) => Node + String(table.Schema) + String(table.Name) + String(table.Alias);
+
+        private static long Of(PgColumnRef column) => Node + String(column.Qualifier) + String(column.Name);
+
+        private static long Value(object? value) => value switch
+        {
+            null => 0,
+            string s => String(s),
+            PgBoundParameter => Node,
+            _ => Boxed,
+        };
+
+        /// <summary>
+        /// Catalog rows a portal caches for Execute: one dictionary per row (header, buckets and
+        /// entries) plus each cell's boxed or string value. Column-name keys are shared with the
+        /// responder's column list and charged once per cell anyway, as an entry.
+        /// </summary>
+        public static long Of(IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+        {
+            var total = ListHeader + Slot * (long)rows.Count;
+            foreach (var row in rows)
+            {
+                total += Node + ListHeader;
+                foreach (var (_, value) in row)
+                    total += Node + Value(value);
+            }
+            return total;
+        }
+    }
+}

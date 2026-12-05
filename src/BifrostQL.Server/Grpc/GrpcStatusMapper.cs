@@ -69,6 +69,16 @@ namespace BifrostQL.Server.Grpc
                             ? new Status(StatusCode.DeadlineExceeded, "The deadline was exceeded.")
                             : new Status(StatusCode.Cancelled, "The call was cancelled.");
 
+                case BifrostExecutionError refused when refused.ErrorCode == BifrostExecutionError.AccessDeniedCode
+                                                       && WriteOnlyRefusalText(refused.Message) is { } refusalText:
+                    // A self-deny or write-scope refusal is judged only on a row inside the scope the
+                    // write already runs under (a row the chain hides is the zero-row no-op), it has no read-side
+                    // counterpart to stay in parity with (invariant 10), and GraphQL already returns the
+                    // same text, so naming it on this door leaks nothing more. It
+                    // answers PERMISSION_DENIED with Core's own fixed, identifier-free text, the refusal
+                    // GraphQL, pgwire (42501) and RESP (-NOPERM) give for the same condition.
+                    return new Status(StatusCode.PermissionDenied, refusalText);
+
                 case BifrostExecutionError denied when denied.ErrorCode == BifrostExecutionError.AccessDeniedCode:
                     // A fail-closed authorization denial (missing tenant context, row/column policy).
                     // Deny equals absent (invariant 9): on a Get it is INDISTINGUISHABLE from a
@@ -114,6 +124,18 @@ namespace BifrostQL.Server.Grpc
                     return new Status(StatusCode.Internal, GenericMessage);
             }
         }
+
+        /// <summary>
+        /// The wire text for an access denial that only a write can raise on a row the caller can see:
+        /// <c>policy-self-deny</c> and <c>policy-write-scope</c>. Matched against Core's constants, so
+        /// only their exact text is ever forwarded; every other denial stays deny-equals-absent.
+        /// </summary>
+        private static string? WriteOnlyRefusalText(string message) => message switch
+        {
+            Core.Auth.SelfDeny.DeniedMessage => Core.Auth.SelfDeny.DeniedMessage,
+            Core.Auth.WriteScope.DeniedMessage => Core.Auth.WriteScope.DeniedMessage,
+            _ => null,
+        };
 
         /// <summary>
         /// Maps <paramref name="ex"/> and wraps it as the <see cref="RpcException"/> to throw,

@@ -29,6 +29,10 @@ On `main` after v0.4.34; not yet on NuGet.
 
 - **MCP `bifrost_query` cursors are signed and bound to the caller.** A `nextCursor` was unsigned base64 JSON, so anyone holding one (a shared transcript or agent log) could replay it and anyone could forge one. It is now HMAC-SHA256 signed over the whole query and its issue time, and bound to the caller's identity and the endpoint it was issued on, like the gRPC, OData, RESP and LDAP continuation tokens. Another caller's cursor, a cursor carried to another endpoint, an edited cursor and one older than an hour are each refused with the invalid-cursor prompt, and no read runs. The key is per server process: cursors issued before an upgrade or a restart, or on another instance, are refused, and the agent starts the query again without `page.cursor`.
 
+### Fixed
+
+- **A gRPC write refused by `policy-self-deny` or `policy-write-scope` answers `PERMISSION_DENIED` with the refusal's text.** It answered `UNIMPLEMENTED` ("Method is unimplemented.") for a method the caller had just used. It now answers `PERMISSION_DENIED` with "The caller may not change these fields on their own row." or "The write is outside the caller's write scope.", the text GraphQL returns, and the refusal pgwire (`42501`) and RESP (`-NOPERM`) give. Other authorization denials are unchanged: `NOT_FOUND` on a `Get`, `UNIMPLEMENTED` elsewhere, so a missing tenant claim or a policy write deny still answers like a table the caller cannot see, the same on reads and writes.
+
 ## 0.4.34 — 2026-12-05 (bug-hunt fixes, schema reload, outbox claims)
 
 Tag `v0.4.34` · NuGet `0.4.892`

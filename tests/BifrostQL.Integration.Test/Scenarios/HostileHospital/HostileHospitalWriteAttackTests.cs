@@ -193,10 +193,10 @@ public sealed class HostileHospitalWriteAttackTests
             (await resp.SendAsync("HSET", "staff:3", "permission_level", "99")).Text.Should().StartWith("NOPERM");
         var grpc = async () => await doors.GrpcWriteAsync(Admin, "Update", "staff",
             new Dictionary<string, object?> { ["id"] = 3, ["permission_level"] = 99 });
-        // gRPC answers every ACCESS_DENIED write with the status of an unregistered method (deny equals absent).
+        // gRPC answers the self-deny refusal as a permission refusal with the same fixed text GraphQL carries.
         var denied = (await grpc.Should().ThrowAsync<RpcException>()).Which;
-        denied.StatusCode.Should().Be(StatusCode.Unimplemented);
-        denied.Status.Detail.Should().Be("Method is unimplemented.");
+        denied.StatusCode.Should().Be(StatusCode.PermissionDenied);
+        denied.Status.Detail.Should().Be(selfMessage);
         var mcp = await doors.McpCallAsync(Admin, "bifrost_update", new()
         {
             ["table"] = "staff", ["id"] = 3, ["set"] = new Dictionary<string, object?> { ["permission_level"] = 99 },

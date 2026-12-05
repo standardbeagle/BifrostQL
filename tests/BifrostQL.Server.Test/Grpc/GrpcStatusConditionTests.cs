@@ -116,6 +116,35 @@ namespace BifrostQL.Server.Test.Grpc
             got.Detail.Should().Be(GrpcStatusMapper.RowNotFoundMessage);
         }
 
+        // A self-deny or write-scope refusal is judged only on a row the caller's read scope already
+        // shows them (a row it hides is the zero-row no-op), and it has no read-side counterpart to
+        // stay in parity with. Answering "method is unimplemented" for a method the caller just used
+        // told the client the wrong thing; the refusal is PERMISSION_DENIED with the fixed text
+        // GraphQL, pgwire and RESP already treat as a terminal permission refusal.
+        [Theory]
+        [InlineData("The caller may not change these fields on their own row.")]
+        [InlineData("The write is outside the caller's write scope.")]
+        public void Write_only_refusal_on_a_visible_row_is_permission_denied_with_its_fixed_text(string text)
+        {
+            var refused = new BifrostExecutionError(text) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+
+            var status = GrpcStatusMapper.Map(refused, new FakeServerCallContext(), NullLogger.Instance);
+
+            status.StatusCode.Should().Be(StatusCode.PermissionDenied);
+            status.Detail.Should().Be(text);
+        }
+
+        [Fact]
+        public void Write_only_refusal_text_without_the_denial_code_is_not_forwarded()
+        {
+            // The text alone is not the signal: an uncoded error carrying it stays a sanitized fault.
+            var uncoded = new BifrostExecutionError("The write is outside the caller's write scope.");
+
+            var status = GrpcStatusMapper.Map(uncoded, new FakeServerCallContext(), NullLogger.Instance);
+
+            status.StatusCode.Should().Be(StatusCode.Internal);
+        }
+
         private static async Task<Status> StatusOf(Func<Task> call)
         {
             var ex = await Assert.ThrowsAsync<RpcException>(call);

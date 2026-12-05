@@ -14,7 +14,8 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.38 | 2026-12-05 | pending |
+| v0.4.39 | 2026-12-05 | pending |
+| v0.4.38 | 2026-12-05 | not published (release tests failed) |
 | v0.4.37 | 2026-12-05 | not published (release tests failed) |
 | v0.4.36 | 2026-12-05 | not published (release tests failed) |
 | v0.4.35 | 2026-12-05 | not published (release tests failed) |
@@ -47,15 +48,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.38; not yet on NuGet.
+On `main` after v0.4.39; not yet on NuGet.
 
-### Fixed
+## 0.4.39 — 2026-12-05 (scenario-suite fixes, X-10, typed wire forms)
 
-- **A schema reset that lands while a reload publishes no longer leaves a LISTEN open on the old database.** With a `schema-reload-channel`, the listener could handle a publish after a reset had already retired its model (the desktop UI switching connection in that instant), and start a listen, holding a connection to the database the user had left until the next load. The listener now acts only on a publish whose model is still served; a newer publish that overtook an older one is handled the same way.
-
-## 0.4.38 — 2026-12-05 (scenario-suite fixes, X-10, typed wire forms)
-
-Tag `v0.4.38` · NuGet build pending (recorded once the tag's publish finishes) · npm `@bifrostql/react` and `@bifrostql/types` at the same version. Tags `v0.4.35`, `v0.4.36` and `v0.4.37` failed their release tests on CI (test-side races and MySQL connection exhaustion, fixed here) and published nothing; their changes are here.
+Tag `v0.4.39` · NuGet build pending (recorded once the tag's publish finishes) · npm `@bifrostql/react` and `@bifrostql/types` at the same version. Tags `v0.4.35` to `v0.4.38` failed their release tests on CI (test-side races and MySQL connection exhaustion, fixed here) and published nothing; their changes are here.
 
 ### Breaking
 
@@ -80,6 +77,7 @@ Tag `v0.4.38` · NuGet build pending (recorded once the tag's publish finishes) 
 
 ### Fixed
 
+- **A schema reset that lands while a reload publishes no longer leaves a LISTEN open on the old database.** With a `schema-reload-channel`, the listener could handle a publish after a reset had already retired its model (the desktop UI switching connection in that instant), and start a listen, holding a connection to the database the user had left until the next load. The listener now acts only on a publish whose model is still served; a newer publish that overtook an older one is handled the same way.
 - **A pgwire value the database cannot read as its column's type no longer ends a Npgsql session.** A statement whose value the backing database refused as its column's type (a malformed uuid or date, a number out of range: the `INVALID_VALUE` condition) answered `XX000 internal_error`. The server kept the session, but Npgsql breaks its connection on class `XX`, so every later command failed with "Connection is not open". It now answers `22000 data_exception` with the fixed message "a value could not be read as its column's type.", which does not echo the value, and the next statement runs on the same connection.
 
 - **A pgwire `Bind` value its declared type cannot read answers `22P02` or `22003`, not `08P01`.** A text parameter such as `not-a-number` for an `int8`, or a number past the type's range, was refused with `08P01 protocol_violation` though the server kept the session. Npgsql breaks its connection on `08P01`, and the code told any client its frame was malformed when only the value was. It now answers what PostgreSQL answers: `22P02 invalid_text_representation`, or `22003 numeric_value_out_of_range` for a number out of range, with the same message. Malformed frames (a format-code count that fits no parameter list, an invalid `Describe` target) still answer `08P01`.

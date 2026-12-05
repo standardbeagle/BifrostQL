@@ -64,6 +64,7 @@
 		     BifrostServiceRegistrar constructs them. -->
 		<InternalsVisibleTo Include="BifrostQL.Server" />
 		<InternalsVisibleTo Include="BifrostQL.Sqlite" />
+		<InternalsVisibleTo Include="BifrostQL.MySql" />
 		<InternalsVisibleTo Include="BifrostQL.SqlServer" />
 		<!-- PostgresDialect registers its parameter adapter (DbParameterBinder.AdaptParameters). -->
 		<InternalsVisibleTo Include="BifrostQL.Ngsql" />

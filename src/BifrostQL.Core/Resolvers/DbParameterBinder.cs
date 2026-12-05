@@ -194,12 +194,33 @@ namespace BifrostQL.Core.Resolvers
         internal static void SetValue(DbParameter parameter, object? value)
         {
             var providerValue = ToProviderValue(value);
+            if (IsNegativeZero(providerValue) && NegativeZeroAsTextParameterTypes.ContainsKey(parameter.GetType()))
+                providerValue = "-0e0";
             parameter.Value = providerValue ?? DBNull.Value;
             if (providerValue is DateTime && DateTimeParameterTypes.TryGetValue(parameter.GetType(), out var dbType))
                 parameter.DbType = dbType;
             if (providerValue is not null && ParameterAdapters.TryGetValue(parameter.GetType(), out var adapter))
                 adapter(parameter);
         }
+
+        // Parameter types whose provider loses the sign of a negative zero (see BindNegativeZeroAsText).
+        private static readonly ConcurrentDictionary<Type, bool> NegativeZeroAsTextParameterTypes = new();
+
+        /// <summary>
+        /// Registers a provider parameter type that writes a <see cref="double"/> or <see cref="float"/>
+        /// negative zero so that the engine stores +0, so such a value is bound as the text
+        /// <c>-0e0</c> instead, which the engine converts to its own negative zero. Called by the
+        /// dialect package (MySQL: MySqlConnector writes -0.0 as <c>-0</c>, which MySQL reads as the
+        /// integer 0).
+        /// </summary>
+        internal static void BindNegativeZeroAsText(Type parameterType) => NegativeZeroAsTextParameterTypes[parameterType] = true;
+
+        private static bool IsNegativeZero(object? value) => value switch
+        {
+            double d => d == 0 && double.IsNegative(d),
+            float f => f == 0 && float.IsNegative(f),
+            _ => false,
+        };
 
         /// <summary>
         /// Converts a value to something an ADO.NET provider can bind.

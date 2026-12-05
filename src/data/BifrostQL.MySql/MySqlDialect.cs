@@ -31,6 +31,10 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     /// <summary>Shared singleton instance.</summary>
     public static readonly MySqlDialect Instance = new();
 
+    // MySqlConnector writes a -0.0 parameter as the text -0, which MySQL reads as the integer 0, so
+    // a FLOAT or DOUBLE written as -0.0 stored +0. The text '-0e0' converts to MySQL's -0.
+    static MySqlDialect() => DbParameterBinder.BindNegativeZeroAsText(typeof(MySqlConnector.MySqlParameter));
+
     public MySqlDialect() : base('`', "CONCAT", "LAST_INSERT_ID()")
     {
     }

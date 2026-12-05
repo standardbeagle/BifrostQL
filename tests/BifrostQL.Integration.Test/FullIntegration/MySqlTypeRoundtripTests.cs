@@ -180,6 +180,59 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
         rows.Select(r => r["d"].GetDouble()).Should().Equal(2.2250738585072014E-308, 0.1);
     }
 
+    /// <summary>
+    /// A negative zero written through GraphQL is stored as -0 in FLOAT and DOUBLE. MySqlConnector
+    /// writes a -0.0 parameter as the text <c>-0</c>, which MySQL reads as the integer 0 (see the
+    /// driver-only fact below), so the MySQL binder sends it as <c>-0e0</c>.
+    /// </summary>
+    [SkippableFact]
+    public async Task Write_NegativeZero_IsStoredAsNegativeZero()
+    {
+        var write = await ExecuteQueryAsync("mutation { floats(insert: { id: 3, f: -0.0, d: -0.0 }) }");
+        write.Errors.Should().BeNullOrEmpty(write.Errors is null ? "" : string.Join("; ", write.Errors.Select(e => e.Message)));
+
+        (await StoredZeroSignsAsync(3)).Should().Equal("-0", "-0");
+    }
+
+    /// <summary>
+    /// The driver-only repro behind <see cref="Write_NegativeZero_IsStoredAsNegativeZero"/>: with no
+    /// BifrostQL code in the path, MySqlConnector binds -0.0 so MySQL stores +0, while the literal
+    /// <c>-0e0</c> (and the text parameter "-0e0") stores -0.
+    /// </summary>
+    [SkippableFact]
+    public async Task Driver_BindsNegativeZeroAsPositiveZero_AndTheTextMinusZeroE0AsNegativeZero()
+    {
+        await using (var cmd = Connection.CreateCommand())
+        {
+            cmd.CommandText = "INSERT INTO floats (id, f, d) VALUES (10, @f, @d), (11, @ft, @dt)";
+            AddParameter(cmd, "@f", -0.0f);
+            AddParameter(cmd, "@d", -0.0d);
+            AddParameter(cmd, "@ft", "-0e0");
+            AddParameter(cmd, "@dt", "-0e0");
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        (await StoredZeroSignsAsync(10)).Should().Equal("0", "0");
+        (await StoredZeroSignsAsync(11)).Should().Equal("-0", "-0");
+    }
+
+    private async Task<string[]> StoredZeroSignsAsync(int id)
+    {
+        await using var cmd = Connection.CreateCommand();
+        cmd.CommandText = $"SELECT CAST(f AS CHAR), CAST(d AS CHAR) FROM floats WHERE id = {id}";
+        await using var reader = await cmd.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return [reader.GetString(0), reader.GetString(1)];
+    }
+
+    private static void AddParameter(System.Data.Common.DbCommand cmd, string name, object value)
+    {
+        var p = cmd.CreateParameter();
+        p.ParameterName = name;
+        p.Value = value;
+        cmd.Parameters.Add(p);
+    }
+
     private static long ReadInteger(JsonElement value)
         => value.ValueKind == JsonValueKind.String ? long.Parse(value.GetString()!, System.Globalization.CultureInfo.InvariantCulture) : value.GetInt64();
 

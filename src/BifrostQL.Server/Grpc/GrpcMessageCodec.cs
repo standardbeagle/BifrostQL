@@ -194,7 +194,14 @@ namespace BifrostQL.Server.Grpc
                     break;
                 case GrpcScalarKind.Bytes:
                     WriteTag(output, number, WireLengthDelimited);
-                    output.WriteBytes(UnsafeByteOperations.UnsafeWrap((byte[])value));
+                    // The shared read path hands a binary column over as base64 text (the form
+                    // GraphQL and the other JSON doors return); the wire carries the bytes.
+                    output.WriteBytes(UnsafeByteOperations.UnsafeWrap(value switch
+                    {
+                        byte[] bytes => bytes,
+                        string base64 => Convert.FromBase64String(base64),
+                        _ => throw new InvalidCastException($"A bytes field cannot carry a {value.GetType().Name}."),
+                    }));
                     break;
                 case GrpcScalarKind.String:
                 default:

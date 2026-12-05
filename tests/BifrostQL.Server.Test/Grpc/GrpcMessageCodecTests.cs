@@ -52,6 +52,37 @@ namespace BifrostQL.Server.Test.Grpc
             decoded.Should().NotContainKey("nickname");  // proto3 presence: NULL is absent
         }
 
+        /// <summary>
+        /// A binary column is a proto <c>bytes</c> field, but the shared read path (ReaderEnum)
+        /// hands a binary value over as base64 text, the form the JSON doors return. The codec
+        /// cast that text to <c>byte[]</c>, so List and Get on any table with a binary column
+        /// failed with Internal (found by the TypeMuseum scenario on SQL Server).
+        /// </summary>
+        [Fact]
+        public void Encodes_a_binary_column_read_as_base64_text_as_its_bytes()
+        {
+            var model = Model(Table("Blobs",
+                Col("id", "int", pk: true),
+                Col("pair", "varbinary", nullable: true),
+                Col("raw", "varbinary", nullable: true),
+                Col("empty", "binary", nullable: true)));
+            var rowMessage = GrpcSchemaGenerator.Generate(model, GrpcFieldNumberManifest.Empty(), Admin())
+                .Contract.Messages.Single(m => m.Name == "BlobsRow");
+            var row = new Dictionary<string, object?>
+            {
+                ["id"] = 1,
+                ["pair"] = "AP8=",                      // what the read path produces for 0x00FF
+                ["raw"] = new byte[] { 0xDE, 0xAD },    // a byte[] still passes through
+                ["empty"] = "",
+            };
+
+            var decoded = GrpcWireTestClient.DecodeRow(rowMessage, GrpcMessageCodec.EncodeRow(rowMessage, row));
+
+            decoded["pair"].Should().BeEquivalentTo(new byte[] { 0x00, 0xFF });
+            decoded["raw"].Should().BeEquivalentTo(new byte[] { 0xDE, 0xAD });
+            (decoded.TryGetValue("empty", out var empty) ? (byte[]?)empty : Array.Empty<byte>()).Should().BeEmpty();
+        }
+
         private static IDictionary<string, object?> Admin() =>
             new Dictionary<string, object?> { ["user_id"] = "u", ["roles"] = new[] { "admin" } };
 

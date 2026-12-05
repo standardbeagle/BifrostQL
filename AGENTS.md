@@ -70,7 +70,7 @@ Undeclared means `loopback`. Widening (loopback → lan → public) is the opera
 | HTTP (GraphQL, S3, OData, MCP-HTTP, Prometheus, `POST /_schema-reload` admin-only) | host Kestrel | host's | host | host | host | host |
 | HTTP/3 `UseBifrostHttp3` (HTTPS + plaintext HTTP) | 5001 / `HttpPort` 5000 (null = off) | loopback (`BifrostHttp3Options.ListenAddress`, Host key `BifrostQL:Http3:ListenAddress`) | host Kestrel | host | host | host |
 | Binary WS `/bifrost-ws` | host Kestrel | host's | `UseBifrostBinary(maxConnections:)` 100 per mount; 16 concurrent requests per connection (`MaxConcurrentRequestsPerConnection`) | `firstFrameTimeout` 30 s | `idleTimeout` 10 min; `writeTimeout` 30 s per frame sent (abort) | frame 4 MiB; reassembly 64 MiB/session, 128 MiB/connection (received bytes plus 64 B per held fragment, held until the request ends) |
-| LLM chat `/_chat` | host Kestrel | host's | host | identity gate before body read | one SSE stream per conversation | `MaxMessageLength` 32768 chars; body 4×that + 1 KiB (received bytes); media route `MaxMediaBytes` 16 MiB |
+| LLM chat `/_chat` | host Kestrel | host's | host | identity gate before body read | one SSE stream per conversation | `MaxMessageLength` 32768 chars; body 6×that + 1 KiB (received bytes); media route `MaxMediaBytes` 16 MiB |
 | CLI `bifrost serve` | `--port` 5000 | loopback `127.0.0.1` (Host header must be loopback, no CORS); `--host` widens with a warning | Kestrel default | none: no auth, loopback is the only gate | Kestrel | Kestrel |
 | Desktop UI `bifrostui` | `--port` | loopback `127.0.0.1` (Host header must be loopback, no CORS); `--expose` widens to LAN and drops the Host check | host | none: loopback is the only gate | host | host |
 

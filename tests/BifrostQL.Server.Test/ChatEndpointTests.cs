@@ -346,6 +346,36 @@ namespace BifrostQL.Server.Test
             _h.Fake.Calls.Should().BeEmpty();
         }
 
+        // MaxMessageLength counts UTF-16 characters, and a JSON encoder may write every one as a
+        // six-byte \uXXXX escape (System.Text.Json's default encoder does for non-ASCII). The cap
+        // was 4 bytes per character + 1 KiB, so a legal max-length message from a .NET client got
+        // 413. Sent chunked, with no Content-Length, so the cap binds on received bytes.
+        [Theory]
+        [InlineData("中")]          // CJK: one UTF-16 unit, escaped to 6 bytes
+        [InlineData("😀")]    // an emoji: two units, escaped to 12 bytes
+        public async Task PostMessage_MaxLengthContent_EscapedAsUnicode_IsAccepted(string unit)
+        {
+            const int max = 1024;
+            var client = await _h.StartAsync(configureChat: o => o.MaxMessageLength = max);
+            var conversationId = await _h.CreateConversationAsync(client, "tenant-a");
+
+            var content = string.Concat(Enumerable.Repeat(unit, max / unit.Length));
+            content.Length.Should().Be(max);
+            var payload = JsonSerializer.Serialize(new { content });
+            payload.Length.Should().BeGreaterThan(4 * max + 1024, "the escaped body is past the old cap");
+            var request = ChatEndpointHost.Post(
+                $"/_chat/conversations/{conversationId}/messages", null, "user-of-tenant-a", "tenant-a");
+            request.Headers.TransferEncodingChunked = true;
+            request.Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(payload)));
+            request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            request.Content.Headers.ContentLength = null;
+
+            using var response = await client.SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await _h.ScalarAsync("SELECT COUNT(*) FROM messages WHERE role = 'user'")).Should().Be(1L);
+        }
+
         [Fact]
         public async Task PostMessage_ContentAtMaxMessageLength_IsAccepted()
         {

@@ -49,9 +49,9 @@ namespace BifrostQL.Server
         /// <see cref="HistoryLimit"/> of them), so an unbounded message is an
         /// unbounded per-completion payload: an over-cap message is rejected with
         /// 400 before any store call. The request body itself is bounded at
-        /// 4 × MaxMessageLength + 1 KiB (JSON envelope and UTF-8 expansion
-        /// headroom); over that is 413 before the body is materialized. Default:
-        /// 32768.
+        /// 6 × MaxMessageLength + 1 KiB (the worst legal JSON encoding writes each
+        /// character as a six-byte <c>\uXXXX</c> escape, plus the envelope); over that
+        /// is 413 before the body is materialized. Default: 32768.
         /// </summary>
         public int MaxMessageLength { get; set; } = 32 * 1024;
 
@@ -934,10 +934,16 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// The request-body byte cap: 4 × MaxMessageLength covers worst-case UTF-8
-        /// expansion of the largest legal message, plus 1 KiB of JSON envelope.
+        /// The request-body byte cap, sized from the worst legal encoding of the largest legal
+        /// message: MaxMessageLength counts UTF-16 characters, and JSON may escape every one as
+        /// <c>\uXXXX</c> (6 bytes; a surrogate pair is two escapes for two characters), as
+        /// System.Text.Json's default encoder does for all non-ASCII text. Plus 1 KiB of envelope.
+        /// The old 4 bytes per character covered UTF-8 but not escapes, so a legal message got 413.
         /// </summary>
-        private long MaxRequestBodyBytes => 4L * _options.MaxMessageLength + 1024;
+        private long MaxRequestBodyBytes => MaxJsonBytesPerChar * _options.MaxMessageLength + 1024;
+
+        /// <summary>The longest JSON encoding of one UTF-16 character: a <c>\uXXXX</c> escape.</summary>
+        private const long MaxJsonBytesPerChar = 6;
 
         /// <summary>Writes the body-read outcome: over-cap is 413, anything else 400.</summary>
         private static Task WriteBodyErrorAsync(HttpContext context, string error, bool tooLarge) =>

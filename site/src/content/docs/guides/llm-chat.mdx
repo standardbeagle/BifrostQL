@@ -285,7 +285,7 @@ All non-stream errors return `{ "code": "…", "message": "…" }`.
 | `404 not-found` | Conversation, confirmation, or media outside the caller's row scope. A cross-tenant target and a nonexistent one return the same `404`. |
 | `405 method-not-allowed` | Wrong HTTP method: `POST` for conversations, messages, and confirmations; `GET` for media. Checked before authentication, with an `Allow` header. |
 | `409 stream-in-progress` | A completion is already streaming for this conversation. |
-| `413 payload-too-large` / `413 media-too-large` | Request body exceeded 4 × `MaxMessageLength` + 1 KiB (rejected before buffering), or media value exceeded `MaxMediaBytes` (measured on the database side before reading). |
+| `413 payload-too-large` / `413 media-too-large` | Request body exceeded 6 × `MaxMessageLength` + 1 KiB (rejected before buffering), or media value exceeded `MaxMediaBytes` (measured on the database side before reading). |
 | `500 configuration-error` / `500 execution-error` | Chat metadata or connector misconfiguration (for example, supplying `title` without `chat-title`), or store execution failure. Details are written to the server log only. |
 
 Once the SSE stream has started the HTTP status is committed to `200`; every later failure travels as a terminal `error` event instead.
@@ -341,7 +341,7 @@ One completion streams per conversation at a time; a second POST while one is st
 
 Each completion sends the conversation's **last `HistoryLimit` messages** (default 50) in chronological order, plus the configured `SystemPrompt` (never client input) first. Older messages are truncated from the oldest side — the model does not see them; they remain stored and pageable. Size the limit against your model's context window and cost budget.
 
-Each individual message is bounded by **`MaxMessageLength`** (default 32768 characters) because up to `HistoryLimit` persisted messages ride every completion. Content exceeding `MaxMessageLength` returns `400` before anything is written. Request bodies over 4 × `MaxMessageLength` + 1 KiB (headroom for the JSON envelope and UTF-8 expansion) return `413 payload-too-large` before the body is buffered.
+Each individual message is bounded by **`MaxMessageLength`** (default 32768 characters) because up to `HistoryLimit` persisted messages ride every completion. Content exceeding `MaxMessageLength` returns `400` before anything is written. Request bodies over 6 × `MaxMessageLength` + 1 KiB (room for the JSON envelope and for a client that escapes every character as a six-byte `\uXXXX`) return `413 payload-too-large` before the body is buffered.
 
 ## Security posture
 

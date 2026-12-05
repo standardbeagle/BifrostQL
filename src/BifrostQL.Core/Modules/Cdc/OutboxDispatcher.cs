@@ -243,6 +243,12 @@ namespace BifrostQL.Core.Modules.Cdc
         /// that queues a whole batch of its own rows would otherwise fill every pass and stall
         /// the keys behind it.</para>
         ///
+        /// <para><b>Held events.</b> A deferred change set's parked event (state
+        /// <c>pending_hold</c>) is read but never delivered while held, and it holds its key the
+        /// way a failed row does, so a later event for the same row cannot overtake it. Release
+        /// (state <c>pending</c>) delivers the key's events in id order; a discarded hold
+        /// (<c>suppressed</c>) is not read and blocks nothing.</para>
+        ///
         /// <para><b>Dead-letter.</b> Once a row's attempt count reaches
         /// <paramref name="maxAttempts"/> after a transient failure, its
         /// <see cref="MetadataKeys.Cdc.ColDead"/> flag is set (and <c>attempts</c> incremented):
@@ -316,7 +322,8 @@ namespace BifrostQL.Core.Modules.Cdc
                         cancellationToken.ThrowIfCancellationRequested();
                         var aggregate = Convert.ToString(row[MetadataKeys.Cdc.ColAggregate], CultureInfo.InvariantCulture) ?? "";
                         var rowTenant = Convert.ToString(row[MetadataKeys.Cdc.ColTenant], CultureInfo.InvariantCulture);
-                        if (!subscription.Delivers(aggregate, rowTenant))
+                        // A held row is not consumed while held: release decides its fate.
+                        if (!IsHeld(row) && !subscription.Delivers(aggregate, rowTenant))
                         {
                             await StampDispatchedAsync(conn, dialect, outbox, row[MetadataKeys.Cdc.ColId], cancellationToken);
                             consumed++;
@@ -365,6 +372,15 @@ namespace BifrostQL.Core.Modules.Cdc
                     foreach (var (row, _) in group)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+
+                        // A held event keeps its key, as a failed one does: the key's later
+                        // events wait until the hold is released (then this row goes first)
+                        // or discarded.
+                        if (IsHeld(row))
+                        {
+                            blocked.Add(group.Key);
+                            break;
+                        }
 
                         var currentAttempts = ToInt(row[MetadataKeys.Cdc.ColAttempts]);
                         EventDeliveryResult result;
@@ -480,16 +496,24 @@ namespace BifrostQL.Core.Modules.Cdc
             DbConnection conn, ISqlDialect dialect, IDbTable outbox, int batchSize, object? afterId, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
-            var columnList = string.Join(",", MetadataKeys.Cdc.OutboxColumns.Select(dialect.EscapeIdentifier));
+            var hasState = HasStateColumn(outbox);
+            var columns = hasState
+                ? MetadataKeys.Cdc.OutboxColumns.Append(DeferredOutboxColumns.State)
+                : MetadataKeys.Cdc.OutboxColumns;
+            var columnList = string.Join(",", columns.Select(dialect.EscapeIdentifier));
             var pagination = dialect.Pagination(
                 new[] { dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId) }, offset: 0, limit: batchSize);
+            // Held rows (pending_hold) are read too: they are not dispatched, but they hold their
+            // key, so a later event for the same row cannot overtake a held one. Suppressed
+            // (discarded) rows are neither delivered nor block anything.
+            var stateColumn = dialect.EscapeIdentifier(DeferredOutboxColumns.State);
             var sql =
                 $"SELECT {columnList} FROM {tableRef} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} IS NULL " +
                 $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDead)} = @dead " +
                 (afterId is null ? string.Empty : $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} > @afterId ") +
-                (outbox.Columns.Any(c => string.Equals(c.ColumnName, DeferredOutboxColumns.State, StringComparison.OrdinalIgnoreCase))
-                    ? $"AND ({dialect.EscapeIdentifier(DeferredOutboxColumns.State)} IS NULL OR {dialect.EscapeIdentifier(DeferredOutboxColumns.State)} = '{DeferredOutboxColumns.Pending}') "
+                (hasState
+                    ? $"AND ({stateColumn} IS NULL OR {stateColumn} = '{DeferredOutboxColumns.Pending}' OR {stateColumn} = '{DeferredOutboxColumns.PendingHold}') "
                     : string.Empty) + pagination + ";";
 
             await using var cmd = conn.CreateCommand();
@@ -645,6 +669,14 @@ namespace BifrostQL.Core.Modules.Cdc
                 row[MetadataKeys.Cdc.ColCreatedAt] = parsed;
             }
         }
+
+        private static bool HasStateColumn(IDbTable outbox)
+            => outbox.Columns.Any(c => string.Equals(c.ColumnName, DeferredOutboxColumns.State, StringComparison.OrdinalIgnoreCase));
+
+        // A deferred change set's event parked until the set is released.
+        private static bool IsHeld(IReadOnlyDictionary<string, object?> row)
+            => row.TryGetValue(DeferredOutboxColumns.State, out var state)
+               && string.Equals(Convert.ToString(state, CultureInfo.InvariantCulture), DeferredOutboxColumns.PendingHold, StringComparison.Ordinal);
 
         private static int ToInt(object? value)
             => value is null ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);

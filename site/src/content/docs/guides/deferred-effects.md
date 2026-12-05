@@ -129,6 +129,12 @@ CREATE INDEX ix___outbox_change_set
     ON public.__outbox (change_set_id, state);
 ```
 
+A held event keeps its row's place in line. Until its change set is released or
+undone, the dispatcher holds back every later event for the same row (the same
+`aggregate` and primary key), just as it holds back a key whose delivery failed.
+On release the key's events go out in `id` order, the held one first. An undone
+change set's held events are discarded and stop blocking.
+
 ## Metadata
 
 A reversible table declares `deferrable`, `undo-window`, `concurrency-token`, and

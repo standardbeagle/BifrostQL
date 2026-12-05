@@ -127,10 +127,15 @@ namespace BifrostQL.Core.QueryModel
             {
                 var (direction, link) = Links[i];
                 var fromSql = $" FROM ({sql}) {src} INNER JOIN {TableLinkSql.DestTableRef(link, dialect, direction)} {next} ON {src}.{joinId} = {next}.{dialect.EscapeIdentifier(TableLinkSql.DestJoinColumn(link, direction))}";
+                // An intermediate hop carries the NEXT link's source column forward as
+                // joinId: `next` is this link's destination, which is the next link's
+                // source table. Projecting this link's own source column name there
+                // joined the next hop on an unrelated column (customers -> orders ->
+                // products joined products on orders.id) or a missing one.
                 var selectSql = (i, Links.Count - i) switch
                 {
                     (_, 1) => $"SELECT {readSrcId}, {AggregateType}({next}.{dialect.EscapeIdentifier(FinalColumnName)}) {dialect.EscapeIdentifier(FinalColumnGraphQlName)}",
-                    _ => $"SELECT {TableLinkSql.SourceColumns(link, dialect, direction, columnName: "joinId", tableName: "next")}, {src}.{srcId}",
+                    _ => $"SELECT {TableLinkSql.SourceColumns(Links[i + 1].link, dialect, Links[i + 1].direction, columnName: "joinId", tableName: "next")}, {src}.{srcId}",
                 };
                 sql = selectSql + fromSql;
 

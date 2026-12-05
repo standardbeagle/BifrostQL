@@ -172,6 +172,28 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_reset_drops_the_listen_at_once()
+    {
+        // The desktop UI's connection switch resets the cache. Nothing is published until the next
+        // request loads, so without a reset hook the listen (and its connection to the database
+        // the user left) stayed open until then, or for good if no request came.
+        var connection = await _source.NextConnectionAsync();
+
+        _cache.Reset(Path);
+
+        await connection.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
+        _listener.ChannelOf(Path).Should().BeNull();
+        _loads.Should().Be(1, "the reset itself loads nothing");
+
+        // The next load listens again, without a catch-up reload: it is a fresh model.
+        await _cache.GetValueAsync(Path);
+        var again = await _source.NextConnectionAsync();
+        again.Channel.Should().Be("bifrost_schema");
+        await Task.Delay(200);
+        _loads.Should().Be(2);
+    }
+
+    [Fact]
     public async Task A_host_may_stop_the_listener_again_after_disposing_it()
     {
         // The registrar's hosted-service registration repeats per AddBifrostQL call, and a host

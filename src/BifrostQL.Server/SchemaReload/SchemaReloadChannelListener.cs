@@ -55,6 +55,7 @@ namespace BifrostQL.Server.SchemaReload
                 _started = true;
             }
             _endpoints.Published += OnPublished;
+            _endpoints.WasReset += OnReset;
             // A model that loaded before the host started (a warm-up) is picked up here.
             foreach (var path in _endpoints.Paths)
                 if (_endpoints.TryGetLoaded(path, out var inputs))
@@ -65,6 +66,7 @@ namespace BifrostQL.Server.SchemaReload
         public async Task StopAsync(CancellationToken cancellationToken)
         {
             _endpoints.Published -= OnPublished;
+            _endpoints.WasReset -= OnReset;
             Task[] loops;
             lock (_gate)
             {
@@ -144,6 +146,20 @@ namespace BifrostQL.Server.SchemaReload
             }
         }
 
+        /// <summary>
+        /// A reset retired the settings the endpoint's model was loaded under (the desktop UI
+        /// switched connection): drop its listen now, so no connection to the database it left
+        /// stays open. The next load publishes and starts a listen on whatever it declares.
+        /// </summary>
+        private void OnReset(string path)
+        {
+            lock (_gate)
+            {
+                if (_listens.Remove(path, out var running))
+                    running.Stop.Cancel();
+            }
+        }
+
         private async Task ListenLoopAsync(string path, string channel, IDbNotificationListener source, CancellationToken stop)
         {
             var failures = 0;
@@ -180,7 +196,9 @@ namespace BifrostQL.Server.SchemaReload
                         channel, path);
                 }
                 // A listen that returned or threw counts as a lost connection, so the next
-                // successful subscribe reloads.
+                // successful subscribe reloads. That holds for a first attempt that failed too: the
+                // model was loaded before the listen existed, and a NOTIFY sent during the backoff
+                // (seconds, not the first connect's milliseconds) would otherwise be lost.
                 connectedBefore = true;
 
                 var delay = Backoff(failures++);

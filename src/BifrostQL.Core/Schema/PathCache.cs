@@ -84,7 +84,10 @@ namespace BifrostQL.Core.Schema
         public void Reset(string path)
         {
             if (_schemas.TryGetValue(path, out var cache))
+            {
                 cache.Reset();
+                OnWasReset(path);
+            }
         }
 
         /// <summary>
@@ -92,8 +95,38 @@ namespace BifrostQL.Core.Schema
         /// </summary>
         public void ResetAll()
         {
-            foreach (var cache in _schemas.Values)
+            foreach (var (path, cache) in _schemas)
+            {
                 cache.Reset();
+                OnWasReset(path);
+            }
+        }
+
+        /// <summary>
+        /// Raised after <see cref="Reset(string)"/> or <see cref="ResetAll"/> cleared a path's value:
+        /// the settings it was loaded under are retired, and nothing is published for the path
+        /// until the next load. Holders of something built from the retired value (the schema
+        /// reload channel's connection) release it here. Handlers run on the resetting thread and
+        /// must not block; a handler's exception is swallowed.
+        /// </summary>
+        public event Action<string>? WasReset;
+
+        private void OnWasReset(string path)
+        {
+            var handlers = WasReset;
+            if (handlers is null)
+                return;
+            foreach (var handler in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((Action<string>)handler)(path);
+                }
+                catch
+                {
+                    // A subscriber's fault is its own; the reset already happened.
+                }
+            }
         }
 
         /// <summary>

@@ -300,7 +300,7 @@ public sealed class TreeSyncStateLoader
         // filter (one that needs an INNER JOIN) cannot be honoured here; refuse it
         // rather than emit "AND (INNER JOIN ...)" and let the database reject it.
         var parts = securityFilter.RenderParts(_model, _dialect, securityParams, alias: table.DbName);
-        if (!string.IsNullOrWhiteSpace(parts.Joins))
+        if (parts.HasRelationship)
             throw new BifrostExecutionError(
                 "Tree sync cannot apply a row-scope filter that requires a relationship join.");
         return parts.Where;

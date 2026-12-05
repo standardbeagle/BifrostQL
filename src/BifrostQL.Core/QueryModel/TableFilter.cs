@@ -82,7 +82,7 @@ namespace BifrostQL.Core.QueryModel
         /// an implicit/explicit AND/OR wrapper.
         ///
         /// This is the SINGLE notion of "leaf predicate vs relationship traversal",
-        /// shared by the SQL renderer (<see cref="RenderParts(SqlBuildContext, string?, JoinAliasAllocator)"/>)
+        /// shared by the SQL renderer (<see cref="RenderParts(SqlBuildContext, string?, JoinAliasAllocator, bool)"/>)
         /// and by the column read/filter-guard collector
         /// (<c>QueryTransformerService.CollectFilterColumns</c>). They previously
         /// disagreed: the collector keyed on <c>Next.Next == null</c>, which is true for
@@ -515,8 +515,17 @@ namespace BifrostQL.Core.QueryModel
         /// tree mix the two — e.g. a tenant leaf ANDed onto a relationship join —
         /// without emitting the invalid <c>WHERE INNER JOIN ...</c> that a single
         /// combined fragment produced.
+        /// <para><paramref name="Traverses"/> is true when the WHERE predicate itself reads a
+        /// related table: a relationship sub-filter under an <c>or</c> renders as an
+        /// OR-composable <c>fk IN (SELECT … FROM parent …)</c> predicate instead of a join.
+        /// Callers that refuse relationship filters test <see cref="HasRelationship"/>, not
+        /// <paramref name="Joins"/> alone, so the predicate form cannot slip past them.</para>
         /// </summary>
-        internal readonly record struct FilterParts(string Joins, string Where, List<SqlParameterInfo> Parameters);
+        internal readonly record struct FilterParts(string Joins, string Where, List<SqlParameterInfo> Parameters, bool Traverses = false)
+        {
+            /// <summary>True when the rendered filter reads a related table, as a join or as a predicate.</summary>
+            public bool HasRelationship => Traverses || !string.IsNullOrWhiteSpace(Joins);
+        }
 
         /// <summary>Allocates unique relationship-join aliases (j0, j1, …) across a
         /// single render pass so two relationship sub-filters at the same combine
@@ -526,7 +535,11 @@ namespace BifrostQL.Core.QueryModel
         internal FilterParts RenderParts(IDbModel model, ISqlDialect dialect, SqlParameterCollection parameters, string? alias)
             => RenderParts(new SqlBuildContext(model, dialect, parameters), alias, new JoinAliasAllocator());
 
-        private FilterParts RenderParts(SqlBuildContext ctx, string? alias, JoinAliasAllocator aliases)
+        /// <param name="asPredicate">Render a relationship sub-filter as an OR-composable
+        /// predicate (<c>(alias.fk IN (SELECT … FROM parent …))</c>) rather than an INNER JOIN.
+        /// Set for every node under an <c>or</c> whose branches include a relationship, and
+        /// inherited by the whole branch, because a join cannot be ORed.</param>
+        private FilterParts RenderParts(SqlBuildContext ctx, string? alias, JoinAliasAllocator aliases, bool asPredicate = false)
         {
             var dialect = ctx.Dialect;
             var parameters = ctx.Parameters;
@@ -548,8 +561,8 @@ namespace BifrostQL.Core.QueryModel
 
             if (Next == null)
             {
-                if (And.Count > 0) return CombineParts(And, "AND", ctx, alias, aliases);
-                if (Or.Count > 0) return CombineParts(Or, "OR", ctx, alias, aliases);
+                if (And.Count > 0) return CombineParts(And, "AND", ctx, alias, aliases, asPredicate);
+                if (Or.Count > 0) return CombineParts(Or, "OR", ctx, alias, aliases, asPredicate);
                 throw new BifrostExecutionError("Filter object missing all required fields.");
             }
 
@@ -595,8 +608,18 @@ namespace BifrostQL.Core.QueryModel
             }
             TableLinkResolver.RequireSingleColumnKey(link, ColumnName, "a relationship filter");
             var (joinSql, joinParams) = BuildSqlParameterized(this, link, ctx, aliases, includeValue: false);
+            var childKey = $"{dialect.EscapeIdentifier(alias ?? table.DbName)}.{dialect.EscapeIdentifier(link.ChildId.ColumnName)}";
+            if (asPredicate)
+            {
+                // The same sub-query the join form uses — the caller's parent predicates
+                // AND the traversed table's own scope (tenant, soft-delete, policy), both
+                // rendered by BuildSqlParameterized — as a membership test. Parenthesized
+                // so the OR it joins, and the security filters ANDed around that OR, bind
+                // exactly as written. A NULL foreign key matches nothing, as with the join.
+                return new FilterParts("", $"({childKey} IN ({joinSql}))", joinParams.ToList(), Traverses: true);
+            }
             var ej = dialect.EscapeIdentifier(aliases.Next());
-            var fullJoin = $" INNER JOIN ({joinSql}) {ej} ON {ej}.{dialect.EscapeIdentifier("joinid")} = {dialect.EscapeIdentifier(alias ?? table.DbName)}.{dialect.EscapeIdentifier(link.ChildId.ColumnName)}";
+            var fullJoin = $" INNER JOIN ({joinSql}) {ej} ON {ej}.{dialect.EscapeIdentifier("joinid")} = {childKey}";
             return new FilterParts(fullJoin, "", joinParams.ToList());
         }
 
@@ -641,19 +664,23 @@ namespace BifrostQL.Core.QueryModel
             return new FilterParts("", $"({predicate.Sql})", predicate.Parameters.ToList());
         }
 
-        private FilterParts CombineParts(List<TableFilter> children, string op, SqlBuildContext ctx, string? alias, JoinAliasAllocator aliases)
+        private FilterParts CombineParts(List<TableFilter> children, string op, SqlBuildContext ctx, string? alias, JoinAliasAllocator aliases, bool asPredicate)
         {
-            var rendered = children.Select(f => f.RenderParts(ctx, alias, aliases)).ToList();
+            // A relationship sub-filter normally contributes an INNER JOIN, which narrows
+            // (AND semantics) and cannot be ORed: concatenating joins drops the OR and
+            // returns AND'd rows. So when an OR has a relationship in any of its branches,
+            // every branch renders in predicate form — each relationship becomes an
+            // `fk IN (sub-query)` WHERE term — and the OR composes in WHERE. An AND keeps
+            // the join form unless an enclosing OR already asked for predicates.
+            var predicates = asPredicate
+                || (op == "OR" && children.Count > 1 && children.Any(ReadsRelationship));
+            var rendered = children.Select(f => f.RenderParts(ctx, alias, aliases, predicates)).ToList();
 
-            // A relationship sub-filter contributes an INNER JOIN, which narrows
-            // (AND semantics). ORing it with other branches can't be expressed by
-            // concatenating joins — doing so silently drops the OR and returns
-            // AND'd rows. Reject it rather than return wrong data; OR over
-            // relationship filters needs EXISTS/subquery support that does not
-            // exist yet.
+            // Backstop: predicate form never yields a join at this level, so a join under
+            // an OR means a branch ignored the flag. Refuse rather than return AND'd rows.
             if (op == "OR" && rendered.Count > 1 && rendered.Any(r => !string.IsNullOrWhiteSpace(r.Joins)))
                 throw new BifrostExecutionError(
-                    "OR over relationship (nested-table) filters is not supported.");
+                    "OR over relationship (nested-table) filters could not be rendered.");
 
             var joins = string.Concat(rendered.Select(r => r.Joins));
             var wheres = rendered.Where(r => !string.IsNullOrWhiteSpace(r.Where)).Select(r => r.Where).ToArray();
@@ -663,12 +690,27 @@ namespace BifrostQL.Core.QueryModel
                 1 => wheres[0],
                 _ => $"(({string.Join($") {op} (", wheres)}))",
             };
-            return new FilterParts(joins, where, rendered.SelectMany(r => r.Parameters).ToList());
+            return new FilterParts(joins, where, rendered.SelectMany(r => r.Parameters).ToList(),
+                Traverses: rendered.Any(r => r.Traverses));
+        }
+
+        /// <summary>
+        /// True when <paramref name="filter"/> traverses a relationship anywhere in its
+        /// AND/OR tree — the same leaf-vs-traversal reading the renderer uses
+        /// (<see cref="IsLeafColumnPredicate"/>).
+        /// </summary>
+        private static bool ReadsRelationship(TableFilter filter)
+        {
+            if (filter.FilterType == FilterType.Search || filter.MutationRenderer is not null)
+                return false;
+            if (filter.Next == null)
+                return filter.And.Any(ReadsRelationship) || filter.Or.Any(ReadsRelationship);
+            return !filter.IsLeafColumnPredicate;
         }
 
         /// <summary>
         /// Resolves a filter column against a relationship's parent table, tolerant of
-        /// both name spaces exactly like the leaf <see cref="RenderParts(SqlBuildContext, string?, JoinAliasAllocator)"/> path: user
+        /// both name spaces exactly like the leaf <see cref="RenderParts(SqlBuildContext, string?, JoinAliasAllocator, bool)"/> path: user
         /// filters key by GraphQL name, security transformers by raw DB name. Returns
         /// the resolved column so callers use its <c>DbName</c> in SQL (renamed columns
         /// broke when the raw GraphQL name was emitted) and its <c>DataType</c> for

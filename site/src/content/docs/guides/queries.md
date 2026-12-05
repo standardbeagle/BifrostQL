@@ -203,7 +203,27 @@ Filter on a single-link (many-to-one) relationship by nesting the link field nam
 }
 ```
 
-Multiple column predicates inside one relationship filter are combined with AND. One-to-many (collection) relationships, composite foreign keys, and `or` across relationship filters are not supported as filter targets; passing `or` over relationship filters fails with `"OR over relationship (nested-table) filters is not supported."`.
+Multiple column predicates inside one relationship filter are combined with AND. A relationship filter can follow more than one link (`orders(filter: { customers: { regions: { name: { _eq: "North" } } } })`).
+
+A relationship filter can also be one branch of an `or`, next to the table's own columns. This is what a search over "a project's name, its code, or its client's name" sends:
+
+```graphql
+{
+  projects(filter: {
+    or: [
+      { name: { _contains: "acme" } },
+      { code: { _contains: "acme" } },
+      { clients: { name: { _contains: "acme" } } }
+    ]
+  }) {
+    data { id name code }
+  }
+}
+```
+
+The related table's own row rules apply inside the relationship filter, in an `or` as everywhere else: a parent row the caller cannot read (another tenant's, a soft-deleted one, one outside a `policy-row-scope`) never matches, so it cannot make a child row appear. `or` and `and` nest freely around relationship filters.
+
+One-to-many (collection) relationships are not filter targets: the filter input has no field for them. A link on a composite foreign key is refused with `"Relationship '<link>' joins on a composite key, which a relationship filter does not support."`. Filtered updates (`updateWhere`) and pivots accept only the table's own columns, with or without `or`.
 
 ### Full-text search (`_search`)
 

@@ -135,7 +135,7 @@ internal sealed class EavMetaRead
             // that needs an INNER JOIN) cannot be honoured; refuse it rather than
             // emit "AND (INNER JOIN ...)" and let the database reject it.
             var parts = rowFilter.RenderParts(context.Model, dialect, securityParams, alias: metaTable.DbName);
-            if (!string.IsNullOrWhiteSpace(parts.Joins))
+            if (parts.HasRelationship)
                 throw new BifrostExecutionError(
                     "EAV _meta cannot apply a row-scope filter that requires a relationship join.");
             securityWhere = parts.Where;

@@ -576,7 +576,7 @@ namespace BifrostQL.Core.Resolvers
             if (query.Filter != null)
             {
                 var parts = query.Filter.RenderParts(_dbModel, dialect, parameters, null);
-                if (!string.IsNullOrWhiteSpace(parts.Joins))
+                if (parts.HasRelationship)
                     throw new BifrostExecutionError(
                         "Pivot filters can only reference the pivoted table's own columns, not related tables.");
                 if (!string.IsNullOrWhiteSpace(parts.Where))

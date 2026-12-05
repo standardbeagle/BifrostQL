@@ -118,7 +118,7 @@ namespace BifrostQL.Core.Resolvers
                     : TableFilter.CombineAnd(userFilter, transformResult.AdditionalFilter);
                 var parameters = new SqlParameterCollection();
                 var parts = combined.RenderParts(ctx.Model, dialect, parameters, alias: null);
-                if (!string.IsNullOrWhiteSpace(parts.Joins))
+                if (parts.HasRelationship)
                     throw new BifrostExecutionError("Filtered update does not support relationship filters in 'where'.");
                 if (string.IsNullOrWhiteSpace(parts.Where))
                     throw new BifrostExecutionError("Filtered update requires a non-empty 'where'.");

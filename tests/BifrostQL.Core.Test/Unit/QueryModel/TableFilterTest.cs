@@ -1,4 +1,4 @@
-using BifrostQL.Model;
+﻿using BifrostQL.Model;
 using FluentAssertions;
 using NSubstitute;
 using System;
@@ -250,10 +250,11 @@ namespace BifrostQL.Core.QueryModel
         }
 
         [Fact]
-        public void Or_RelationshipWithOtherBranch_ThrowsNotSupported()
+        public void Or_RelationshipWithOtherBranch_RendersAnInPredicateNotAJoin()
         {
-            // OR cannot be expressed by concatenating INNER JOINs; rather than
-            // silently returning AND'd rows, this must fail loudly.
+            // OR cannot be expressed by concatenating INNER JOINs (that silently returns
+            // AND'd rows), so the relationship branch renders as an OR-composable
+            // `fk IN (sub-query)` predicate. Full coverage: TableFilterOrRelationshipTests.
             Dictionary<string, DbTable> tables = GetTableModel();
             var filter = TableFilter.FromObject(new Dictionary<string, object?> {
                 { "or",
@@ -269,10 +270,11 @@ namespace BifrostQL.Core.QueryModel
             dbModel.GetTableFromDbName("tableName").Returns(tables["tableName1"]);
 
             var parameters = new SqlParameterCollection();
-            var act = () => filter.RenderParts(dbModel, Dialect, parameters, "table");
+            var sut = filter.RenderParts(dbModel, Dialect, parameters, "table");
 
-            act.Should().Throw<BifrostQL.Core.Resolvers.BifrostExecutionError>()
-                .WithMessage("*OR over relationship*");
+            sut.Joins.Should().BeEmpty();
+            sut.Where.Should().StartWith("((([table].[sessionId_db] IN (SELECT DISTINCT ");
+            sut.Where.Should().EndWith(") OR ([table].[id_db] > @p1))");
         }
 
         [Theory]

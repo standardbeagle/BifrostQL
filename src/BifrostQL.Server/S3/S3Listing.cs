@@ -259,6 +259,12 @@ namespace BifrostQL.Server.S3
             if (keyColumns.Count == 0 || request.Prefix.Any(c => c > '\u007F'))
                 return Page(request, new PageAssembly(request, _logger), nextToken: null);
 
+            // max-keys=0 asks for no keys: AWS answers with an empty, untruncated page. Running
+            // the scan instead stopped at the first eligible key and issued a continuation token
+            // for the position the request started from, so following it never advanced.
+            if (request.MaxKeys == 0)
+                return Page(request, new PageAssembly(request, _logger), nextToken: null);
+
             var strategy = S3KeyListingStrategy.For(model, table);
             if (strategy.SortsInSql)
                 return await SeekPageAsync(model, table, keyColumns, fileColumns, request, userContext, cancellationToken);

@@ -104,6 +104,28 @@ namespace BifrostQL.Server.Test.S3
             xml.Element(Ns + "IsTruncated")!.Value.Should().Be("false");
         }
 
+        // max-keys=0 on a non-empty bucket returned IsTruncated=true with a continuation token at
+        // the position the request started from, so a client following NextContinuationToken got
+        // the same empty page forever. AWS answers max-keys=0 with an empty, untruncated page.
+        [Theory]
+        [InlineData("?list-type=2&max-keys=0")]
+        [InlineData("?list-type=2&max-keys=0&delimiter=/")]
+        [InlineData("?list-type=2&max-keys=0&start-after=content/alpha")]
+        public async Task Max_keys_zero_lists_nothing_and_is_not_truncated(string query)
+        {
+            var ctx = S3TestSigner.BuildHeaderSigned(path: "/notes", query: query, signTime: SignTime);
+
+            var (status, xml) = await Run(Build(), ctx);
+
+            status.Should().Be(200);
+            xml.Elements(Ns + "Contents").Should().BeEmpty();
+            xml.Elements(Ns + "CommonPrefixes").Should().BeEmpty();
+            xml.Element(Ns + "KeyCount")!.Value.Should().Be("0");
+            xml.Element(Ns + "MaxKeys")!.Value.Should().Be("0");
+            xml.Element(Ns + "IsTruncated")!.Value.Should().Be("false");
+            xml.Element(Ns + "NextContinuationToken").Should().BeNull();
+        }
+
         [Fact]
         public async Task Get_bucket_without_list_type_is_not_implemented()
         {

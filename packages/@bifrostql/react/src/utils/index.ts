@@ -2,8 +2,42 @@ export {
   buildGraphqlQuery,
   buildFilterInput,
   tableFilterTypeName,
+  buildSelection,
+  buildSelectionSet,
 } from './query-builder';
-export type { GraphqlRequest } from './query-builder';
+export type {
+  GraphqlRequest,
+  TableQueryOptions,
+  SelectionArgument,
+  SelectionEntry,
+  SelectionField,
+  SelectionResult,
+  SelectionVariable,
+} from './query-builder';
+export {
+  fkLabelFields,
+  multiJoinPreviewField,
+  gridColumnNames,
+  MULTI_JOIN_PREVIEW_LIMIT,
+} from './grid-selection';
+export type { GridColumnInfo } from './grid-selection';
+export {
+  rowKeyFilter,
+  buildByIdRequest,
+  buildSingleRowRequest,
+  buildRowsByPkRequest,
+  buildDrillRequest,
+  readDrillPage,
+} from './row-queries';
+export type { DrillScope, DrillRequest } from './row-queries';
+export {
+  FILTER_MENU_OPERATORS,
+  filterOperatorsFor,
+  isFilterOperatorFor,
+  toWireFilter,
+  dayBoundary,
+  widenDateOnlyFilter,
+} from './filter-operators';
 export {
   executeGraphQL,
   defaultRetryDelay,

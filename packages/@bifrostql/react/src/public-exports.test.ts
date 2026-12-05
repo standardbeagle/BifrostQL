@@ -77,3 +77,63 @@ describe('public export helpers', () => {
     expect(typeof publicApi.useBifrostClient).toBe('function');
   });
 });
+
+describe('public query builders', () => {
+  it('exports the selection, row and drill builders', () => {
+    const { buildByIdRequest, buildDrillRequest, fkLabelFields } = publicApi;
+    const byId = buildByIdRequest(
+      'lines',
+      ['a', 'b'],
+      { a: 0, b: '9007199254740993' },
+      { fields: ['a', ...fkLabelFields('c', 'link', 'id', 'name')] },
+    );
+    expect(byId.query.replace(/\s+/g, ' ')).toContain(
+      'data { a c link { id label: name } }',
+    );
+    expect(byId.variables.filter).toEqual({
+      and: [{ a: { _eq: 0 } }, { b: { _eq: '9007199254740993' } }],
+    });
+    expect(() => buildDrillRequest('lines', undefined)).toThrow(/unscoped/);
+    expect(publicApi.buildRowsByPkRequest('t', 'id', [], ['id'])).toBeNull();
+    expect(
+      publicApi.buildSingleRowRequest('t', 'id', 0, ['id']).variables,
+    ).toEqual({ filter: { id: { _eq: 0 } } });
+    expect(
+      publicApi.buildSelectionSet([publicApi.multiJoinPreviewField('o', 'id')]),
+    ).toBe(
+      `o(limit: ${publicApi.MULTI_JOIN_PREVIEW_LIMIT}) { total data { id } }`,
+    );
+    expect(
+      publicApi.gridColumnNames([{ name: 'b', isLargeValue: true }], {
+        omitLargeValues: true,
+      }),
+    ).toEqual([]);
+    expect(publicApi.rowKeyFilter('t', 'id', 0)).toEqual({ id: { _eq: 0 } });
+    expect(
+      publicApi.readDrillPage({ t: { total: 1, data: [] } }, { path: ['t'] })
+        .total,
+    ).toBe(1);
+    expect(publicApi.buildSelection(['id']).text).toBe('id');
+  });
+
+  it('exports the per-scalar operators and date-only widening', () => {
+    expect(publicApi.filterOperatorsFor('Boolean')).toEqual(
+      publicApi.FILTER_MENU_OPERATORS.Boolean,
+    );
+    expect(publicApi.isFilterOperatorFor('Int', '_contains')).toBe(false);
+    expect(
+      publicApi.toWireFilter('_eq', '2024-01-02', 'DateTime').operator,
+    ).toBe('_between');
+    expect(publicApi.dayBoundary('2024-01-02', 'end', 'DateTime')).toBe(
+      '2024-01-02T23:59:59.999',
+    );
+    expect(
+      publicApi.widenDateOnlyFilter(
+        { d: { _neq: '2024-01-02' } },
+        { d: 'DateTime' },
+      ),
+    ).toEqual({
+      d: { _nbetween: ['2024-01-02T00:00:00.000', '2024-01-02T23:59:59.999'] },
+    });
+  });
+});

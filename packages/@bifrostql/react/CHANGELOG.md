@@ -158,6 +158,45 @@ the call-site update it requires.
   columns, before anything is sent. The server suite runs the bodies in
   `src/hooks/__fixtures__/delta-wire-contract.json`
   (`ReactDeltaWireContractTests`).
+- **Aliases and field arguments in a selection.** `fields` (in
+  `buildGraphqlQuery` and the new builders) also takes
+  `{ name, alias?, args?, fields? }` entries, so a grid can select
+  `client_id client { id: client_id label: name }` or
+  `orders(limit: 11) { total data { id title } }`. Argument values are
+  numbers, booleans, `null`, `{ enum }` members, or
+  `{ variable, type, value }`, which is declared on the operation and sent in
+  `variables`; a string literal is refused. `buildSelection` and
+  `buildSelectionSet` are exported, with `TableQueryOptions` and the
+  `Selection*` types.
+- **Grid selection helpers, ported from edit-db.** `fkLabelFields` (an FK
+  cell's key and label through the relationship field; every key column for
+  a composite destination), `multiJoinPreviewField` (a capped preview plus
+  the true `total`, `MULTI_JOIN_PREVIEW_LIMIT` = 11) and `gridColumnNames`
+  (`omitLargeValues` leaves out columns the server flags `isLargeValue`, but
+  keeps key columns).
+- **Row builders.** `buildByIdRequest`, `buildSingleRowRequest` and
+  `buildRowsByPkRequest` read rows by key, and `buildDrillRequest` reads one
+  parent's child rows as a pageable grid, scoped by a flat FK
+  (`kind: 'foreignKey'`, composite FKs pair every column) or through the
+  parent's child collection (`kind: 'parent'`, which the server scopes,
+  polymorphic joins included); `readDrillPage` reads either answer shape.
+  An unscoped drill throws instead of reading the whole table. Every key goes
+  through `rowKeyFilter`: composite keys match on every column, `0` is a key
+  like any other, and BigInt values passed as decimal strings stay strings.
+  Filters stay in the `$filter` variable.
+- **Per-scalar filter operators.** `filterOperatorsFor(scalar)` returns the
+  operators edit-db's column menu offers for a GraphQL scalar (String,
+  Int/Float/Short/Byte/BigInt/Decimal, Boolean, DateTime/DateTimeOffset,
+  JSON); `{ extended: true }` returns every operator the server's
+  `FilterType<T>Input` takes for it, plus `_nnull`. `isFilterOperatorFor`
+  checks one.
+- **Date-only filters on timestamp columns.** `widenDateOnlyFilter(filter,
+  columnScalars)` widens a `YYYY-MM-DD` value on a DateTime or DateTimeOffset
+  column to that local day: `_eq` becomes the day's `_between`, `_neq`
+  `_nbetween`, and `_gt`/`_gte`/`_lt`/`_lte`/`_between` take the edge that
+  keeps them true for the whole day, as edit-db's `toWireFilter` does
+  (`toWireFilter` and `dayBoundary` are exported too). The result is still a
+  client filter for the `$filter` variable.
 - **Search through a to-one link.** A `searchFields` entry `link.column`
   (`['name', 'code', 'clients.name']`) matches the parent's column and is
   sent as `{ clients: { name: { _contains: term } } }` inside the search's

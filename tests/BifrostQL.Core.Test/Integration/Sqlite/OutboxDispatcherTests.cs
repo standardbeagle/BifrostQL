@@ -634,6 +634,45 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RunAsync_AfterAPartialDrain_WaitsThePollInterval_NotTheDefault()
+    {
+        // A pass that drained less than a batch means the queue is empty, and the loop waits
+        // PollInterval before the next pass. NextDelay returned the 5 s default there instead,
+        // so a shortened PollInterval held only for passes that found no outbox at all. The
+        // second row, written after the first pass, must be delivered within a few poll
+        // intervals, far inside the 5 s the default would wait.
+        var cache = new BifrostQL.Core.Schema.PathCache<GraphQL.Inputs>();
+        cache.AddLoader("/graphql", () => Task.FromResult(new GraphQL.Inputs(new Dictionary<string, object?>
+        {
+            ["model"] = _model,
+            ["connFactory"] = _factory,
+        })));
+        await SeedRowAsync(1);
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deliveries = 0;
+        var sink = new ScriptedSink(_ =>
+        {
+            (Interlocked.Increment(ref deliveries) == 1 ? first : second).TrySetResult();
+            return EventDeliveryResult.Delivered;
+        });
+        using var cts = new CancellationTokenSource();
+        var dispatcher = new OutboxDispatcher(cache, sink, jitter: () => 0.0) { PollInterval = TimeSpan.FromMilliseconds(20) };
+        var run = dispatcher.RunAsync(cts.Token);
+
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await SeedRowAsync(2);
+        var finished = await Task.WhenAny(second.Task, Task.Delay(TimeSpan.FromSeconds(2.5)));
+        var waited = clock.Elapsed;
+        cts.Cancel();
+        await run;
+
+        finished.Should().BeSameAs(second.Task,
+            $"the pass after a partial drain runs PollInterval (20 ms) later, not the 5 s default (waited {waited.TotalMilliseconds:F0} ms)");
+    }
+
+    [Fact]
     public async Task SkipsAlreadyDispatchedAndDeadRows()
     {
         // A dead row and an already-dispatched row are ineligible; only the pending one drains.

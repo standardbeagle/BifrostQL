@@ -133,7 +133,7 @@ namespace BifrostQL.Core.Modules.Cdc
                         {
                             WarnOnceWithoutClaimColumns(model, connFactory.Dialect, outboxName);
                             var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize, _maxAttempts, cancellationToken);
-                            delay = NextDelay(outcome, BatchSize, _jitter);
+                            delay = NextDelay(outcome, BatchSize, _jitter, PollInterval);
                         }
                     }
                 }
@@ -163,9 +163,11 @@ namespace BifrostQL.Core.Modules.Cdc
         /// delivered a full batch with no failure runs again at once, because more rows are
         /// almost certainly queued (sleeping the poll interval there caps drain at
         /// <c>batchSize</c> per interval while the backlog grows); anything else means the
-        /// queue is drained, so the loop polls.
+        /// queue is drained, so the loop waits <paramref name="pollInterval"/> (the dispatcher's
+        /// <see cref="PollInterval"/>; the 5 s default when omitted). It returned the default
+        /// unconditionally, so a shortened interval held only for passes with no outbox.
         /// </summary>
-        internal static TimeSpan NextDelay(DrainOutcome outcome, int batchSize, Func<double> jitter)
+        internal static TimeSpan NextDelay(DrainOutcome outcome, int batchSize, Func<double> jitter, TimeSpan? pollInterval = null)
         {
             if (outcome.FailedAttempts is int attempts)
                 return ComputeBackoff(attempts, jitter(), BaseBackoff, MaxBackoff);
@@ -174,7 +176,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // Rows dead-lettered on a permanent refusal likewise used up slots.
             return outcome.Delivered + outcome.Consumed + outcome.DeadLettered >= batchSize
                 ? TimeSpan.Zero
-                : DefaultPollInterval;
+                : pollInterval ?? DefaultPollInterval;
         }
 
         private bool _warnedMultiEndpoint;

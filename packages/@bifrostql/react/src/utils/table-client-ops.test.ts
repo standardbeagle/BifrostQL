@@ -118,6 +118,27 @@ describe('matchesFieldFilter', () => {
   });
 });
 
+describe('matchesFieldFilter: operators the schema accepts', () => {
+  // Each operator the query builder sends must also filter client-side: an
+  // operator the switch does not know matched every row.
+  it('applies the case-insensitive family', () => {
+    expect(matchesFieldFilter('Smith', { _icontains: 'MIT' })).toBe(true);
+    expect(matchesFieldFilter('Jones', { _icontains: 'mit' })).toBe(false);
+    expect(matchesFieldFilter('Smith', { _istarts_with: 'sm' })).toBe(true);
+    expect(matchesFieldFilter('Jones', { _istarts_with: 'sm' })).toBe(false);
+    expect(matchesFieldFilter('Smith', { _iends_with: 'TH' })).toBe(true);
+    expect(matchesFieldFilter('Jones', { _iends_with: 'th' })).toBe(false);
+    expect(matchesFieldFilter(null, { _icontains: 'x' })).toBe(false);
+  });
+
+  it('filters rows by _icontains instead of keeping every row', () => {
+    const rows = [{ name: 'Smith' }, { name: 'Jones' }];
+    expect(
+      clientFilterRows(rows, { name: { _icontains: 'smi' } }, null),
+    ).toEqual([{ name: 'Smith' }]);
+  });
+});
+
 describe('matchesTableFilter', () => {
   it('matches equality, null, and nested field filters', () => {
     expect(matchesTableFilter({ a: 1 }, { a: 1 })).toBe(true);

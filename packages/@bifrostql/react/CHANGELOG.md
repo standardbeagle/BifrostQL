@@ -153,6 +153,9 @@ the call-site update it requires.
 
 ### Fixed
 
+- **Client-side filtering applies `_icontains`, `_istarts_with` and
+  `_iends_with`.** With `clientSideFilter`, an unknown operator matched every
+  row, so these filters kept every row; they now match ignoring case.
 - **Composite primary keys.** `useBifrostTable`/`BifrostTable` `rowKey`,
   `childQuery.parentKeyField`/`childFilterField` and `useBifrostDiff`
   `idField` accept a list of key columns. Selection, editing and expansion

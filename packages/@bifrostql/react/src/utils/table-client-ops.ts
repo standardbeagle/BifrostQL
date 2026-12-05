@@ -129,6 +129,8 @@ export function clientSortRows<T>(
   sorted.sort((a, b) => {
     for (const s of sort) {
       const col = columnMap.get(s.field);
+      // A dotted column (`client.name`) reads through the related object,
+      // as the cell that shows it does.
       const aVal = (a as Record<string, unknown>)[s.field];
       const bVal = (b as Record<string, unknown>)[s.field];
       let cmp: number;
@@ -211,6 +213,28 @@ export function matchesFieldFilter(
           return false;
         break;
       case '_ends_with':
+        if (
+          typeof value !== 'string' ||
+          !value.toLowerCase().endsWith((expected as string).toLowerCase())
+        )
+          return false;
+        break;
+      // The case-insensitive family the server answers with ILIKE / LOWER().
+      case '_icontains':
+        if (
+          typeof value !== 'string' ||
+          !value.toLowerCase().includes((expected as string).toLowerCase())
+        )
+          return false;
+        break;
+      case '_istarts_with':
+        if (
+          typeof value !== 'string' ||
+          !value.toLowerCase().startsWith((expected as string).toLowerCase())
+        )
+          return false;
+        break;
+      case '_iends_with':
         if (
           typeof value !== 'string' ||
           !value.toLowerCase().endsWith((expected as string).toLowerCase())

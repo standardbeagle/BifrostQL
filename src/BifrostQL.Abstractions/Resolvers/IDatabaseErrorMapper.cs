@@ -19,14 +19,29 @@ namespace BifrostQL.Core.Resolvers
     /// <summary>
     /// A constraint violation as an <see cref="IDatabaseErrorMapper"/> sees it: the kind, and the
     /// constraint's and table's names where the driver reports them. PostgreSQL reports every kind
-    /// with both names; SQL Server, MySQL and SQLite report a unique violation with no names and a
-    /// check violation with the constraint's name only. Never the statement or the refused values.
+    /// with both names. SQL Server reports a check with both, a foreign key with the constraint's
+    /// name and one table (see <see cref="ReferencedTableName"/>), and a unique violation with no
+    /// names. MySQL and SQLite report a unique violation with no names and a check violation with
+    /// the constraint's name only. Never the statement or the refused values.
     /// </summary>
     public sealed record DatabaseConstraintViolation(
         DatabaseConstraintKind Kind,
         string? ConstraintName,
         string? TableSchema,
-        string? TableName);
+        string? TableName)
+    {
+        /// <summary>
+        /// The schema of <see cref="ReferencedTableName"/>, where the driver names it.
+        /// </summary>
+        public string? ReferencedTableSchema { get; init; }
+
+        /// <summary>
+        /// For a foreign key, the referenced (parent) table when the driver names it in place of
+        /// the constrained table: SQL Server's message for a write naming a missing parent names
+        /// only the parent, so <see cref="TableName"/> is null there. Null otherwise.
+        /// </summary>
+        public string? ReferencedTableName { get; init; }
+    }
 
     /// <summary>
     /// A host's answer to a constraint violation, registered with

@@ -507,8 +507,8 @@ namespace BifrostQL.Core.Resolvers
         /// <item>SQLite: extended code 275 <c>SQLITE_CONSTRAINT_CHECK</c>.</item>
         /// </list>
         /// The name is parsed from the engine's message only once the code says it is the
-        /// engine's check: those messages carry identifiers, never the refused values. MySQL, SQL
-        /// Server and SQLite name no table. An unnamed SQLite check is named by its expression.
+        /// engine's check: those messages carry identifiers, never the refused values. SQL Server's
+        /// names the table too; MySQL's and SQLite's name none. An unnamed SQLite check is named by its expression.
         /// </summary>
         private static DatabaseConstraintViolation? FindCheckViolation(Exception ex)
         {
@@ -519,17 +519,22 @@ namespace BifrostQL.Core.Resolvers
                 if (db.SqlState == CheckViolationSqlState)
                     return ViolationOf(DatabaseConstraintKind.Check, db);
                 string? name = null;
+                string? schema = null, table = null;
                 if (db.Data[MySqlServerErrorCodeKey] is MySqlCheckViolationErrorCode)
                     name = Capture(MySqlCheckName, db.Message) ?? string.Empty;
                 else if (db.Data[MySqlServerErrorCodeKey] is MariaDbCheckViolationErrorCode)
                     name = Capture(MariaDbCheckName, db.Message) ?? string.Empty;
                 else if (db.Data[SqlServerErrorNumberKey] is SqlServerConstraintConflictNumber)
+                {
                     name = Capture(SqlServerCheckName, db.Message);
+                    if (name is not null)
+                        (schema, table) = SqlServerConflictTable(db.Message);
+                }
                 else if (SqliteExtendedErrorCode(db) is SqliteCheckExtendedCode)
                     name = Capture(SqliteCheckName, SqliteMessageText(db.Message)) ?? string.Empty;
                 if (name is not null)
                     return new DatabaseConstraintViolation(
-                        DatabaseConstraintKind.Check, name.Length > 0 ? name : null, null, null);
+                        DatabaseConstraintKind.Check, name.Length > 0 ? name : null, schema, table);
             }
             return null;
         }
@@ -548,7 +553,8 @@ namespace BifrostQL.Core.Resolvers
         /// <item>SQLite: extended code 787 <c>SQLITE_CONSTRAINT_FOREIGNKEY</c>, which names no
         /// constraint.</item>
         /// </list>
-        /// No table is named on these engines.
+        /// SQL Server's message names one table: the child on a delete (the violation's table) or
+        /// the referenced parent on a write (its referenced table). MySQL and SQLite name none.
         /// </summary>
         private static DatabaseConstraintViolation? FindDialectForeignKeyViolation(Exception ex)
         {
@@ -560,8 +566,21 @@ namespace BifrostQL.Core.Resolvers
                     or MySqlLegacyRowIsReferencedErrorCode or MySqlLegacyNoReferencedRowErrorCode)
                     return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, Capture(MySqlForeignKeyName, db.Message), null, null);
                 if (db.Data[SqlServerErrorNumberKey] is SqlServerConstraintConflictNumber
-                    && Capture(SqlServerForeignKeyName, db.Message) is { } sqlServerName)
-                    return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, sqlServerName, null, null);
+                    && SqlServerForeignKeyName.Match(db.Message) is { Success: true } sqlServerKey)
+                {
+                    // The table the message names is the child for REFERENCE (a delete of a
+                    // referenced row) and the referenced parent for FOREIGN KEY (a write naming
+                    // a missing one).
+                    var (schema, table) = SqlServerConflictTable(db.Message);
+                    var name = sqlServerKey.Groups["name"].Value;
+                    return sqlServerKey.Groups["kind"].Value.EndsWith("REFERENCE", StringComparison.Ordinal)
+                        ? new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, name, schema, table)
+                        : new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, name, null, null)
+                        {
+                            ReferencedTableSchema = schema,
+                            ReferencedTableName = table,
+                        };
+                }
                 if (SqliteExtendedErrorCode(db) is SqliteForeignKeyExtendedCode)
                     return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, null, null, null);
             }
@@ -578,7 +597,17 @@ namespace BifrostQL.Core.Resolvers
         /// missing row and <c>SAME TABLE REFERENCE constraint</c> on a delete of a referenced one.
         /// </summary>
         private static readonly Regex SqlServerForeignKeyName =
-            new(@"\b(?:FOREIGN KEY(?: SAME TABLE)?|REFERENCE) constraint ""(?<name>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+            new(@"\b(?<kind>FOREIGN KEY(?: SAME TABLE)?|(?:SAME TABLE )?REFERENCE) constraint ""(?<name>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>SQL Server 547: <c>… The conflict occurred in database "db", table "schema.table", column 'c'.</c></summary>
+        private static readonly Regex SqlServerConflictTableName =
+            new(@"The conflict occurred in database ""[^""]*"", table ""(?<schema>[^"".]+)\.(?<table>[^""]+)""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        private static (string? Schema, string? Table) SqlServerConflictTable(string message)
+        {
+            var match = SqlServerConflictTableName.Match(message);
+            return match.Success ? (match.Groups["schema"].Value, match.Groups["table"].Value) : (null, null);
+        }
 
         /// <summary>MySQL 1451 <c>ER_ROW_IS_REFERENCED_2</c>: a delete or update of a referenced row.</summary>
         private const int MySqlRowIsReferencedErrorCode = 1451;

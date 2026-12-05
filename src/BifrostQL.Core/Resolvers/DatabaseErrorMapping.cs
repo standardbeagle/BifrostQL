@@ -75,7 +75,7 @@ namespace BifrostQL.Core.Resolvers
             if (error.ConstraintViolation is null
                 || error.ErrorCode is not { } code || !ConstraintCodes.Contains(code)
                 || error.ConstraintName is not { Length: > 0 } constraint
-                || ConstraintMessages.Find(model, constraint) is not { } message)
+                || ConstraintMessages.Find(model, error.ConstraintViolation, constraint) is not { } message)
                 return null;
 
             return new BifrostExecutionError(message.Sentence, error)

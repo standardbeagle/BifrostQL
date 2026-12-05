@@ -697,10 +697,20 @@ sentence. It keeps its `extensions.code` and `extensions.constraint`:
   "extensions": { "code": "CONFLICT", "constraint": "clients_email_unique", "columns": ["email"] } }
 ```
 
-A constraint can be listed on any table, not only the one it is defined on: a foreign key that
-refuses deleting a client, `projects_client_fk`, can be worded on `clients`. Each constraint
-name may be listed on one table only, because the database does not always say which table a
-violation belongs to. Model load refuses an entry with no `=` or no sentence, an empty or
+A sentence answers only for the table the refusal is about. Two tables can each have a constraint
+of the same name (PostgreSQL names are unique per table, SQL Server names per schema), and a
+refusal by the one nobody listed keeps the generic sentence, with no `extensions.columns`:
+
+- Where the database names the table (PostgreSQL, and SQL Server for a check or a foreign key),
+  the constraint must be listed on that table. A foreign key may also be listed on the other
+  table of the key: `projects_client_fk`, which refuses deleting a client, can be worded on
+  `clients`, and the sentence answers both a project naming a missing client and a client delete.
+- Where it names none (MySQL, MariaDB, SQLite), a foreign key whose name the model knows on one
+  key matches a sentence on either of its tables. When several keys share the name, the database
+  did not say which one refused, so none of them is worded. A check is matched by name alone.
+
+Each constraint name may be listed on one table only, because the database does not always say
+which table a violation belongs to. Model load refuses an entry with no `=` or no sentence, an empty or
 malformed bracket, a column the table does not have, and a constraint listed twice, on one table
 or on two.
 

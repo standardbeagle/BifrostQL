@@ -112,12 +112,23 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// The entry for <paramref name="constraintName"/>, from the one table that lists it, or
-        /// null. A table whose list does not parse contributes nothing (model load refuses it).
+        /// The entry for the refused constraint <paramref name="constraintName"/>, or null. A
+        /// constraint name is unique only per table (PostgreSQL) or per schema (SQL Server), so the
+        /// entry must come from a table the refusal is about:
+        /// <list type="bullet">
+        /// <item>When the driver names a table the model has (<see cref="DatabaseConstraintViolation.TableName"/>,
+        /// or <see cref="DatabaseConstraintViolation.ReferencedTableName"/> for SQL Server's foreign
+        /// key), the entry must be listed on that table, or, for a foreign key, on the other end of
+        /// a key of that name the table is part of: a key's sentence can be written on the parent.</item>
+        /// <item>When it names none (SQLite, MySQL), a foreign key whose name the model knows on
+        /// exactly one pair of tables matches an entry on either; known on several pairs, the name
+        /// is ambiguous and no entry matches. Otherwise the one table that lists the name answers.</item>
+        /// </list>
+        /// A table whose list does not parse contributes nothing (model load refuses it).
         /// </summary>
-        public static ConstraintMessage? Find(IDbModel model, string constraintName)
+        public static ConstraintMessage? Find(IDbModel model, DatabaseConstraintViolation violation, string constraintName)
         {
-            ConstraintMessage? found = null;
+            var listers = new List<(IDbTable Table, ConstraintMessage Message)>();
             foreach (var table in model.Tables)
             {
                 if (table.GetMetadataValue(MetadataKeys.Validation.ConstraintMessages) is null)
@@ -131,13 +142,77 @@ namespace BifrostQL.Core.Resolvers
                 {
                     continue;
                 }
-                if (!messages.TryGetValue(constraintName, out var message))
+                if (messages.TryGetValue(constraintName, out var message))
+                    listers.Add((table, message));
+            }
+            if (listers.Count == 0)
+                return null;
+
+            var foreignKey = violation.Kind == DatabaseConstraintKind.ForeignKey;
+            var reported = ReportedTable(model, violation.TableSchema, violation.TableName)
+                           ?? (foreignKey ? ReportedTable(model, violation.ReferencedTableSchema, violation.ReferencedTableName) : null);
+            IReadOnlyCollection<IDbTable>? scope = null;
+            if (reported is not null)
+            {
+                var tables = new List<IDbTable> { reported };
+                if (foreignKey)
+                {
+                    foreach (var link in ForeignKeyLinks(model, constraintName))
+                    {
+                        if (SameTable(link.ChildTable, reported) || SameTable(link.ParentTable, reported))
+                        {
+                            tables.Add(link.ChildTable);
+                            tables.Add(link.ParentTable);
+                        }
+                    }
+                }
+                scope = tables;
+            }
+            else if (foreignKey)
+            {
+                var pairs = ForeignKeyLinks(model, constraintName)
+                    .DistinctBy(link => $"{link.ChildTable.TableSchema}.{link.ChildTable.DbName} {link.ParentTable.TableSchema}.{link.ParentTable.DbName}",
+                        StringComparer.OrdinalIgnoreCase)
+                    .Select(link => (link.ChildTable, link.ParentTable))
+                    .ToList();
+                if (pairs.Count > 1)
+                    return null; // the name is on several keys and the driver did not say which
+                if (pairs.Count == 1)
+                    scope = new[] { pairs[0].ChildTable, pairs[0].ParentTable };
+            }
+
+            var matches = scope is null
+                ? listers
+                : listers.Where(l => scope.Any(t => SameTable(t, l.Table))).ToList();
+            return matches.Count == 1 ? matches[0].Message : null;
+        }
+
+        private static bool SameTable(IDbTable left, IDbTable right)
+            => string.Equals(left.TableSchema, right.TableSchema, StringComparison.OrdinalIgnoreCase)
+               && string.Equals(left.DbName, right.DbName, StringComparison.OrdinalIgnoreCase);
+
+        private static IDbTable? ReportedTable(IDbModel model, string? schema, string? name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return null;
+            IDbTable? found = null;
+            foreach (var table in model.Tables)
+            {
+                if (!string.Equals(table.DbName, name, StringComparison.OrdinalIgnoreCase)
+                    || (schema is not null && !string.Equals(table.TableSchema, schema, StringComparison.OrdinalIgnoreCase)))
                     continue;
                 if (found is not null)
-                    return null; // listed twice: ambiguous, and model load refuses it
-                found = message;
+                    return null; // no schema given and two schemas have the name
+                found = table;
             }
             return found;
         }
+
+        /// <summary>The model's foreign-key links named <paramref name="constraintName"/>, from the child side.</summary>
+        private static IEnumerable<TableLinkDto> ForeignKeyLinks(IDbModel model, string constraintName)
+            => model.Tables
+                .SelectMany(table => table.SingleLinks.Values)
+                .Where(link => link.RelationshipKind == TableLinkRelationshipKind.ForeignKey
+                               && string.Equals(link.ConstraintName, constraintName, StringComparison.OrdinalIgnoreCase));
     }
 }

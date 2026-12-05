@@ -67,7 +67,8 @@ namespace BifrostQL.Core.Model.Relationships
                             ChildIds = fk.ChildColumns,
                             ParentIds = fk.ParentColumns,
                             ChildTable = fk.ChildTable,
-                            ParentTable = fk.ParentTable
+                            ParentTable = fk.ParentTable,
+                            ConstraintName = fk.ConstraintName
                         });
 
                     // The parent side needs the same treatment: with two FKs an address
@@ -89,7 +90,8 @@ namespace BifrostQL.Core.Model.Relationships
                             ChildIds = fk.ChildColumns,
                             ParentIds = fk.ParentColumns,
                             ChildTable = fk.ChildTable,
-                            ParentTable = fk.ParentTable
+                            ParentTable = fk.ParentTable,
+                            ConstraintName = fk.ConstraintName
                         });
                 }
             }

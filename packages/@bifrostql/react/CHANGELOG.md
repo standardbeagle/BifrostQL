@@ -86,6 +86,13 @@ the call-site update it requires.
 
 ### Added
 
+- **`useBifrostClient()`**: imperative `query(text, variables, { signal })`
+  and `mutate(text, variables, { invalidateQueries })` on the provider's
+  config, through the same transport, headers, token, refresh flow and error
+  types as the hooks. `mutate` sends an `Idempotency-Key`; a call that ended
+  with no answer leaves its key for the next call with the same text and
+  variables (the retry), and an answer forgets it. For code that builds its
+  own documents.
 - **`BifrostGraphQLError.data`**: the answer's `data` on a partial success
   (the fields that resolved), `undefined` when the server sent none.
 - **`isGraphQLAnswer` and the `GraphQLErrorEntry` type are exported**, to

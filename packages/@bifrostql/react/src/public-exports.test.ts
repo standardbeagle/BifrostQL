@@ -59,4 +59,8 @@ describe('public export helpers', () => {
     );
     expect(isGraphQLAnswer(new TypeError('Failed to fetch'))).toBe(false);
   });
+
+  it('exports useBifrostClient', () => {
+    expect(typeof publicApi.useBifrostClient).toBe('function');
+  });
 });

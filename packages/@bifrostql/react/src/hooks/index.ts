@@ -1,4 +1,10 @@
 export { useBifrost } from './use-bifrost';
+export { useBifrostClient } from './use-bifrost-client';
+export type {
+  BifrostClient,
+  BifrostClientQueryOptions,
+  BifrostClientMutateOptions,
+} from './use-bifrost-client';
 export type { UseBifrostOptions } from './use-bifrost';
 export { usePolicy } from './use-policy';
 export type { UsePolicyOptions, UsePolicyResult } from './use-policy';

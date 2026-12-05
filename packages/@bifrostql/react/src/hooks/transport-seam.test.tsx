@@ -16,6 +16,7 @@ import { useBifrostBatch } from './use-bifrost-batch';
 import { useBifrostDiff } from './use-bifrost-diff';
 import { useBifrostInfinite } from './use-bifrost-infinite';
 import { useBifrostTable } from './use-bifrost-table';
+import { useBifrostClient } from './use-bifrost-client';
 import { fetchBifrostQuery } from '../server/fetch-bifrost-query';
 
 /**
@@ -234,6 +235,21 @@ describe('BifrostConfig.transport carries every request', () => {
       ]),
     );
     expect(double.requests.some((r) => r.query.includes('orders'))).toBe(true);
+  });
+
+  it('useBifrostClient query and mutate', async () => {
+    const { result } = renderHook(() => useBifrostClient(), { wrapper });
+
+    await result.current.query('{ users { total data { id } } }');
+    await result.current.mutate(
+      'mutation Insert($detail: Insert_users) { users(insert: $detail) }',
+      { detail: { name: 'a' } },
+    );
+
+    expect(double.requests).toHaveLength(2);
+    expect(double.requests[1].headers['Idempotency-Key']).toMatch(
+      /^[0-9a-f-]{36}$/,
+    );
   });
 
   it('fetchBifrostQuery (SSR prefetch)', async () => {

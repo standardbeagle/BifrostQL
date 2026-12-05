@@ -150,6 +150,19 @@ const { data, isLoading, invalidate } = useBifrost<{
 );
 ```
 
+### Imperative calls with `useBifrostClient`
+
+`useBifrostClient()` returns `{ query, mutate }` for code that builds its own documents and calls them from event handlers or loaders. Both use the provider's transport, headers, token and session flow, and reject with the same error types as the hooks. Neither caches.
+
+```tsx
+const client = useBifrostClient();
+
+const data = await client.query<{ orders: PagedResult<Order> }>(text, { id }, { signal });
+await client.mutate(buildUpdateMutation('orders'), { detail }, { invalidateQueries: ['orders'] });
+```
+
+`mutate` sends an `Idempotency-Key` like `useBifrostMutation`. When a call ends with no GraphQL answer, the next call with the same text and variables (the retry) sends the same key, and an answer forgets it.
+
 ### Infinite scroll with `useBifrostInfinite`
 
 `useBifrostInfinite<TData, TPageParam>(query, buildVariables, options)` wraps TanStack Query's `useInfiniteQuery`. Required options are `initialPageParam` and `getNextPageParam`; optional options include `getPreviousPageParam`, `maxPages`, `enabled` (default `true`), `retry` (default `3`), `retryDelay` (default `1000`), `staleTime`, `gcTime`, and `refetchOnWindowFocus`.

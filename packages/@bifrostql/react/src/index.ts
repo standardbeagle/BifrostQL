@@ -44,6 +44,7 @@ export type {
 } from './components';
 export {
   useBifrost,
+  useBifrostClient,
   usePolicy,
   useDbSchema,
   useBifrostQuery,
@@ -57,6 +58,9 @@ export {
 } from './hooks';
 export type {
   UseBifrostOptions,
+  BifrostClient,
+  BifrostClientQueryOptions,
+  BifrostClientMutateOptions,
   UsePolicyOptions,
   UsePolicyResult,
   UseDbSchemaOptions,

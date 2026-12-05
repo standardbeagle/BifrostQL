@@ -100,8 +100,8 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// <see cref="ErrorCode"/> for a <c>CHECK</c> constraint violation: PostgreSQL SQLSTATE
-        /// <c>23514</c>, SQL Server error 547 on a <c>CHECK</c> constraint, MySQL error 3819 and
-        /// SQLite's <c>SQLITE_CONSTRAINT_CHECK</c>. The message is fixed text and
+        /// <c>23514</c>, SQL Server error 547 on a <c>CHECK</c> constraint, MySQL error 3819, MariaDB
+        /// error 4025 and SQLite's <c>SQLITE_CONSTRAINT_CHECK</c>. The message is fixed text and
         /// <c>extensions.constraint</c> names the constraint; the database's own message is not
         /// forwarded.
         /// </summary>
@@ -499,7 +499,8 @@ namespace BifrostQL.Core.Resolvers
         /// <item>PostgreSQL: SQLSTATE <c>23514</c>; the constraint, schema and table come from the
         /// driver's fields.</item>
         /// <item>MySQL: server error 3819 <c>ER_CHECK_CONSTRAINT_VIOLATED</c> (its SQLSTATE
-        /// <c>HY000</c> is shared with unrelated errors, so the number decides).</item>
+        /// <c>HY000</c> is shared with unrelated errors, so the number decides). MariaDB: server
+        /// error 4025 <c>ER_CONSTRAINT_FAILED</c>, under the shared SQLSTATE <c>23000</c>.</item>
         /// <item>SQL Server: error 547, which a foreign-key conflict shares; only the engine's
         /// <c>CHECK constraint "name"</c> wording marks a check, so on a server whose messages are
         /// not English a check stays <c>DATABASE_ERROR</c>.</item>
@@ -520,6 +521,8 @@ namespace BifrostQL.Core.Resolvers
                 string? name = null;
                 if (db.Data[MySqlServerErrorCodeKey] is MySqlCheckViolationErrorCode)
                     name = Capture(MySqlCheckName, db.Message) ?? string.Empty;
+                else if (db.Data[MySqlServerErrorCodeKey] is MariaDbCheckViolationErrorCode)
+                    name = Capture(MariaDbCheckName, db.Message) ?? string.Empty;
                 else if (db.Data[SqlServerErrorNumberKey] is SqlServerConstraintConflictNumber)
                     name = Capture(SqlServerCheckName, db.Message);
                 else if (SqliteExtendedErrorCode(db) is SqliteCheckExtendedCode)
@@ -601,6 +604,10 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>MySQL 3819: <c>Check constraint 'name' is violated.</c></summary>
         private static readonly Regex MySqlCheckName =
             new(@"^Check constraint '(?<name>[^']+)' is violated", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        /// <summary>MariaDB 4025: <c>CONSTRAINT `name` failed for `db`.`table`</c>.</summary>
+        private static readonly Regex MariaDbCheckName =
+            new(@"^CONSTRAINT `(?<name>[^`]+)` failed for", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
 
         /// <summary>SQL Server 547: <c>The INSERT statement conflicted with the CHECK constraint "name". …</c></summary>
         private static readonly Regex SqlServerCheckName =
@@ -695,6 +702,12 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>MySQL error 3819 <c>ER_CHECK_CONSTRAINT_VIOLATED</c>.</summary>
         private const int MySqlCheckViolationErrorCode = 3819;
+
+        /// <summary>
+        /// MariaDB error 4025 <c>ER_CONSTRAINT_FAILED</c>, its own number for a check (MariaDB
+        /// never raises 3819), under the SQLSTATE <c>23000</c> it shares with other integrity errors.
+        /// </summary>
+        private const int MariaDbCheckViolationErrorCode = 4025;
 
         /// <summary>SQL Server error 547: a statement conflicted with a FOREIGN KEY or CHECK constraint.</summary>
         private const string SqlServerConstraintConflictNumber = "547";

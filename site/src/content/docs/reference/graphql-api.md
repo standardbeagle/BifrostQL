@@ -365,7 +365,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `extensions.code` | Meaning |
 |---|---|
 | `ACCESS_DENIED` | A read rejected by an authorization transformer (tenant scoping, row/column policy). It distinguishes a fail-closed access denial — which callers such as the MCP search tool treat as "table not visible, skip" — from validation or database failures, which must propagate rather than be swallowed as "no match". |
-| `CHECK_VIOLATION` | A `CHECK` constraint violation: PostgreSQL SQLSTATE `23514`, SQL Server error 547 on a `CHECK` constraint, MySQL error 3819 and SQLite's `SQLITE_CONSTRAINT_CHECK`. The message is fixed text and `extensions.constraint` names the constraint; the database's own message is not forwarded. |
+| `CHECK_VIOLATION` | A `CHECK` constraint violation: PostgreSQL SQLSTATE `23514`, SQL Server error 547 on a `CHECK` constraint, MySQL error 3819, MariaDB error 4025 and SQLite's `SQLITE_CONSTRAINT_CHECK`. The message is fixed text and `extensions.constraint` names the constraint; the database's own message is not forwarded. |
 | `CONFLICT` | A unique or primary-key violation (PostgreSQL SQLSTATE `23505`), and for other conflicts with the stored rows. |
 | `CONNECTION_FAILED` | Set by `BifrostExecutionError.ConnectionFailed`: the database could not be reached. |
 | `CONTENT_TYPE_NOT_ALLOWED` | The upload's content type is not in the bucket's `mimetypes` or the column's `accept` list. |

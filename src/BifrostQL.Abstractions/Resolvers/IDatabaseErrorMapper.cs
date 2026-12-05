@@ -9,7 +9,7 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>A foreign-key constraint (SQLSTATE <c>23503</c>).</summary>
         ForeignKey,
 
-        /// <summary>A <c>CHECK</c> constraint (SQLSTATE <c>23514</c>, SQL Server 547 on a check, MySQL 3819, SQLite <c>SQLITE_CONSTRAINT_CHECK</c>).</summary>
+        /// <summary>A <c>CHECK</c> constraint (SQLSTATE <c>23514</c>, SQL Server 547 on a check, MySQL 3819, MariaDB 4025, SQLite <c>SQLITE_CONSTRAINT_CHECK</c>).</summary>
         Check,
 
         /// <summary>An exclusion constraint (SQLSTATE <c>23P01</c>).</summary>

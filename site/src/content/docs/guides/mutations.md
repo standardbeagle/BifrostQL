@@ -656,6 +656,7 @@ driver's code:
 |---------|---------------|-------------------------|
 | PostgreSQL | SQLSTATE `23514` | the constraint's name |
 | MySQL | error 3819 | the constraint's name |
+| MariaDB | error 4025 | the constraint's name (a column-level check is named after its column) |
 | SQL Server | error 547 with the engine's `CHECK constraint "…"` wording (547 also covers a foreign key) | the constraint's name |
 | SQLite | extended code 275 (`SQLITE_CONSTRAINT_CHECK`) | the constraint's name, or its expression when the check is unnamed |
 

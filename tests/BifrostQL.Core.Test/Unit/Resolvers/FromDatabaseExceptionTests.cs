@@ -146,10 +146,14 @@ public class FromDatabaseExceptionTests
         postgres.Data["ConstraintName"] = "orders_qty_positive";
         var mySql = new FakeDbException("Check constraint 'orders_qty_positive' is violated.", "HY000");
         mySql.Data["Server Error Code"] = 3819;
+        // MariaDB's own number for a check, 4025 ER_CONSTRAINT_FAILED, under the shared SQLSTATE 23000.
+        var mariaDb = new FakeDbException("CONSTRAINT `orders_qty_positive` failed for `shop`.`orders`", "23000");
+        mariaDb.Data["Server Error Code"] = 4025;
         return new TheoryData<string, Exception>
         {
             { "postgres", new InvalidOperationException("wrapper", postgres) },
             { "mysql", mySql },
+            { "mariadb", mariaDb },
             { "sqlserver", SqlServerError("547",
                 "The INSERT statement conflicted with the CHECK constraint \"orders_qty_positive\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'qty'.\nThe statement has been terminated.") },
             { "sqlite", new Microsoft.Data.Sqlite.SqliteException("SQLite Error 19: 'CHECK constraint failed: orders_qty_positive'.", 19, 275) },

@@ -117,8 +117,9 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
 
     /// <summary>
     /// The <see cref="BifrostExecutionError.ErrorCode"/> of the <see cref="StaleModelMessage"/>
-    /// refusal, so an adapter can answer it as retryable (OData: 503) instead of as an internal
-    /// error, without reading the message.
+    /// refusal. Every front door answers it as retryable rather than as an internal error:
+    /// OData 503 with <c>Retry-After</c>, pgwire SQLSTATE 40001, RESP <c>-TRYAGAIN</c>, LDAP busy,
+    /// gRPC UNAVAILABLE, MCP <c>schema_reloaded</c>.
     /// </summary>
     public const string StaleModelCode = "SCHEMA_RELOADED";
 

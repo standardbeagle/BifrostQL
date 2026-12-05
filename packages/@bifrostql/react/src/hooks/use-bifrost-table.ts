@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import type { TableFilter } from '../types';
-import { useBifrostQuery } from './use-bifrost-query';
 import { usePolicy } from './use-policy';
 import {
   resolveClientSideFilterConfig,
@@ -19,6 +18,10 @@ import { useTableExpansion } from './internal/use-table-expansion';
 import { useTableExport } from './internal/use-table-export';
 import { useTableFetchAll } from './internal/use-table-fetch-all';
 import { useTableExportSource } from './internal/use-table-export-source';
+import {
+  rowsScopeKey,
+  useTableRowsQuery,
+} from './internal/use-table-rows-query';
 import { useTableSearch } from './internal/use-table-search';
 import { useTableQueryState } from './internal/use-table-query-state';
 import { useTableSortMembers } from './internal/use-table-sort-members';
@@ -58,7 +61,7 @@ Object.freeze(NO_DEFAULT_FILTER);
  * accessibility (ARIA), responsive breakpoints, virtual scrolling, and
  * debounced search.
  *
- * Internally uses {@link useBifrostQuery} for data fetching and composes a set
+ * Internally uses {@link useBifrost} for data fetching and composes a set
  * of focused feature hooks (see `hooks/internal/`); this function is a thin
  * orchestrator that wires their shared state together.
  *
@@ -124,8 +127,16 @@ export function useBifrostTable<T = Record<string, unknown>>(
     searchFields,
     searchVia,
     keepPreviousRows = true,
+    drill: drillProp,
     ...bifrostOptions
   } = options;
+
+  // A drill scope written inline is a new object every render: key it on
+  // its contents, so the request and the selection's result set hold still.
+  const drillKey =
+    drillProp === undefined ? 'none' : rowsScopeKey(table, drillProp);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const drill = useMemo(() => drillProp, [drillKey]);
 
   const syncConfig = resolveUrlSyncConfig(urlSync);
   const clientSortConfig = resolveClientSideSortConfig(clientSideSortProp);
@@ -255,21 +266,23 @@ export function useBifrostTable<T = Record<string, unknown>>(
   // The internal fetch runs in the untyped field-name space: sort/filter state
   // also carries computed-column keys that are not on the row type. The row
   // shape is asserted back to T at the single hand-off below.
-  const queryResult = useBifrostQuery<Record<string, unknown>[]>(table, {
-    fields,
-    filter: serverFilter,
-    sort: serverSort,
-    pagination: { limit: pageSize, offset: page * pageSize },
-    // Keep the rows on screen while the next page, sort or filter loads, as
-    // edit-db's grid does, but never another table's rows: the answer's root
-    // field is the table, so a placeholder from a previous `table` is dropped.
-    keepPreviousData: keepPreviousRows
-      ? (previous) =>
-          typeof previous === 'object' &&
-          previous !== null &&
-          Object.prototype.hasOwnProperty.call(previous, table)
-      : false,
-    ...bifrostOptions,
+  const pageQuery = useMemo(
+    () => ({
+      fields,
+      filter: serverFilter,
+      sort: serverSort,
+      pagination: { limit: pageSize, offset: page * pageSize },
+    }),
+    [fields, serverFilter, serverSort, pageSize, page],
+  );
+  // Keep the rows on screen while the next page, sort or filter loads, as
+  // edit-db's grid does, but never another table's (or drill parent's) rows.
+  const queryResult = useTableRowsQuery({
+    table,
+    drill,
+    query: pageQuery,
+    keepPreviousRows,
+    bifrostOptions,
   });
 
   // Whether the caller wants edits at all; the server then decides where.
@@ -322,10 +335,16 @@ export function useBifrostTable<T = Record<string, unknown>>(
   const resultSetKey = useMemo(
     () =>
       JSON.stringify(
-        [debouncedFilters, compoundFilter, searchFilter],
+        [
+          debouncedFilters,
+          compoundFilter,
+          searchFilter,
+          // Another drill parent is another set of rows.
+          rowsScopeKey(table, drill),
+        ],
         (_k, v) => (typeof v === 'bigint' ? `${v}n` : v),
       ),
-    [debouncedFilters, compoundFilter, searchFilter],
+    [debouncedFilters, compoundFilter, searchFilter, table, drill],
   );
   const { selection, toggleRow } = useTableSelection<T>(
     sameRow,
@@ -357,6 +376,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
   );
   const exportSource = useTableExportSource({
     table,
+    drill,
     serverQuery,
     rowKey,
   });

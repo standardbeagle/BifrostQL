@@ -9,6 +9,7 @@ import type {
   CompoundFilter,
 } from '../types';
 import type { RowKeyColumns } from '../utils/row-identity';
+import type { DrillScope } from '../utils/row-queries';
 import type { SearchViaConfig } from '../utils/table-search';
 
 export type { SearchViaConfig } from '../utils/table-search';
@@ -772,6 +773,20 @@ export interface UseBifrostTableOptions<
    * `table` are never kept. Defaults to `true`.
    */
   keepPreviousRows?: boolean;
+  /**
+   * Show one parent row's child rows as this grid (`table` is the child
+   * table): `{ kind: 'foreignKey', childColumns, parentColumns, parentRow }`
+   * filters the child table on its FK, every column of a composite FK
+   * paired by position; `{ kind: 'parent', parentTable, parentKeyColumns,
+   * parentKey, childField }` reads the parent's child collection, so the
+   * server scopes it (use it for a polymorphic link). Paging, sort, filters,
+   * search and export all stay inside the parent's scope.
+   *
+   * `null` is a drill whose parent is not known: it is refused, nothing is
+   * sent, and `error` says why, because an unscoped read would return every
+   * row of the child table. Leave it `undefined` for an ordinary grid.
+   */
+  drill?: DrillScope | null;
 }
 
 export interface UseBifrostTableResult<T = Record<string, unknown>> {

@@ -363,6 +363,13 @@ the call-site update it requires.
 - **`export.pageSize` and `fetchAll(signal, { onProgress })`**: the rows
   each export page asks for, and a callback with the rows read so far and
   the server's total after each page.
+- **`useBifrostTable({ drill })`: a child grid scoped to one parent row**,
+  as edit-db's drill-down: a flat-FK scope (every column of a composite FK
+  paired) or a parent traversal, built with `buildDrillRequest` and read
+  with `readDrillPage`. Paging, sort, filters, search and the paged export
+  stay inside the scope. `drill: null` (a drill whose parent is not known)
+  is refused: nothing is sent and `error` says why. The previous page is
+  never kept on screen across another parent.
 
 ### Fixed
 

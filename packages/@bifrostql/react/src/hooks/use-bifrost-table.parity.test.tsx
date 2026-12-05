@@ -466,3 +466,219 @@ describe('paged export', () => {
     expect(all!.total).toBe(7);
   });
 });
+
+describe('drill scope', () => {
+  const LINE_SCHEMA = {
+    graphQlName: 'lines',
+    primaryKeys: ['order_region', 'order_no', 'line_no'],
+    columns: ['order_region', 'order_no', 'line_no', 'qty'],
+  };
+  const LINE_COLUMNS: ColumnConfig[] = [{ field: 'qty', header: 'Qty' }];
+
+  it('scopes a flat-FK drill to every column of a composite parent key, exactly', async () => {
+    const h = harness([LINE_SCHEMA], () =>
+      page('lines', [
+        { order_region: 'eu', order_no: '9007199254740993', line_no: 0, qty: 4 },
+      ]),
+    );
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'lines',
+          columns: LINE_COLUMNS,
+          urlSync: false,
+          drill: {
+            kind: 'foreignKey',
+            childColumns: ['order_region', 'order_no'],
+            parentColumns: ['region', 'order_no'],
+            parentRow: { region: 'eu', order_no: '9007199254740993' },
+          },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    const read = h.dataRequests().at(-1)!;
+    expect(read.query).toMatch(/^query \(\$filter: TableFilterlinesInput\)/);
+    expect(read.variables.filter).toEqual({
+      and: [
+        { order_region: { _eq: 'eu' } },
+        { order_no: { _eq: '9007199254740993' } },
+      ],
+    });
+    expect(result.current.totalRows).toBe(1);
+  });
+
+  it('reads a parent drill through the parent row and pages its children', async () => {
+    const h = harness(
+      [LINE_SCHEMA, { graphQlName: 'orders', primaryKeys: ['id'] }],
+      () => ({
+        data: {
+          orders: {
+            data: [
+              {
+                lines: {
+                  total: 3,
+                  data: [
+                    { order_region: 'eu', order_no: '1', line_no: 0, qty: 1 },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'lines',
+          columns: LINE_COLUMNS,
+          urlSync: false,
+          pagination: { pageSize: 1 },
+          drill: {
+            kind: 'parent',
+            parentTable: 'orders',
+            parentKeyColumns: 'id',
+            parentKey: 0,
+            childField: 'lines',
+          },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    expect(result.current.totalRows).toBe(3);
+    const read = h.dataRequests().at(-1)!;
+    expect(read.query).toContain('orders(filter: $filter) { data { lines(');
+    expect(read.query).toContain('limit: 1, offset: 0');
+    // A key value of 0 is a key.
+    expect(read.variables.filter).toEqual({ id: { _eq: 0 } });
+  });
+
+  it('refuses an unscoped drill without sending a row read', async () => {
+    const h = harness([LINE_SCHEMA], () => page('lines', [{ qty: 1 }]));
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'lines',
+          columns: LINE_COLUMNS,
+          urlSync: false,
+          drill: null,
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.error?.message).toMatch(/unscoped drill/),
+    );
+    expect(result.current.data).toEqual([]);
+    expect(result.current.loading).toBe(false);
+    let all: Awaited<ReturnType<typeof result.current.export.fetchAll>>;
+    await act(async () => {
+      all = await result.current.export.fetchAll();
+    });
+    expect(all!.rows).toEqual([]);
+    expect(h.dataRequests()).toEqual([]);
+  });
+
+  it('exports a drill page by page inside the parent scope', async () => {
+    const children = Array.from({ length: 3 }, (_, i) => ({
+      order_region: 'eu',
+      order_no: '1',
+      line_no: i,
+      qty: i,
+    }));
+    const h = harness(
+      [LINE_SCHEMA, { graphQlName: 'orders', primaryKeys: ['id'] }],
+      (request) => {
+        const limit = Number(/limit: (\d+)/.exec(request.query)?.[1] ?? 100);
+        const offset = Number(/offset: (\d+)/.exec(request.query)?.[1] ?? 0);
+        return {
+          data: {
+            orders: {
+              data: [
+                {
+                  lines: {
+                    total: children.length,
+                    data: children.slice(offset, offset + limit),
+                  },
+                },
+              ],
+            },
+          },
+        };
+      },
+    );
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'lines',
+          columns: LINE_COLUMNS,
+          urlSync: false,
+          export: { pageSize: 2 },
+          drill: {
+            kind: 'parent',
+            parentTable: 'orders',
+            parentKeyColumns: 'id',
+            parentKey: '9007199254740993',
+            childField: 'lines',
+          },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(3));
+    const before = h.dataRequests().length;
+    let all: Awaited<ReturnType<typeof result.current.export.fetchAll>>;
+    await act(async () => {
+      all = await result.current.export.fetchAll();
+    });
+    const reads = h.dataRequests().slice(before);
+    expect(reads).toHaveLength(2);
+    for (const read of reads) {
+      expect(read.variables.filter).toEqual({
+        id: { _eq: '9007199254740993' },
+      });
+    }
+    expect(all!.rows).toEqual(children);
+  });
+
+  it('does not keep another parent’s children on screen', async () => {
+    let releaseSecond: (() => void) | undefined;
+    const h = harness([LINE_SCHEMA], (request) => {
+      const filter = request.variables.filter as {
+        and: Array<Record<string, { _eq: unknown }>>;
+      };
+      const parent = filter.and[1].order_no._eq;
+      const rows = [{ order_region: 'eu', order_no: parent, line_no: 0, qty: 1 }];
+      if (parent === '2') {
+        return new Promise((resolve) => {
+          releaseSecond = () => resolve(page('lines', rows));
+        });
+      }
+      return page('lines', rows);
+    });
+    const scope = (orderNo: string) => ({
+      kind: 'foreignKey' as const,
+      childColumns: ['order_region', 'order_no'],
+      parentColumns: ['region', 'order_no'],
+      parentRow: { region: 'eu', order_no: orderNo },
+    });
+    const { result, rerender } = renderHook(
+      ({ orderNo }: { orderNo: string }) =>
+        useBifrostTable({
+          table: 'lines',
+          columns: LINE_COLUMNS,
+          urlSync: false,
+          drill: scope(orderNo),
+        }),
+      { wrapper: h.Wrapper, initialProps: { orderNo: '1' } },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    rerender({ orderNo: '2' });
+    await waitFor(() => expect(releaseSecond).toBeDefined());
+    expect(result.current.data).toEqual([]);
+    expect(result.current.isPlaceholderData).toBe(false);
+    act(() => releaseSecond!());
+    await waitFor(() =>
+      expect(result.current.data[0]).toMatchObject({ order_no: '2' }),
+    );
+  });
+});

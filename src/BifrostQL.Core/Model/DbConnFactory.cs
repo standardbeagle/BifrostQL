@@ -73,6 +73,11 @@ namespace BifrostQL.Core.Model
 
     /// <summary>
     /// Waits for notifications on a database channel over a dedicated connection.
+    /// <para>Implementations override <see cref="object.Equals(object)"/> so that two listeners
+    /// for the same database are equal: the schema reload listener keeps a running listen when a
+    /// reload publishes an equal listener, and restarts it on the new listener otherwise (the
+    /// endpoint now reads another database). Reference equality restarts the listen on every
+    /// reload.</para>
     /// </summary>
     public interface IDbNotificationListener
     {

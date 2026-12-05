@@ -21,6 +21,18 @@ public sealed class PostgresNotificationListener : IDbNotificationListener
         _connectionString = connectionString;
     }
 
+    /// <summary>
+    /// Two listeners are equal when they connect with the same connection string, so a schema
+    /// reload (which builds a new connection factory, and with it a new listener, for the same
+    /// database) keeps the running listen, while a switch to another database restarts it.
+    /// </summary>
+    public override bool Equals(object? obj)
+        => obj is PostgresNotificationListener other
+           && string.Equals(_connectionString, other._connectionString, StringComparison.Ordinal);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(_connectionString);
+
     /// <inheritdoc />
     public async Task ListenAsync(
         string channel, Func<Task> onListening, Action onNotification, TimeSpan keepAlive,

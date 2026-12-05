@@ -21,6 +21,8 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     private const string Path = "/graphql";
 
     private readonly FakeNotificationSource _source = new();
+    // The database the loader reads: a desktop connection switch points it at another one.
+    private FakeNotificationSource? _currentSource;
     private readonly CountingClock _clock = new();
     private PathCache<Inputs> _cache = null!;
     private SchemaReloadChannelListener _listener = null!;
@@ -63,7 +65,7 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         model.HiddenTables.Returns(Array.Empty<IDbTable>());
         model.Metadata.Returns(new Dictionary<string, object?>());
         var factory = Substitute.For<IDbConnFactory>();
-        factory.NotificationListener.Returns(_source);
+        factory.NotificationListener.Returns(_currentSource ?? _source);
         return new Inputs(new Dictionary<string, object?> { ["model"] = model, ["connFactory"] = factory });
     }
 
@@ -135,6 +137,38 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
 
         await WaitForAsync(() => _listener.ChannelOf(Path) is null);
         await connection.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task A_reload_on_the_same_database_keeps_the_running_listen()
+    {
+        var connection = await _source.NextConnectionAsync();
+
+        connection.Notify();
+        await WaitForAsync(() => _loads == 2);
+        await Task.Delay(200);
+
+        _source.Connections.Should().Be(1, "the reloaded model listens on the same database and channel");
+        connection.Stopped.IsCompleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_switch_to_another_database_with_the_same_channel_listens_on_the_new_one()
+    {
+        // The desktop UI rebinds the connection and resets the cache (BifrostSetupOptions.ResetSchema);
+        // the next request loads the new database, whose model declares the same channel name.
+        var old = await _source.NextConnectionAsync();
+        var other = new FakeNotificationSource();
+        _currentSource = other;
+        _cache.Reset(Path);
+
+        await _cache.GetValueAsync(Path);
+
+        var moved = await other.NextConnectionAsync();
+        moved.Channel.Should().Be("bifrost_schema");
+        await old.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
+        moved.Notify();
+        await WaitForAsync(() => _loads == 3);
     }
 
     [Fact]

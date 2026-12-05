@@ -40,7 +40,10 @@ namespace BifrostQL.Server.SchemaReload
             _logger = logger;
         }
 
-        private sealed record Listen(string Channel, CancellationTokenSource Stop, Task Loop);
+        // Source is the notification listener the loop runs on. A model published with the same channel
+        // name but a listener that is not Equal (the desktop UI switched databases, then the next
+        // request loaded the new one) restarts the listen on the new database.
+        private sealed record Listen(string Channel, IDbNotificationListener Source, CancellationTokenSource Stop, Task Loop);
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
@@ -118,7 +121,8 @@ namespace BifrostQL.Server.SchemaReload
                 if (!_started || _disposed != 0)
                     return;
                 _listens.TryGetValue(path, out var running);
-                if (running is not null && string.Equals(running.Channel, channel, StringComparison.Ordinal))
+                if (running is not null && string.Equals(running.Channel, channel, StringComparison.Ordinal)
+                    && Equals(running.Source, source))
                     return;
                 if (running is not null)
                 {
@@ -136,7 +140,7 @@ namespace BifrostQL.Server.SchemaReload
                 }
                 var stop = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
                 var loop = Task.Run(() => ListenLoopAsync(path, channel, source, stop.Token));
-                _listens[path] = new Listen(channel, stop, loop);
+                _listens[path] = new Listen(channel, source, stop, loop);
             }
         }
 

@@ -95,6 +95,44 @@ namespace BifrostQL.Server.Test
             result.Should().Equal(1, 2, 3, 4, 5, 6);
         }
 
+        // An empty fragment is legal, but the receiver still keeps one entry for it until the
+        // transfer completes. Sixteen sessions of 65535 empty fragments each held about a million
+        // entries per connection while AllocatedBytes stayed at 0, so the per-connection cap never
+        // saw that memory. Each retained fragment is now charged a fixed bookkeeping cost.
+        [Fact]
+        public void EmptyFragments_AreChargedToThePerConnectionCap()
+        {
+            var receiver = new ChunkReceiver(
+                ChunkReceiver.DefaultMaxReassemblyBytes, maxPendingReassemblies: 16,
+                TimeSpan.FromMinutes(2), maxTotalReassemblyBytes: 64 * 1024);
+
+            var act = () =>
+            {
+                // Never sends the last fragment, so the session stays pending throughout.
+                for (uint seq = 0; seq < ChunkReceiver.MaxChunkCount - 1; seq++)
+                    receiver.AddChunk(Chunk(1, Array.Empty<byte>(), seq, ChunkReceiver.MaxChunkCount, 0, 1));
+            };
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*per-connection limit*");
+            receiver.AllocatedBytes.Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(64 * 1024);
+        }
+
+        [Fact]
+        public void FragmentBookkeeping_IsReleasedOnAssembly_LeavingOnlyThePayloadCharged()
+        {
+            var receiver = new ChunkReceiver();
+            receiver.AddChunk(Chunk(1, new byte[] { 1, 2, 3 }, 0, 3, 0, 6));
+            receiver.AddChunk(Chunk(1, Array.Empty<byte>(), 1, 3, 3, 6));
+            receiver.AllocatedBytes.Should().BeGreaterThan(3, "two retained fragments carry bookkeeping");
+
+            var result = receiver.AddChunk(Chunk(1, new byte[] { 4, 5, 6 }, 2, 3, 3, 6));
+
+            result.Should().Equal(1, 2, 3, 4, 5, 6);
+            receiver.AllocatedBytes.Should().Be(6, "the assembled payload stays charged until released");
+            receiver.ReleaseAssembled(result!.Length);
+            receiver.AllocatedBytes.Should().Be(0);
+        }
+
         [Fact]
         public void EmptyTransfer_ReturnsEmptyPayload()
         {
@@ -206,7 +244,7 @@ namespace BifrostQL.Server.Test
             var act = () => receiver.AddChunk(Chunk(2, new byte[800], 0, 2, 0, 900));
 
             act.Should().Throw<InvalidOperationException>().WithMessage("*Aggregate*");
-            receiver.AllocatedBytes.Should().Be(800, "the refused chunk is not retained");
+            receiver.AllocatedBytes.Should().Be(800 + ChunkReceiver.FragmentOverheadBytes, "the refused chunk is not retained");
         }
 
         [Fact]

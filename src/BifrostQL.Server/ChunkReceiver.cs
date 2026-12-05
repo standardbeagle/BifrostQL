@@ -56,6 +56,16 @@ namespace BifrostQL.Server
         /// </summary>
         public const int DefaultMaxTotalReassemblyBytes = 128 * 1024 * 1024;
 
+        /// <summary>
+        /// The bookkeeping cost charged for each fragment a pending transfer retains, on top of its
+        /// payload bytes: the dictionary entry, the array header and the offset. An empty fragment
+        /// is legal, so without this charge a peer could make the receiver track about a million
+        /// fragments per connection while the per-connection cap counted zero bytes. The value is a
+        /// conservative over-estimate of the 64-bit runtime's real cost. The charge is refunded when
+        /// the transfer completes; only the assembled payload stays charged after that.
+        /// </summary>
+        public const int FragmentOverheadBytes = 64;
+
         private readonly Dictionary<uint, ReassemblyState> _pending = new();
         private long _currentAllocatedBytes;
         private readonly int _maxReassemblyBytes;
@@ -160,12 +170,15 @@ namespace BifrostQL.Server
             _pending.Remove(chunk.RequestId);
             try
             {
-                // The payload's bytes stay charged until ReleaseAssembled.
-                return state.GetAssembledPayload();
+                var assembled = state.GetAssembledPayload();
+                // The fragments are dropped with the session; the payload's bytes stay charged
+                // until ReleaseAssembled.
+                Interlocked.Add(ref _currentAllocatedBytes, -(state.ChargedBytes - state.ReceivedBytes));
+                return assembled;
             }
             catch
             {
-                Interlocked.Add(ref _currentAllocatedBytes, -state.ReceivedBytes);
+                Interlocked.Add(ref _currentAllocatedBytes, -state.ChargedBytes);
                 throw;
             }
         }
@@ -184,14 +197,14 @@ namespace BifrostQL.Server
         /// <summary>Adds a chunk to a session and charges the bytes it retained to the aggregate.</summary>
         private void AddToSession(ReassemblyState state, BifrostMessage chunk)
         {
-            var before = state.ReceivedBytes;
+            var before = state.ChargedBytes;
             try
             {
                 state.AddChunk(chunk.ChunkSequence, chunk.ChunkOffset, chunk.Payload);
             }
             finally
             {
-                Interlocked.Add(ref _currentAllocatedBytes, state.ReceivedBytes - before);
+                Interlocked.Add(ref _currentAllocatedBytes, state.ChargedBytes - before);
             }
         }
 
@@ -203,7 +216,8 @@ namespace BifrostQL.Server
         private void EnsureAggregateRoom(BifrostMessage chunk)
         {
             // Releases only lower the count, so a stale read can refuse early, never admit past the cap.
-            if (Interlocked.Read(ref _currentAllocatedBytes) + chunk.Payload.Length > _maxTotalReassemblyBytes)
+            if (Interlocked.Read(ref _currentAllocatedBytes) + chunk.Payload.Length + FragmentOverheadBytes
+                > _maxTotalReassemblyBytes)
             {
                 throw new InvalidOperationException(
                     $"Aggregate in-flight reassembly memory would exceed the {_maxTotalReassemblyBytes}-byte per-connection limit");
@@ -220,7 +234,7 @@ namespace BifrostQL.Server
         /// yet handed back through <see cref="ReleaseAssembled"/>. Reassembly memory grows
         /// from the fragments that actually ARRIVED, never from the client-declared TotalBytes,
         /// so a peer cannot make the server commit memory it never sends: two 20-byte frames
-        /// declaring 64 MB hold 40 bytes.
+        /// declaring 64 MB hold 40 bytes plus two fragments' bookkeeping (<see cref="FragmentOverheadBytes"/>).
         /// </summary>
         public long AllocatedBytes => Interlocked.Read(ref _currentAllocatedBytes);
 
@@ -244,7 +258,7 @@ namespace BifrostQL.Server
             foreach (var requestId in stale)
             {
                 if (_pending.TryGetValue(requestId, out var evicted))
-                    Interlocked.Add(ref _currentAllocatedBytes, -evicted.ReceivedBytes);
+                    Interlocked.Add(ref _currentAllocatedBytes, -evicted.ChargedBytes);
                 _pending.Remove(requestId);
             }
         }
@@ -287,8 +301,11 @@ namespace BifrostQL.Server
             /// <summary>The declared payload size: offsets must fall inside it and deliveries must sum to it.</summary>
             public long DeclaredBytes { get; }
 
-            /// <summary>Bytes actually delivered so far — the memory this session holds.</summary>
+            /// <summary>Payload bytes actually delivered so far.</summary>
             public long ReceivedBytes { get; private set; }
+
+            /// <summary>What this session holds: its payload bytes plus each retained fragment's bookkeeping.</summary>
+            public long ChargedBytes => ReceivedBytes + (long)_chunks.Count * FragmentOverheadBytes;
 
             public bool IsComplete => _chunks.Count == _totalChunks;
 

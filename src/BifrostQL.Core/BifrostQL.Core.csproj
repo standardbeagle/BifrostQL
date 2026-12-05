@@ -65,6 +65,8 @@
 		<InternalsVisibleTo Include="BifrostQL.Server" />
 		<InternalsVisibleTo Include="BifrostQL.Sqlite" />
 		<InternalsVisibleTo Include="BifrostQL.SqlServer" />
+		<!-- PostgresDialect registers its parameter adapter (DbParameterBinder.AdaptParameters). -->
+		<InternalsVisibleTo Include="BifrostQL.Ngsql" />
 		<!-- The bulk-path benchmark runner drives BatchMutationPipeline directly so the
 		     numbers isolate pipeline cost from GraphQL parsing. -->
 		<InternalsVisibleTo Include="BifrostQL.Benchmarks" />

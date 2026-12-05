@@ -36,6 +36,9 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
 
     public string ConnectionString { get; }
 
+    /// <summary>The host's services, for a fact that drives an intent executor directly.</summary>
+    public IServiceProvider Services => _host.Services;
+
     private PostgresGraphQlHost(TestDatabase database, IHost host)
     {
         _database = database;

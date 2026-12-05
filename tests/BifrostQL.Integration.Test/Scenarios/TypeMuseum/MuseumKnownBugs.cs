@@ -43,15 +43,6 @@ public sealed partial class PostgresMuseum
             "A NaN or ±Infinity in a float column breaks every JSON door: GraphQL answers an empty body, OData/MCP/RESP/binary WS an internal error (JSON has no number for them)",
             ["nonfinite"],
             [], BrokenDoors: ["nonfinite"]),
-        new("pg-year1-key",
-            "PostgreSQL: a year-0001 date/timestamp key does not resolve through GraphQL/OData filters, gRPC Get or RESP GET (the bound DateTime.MinValue becomes -infinity)",
-            ["keys-graphql", "keys-odata", "keys-grpc", "keys-resp"],
-            [("graphql-key", "k_uuid_dt", "2"), ("odata-key", "k_uuid_dt", "2"),
-             ("grpc-key", "k_date", "0"), ("grpc-key", "k_uuid_dt", "2"),
-             ("resp-key", "k_timestamp", "0"), ("resp-key", "k_date", "0"),
-             ("resp-scan", "0001-01-01T00:00:00.0000000", "k"), ("resp-scan", "0001-01-01T00:00:00.0000000", "label"),
-             ("resp-scan", "0001-01-01", "k"), ("resp-scan", "0001-01-01", "label"),
-             ("resp-scan", "?k_timestamp:00010101T000000", "!row"), ("resp-scan", "?k_date:00010101T000000", "!row")]),
     ];
 }
 

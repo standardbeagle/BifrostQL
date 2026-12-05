@@ -174,10 +174,22 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         internal static void BindDateTimeAs(Type parameterType, DbType dbType) => DateTimeParameterTypes[parameterType] = dbType;
 
+        // Parameter type -> a last step a provider needs on every bound value (Npgsql: the
+        // year-0001 and year-9999 temporal values, which it would send as -infinity/infinity).
+        private static readonly ConcurrentDictionary<Type, Action<DbParameter>> ParameterAdapters = new();
+
+        /// <summary>
+        /// Registers a step run on every parameter of <paramref name="parameterType"/> after its
+        /// value is set (<see cref="SetValue"/>), for a provider that would bind some value as a
+        /// different one. Called by the dialect package (PostgreSQL: <c>PostgresDialect</c>).
+        /// </summary>
+        internal static void AdaptParameters(Type parameterType, Action<DbParameter> adapter) => ParameterAdapters[parameterType] = adapter;
+
         /// <summary>
         /// Sets a parameter's value as every bind site must: converted to a type the provider can
-        /// bind (<see cref="ToProviderValue"/>), and a <see cref="DateTime"/> typed as its
-        /// provider registered (<see cref="BindDateTimeAs"/>), so no bind site rounds a value.
+        /// bind (<see cref="ToProviderValue"/>), a <see cref="DateTime"/> typed as its
+        /// provider registered (<see cref="BindDateTimeAs"/>), so no bind site rounds a value, and
+        /// then the provider's own adapter (<see cref="AdaptParameters"/>).
         /// </summary>
         internal static void SetValue(DbParameter parameter, object? value)
         {
@@ -185,6 +197,8 @@ namespace BifrostQL.Core.Resolvers
             parameter.Value = providerValue ?? DBNull.Value;
             if (providerValue is DateTime && DateTimeParameterTypes.TryGetValue(parameter.GetType(), out var dbType))
                 parameter.DbType = dbType;
+            if (providerValue is not null && ParameterAdapters.TryGetValue(parameter.GetType(), out var adapter))
+                adapter(parameter);
         }
 
         /// <summary>

@@ -59,6 +59,35 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     {
     }
 
+    // Npgsql sends DateTime/DateOnly/DateTimeOffset MinValue as -infinity and MaxValue as
+    // infinity (unless the process sets Npgsql.DisableDateTimeInfinityConversions), so a year-0001
+    // key a front door decoded to DateTime.MinValue found nothing and a write stored -infinity.
+    static PostgresDialect() => DbParameterBinder.AdaptParameters(typeof(Npgsql.NpgsqlParameter), BindRangeEdgesAsText);
+
+    /// <summary>
+    /// Rebinds a year-0001 or year-9999 temporal value as the text PostgreSQL reads as that value,
+    /// with no declared type, so the server types it from its context (the column it is assigned
+    /// to or compared with, or an explicit cast). PostgreSQL stores microseconds, so MaxValue's
+    /// last tick is truncated as Npgsql truncates every other value.
+    /// </summary>
+    internal static void BindRangeEdgesAsText(System.Data.Common.DbParameter parameter)
+    {
+        var text = parameter.Value switch
+        {
+            DateTime dt when dt == DateTime.MinValue => "0001-01-01 00:00:00" + (dt.Kind == DateTimeKind.Utc ? "+00" : ""),
+            DateTime dt when dt == DateTime.MaxValue => "9999-12-31 23:59:59.999999" + (dt.Kind == DateTimeKind.Utc ? "+00" : ""),
+            DateOnly d when d == DateOnly.MinValue => "0001-01-01",
+            DateOnly d when d == DateOnly.MaxValue => "9999-12-31",
+            DateTimeOffset o when o == DateTimeOffset.MinValue => "0001-01-01 00:00:00+00",
+            DateTimeOffset o when o == DateTimeOffset.MaxValue => "9999-12-31 23:59:59.999999+00",
+            _ => null,
+        };
+        if (text is null || parameter is not Npgsql.NpgsqlParameter npgsql)
+            return;
+        npgsql.NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Unknown;
+        npgsql.Value = text;
+    }
+
     /// <inheritdoc />
     /// <remarks>
     /// Postgres locks a selected row with the standard trailing <c>FOR UPDATE</c> clause,

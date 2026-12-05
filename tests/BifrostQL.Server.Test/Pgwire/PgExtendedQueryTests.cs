@@ -16,6 +16,15 @@ namespace BifrostQL.Server.Test.Pgwire
     {
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
+        /// <summary>
+        /// Npgsql 10's rule for an ErrorResponse after startup (NpgsqlConnector.ReadMessageLong:
+        /// <c>PostgresErrorCodes.IsCriticalFailure(error, clusterError: false)</c>): it breaks the
+        /// connection on a SQLSTATE starting 53, 57P01-03, 58, F0 or XX, or equal to 08P01.
+        /// </summary>
+        private static bool NpgsqlConnectionFatal(string sqlState)
+            => new[] { "53", "57P01", "57P02", "57P03", "58", "F0", "XX" }.Any(p => sqlState.StartsWith(p, StringComparison.Ordinal))
+               || sqlState == "08P01";
+
         private static IReadOnlyList<IReadOnlyDictionary<string, object?>> TwoUsers() => new IReadOnlyDictionary<string, object?>[]
         {
             new Dictionary<string, object?> { ["id"] = 1, ["name"] = "alice", ["active"] = true },
@@ -339,7 +348,8 @@ namespace BifrostQL.Server.Test.Pgwire
 
             // Clean bind ErrorResponse — not a dropped connection / unhandled throw.
             result.HasError.Should().BeTrue();
-            result.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateProtocolViolation);
+            result.ErrorSqlState.Should().Be("22003");
+            NpgsqlConnectionFatal(result.ErrorSqlState!).Should().BeFalse("the session survives, so the code must not tell Npgsql it is dead");
             result.BindComplete.Should().BeFalse();
             result.TransactionStatus.Should().Be('I');
 
@@ -378,7 +388,8 @@ namespace BifrostQL.Server.Test.Pgwire
             var result = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
 
             result.HasError.Should().BeTrue();
-            result.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateProtocolViolation);
+            result.ErrorSqlState.Should().Be("22P02");
+            NpgsqlConnectionFatal(result.ErrorSqlState!).Should().BeFalse("the session survives, so the code must not tell Npgsql it is dead");
             result.BindComplete.Should().BeFalse();
             result.TransactionStatus.Should().Be('I');
             result.ErrorMessage.Should().NotContain(garbage);
@@ -408,7 +419,8 @@ namespace BifrostQL.Server.Test.Pgwire
 
             // Clean bind ErrorResponse — same path as the malformed/overflow numeric facts above.
             result.HasError.Should().BeTrue();
-            result.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateProtocolViolation);
+            result.ErrorSqlState.Should().Be("22P02");
+            NpgsqlConnectionFatal(result.ErrorSqlState!).Should().BeFalse("the session survives, so the code must not tell Npgsql it is dead");
             result.BindComplete.Should().BeFalse();
             result.TransactionStatus.Should().Be('I');
             result.ErrorMessage.Should().NotContain(grouped);

@@ -163,6 +163,18 @@ namespace BifrostQL.Server.Pgwire
         /// what a statement may do, which is this condition; it is neither critical nor transient.
         /// </summary>
         public const string SqlStateSessionLimitExceeded = "54000";
+
+        /// <summary>
+        /// invalid_text_representation: a Bind parameter's text the declared type cannot read
+        /// (<c>not-a-number</c> for an int8). PostgreSQL's own code for this Bind failure.
+        /// </summary>
+        public const string SqlStateInvalidTextRepresentation = "22P02";
+
+        /// <summary>
+        /// numeric_value_out_of_range: a Bind parameter's number the declared type cannot hold
+        /// (an int8 past 2^63). PostgreSQL's own code for this Bind failure.
+        /// </summary>
+        public const string SqlStateNumericValueOutOfRange = "22003";
         public const string SqlStateProgramLimitExceeded = "54000"; // program_limit_exceeded (result over max-query-rows)
 
         /// <summary>

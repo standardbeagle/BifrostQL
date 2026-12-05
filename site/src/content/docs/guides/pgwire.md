@@ -298,7 +298,9 @@ All SQLSTATE codes pgwire emits:
 
 | SQLSTATE | Condition | Severity | When emitted |
 |----------|-----------|----------|--------------|
-| `08P01` | `protocol_violation` | `FATAL` / `ERROR` | Handshake or wire-framing violation (missing `user`, cleartext without TLS, repeat `SSLRequest`, malformed SCRAM or frame length) closes the connection; malformed extended-protocol `Bind` or `Describe` arguments return `ERROR`. |
+| `08P01` | `protocol_violation` | `FATAL` / `ERROR` | Handshake or wire-framing violation (missing `user`, cleartext without TLS, repeat `SSLRequest`, malformed SCRAM or frame length) closes the connection; a malformed extended-protocol message (a `Bind` format-code count that matches neither 0, 1 nor the parameter count, an invalid `Describe` target, an unexpected message type) returns `ERROR` and the server keeps the session. PostgreSQL answers these the same way, and Npgsql, which never sends them, closes its side of the connection on `08P01`. |
+| `22P02` | `invalid_text_representation` | `ERROR` | A `Bind` parameter's text that its declared type cannot read (`not-a-number` for an `int8`). The session stays usable. |
+| `22003` | `numeric_value_out_of_range` | `ERROR` | A `Bind` parameter's number that its declared type cannot hold. The session stays usable. |
 | `28000` | `invalid_authorization_specification` | `FATAL` | Credentials verified, but `IBifrostAuthContextFactory` could not project an authorized identity (for example, missing subject or unmapped OIDC issuer). |
 | `28P01` | `invalid_password` | `FATAL` | Unknown username, wrong password, or authentication rate limit exceeded. |
 | `53300` | `too_many_connections` | `FATAL` | `MaxConnections` reached at accept. |

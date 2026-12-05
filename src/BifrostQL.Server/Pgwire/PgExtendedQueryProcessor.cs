@@ -252,8 +252,13 @@ namespace BifrostQL.Server.Pgwire
                     // declared numeric/typed OID is a client fault, not a server fault: emit a
                     // clean bind ErrorResponse and enter skip-until-Sync so the SESSION SURVIVES.
                     // The raw value + exception detail stay server-side only (invariant 3).
+                    // The code is the one PostgreSQL answers a bad Bind value with: 22003 for a
+                    // number out of range, 22P02 for text the type cannot read. Not 08P01: the
+                    // frame is well formed, and Npgsql breaks the connection on 08P01 after
+                    // startup although this session survives.
                     _logger.LogWarning(ex, "pgwire extended bind: parameter ${Param} text value invalid for its declared type.", i + 1);
-                    await FailAsync(PgWireProtocol.SqlStateProtocolViolation,
+                    await FailAsync(
+                        ex is OverflowException ? PgWireProtocol.SqlStateNumericValueOutOfRange : PgWireProtocol.SqlStateInvalidTextRepresentation,
                         $"parameter ${i + 1} text value is not valid for its declared type.", ct);
                     return;
                 }

@@ -33,7 +33,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@storybook/addon-links": "^10.6.9",
-    "@storybook/react": "^10.6.9",
+    "@storybook/react": "^11.0.0",
     "@storybook/react-vite": "^10.6.9",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",

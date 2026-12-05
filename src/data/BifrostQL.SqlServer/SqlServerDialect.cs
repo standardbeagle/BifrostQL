@@ -79,6 +79,12 @@ public sealed class SqlServerDialect : SqlDialectBase
     public override string SkipLockedTableHint => " WITH (UPDLOCK, READPAST, ROWLOCK)";
 
     /// <inheritdoc />
+    public override string UtcNowSql => "SYSUTCDATETIME()";
+
+    /// <inheritdoc />
+    public override string UtcNowPlusSecondsSql(int seconds) => $"DATEADD(second, {seconds}, SYSUTCDATETIME())";
+
+    /// <inheritdoc />
     public override string ChildSetLockTableHint => " WITH (UPDLOCK, HOLDLOCK)";
 
     /// <inheritdoc />

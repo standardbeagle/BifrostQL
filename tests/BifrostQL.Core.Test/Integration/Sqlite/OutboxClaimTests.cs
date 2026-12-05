@@ -88,8 +88,49 @@ public sealed class OutboxClaimTests : IAsyncLifetime
         (await ClaimOfAsync(next)).Should().Be(((string?)null, true));
     }
 
-    private Task<DrainOutcome> DrainAsync(IEventSink sink) =>
-        OutboxDispatcher.DrainOnceAsync(_model, _factory, sink, logger: null, batchSize: 100, maxAttempts: 5, CancellationToken.None);
+    // Claims are stamped and compared with the database server's clock, never the host's: a
+    // host whose clock runs hours ahead must not read another host's live claim as lapsed.
+    [Fact]
+    public async Task HostClockFarAhead_DoesNotTakeAnotherHostsLiveClaim()
+    {
+        var claimedElsewhere = await SeedAsync(widgetId: 1, claimedBy: "other-host");
+        await StampClaimAsync(claimedElsewhere, "datetime('now', '+120 seconds')");
+        var otherKey = await SeedAsync(widgetId: 2);
+
+        var sink = new RecordingSink();
+        await DrainAsync(sink, utcNow: () => DateTime.UtcNow.AddHours(6));
+
+        sink.Ids.Should().Equal(new[] { otherKey.ToString() },
+            "the claim has two minutes left by the database's clock, whatever this host's clock says");
+        (await ClaimOfAsync(claimedElsewhere)).Should().Be(("other-host", false));
+    }
+
+    // The mirror case: a host whose clock runs hours behind still takes a claim that lapsed by
+    // the database's clock, so a stopped host's rows are not stranded behind a slow clock.
+    [Fact]
+    public async Task HostClockFarBehind_StillTakesAClaimTheDatabaseSeesAsLapsed()
+    {
+        var lapsed = await SeedAsync(widgetId: 1, claimedBy: "crashed-host");
+        await StampClaimAsync(lapsed, "datetime('now', '-60 seconds')");
+
+        var sink = new RecordingSink();
+        await DrainAsync(sink, utcNow: () => DateTime.UtcNow.AddHours(-6));
+
+        sink.Ids.Should().Equal(new[] { lapsed.ToString() }, "the claim lapsed a minute ago by the database's clock");
+        (await ClaimOfAsync(lapsed)).Should().Be(((string?)null, true));
+    }
+
+    private Task<DrainOutcome> DrainAsync(IEventSink sink, Func<DateTime>? utcNow = null) =>
+        OutboxDispatcher.DrainOnceAsync(_model, _factory, sink, logger: null, batchSize: 100, maxAttempts: 5,
+            CancellationToken.None, utcNow: utcNow);
+
+    // Stamps claimed_until with an SQLite time expression (a test constant), evaluated by the database.
+    private async Task StampClaimAsync(long id, string untilSql)
+    {
+        await using var cmd = new SqliteCommand($"UPDATE __outbox SET claimed_until = {untilSql} WHERE id = @id", _keepAlive);
+        cmd.Parameters.AddWithValue("@id", id);
+        await cmd.ExecuteNonQueryAsync();
+    }
 
     private async Task Exec(string sql)
     {

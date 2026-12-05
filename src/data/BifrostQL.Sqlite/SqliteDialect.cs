@@ -17,6 +17,13 @@ public sealed class SqliteDialect : StandardConcatDialectBase
     public override RawSqlValidationResult ValidateReadOnlySql(string sql) => RawSqlValidator.Validate(sql);
 
     /// <inheritdoc />
+    /// <remarks>Text <c>YYYY-MM-DD HH:MM:SS</c> in UTC, which orders correctly as text.</remarks>
+    public override string UtcNowSql => "datetime('now')";
+
+    /// <inheritdoc />
+    public override string UtcNowPlusSecondsSql(int seconds) => $"datetime('now', '{(seconds >= 0 ? "+" : "")}{seconds} seconds')";
+
+    /// <inheritdoc />
     /// <remarks>
     /// <c>PRAGMA query_only</c> makes SQLite refuse every change to the database file.
     /// It is connection state, and pooled connections keep it, so the scope turns it

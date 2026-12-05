@@ -50,8 +50,9 @@ namespace BifrostQL.Core.Modules.Cdc
         internal const int MaxScanPages = 10;
         // How long a claim on an outbox row (claimed_by / claimed_until) lasts. The pass renews a
         // row's claim just before delivering it, so only a host that stopped (crashed, or stuck
-        // longer than this in one delivery) loses it; another host then retries the row. Host
-        // clocks must agree to well within this.
+        // longer than this in one delivery) loses it; another host then retries the row. Claims
+        // are stamped and compared with the database server's clock (ISqlDialect.UtcNowSql),
+        // so hosts need not agree on the time.
         internal static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(2);
         // Default delivery-attempt budget before a row is dead-lettered. This is a
         // delivery-POLICY knob (like the backoff constants above), not a per-table schema
@@ -328,8 +329,10 @@ namespace BifrostQL.Core.Modules.Cdc
             await using var conn = connFactory.GetConnection();
             await conn.OpenAsync(cancellationToken);
 
+            // The host clock stamps dispatched_at only. Claims use the database server's clock,
+            // so a host whose clock is skewed neither steals a live claim nor strands a lapsed one.
             var clock = utcNow ?? (() => DateTime.UtcNow);
-            var lease = claimLease ?? ClaimLease;
+            var leaseSeconds = Math.Max(1, (int)Math.Ceiling((claimLease ?? ClaimLease).TotalSeconds));
             // This pass's claim token: rows this pass claimed carry it in claimed_by, so a
             // renewal or release touches only them, never another host's (or an older pass's).
             var token = OutboxLeaseColumns.Present(outbox) ? Guid.NewGuid().ToString("N") : null;
@@ -374,7 +377,7 @@ namespace BifrostQL.Core.Modules.Cdc
                     var free = token is null
                         ? null
                         : await LockFreeRowsAsync(conn, transaction!, dialect, outbox,
-                            rows[0][MetadataKeys.Cdc.ColId], afterId, clock(), cancellationToken);
+                            rows[0][MetadataKeys.Cdc.ColId], afterId, cancellationToken);
 
                     foreach (var row in rows)
                     {
@@ -397,7 +400,7 @@ namespace BifrostQL.Core.Modules.Cdc
                             {
                                 if (mine)
                                 {
-                                    await StampDispatchedAsync(conn, transaction, dialect, outbox, token is not null,
+                                    await StampDispatchedAsync(conn, transaction, dialect, outbox, token is not null, clock(),
                                         row[MetadataKeys.Cdc.ColId], cancellationToken);
                                     consumed++;
                                 }
@@ -424,7 +427,7 @@ namespace BifrostQL.Core.Modules.Cdc
                     {
                         if (claimed.Count > 0)
                             await ClaimAsync(conn, transaction, dialect, outbox, claimed.Select(c => c.Row[MetadataKeys.Cdc.ColId]).ToList(),
-                                token!, clock() + lease, cancellationToken);
+                                token!, leaseSeconds, cancellationToken);
                         await transaction.CommitAsync(cancellationToken);
                     }
                 }
@@ -455,7 +458,7 @@ namespace BifrostQL.Core.Modules.Cdc
                         // while earlier rows were delivered may have been taken by another host:
                         // then this key stops here, and the new owner delivers it in order.
                         if (token is not null
-                            && !await RenewClaimAsync(conn, dialect, outbox, id, token, clock() + lease, cancellationToken))
+                            && !await RenewClaimAsync(conn, dialect, outbox, id, token, leaseSeconds, cancellationToken))
                         {
                             blocked.Add(group.Key);
                             await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken);
@@ -492,7 +495,7 @@ namespace BifrostQL.Core.Modules.Cdc
 
                         if (result == EventDeliveryResult.Delivered)
                         {
-                            await StampDispatchedAsync(conn, null, dialect, outbox, token is not null, id, cancellationToken);
+                            await StampDispatchedAsync(conn, null, dialect, outbox, token is not null, clock(), id, cancellationToken);
                             delivered++;
                             continue; // Same key may have a later row; deliver it next, still in id order.
                         }
@@ -581,21 +584,24 @@ namespace BifrostQL.Core.Modules.Cdc
         // Locks the window's undelivered rows (ids firstId..lastId) that no other transaction is
         // locking, and returns those whose claim is free or expired. A row another host is
         // claiming right now is skipped (SKIP LOCKED / READPAST), and a row whose claim is live
-        // is left alone: both are missing from the result, so phase 1 blocks their keys. The lease
-        // columns are read here, under the lock, not from the window read, so a claim another
-        // host committed between the two reads is seen.
+        // is left alone: both are missing from the result, so phase 1 blocks their keys. The claim
+        // is tested here, under the lock, not from the window read, so a claim another host
+        // committed between the two reads is seen; and it is tested against the database
+        // server's clock, the same clock every host stamps claims with.
         private static async Task<HashSet<string>> LockFreeRowsAsync(
             DbConnection conn, DbTransaction transaction, ISqlDialect dialect, IDbTable outbox,
-            object? firstId, object? lastId, DateTime now, CancellationToken ct)
+            object? firstId, object? lastId, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
             var id = dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId);
+            var until = dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil);
             var sql =
-                $"SELECT {id}, {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} " +
+                $"SELECT {id} " +
                 $"FROM {tableRef}{dialect.SkipLockedTableHint} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} IS NULL " +
                 $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDead)} = @dead " +
-                $"AND {id} >= @firstId AND {id} <= @lastId{dialect.SkipLockedClause};";
+                $"AND {id} >= @firstId AND {id} <= @lastId " +
+                $"AND ({until} IS NULL OR {until} <= {dialect.UtcNowSql}){dialect.SkipLockedClause};";
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = transaction;
             cmd.CommandText = sql;
@@ -606,20 +612,16 @@ namespace BifrostQL.Core.Modules.Cdc
             var free = new HashSet<string>(StringComparer.Ordinal);
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
-            {
-                var until = await reader.IsDBNullAsync(1, ct) ? null : ToUtc(reader.GetValue(1));
-                if (until is null || until.Value <= now)
-                    free.Add(IdKey(reader.GetValue(0)));
-            }
+                free.Add(IdKey(reader.GetValue(0)));
             return free;
         }
 
         private static async Task ClaimAsync(
             DbConnection conn, DbTransaction transaction, ISqlDialect dialect, IDbTable outbox,
-            IReadOnlyList<object?> ids, string token, DateTime until, CancellationToken ct)
+            IReadOnlyList<object?> ids, string token, int leaseSeconds, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
-            var values = new Dictionary<string, object?> { ["claimedBy"] = token, ["claimedUntil"] = until };
+            var values = new Dictionary<string, object?> { ["claimedBy"] = token };
             var names = new List<string>(ids.Count);
             for (var i = 0; i < ids.Count; i++)
             {
@@ -628,7 +630,7 @@ namespace BifrostQL.Core.Modules.Cdc
             }
             var sql =
                 $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy, " +
-                $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = @claimedUntil " +
+                $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = {dialect.UtcNowPlusSecondsSql(leaseSeconds)} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} IN ({string.Join(", ", names)});";
             await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, values, cancellationToken: ct);
         }
@@ -636,17 +638,16 @@ namespace BifrostQL.Core.Modules.Cdc
         // Extends this pass's claim on one row; false when the row is no longer this pass's
         // (its claim expired and another host took it, or it was delivered meanwhile).
         private static async Task<bool> RenewClaimAsync(
-            DbConnection conn, ISqlDialect dialect, IDbTable outbox, object? id, string token, DateTime until, CancellationToken ct)
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox, object? id, string token, int leaseSeconds, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
             var sql =
-                $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = @claimedUntil " +
+                $"UPDATE {tableRef} SET {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = {dialect.UtcNowPlusSecondsSql(leaseSeconds)} " +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id " +
                 $"AND {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy " +
                 $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} IS NULL;";
             var affected = await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, new Dictionary<string, object?>
             {
-                ["claimedUntil"] = until,
                 ["id"] = id,
                 ["claimedBy"] = token,
             }, cancellationToken: ct);
@@ -680,16 +681,6 @@ namespace BifrostQL.Core.Modules.Cdc
         private static string ClearClaimSql(ISqlDialect dialect)
             => $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = NULL, " +
                $"{dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedUntil)} = NULL";
-
-        private static DateTime? ToUtc(object value) => value switch
-        {
-            DateTime dt => dt.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : dt.ToUniversalTime(),
-            DateTimeOffset dto => dto.UtcDateTime,
-            string text when DateTime.TryParse(text, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
-            // An unreadable claim stamp is treated as live: never take a row another host may hold.
-            _ => DateTime.MaxValue,
-        };
 
         private static void AddParameter(DbCommand cmd, string name, object? value)
         {
@@ -772,7 +763,7 @@ namespace BifrostQL.Core.Modules.Cdc
         }
 
         private static async Task StampDispatchedAsync(
-            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable outbox, bool clearClaim, object? id, CancellationToken ct)
+            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable outbox, bool clearClaim, DateTime dispatchedAt, object? id, CancellationToken ct)
         {
             var tableRef = dialect.TableReference(outbox.TableSchema, outbox.DbName);
             var sql =
@@ -781,7 +772,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id;";
             await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, new Dictionary<string, object?>
             {
-                ["dispatchedAt"] = DateTime.UtcNow,
+                ["dispatchedAt"] = dispatchedAt,
                 ["id"] = id,
             }, cancellationToken: ct);
         }

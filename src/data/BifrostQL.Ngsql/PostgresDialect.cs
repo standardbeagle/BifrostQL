@@ -72,6 +72,12 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override string SkipLockedClause => " FOR UPDATE SKIP LOCKED";
 
     /// <inheritdoc />
+    public override string UtcNowSql => "CURRENT_TIMESTAMP";
+
+    /// <inheritdoc />
+    public override string UtcNowPlusSecondsSql(int seconds) => $"(CURRENT_TIMESTAMP + INTERVAL '{seconds} seconds')";
+
+    /// <inheritdoc />
     /// <remarks>
     /// For a single-column primary key, RETURNING the real key column makes the insert
     /// work for ANY key type — serial/bigserial, uuid (server-default gen_random_uuid()),

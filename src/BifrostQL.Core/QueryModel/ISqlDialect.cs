@@ -448,6 +448,21 @@ public interface ISqlDialect
     string SkipLockedClause => "";
 
     /// <summary>
+    /// SQL expression for the database server's current UTC time, comparable with a UTC
+    /// timestamp column. SQL Server emits <c>SYSUTCDATETIME()</c>, PostgreSQL
+    /// <c>CURRENT_TIMESTAMP</c> (for <c>TIMESTAMPTZ</c>), MySQL <c>UTC_TIMESTAMP(6)</c> and SQLite
+    /// <c>datetime('now')</c>. The CDC outbox dispatcher stamps and compares row claims with it,
+    /// so hosts whose clocks disagree still agree on when a claim lapses.
+    /// </summary>
+    string UtcNowSql => "CURRENT_TIMESTAMP";
+
+    /// <summary>
+    /// SQL expression for <see cref="UtcNowSql"/> plus a whole number of seconds. The seconds
+    /// come from the engine, never from a client.
+    /// </summary>
+    string UtcNowPlusSecondsSql(int seconds) => $"(CURRENT_TIMESTAMP + INTERVAL '{seconds}' SECOND)";
+
+    /// <summary>
     /// The statement that opens an explicit transaction, emitted directly as SQL
     /// on the connection (rather than the ADO.NET DbTransaction API) so the
     /// transaction boundary is visible in the generated SQL. SQL Server uses

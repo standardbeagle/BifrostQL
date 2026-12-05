@@ -47,6 +47,12 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     public override string SkipLockedClause => " FOR UPDATE SKIP LOCKED";
 
     /// <inheritdoc />
+    public override string UtcNowSql => "UTC_TIMESTAMP(6)";
+
+    /// <inheritdoc />
+    public override string UtcNowPlusSecondsSql(int seconds) => $"DATE_ADD(UTC_TIMESTAMP(6), INTERVAL {seconds} SECOND)";
+
+    /// <inheritdoc />
     /// <remarks>MySQL has no <c>DEFAULT VALUES</c>; an empty column list is its spelling.</remarks>
     public override string EmptyInsertValues => "() VALUES()";
 

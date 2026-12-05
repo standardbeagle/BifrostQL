@@ -286,6 +286,12 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string SkipLockedClause => "";
 
     /// <inheritdoc />
+    public virtual string UtcNowSql => "CURRENT_TIMESTAMP";
+
+    /// <inheritdoc />
+    public virtual string UtcNowPlusSecondsSql(int seconds) => $"(CURRENT_TIMESTAMP + INTERVAL '{seconds}' SECOND)";
+
+    /// <inheritdoc />
     /// <remarks>SQL Server requires <c>BEGIN TRANSACTION</c>; LIMIT/OFFSET dialects override with <c>BEGIN</c>.</remarks>
     public virtual string BeginTransactionSql => "BEGIN TRANSACTION;";
 

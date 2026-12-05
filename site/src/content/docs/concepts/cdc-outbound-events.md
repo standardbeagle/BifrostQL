@@ -313,8 +313,11 @@ its token and a two-minute lease:
   delivering it. Once a host stops, its claims lapse after two minutes and
   another host delivers those rows. A delivery that runs longer than the lease
   can be repeated, which the at-least-once contract already allows.
-- **Clocks.** Claims are stamped with each host's UTC clock, so host clocks must
-  agree to well within two minutes.
+- **Clocks.** Claims are stamped and compared with the database server's clock
+  (`SYSUTCDATETIME()` on SQL Server, `CURRENT_TIMESTAMP` on Postgres,
+  `UTC_TIMESTAMP(6)` on MySQL), inside the claim statement. Host clocks need not
+  agree: a host whose clock runs ahead never takes a live claim, and one whose
+  clock runs behind still takes a lapsed one.
 
 To add the columns to an existing outbox:
 

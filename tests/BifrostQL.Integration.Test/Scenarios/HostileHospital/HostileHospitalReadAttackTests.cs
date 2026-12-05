@@ -530,16 +530,17 @@ public sealed class HostileHospitalReadAttackTests
         {
             ["page"] = new Dictionary<string, object?> { ["cursor"] = cursor },
         });
-        // The MCP cursor is by design an unsigned snapshot of the caller's own arguments (QueryCursor):
-        // replayed by another principal it re-runs under THAT principal's scope, so it continues the
-        // attacker's own encounters and never the doctor's.
-        replay.IsError.Should().BeFalse(replay.Text);
-        var doctorEncounters = HospitalWorld.Encounters.Where(e => e.HospitalId == 1).Select(e => e.Id).ToHashSet();
-        var attackerEncounters = HospitalWorld.Encounters.Where(e => e.HospitalId == 2).Select(e => e.Id).ToHashSet();
-        var replayed = replay.Structured!.Value.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("id").GetInt32()).ToList();
-        replayed.Should().NotBeEmpty().And.OnlyContain(id => attackerEncounters.Contains(id),
-            "the replayed cursor resolves under the attacker's tenant");
-        replayed.Should().NotContain(id => doctorEncounters.Contains(id));
-        replay.Structured!.Value.GetProperty("totalCount").GetInt32().Should().Be(attackerEncounters.Count);
+        // The MCP cursor is signed and bound to the caller it was issued to: replayed by another
+        // principal it is refused with the invalid-cursor prompt and returns no rows at all.
+        replay.IsError.Should().BeTrue(replay.Text);
+        replay.Text.Should().Contain("Invalid cursor");
+        replay.Structured.Should().BeNull("a refused cursor runs no read");
+        // Control: the doctor who received it continues.
+        var resumed = await doors.McpCallAsync(Doctor, "bifrost_query", new()
+        {
+            ["page"] = new Dictionary<string, object?> { ["cursor"] = cursor },
+        });
+        resumed.IsError.Should().BeFalse(resumed.Text);
+        resumed.Structured!.Value.GetProperty("offset").GetInt32().Should().Be(1);
     }
 }

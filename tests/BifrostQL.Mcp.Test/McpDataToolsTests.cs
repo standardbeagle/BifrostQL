@@ -247,15 +247,20 @@ namespace BifrostQL.Mcp.Test
         }
 
         /// <summary>
-        /// Decodes a server-issued cursor, overwrites one field, and re-encodes —
-        /// the exact shape of a crafted-cursor attack (the token is unsigned
-        /// base64 JSON, so any caller can do this).
+        /// Decodes a server-issued cursor's payload, overwrites one field, and re-encodes it
+        /// behind the original MAC — the shape of a crafted-cursor attack. The MAC refuses it;
+        /// the field validation behind the MAC would refuse these values too.
         /// </summary>
         private static string TamperCursor(string cursor, string property, JsonNode? value)
         {
-            var json = JsonNode.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(cursor)))!.AsObject();
+            var dot = cursor.IndexOf('.');
+            var payload = cursor[..dot].Replace('-', '+').Replace('_', '/');
+            payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+            var json = JsonNode.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(payload)))!.AsObject();
             json[property] = value;
-            return Convert.ToBase64String(Encoding.UTF8.GetBytes(json.ToJsonString()));
+            var rewritten = Convert.ToBase64String(Encoding.UTF8.GetBytes(json.ToJsonString()))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            return rewritten + cursor[dot..];
         }
 
         [Theory]
@@ -327,7 +332,7 @@ namespace BifrostQL.Mcp.Test
         [InlineData("Table", "\"ORDER_ITEMS\"")]
         // Detail / Version: nulled-out or unsupported snapshot metadata.
         [InlineData("Detail", "null")]
-        [InlineData("Version", "2")]
+        [InlineData("Version", "3")]
         public async Task Query_TamperedCursorField_RejectedAsInvalidCursorPrompt(
             string property, string rawJsonValue)
         {

@@ -537,8 +537,12 @@ may read, never the whole schema:
 }
 ```
 
-A tampered or corrupted pagination cursor collapses to one clear invalid-cursor
-prompt rather than silently clamping (which would mask tampering).
+A `nextCursor` is signed (HMAC-SHA256) and bound to the caller that received it
+and to the endpoint it was issued on. A cursor replayed by another identity,
+carried to another endpoint, edited, corrupted, or older than one hour collapses
+to one clear invalid-cursor prompt, and no read runs. The signing key is per
+server process, so a cursor does not survive a restart or resolve on another
+instance; the agent starts the query again without `page.cursor`.
 
 Errors the *adapter itself* authors are forwarded verbatim, because their text
 is the answer the agent needs and it is built from the agent's own arguments or

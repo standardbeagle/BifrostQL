@@ -203,13 +203,16 @@ namespace BifrostQL.Mcp
                 // mismatch, which is a caller error worth failing fast on with a
                 // specific message (it concerns the FRESH 'table' argument, not
                 // the cursor's own content).
-                var cursor = QueryCursor.Decode(cursorText);
+                // Signed and bound to this caller and endpoint: another caller's cursor, a
+                // cursor from another endpoint, an edited or an expired one is refused here,
+                // before any of its content is read.
+                var cursor = QueryCursor.Decode(
+                    cursorText, QueryCursorBinding.For(endpoint, userContext), QueryCursor.ProcessKey, DateTimeOffset.UtcNow);
                 var requestedTable = GetStringArgument(args, "table");
 
-                // The cursor is caller-controlled bytes (unsigned base64 JSON), so
-                // EVERY decoded field — table, offset, limit, detail, fields,
-                // sort, filter — goes back through the same validation choke
-                // point as freshly supplied arguments (ValidateQuery below).
+                // Defence in depth behind the MAC: EVERY decoded field — table, offset,
+                // limit, detail, fields, sort, filter — still goes back through the same
+                // validation choke point as freshly supplied arguments (ValidateQuery below).
                 // Server-issued cursors always pass, so ANY failure here — a
                 // malformed filter snapshot, an out-of-range limit, an unknown
                 // sort column, a null field entry — means a crafted or corrupted
@@ -292,7 +295,8 @@ namespace BifrostQL.Mcp
                     FilterJson = validated.FilterElement is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } f
                         ? f.GetRawText()
                         : null,
-                }.Encode();
+                    IssuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                }.Encode(QueryCursorBinding.For(endpoint, userContext), QueryCursor.ProcessKey);
                 payload["message"] =
                     $"{totalCount} rows match; showing {result.Rows.Count} starting at offset {validated.Offset} — " +
                     "narrow with a filter, e.g. {\"status\":{\"_eq\":\"open\"}}, or pass page.cursor = nextCursor to continue.";

@@ -286,6 +286,71 @@ namespace BifrostQL.Server.Test.Pgwire
             deniedError.Message.Replace("total", "nopex").Should().Be(absentError.Message);
         }
 
+        // orders has ONE forward link, to archive.users. dbo.users shares the bare name but no
+        // relationship. A JOIN naming dbo.users must not ride the archive.users link: the plan would
+        // read archive.users while the edge gate checked dbo.users' columns.
+        [Fact]
+        public async Task Join_ToSameNamedTableInAnotherSchema_DoesNotRideTheOtherSchemasLink()
+        {
+            var model = OrdersLinkedToArchiveUsersModel();
+
+            var ex = await Rejected(
+                "SELECT o.id, u.name FROM orders o JOIN dbo.users u ON o.user_id = u.id", model);
+
+            ex.Should().BeOfType<PgQueryTranslationException>()
+                .Which.SqlState.Should().Be(PgWireProtocol.SqlStateFeatureNotSupported);
+            ex!.Message.Should().Contain("no schema relationship");
+        }
+
+        [Fact]
+        public async Task Join_ToTheLinkedSchemasTable_StillResolves()
+        {
+            var plan = await Translate(
+                "SELECT o.id, u.name FROM orders o JOIN archive.users u ON o.user_id = u.id",
+                OrdersLinkedToArchiveUsersModel());
+
+            plan.Intent.Query.Links.Should().HaveCount(1);
+            plan.Intent.Query.Links[0].TableName.Should().Be("users");
+        }
+
+        private static IDbModel OrdersLinkedToArchiveUsersModel()
+        {
+            IDbTable UsersIn(string schema)
+            {
+                var t = Substitute.For<IDbTable>();
+                t.DbName.Returns("users");
+                t.GraphQlName.Returns(schema == "dbo" ? "users" : schema + "_users");
+                t.TableSchema.Returns(schema);
+                t.Columns.Returns(new[] { Col("id", "int", 1, pk: true), Col("name", "varchar", 2, nullable: true) });
+                t.SingleLinks.Returns(new Dictionary<string, TableLinkDto>());
+                t.MultiLinks.Returns(new Dictionary<string, TableLinkDto>());
+                return t;
+            }
+
+            var dboUsers = UsersIn("dbo");
+            var archiveUsers = UsersIn("archive");
+            var orders = Substitute.For<IDbTable>();
+            orders.DbName.Returns("orders");
+            orders.GraphQlName.Returns("orders");
+            orders.TableSchema.Returns("dbo");
+            var orderCols = new[] { Col("id", "int", 1, pk: true), Col("user_id", "int", 2) };
+            orders.Columns.Returns(orderCols);
+            orders.MultiLinks.Returns(new Dictionary<string, TableLinkDto>());
+            var link = new TableLinkDto
+            {
+                Name = "archive_users",
+                ParentTable = archiveUsers,
+                ChildTable = orders,
+                ParentId = archiveUsers.Columns.First(c => c.ColumnName == "id"),
+                ChildId = orderCols.First(c => c.ColumnName == "user_id"),
+            };
+            orders.SingleLinks.Returns(new Dictionary<string, TableLinkDto> { ["archive_users"] = link });
+
+            var model = Substitute.For<IDbModel>();
+            model.Tables.Returns(new[] { orders, dboUsers, archiveUsers });
+            return model;
+        }
+
         [Fact]
         public async Task SchemaQualifiedFrom_BindsTheNamedSchema_NotTheFirstNameMatch()
         {

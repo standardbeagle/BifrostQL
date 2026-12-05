@@ -237,15 +237,13 @@ namespace BifrostQL.Server.Pgwire
                 targetVisible.HasColumns(link.ChildIds) && fromVisible.HasColumns(link.ParentIds);
 
             var candidates = fromTable.SingleLinks
-                .Where(kv => string.Equals(kv.Value.ParentTable.DbName, target.DbName, StringComparison.OrdinalIgnoreCase)
-                    && ForwardLinkVisible(kv.Value))
+                .Where(kv => IsSameTable(kv.Value.ParentTable, target) && ForwardLinkVisible(kv.Value))
                 .ToList();
 
             if (candidates.Count == 0)
             {
                 var isCollection = fromTable.MultiLinks.Values.Any(l =>
-                    string.Equals(l.ChildTable.DbName, target.DbName, StringComparison.OrdinalIgnoreCase)
-                    && CollectionLinkVisible(l));
+                    IsSameTable(l.ChildTable, target) && CollectionLinkVisible(l));
                 throw RejectFeature(isCollection
                     ? $"JOIN to '{target.DbName}' is a one-to-many relationship; only forward (many-to-one) single-column FK joins are supported."
                     : $"no schema relationship connects '{fromTable.DbName}' to '{target.DbName}'.");
@@ -260,6 +258,16 @@ namespace BifrostQL.Server.Pgwire
             ValidateOnClause(stmt, fromTable, target, link);
             return new JoinResolution(target, fieldName);
         }
+
+        /// <summary>
+        /// Table identity is the schema AND the name (AGENTS.md "Table identity is IDbTable"). A bare
+        /// name match let a JOIN naming <c>dbo.users</c> ride a link to <c>archive.users</c>: the edge
+        /// gate checked dbo.users' columns while the plan read archive.users.
+        /// </summary>
+        private static bool IsSameTable(IDbTable left, IDbTable right) =>
+            ReferenceEquals(left, right)
+            || (string.Equals(left.TableSchema, right.TableSchema, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(left.DbName, right.DbName, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>Confirms the ON equality names the link's FK (child) and key (parent) columns.</summary>
         private static void ValidateOnClause(PgSelectStatement stmt, IDbTable fromTable, IDbTable target, TableLinkDto link)

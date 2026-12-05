@@ -216,7 +216,7 @@ A pgwire prepared statement keeps its SQL text, not a plan. Each execution is tr
 ### What a reload does not change
 
 - Host configuration (`appsettings.json`, profile definitions, options) is read once at startup. A reload re-reads metadata from `IMetadataSource` sources, such as a metadata table, but not from configuration.
-- The gRPC contract (its methods and message fields) is fixed when the host maps the gRPC routes, because clients compile against it. After a migration, gRPC reads still run against the live database, so a dropped column fails the call; new tables and columns appear on gRPC after a restart.
+- The gRPC contract (its methods and message fields) is fixed when the host maps the gRPC routes, because clients compile against it. After a reload, gRPC reads run on the reloaded model's table: its policy, tenant and soft-delete metadata apply from the next call, a table the reload removed answers like a method that does not exist, and a dropped column is left out of each row. New tables and columns appear on gRPC after a restart.
 - The app-metadata overlay (`/_app-metadata`) is loaded from its own source and is not reloaded.
 - `BifrostSetupOptions.ResetSchema(IServiceProvider)` still exists for a host that switches connection strings. It drops the cached model so the next request loads one from scratch; a reload that was running when it was called discards its result.
 

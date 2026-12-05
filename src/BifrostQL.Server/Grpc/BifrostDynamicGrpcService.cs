@@ -56,10 +56,10 @@ namespace BifrostQL.Server.Grpc
             byte[] request, ServerCallContext context)
             => GrpcStatusMapper.GuardAsync(context, _logger, async () =>
             {
-                var userContext = await ResolveReaderAsync(table, context);
+                var (userContext, live, _) = await ResolveReaderAsync(table, context);
                 var values = GrpcMessageCodec.DecodeRequest(requestMessage, request);
                 var row = await GrpcReadDispatcher.GetByKeyAsync(
-                    _executor, table, values, userContext, _options.Endpoint, context.CancellationToken);
+                    _executor, live, values, userContext, _options.Endpoint, context.CancellationToken);
 
                 // A missing row and an out-of-scope row are indistinguishable — no existence oracle.
                 if (row is null)
@@ -75,8 +75,8 @@ namespace BifrostQL.Server.Grpc
             IDbTable table, GrpcMessage requestMessage, GrpcMessage rowMessage, byte[] request, ServerCallContext context)
             => GrpcStatusMapper.GuardAsync(context, _logger, async () =>
             {
-                var userContext = await ResolveReaderAsync(table, context);
-                var compiled = await CompileAsync(table, requestMessage, request, userContext);
+                var (userContext, live, model) = await ResolveReaderAsync(table, context);
+                var compiled = Compile(model, live, requestMessage, request, userContext);
                 var rows = await GrpcReadDispatcher.RunAsync(
                     _executor, compiled.Query, userContext, _options.Endpoint, context.CancellationToken);
 
@@ -89,14 +89,14 @@ namespace BifrostQL.Server.Grpc
             IServerStreamWriter<byte[]> responseStream, ServerCallContext context)
             => GrpcStatusMapper.GuardAsync(context, _logger, async () =>
             {
-                var userContext = await ResolveReaderAsync(table, context);
+                var (userContext, live, model) = await ResolveReaderAsync(table, context);
 
                 // Stream shares the SAME compiler as List, so the same filter/sort/page yields the same
                 // ordered rows (criterion 4). The compiled query's Limit (page size, itself clamped to
                 // MaxStreamRows and max-query-rows, plus the sentinel row) hard-bounds the stream, so a
                 // full-table stream can never emit unbounded rows (invariant 6). WriteAsync provides
                 // HTTP/2 flow-control backpressure.
-                var compiled = await CompileAsync(table, requestMessage, request, userContext);
+                var compiled = Compile(model, live, requestMessage, request, userContext);
                 var rows = await GrpcReadDispatcher.RunAsync(
                     _executor, compiled.Query, userContext, _options.Endpoint, context.CancellationToken);
 
@@ -163,12 +163,12 @@ namespace BifrostQL.Server.Grpc
         /// and maximum page size are the endpoint's own bounds, so a caller can never widen the cap and
         /// a Stream stays bounded by MaxStreamRows.
         /// </summary>
-        private async Task<GrpcCompiledRead> CompileAsync(
-            IDbTable table, GrpcMessage requestMessage, byte[] request, IDictionary<string, object?> userContext)
+        private GrpcCompiledRead Compile(
+            IDbModel model, IDbTable table, GrpcMessage requestMessage, byte[] request,
+            IDictionary<string, object?> userContext)
         {
             var values = GrpcMessageCodec.DecodeRequest(requestMessage, request);
             var visibleColumns = GrpcSchemaVisibility.VisibleReadColumns(table, userContext);
-            var model = await _executor.GetModelAsync(_options.Endpoint);
             return GrpcReadRequestCompiler.Compile(
                 model, table, visibleColumns, values,
                 defaultPageSize: _options.ListPageSize,
@@ -214,13 +214,21 @@ namespace BifrostQL.Server.Grpc
         /// request is decoded. A missing table has no method, so a denied table must answer the
         /// same way or Get/List/Stream become an existence oracle (invariant 9). Writes resolve
         /// against the full schema and let the pipeline decide (invariant 7).
+        /// <para>The table the method was registered for comes from the model loaded when the routes
+        /// were mapped, and the contract stays fixed until a restart. Its metadata does not: the read
+        /// runs on the endpoint's live table (same schema and name), so a schema reload that tightens
+        /// policy, tenant or soft-delete metadata applies to the next gRPC call, as it does on every
+        /// other front door. A table the reload removed answers like a method that does not exist.</para>
         /// </summary>
-        private async Task<IDictionary<string, object?>> ResolveReaderAsync(IDbTable table, ServerCallContext context)
+        private async Task<(IDictionary<string, object?> UserContext, IDbTable Table, IDbModel Model)> ResolveReaderAsync(
+            IDbTable registered, ServerCallContext context)
         {
             var userContext = await ResolveIdentityAsync(context);
-            if (SchemaReadVisibility.ProjectTable(table, userContext) is null)
+            var model = await _executor.GetModelAsync(_options.Endpoint);
+            if (!model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
+                || SchemaReadVisibility.ProjectTable(live, userContext) is null)
                 throw new RpcException(new Status(StatusCode.Unimplemented, GrpcStatusMapper.UnimplementedMethodMessage));
-            return userContext;
+            return (userContext, live, model);
         }
     }
 }

@@ -38,6 +38,7 @@ namespace BifrostQL.Server.Test.Grpc
         private readonly string[] _metadataRules;
         private readonly string[] _seedSql;
         private readonly GrpcWireOptions _grpcOptions;
+        private readonly IReadOnlyList<IMetadataSource> _metadataSources;
         private readonly SqlCaptureObserver _sqlCapture = new();
         private SqliteConnection _keepAlive = null!;
         private IHost _host = null!;
@@ -45,8 +46,11 @@ namespace BifrostQL.Server.Test.Grpc
 
         public GrpcContract Contract { get; private set; } = null!;
 
-        private GrpcRealDbHarness(string connName, string[] metadataRules, string[] seedSql, GrpcWireOptions grpcOptions)
+        private GrpcRealDbHarness(
+            string connName, string[] metadataRules, string[] seedSql, GrpcWireOptions grpcOptions,
+            IReadOnlyList<IMetadataSource>? metadataSources)
         {
+            _metadataSources = metadataSources ?? Array.Empty<IMetadataSource>();
             _connString = $"Data Source=grpc_{connName};Mode=Memory;Cache=Shared";
             _metadataRules = metadataRules;
             _seedSql = seedSql;
@@ -54,11 +58,12 @@ namespace BifrostQL.Server.Test.Grpc
         }
 
         public static async Task<GrpcRealDbHarness> StartAsync(
-            string connName, string[] metadataRules, string[] seedSql, GrpcWireOptions? grpcOptions = null)
+            string connName, string[] metadataRules, string[] seedSql, GrpcWireOptions? grpcOptions = null,
+            IReadOnlyList<IMetadataSource>? metadataSources = null)
         {
             var options = grpcOptions ?? new GrpcWireOptions();
             options.Endpoint = EndpointPath;
-            var harness = new GrpcRealDbHarness(connName, metadataRules, seedSql, options);
+            var harness = new GrpcRealDbHarness(connName, metadataRules, seedSql, options, metadataSources);
             await harness.InitializeAsync();
             return harness;
         }
@@ -81,6 +86,7 @@ namespace BifrostQL.Server.Test.Grpc
                     e.Provider = "sqlite";
                     e.Path = EndpointPath;
                     e.Metadata = _metadataRules;
+                    e.MetadataSources = _metadataSources;
                     e.DisableAuth = true;
                 });
                 o.AddQueryObservers(new IQueryObserver[] { _sqlCapture });
@@ -121,6 +127,7 @@ namespace BifrostQL.Server.Test.Grpc
         }
 
         public CallInvoker Invoker => _channel.CreateCallInvoker();
+        public IServiceProvider Services => _host.Services;
         public GrpcChannel Channel => _channel;
 
         public static Metadata Identity(string? user, string? tenant = null, string? roles = null)

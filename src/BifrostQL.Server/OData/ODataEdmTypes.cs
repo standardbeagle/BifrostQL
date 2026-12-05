@@ -28,6 +28,10 @@ namespace BifrostQL.Server.OData
                 "Int" => "Edm.Int32",
                 "Short" => "Edm.Int16",
                 "Byte" => "Edm.Byte",
+                // EDM has no unsigned 64-bit type: a column whose range passes long.MaxValue
+                // (MySQL BIGINT UNSIGNED) is Edm.Decimal, which holds its whole range.
+                "BigInt" when typeMapper.GetIntegerRange(column.EffectiveDataType) is { } range && range.Max > long.MaxValue
+                    => "Edm.Decimal",
                 "BigInt" => "Edm.Int64",
                 "Decimal" => "Edm.Decimal",
                 "Float" => "Edm.Double",

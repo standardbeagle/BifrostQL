@@ -576,6 +576,15 @@ namespace BifrostQL.Server.Resp
                         value = l;
                         return true;
                     }
+                    // A MySQL BIGINT UNSIGNED key holds values past long.MaxValue. Only a column the
+                    // schema reader marked UNSIGNED takes them, so another engine's bigint key still
+                    // refuses an out-of-range segment cleanly.
+                    if (IsUnsignedInteger(column)
+                        && ulong.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out var u))
+                    {
+                        value = u;
+                        return true;
+                    }
                     break;
                 case KeyColumnKind.Decimal:
                     if (decimal.TryParse(segment, NumberStyles.Number, CultureInfo.InvariantCulture, out var d))
@@ -611,6 +620,13 @@ namespace BifrostQL.Server.Resp
         /// <see cref="TryCoerceKeySegment"/> (request side) and <see cref="KeyToken"/> (DB-row side) use,
         /// so equal values always produce the same token regardless of which side materialized them.
         /// </summary>
+        /// <summary>
+        /// True for an integer column whose type carries MySQL's <c>unsigned</c> attribute, which the
+        /// MySQL schema reader reports in <see cref="ColumnDto.NativeDataType"/> (<c>bigint unsigned</c>).
+        /// </summary>
+        private static bool IsUnsignedInteger(ColumnDto column)
+            => StringNormalizer.NormalizeType(column.EffectiveDataType).EndsWith(" unsigned", StringComparison.Ordinal);
+
         private static KeyColumnKind ClassifyKeyColumn(ColumnDto column)
         {
             var type = StringNormalizer.NormalizeType(column.DataType);
@@ -656,8 +672,11 @@ namespace BifrostQL.Server.Resp
                 return null;
             return ClassifyKeyColumn(column) switch
             {
-                KeyColumnKind.Integer => Convert.ToInt64(value, CultureInfo.InvariantCulture)
-                    .ToString(CultureInfo.InvariantCulture),
+                // A MySQL BIGINT UNSIGNED value past long.MaxValue arrives as a ulong (from the row
+                // and from the coerced key segment alike); every other integer fits a long.
+                KeyColumnKind.Integer => value is ulong u
+                    ? u.ToString(CultureInfo.InvariantCulture)
+                    : Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
                 KeyColumnKind.Decimal => DecimalConvert.ToDecimal(value)
                     .ToString(DecimalCanonicalFormat, CultureInfo.InvariantCulture),
                 KeyColumnKind.Guid => value is Guid g ? g.ToString("D")

@@ -170,6 +170,28 @@ namespace BifrostQL.Server.Test.Resp
             events.Items!.Select(i => Text(i) is { } j ? Label(j) : null).Should().Equal("e1", "e2", null);
         }
 
+        // A MySQL BIGINT UNSIGNED key above long.MaxValue: the key segment parsed as a long and was
+        // refused ("not valid for key segment"), so the row was unreachable through every read
+        // command and through SCAN's own keys.
+        [SkippableFact]
+        public async Task MySql_bigint_unsigned_key_above_long_max_reads_back()
+        {
+            Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            await using var harness = await RespEngineDbHarness.StartAsync(TestEngine.MySql, "resp mysql unsigned", new[]
+            {
+                "CREATE TABLE big (k BIGINT UNSIGNED NOT NULL PRIMARY KEY, label VARCHAR(20) NOT NULL)",
+                "INSERT INTO big (k, label) VALUES (0, 'zero'), (9223372036854775808, 'past'), (18446744073709551615, 'max')",
+            });
+
+            var max = Text(await SendAsync(harness, RespProtocol.Get, "big:18446744073709551615"));
+            max.Should().NotBeNull("GET of the largest unsigned key reads its row");
+            Label(max!).Should().Be("max");
+            Text(await SendAsync(harness, RespProtocol.HGet, "big:9223372036854775808", "label")).Should().Be("past");
+            var mget = (RespArray)await SendAsync(harness, RespProtocol.MGet, "big:0", "big:18446744073709551615", "big:18446744073709551614");
+            mget.Items!.Select(i => Text(i) is { } j ? Label(j) : null).Should().Equal("zero", "max", null);
+            await AssertScanRoundTripsAsync(harness, "big", new[] { "zero", "past", "max" });
+        }
+
         private static async Task AssertScanRoundTripsAsync(RespEngineDbHarness harness, string table, string[] labels)
         {
             var keys = await ScanAllAsync(harness, table);

@@ -323,7 +323,7 @@ its GraphQL scalar name and then mapped to its OData v4 EDM primitive:
 | `Int` | `Edm.Int32` |
 | `Short` | `Edm.Int16` |
 | `Byte` | `Edm.Byte` |
-| `BigInt` | `Edm.Int64` |
+| `BigInt` | `Edm.Int64` (`Edm.Decimal` for MySQL `BIGINT UNSIGNED`, whose range passes `Int64`) |
 | `Decimal` | `Edm.Decimal` |
 | `Float` | `Edm.Double` |
 | `Boolean` | `Edm.Boolean` |

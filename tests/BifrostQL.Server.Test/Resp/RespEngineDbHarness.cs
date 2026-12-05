@@ -41,6 +41,13 @@ namespace BifrostQL.Server.Test.Resp
 
         public TestEngine Engine { get; private init; }
 
+        /// <summary>The host's real read executor, for driving another front door (OData, gRPC) over the same database.</summary>
+        public IQueryIntentExecutor Reads => _host.Services.GetRequiredService<IQueryIntentExecutor>();
+
+        public string EndpointPathValue => EndpointPath;
+
+        public string ConnectionString => _database.ConnectionString;
+
         public static async Task<RespEngineDbHarness> StartAsync(TestEngine engine, string purpose, IEnumerable<string> seedSql)
         {
             var harness = new RespEngineDbHarness { Engine = engine };

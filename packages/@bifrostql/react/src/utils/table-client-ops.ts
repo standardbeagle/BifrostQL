@@ -499,7 +499,8 @@ export function computeGroups(
 ): GroupRow[] {
   const groupMap = new Map<unknown, Record<string, unknown>[]>();
   for (const row of data) {
-    const key = row[groupBy.field];
+    // A dotted field (`client.name`) reads through the related object.
+    const key = readField(row, groupBy.field);
     let group = groupMap.get(key);
     if (!group) {
       group = [];

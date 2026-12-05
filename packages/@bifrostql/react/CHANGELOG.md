@@ -158,6 +158,9 @@ the call-site update it requires.
 
 ### Fixed
 
+- **`useBifrostTable` `groupBy` reads a dotted field through the related
+  object**, as `BifrostTable`'s `groupBy` and the cells do, instead of
+  putting every row in one `undefined` group.
 - **Client-side filtering applies `_nstarts_with`, `_nends_with`,
   `_nbetween`, `_like` and `_nlike`, and throws on an operator it cannot
   evaluate** instead of matching every row. `@bifrostql/types` declares the

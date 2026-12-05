@@ -350,6 +350,23 @@ describe('computeGroups', () => {
     expect(a.rows).toHaveLength(2);
     expect(a.aggregates.total.value).toBe(3);
   });
+
+  it('groups by a dotted field through the related object', () => {
+    // useBifrostTable's groupBy must read `client.name` the way the cell and
+    // BifrostTable's groupBy do, not as the flat key `row['client.name']`.
+    const data = [
+      { id: 1, client: { name: 'Acme' }, n: 1 },
+      { id: 2, client: { name: 'Bolt' }, n: 2 },
+      { id: 3, client: { name: 'Acme' }, n: 4 },
+    ];
+    const groups = computeGroups(data, {
+      field: 'client.name',
+      aggregates: { total: { field: 'n', fn: 'sum' } },
+    });
+    expect(groups.map((g) => g.groupKey)).toEqual(['Acme', 'Bolt']);
+    expect(groups[0].rows.map((r) => r.id)).toEqual([1, 3]);
+    expect(groups[0].aggregates.total.value).toBe(5);
+  });
 });
 
 describe('countActiveFilters', () => {

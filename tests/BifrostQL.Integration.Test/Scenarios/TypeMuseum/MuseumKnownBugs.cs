@@ -10,10 +10,6 @@ public sealed partial class SqlServerMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("sqlserver-real-filter",
-            "SQL Server real: _eq/_in bind a float(53) parameter, so a real value that is not exactly a double (1.17549435E-38) matches nothing",
-            ["filters"],
-            [("graphql-filter", "c_real", "*"), ("odata-filter", "c_real", "*")]),
     ];
 }
 

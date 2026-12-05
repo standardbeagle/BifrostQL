@@ -117,12 +117,17 @@ public sealed class SqlServerDialect : SqlDialectBase
     /// binary/varbinary/image column failed. A byte[] value is already varbinary and the
     /// conversion is a no-op.
     /// <para>A <c>datetime</c> / <c>smalldatetime</c> column takes its value through
-    /// <c>datetime2(7)</c> (see <see cref="LegacyDateTimeReference"/>).</para>
+    /// <c>datetime2(7)</c> (see <see cref="LegacyDateTimeReference"/>). A <c>real</c> column takes
+    /// <c>CAST(… AS real)</c>: the value arrives as a float(53), and SQL Server widens the column
+    /// to float(53) to compare, where the stored 1.17549435E-38 is not the double the client sent
+    /// (the shortest text of the real it read, 1.1754944E-38). Narrowing the value compares at the
+    /// column's own precision.</para>
     /// </remarks>
     public override string CastParameterReference(string placeholder, string? dataType)
         => StringNormalizer.NormalizeType(dataType) switch
         {
             "binary" or "varbinary" or "image" => $"CONVERT(varbinary(max), {placeholder})",
+            "real" => $"CAST({placeholder} AS real)",
             _ => LegacyDateTimeReference(placeholder, dataType) ?? placeholder,
         };
 

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
@@ -561,16 +562,12 @@ namespace BifrostQL.Server.Resp
                         return true;
                     }
                     break;
-                // A temporal segment in the canonical form SCAN emits binds as the typed value, so
-                // it compares at full precision. Any other spelling keeps the raw string the engine
-                // has always received, so a key that worked before still does.
+                // A temporal segment in the basic form SCAN emits binds as the extended text it
+                // stands for. Any other spelling keeps the raw string the engine has always
+                // received, so a key that worked before still does.
                 case KeyColumnKind.DateTime:
-                    value = TryParseCanonicalInstant(segment, out var wallClock, out _) ? wallClock : segment;
-                    return true;
                 case KeyColumnKind.DateTimeOffset:
-                    value = TryParseCanonicalInstant(segment, out var instant, out _)
-                        ? new DateTimeOffset(DateTime.SpecifyKind(instant, DateTimeKind.Unspecified), TimeSpan.Zero)
-                        : segment;
+                    value = ExtendedFromSegment(segment) ?? segment;
                     return true;
                 default:
                     value = segment;
@@ -648,23 +645,35 @@ namespace BifrostQL.Server.Resp
         }
 
         /// <summary>
-        /// The canonical datetime form of a key segment: <c>yyyyMMdd'T'HHmmss</c>, then a fraction
-        /// of a second only when there is one (up to 100 ns), then <c>Z</c> for a UTC instant. It
-        /// carries no <c>:</c> (the key separator) and loses no precision, so a key SCAN emits
+        /// The datetime form of a key segment: ISO 8601 basic format, <c>yyyyMMdd'T'HHmmss</c>, then a
+        /// fraction of a second only when there is one (up to 100 ns), then <c>Z</c> for a UTC instant.
+        /// It carries no <c>:</c> (the key separator) and loses no precision, so a key SCAN emits
         /// reads back with GET and a cursor resumes exactly after the last key it named.
         /// </summary>
         private const string CanonicalInstantFormat = "yyyyMMdd'T'HHmmss.FFFFFFF";
 
-        private static readonly string[] CanonicalInstantFormats =
-            { "yyyyMMdd'T'HHmmss.FFFFFFF", "yyyyMMdd'T'HHmmss", "yyyyMMdd" };
+        // ISO 8601 extended (what databases store and return as text) and basic (the key segment)
+        // spellings of the same value, part for part: date, optional time with any fraction,
+        // optional zone. A space separator is written '_' in a segment. ASCII digits only, and
+        // NonBacktracking on untrusted segments (protocol-adapter-security invariant 1).
+        private static readonly Regex ExtendedInstant = new(
+            "^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:([ T])([0-9]{2}):([0-9]{2}):([0-9]{2})(\\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})?$",
+            RegexOptions.NonBacktracking | RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
+
+        private static readonly Regex BasicInstant = new(
+            "^([0-9]{4})([0-9]{2})([0-9]{2})(?:([T_])([0-9]{2})([0-9]{2})([0-9]{2})(\\.[0-9]+)?)?(Z|[+-][0-9]{4})?$",
+            RegexOptions.NonBacktracking | RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
 
         /// <summary>
         /// Renders one primary-key value as the text SCAN puts in a key and in its cursor, and that
         /// <see cref="TryCoerceKeySegment"/> reads back to the same value: integers and decimals as
         /// invariant text (a decimal keeps its stored scale), uuids in lower-case <c>D</c> form,
         /// datetimes in <see cref="CanonicalInstantFormat"/> (a datetimeoffset as its UTC instant).
-        /// Some providers project temporal columns as ISO text (PostgreSQL's <c>to_jsonb</c>), so a
-        /// string on a temporal column is parsed and re-rendered the same way.
+        /// <para>A temporal value the database returns as text (SQLite stores it that way, PostgreSQL
+        /// projects it through <c>to_jsonb</c>) keeps its own spelling, only rewritten from extended
+        /// to basic form. Two rows whose text differs (<c>2024-01-02 03:04:05</c> and
+        /// <c>2024-01-02T03:04:05</c> on SQLite) are two rows and get two keys, and each key binds
+        /// back to exactly the text its row holds.</para>
         /// </summary>
         internal static string FormatKeySegment(ColumnDto column, object? value)
         {
@@ -685,12 +694,9 @@ namespace BifrostQL.Server.Resp
                     return d.ToString("R", CultureInfo.InvariantCulture);
                 case float f:
                     return f.ToString("R", CultureInfo.InvariantCulture);
-                case string text when kind == KeyColumnKind.DateTimeOffset
-                    && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedOffset):
-                    return FormatInstant(parsedOffset.UtcDateTime);
-                case string text when kind == KeyColumnKind.DateTime
-                    && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedDateTime):
-                    return FormatInstant(parsedDateTime);
+                case string text when kind is KeyColumnKind.DateTime or KeyColumnKind.DateTimeOffset
+                    && ExtendedInstant.Match(text) is { Success: true } extended:
+                    return Rewrite(extended, dateSeparator: "", timeSeparator: "", spaceAs: "_", zoneColon: false);
                 default:
                     return Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
             }
@@ -700,13 +706,35 @@ namespace BifrostQL.Server.Resp
             value.ToString(CanonicalInstantFormat, CultureInfo.InvariantCulture)
             + (value.Kind == DateTimeKind.Utc ? "Z" : string.Empty);
 
-        /// <summary>Parses <see cref="CanonicalInstantFormat"/> (fraction and <c>Z</c> optional, or a bare <c>yyyyMMdd</c>); the result's kind is Unspecified.</summary>
-        private static bool TryParseCanonicalInstant(string segment, out DateTime value, out bool utc)
+        /// <summary>
+        /// A basic-form datetime segment as the extended text it stands for (<c>20240102_030405.1</c>
+        /// is <c>2024-01-02 03:04:05.1</c>), or null when the segment is not one. The text is bound
+        /// as is: a text column (SQLite) compares it with the row's own spelling, and a typed column
+        /// converts it at its own precision.
+        /// </summary>
+        private static string? ExtendedFromSegment(string segment) =>
+            BasicInstant.Match(segment) is { Success: true } basic
+                ? Rewrite(basic, dateSeparator: "-", timeSeparator: ":", spaceAs: " ", zoneColon: true)
+                : null;
+
+        private static string Rewrite(Match m, string dateSeparator, string timeSeparator, string spaceAs, bool zoneColon)
         {
-            utc = segment.EndsWith('Z');
-            var text = utc ? segment[..^1] : segment;
-            return DateTime.TryParseExact(text, CanonicalInstantFormats, CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out value);
+            var sb = new StringBuilder(40);
+            sb.Append(m.Groups[1].Value).Append(dateSeparator).Append(m.Groups[2].Value).Append(dateSeparator).Append(m.Groups[3].Value);
+            if (m.Groups[4].Success)
+            {
+                sb.Append(m.Groups[4].Value == "T" ? "T" : spaceAs);
+                sb.Append(m.Groups[5].Value).Append(timeSeparator).Append(m.Groups[6].Value).Append(timeSeparator).Append(m.Groups[7].Value);
+                sb.Append(m.Groups[8].Value);
+            }
+            if (m.Groups[9].Success)
+            {
+                var zone = m.Groups[9].Value;
+                sb.Append(zone == "Z" ? zone
+                    : zoneColon ? zone[..3] + ":" + zone[3..]
+                    : zone.Replace(":", string.Empty, StringComparison.Ordinal));
+            }
+            return sb.ToString();
         }
     }
 }

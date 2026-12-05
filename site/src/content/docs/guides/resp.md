@@ -249,14 +249,22 @@ accepts:
 
 | Column type | Canonical segment | Example |
 |---|---|---|
-| `datetime2`, `datetime`, `smalldatetime`, `date`, `timestamp without time zone` | `yyyyMMddTHHmmss`, then `.` and up to 7 fraction digits when the value has a fraction | `events:20240102T030405.1` |
-| `datetimeoffset`, `timestamp with time zone` | the UTC instant in the same form, then `Z` | `stamps:20240102T030405.1Z` |
+| `datetime2`, `datetime`, `smalldatetime`, `date`, `timestamp without time zone` | ISO 8601 basic form: `yyyyMMddTHHmmss`, then `.` and the fraction when the value has one | `events:20240102T030405.1` |
+| `datetimeoffset`, `timestamp with time zone` | the same form plus the zone: `Z`, or `+hhmm` when the database returns an offset | `stamps:20240102T030405.1Z` |
 | `uniqueidentifier`, `uuid` | lower-case `8-4-4-4-12` (any case is accepted) | `things:8d3c9a5e-1f2b-4c6d-9e8f-0a1b2c3d4e5f` |
 | `decimal`, `numeric` | invariant text with the stored scale | `prices:1.50` |
 
 The datetime form has no `:` and keeps the full fraction, so every key `SCAN` emits reads
-back with `GET`, and paging visits sub-second keys exactly once. A datetime segment in any
-other spelling is passed to the database as text, as before.
+back with `GET`, and paging visits sub-second keys exactly once. A read command turns the
+segment back into ISO 8601 extended text (`2024-01-02T03:04:05.1`) and binds that, so the
+database converts it at the column's own precision.
+
+Where the database keeps a datetime as text (a SQLite `DATETIME` column), the segment keeps
+the row's own spelling, with `-` and `:` removed and a space written as `_`.
+`2024-01-02 03:04:05.1` is `logs:20240102_030405.1`, and `2024-01-02T03:04:05.100Z` is
+`logs:20240102T030405.100Z`. Two rows whose text differs get two keys, and each key reads
+exactly its own row. A datetime segment in any other spelling is passed to the database as
+text, as before.
 
 On a read (`GET`, `MGET`, `EXISTS`, `TYPE`, `HGET`, `HGETALL`, `SCAN … MATCH`), a table
 the caller may not read answers `-ERR unknown table '<name>'`, byte for byte what a

@@ -135,6 +135,63 @@ namespace BifrostQL.Server.Test.Resp
             }
         }
 
+        // MySQL reports DATETIME(6) as "datetime" and TIMESTAMP(6) as "timestamp", and its driver
+        // hands both back as DateTime. Sub-second keys inside one second, a composite datetime
+        // key, and a hand-written canonical key, read through SCAN, GET, HGET, MGET and EXISTS.
+        [SkippableFact]
+        public async Task MySql_datetime_keys_scan_once_each_and_read_back()
+        {
+            Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            await using var harness = await RespEngineDbHarness.StartAsync(TestEngine.MySql, "resp mysql datetime", new[]
+            {
+                "CREATE TABLE events (at DATETIME(6) NOT NULL PRIMARY KEY, label VARCHAR(20) NOT NULL)",
+                "INSERT INTO events (at, label) VALUES ('2024-01-02 03:04:05.100', 'e1'), ('2024-01-02 03:04:05.200', 'e2'), " +
+                    "('2024-01-02 03:04:05.300', 'e3'), ('2024-01-02 03:04:06', 'e4')",
+                "CREATE TABLE ticks (at TIMESTAMP(6) NOT NULL PRIMARY KEY, label VARCHAR(20) NOT NULL)",
+                "INSERT INTO ticks (at, label) VALUES ('2024-01-02 03:04:05.100', 'k1'), ('2024-01-02 03:04:05.200', 'k2'), " +
+                    "('2024-01-02 03:04:06', 'k3')",
+                "CREATE TABLE slots (at DATETIME(6) NOT NULL, n INT NOT NULL, label VARCHAR(20) NOT NULL, PRIMARY KEY (at, n))",
+                "INSERT INTO slots (at, n, label) VALUES ('2024-01-02 03:04:05.100', 1, 'a'), ('2024-01-02 03:04:05.100', 2, 'b'), " +
+                    "('2024-01-02 03:04:05.200', 1, 'c')",
+            });
+
+            var expected = new Dictionary<string, string[]>
+            {
+                ["events"] = new[] { "e1", "e2", "e3", "e4" },
+                ["ticks"] = new[] { "k1", "k2", "k3" },
+                ["slots"] = new[] { "a", "b", "c" },
+            };
+            foreach (var (table, labels) in expected)
+                await AssertScanRoundTripsAsync(harness, table, labels);
+
+            Text(await SendAsync(harness, RespProtocol.HGet, "events:20240102T030405.2", "label")).Should().Be("e2");
+            var events = (RespArray)await SendAsync(harness, RespProtocol.MGet,
+                "events:20240102T030405.1", "events:20240102T030405.2000000", "events:20240102T030407");
+            events.Items!.Select(i => Text(i) is { } j ? Label(j) : null).Should().Equal("e1", "e2", null);
+        }
+
+        private static async Task AssertScanRoundTripsAsync(RespEngineDbHarness harness, string table, string[] labels)
+        {
+            var keys = await ScanAllAsync(harness, table);
+            keys.Should().OnlyHaveUniqueItems($"SCAN of {table} pages each key once");
+            keys.Should().HaveCount(labels.Length, $"SCAN of {table} visits every key");
+
+            var read = new List<string>();
+            foreach (var key in keys)
+            {
+                var json = Text(await SendAsync(harness, RespProtocol.Get, key));
+                json.Should().NotBeNull($"GET {key} reads back the row SCAN named");
+                read.Add(Label(json!));
+                Text(await SendAsync(harness, RespProtocol.HGet, key, "label")).Should().Be(Label(json!), $"HGET {key} label");
+            }
+            read.Should().BeEquivalentTo(labels, $"the keys SCAN emits for {table} name its rows");
+
+            var mget = (RespArray)await SendAsync(harness, new[] { RespProtocol.MGet }.Concat(keys).ToArray());
+            mget.Items!.Select(i => Text(i) is { } j ? Label(j) : null).Should().Equal(read, $"MGET of {table}'s SCAN keys");
+            var exists = await SendAsync(harness, new[] { RespProtocol.Exists }.Concat(keys).ToArray());
+            exists.Should().BeOfType<RespInteger>().Which.Value.Should().Be(keys.Count);
+        }
+
         // Item 2: a key spelled differently from the stored value but equal to the engine (a GUID
         // in upper case) reads the same row through GET, MGET, EXISTS and HGET. MGET/EXISTS batch,
         // so this pins that the batch path agrees with the single-key path for these types.

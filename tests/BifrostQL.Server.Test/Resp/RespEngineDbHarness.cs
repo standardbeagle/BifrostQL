@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.MySql;
 using BifrostQL.Ngsql;
 using BifrostQL.Server.Resp;
 using BifrostQL.SqlServer;
@@ -14,7 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace BifrostQL.Server.Test.Resp
 {
     /// <summary>
-    /// <see cref="RespRealDbHarness"/> on a typed engine: a scratch SQL Server or Postgres database
+    /// <see cref="RespRealDbHarness"/> on a typed engine: a scratch SQL Server, Postgres or MySQL database
     /// from <see cref="TestDatabases.CreateAsync"/>, seeded, behind the full BifrostQL endpoint stack,
     /// with a loopback RESP front door on that stack's real executors. For bugs that only show where
     /// the driver hands back typed values (datetime, uniqueidentifier/uuid, decimal) and the engine
@@ -49,13 +50,19 @@ namespace BifrostQL.Server.Test.Resp
 
             DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
             DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+            DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
             harness._host = await new HostBuilder().ConfigureWebHost(web =>
             {
                 web.UseTestServer();
                 web.ConfigureServices(services => services.AddBifrostEndpoints(o => o.AddEndpoint(e =>
                 {
                     e.ConnectionString = harness._database.ConnectionString;
-                    e.Provider = engine == TestEngine.Postgres ? "postgres" : "sqlserver";
+                    e.Provider = engine switch
+                    {
+                        TestEngine.Postgres => "postgres",
+                        TestEngine.MySql => "mysql",
+                        _ => "sqlserver",
+                    };
                     e.Path = EndpointPath;
                     e.Metadata = Array.Empty<string>();
                     e.DisableAuth = true;

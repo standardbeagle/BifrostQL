@@ -82,10 +82,40 @@ namespace BifrostQL.Server.SchemaReload
             try
             {
                 await Task.WhenAll(loops).WaitAsync(cancellationToken);
+                // A reload a notification started may still be running: let it finish (it swaps
+                // or fails as a unit) before the host disposes what it uses, but no longer than
+                // the host's shutdown allows.
+                Task[] reloads;
+                lock (_gate)
+                    reloads = _reloads.ToArray();
+                await Task.WhenAll(reloads).WaitAsync(cancellationToken);
             }
             catch (OperationCanceledException)
             {
-                // Host shutdown timed out; the loops end with the process.
+                // Host shutdown timed out; the loops and reloads end with the process.
+            }
+        }
+
+        /// <summary>Reloads a notification or reconnect started and that have not finished.</summary>
+        private readonly HashSet<Task> _reloads = new();
+
+        /// <summary>Listen token sources created and not yet disposed (tests).</summary>
+        internal int LiveListenTokenSources => Volatile.Read(ref _liveTokenSources);
+        private int _liveTokenSources;
+
+        /// <summary>
+        /// Cancels a listen's token source. The source is disposed by its loop when the loop ends,
+        /// so a cancel that comes after that finds it disposed and has nothing left to do.
+        /// </summary>
+        private static void CancelQuietly(CancellationTokenSource stop)
+        {
+            try
+            {
+                stop.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The loop already ended and released it.
             }
         }
 
@@ -128,7 +158,7 @@ namespace BifrostQL.Server.SchemaReload
                     return;
                 if (running is not null)
                 {
-                    running.Stop.Cancel();
+                    CancelQuietly(running.Stop);
                     _listens.Remove(path);
                 }
                 if (channel is null)
@@ -141,7 +171,20 @@ namespace BifrostQL.Server.SchemaReload
                     return;
                 }
                 var stop = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
-                var loop = Task.Run(() => ListenLoopAsync(path, channel, source, stop.Token));
+                Interlocked.Increment(ref _liveTokenSources);
+                var loop = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await ListenLoopAsync(path, channel, source, stop.Token);
+                    }
+                    finally
+                    {
+                        // The loop ends only once its token is cancelled; nothing uses it after.
+                        stop.Dispose();
+                        Interlocked.Decrement(ref _liveTokenSources);
+                    }
+                });
                 _listens[path] = new Listen(channel, source, stop, loop);
             }
         }
@@ -156,7 +199,7 @@ namespace BifrostQL.Server.SchemaReload
             lock (_gate)
             {
                 if (_listens.Remove(path, out var running))
-                    running.Stop.Cancel();
+                    CancelQuietly(running.Stop);
             }
         }
 
@@ -178,11 +221,11 @@ namespace BifrostQL.Server.SchemaReload
                             // Not awaited, so the connection is waiting for the next NOTIFY while
                             // the reload runs.
                             if (connectedBefore)
-                                _ = ReloadAsync(path, "reconnected");
+                                StartReload(path, "reconnected");
                             connectedBefore = true;
                             return Task.CompletedTask;
                         },
-                        onNotification: () => _ = ReloadAsync(path, "notification"),
+                        onNotification: () => StartReload(path, "notification"),
                         _options.ListenerKeepAlive, stop);
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -220,6 +263,19 @@ namespace BifrostQL.Server.SchemaReload
             var factor = Math.Pow(2, Math.Min(failures, 30));
             var ticks = Math.Min(initial.Ticks * factor, max.Ticks);
             return TimeSpan.FromTicks((long)ticks);
+        }
+
+        /// <summary>Starts a reload without waiting for it, tracked so <see cref="StopAsync"/> can.</summary>
+        private void StartReload(string path, string trigger)
+        {
+            var reload = ReloadAsync(path, trigger);
+            lock (_gate)
+                _reloads.Add(reload);
+            _ = reload.ContinueWith(done =>
+            {
+                lock (_gate)
+                    _reloads.Remove(done);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         private async Task ReloadAsync(string path, string trigger)

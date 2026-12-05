@@ -28,14 +28,18 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     private SchemaReloadChannelListener _listener = null!;
     private int _loads;
     private string? _channel = "bifrost_schema";
+    // When set, every load waits for it: holds a notification-triggered reload in flight.
+    private TaskCompletionSource? _loadGate;
 
     public async Task InitializeAsync()
     {
         _cache = new PathCache<Inputs>();
-        _cache.AddLoader(Path, () =>
+        _cache.AddLoader(Path, async () =>
         {
             Interlocked.Increment(ref _loads);
-            return Task.FromResult(NewInputs(_channel));
+            if (Volatile.Read(ref _loadGate) is { } gate)
+                await gate.Task;
+            return NewInputs(_channel);
         });
         var options = new BifrostSchemaReloadOptions
         {
@@ -191,6 +195,63 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         again.Channel.Should().Be("bifrost_schema");
         await Task.Delay(200);
         _loads.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Ended_listens_release_their_token_sources()
+    {
+        await _source.NextConnectionAsync();
+        _listener.LiveListenTokenSources.Should().Be(1);
+
+        // A reset drops the listen; its loop ends and releases its token source.
+        _cache.Reset(Path);
+        await WaitForAsync(() => _listener.LiveListenTokenSources == 0);
+
+        // A reload that renames the channel restarts the listen: the old source is released too.
+        await _cache.GetValueAsync(Path);
+        var connection = await _source.NextConnectionAsync();
+        _channel = "bifrost_schema_v2";
+        connection.Notify();
+        var renamed = await _source.NextConnectionAsync();
+        renamed.Channel.Should().Be("bifrost_schema_v2");
+        await WaitForAsync(() => _listener.LiveListenTokenSources == 1);
+    }
+
+    [Fact]
+    public async Task Stop_waits_for_a_reload_a_notification_started()
+    {
+        var connection = await _source.NextConnectionAsync();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _loadGate, gate);
+        connection.Notify();
+        await WaitForAsync(() => _loads == 2);
+
+        var stop = _listener.StopAsync(CancellationToken.None);
+        await Task.Delay(200);
+        stop.IsCompleted.Should().BeFalse("the reload is still running and the host would dispose what it uses");
+
+        gate.SetResult();
+        await stop.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task Stop_waits_for_a_running_reload_no_longer_than_the_host_shutdown_allows()
+    {
+        var connection = await _source.NextConnectionAsync();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _loadGate, gate);
+        try
+        {
+            connection.Notify();
+            await WaitForAsync(() => _loads == 2);
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+            await _listener.StopAsync(shutdown.Token).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            gate.SetResult();
+        }
     }
 
     [Fact]

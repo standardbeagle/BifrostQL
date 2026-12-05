@@ -143,7 +143,7 @@ namespace BifrostQL.Server.Pgwire
                 && !_statements.ContainsKey(statementName)
                 && NamedCount(_statements) >= _maxStatements)
             {
-                await FailAsync(PgWireProtocol.SqlStateConfigurationLimitExceeded,
+                await FailAsync(PgWireProtocol.SqlStateSessionLimitExceeded,
                     $"too many prepared statements for this session (maximum {_maxStatements}); close some with Close('S').", ct);
                 return;
             }
@@ -161,7 +161,7 @@ namespace BifrostQL.Server.Pgwire
                 ? replaced.SqlBytes : 0;
             if (_statementBytes - replacedBytes + sqlBytes > _maxStatementBytes)
             {
-                await FailAsync(PgWireProtocol.SqlStateConfigurationLimitExceeded,
+                await FailAsync(PgWireProtocol.SqlStateSessionLimitExceeded,
                     $"prepared statements for this session would retain more than {_maxStatementBytes} bytes; close some with Close('S').", ct);
                 return;
             }
@@ -194,7 +194,7 @@ namespace BifrostQL.Server.Pgwire
             // not statement text. The unnamed portal always replaces and is exempt.
             if (portalName.Length > 0 && !_portals.ContainsKey(portalName) && NamedCount(_portals) >= _maxPortals)
             {
-                await FailAsync(PgWireProtocol.SqlStateConfigurationLimitExceeded,
+                await FailAsync(PgWireProtocol.SqlStateSessionLimitExceeded,
                     $"too many portals for this session (maximum {_maxPortals}); close some with Close('P').", ct);
                 return;
             }
@@ -283,7 +283,7 @@ namespace BifrostQL.Server.Pgwire
                 ? replacedPortal.BoundBytes + replacedPortal.RetainedBytes + replacedPortal.ResolvedBytes : 0;
             if (_portalBytes - replacedPortalBytes + boundBytes > _maxPortalBytes)
             {
-                await FailAsync(PgWireProtocol.SqlStateConfigurationLimitExceeded,
+                await FailAsync(PgWireProtocol.SqlStateSessionLimitExceeded,
                     $"bound portals for this session would retain more than {_maxPortalBytes} bytes of parameters and SQL; "
                     + "close portals with Close('P') or end the batch with Sync.", ct);
                 return;
@@ -465,7 +465,7 @@ namespace BifrostQL.Server.Pgwire
                 }
                 if (_portalBytes + retainedBytes > _maxPortalBytes)
                 {
-                    await FailAsync(PgWireProtocol.SqlStateConfigurationLimitExceeded,
+                    await FailAsync(PgWireProtocol.SqlStateSessionLimitExceeded,
                         $"suspended portals for this session would retain more than {_maxPortalBytes} bytes of result rows; "
                         + "fetch without a row limit or close portals with Close('P').", ct);
                     return;
@@ -652,7 +652,7 @@ namespace BifrostQL.Server.Pgwire
                         throw new PgQueryTranslationException(
                             $"open portals for this session would retain more than {_maxPortalBytes} bytes of catalog rows; "
                             + "close portals with Close('P') or end the batch with Sync.",
-                            PgWireProtocol.SqlStateConfigurationLimitExceeded);
+                            PgWireProtocol.SqlStateSessionLimitExceeded);
                     portal.ResolvedBytes = rowBytes;
                     _portalBytes += rowBytes;
                     var catalogResolved = new ResolvedPortal { Columns = response.Columns, CatalogRows = response.Rows };
@@ -670,7 +670,7 @@ namespace BifrostQL.Server.Pgwire
                 throw new PgQueryTranslationException(
                     $"open portals for this session would retain more than {_maxPortalBytes} bytes of translated plans; "
                     + "close portals with Close('P') or end the batch with Sync.",
-                    PgWireProtocol.SqlStateConfigurationLimitExceeded);
+                    PgWireProtocol.SqlStateSessionLimitExceeded);
             portal.ResolvedBytes = planBytes;
             _portalBytes += planBytes;
             var resolved = new ResolvedPortal { Columns = plan.Columns, Plan = plan };

@@ -8,7 +8,7 @@ namespace BifrostQL.Server.Test.Pgwire
     /// Per-session prepared-statement / portal admission tests. Named statements and portals are
     /// retained for the life of a connection, so ONE peer can grow server memory without bound by
     /// Parsing/Binding fresh names. Both maps are capped; exceeding a cap is a clean
-    /// <c>53400 configuration_limit_exceeded</c> on the offending message and the session SURVIVES
+    /// <c>54000 program_limit_exceeded</c> on the offending message and the session SURVIVES
     /// with everything it already holds still usable — never a silent eviction of a name the client
     /// still holds, and never an unbounded map.
     /// </summary>
@@ -41,7 +41,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendParseAsync("s3", "SELECT id FROM users");
             await client.SendSyncAsync();
             var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
-            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            refused.ErrorSqlState.Should().Be("54000");
 
             // Re-Parsing an EXISTING name replaces it, so it stays allowed at the cap...
             await client.SendParseAsync("s0", "SELECT id, name FROM users");
@@ -82,7 +82,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendSyncAsync();
             var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
             refused.MessageOrder.Count(t => t == PgWireProtocol.BindComplete).Should().Be(2);
-            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            refused.ErrorSqlState.Should().Be("54000");
 
             // The session survives the refusal and the unnamed portal (exempt) still executes.
             await client.SendBindAsync("", "s");
@@ -179,7 +179,7 @@ namespace BifrostQL.Server.Test.Pgwire
 
             overBudget.PortalSuspended.Should().BeTrue("the first portal fits the budget alone");
             overBudget.Rows.Should().HaveCount(1, "the refused suspension sends no row at all");
-            overBudget.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            overBudget.ErrorSqlState.Should().Be("54000");
 
             // Draining the first portal returns its bytes, so the second now fits.
             await client.SendBindAsync("p0", "s");
@@ -211,7 +211,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendSyncAsync();
             var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
             refused.MessageOrder.Count(t => t == PgWireProtocol.BindComplete).Should().Be(2);
-            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            refused.ErrorSqlState.Should().Be("54000");
 
             // Sync ended the implicit transaction, refunding every portal; Close('P') refunds one.
             await client.SendBindAsync("p0", "s", value);
@@ -245,7 +245,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendSyncAsync();
             var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
             refused.MessageOrder.Count(t => t == PgWireProtocol.BindComplete).Should().Be(2);
-            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            refused.ErrorSqlState.Should().Be("54000");
         }
 
         [Fact]
@@ -266,7 +266,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendParseAsync("s1", sql);
             await client.SendSyncAsync();
             (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout))
-                .ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+                .ErrorSqlState.Should().Be("54000");
 
             // The unnamed statement is exempt even past the budget...
             await client.SendParseAsync("", sql + " OR id = 4 OR id = 5 OR id = 6 OR id = 7 OR id = 8");
@@ -295,7 +295,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendParseAsync("s", sql);
             await client.SendSyncAsync();
             (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout))
-                .ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+                .ErrorSqlState.Should().Be("54000");
 
             // Control: a short statement still fits, so the refusal is the parse's size.
             await client.SendParseAsync("t", "SELECT id FROM users WHERE id IN (1, 2)");
@@ -323,7 +323,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendSyncAsync();
             var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
             refused.MessageOrder.Should().Contain(PgWireProtocol.BindComplete, "the bound portal fits the budget");
-            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            refused.ErrorSqlState.Should().Be("54000");
             refused.Rows.Should().BeEmpty();
 
             // After Sync the portal and its plan are released: a short statement executes.
@@ -367,7 +367,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendParseAsync("s", "", Enumerable.Repeat(23, 20_000).ToArray());
             await client.SendSyncAsync();
             (await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout))
-                .ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+                .ErrorSqlState.Should().Be("54000");
 
             await client.SendParseAsync("t", "", 23, 23);
             await client.SendSyncAsync();
@@ -393,7 +393,7 @@ namespace BifrostQL.Server.Test.Pgwire
             await client.SendSyncAsync();
             var refused = await client.ReadExtendedUntilReadyAsync().WaitAsync(Timeout);
             refused.Rows.Should().NotBeEmpty("the first catalog portals fit and are served");
-            refused.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateConfigurationLimitExceeded);
+            refused.ErrorSqlState.Should().Be("54000");
 
             // Sync closed every portal and refunded their rows, so one more fits.
             await client.SendBindAsync("p0", "");

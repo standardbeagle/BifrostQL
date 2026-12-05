@@ -71,7 +71,7 @@ namespace BifrostQL.Server.Pgwire
         /// Maximum number of live NAMED prepared statements a single session may hold. Every
         /// named statement a client Parses is retained for the life of the connection, so
         /// without a cap ONE peer grows server memory without bound by Parsing fresh names.
-        /// Exceeding it is a clean <c>53400 configuration_limit_exceeded</c> on the offending
+        /// Exceeding it is a clean <c>54000 program_limit_exceeded</c> on the offending
         /// Parse (skip-until-Sync; the session survives and its existing statements still work),
         /// never a silent eviction of a statement the client still holds a name for. The unnamed
         /// statement is exempt — it always REPLACES, so it cannot accumulate. Default 200: real
@@ -92,7 +92,7 @@ namespace BifrostQL.Server.Pgwire
         /// Total bytes the NAMED prepared statements of one session may hold: each statement's SQL
         /// text, its cached parse and its parameter-type OIDs, estimated conservatively, so a short
         /// SQL text with a large parse (a long <c>IN</c> list) is charged what it keeps. A Parse
-        /// that would cross the budget is refused with <c>53400</c> and the session survives. The
+        /// that would cross the budget is refused with <c>54000</c> and the session survives. The
         /// unnamed statement always replaces and is exempt. Default 8 MiB.
         /// <para><see cref="MaxPreparedStatements"/> counts statements, not bytes, so on its own it
         /// let one connection retain 200 frames of SQL (~200 MiB).</para>
@@ -106,7 +106,7 @@ namespace BifrostQL.Server.Pgwire
         /// catalog-query portal keeps, and the encoded result rows suspended portals retain for
         /// row-limited Execute resume. Portals close at Sync (end of the implicit transaction) or
         /// Close('P'), so this bounds what one Sync batch can pin. A Bind that would cross it is
-        /// refused with <c>53400</c>, as is a Describe or Execute whose plan, catalog rows or
+        /// refused with <c>54000</c>, as is a Describe or Execute whose plan, catalog rows or
         /// suspension would cross it (before any row is sent). Default 32 MiB.
         /// </summary>
         public long MaxSessionPortalBytes { get; set; } = 32L * 1024 * 1024;

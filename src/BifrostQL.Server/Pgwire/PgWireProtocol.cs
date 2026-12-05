@@ -152,7 +152,17 @@ namespace BifrostQL.Server.Pgwire
         public const string SqlStateQueryCanceled = "57014";        // query_canceled (CancelRequest matched)
         public const string SqlStateTooManyConnections = "53300";   // too_many_connections (over the limit)
         public const string SqlStateInvalidSqlStatementName = "26000"; // reference to an unknown prepared statement/portal
-        public const string SqlStateConfigurationLimitExceeded = "53400"; // per-session prepared-statement/portal cap reached
+        /// <summary>
+        /// program_limit_exceeded, for a per-session cap (<c>MaxPreparedStatements</c>,
+        /// <c>MaxPortals</c>, <c>MaxSessionStatementBytes</c>, <c>MaxSessionPortalBytes</c>): the
+        /// statement is refused and the session keeps running. Not 53400
+        /// (configuration_limit_exceeded): Npgsql breaks the connection on any class-53 code
+        /// (<c>PostgresErrorCodes.IsCriticalFailure</c>: 53, 57P01-03, 58, F0, XX, and 08P01
+        /// after startup) and also counts 53400 as transient, so a retry policy repeats a refusal
+        /// that only closing statements or portals clears. Class 54 is a limit the server puts on
+        /// what a statement may do, which is this condition; it is neither critical nor transient.
+        /// </summary>
+        public const string SqlStateSessionLimitExceeded = "54000";
         public const string SqlStateProgramLimitExceeded = "54000"; // program_limit_exceeded (result over max-query-rows)
 
         /// <summary>

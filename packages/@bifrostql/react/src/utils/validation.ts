@@ -231,20 +231,57 @@ function checkColumn(
   return errors;
 }
 
+/**
+ * The enum list, as the server checks it: on a numeric field (Int, Short,
+ * Byte, BigInt, Float, Decimal) the list is a set of numbers, so `1.0` is the
+ * listed `1`; any other field compares the text exactly.
+ */
 function checkEnum(
   column: ColumnRules,
   field: string,
   text: string | undefined,
   declared: (message: string) => void,
 ): void {
-  if (
-    column.enumValues &&
-    column.enumValues.length > 0 &&
-    text !== undefined &&
-    !column.enumValues.includes(text)
-  ) {
+  if (!column.enumValues || column.enumValues.length === 0 || text === undefined)
+    return;
+  const number = NUMERIC_SCALARS.has(baseScalar(column.paramType))
+    ? canonicalNumber(text)
+    : undefined;
+  const listed =
+    number !== undefined
+      ? column.enumValues.some((entry) => canonicalNumber(entry) === number)
+      : column.enumValues.includes(text);
+  if (!listed) {
     declared(`${field} must be one of: ${column.enumValues.join(', ')}.`);
   }
+}
+
+const NUMERIC_SCALARS = new Set([
+  'Int',
+  'Short',
+  'Byte',
+  'BigInt',
+  'Float',
+  'Decimal',
+]);
+
+/**
+ * Number text (optional sign, decimal point and exponent, as the server's
+ * enum check reads it) in one exact form: significant digits and the decimal
+ * point's position. Exact, so a BigInt past 2^53 still compares honestly.
+ */
+function canonicalNumber(text: string): string | undefined {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match) return undefined;
+  const [, sign, whole, fraction = '', exponent] = match;
+  if (whole === '' && fraction === '') return undefined;
+  const all = whole + fraction;
+  const significant = all.replace(/^0+/, '');
+  const point =
+    whole.length + Number(exponent ?? 0) - (all.length - significant.length);
+  const digits = significant.replace(/0+$/, '');
+  if (digits === '') return '0';
+  return `${sign === '-' ? '-' : ''}${digits}e${point}`;
 }
 
 /** Blank as the server reads it: null, or text that is empty or whitespace. */

@@ -42,6 +42,8 @@ public sealed class EnumValuesWriteValidationTests : IAsyncLifetime
         "main.tickets.status { enum-values: open, closed ,on hold }",
         "main.tickets.priority { enum-values: 1,2,3 }",
         "main.tickets.code { pattern: [A-Z][A-Z][A-Z]; title: Three capital letters }",
+        "main.tickets.weight { enum-values: 0.5, 1, 1.50 }",
+        "main.tickets.grade { enum-values: 1, 2 }",
     };
 
     public async Task InitializeAsync()
@@ -54,7 +56,9 @@ public sealed class EnumValuesWriteValidationTests : IAsyncLifetime
                 status TEXT NULL,
                 priority INTEGER NULL,
                 code TEXT NULL,
-                note TEXT NULL
+                note TEXT NULL,
+                weight DECIMAL NULL,
+                grade TEXT NULL
             );
             INSERT INTO tickets(id, status, priority, note) VALUES (1, 'open', 1, 'seed');
             """);
@@ -186,6 +190,32 @@ public sealed class EnumValuesWriteValidationTests : IAsyncLifetime
         Messages(refused).Should().Be(PriorityRefusal);
         stored.Errors.Should().BeNullOrEmpty(Messages(stored));
         (await ScalarAsync("SELECT priority FROM tickets WHERE id = 1")).Should().Be(3L);
+    }
+
+    /// <summary>
+    /// On a numeric column the list is a set of numbers: <c>1.0</c> is the listed <c>1</c> and
+    /// <c>1.5</c> the listed <c>1.50</c>, which the column stores as the same value. Before, the
+    /// value's text was compared, so a client sending <c>1.0</c> was refused. A text column
+    /// still compares the text exactly: <c>"1.0"</c> is not the listed <c>"1"</c>.
+    /// </summary>
+    [Fact]
+    public async Task NumericColumn_ComparesByValue_TextColumn_ComparesExactly()
+    {
+        var one = await ExecuteAsync("mutation { tickets(update: { id: 1, weight: 1.0 }) }");
+        one.Errors.Should().BeNullOrEmpty(Messages(one));
+        var oneAndAHalf = await ExecuteAsync("mutation { tickets(update: { id: 1, weight: 1.5 }) }");
+        oneAndAHalf.Errors.Should().BeNullOrEmpty(Messages(oneAndAHalf));
+        var half = await ExecuteAsync("mutation { tickets(update: { id: 1, weight: 0.50 }) }");
+        half.Errors.Should().BeNullOrEmpty(Messages(half));
+        (await CountAsync("id = 1 AND weight = 0.5")).Should().Be(1);
+
+        var two = await ExecuteAsync("mutation { tickets(update: { id: 1, weight: 2 }) }");
+        Messages(two).Should().Be("weight must be one of: 0.5, 1, 1.50.");
+
+        var text = await ExecuteAsync("mutation { tickets(update: { id: 1, grade: \"1.0\" }) }");
+        Messages(text).Should().Be("grade must be one of: 1, 2.");
+        var listed = await ExecuteAsync("mutation { tickets(update: { id: 1, grade: \"1\" }) }");
+        listed.Errors.Should().BeNullOrEmpty(Messages(listed));
     }
 
     [Fact]

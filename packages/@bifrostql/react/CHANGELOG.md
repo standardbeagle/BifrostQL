@@ -158,6 +158,11 @@ the call-site update it requires.
 
 ### Fixed
 
+- **`validateRow` compares an `enumValues` list on a numeric field by value**,
+  as the server now does: on an `Int`, `Short`, `Byte`, `BigInt`, `Float` or
+  `Decimal` field, `1.0` (or `"1.0"`) is the listed `1`. A text field still
+  compares the text exactly. The comparison is exact, so a `BigInt` past
+  2^53 is not rounded into a listed neighbour.
 - **`groupBy` through a to-many relation throws** (`BifrostTable` and
   `useBifrostTable`), naming the field, instead of giving every row a group
   of its own.

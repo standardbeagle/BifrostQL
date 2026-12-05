@@ -141,6 +141,32 @@ describe('validateRow: declared rules, worded as the server words them', () => {
     expect(messages(status, 'open')).toEqual([]);
   });
 
+  it('enumValues on a numeric column compares numbers, on a text column text', () => {
+    const weight = {
+      graphQlName: 'weight',
+      paramType: 'Decimal',
+      enumValues: ['0.5', '1', '1.50'],
+    };
+    expect(messages(weight, 1.0)).toEqual([]);
+    expect(messages(weight, '1.0')).toEqual([]);
+    expect(messages(weight, 1.5)).toEqual([]);
+    expect(messages(weight, '0.50')).toEqual([]);
+    expect(messages(weight, 2)).toEqual([
+      'weight must be one of: 0.5, 1, 1.50.',
+    ]);
+    const big = {
+      graphQlName: 'big',
+      paramType: 'BigInt!',
+      enumValues: ['9007199254740993'],
+    };
+    expect(messages(big, '9007199254740993')).toEqual([]);
+    expect(messages(big, '9007199254740992')).toEqual([
+      'big must be one of: 9007199254740993.',
+    ]);
+    const grade = { graphQlName: 'grade', paramType: 'String', enumValues: ['1', '2'] };
+    expect(messages(grade, '1.0')).toEqual(['grade must be one of: 1, 2.']);
+  });
+
   it('enumValues refuses blank text, which the column would store', () => {
     const status = { graphQlName: 'status', enumValues: ['open', 'closed'] };
     expect(messages(status, '')).toEqual([

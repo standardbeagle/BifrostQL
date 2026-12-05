@@ -133,7 +133,8 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             // ValidatePlaintext. The schema-derived checks below still run here, on the
             // stored value, so an envelope too long for the column is refused.
             if (!EncryptOnWriteMutationTransformer.IsEncrypted(column))
-                ValidateDeclaredRules(column, rules, mutationType, valuePresent, value, errors);
+                ValidateDeclaredRules(column, rules, mutationType, valuePresent, value, errors,
+                    IsNumericScalar(typeMapper.GetGraphQlType(column.EffectiveDataType)));
 
             if (!valuePresent || IsMissing(value))
                 continue;
@@ -165,11 +166,12 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             return;
         var valuePresent = data.TryGetValue(column.ColumnName, out var value)
             || data.TryGetValue(column.GraphQlName, out value);
-        ValidateDeclaredRules(column, ValidationRules.ForColumn(column), mutationType, valuePresent, value, errors);
+        // The column stores the ciphertext as text, so its list compares text.
+        ValidateDeclaredRules(column, ValidationRules.ForColumn(column), mutationType, valuePresent, value, errors, numeric: false);
     }
 
     private static void ValidateDeclaredRules(ColumnDto column, ValidationRules rules, MutationType mutationType,
-        bool valuePresent, object? value, List<string> errors)
+        bool valuePresent, object? value, List<string> errors, bool numeric)
     {
         if (rules.RequiredExplicit && (mutationType == MutationType.Insert || valuePresent))
         {
@@ -190,20 +192,34 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             ValidatePattern(column, rules, value, errors);
             ValidateInputType(column, rules, value, errors);
         }
-        ValidateEnum(column, rules, value, errors);
+        ValidateEnum(column, rules, value, errors, numeric);
     }
 
     // The list is ValidationRules.EnumValues, the one _dbSchema publishes as enumValues.
-    // Compared ordinally on the value's invariant text, as the client compares it.
-    private static void ValidateEnum(ColumnDto column, ValidationRules rules, object? value, List<string> errors)
+    // On a numeric column (an Int, Short, Byte, BigInt, Float or Decimal field) the list is a
+    // set of numbers: 1.0 is the listed 1, as the column stores it. Any other column compares
+    // the value's invariant text ordinally. The client's validateRow applies the same rule.
+    private static void ValidateEnum(ColumnDto column, ValidationRules rules, object? value, List<string> errors, bool numeric)
     {
         if (rules.EnumValues is not { Count: > 0 } allowed)
             return;
 
         var text = Convert.ToString(value, CultureInfo.InvariantCulture);
-        if (text != null && !allowed.Contains(text, StringComparer.Ordinal))
+        if (text == null)
+            return;
+        var listed = numeric && TryEnumNumber(text, out var number)
+            ? allowed.Any(entry => TryEnumNumber(entry, out var entryNumber) && entryNumber == number)
+            : allowed.Contains(text, StringComparer.Ordinal);
+        if (!listed)
             errors.Add($"{column.GraphQlName} must be one of: {string.Join(", ", allowed)}.");
     }
+
+    private static bool IsNumericScalar(string graphQlType)
+        => graphQlType is "Int" or "Short" or "Byte" or "BigInt" or "Float" or "Decimal";
+
+    // Decimal notation with an optional exponent (a double prints 1E-07), no whitespace or grouping.
+    private static bool TryEnumNumber(string text, out decimal value)
+        => decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out value);
 
     private static void ValidateLength(ColumnDto column, ValidationRules rules, object? value, List<string> errors)
     {

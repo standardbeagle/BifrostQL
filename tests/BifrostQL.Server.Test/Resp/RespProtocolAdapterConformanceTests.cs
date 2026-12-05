@@ -426,7 +426,7 @@ namespace BifrostQL.Server.Test.Resp
                 _ => binding,
             };
             string Issue(byte[] key, DateTimeOffset at) =>
-                RespScanCursor.Issue(new object?[] { 1 }, at, binding, key);
+                RespScanCursor.Issue(new[] { "1" }, at, binding, key);
             var token = tamper switch
             {
                 ContinuationTamper.Forged => Issue(wrongSecret, now),

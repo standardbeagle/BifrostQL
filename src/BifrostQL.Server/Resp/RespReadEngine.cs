@@ -402,7 +402,10 @@ namespace BifrostQL.Server.Resp
             IReadOnlyDictionary<string, object?>?[] results,
             CancellationToken cancellationToken)
         {
-            if (batchRowCount == 0 || keyColumns.All(c => ClassifyKeyColumn(c) != KeyColumnKind.Other))
+            // Only integer and decimal tokens are exact: every other kind (text, uuid, datetime) can be
+            // equal to the engine (a collation, an upper-case uuid, a datetime it rounds) while the
+            // token differs, so unmatched keys of those kinds are read one by one like GET.
+            if (batchRowCount == 0 || keyColumns.All(c => ClassifyKeyColumn(c) is KeyColumnKind.Integer or KeyColumnKind.Decimal))
                 return;
 
             var resolved = new Dictionary<string, IReadOnlyDictionary<string, object?>?>(StringComparer.Ordinal);
@@ -558,6 +561,17 @@ namespace BifrostQL.Server.Resp
                         return true;
                     }
                     break;
+                // A temporal segment in the canonical form SCAN emits binds as the typed value, so
+                // it compares at full precision. Any other spelling keeps the raw string the engine
+                // has always received, so a key that worked before still does.
+                case KeyColumnKind.DateTime:
+                    value = TryParseCanonicalInstant(segment, out var wallClock, out _) ? wallClock : segment;
+                    return true;
+                case KeyColumnKind.DateTimeOffset:
+                    value = TryParseCanonicalInstant(segment, out var instant, out _)
+                        ? new DateTimeOffset(DateTime.SpecifyKind(instant, DateTimeKind.Unspecified), TimeSpan.Zero)
+                        : segment;
+                    return true;
                 default:
                     value = segment;
                     return true;
@@ -571,7 +585,7 @@ namespace BifrostQL.Server.Resp
         }
 
         /// <summary>The CLR comparison family a PK column belongs to, derived once from its declared SQL type.</summary>
-        private enum KeyColumnKind { Integer, Decimal, Other }
+        private enum KeyColumnKind { Integer, Decimal, DateTime, DateTimeOffset, Guid, Other }
 
         /// <summary>
         /// Classifies a key column's declared SQL type into the family whose canonical form both
@@ -580,7 +594,19 @@ namespace BifrostQL.Server.Resp
         /// </summary>
         private static KeyColumnKind ClassifyKeyColumn(ColumnDto column)
         {
-            var type = column.DataType.ToLowerInvariant();
+            var type = StringNormalizer.NormalizeType(column.DataType);
+            // Temporal and uuid types first: "interval" and "point" contain "int". A bare
+            // "timestamp" is ambiguous (SQL Server rowversion, MySQL datetime) and stays Other.
+            if (type.EndsWith("[]", StringComparison.Ordinal))
+                return KeyColumnKind.Other;
+            if (type is "datetimeoffset" or "timestamptz" or "timestamp with time zone")
+                return KeyColumnKind.DateTimeOffset;
+            if (type is "datetime" or "datetime2" or "smalldatetime" or "date" or "timestamp without time zone")
+                return KeyColumnKind.DateTime;
+            if (type is "uniqueidentifier" or "uuid")
+                return KeyColumnKind.Guid;
+            if (type is "interval" or "point")
+                return KeyColumnKind.Other;
             if (type.Contains("int"))
                 return KeyColumnKind.Integer;
             if (type.Contains("decimal") || type.Contains("numeric") || type.Contains("real")
@@ -615,8 +641,72 @@ namespace BifrostQL.Server.Resp
                     .ToString(CultureInfo.InvariantCulture),
                 KeyColumnKind.Decimal => DecimalConvert.ToDecimal(value)
                     .ToString(DecimalCanonicalFormat, CultureInfo.InvariantCulture),
-                _ => Convert.ToString(value, CultureInfo.InvariantCulture),
+                KeyColumnKind.Guid => value is Guid g ? g.ToString("D")
+                    : value is string s && Guid.TryParse(s, out var parsed) ? parsed.ToString("D") : FormatKeySegment(column, value),
+                _ => FormatKeySegment(column, value),
             };
+        }
+
+        /// <summary>
+        /// The canonical datetime form of a key segment: <c>yyyyMMdd'T'HHmmss</c>, then a fraction
+        /// of a second only when there is one (up to 100 ns), then <c>Z</c> for a UTC instant. It
+        /// carries no <c>:</c> (the key separator) and loses no precision, so a key SCAN emits
+        /// reads back with GET and a cursor resumes exactly after the last key it named.
+        /// </summary>
+        private const string CanonicalInstantFormat = "yyyyMMdd'T'HHmmss.FFFFFFF";
+
+        private static readonly string[] CanonicalInstantFormats =
+            { "yyyyMMdd'T'HHmmss.FFFFFFF", "yyyyMMdd'T'HHmmss", "yyyyMMdd" };
+
+        /// <summary>
+        /// Renders one primary-key value as the text SCAN puts in a key and in its cursor, and that
+        /// <see cref="TryCoerceKeySegment"/> reads back to the same value: integers and decimals as
+        /// invariant text (a decimal keeps its stored scale), uuids in lower-case <c>D</c> form,
+        /// datetimes in <see cref="CanonicalInstantFormat"/> (a datetimeoffset as its UTC instant).
+        /// Some providers project temporal columns as ISO text (PostgreSQL's <c>to_jsonb</c>), so a
+        /// string on a temporal column is parsed and re-rendered the same way.
+        /// </summary>
+        internal static string FormatKeySegment(ColumnDto column, object? value)
+        {
+            var kind = ClassifyKeyColumn(column);
+            switch (value)
+            {
+                case null:
+                    return string.Empty;
+                case DateTimeOffset offset:
+                    return FormatInstant(offset.UtcDateTime);
+                case DateTime dateTime:
+                    return kind == KeyColumnKind.DateTimeOffset
+                        ? FormatInstant(dateTime.Kind == DateTimeKind.Local ? dateTime.ToUniversalTime() : DateTime.SpecifyKind(dateTime, DateTimeKind.Utc))
+                        : FormatInstant(dateTime);
+                case Guid guid:
+                    return guid.ToString("D");
+                case double d:
+                    return d.ToString("R", CultureInfo.InvariantCulture);
+                case float f:
+                    return f.ToString("R", CultureInfo.InvariantCulture);
+                case string text when kind == KeyColumnKind.DateTimeOffset
+                    && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedOffset):
+                    return FormatInstant(parsedOffset.UtcDateTime);
+                case string text when kind == KeyColumnKind.DateTime
+                    && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedDateTime):
+                    return FormatInstant(parsedDateTime);
+                default:
+                    return Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+            }
+        }
+
+        private static string FormatInstant(DateTime value) =>
+            value.ToString(CanonicalInstantFormat, CultureInfo.InvariantCulture)
+            + (value.Kind == DateTimeKind.Utc ? "Z" : string.Empty);
+
+        /// <summary>Parses <see cref="CanonicalInstantFormat"/> (fraction and <c>Z</c> optional, or a bare <c>yyyyMMdd</c>); the result's kind is Unspecified.</summary>
+        private static bool TryParseCanonicalInstant(string segment, out DateTime value, out bool utc)
+        {
+            utc = segment.EndsWith('Z');
+            var text = utc ? segment[..^1] : segment;
+            return DateTime.TryParseExact(text, CanonicalInstantFormats, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out value);
         }
     }
 }

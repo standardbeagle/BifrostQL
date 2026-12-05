@@ -16,7 +16,7 @@ namespace BifrostQL.Server.Resp
     /// cursor <c>0</c>.
     /// </summary>
     internal readonly record struct RespScanPage(
-        IReadOnlyList<string> Keys, IReadOnlyList<object?>? NextAfterKey);
+        IReadOnlyList<string> Keys, IReadOnlyList<string>? NextAfterKey);
 
     /// <summary>
     /// The keyset-pagination engine behind <c>SCAN</c>. A SCAN over <c>&lt;table&gt;:*</c> maps to the
@@ -78,8 +78,10 @@ namespace BifrostQL.Server.Resp
             foreach (var row in emitted)
                 keys.Add(FormatKey(keyPrefix, keyColumns, row));
 
+            // The cursor carries the same segment text the last key did, so it resumes exactly after
+            // that key (a datetime keeps its fraction of a second).
             var nextAfterKey = hasMore
-                ? keyColumns.Select(c => emitted[^1].GetValueOrDefault(c.DbName)).ToList()
+                ? keyColumns.Select(c => RespReadEngine.FormatKeySegment(c, emitted[^1].GetValueOrDefault(c.DbName))).ToList()
                 : null;
 
             return new RespScanPage(keys, nextAfterKey);
@@ -141,7 +143,8 @@ namespace BifrostQL.Server.Resp
         }
 
         /// <summary>Formats a resolved row's PK as the Redis key <c>&lt;prefix&gt;:&lt;pk1&gt;[:&lt;pk2&gt;…]</c>,
-        /// reusing the slice-2 key shape so the emitted key round-trips into GET/HGETALL for the same namespace.</summary>
+        /// each part through <see cref="RespReadEngine.FormatKeySegment"/>, so the emitted key round-trips
+        /// into GET/HGETALL for the same namespace.</summary>
         private static string FormatKey(
             string keyPrefix, IReadOnlyList<ColumnDto> keyColumns, IReadOnlyDictionary<string, object?> row)
         {
@@ -149,7 +152,7 @@ namespace BifrostQL.Server.Resp
             foreach (var column in keyColumns)
             {
                 sb.Append(RespProtocol.KeySeparator);
-                sb.Append(Convert.ToString(row.GetValueOrDefault(column.DbName), CultureInfo.InvariantCulture));
+                sb.Append(RespReadEngine.FormatKeySegment(column, row.GetValueOrDefault(column.DbName)));
             }
             return sb.ToString();
         }
@@ -207,13 +210,6 @@ namespace BifrostQL.Server.Resp
                           + "|" + JsonSerializer.Serialize(segments, JsonOptions);
             return ProtocolBase64Url.Encode(Encoding.UTF8.GetBytes(payload)) + "." + ProtocolBase64Url.Encode(ComputeMac(payload, binding, secret));
         }
-
-        /// <summary>Mints a cursor from raw key-column values, rendered invariantly.</summary>
-        public static string Issue(
-            IReadOnlyList<object?> values, DateTimeOffset issuedAt, RespScanBinding binding, byte[] secret) =>
-            Issue(
-                values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture) ?? string.Empty).ToList(),
-                issuedAt, binding, secret);
 
         /// <summary>
         /// Validates <paramref name="cursor"/> against a binding re-derived from the LIVE request.

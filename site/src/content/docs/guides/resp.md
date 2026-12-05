@@ -244,6 +244,20 @@ Values bind as query parameters — a segment is never concatenated into SQL. A 
 that itself contains `:` cannot be addressed (it splits into the wrong segment count);
 callers must encode such values.
 
+Typed key parts have a canonical spelling, which `SCAN` emits and every read command
+accepts:
+
+| Column type | Canonical segment | Example |
+|---|---|---|
+| `datetime2`, `datetime`, `smalldatetime`, `date`, `timestamp without time zone` | `yyyyMMddTHHmmss`, then `.` and up to 7 fraction digits when the value has a fraction | `events:20240102T030405.1` |
+| `datetimeoffset`, `timestamp with time zone` | the UTC instant in the same form, then `Z` | `stamps:20240102T030405.1Z` |
+| `uniqueidentifier`, `uuid` | lower-case `8-4-4-4-12` (any case is accepted) | `things:8d3c9a5e-1f2b-4c6d-9e8f-0a1b2c3d4e5f` |
+| `decimal`, `numeric` | invariant text with the stored scale | `prices:1.50` |
+
+The datetime form has no `:` and keeps the full fraction, so every key `SCAN` emits reads
+back with `GET`, and paging visits sub-second keys exactly once. A datetime segment in any
+other spelling is passed to the database as text, as before.
+
 On a read (`GET`, `MGET`, `EXISTS`, `TYPE`, `HGET`, `HGETALL`, `SCAN … MATCH`), a table
 the caller may not read answers `-ERR unknown table '<name>'`, byte for byte what a
 table that does not exist gets, whether or not the rest of the key is well formed. So

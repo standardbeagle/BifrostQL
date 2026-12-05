@@ -145,6 +145,23 @@ public sealed class PgwireNpgsqlSessionSurvivalTests
         thrown.SqlState.Should().Be("57014", "the database cancelled the statement at its time limit: query_canceled");
     }
 
+    [SkippableFact]
+    public async Task A_value_the_database_cannot_read_as_its_column_type_leaves_the_session_usable()
+    {
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        await using var host = await Host.StartAsync("pgwire npgsql invalid value");
+        await using var client = await host.ConnectAsync();
+
+        var thrown = (await FluentActions.Awaiting(() => QueryAsync(client.Connection, "SELECT id FROM items WHERE tag = 'not-a-uuid'"))
+            .Should().ThrowAsync<PostgresException>()).Which;
+
+        // The bug's own signature first: Npgsql broke the connection on the code.
+        await AssertSessionStillServes(client.Connection, thrown, client.Log);
+        thrown.MessageText.Should().Be("a value could not be read as its column's type.");
+        thrown.MessageText.Should().NotContain("not-a-uuid", "the rejected value never crosses the wire");
+        thrown.SqlState.Should().Be("22000", "a value the column cannot hold is a data exception");
+    }
+
     // ------------------------------------------------------------------ client
 
     private static NpgsqlCommand Command(string sql, NpgsqlConnection conn)

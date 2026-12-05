@@ -51,6 +51,13 @@ namespace BifrostQL.Server.Pgwire
             BifrostQL.Core.Resolvers.BifrostExecutionError b
                 when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.StatementTimeoutCode
                 => (PgWireProtocol.SqlStateQueryCanceled, PgWireProtocol.StatementTimeoutMessage),
+            // The database could not read a value as its column's type (a malformed uuid, a bad
+            // date, a number out of range). A data exception the caller can fix, not a server
+            // fault: XX000 made Npgsql break the connection. The text is pgwire's own, because an
+            // authored INVALID_VALUE message can carry caller detail (invariant 3).
+            BifrostQL.Core.Resolvers.BifrostExecutionError b
+                when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.InvalidValueCode
+                => (PgWireProtocol.SqlStateDataException, PgWireProtocol.InvalidValueMessage),
             _ => (PgWireProtocol.SqlStateInternalError, PgWireProtocol.InternalQueryErrorMessage),
         };
     }

@@ -265,8 +265,8 @@ through a result that already passed the check; it never sees a partial one.
 
 ## Query errors and SQLSTATE codes
 
-Query-phase errors map to one of four outcomes, and in all four cases the connection
-survives so you can issue another query on the same session:
+Query-phase errors map to one of five outcomes, and in all five cases the server keeps
+the session so you can issue another query on it:
 
 1. **Out-of-subset and validation errors** — a query outside the grammar, or a missing
    relation, column, statement, portal, or session limit, yields a curated `ERROR`
@@ -283,7 +283,9 @@ survives so you can issue another query on the same session:
 4. **Database errors** — a statement the backing database refused (for example, a
    column dropped in the database before a schema reload) yields `HV000 fdw_error` with
    the fixed message `the database could not run the statement.`. It is a statement
-   error: the session stays usable for the next statement.
+   error: the session stays usable for the next statement. A value the database could
+   not read as its column's type (a malformed uuid or date) yields `22000 data_exception`
+   with the fixed message `a value could not be read as its column's type.`.
 5. **Internal execution faults** — any other exception deeper in the pipeline is
    sanitized to `XX000 internal_error` with the fixed message
    `internal error during query execution.`. Its real text is **never** put on the wire,
@@ -301,6 +303,7 @@ All SQLSTATE codes pgwire emits:
 | `08P01` | `protocol_violation` | `FATAL` / `ERROR` | Handshake or wire-framing violation (missing `user`, cleartext without TLS, repeat `SSLRequest`, malformed SCRAM or frame length) closes the connection; a malformed extended-protocol message (a `Bind` format-code count that matches neither 0, 1 nor the parameter count, an invalid `Describe` target, an unexpected message type) returns `ERROR` and the server keeps the session. PostgreSQL answers these the same way, and Npgsql, which never sends them, closes its side of the connection on `08P01`. |
 | `22P02` | `invalid_text_representation` | `ERROR` | A `Bind` parameter's text that its declared type cannot read (`not-a-number` for an `int8`). The session stays usable. |
 | `22003` | `numeric_value_out_of_range` | `ERROR` | A `Bind` parameter's number that its declared type cannot hold. The session stays usable. |
+| `22000` | `data_exception` | `ERROR` | The backing database could not read a value in the statement as its column's type, such as a malformed uuid or date (`a value could not be read as its column's type.`). The value is not echoed. The session stays usable. |
 | `28000` | `invalid_authorization_specification` | `FATAL` | Credentials verified, but `IBifrostAuthContextFactory` could not project an authorized identity (for example, missing subject or unmapped OIDC issuer). |
 | `28P01` | `invalid_password` | `FATAL` | Unknown username, wrong password, or authentication rate limit exceeded. |
 | `53300` | `too_many_connections` | `FATAL` | `MaxConnections` reached at accept. |

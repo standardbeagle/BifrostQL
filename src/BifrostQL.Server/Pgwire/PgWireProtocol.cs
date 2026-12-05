@@ -175,6 +175,18 @@ namespace BifrostQL.Server.Pgwire
         /// (an int8 past 2^63). PostgreSQL's own code for this Bind failure.
         /// </summary>
         public const string SqlStateNumericValueOutOfRange = "22003";
+
+        /// <summary>
+        /// data_exception: the backing database could not read a value as its column's type (an
+        /// <c>INVALID_VALUE</c>: a malformed uuid, a bad date, a number out of range). The class
+        /// code, because the core's condition spans several class-22 codes (22P02, 22007, 22008,
+        /// 22003) and engines that report none. Not XX000, which Npgsql treats as
+        /// connection-fatal.
+        /// </summary>
+        public const string SqlStateDataException = "22000";
+
+        /// <summary>Message for <see cref="SqlStateDataException"/>: fixed, value-free text (invariant 3).</summary>
+        public const string InvalidValueMessage = "a value could not be read as its column's type.";
         public const string SqlStateProgramLimitExceeded = "54000"; // program_limit_exceeded (result over max-query-rows)
 
         /// <summary>

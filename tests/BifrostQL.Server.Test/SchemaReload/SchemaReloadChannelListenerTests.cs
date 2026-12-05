@@ -13,7 +13,8 @@ namespace BifrostQL.Server.Test.SchemaReload;
 /// <summary>
 /// The <c>schema-reload-channel</c> listener against a notification source the test drives:
 /// a notification reloads, a lost connection reconnects only after the backoff on the injected
-/// clock, and a reconnect reloads once because a notification may have been missed. The real
+/// clock, and every LISTEN (the first one and each reconnect) reloads once because a
+/// notification may have been missed before it. The real
 /// PostgreSQL <c>LISTEN</c> runs in <c>SchemaReloadIntegrationTests</c>.
 /// </summary>
 public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
@@ -28,6 +29,11 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     private SchemaReloadChannelListener _listener = null!;
     private int _loads;
     private string? _channel = "bifrost_schema";
+    // The database's schema: a migration bumps it, and each load stamps the model it builds.
+    private int _schemaVersion = 1;
+    // The inputs the latest load built, and the ones the cache serves.
+    private Inputs? _lastBuilt;
+    private Inputs? _served;
     // When set, every load waits for it: holds a notification-triggered reload in flight.
     private TaskCompletionSource? _loadGate;
 
@@ -39,8 +45,12 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
             Interlocked.Increment(ref _loads);
             if (Volatile.Read(ref _loadGate) is { } gate)
                 await gate.Task;
-            return NewInputs(_channel);
+            var inputs = NewInputs(_channel);
+            Volatile.Write(ref _lastBuilt, inputs);
+            return inputs;
         });
+        _cache.Published += (_, inputs) => Volatile.Write(ref _served, inputs);
+        _cache.WasReset += _ => Volatile.Write(ref _served, null);
         var options = new BifrostSchemaReloadOptions
         {
             MinInterval = TimeSpan.Zero,
@@ -70,7 +80,10 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         model.Metadata.Returns(new Dictionary<string, object?>());
         var factory = Substitute.For<IDbConnFactory>();
         factory.NotificationListener.Returns(_currentSource ?? _source);
-        return new Inputs(new Dictionary<string, object?> { ["model"] = model, ["connFactory"] = factory });
+        return new Inputs(new Dictionary<string, object?>
+        {
+            ["model"] = model, ["connFactory"] = factory, ["schemaVersion"] = Volatile.Read(ref _schemaVersion),
+        });
     }
 
     [Fact]
@@ -80,23 +93,26 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
 
         connection.Channel.Should().Be("bifrost_schema");
         _listener.ChannelOf(Path).Should().Be("bifrost_schema");
-        _loads.Should().Be(1, "subscribing reloads nothing on the first connection");
+        await WaitForAsync(() => _loads == 2);
+        await Task.Delay(200);
+        _loads.Should().Be(2, "the first LISTEN catches up once, and its reload keeps the listen");
+        _source.Connections.Should().Be(1);
     }
 
     [Fact]
     public async Task A_notification_reloads_the_endpoint()
     {
-        var connection = await _source.NextConnectionAsync();
+        var connection = await ListeningAsync();
 
         connection.Notify();
 
-        await WaitForAsync(() => _loads == 2);
+        await WaitForAsync(() => _loads == 3);
     }
 
     [Fact]
     public async Task A_lost_connection_reconnects_after_the_backoff_and_reloads_once()
     {
-        var first = await _source.NextConnectionAsync();
+        var first = await ListeningAsync();
 
         first.Drop();
         await WaitForAsync(() => _clock.Timers == 1);
@@ -106,15 +122,15 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
 
         _clock.Advance(TimeSpan.FromMinutes(1));
         await _source.NextConnectionAsync();
-        await WaitForAsync(() => _loads == 2);
+        await WaitForAsync(() => _loads == 3);
         await Task.Delay(200);
-        _loads.Should().Be(2, "one catch-up reload per reconnect");
+        _loads.Should().Be(3, "one catch-up reload per reconnect");
     }
 
     [Fact]
     public async Task Failed_reconnects_back_off_exponentially()
     {
-        var first = await _source.NextConnectionAsync();
+        var first = await ListeningAsync();
         _source.FailNextConnects = 1;
 
         first.Drop();
@@ -128,13 +144,13 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
 
         _clock.Advance(TimeSpan.FromMinutes(1));
         await _source.NextConnectionAsync();
-        await WaitForAsync(() => _loads == 2);
+        await WaitForAsync(() => _loads == 3);
     }
 
     [Fact]
     public async Task A_reload_that_removes_the_channel_stops_listening()
     {
-        var connection = await _source.NextConnectionAsync();
+        var connection = await ListeningAsync();
         _channel = null;
 
         connection.Notify();
@@ -146,10 +162,10 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     [Fact]
     public async Task A_reload_on_the_same_database_keeps_the_running_listen()
     {
-        var connection = await _source.NextConnectionAsync();
+        var connection = await ListeningAsync();
 
         connection.Notify();
-        await WaitForAsync(() => _loads == 2);
+        await WaitForAsync(() => _loads == 3);
         await Task.Delay(200);
 
         _source.Connections.Should().Be(1, "the reloaded model listens on the same database and channel");
@@ -161,7 +177,7 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     {
         // The desktop UI rebinds the connection and resets the cache (BifrostSetupOptions.ResetSchema);
         // the next request loads the new database, whose model declares the same channel name.
-        var old = await _source.NextConnectionAsync();
+        var old = await ListeningAsync();
         var other = new FakeNotificationSource();
         _currentSource = other;
         _cache.Reset(Path);
@@ -171,8 +187,9 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         var moved = await other.NextConnectionAsync();
         moved.Channel.Should().Be("bifrost_schema");
         await old.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitForAsync(() => _loads == 4);
         moved.Notify();
-        await WaitForAsync(() => _loads == 3);
+        await WaitForAsync(() => _loads == 5);
     }
 
     [Fact]
@@ -181,21 +198,58 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         // The desktop UI's connection switch resets the cache. Nothing is published until the next
         // request loads, so without a reset hook the listen (and its connection to the database
         // the user left) stayed open until then, or for good if no request came.
-        var connection = await _source.NextConnectionAsync();
+        var connection = await ListeningAsync();
 
         _cache.Reset(Path);
 
         await connection.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
         _listener.ChannelOf(Path).Should().BeNull();
-        _loads.Should().Be(1, "the reset itself loads nothing");
+        _loads.Should().Be(2, "the reset itself loads nothing");
 
-        // The next load listens again, without a catch-up reload: it is a fresh model.
+        // The next load listens again, and its LISTEN catches up once like any other.
         await _cache.GetValueAsync(Path);
         var again = await _source.NextConnectionAsync();
         again.Channel.Should().Be("bifrost_schema");
+        await WaitForAsync(() => _loads == 4);
         await Task.Delay(200);
-        _loads.Should().Be(2);
+        _loads.Should().Be(4);
     }
+
+    [Fact]
+    public async Task A_migration_and_notify_before_the_first_listen_is_caught_up()
+    {
+        // The model is loaded and published, and only then does the listen connect and run
+        // LISTEN. A migration and NOTIFY in that window reach no one, so the first LISTEN must
+        // reload once, as a reconnect does, or the stale model is served until the next trigger.
+        // A reset gives this endpoint a fresh first listen whose connect-to-LISTEN window the
+        // test holds open.
+        // Not ListeningAsync: without the fix the fixture's listen never catches up, and the
+        // test must still reach its assertion. A catch-up still running at the reset is
+        // superseded by it and publishes nothing.
+        var initial = await _source.NextConnectionAsync();
+        _cache.Reset(Path);
+        await initial.Stopped.WaitAsync(TimeSpan.FromSeconds(10));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _source.ListenGate = gate;
+
+        await _cache.GetValueAsync(Path);
+        await WaitForAsync(() => _source.Connections == 2);
+        ServedSchemaVersion().Should().Be(1);
+        Interlocked.Increment(ref _schemaVersion);
+        _source.Broadcast();
+        await Task.Delay(200);
+        ServedSchemaVersion().Should().Be(1, "control: the NOTIFY reached no one, LISTEN has not run");
+
+        gate.SetResult();
+        await _source.NextConnectionAsync();
+        using (var budget = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            while (ServedSchemaVersion() != 2 && !budget.IsCancellationRequested)
+                await Task.Delay(10);
+        ServedSchemaVersion().Should().Be(2, "the first LISTEN reloads once, catching the migration whose NOTIFY it missed");
+    }
+
+    private int ServedSchemaVersion()
+        => Volatile.Read(ref _served) is { } inputs ? (int)inputs["schemaVersion"]! : 0;
 
     [Fact]
     public async Task Ended_listens_release_their_token_sources()
@@ -220,11 +274,11 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     [Fact]
     public async Task Stop_waits_for_a_reload_a_notification_started()
     {
-        var connection = await _source.NextConnectionAsync();
+        var connection = await ListeningAsync();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Volatile.Write(ref _loadGate, gate);
         connection.Notify();
-        await WaitForAsync(() => _loads == 2);
+        await WaitForAsync(() => _loads == 3);
 
         var stop = _listener.StopAsync(CancellationToken.None);
         await Task.Delay(200);
@@ -237,13 +291,13 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     [Fact]
     public async Task Stop_waits_for_a_running_reload_no_longer_than_the_host_shutdown_allows()
     {
-        var connection = await _source.NextConnectionAsync();
+        var connection = await ListeningAsync();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Volatile.Write(ref _loadGate, gate);
         try
         {
             connection.Notify();
-            await WaitForAsync(() => _loads == 2);
+            await WaitForAsync(() => _loads == 3);
             using var shutdown = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
             await _listener.StopAsync(shutdown.Token).WaitAsync(TimeSpan.FromSeconds(10));
@@ -267,6 +321,16 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
 
         await again.Should().NotThrowAsync();
         _listener.Dispose();
+    }
+
+    /// <summary>The first connection, once its LISTEN's catch-up reload has run.</summary>
+    private async Task<FakeConnection> ListeningAsync()
+    {
+        var connection = await _source.NextConnectionAsync();
+        // The catch-up reload has loaded and published the model it built.
+        await WaitForAsync(() => _loads == 2
+                                 && ReferenceEquals(Volatile.Read(ref _served), Volatile.Read(ref _lastBuilt)));
+        return connection;
     }
 
     private static async Task WaitForAsync(Func<bool> condition)
@@ -318,6 +382,20 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         public int Connections => Volatile.Read(ref _connections);
         public int Attempts => Volatile.Read(ref _attempts);
         public int FailNextConnects { get; set; }
+        // When set, a connection that has opened waits for it before LISTEN runs: holds the
+        // connect-to-LISTEN window open, where a NOTIFY reaches no one.
+        public TaskCompletionSource? ListenGate { get; set; }
+        private readonly List<FakeConnection> _listening = new();
+
+        /// <summary>NOTIFY: reaches only the connections that have run LISTEN, like PostgreSQL.</summary>
+        public void Broadcast()
+        {
+            FakeConnection[] listening;
+            lock (_listening)
+                listening = _listening.ToArray();
+            foreach (var connection in listening)
+                connection.Notify();
+        }
 
         public async Task<FakeConnection> NextConnectionAsync()
             => await _opened.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
@@ -332,7 +410,11 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
                 throw new IOException("connection refused");
             }
             Interlocked.Increment(ref _connections);
+            if (ListenGate is { } gate)
+                await gate.Task.WaitAsync(cancellationToken);
             var connection = new FakeConnection(channel, onNotification);
+            lock (_listening)
+                _listening.Add(connection);
             try
             {
                 await onListening();
@@ -341,6 +423,8 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
             }
             finally
             {
+                lock (_listening)
+                    _listening.Remove(connection);
                 connection.StoppedSource.TrySetResult();
             }
         }

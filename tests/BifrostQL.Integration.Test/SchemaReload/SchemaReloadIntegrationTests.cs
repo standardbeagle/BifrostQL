@@ -78,6 +78,10 @@ public sealed class SchemaReloadIntegrationTests
                 MinInterval = TimeSpan.Zero,
                 ReconnectInitialDelay = TimeSpan.FromMilliseconds(200),
                 ReconnectMaxDelay = TimeSpan.FromSeconds(1),
+                // No keep-alive ping in the test's lifetime, so the listener's last statement in
+                // pg_stat_activity stays its LISTEN (WaitForListenerAsync reads it). A killed
+                // backend still fails the listen at once: the server sends the termination.
+                ListenerKeepAlive = TimeSpan.FromMinutes(10),
             }));
         using (var first = await host.QueryAsync("{ items { data { id } } }"))
             ReloadHost.AssertNoErrors(first);
@@ -96,6 +100,11 @@ public sealed class SchemaReloadIntegrationTests
         await WaitForColumnAsync(host, "missed");
     }
 
+    /// <summary>
+    /// The pid of the listener's connection once its LISTEN has run. The application name is
+    /// set at connect, before LISTEN, so the connection alone does not mean a NOTIFY would be
+    /// heard: wait until its last statement is the LISTEN and it has finished (idle).
+    /// </summary>
     private static async Task<int> WaitForListenerAsync(ReloadHost host, int? previousPid)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -105,7 +114,8 @@ public sealed class SchemaReloadIntegrationTests
             {
                 await conn.OpenAsync(timeout.Token);
                 await using var cmd = new NpgsqlCommand(
-                    "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND application_name = @app", conn);
+                    "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND application_name = @app"
+                    + " AND state = 'idle' AND query LIKE 'LISTEN %'", conn);
                 cmd.Parameters.AddWithValue("app", PostgresNotificationListener.ApplicationName);
                 var pid = await cmd.ExecuteScalarAsync(timeout.Token);
                 if (pid is int found && found != previousPid)

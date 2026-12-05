@@ -196,7 +196,7 @@ Each host then listens on `bifrost_schema` over a connection of its own (applica
 NOTIFY bifrost_schema;
 ```
 
-Every instance reloads, however many are running. The channel name is lowercase letters, digits and underscores, so the unquoted name in `NOTIFY` matches it. If the listening connection drops, the host reconnects with backoff (1 second, doubling up to a minute) and reloads once when it is back, because a `NOTIFY` sent while it was away is lost. Model load refuses the key on SQL Server, MySQL and SQLite.
+Every instance reloads, however many are running. The channel name is lowercase letters, digits and underscores, so the unquoted name in `NOTIFY` matches it. A host starts listening once its model has loaded, so a `NOTIFY` sent between the load and the `LISTEN` reaches nobody; each time the `LISTEN` is in place, the first time included, the host reloads once to catch up. If the listening connection drops, the host reconnects with backoff (1 second, doubling up to a minute) and catches up the same way when it is back, because a `NOTIFY` sent while it was away is lost. These catch-up reloads coalesce with every other reload request, as described below. Model load refuses the key on SQL Server, MySQL and SQLite.
 
 **Host code.** A host that runs its own migrations can call the reloader directly:
 

@@ -994,8 +994,9 @@ namespace BifrostQL.Core.Model
             /// <c>:root { schema-reload-channel: bifrost_schema }</c>. Each host listens on the
             /// channel over a connection of its own, so a migration that runs
             /// <c>NOTIFY bifrost_schema</c> makes every instance reload its schema without a
-            /// restart. After a lost connection the host reconnects with backoff and reloads once,
-            /// because a notification sent while it was away is lost. The name is lowercase letters,
+            /// restart. Each time its LISTEN is in place, the first time included, the host reloads
+            /// once, because a notification sent before it was listening is lost; after a lost
+            /// connection it reconnects with backoff and catches up the same way. The name is lowercase letters,
             /// digits and underscores, starting with a letter or underscore, at most 63 characters,
             /// so the unquoted name in <c>NOTIFY</c> matches it. PostgreSQL only: model load
             /// refuses the key on SQL Server, MySQL and SQLite.

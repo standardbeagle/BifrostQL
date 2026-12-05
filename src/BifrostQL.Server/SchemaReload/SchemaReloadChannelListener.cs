@@ -12,10 +12,12 @@ namespace BifrostQL.Server.SchemaReload
     /// so an endpoint starts listening once its model has loaded (on its first request), and a
     /// reload that changes or removes the channel restarts or stops the listen. An instance that
     /// has not loaded a model has nothing stale to reload.
-    /// <para>Each listen runs on a dedicated connection. When the connection is lost it reconnects
-    /// with exponential backoff (<see cref="BifrostSchemaReloadOptions.ReconnectInitialDelay"/> up to
-    /// <see cref="BifrostSchemaReloadOptions.ReconnectMaxDelay"/>) and, once listening again, reloads
-    /// once, because a notification sent while it was away is lost.</para>
+    /// <para>Each listen runs on a dedicated connection. Every time LISTEN is established, the first
+    /// time included, it reloads once through the reloader (and so its coalescer): the model being
+    /// served was read before LISTEN began, and a notification sent in between is lost. When the
+    /// connection is lost it reconnects with exponential backoff
+    /// (<see cref="BifrostSchemaReloadOptions.ReconnectInitialDelay"/> up to
+    /// <see cref="BifrostSchemaReloadOptions.ReconnectMaxDelay"/>) and catches up the same way.</para>
     /// </summary>
     internal sealed class SchemaReloadChannelListener : IHostedService, IDisposable
     {
@@ -206,7 +208,6 @@ namespace BifrostQL.Server.SchemaReload
         private async Task ListenLoopAsync(string path, string channel, IDbNotificationListener source, CancellationToken stop)
         {
             var failures = 0;
-            var connectedBefore = false;
             while (!stop.IsCancellationRequested)
             {
                 try
@@ -217,12 +218,16 @@ namespace BifrostQL.Server.SchemaReload
                             _logger?.LogInformation(
                                 "Listening on schema reload channel {Channel} for endpoint {Endpoint}.", channel, path);
                             failures = 0;
-                            // A NOTIFY sent while disconnected is lost: reload once to catch up.
-                            // Not awaited, so the connection is waiting for the next NOTIFY while
-                            // the reload runs.
-                            if (connectedBefore)
-                                StartReload(path, "reconnected");
-                            connectedBefore = true;
+                            // A NOTIFY reaches only a connection that has run LISTEN. The served
+                            // model was always read before this LISTEN began: on the first connect
+                            // it was published before the listen even started (and under load that
+                            // gap is seconds), on a reconnect the connection was away. A migration
+                            // and NOTIFY in that window are lost, so reload once to catch up. It goes
+                            // through the reloader's coalescer like any trigger, and its publish keeps
+                            // this listen (same channel, same database), so it cannot loop. Not
+                            // awaited, so the connection is waiting for the next NOTIFY while the
+                            // reload runs.
+                            StartReload(path, "listening");
                             return Task.CompletedTask;
                         },
                         onNotification: () => StartReload(path, "notification"),
@@ -238,12 +243,8 @@ namespace BifrostQL.Server.SchemaReload
                         "Schema reload channel {Channel} for endpoint {Endpoint} lost its connection; reconnecting.",
                         channel, path);
                 }
-                // A listen that returned or threw counts as a lost connection, so the next
-                // successful subscribe reloads. That holds for a first attempt that failed too: the
-                // model was loaded before the listen existed, and a NOTIFY sent during the backoff
-                // (seconds, not the first connect's milliseconds) would otherwise be lost.
-                connectedBefore = true;
-
+                // A listen that returned or threw counts as a lost connection; the next successful
+                // LISTEN catches up as every LISTEN does.
                 var delay = Backoff(failures++);
                 try
                 {

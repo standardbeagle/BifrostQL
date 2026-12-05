@@ -504,6 +504,10 @@ namespace BifrostQL.Mcp
         /// agents: they parse this, so it is part of the adapter's public surface.</summary>
         internal const string AccessDeniedCode = "access_denied";
 
+        /// <summary>The stable wire code for a read a schema reload overtook: nothing ran, and the
+        /// identical call succeeds when sent again. Agents parse it like the others.</summary>
+        internal const string SchemaReloadedCode = "schema_reloaded";
+
         /// <summary>The stable wire code for any other execution failure.</summary>
         internal const string ExecutionErrorCode = "execution_error";
 
@@ -514,6 +518,9 @@ namespace BifrostQL.Mcp
             AccessDeniedCode + ": the server refused this request on authorization grounds — a policy " +
             "denial, or a missing identity/tenant context. Try a table you are permitted to read, or ask " +
             "the user to supply the missing context. The specific reason is recorded server-side only.";
+
+        private const string SchemaReloadedMessage =
+            SchemaReloadedCode + ": " + QueryIntentExecutor.StaleModelMessage;
 
         private const string ExecutionErrorMessage =
             ExecutionErrorCode + ": the request could not be completed. Retrying the identical call is " +
@@ -557,6 +564,12 @@ namespace BifrostQL.Mcp
                     // Debug like a denial. The text is the per-code constant, never the message.
                     logger?.LogDebug(refused, "MCP write refused for its operation id.");
                     return refusalText;
+                case BifrostExecutionError stale when stale.ErrorCode == QueryIntentExecutor.StaleModelCode:
+                    // A schema reload overtook the read. Untagged, it fell to execution_error,
+                    // whose text tells the agent a retry is "unlikely to help" (the opposite of
+                    // true) and was logged at Error. The text is the core's fixed one.
+                    logger?.LogDebug(stale, "MCP read overtaken by a schema reload.");
+                    return SchemaReloadedMessage;
                 case BifrostExecutionError fault:
                     logger?.LogError(fault, "MCP request failed during execution.");
                     return ExecutionErrorMessage;

@@ -31,6 +31,8 @@ On `main` after v0.4.34; not yet on NuGet.
 
 ### Fixed
 
+- **An MCP tool call that a schema reload overtook answers `schema_reloaded`, not `execution_error`.** The core's retryable stale-model refusal fell to the generic `execution_error`, whose text tells the agent that retrying the identical call is unlikely to help (the opposite is true), and it was logged at Error. The tool error now reads `schema_reloaded: The schema was reloaded while this request ran; send the request again.` and the refusal is logged at Debug. Nothing ran, so the identical call succeeds when sent again.
+
 - **A gRPC read that a schema reload overtook answers `UNAVAILABLE`, not `INTERNAL`.** The core's retryable stale-model refusal reached `GrpcStatusMapper` without a mapping and was answered `INTERNAL`, which client retry policies do not retry. `List` and `Get` now answer `UNAVAILABLE` with "The schema was reloaded while this request ran; send the request again." Nothing ran, so the same call succeeds when sent again. `ABORTED` stays reserved for write conflicts.
 
 - **An LDAP search that a schema reload overtook answers `busy` (51), not `operationsError`.** The core's retryable stale-model refusal fell to the search executor's catch-all, which answered `operationsError` and logged the refusal at Error as a server fault. It now answers `busy` with the diagnostic "The schema was reloaded while this request ran; send the request again." and logs at Debug. Nothing ran, so sending the search again succeeds. `unavailable` (52) was not chosen because it says a subsystem is offline.

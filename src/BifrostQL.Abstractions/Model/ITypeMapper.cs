@@ -20,6 +20,9 @@ public static class TypeMapperDefaults
         "bigint" or "int8" => new NumericValueRange(long.MinValue, long.MaxValue),
         _ => null,
     };
+
+    /// <summary>The engine-invariant single-precision float names: <c>real</c> and <c>float4</c>.</summary>
+    public static bool IsSinglePrecisionFloat(string dataType) => dataType.Trim().ToLowerInvariant() is "real" or "float4";
 }
 
 /// <summary>
@@ -102,4 +105,12 @@ public interface ITypeMapper
     /// date-time, so the judgement belongs to the dialect's mapper.
     /// </summary>
     bool IsRowVersion(string dataType) => false;
+
+    /// <summary>
+    /// True when a column of this type stores a 4-byte IEEE single, so a wire format with a
+    /// separate single-precision type (gRPC <c>float</c>) carries it exactly. The default says
+    /// yes for <c>real</c> and <c>float4</c>. SQLite overrides it: its <c>REAL</c> is an 8-byte
+    /// double, which a 4-byte float would overflow and round.
+    /// </summary>
+    bool IsSinglePrecisionFloat(string dataType) => TypeMapperDefaults.IsSinglePrecisionFloat(dataType);
 }

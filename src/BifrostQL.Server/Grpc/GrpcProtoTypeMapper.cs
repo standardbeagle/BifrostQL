@@ -41,8 +41,10 @@ namespace BifrostQL.Server.Grpc
         /// <param name="typeMapper">
         /// The model's dialect mapper, which decides what a bare <c>timestamp</c> is: SQL Server's
         /// rowversion (<see cref="ITypeMapper.IsRowVersion"/>, bytes) or, on every other engine, a
-        /// date-time (<c>google.protobuf.Timestamp</c>). Without one, <c>timestamp</c> keeps the
-        /// rowversion reading.
+        /// date-time (<c>google.protobuf.Timestamp</c>), and whether a <c>real</c> is a 4-byte single
+        /// (proto <c>float</c>) or, on SQLite, an 8-byte double (proto <c>double</c>;
+        /// <see cref="ITypeMapper.IsSinglePrecisionFloat"/>). Without one, <c>timestamp</c> keeps the
+        /// rowversion reading and <c>real</c> the single.
         /// </param>
         public static GrpcScalarKind Map(string effectiveDataType, ITypeMapper? typeMapper = null)
         {
@@ -65,7 +67,9 @@ namespace BifrostQL.Server.Grpc
                 // ADR decimal strategy: exact decimal text, never a lossy double.
                 "decimal" or "numeric" or "money" or "smallmoney" => GrpcScalarKind.String,
                 "float" => GrpcScalarKind.Double,
-                "real" => GrpcScalarKind.Float,
+                "real" => typeMapper is null || typeMapper.IsSinglePrecisionFloat(effectiveDataType)
+                    ? GrpcScalarKind.Float
+                    : GrpcScalarKind.Double,
                 "bit" => GrpcScalarKind.Bool,
                 "datetime" or "datetime2" or "datetimeoffset" or "smalldatetime" or "date"
                     => GrpcScalarKind.Timestamp,

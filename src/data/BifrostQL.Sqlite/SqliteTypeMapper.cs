@@ -103,6 +103,11 @@ public sealed class SqliteTypeMapper : ITypeMapper
             ? new NumericValueRange(long.MinValue, long.MaxValue)
             : null;
 
+    /// <inheritdoc />
+    /// <remarks>SQLite has one floating-point storage class, the 8-byte IEEE double, whatever
+    /// the declared name (<c>REAL</c>, <c>FLOAT</c>, <c>DOUBLE</c>).</remarks>
+    public bool IsSinglePrecisionFloat(string dataType) => false;
+
     private static string StripPrecision(string dataType)
     {
         var normalized = StringNormalizer.NormalizeType(dataType);

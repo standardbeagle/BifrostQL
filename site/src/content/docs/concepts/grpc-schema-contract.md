@@ -137,7 +137,7 @@ When any column maps to `google.protobuf.Timestamp`, the output adds `import "go
 | MySQL `bigint unsigned`, `bit(64)` | `uint64` |
 | `decimal`, `numeric`, `money`, `smallmoney` | `string` (canonical decimal text) |
 | `float` | `double` |
-| `real` | `float` |
+| `real` | `float` (`double` on SQLite, which stores `REAL` as 8 bytes) |
 | `bit`; MySQL `tinyint(1)` / `bool`, `bit(1)` | `bool` |
 | `datetime`, `datetime2`, `datetimeoffset`, `smalldatetime`, `date`; `timestamp` on every engine but SQL Server | `google.protobuf.Timestamp` |
 | `binary`, `varbinary`, `image`, `rowversion`, SQL Server `timestamp` | `bytes` |
@@ -219,6 +219,8 @@ When an existing field changes to an incompatible proto type, `Reconcile` throws
 ```text
 gRPC schema generation failed: field 'usersRow.id' is mapped to proto type 'string' but the manifest pins it to 'int32' at number 1. A field number's wire type cannot change. Reserve number 1 and allocate a new number for the changed column.
 ```
+
+To accept the change, move the number to the message's `reserved` list, delete the field's entry from `fields`, and reconcile again: the column gets a new number. Commit the manifest and regenerate clients.
 
 ## Design history
 

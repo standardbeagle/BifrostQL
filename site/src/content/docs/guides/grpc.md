@@ -330,7 +330,7 @@ Each column's effective SQL type maps to a proto3 wire type. `decimal`,
 | MySQL `bigint unsigned`, `bit(64)` | `uint64` |
 | `decimal`, `numeric`, `money`, `smallmoney` | `string` (canonical decimal text) |
 | `float` | `double` |
-| `real` | `float` |
+| `real` | `float` (`double` on SQLite, which stores `REAL` as 8 bytes) |
 | `bit`; MySQL `tinyint(1)` / `bool`, `bit(1)` | `bool` |
 | `datetime`, `datetime2`, `datetimeoffset`, `smalldatetime`, `date`; `timestamp` on every engine but SQL Server | `google.protobuf.Timestamp` |
 | `binary`, `varbinary`, `image`, `rowversion`, SQL Server `timestamp` | `bytes` |

@@ -77,6 +77,14 @@ export interface QueryTransport {
 export interface QueryTransportResult {
   data: unknown;
   errors: string[];
+  /**
+   * The GraphQL code of each entry in `errors`, index for index (the HTTP
+   * wire's `extensions.code`; "" for an error with none). Both transports
+   * fill it, so a consumer tells an access denial or an operation-id refusal
+   * from a fault the same way whichever transport is selected. Absent or
+   * shorter than `errors` means "no code" for the missing entries.
+   */
+  errorCodes?: string[];
 }
 
 /** Per-request options common to every transport. */
@@ -332,12 +340,19 @@ export class HttpTransport implements QueryTransport {
 
     const body = (await response.json()) as {
       data?: unknown;
-      errors?: Array<{ message: string } | string>;
+      errors?: Array<
+        { message: string; extensions?: { code?: unknown } } | string
+      >;
     };
     return {
       data: body.data ?? null,
       errors: (body.errors ?? []).map((e) =>
         typeof e === "string" ? e : e.message
+      ),
+      errorCodes: (body.errors ?? []).map((e) =>
+        typeof e !== "string" && typeof e.extensions?.code === "string"
+          ? e.extensions.code
+          : ""
       ),
     };
   }
@@ -415,7 +430,13 @@ export class BinaryTransport implements QueryTransport {
     const result: BifrostQueryResult = isMutationDocument(text)
       ? await this.client!.mutate(text, variables, options?.signal)
       : await this.client!.query(text, variables, options?.signal);
-    return { data: result.data, errors: result.errors };
+    // The binary client reads each error's code from wire field 14 (or the
+    // payload's extensions.code), so the codes match what HTTP returns.
+    return {
+      data: result.data,
+      errors: result.errors,
+      errorCodes: result.errorCodes ?? [],
+    };
   }
 
   close(): void {

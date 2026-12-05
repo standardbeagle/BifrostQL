@@ -38,15 +38,24 @@ import type { QueryTransport, QueryTransportOptions } from "./transport";
  * `errors`/`data`, but NOT for `instanceof`. Re-exporting the class from
  * edit-db's index would close that last gap; the two client stacks are
  * deliberately separate (see AGENTS.md), so this stops short of merging them.
+ *
+ * Each error carries its GraphQL code as `extensions.code`, as the editor's
+ * HTTP fetcher's errors do, on either transport: the binary wire sends the
+ * codes in a field of its own (BifrostMessage field 14).
  */
 export class GraphQLRequestError extends Error {
-  readonly errors: Array<{ message: string }>;
+  readonly errors: Array<{
+    message: string;
+    extensions?: Record<string, unknown>;
+  }>;
   readonly data?: unknown;
 
-  constructor(errors: string[], data?: unknown) {
+  constructor(errors: string[], data?: unknown, codes: string[] = []) {
     super(errors.join("; "));
     this.name = "GraphQLRequestError";
-    this.errors = errors.map((message) => ({ message }));
+    this.errors = errors.map((message, i) =>
+      codes[i] ? { message, extensions: { code: codes[i] } } : { message }
+    );
     this.data = data;
   }
 }
@@ -64,14 +73,18 @@ export class TransportGraphQLFetcher implements GraphQLFetcher {
   ): Promise<T> {
     // Forward the abort signal so superseded binary/HTTP requests are cancelled
     // rather than left to run to completion (or to the request timeout).
-    const { data, errors } = await this.transport.query(query, variables, options);
+    const { data, errors, errorCodes } = await this.transport.query(
+      query,
+      variables,
+      options
+    );
     if ((errors ?? []).length > 0) {
       // The Editor's hooks rely on the fetcher rejecting so react-query can
       // surface the failure. Carry the structured errors and any partial data
       // through, matching the built-in HttpGraphQLFetcher's rejection: a
       // GraphQL response can be a partial success, and throwing that data away
       // loses rows the server actually returned.
-      throw new GraphQLRequestError(errors, data);
+      throw new GraphQLRequestError(errors, data, errorCodes);
     }
     return data as T;
   }

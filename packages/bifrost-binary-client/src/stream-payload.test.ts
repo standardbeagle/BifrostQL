@@ -18,6 +18,7 @@ function resultFrame(payload: Uint8Array): Uint8Array {
     chunkInfo: emptyChunkInfo(),
     lastSequence: 0,
     errorCode: "",
+    errorCodes: [],
   };
   return encodeMessage(msg);
 }

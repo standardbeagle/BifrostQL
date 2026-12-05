@@ -525,6 +525,7 @@ export function createChunkStream(
     chunkInfo: emptyChunkInfo(),
     lastSequence: 0,
     errorCode: "",
+    errorCodes: [],
   };
   const bytes = encodeMessage(frame);
   if (bytes.length > MAX_REQUEST_BYTES) {

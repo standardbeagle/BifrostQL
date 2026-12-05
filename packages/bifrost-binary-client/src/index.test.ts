@@ -31,6 +31,7 @@ function emptyMessage(overrides: Partial<BifrostMessage> = {}): BifrostMessage {
     chunkInfo: emptyChunkInfo(),
     lastSequence: 0,
     errorCode: "",
+    errorCodes: [],
     ...overrides,
   };
 }
@@ -192,6 +193,45 @@ describe("encodeMessage / decodeMessage", () => {
     expect(decoded.chunkInfo.sequence).toBe(2);
     expect(decoded.chunkInfo.total).toBe(3);
     expect(decoded.payload).toEqual(payload);
+  });
+
+  it("decodes wire field 14 as errorCodes, index for index with errors, keeping the empty entry", () => {
+    // Built by field number, not through encodeMessage, so the test pins the
+    // number the server (BifrostMessage.ErrorCodesTag) writes.
+    const frame = new BinaryWriter()
+      .tag(2, WireType.Varint).int32(BifrostMessageType.Result)
+      .tag(6, WireType.LengthDelimited).string("denied")
+      .tag(6, WireType.LengthDelimited).string("boom")
+      .tag(14, WireType.LengthDelimited).string("ACCESS_DENIED")
+      .tag(14, WireType.LengthDelimited).string("")
+      .finish();
+
+    const decoded = decodeMessage(frame);
+
+    expect(decoded.errors).toEqual(["denied", "boom"]);
+    expect(decoded.errorCodes).toEqual(["ACCESS_DENIED", ""]);
+    expect(decoded.errorCode).toBe("");
+  });
+
+  it("decodes an old server's frame (no field 14) with empty errorCodes", () => {
+    const frame = new BinaryWriter()
+      .tag(2, WireType.Varint).int32(BifrostMessageType.Result)
+      .tag(6, WireType.LengthDelimited).string("OPERATION_ID_REQUIRED: this write requires an operation id.")
+      .finish();
+
+    const decoded = decodeMessage(frame);
+
+    expect(decoded.errors).toHaveLength(1);
+    expect(decoded.errorCodes).toEqual([]);
+  });
+
+  it("encodes errorCodes as field 14", () => {
+    const bytes = encodeMessage(emptyMessage({ errors: ["x"], errorCodes: ["ACCESS_DENIED"] }));
+    const expected = new BinaryWriter()
+      .tag(6, WireType.LengthDelimited).string("x")
+      .tag(14, WireType.LengthDelimited).string("ACCESS_DENIED")
+      .finish();
+    expect(Array.from(bytes)).toEqual(Array.from(expected));
   });
 });
 
@@ -361,6 +401,88 @@ describe("BifrostBinaryClient", () => {
 
       await assertion;
       expect(client.pendingCount).toBe(0);
+    });
+
+    it("resolves each error's code from wire field 14, aligned with errors", async () => {
+      const ws = tracker.last;
+      const promise = client.query("{ documents { data { body } } }");
+      const requestId = decodeMessage(ws.sentFrames[0]!).requestId;
+      ws.receive(
+        new BinaryWriter()
+          .tag(1, WireType.Varint).uint32(requestId)
+          .tag(2, WireType.Varint).int32(BifrostMessageType.Result)
+          .tag(6, WireType.LengthDelimited).string("denied")
+          .tag(6, WireType.LengthDelimited).string("boom")
+          .tag(14, WireType.LengthDelimited).string("ACCESS_DENIED")
+          .tag(14, WireType.LengthDelimited).string("")
+          .finish()
+      );
+
+      const result = await promise;
+
+      expect(result.errors).toEqual(["denied", "boom"]);
+      expect(result.errorCodes).toEqual(["ACCESS_DENIED", ""]);
+    });
+
+    it("fills errorCodes with empty strings for an old server's frame", async () => {
+      const ws = tracker.last;
+      const promise = client.query("{ x }");
+      const requestId = decodeMessage(ws.sentFrames[0]!).requestId;
+      ws.receive(
+        encodeMessage(
+          emptyMessage({
+            requestId,
+            type: BifrostMessageType.Result,
+            errors: ["first", "second"],
+          })
+        )
+      );
+
+      const result = await promise;
+
+      expect(result.errorCodes).toEqual(["", ""]);
+    });
+
+    it("takes codes from the payload's extensions.code when only the envelope carries errors", async () => {
+      const ws = tracker.last;
+      const promise = client.query("{ x }");
+      const requestId = decodeMessage(ws.sentFrames[0]!).requestId;
+      ws.receive(
+        encodeMessage(
+          emptyMessage({
+            requestId,
+            type: BifrostMessageType.Result,
+            payload: new TextEncoder().encode(
+              JSON.stringify({
+                data: { x: null },
+                errors: [
+                  { message: "denied", extensions: { code: "ACCESS_DENIED" } },
+                  { message: "plain" },
+                ],
+              })
+            ),
+          })
+        )
+      );
+
+      const result = await promise;
+
+      expect(result.errors).toEqual(["denied", "plain"]);
+      expect(result.errorCodes).toEqual(["ACCESS_DENIED", ""]);
+    });
+
+    it("resolves an empty errorCodes on success", async () => {
+      const ws = tracker.last;
+      const promise = client.query("{ x }");
+      const requestId = decodeMessage(ws.sentFrames[0]!).requestId;
+      ws.receive(
+        encodeMessage(
+          emptyMessage({ requestId, type: BifrostMessageType.Result, payload: jsonPayload({ x: 1 }) })
+        )
+      );
+      const result = await promise;
+      expect(result.errors).toEqual([]);
+      expect(result.errorCodes).toEqual([]);
     });
 
     it("rejects with an AbortError and drops the pending entry when the signal fires", async () => {
@@ -690,6 +812,7 @@ describe("BifrostBinaryClient", () => {
         await expect(refused).resolves.toEqual({
           data: { refused: false },
           errors: [],
+          errorCodes: [],
         });
       });
 
@@ -723,6 +846,7 @@ describe("BifrostBinaryClient", () => {
         await expect(p).resolves.toEqual({
           data: null,
           errors: ["Request id 1 is already in flight on this connection."],
+          errorCodes: [""],
         });
         expect(sentIds(ws)).toEqual([1]);
       });
@@ -741,7 +865,7 @@ describe("BifrostBinaryClient", () => {
             })
           )
         );
-        await expect(p).resolves.toEqual({ data: null, errors: [text] });
+        await expect(p).resolves.toEqual({ data: null, errors: [text], errorCodes: [""] });
         expect(client.queuedCount).toBe(0);
         expect(sentIds(ws)).toEqual([1]);
       });

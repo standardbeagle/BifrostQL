@@ -113,6 +113,9 @@ export const BinaryErrorCode = {
 /** Protobuf field number of `error_code` on BifrostMessage. */
 const ERROR_CODE_FIELD = 13;
 
+/** Protobuf field number of `error_codes` (repeated, aligned with `errors`) on BifrostMessage. */
+export const ERROR_CODES_FIELD = 14;
+
 /**
  * Delay before resending a refused request when the client has no request of
  * its own on the wire. The server releases a slot only after the response's
@@ -202,6 +205,8 @@ export const enum BifrostMessageType {
  *   field 11: chunk_checksum  (uint32, varint)
  *   field 12: last_sequence   (uint32, varint) — Resume only
  *   field 13: error_code      (string, length-delimited) — Error frames only
+ *   field 14: error_codes     (repeated string, length-delimited) — the GraphQL
+ *             code of each entry in `errors`, index for index ("" for none)
  */
 export interface BifrostMessage {
   requestId: number;
@@ -228,6 +233,14 @@ export interface BifrostMessage {
    * frame (see `BinaryErrorCode`), or "" when the frame carries none.
    */
   errorCode: string;
+  /**
+   * Wire field 14 (`error_codes`): the GraphQL code of each entry in `errors`,
+   * index for index — the value the HTTP wire carries in that error's
+   * `extensions.code` (e.g. `ACCESS_DENIED`, `OPERATION_ID_REQUIRED`), or ""
+   * for an error with no code. Empty when no error carries a code, and on
+   * every frame from a server that predates the field.
+   */
+  errorCodes: string[];
 }
 
 export function encodeMessage(msg: BifrostMessage): Uint8Array {
@@ -282,6 +295,9 @@ export function encodeMessage(msg: BifrostMessage): Uint8Array {
   if (msg.errorCode.length > 0) {
     writer.tag(ERROR_CODE_FIELD, WireType.LengthDelimited).string(msg.errorCode);
   }
+  for (const code of msg.errorCodes) {
+    writer.tag(ERROR_CODES_FIELD, WireType.LengthDelimited).string(code);
+  }
 
   return writer.finish();
 }
@@ -298,6 +314,7 @@ export function decodeMessage(data: Uint8Array): BifrostMessage {
     chunkInfo: emptyChunkInfo(),
     lastSequence: 0,
     errorCode: "",
+    errorCodes: [],
   };
 
   while (reader.pos < reader.len) {
@@ -341,6 +358,9 @@ export function decodeMessage(data: Uint8Array): BifrostMessage {
         break;
       case ERROR_CODE_FIELD:
         msg.errorCode = reader.string();
+        break;
+      case ERROR_CODES_FIELD:
+        msg.errorCodes.push(reader.string());
         break;
       default:
         reader.skip(wireType);
@@ -518,6 +538,13 @@ export interface BifrostQueryResult {
   data: unknown;
   /** Error messages from the server, empty array on success. */
   errors: string[];
+  /**
+   * The code of each entry in `errors`, index for index: what the HTTP wire
+   * carries in that error's `extensions.code`, or "" when the error has none.
+   * Always the same length as `errors`. Every entry is "" against a server
+   * that predates wire field 14.
+   */
+  errorCodes: string[];
 }
 
 /**
@@ -1132,6 +1159,7 @@ export class BifrostBinaryClient implements StreamingClientInternals {
       chunkInfo: partial.chunkInfo ?? emptyChunkInfo(),
       lastSequence: partial.lastSequence ?? 0,
       errorCode: partial.errorCode ?? "",
+      errorCodes: partial.errorCodes ?? [],
     };
   }
 
@@ -1768,6 +1796,7 @@ export class BifrostBinaryClient implements StreamingClientInternals {
 
     let data: unknown = null;
     let envelopeErrors: string[] = [];
+    let envelopeCodes: string[] = [];
     if (response.payload.length > 0) {
       try {
         // The payload is the standard GraphQL response envelope ({"data": ...,
@@ -1782,10 +1811,20 @@ export class BifrostBinaryClient implements StreamingClientInternals {
         // result.data.<field> and found the envelope's "data" key instead.
         const envelope = JSON.parse(
           new TextDecoder().decode(response.payload)
-        ) as { data?: unknown; errors?: Array<{ message?: string } | string> };
+        ) as {
+          data?: unknown;
+          errors?: Array<
+            { message?: string; extensions?: { code?: unknown } } | string
+          >;
+        };
         data = envelope.data ?? null;
         envelopeErrors = (envelope.errors ?? []).map((e) =>
           typeof e === "string" ? e : e.message ?? "Unknown GraphQL error"
+        );
+        envelopeCodes = (envelope.errors ?? []).map((e) =>
+          typeof e !== "string" && typeof e.extensions?.code === "string"
+            ? e.extensions.code
+            : ""
         );
       } catch (err) {
         // A malformed payload must reject the promise. The timer was already
@@ -1805,8 +1844,14 @@ export class BifrostBinaryClient implements StreamingClientInternals {
     // Frame errors are authoritative (the server always mirrors execution
     // errors onto the frame); envelope errors only fill in if a server ever
     // reports a partial failure solely inside the envelope.
-    const errors = response.errors.length > 0 ? response.errors : envelopeErrors;
-    pending.resolve({ data, errors });
+    const fromFrame = response.errors.length > 0;
+    const errors = fromFrame ? response.errors : envelopeErrors;
+    // Codes stay aligned with the errors they came with: the frame's field 14
+    // for frame errors (absent from an older server, hence the "" fill), the
+    // envelope's extensions.code for envelope errors.
+    const codes = fromFrame ? response.errorCodes : envelopeCodes;
+    const errorCodes = errors.map((_, i) => codes[i] ?? "");
+    pending.resolve({ data, errors, errorCodes });
   }
 
   /**

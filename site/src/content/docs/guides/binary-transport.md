@@ -179,7 +179,17 @@ if (result.errors.length > 0) {
 }
 ```
 
-`result.errors` holds the same messages the HTTP GraphQL endpoint returns, as plain strings: the envelope has no slot for `extensions.code`. A write refused for its [operation id](/BifrostQL/guides/mutations/#operation-ids) is the exception, because the client must act on it rather than retry: its text leads with the code, as on the gRPC and MCP wires, for example `OPERATION_ID_REQUIRED: this write requires an operation id.` The other `OPERATION_ID_*` codes read the same way.
+`result.errors` holds the same messages the HTTP GraphQL endpoint returns, as plain strings. `result.errorCodes` holds each error's code, index for index: the value the HTTP endpoint puts in that error's `extensions.code` for the same request and identity, such as `ACCESS_DENIED` or `OPERATION_ID_REQUIRED`, or `""` for an error with no code. Branch on the code, never on the text. A write refused for its [operation id](/BifrostQL/guides/mutations/#operation-ids) is one the client must act on rather than retry:
+
+```ts
+const result = await client.mutate(mutation, variables);
+const i = result.errorCodes.indexOf("OPERATION_ID_REQUIRED");
+if (i >= 0) {
+  // Resend with an _operationId; retrying as is can never succeed.
+}
+```
+
+On the wire, the codes travel in the envelope's `error_codes` field (protobuf field 14, a repeated string aligned with `errors`, field 6). The server writes the field only when at least one error has a code, so a frame from a server older than field 14 decodes with every code `""`. When a result has data and errors, the payload's own `errors` carry `extensions.code` as well.
 
 ### Cancellation and timeouts
 
@@ -242,7 +252,7 @@ The transport's own refusals carry a machine-readable code in the `Error` frame'
 | `REQUEST_ID_IN_FLIGHT` | The `request_id` names a request still in flight. The request never ran; resend it under a fresh id. |
 | `CHUNK_ACK_TIMEOUT` | The client did not ack the next chunk of this response within the mount's `ackTimeout` (60 s by default). Only this response was abandoned; the request ran, so resending re-runs it. |
 
-The codes are public as `BinaryErrorCode` in both `BifrostQL.Server` and `@bifrostql/binary-client`. GraphQL execution errors carry no frame code; they arrive in `errors` as on the HTTP endpoint.
+The codes are public as `BinaryErrorCode` in both `BifrostQL.Server` and `@bifrostql/binary-client`. GraphQL execution errors carry no `error_code`: they arrive in `errors` (field 6) with their GraphQL codes in `error_codes` (field 14), as described under [Mutations](#mutations).
 
 ## Streaming
 

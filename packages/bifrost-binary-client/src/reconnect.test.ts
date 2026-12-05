@@ -35,6 +35,7 @@ function emptyMessage(overrides: Partial<BifrostMessage> = {}): BifrostMessage {
     chunkInfo: emptyChunkInfo(),
     lastSequence: 0,
     errorCode: "",
+    errorCodes: [],
     ...overrides,
   };
 }

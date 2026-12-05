@@ -74,7 +74,10 @@ class FakeBinaryClient {
   closeCalls = 0;
   isConnected = false;
   connectError: Error | null = null;
-  nextResult: { data: unknown; errors: string[] } = { data: { ok: true }, errors: [] };
+  nextResult: { data: unknown; errors: string[]; errorCodes?: string[] } = {
+    data: { ok: true },
+    errors: [],
+  };
 
   async connect(): Promise<void> {
     // Mirrors the real client's OPEN short-circuit: connect() on an already
@@ -98,7 +101,7 @@ class FakeBinaryClient {
     text: string,
     variables?: Record<string, unknown>,
     signal?: AbortSignal
-  ): Promise<{ data: unknown; errors: string[] }> {
+  ): Promise<{ data: unknown; errors: string[]; errorCodes?: string[] }> {
     this.queryCalls.push({ text, variables, signal });
     return this.nextResult;
   }
@@ -107,7 +110,7 @@ class FakeBinaryClient {
     text: string,
     variables?: Record<string, unknown>,
     signal?: AbortSignal
-  ): Promise<{ data: unknown; errors: string[] }> {
+  ): Promise<{ data: unknown; errors: string[]; errorCodes?: string[] }> {
     this.mutateCalls.push({ text, variables, signal });
     return this.nextResult;
   }
@@ -342,7 +345,7 @@ describe("HttpTransport", () => {
     const t = new HttpTransport("http://localhost:5000/graphql");
     const result = await t.query("{ hello }", { id: 1 });
 
-    expect(result).toEqual({ data: { hello: "world" }, errors: [] });
+    expect(result).toEqual({ data: { hello: "world" }, errors: [], errorCodes: [] });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const call = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
     const [url, init] = call;
@@ -365,6 +368,24 @@ describe("HttpTransport", () => {
     const result = await t.query("{ broken }");
     expect(result.data).toBeNull();
     expect(result.errors).toEqual(["boom", "raw"]);
+  });
+
+  it("reads each error's extensions.code into errorCodes, index for index", async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: null,
+          errors: [
+            { message: "denied", extensions: { code: "ACCESS_DENIED" } },
+            { message: "boom" },
+            "raw",
+          ],
+        }),
+        { status: 200 }
+      )) as unknown as typeof fetch;
+
+    const result = await new HttpTransport("http://localhost:5000/graphql").query("{ x }");
+    expect(result.errorCodes).toEqual(["ACCESS_DENIED", "", ""]);
   });
 
   it("surfaces non-2xx responses as transport errors", async () => {
@@ -401,7 +422,7 @@ describe("BinaryTransport", () => {
     expect(fake.connectCalls).toBe(0);
 
     const result = await t.query("{ hello }", { id: 1 });
-    expect(result).toEqual({ data: { ok: true }, errors: [] });
+    expect(result).toEqual({ data: { ok: true }, errors: [], errorCodes: [] });
     expect(fake.connectCalls).toBe(1);
     expect(fake.queryCalls).toEqual([
       { text: "{ hello }", variables: { id: 1 } },
@@ -863,6 +884,25 @@ describe("TransportGraphQLFetcher", () => {
     expect(error!.data).toEqual({ rows: [1] });
   });
 
+  it("puts each error's code on extensions.code and leaves code-less errors bare", async () => {
+    const fake = new FakeTransport();
+    fake.next = {
+      data: null,
+      errors: ["denied", "boom"],
+      errorCodes: ["ACCESS_DENIED", ""],
+    };
+
+    const error = await new TransportGraphQLFetcher(fake).query("{ x }").then(
+      () => null,
+      (e: unknown) => e as Error & { errors?: unknown }
+    );
+
+    expect(error!.errors).toEqual([
+      { message: "denied", extensions: { code: "ACCESS_DENIED" } },
+      { message: "boom" },
+    ]);
+  });
+
   it("routes through whichever transport instance it was given", async () => {
     // Simulates the app swapping the HTTP transport for the binary one on
     // toggle: a fetcher built around the new instance issues its queries there.
@@ -887,6 +927,82 @@ describe("TransportGraphQLFetcher", () => {
  * the HTTP and binary results deep-equal per surface, and toggling the transport
  * demonstrably changes which wire carries the request.
  */
+/**
+ * The binary wire carries each GraphQL error's code in BifrostMessage field 14
+ * (decoded by the binary client into `errorCodes`); before that the binary
+ * path dropped codes, so the editor saw `extensions.code` over HTTP and
+ * nothing over binary and could not tell an access denial from a fault. The
+ * same refusal must reject identically whichever transport is selected.
+ */
+describe("GraphQL error codes across transports", () => {
+  let originalFetch: typeof fetch | undefined;
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+  });
+  afterEach(() => {
+    if (originalFetch) globalThis.fetch = originalFetch;
+  });
+
+  async function rejection(transport: QueryTransport): Promise<unknown> {
+    return new TransportGraphQLFetcher(transport).query("mutation { ledger }").then(
+      () => null,
+      (e: unknown) => (e as { errors?: unknown }).errors
+    );
+  }
+
+  it("rejects with the same extensions.code over HTTP and binary", async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: null,
+          errors: [
+            {
+              message: "This write requires an operation id.",
+              extensions: { code: "OPERATION_ID_REQUIRED" },
+            },
+          ],
+        }),
+        { status: 200 }
+      )) as unknown as typeof fetch;
+    const fake = new FakeBinaryClient();
+    fake.nextResult = {
+      data: null,
+      errors: ["This write requires an operation id."],
+      errorCodes: ["OPERATION_ID_REQUIRED"],
+    };
+    const binary = new BinaryTransport(
+      "ws://localhost:5000/bifrost-ws",
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (() => fake) as unknown as any
+    );
+
+    const overHttp = await rejection(new HttpTransport("http://localhost:5000/graphql"));
+    const overBinary = await rejection(binary);
+
+    expect(overBinary).toEqual([
+      {
+        message: "This write requires an operation id.",
+        extensions: { code: "OPERATION_ID_REQUIRED" },
+      },
+    ]);
+    expect(overBinary).toEqual(overHttp);
+  });
+
+  it("passes the binary client's errorCodes through on the transport result", async () => {
+    const fake = new FakeBinaryClient();
+    fake.nextResult = { data: null, errors: ["denied", "boom"], errorCodes: ["ACCESS_DENIED", ""] };
+    const binary = new BinaryTransport(
+      "ws://localhost:5000/bifrost-ws",
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (() => fake) as unknown as any
+    );
+
+    const result = await binary.query("{ x }");
+
+    expect(result.errorCodes).toEqual(["ACCESS_DENIED", ""]);
+  });
+});
+
 describe("aggregate/pivot cross-transport equality and wire routing", () => {
   let originalFetch: typeof fetch | undefined;
 
@@ -975,7 +1091,7 @@ describe("aggregate/pivot cross-transport equality and wire routing", () => {
 
       // Deep equality of the result payloads across both transports.
       expect(binaryResult).toEqual(httpResult);
-      expect(binaryResult).toEqual({ data, errors: [] });
+      expect(binaryResult).toEqual({ data, errors: [], errorCodes: [] });
     });
   }
 

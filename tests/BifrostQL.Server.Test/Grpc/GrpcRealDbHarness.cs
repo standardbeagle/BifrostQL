@@ -39,6 +39,7 @@ namespace BifrostQL.Server.Test.Grpc
         private readonly string[] _seedSql;
         private readonly GrpcWireOptions _grpcOptions;
         private readonly IReadOnlyList<IMetadataSource> _metadataSources;
+        private readonly Action<IServiceCollection>? _configureServices;
         private readonly SqlCaptureObserver _sqlCapture = new();
         private SqliteConnection _keepAlive = null!;
         private IHost _host = null!;
@@ -48,8 +49,9 @@ namespace BifrostQL.Server.Test.Grpc
 
         private GrpcRealDbHarness(
             string connName, string[] metadataRules, string[] seedSql, GrpcWireOptions grpcOptions,
-            IReadOnlyList<IMetadataSource>? metadataSources)
+            IReadOnlyList<IMetadataSource>? metadataSources, Action<IServiceCollection>? configureServices = null)
         {
+            _configureServices = configureServices;
             _metadataSources = metadataSources ?? Array.Empty<IMetadataSource>();
             _connString = $"Data Source=grpc_{connName};Mode=Memory;Cache=Shared";
             _metadataRules = metadataRules;
@@ -59,11 +61,12 @@ namespace BifrostQL.Server.Test.Grpc
 
         public static async Task<GrpcRealDbHarness> StartAsync(
             string connName, string[] metadataRules, string[] seedSql, GrpcWireOptions? grpcOptions = null,
-            IReadOnlyList<IMetadataSource>? metadataSources = null)
+            IReadOnlyList<IMetadataSource>? metadataSources = null,
+            Action<IServiceCollection>? configureServices = null)
         {
             var options = grpcOptions ?? new GrpcWireOptions();
             options.Endpoint = EndpointPath;
-            var harness = new GrpcRealDbHarness(connName, metadataRules, seedSql, options, metadataSources);
+            var harness = new GrpcRealDbHarness(connName, metadataRules, seedSql, options, metadataSources, configureServices);
             await harness.InitializeAsync();
             return harness;
         }
@@ -91,6 +94,8 @@ namespace BifrostQL.Server.Test.Grpc
                 });
                 o.AddQueryObservers(new IQueryObserver[] { _sqlCapture });
             });
+            // Optional test-specific services (e.g. a decorated executor), after the endpoint registration.
+            _configureServices?.Invoke(builder.Services);
             // Test identity projection (stands in for slice-4 bearer). Registered before
             // AddBifrostGrpc so it wins the TryAdd of the default factory.
             builder.Services.AddSingleton<IBifrostAuthContextFactory, HeaderTestAuthContextFactory>();

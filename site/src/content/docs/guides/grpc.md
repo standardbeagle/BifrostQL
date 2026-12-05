@@ -580,6 +580,7 @@ condition produces the same gRPC status on every RPC.
 | Write to an `operation-id: required` table (gRPC writes cannot carry an [operation id](/BifrostQL/guides/mutations/#operation-ids)) | `FAILED_PRECONDITION` | `OPERATION_ID_REQUIRED: this write requires an operation id.` `OPERATION_ID_UNSUPPORTED` and `OPERATION_ID_ANONYMOUS` map the same way, and `OPERATION_ID_REUSED` maps to `ALREADY_EXISTS`, each with a fixed `<code>: ...` message. |
 | Client cancel | `CANCELLED` | `The call was cancelled.` |
 | Client deadline elapsed | `DEADLINE_EXCEEDED` | `The deadline was exceeded.` |
+| Read overtaken by a [schema reload](/BifrostQL/concepts/schema-generation/) (`SCHEMA_RELOADED`) | `UNAVAILABLE` | `The schema was reloaded while this request ran; send the request again.` Nothing ran; retry the call. `UNAVAILABLE` is the status gRPC retry policies retry; `ABORTED` stays reserved for write conflicts. |
 | Database statement timeout (`STATEMENT_TIMEOUT`) | `DEADLINE_EXCEEDED` | `The database cancelled the statement at its time limit.` The transaction rolls back and the caller may retry. |
 | Internal or unhandled `BifrostExecutionError` fault | `INTERNAL` | `The gRPC request could not be completed.` Full detail is logged server-side only. |
 

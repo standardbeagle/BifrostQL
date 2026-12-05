@@ -31,6 +31,8 @@ On `main` after v0.4.34; not yet on NuGet.
 
 ### Fixed
 
+- **A gRPC read that a schema reload overtook answers `UNAVAILABLE`, not `INTERNAL`.** The core's retryable stale-model refusal reached `GrpcStatusMapper` without a mapping and was answered `INTERNAL`, which client retry policies do not retry. `List` and `Get` now answer `UNAVAILABLE` with "The schema was reloaded while this request ran; send the request again." Nothing ran, so the same call succeeds when sent again. `ABORTED` stays reserved for write conflicts.
+
 - **An LDAP search that a schema reload overtook answers `busy` (51), not `operationsError`.** The core's retryable stale-model refusal fell to the search executor's catch-all, which answered `operationsError` and logged the refusal at Error as a server fault. It now answers `busy` with the diagnostic "The schema was reloaded while this request ran; send the request again." and logs at Debug. Nothing ran, so sending the search again succeeds. `unavailable` (52) was not chosen because it says a subsystem is offline.
 
 - **A pgwire statement that a schema reload overtook answers SQLSTATE `40001`, not `XX000`.** The core's retryable stale-model refusal reached pgwire's error funnel without a mapping, so the client saw `XX000 internal_error`, which reads as a server fault and which drivers do not retry. It now answers `40001` (serialization_failure) with "The schema was reloaded while this request ran; send the request again." Nothing ran and the session stays usable. Npgsql and most ORMs already treat `40001` as transient. `57P01` was not chosen because it tells a driver the connection is ending.

@@ -91,6 +91,14 @@ namespace BifrostQL.Server.Grpc
                         ? new Status(StatusCode.NotFound, RowNotFoundMessage)
                         : new Status(StatusCode.Unimplemented, UnimplementedMethodMessage);
 
+                case BifrostExecutionError stale when stale.ErrorCode == QueryIntentExecutor.StaleModelCode:
+                    // A schema reload overtook the read: nothing ran, and the same call runs on the
+                    // new model. UNAVAILABLE is gRPC's "transient, retry the call" status, the one
+                    // client retry policies retry by default; ABORTED is a concurrency conflict the
+                    // caller resolves by re-reading (CONFLICT, below). Untagged, it fell to
+                    // INTERNAL. The text is the core's fixed, identifier-free one (invariant 3).
+                    return new Status(StatusCode.Unavailable, QueryIntentExecutor.StaleModelMessage);
+
                 case BifrostExecutionError conflict when conflict.ErrorCode == BifrostExecutionError.ConflictCode:
                     // A write that collides with a stored row (unique key) or an operation already in
                     // flight: the caller should re-read and retry, which is ABORTED's contract.

@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 
 namespace BifrostQL.Mcp
@@ -40,9 +41,21 @@ namespace BifrostQL.Mcp
         /// <summary>
         /// Builds the declarative definition plus the parent/child descriptors the tool
         /// uses to reshape the compiled results into the row-context envelope.
+        ///
+        /// <para>Every field comes from the caller's readable projection
+        /// (<paramref name="visible"/>, from <see cref="SchemaReadVisibility.Project"/>): the root
+        /// row selects only readable columns, and a parent or child table the caller cannot read
+        /// is left out, as is one whose key columns it cannot read. Selecting every model column
+        /// refused the whole call as access_denied for a caller denied a single column, and
+        /// including a hidden table either failed the call or named that table.</para>
         /// </summary>
-        internal static Synthesized Build(IDbTable table)
+        internal static Synthesized Build(IDbTable table, IReadOnlyList<VisibleTable> visible)
         {
+            var readable = new Dictionary<IDbTable, VisibleTable>(ReferenceEqualityComparer.Instance);
+            foreach (var v in visible)
+                readable[v.Table] = v;
+            bool Readable(IDbTable t, ColumnDto c) =>
+                readable.TryGetValue(t, out var v) && v.Columns.Any(vc => SameColumn(vc, c));
             var qualifiedName = $"{table.TableSchema}.{table.DbName}";
             var includes = new List<DeclarativeToolInclude>();
             var parents = new List<ParentRelation>();
@@ -54,7 +67,12 @@ namespace BifrostQL.Mcp
             foreach (var (relation, link) in OrderedSingleLinks(table))
             {
                 var parentTable = link.ParentTable;
+                if (!parentTable.KeyColumns.All(c => Readable(parentTable, c))
+                    || !link.ChildIds.All(c => Readable(table, c)))
+                    continue;
                 var displayColumn = SchemaDescriber.DisplayColumn(parentTable);
+                if (displayColumn is not null && !Readable(parentTable, displayColumn))
+                    displayColumn = null;
                 var fields = new List<ColumnDto>(parentTable.KeyColumns);
                 if (displayColumn is not null && fields.All(c => !SameColumn(c, displayColumn)))
                     fields.Add(displayColumn);
@@ -75,12 +93,17 @@ namespace BifrostQL.Mcp
             foreach (var (relation, link) in OrderedMultiLinks(table))
             {
                 var childTable = link.ChildTable;
+                var childFields = QueryToolCompiler.SummaryColumns(childTable)
+                    .Where(c => Readable(childTable, c)).ToList();
+                if (!childTable.KeyColumns.All(c => Readable(childTable, c))
+                    || !link.ChildIds.All(c => Readable(childTable, c)))
+                    continue;
                 var asName = "child__" + relation;
                 includes.Add(new DeclarativeToolInclude
                 {
                     Relation = relation,
                     As = asName,
-                    Fields = QueryToolCompiler.SummaryColumns(childTable).Select(c => c.GraphQlName).ToArray(),
+                    Fields = childFields.Select(c => c.GraphQlName).ToArray(),
                     Limit = ChildSummaryRowCount,
                     Sort = childTable.KeyColumns.FirstOrDefault()?.GraphQlName,
                 });
@@ -99,7 +122,8 @@ namespace BifrostQL.Mcp
                 {
                     Table = qualifiedName,
                     ById = IdParameterName,
-                    Fields = table.Columns.OrderBy(c => c.OrdinalPosition).Select(c => c.GraphQlName).ToArray(),
+                    Fields = table.Columns.OrderBy(c => c.OrdinalPosition)
+                        .Where(c => Readable(table, c)).Select(c => c.GraphQlName).ToArray(),
                 },
                 Include = includes,
             };

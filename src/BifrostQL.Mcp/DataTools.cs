@@ -205,11 +205,6 @@ namespace BifrostQL.Mcp
                 // the cursor's own content).
                 var cursor = QueryCursor.Decode(cursorText);
                 var requestedTable = GetStringArgument(args, "table");
-                if (requestedTable is not null
-                    && !string.Equals(requestedTable, cursor.Table, StringComparison.OrdinalIgnoreCase))
-                    throw new ToolPromptException(
-                        $"page.cursor continues a query on table '{cursor.Table}' but table '{requestedTable}' was requested. " +
-                        "Drop the cursor to start a new query, or drop the table argument to continue.");
 
                 // The cursor is caller-controlled bytes (unsigned base64 JSON), so
                 // EVERY decoded field — table, offset, limit, detail, fields,
@@ -231,15 +226,25 @@ namespace BifrostQL.Mcp
                     validated = ValidateQuery(
                         model, userContext, cursor.Table, cursor.Offset, cursor.Limit, cursor.Detail,
                         cursor.Fields, cursor.Sort, filterElement);
-                    // Server-issued cursors carry the table's exact DbName; a
-                    // casing variant only arises from tampering.
-                    if (!string.Equals(validated.Table.DbName, cursor.Table, StringComparison.Ordinal))
+                    // Server-issued cursors carry the table's exact schema-qualified
+                    // name; a casing variant only arises from tampering.
+                    if (!string.Equals(CursorTableName(validated.Table), cursor.Table, StringComparison.Ordinal))
                         throw new ToolPromptException(QueryCursor.InvalidCursorMessage);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
                     throw new ToolPromptException(QueryCursor.InvalidCursorMessage);
                 }
+
+                // A table named alongside the cursor must be the cursor's table. Compared by
+                // identity, so any accepted spelling of it (bare when unambiguous, qualified,
+                // any case) continues, and another table, including a same-named one in another
+                // schema, is refused.
+                if (requestedTable is not null
+                    && !ReferenceEquals(ResolveVisibleTable(model, userContext, requestedTable).Table, validated.Table))
+                    throw new ToolPromptException(
+                        $"page.cursor continues a query on table '{cursor.Table}' but table '{requestedTable}' was requested. " +
+                        "Drop the cursor to start a new query, or drop the table argument to continue.");
             }
             else
             {
@@ -278,7 +283,7 @@ namespace BifrostQL.Mcp
             {
                 payload["nextCursor"] = new QueryCursor
                 {
-                    Table = validated.Table.DbName,
+                    Table = CursorTableName(validated.Table),
                     Offset = validated.Offset + result.Rows.Count,
                     Limit = validated.Limit,
                     Sort = validated.SortTokens,
@@ -365,8 +370,10 @@ namespace BifrostQL.Mcp
                 ? fieldNames.Select(f => QueryToolCompiler.ResolveColumn(table, f, visibleColumnNames))
                     .DistinctBy(c => c.ColumnName).ToList()
                 : detail == "full"
-                    ? table.Columns.OrderBy(c => c.OrdinalPosition).ToList()
-                    : QueryToolCompiler.SummaryColumns(table);
+                    // The caller's readable projection, not every model column: selecting a
+                    // read-denied column refused the whole call as access_denied.
+                    ? visibleTable.Columns.OrderBy(c => c.OrdinalPosition).ToList()
+                    : QueryToolCompiler.SummaryColumns(table).Where(c => visibleColumnNames.Contains(c.ColumnName)).ToList();
 
             var query = QueryToolCompiler.BuildQuery(table, columns);
             query.Limit = limit;
@@ -380,6 +387,13 @@ namespace BifrostQL.Mcp
 
             return new ValidatedQuery(table, query, offset, limit, detail, fieldNames, sort, filterElement);
         }
+
+        /// <summary>
+        /// The table name a cursor carries: schema-qualified, so it resolves back to exactly the
+        /// table the query read. A bare name is ambiguous once another schema holds a table of
+        /// that name, and the cursor then failed as invalid.
+        /// </summary>
+        private static string CursorTableName(IDbTable table) => MutationIntent.TableNameOf(table);
 
         private static int GetPageLimit(JsonElement? page)
         {
@@ -412,7 +426,8 @@ namespace BifrostQL.Mcp
             // Resolve through the caller's readable projection so a read-denied table is
             // "Unknown table" — its key shape is not disclosed by the prompt below (invariant 4),
             // matching bifrost_describe_table.
-            var table = ResolveVisibleTable(model, userContext, tableName).Table;
+            var visible = SchemaReadVisibility.Project(model, userContext);
+            var table = ResolveVisibleTable(model, visible, tableName).Table;
             var keyColumns = table.KeyColumns.ToList();
             if (keyColumns.Count == 0)
                 throw new ToolPromptException(
@@ -427,7 +442,7 @@ namespace BifrostQL.Mcp
             // declarative compiler → GqlObjectQuery). There is no hand-written query
             // builder here anymore, so the generic tool and declared tools cannot
             // drift. This tool only reshapes the compiled results into its envelope.
-            var synthesized = RowContextDefinitionFactory.Build(table);
+            var synthesized = RowContextDefinitionFactory.Build(table, visible);
             var compiled = DeclarativeQueryToolCompiler.Compile(synthesized.Definition, model, executor, endpoint);
             var idArgument = new Dictionary<string, JsonElement>
             {

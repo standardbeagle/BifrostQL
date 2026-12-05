@@ -294,7 +294,8 @@ public sealed class DeclarativeQueryToolCompilerTests
         var model = Model(withOrders: true);
         var customers = model.GetTableFromDbName("customers");
 
-        var synthesized = RowContextDefinitionFactory.Build(customers);
+        var synthesized = RowContextDefinitionFactory.Build(
+            customers, BifrostQL.Core.Auth.SchemaReadVisibility.Project(model, new Dictionary<string, object?>()));
 
         synthesized.Definition.Root.Table.Should().Be("dbo.customers");
         synthesized.Definition.Root.ById.Should().Be("id");

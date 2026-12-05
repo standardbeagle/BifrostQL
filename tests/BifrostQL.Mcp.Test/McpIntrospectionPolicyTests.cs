@@ -77,6 +77,9 @@ namespace BifrostQL.Mcp.Test
                     ssn TEXT NOT NULL
                 )
                 """,
+                "INSERT INTO customers(id, name) VALUES (1, 'Acme')",
+                "INSERT INTO ledger_entries(id, customer_id, amount) VALUES (1, 1, '9.99')",
+                "INSERT INTO staff(id, name, ssn) VALUES (1, 'Ann', '000-00-0001'), (2, 'Ben', '000-00-0002')",
             })
             {
                 await using var cmd = new SqliteCommand(sql, _keepAlive);
@@ -402,6 +405,76 @@ namespace BifrostQL.Mcp.Test
                 var read = () => client.ReadResourceAsync("bifrost://schema/ledger_entries").AsTask();
                 (await read.Should().ThrowAsync<McpException>())
                     .Which.Message.Should().Contain("Unknown table 'ledger_entries'");
+            });
+        }
+
+        // ---- data tools return the caller's readable columns, never a denial or a denied value ----
+
+        // detail=full and bifrost_row_context selected every model column, so a caller allowed to
+        // read staff but not staff.ssn got access_denied for the whole call. They now select the
+        // caller's readable projection: the allowed columns come back and ssn never does.
+        [Fact]
+        public async Task Anonymous_QueryDetailFull_ReturnsTheReadableColumns_WithoutTheDeniedOne()
+        {
+            await WithClientAsync(AnonymousProvider(), async client =>
+            {
+                var result = await CallAsync(client, "bifrost_query",
+                    new Dictionary<string, object?> { ["table"] = "staff", ["detail"] = "full" });
+
+                result.IsError.Should().NotBe(true, result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
+                var rows = result.StructuredContent!.Value.GetProperty("rows").EnumerateArray().ToList();
+                rows.Should().HaveCount(2);
+                rows.Select(r => r.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray())
+                    .Should().AllSatisfy(names => names.Should().Equal("id", "name"));
+                result.StructuredContent!.Value.GetRawText().Should().NotContain("000-00-");
+            });
+        }
+
+        [Fact]
+        public async Task Admin_QueryDetailFull_StillReturnsEveryColumn()
+        {
+            await WithClientAsync(RoleProvider("admin"), async client =>
+            {
+                var result = await CallAsync(client, "bifrost_query",
+                    new Dictionary<string, object?> { ["table"] = "staff", ["detail"] = "full" });
+
+                result.IsError.Should().NotBe(true);
+                result.StructuredContent!.Value.GetProperty("rows")[0].TryGetProperty("ssn", out _).Should().BeTrue();
+            });
+        }
+
+        [Fact]
+        public async Task Anonymous_RowContext_ReturnsTheReadableColumns_AndNoHiddenTable()
+        {
+            await WithClientAsync(AnonymousProvider(), async client =>
+            {
+                var staff = await CallAsync(client, "bifrost_row_context",
+                    new Dictionary<string, object?> { ["table"] = "staff", ["id"] = 1 });
+                staff.IsError.Should().NotBe(true, staff.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
+                var row = staff.StructuredContent!.Value.GetProperty("row");
+                row.EnumerateObject().Select(p => p.Name).OrderBy(n => n).Should().Equal("id", "name");
+                staff.StructuredContent!.Value.GetRawText().Should().NotContain("000-00-");
+
+                // customers is readable; its only child, ledger_entries, is not. The child summary
+                // must be left out rather than fail the call or name the hidden table.
+                var customer = await CallAsync(client, "bifrost_row_context",
+                    new Dictionary<string, object?> { ["table"] = "customers", ["id"] = 1 });
+                customer.IsError.Should().NotBe(true, customer.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
+                customer.StructuredContent!.Value.GetProperty("row").GetProperty("name").GetString().Should().Be("Acme");
+                customer.StructuredContent!.Value.GetRawText().Should().NotContain("ledger_entries");
+            });
+        }
+
+        [Fact]
+        public async Task Admin_RowContext_StillSummarisesTheChildTable()
+        {
+            await WithClientAsync(RoleProvider("admin"), async client =>
+            {
+                var customer = await CallAsync(client, "bifrost_row_context",
+                    new Dictionary<string, object?> { ["table"] = "customers", ["id"] = 1 });
+                customer.IsError.Should().NotBe(true, customer.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
+                customer.StructuredContent!.Value.GetProperty("children").EnumerateArray()
+                    .Select(c => c.GetProperty("table").GetString()).Should().Contain("ledger_entries");
             });
         }
 

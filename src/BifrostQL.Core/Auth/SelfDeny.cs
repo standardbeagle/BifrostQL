@@ -8,9 +8,21 @@ namespace BifrostQL.Core.Auth;
 /// One <c>policy-self-deny</c> rule bound to the caller: the table's self column and the
 /// caller's user id, coerced to that column's type. Built by
 /// <see cref="Modules.PolicyMutationTransformer"/> for an update that writes a self-deny
-/// column, enforced by <see cref="Modules.SelfDenyGuard"/>.
+/// column or the self column, enforced by <see cref="Modules.SelfDenyGuard"/>.
+/// <para><see cref="JudgesStoredRow"/>: the update writes a self-deny column, so the stored row
+/// must not be the caller's own. <see cref="JudgesNewOwner"/>: the update writes the self column
+/// itself, so the value it writes must not be the caller's id. Without the second half a caller
+/// could set a row's denied fields while it belonged to nobody (or give their own row away
+/// first) and then bind it to themselves.</para>
 /// </summary>
-internal sealed record SelfDenyRule(ColumnDto Column, object UserId);
+internal sealed record SelfDenyRule(ColumnDto Column, object UserId)
+{
+    /// <summary>The update writes a self-deny column: the stored row must not be the caller's own.</summary>
+    public bool JudgesStoredRow { get; init; } = true;
+
+    /// <summary>The update writes the (non-key) self column: its new value must not be the caller's id.</summary>
+    public bool JudgesNewOwner { get; init; }
+}
 
 /// <summary>
 /// The SQL <c>policy-self-deny</c> compiles to. The one builder: the update's WHERE, the
@@ -37,6 +49,44 @@ internal static class SelfDeny
         var param = parameters.AddParameter(userId);
         var placeholder = DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.DataType, userId);
         return $"({columnRef} IS NULL OR {columnRef} <> {placeholder})";
+    }
+
+    /// <summary>
+    /// The predicate an update carries for <paramref name="rule"/>: "not the caller's own row"
+    /// over the stored row when the update writes a self-deny column, and "the self column's new
+    /// value is not the caller's id" when it writes the self column (a NULL new value is
+    /// nobody's). The new value is a bound parameter compared in SQL, so it follows the column's
+    /// collation exactly as the stored-row comparison does.
+    /// </summary>
+    public static string RenderUpdatePredicate(
+        SelfDenyRule rule, IReadOnlyDictionary<string, object?> data, ISqlDialect dialect, SqlParameterCollection parameters)
+    {
+        var parts = new List<string>(2);
+        if (rule.JudgesStoredRow)
+            parts.Add(RenderNotOwnRow(rule.Column, rule.UserId, dialect, parameters));
+        if (rule.JudgesNewOwner && TryGetValue(data, rule.Column.DbName, out var value) && value is not null)
+        {
+            var newValue = parameters.AddParameter(value);
+            var uid = parameters.AddParameter(rule.UserId);
+            parts.Add($"({DbParameterBinder.ComparisonPlaceholder(dialect, newValue.Name, rule.Column.DataType, value)} <> " +
+                      $"{DbParameterBinder.ComparisonPlaceholder(dialect, uid.Name, rule.Column.DataType, rule.UserId)})");
+        }
+        return parts.Count == 0 ? "1 = 1" : string.Join(" AND ", parts);
+    }
+
+    /// <summary>True when <paramref name="data"/> writes <paramref name="column"/> (names compare case-insensitively).</summary>
+    internal static bool TryGetValue(IReadOnlyDictionary<string, object?> data, string column, out object? value)
+    {
+        foreach (var (key, v) in data)
+        {
+            if (string.Equals(key, column, StringComparison.OrdinalIgnoreCase))
+            {
+                value = v;
+                return true;
+            }
+        }
+        value = null;
+        return false;
     }
 
     /// <summary>

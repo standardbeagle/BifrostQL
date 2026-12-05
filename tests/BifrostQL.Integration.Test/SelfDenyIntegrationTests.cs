@@ -104,7 +104,21 @@ public sealed class SelfDenyIntegrationTests
         // A NULL self column is nobody's own row: the write lands.
         var unclaimed = await Run("mutation { people(update: { id: 3, access_level: \"admin\", version: 1 }) }");
         unclaimed.TryGetProperty("errors", out _).Should().BeFalse(unclaimed.GetRawText());
-        var bob = await Run("mutation { people(update: { id: 2, access_level: \"admin\", version: 1 }) }");
+
+        // ...but ann may not then take that row over: writing the self column to her own subject
+        // would leave her owning a row whose access_level she just chose.
+        var claim = await Run("mutation { people(update: { id: 3, auth_subject: \"ann\", version: 2 }) }");
+        Code(claim).Should().Be(BifrostExecutionError.AccessDeniedCode, claim.GetRawText());
+        claim.GetProperty("errors")[0].GetProperty("message").GetString()
+            .Should().Be("The caller may not change these fields on their own row.");
+        Convert.ToInt32(await host.ScalarAsync("SELECT COUNT(*) FROM people WHERE auth_subject = 'ann' AND account_id = 'acct-a'"))
+            .Should().Be(1);
+        // Control: binding the row to someone else is an ordinary update.
+        var assign = await Run("mutation { people(update: { id: 3, auth_subject: \"carol\", version: 2 }) }");
+        assign.TryGetProperty("errors", out _).Should().BeFalse(assign.GetRawText());
+        (await host.ScalarAsync("SELECT auth_subject FROM people WHERE id = 3")).Should().Be("carol");
+
+        var bob =await Run("mutation { people(update: { id: 2, access_level: \"admin\", version: 1 }) }");
         bob.TryGetProperty("errors", out _).Should().BeFalse(bob.GetRawText());
 
         // A stale token on a row the caller may write still answers CONFLICT.

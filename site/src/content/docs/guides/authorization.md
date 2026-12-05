@@ -297,7 +297,11 @@ that column to the caller's fixed `user_id` user-context key. That context key
 is not `user-audit-key`, which identifies the audit claim used for
 created-by/updated-by stamps. The admin bypass is not consulted for this rule
 because allowing an administrator to change their own permissions would defeat
-the self-protection decision. A caller with no `user_id` in context is refused
+the self-protection decision. An update that writes the self column itself to the
+caller's own user id is refused the same way, so a caller cannot set a denied field
+on someone else's (or nobody's) row and then take the row over, or give their own
+row away and take it back. Writing the self column to another id, or to `NULL`, is
+an ordinary update. A caller with no `user_id` in context is refused
 with the same generic message as a missing row-scope value. Inserts and deletes
 are unaffected: there is no existing row to protect.
 

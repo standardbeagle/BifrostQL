@@ -639,7 +639,9 @@ namespace BifrostQL.Core.Model
             /// Table-level comma-separated list of columns a caller may not change on their own
             /// row: an update that writes any listed column on a row whose <see cref="SelfColumn"/>
             /// equals the caller's <c>user_id</c> is refused with an access-denied error. A row whose
-            /// <see cref="SelfColumn"/> is null is no one's own row.
+            /// <see cref="SelfColumn"/> is null is no one's own row. An update that sets the
+            /// <see cref="SelfColumn"/> itself to the caller's <c>user_id</c> is refused too, so a
+            /// caller cannot take over a row whose listed columns they just changed.
             /// <para>
             /// Example: <c>"dbo.users { policy-actions: read,update; policy-self-deny: role_id; policy-self-column: id }"</c>.
             /// Applies to update only (create and delete are unaffected), to every caller including

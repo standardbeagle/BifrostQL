@@ -100,10 +100,19 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         // bypass is deliberately not consulted here. A missing user id fails closed with the
         // same generic message the row-scope compiler uses, so the two paths are
         // indistinguishable to a probing caller.
+        // An update that writes the self column itself (when it is not a key, which an update
+        // cannot change) is held to the rule too: binding a row to the caller would hand them a
+        // row whose denied fields they set while it was nobody's, or after giving their own away.
         SelfDenyRule? selfDeny = null;
-        if (mutationType == MutationType.Update && data.Keys.Any(policy.SelfDenyColumns.Contains))
+        var writesDenied = data.Keys.Any(policy.SelfDenyColumns.Contains);
+        var writesSelfColumn = policy.SelfDenyColumns.Count > 0
+            && data.Keys.Any(k => string.Equals(k, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
+            && !table.KeyColumns.Any(k => string.Equals(k.ColumnName, policy.SelfColumn, StringComparison.OrdinalIgnoreCase));
+        if (mutationType == MutationType.Update && (writesDenied || writesSelfColumn))
         {
             selfDeny = SelfDeny.For(context.Model, table, policy, context.UserContext, out var missingUserId);
+            if (selfDeny is not null)
+                selfDeny = selfDeny with { JudgesStoredRow = writesDenied, JudgesNewOwner = writesSelfColumn };
             if (missingUserId)
             {
                 return new MutationTransformResult

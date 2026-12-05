@@ -9,7 +9,8 @@ namespace BifrostQL.Core.Modules;
 /// Enforces <c>policy-self-deny</c> on one update, run by
 /// <see cref="MutationTransformersWrap.TransformAsync"/> after the transformer chain with the
 /// rule <see cref="PolicyMutationTransformer"/> bound to the caller. The update's WHERE gets
-/// "not the caller's own row" (<see cref="SelfDeny.RenderNotOwnRow"/>), and when the update
+/// "not the caller's own row", plus "not moved onto the caller" when the update writes the self
+/// column (<see cref="SelfDeny.RenderUpdatePredicate"/>), and when the update
 /// names its full key a locked probe reads the row under every other filter on the write: the
 /// caller's own row is refused <c>ACCESS_DENIED</c> rather than left to read as a zero-row write
 /// (which, on a <c>concurrency-token</c> table, answered a misleading CONFLICT). A key that
@@ -31,11 +32,11 @@ internal static class SelfDenyGuard
         var filter = TableFilter.MutationPredicate((dialect, parameters) =>
         {
             var before = parameters.Parameters.Count;
-            var sql = SelfDeny.RenderNotOwnRow(rule.Column, rule.UserId, dialect, parameters);
+            var sql = SelfDeny.RenderUpdatePredicate(rule, data, dialect, parameters);
             return new ParameterizedSql(sql, parameters.Parameters.Skip(before).ToList());
         });
         var notOwnRow = await KeyedRowProbe.EvaluateAsync(table, data, priorScope, context,
-            (dialect, parameters) => SelfDeny.RenderNotOwnRow(rule.Column, rule.UserId, dialect, parameters));
+            (dialect, parameters) => SelfDeny.RenderUpdatePredicate(rule, data, dialect, parameters));
         return new Outcome(filter, Denied: notOwnRow == false);
     }
 }

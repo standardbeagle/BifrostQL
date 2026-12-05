@@ -83,6 +83,46 @@ public sealed class SelfDenyExecutionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ClaimingARowByWritingTheSelfColumn_IsAccessDenied()
+    {
+        // The self column (owner_id) is not a key and not listed in policy-self-deny. Row 3
+        // belongs to nobody, so its permission_profile_id is writable; binding it to the caller
+        // in the same update would hand the caller a row whose denied field they just chose.
+        var claim = await ExecuteAsync(
+            "mutation { owned(update: { id: 3, owner_id: 1, permission_profile_id: 9 }) }", "1", "member");
+
+        claim.Errors.Should().ContainSingle().Which.Message.Should().Be(SelfDeny.DeniedMessage);
+        claim.Errors![0].Code.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await ScalarAsync("SELECT owner_id FROM owned WHERE id = 3")).Should().BeEmpty();
+        (await ScalarAsync("SELECT permission_profile_id FROM owned WHERE id = 3")).Should().Be("1");
+    }
+
+    [Fact]
+    public async Task UnbindEditRebindOfTheCallersOwnRow_NeverLeavesTheCallerWithAChangedDeniedField()
+    {
+        // The three-step route around the rule: give the own row away (owner_id is not a listed
+        // column), change the denied field while the row is nobody's, then take it back.
+        await ExecuteAsync("mutation { owned(update: { id: 1, owner_id: null }) }", "1", "member");
+        await ExecuteAsync("mutation { owned(update: { id: 1, permission_profile_id: 9 }) }", "1", "member");
+        var rebind = await ExecuteAsync("mutation { owned(update: { id: 1, owner_id: 1 }) }", "1", "member");
+
+        rebind.Errors.Should().ContainSingle().Which.Code.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await ScalarAsync("SELECT COUNT(*) FROM owned WHERE owner_id = 1 AND permission_profile_id = 9")).Should().Be("0");
+    }
+
+    [Fact]
+    public async Task AssigningARowToSomeoneElse_Persists()
+    {
+        // Control: writing the self column to another person's id is an ordinary update.
+        var result = await ExecuteAsync(
+            "mutation { owned(update: { id: 3, owner_id: 2, permission_profile_id: 9 }) }", "1", "member");
+
+        result.Errors.Should().BeNullOrEmpty();
+        (await ScalarAsync("SELECT owner_id FROM owned WHERE id = 3")).Should().Be("2");
+        (await ScalarAsync("SELECT permission_profile_id FROM owned WHERE id = 3")).Should().Be("9");
+    }
+
+    [Fact]
     public async Task AdminUpdatingColleaguePermissionProfile_Persists()
     {
         var result = await ExecuteAsync("mutation { users(update: { id: 2, permission_profile_id: 9 }) }", "1", "admin");

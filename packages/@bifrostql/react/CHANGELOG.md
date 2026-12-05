@@ -55,8 +55,35 @@ the call-site update it requires.
 - **`SearchState` has `truncated` and `viaError`.** Code that builds a
   `SearchState` by hand must add them.
 - **`FieldValidationError.code` is `ValidationErrorCode | string`.** A server refusal tied to a field carries the server's code (`CONFLICT`, `FOREIGN_KEY_VIOLATION`, …). Code that assigns `code` to a `ValidationErrorCode` variable needs a narrowing check.
+- **`usePolicy(table)` and write `validate` read from `useDbSchema()`'s
+  model when it is cached for the same identity.** Instead of the per-table
+  `query Policy($table)` document, `usePolicy(table)` then takes the table
+  from the full model and sends one `query Policy { _grants }` read (shared
+  with `usePolicy()`); a write's `validate: { table }` takes the rules from
+  the model and sends nothing. Its `refresh()` then also re-reads the full
+  model and the grants. Without `useDbSchema()` on the page nothing changes.
+  No call-site change; a test double that answers only the per-table
+  document must also answer `query DbSchema` and `query Policy { _grants }`
+  when the page uses `useDbSchema()`.
 
 ### Added
+
+- **`useDbSchema({ identity?, enabled? })`** reads the caller's full
+  `_dbSchema` model and `_maxQueryRows` in one request and returns
+  `{ tables, maxQueryRows, findTable, isLoading, isError, error, refresh }`,
+  with `tables` typed as `DbSchemaTable[]` from `@bifrostql/types`: columns
+  (types, nullability, key and identity flags, validation rules,
+  `readable`/`writable`), single and multi joins with source and
+  destination columns, many-to-many links, indexes, metadata, `labelColumn`,
+  `schema` and `allowedActions`. Cached per identity with no expiry, and
+  shared with `usePolicy(table)` and write validation, so a page using them
+  together sends one `_dbSchema` request. `maxQueryRows` is `undefined` when
+  the answer does not carry it. `_grants` is not selected, so the read also
+  works on a schema-field server.
+- **`@bifrostql/types`: `DbSchemaTable`** and its parts `DbSchemaColumn`,
+  `DbSchemaJoin`, `DbSchemaManyToManyJoin`, `DbSchemaIndex` and
+  `DbSchemaMetadataEntry`, typed field by field from the server's
+  `dbTableSchema` SDL (`primaryKeys` nullable; `min`/`max`/`step` strings).
 
 - **Search through a to-one link.** A `searchFields` entry `link.column`
   (`['name', 'code', 'clients.name']`) matches the parent's column and is

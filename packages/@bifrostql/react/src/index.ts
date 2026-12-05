@@ -45,6 +45,7 @@ export type {
 export {
   useBifrost,
   usePolicy,
+  useDbSchema,
   useBifrostQuery,
   useBifrostMutation,
   useBifrostInfinite,
@@ -58,6 +59,8 @@ export type {
   UseBifrostOptions,
   UsePolicyOptions,
   UsePolicyResult,
+  UseDbSchemaOptions,
+  UseDbSchemaResult,
   UseBifrostQueryOptions,
   UseBifrostMutationOptions,
   MutationValidation,

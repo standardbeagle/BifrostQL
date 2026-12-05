@@ -1,8 +1,15 @@
-import { useBifrost } from './use-bifrost';
-import type { GrantsProjection } from '@bifrostql/types';
+import { useContext } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { BifrostContext } from '../components/bifrost-provider';
 import {
-  TABLE_SCHEMA_QUERY,
+  GRANTS_QUERY,
+  fetchTableSchema,
+  grantsQueryKey,
+  markTableSchemaSourcesStale,
   rulesFromSchema,
+  runSchemaQuery,
+  tableSchemaQueryKey,
+  type GrantsQueryData,
   type TableSchemaQueryData,
 } from '../utils/table-schema';
 import type { TableRules } from '../utils/validation';
@@ -49,13 +56,6 @@ export interface UsePolicyResult {
   refresh: () => void;
 }
 
-/** Wire shape of the grants-only policy query. */
-interface GrantsQueryData {
-  _grants: GrantsProjection;
-}
-
-const GRANTS_QUERY = 'query Policy { _grants }';
-
 /**
  * Reads the server-resolved policy projection for the current identity: the
  * caller's `_grants`, and — when a table is named — that table's
@@ -71,6 +71,10 @@ const GRANTS_QUERY = 'query Policy { _grants }';
  * fetch again. `@bifrostql/app-shell` wraps this hook with the session's
  * identity; other hosts pass their own.
  *
+ * When `useDbSchema()` holds the full model for the same identity, the
+ * table's answer is taken from it (plus one `_grants` read shared with
+ * `usePolicy()`), so a page with both sends one `_dbSchema` request.
+ *
  * Must be used within a `BifrostProvider`.
  *
  * @param tableGraphQlName - GraphQL table name as `_dbSchema(graphQlName:)`
@@ -81,12 +85,34 @@ export function usePolicy(
   tableGraphQlName?: string,
   options: UsePolicyOptions = {},
 ): UsePolicyResult {
-  const { identity, enabled } = options;
-  const result = useBifrost<TableSchemaQueryData | GrantsQueryData>(
-    tableGraphQlName ? TABLE_SCHEMA_QUERY : GRANTS_QUERY,
-    tableGraphQlName ? { table: tableGraphQlName } : undefined,
-    { queryKeySuffix: identity ?? '', staleTime: Infinity, enabled },
-  );
+  const config = useContext(BifrostContext);
+  if (!config) {
+    throw new Error('useBifrost must be used within a BifrostProvider');
+  }
+  const { identity, enabled = true } = options;
+  const queryClient = useQueryClient();
+  const result = useQuery<TableSchemaQueryData | GrantsQueryData>({
+    queryKey: tableGraphQlName
+      ? tableSchemaQueryKey(config.endpoint, tableGraphQlName, identity)
+      : grantsQueryKey(config.endpoint, identity),
+    queryFn: ({ signal }) =>
+      tableGraphQlName
+        ? fetchTableSchema(
+            queryClient,
+            config,
+            tableGraphQlName,
+            identity,
+            signal,
+          )
+        : runSchemaQuery<GrantsQueryData>(
+            config,
+            GRANTS_QUERY,
+            undefined,
+            signal,
+          ),
+    staleTime: Infinity,
+    enabled,
+  });
   const schema = tableGraphQlName
     ? (result.data as TableSchemaQueryData | undefined)
     : undefined;
@@ -103,6 +129,14 @@ export function usePolicy(
     isLoading: result.isLoading,
     isError: result.isError,
     error: result.error,
-    refresh: () => void result.refetch(),
+    refresh: () => {
+      if (!tableGraphQlName) {
+        void result.refetch();
+        return;
+      }
+      void markTableSchemaSourcesStale(queryClient, config, identity).then(() =>
+        result.refetch(),
+      );
+    },
   };
 }

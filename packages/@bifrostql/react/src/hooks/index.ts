@@ -2,6 +2,8 @@ export { useBifrost } from './use-bifrost';
 export type { UseBifrostOptions } from './use-bifrost';
 export { usePolicy } from './use-policy';
 export type { UsePolicyOptions, UsePolicyResult } from './use-policy';
+export { useDbSchema } from './use-db-schema';
+export type { UseDbSchemaOptions, UseDbSchemaResult } from './use-db-schema';
 export { useBifrostQuery } from './use-bifrost-query';
 export type { UseBifrostQueryOptions } from './use-bifrost-query';
 export { useBifrostMutation } from './use-bifrost-mutation';

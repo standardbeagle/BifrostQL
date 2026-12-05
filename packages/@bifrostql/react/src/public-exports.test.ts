@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as publicApi from './index';
+import { useDbSchema } from './hooks/use-db-schema';
 
 describe('public export helpers', () => {
   afterEach(() => {
@@ -15,6 +16,10 @@ describe('public export helpers', () => {
         ['Name', 'Total'],
       ),
     ).toBe('Name,Total\n"Ann, Jr",-5');
+  });
+
+  it('exports useDbSchema, the hook use-db-schema defines', () => {
+    expect(publicApi.useDbSchema).toBe(useDbSchema);
   });
 
   it('exports neutralizeFormula', () => {

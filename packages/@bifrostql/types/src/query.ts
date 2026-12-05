@@ -53,6 +53,18 @@ export interface FieldFilter {
   _starts_with?: string;
   /** String ends with the given suffix (case-sensitive). */
   _ends_with?: string;
+  /** String does not start with the given prefix (case-sensitive). */
+  _nstarts_with?: string;
+  /** String does not end with the given suffix (case-sensitive). */
+  _nends_with?: string;
+  /**
+   * SQL `LIKE` pattern, passed to the server as written: `%` matches any run of
+   * characters, `_` any one character. Case sensitivity and escaping follow the
+   * database (PostgreSQL: case-sensitive, a backslash escapes).
+   */
+  _like?: string;
+  /** Negated {@link FieldFilter._like}. */
+  _nlike?: string;
   /** String contains the given substring, ignoring case (ILIKE on PostgreSQL, LOWER() on the others). */
   _icontains?: string;
   /** String starts with the given prefix, ignoring case. */
@@ -61,6 +73,8 @@ export interface FieldFilter {
   _iends_with?: string;
   /** Value is between the two given bounds (inclusive). Translated to `_gte` + `_lte`. */
   _between?: [string | number, string | number];
+  /** Value is outside the two given bounds (`NOT BETWEEN`); a null value matches neither. */
+  _nbetween?: [string | number, string | number];
   /** Value is null. */
   _null?: boolean;
   /** Value is not null. */

@@ -158,6 +158,10 @@ the call-site update it requires.
 
 ### Fixed
 
+- **Client-side filtering applies `_nstarts_with`, `_nends_with`,
+  `_nbetween`, `_like` and `_nlike`, and throws on an operator it cannot
+  evaluate** instead of matching every row. `@bifrostql/types` declares the
+  five operators on `FieldFilter`.
 - **Client-side sorting orders a dotted column.** With `clientSideSort`, a
   sort on `client.name` read `row['client.name']` and left the rows in
   arrival order; it now reads through the related object.

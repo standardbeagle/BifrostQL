@@ -148,6 +148,33 @@ export function clientSortRows<T>(
   return sorted;
 }
 
+/**
+ * A `_like` pattern as a regular expression: `%` is any run of characters,
+ * `_` any one character, a backslash makes the next character literal
+ * (PostgreSQL's default escape), and the match is case-sensitive.
+ */
+function likeMatcher(pattern: unknown): RegExp {
+  const text = String(pattern);
+  let source = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\' && i + 1 < text.length) {
+      source += escapeRegExp(text[++i]);
+    } else if (ch === '%') {
+      source += '[\\s\\S]*';
+    } else if (ch === '_') {
+      source += '[\\s\\S]';
+    } else {
+      source += escapeRegExp(ch);
+    }
+  }
+  return new RegExp(`^${source}$`);
+}
+
+function escapeRegExp(ch: string): string {
+  return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function matchesFieldFilter(
   value: unknown,
   filter: FieldFilter,
@@ -210,6 +237,22 @@ export function matchesFieldFilter(
         if (typeof value !== 'string' || !value.endsWith(expected as string))
           return false;
         break;
+      case '_nstarts_with':
+        if (typeof value !== 'string' || value.startsWith(expected as string))
+          return false;
+        break;
+      case '_nends_with':
+        if (typeof value !== 'string' || value.endsWith(expected as string))
+          return false;
+        break;
+      case '_like':
+        if (typeof value !== 'string' || !likeMatcher(expected).test(value))
+          return false;
+        break;
+      case '_nlike':
+        if (typeof value !== 'string' || likeMatcher(expected).test(value))
+          return false;
+        break;
       // The case-insensitive family the server answers with ILIKE / LOWER().
       case '_icontains':
         if (
@@ -239,6 +282,17 @@ export function matchesFieldFilter(
           if ((value as number) > (expected[1] as number)) return false;
         }
         break;
+      case '_nbetween':
+        // NOT BETWEEN: a NULL cell is neither inside nor outside.
+        if (value === null || value === undefined) return false;
+        if (Array.isArray(expected) && expected.length === 2) {
+          if (
+            (value as number) >= (expected[0] as number) &&
+            (value as number) <= (expected[1] as number)
+          )
+            return false;
+        }
+        break;
       case '_null':
         if (expected === true && value !== null && value !== undefined)
           return false;
@@ -251,6 +305,12 @@ export function matchesFieldFilter(
         if (expected === false && value !== null && value !== undefined)
           return false;
         break;
+      default:
+        // An operator this switch cannot evaluate must not match every row:
+        // a new server operator would silently switch client filtering off.
+        throw new Error(
+          `Client-side filtering does not support the filter operator ${op}.`,
+        );
     }
   }
   return true;

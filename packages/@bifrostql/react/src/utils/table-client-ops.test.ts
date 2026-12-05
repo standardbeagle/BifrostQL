@@ -169,6 +169,44 @@ describe('matchesFieldFilter: operators the schema accepts', () => {
     expect(matchesFieldFilter(null, { _icontains: 'x' })).toBe(false);
   });
 
+  it('applies the negated prefix and suffix operators', () => {
+    expect(matchesFieldFilter('Smith', { _nstarts_with: 'Sm' })).toBe(false);
+    expect(matchesFieldFilter('Jones', { _nstarts_with: 'Sm' })).toBe(true);
+    expect(matchesFieldFilter('Smith', { _nends_with: 'th' })).toBe(false);
+    expect(matchesFieldFilter('Jones', { _nends_with: 'th' })).toBe(true);
+    // NOT LIKE on the server: a NULL cell matches neither form.
+    expect(matchesFieldFilter(null, { _nstarts_with: 'Sm' })).toBe(false);
+  });
+
+  it('applies _nbetween as NOT BETWEEN', () => {
+    expect(matchesFieldFilter(5, { _nbetween: [1, 10] })).toBe(false);
+    expect(matchesFieldFilter(10, { _nbetween: [1, 10] })).toBe(false);
+    expect(matchesFieldFilter(50, { _nbetween: [1, 10] })).toBe(true);
+    expect(matchesFieldFilter(0, { _nbetween: [1, 10] })).toBe(true);
+    expect(matchesFieldFilter(null, { _nbetween: [1, 10] })).toBe(false);
+  });
+
+  it('applies _like and _nlike patterns', () => {
+    expect(matchesFieldFilter('Smith', { _like: 'Sm%' })).toBe(true);
+    expect(matchesFieldFilter('Smith', { _like: 'S_ith' })).toBe(true);
+    expect(matchesFieldFilter('Smith', { _like: 'S_th' })).toBe(false);
+    expect(matchesFieldFilter('Smith', { _like: 'sm%' })).toBe(false);
+    expect(matchesFieldFilter('Smith', { _like: 'mit' })).toBe(false);
+    expect(matchesFieldFilter('a.c', { _like: 'a.c' })).toBe(true);
+    expect(matchesFieldFilter('abc', { _like: 'a.c' })).toBe(false);
+    expect(matchesFieldFilter('100%', { _like: '100\\%' })).toBe(true);
+    expect(matchesFieldFilter('1000', { _like: '100\\%' })).toBe(false);
+    expect(matchesFieldFilter('Smith', { _nlike: 'Sm%' })).toBe(false);
+    expect(matchesFieldFilter('Jones', { _nlike: 'Sm%' })).toBe(true);
+    expect(matchesFieldFilter(null, { _nlike: 'Sm%' })).toBe(false);
+  });
+
+  it('refuses an operator it cannot evaluate instead of matching every row', () => {
+    expect(() =>
+      matchesFieldFilter('Smith', { _sounds_like: 'Smyth' } as never),
+    ).toThrow(/_sounds_like/);
+  });
+
   it('filters rows by _icontains instead of keeping every row', () => {
     const rows = [{ name: 'Smith' }, { name: 'Jones' }];
     expect(

@@ -38,10 +38,6 @@ public sealed partial class PostgresMuseum
 {
     public override IReadOnlyList<KnownBug> KnownBugs =>
     [
-        new("pg-typed-text-write",
-            "PostgreSQL: a GraphQL write to an xml, enum or point column binds text without a cast and fails DATABASE_ERROR (\"column is of type xml but expression is of type text\")",
-            ["write"],
-            [("write", "*", "c_xml"), ("write", "*", "c_mood"), ("write", "*", "c_point")]),
         new("pg-composite-insert",
             "PostgreSQL: an insert into a composite-key table with no sequence (uuid+timestamp, numeric+varchar) fails DATABASE_ERROR: the dialect reads the new key with lastval(), undefined in the session",
             ["write"],

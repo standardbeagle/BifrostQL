@@ -169,7 +169,12 @@ public sealed class PostgresDialect : StandardConcatDialectBase
             or "boolean" or "bool"
             or "smallint" or "integer" or "int" or "int2" or "int4" or "int8" or "bigint"
             or "numeric" or "decimal" or "real" or "double precision" or "float4" or "float8"
-             or "money" or "bytea" or "inet" or "cidr" or "macaddr"
+             or "money" or "bytea" or "inet" or "cidr" or "macaddr" or "macaddr8"
+            // Text-input types with no implicit cast from a text parameter: a write of the
+            // client's string failed "column is of type xml but expression is of type text".
+            // (Not bit: information_schema reports bit(n) as "bit", and $1::bit is bit(1).)
+            or "xml" or "point" or "line" or "lseg" or "box" or "path" or "polygon" or "circle"
+            or "bit varying" or "varbit" or "tsvector" or "tsquery"
         || IsKnownArrayType(normalizedType);
 
     private static bool IsKnownArrayType(string type) => type switch

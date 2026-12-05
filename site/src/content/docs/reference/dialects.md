@@ -206,7 +206,7 @@ the schema gets the same model as the owner, including composite key order.
 
 ### PostgreSQL key and filter value coercion
 
-On PostgreSQL, a text-bound parameter is explicitly cast (`@p::<type>`) for column types in the dialect's cast allow-list (`uuid`, temporal types, `json`/`jsonb`, `boolean`, integers, `numeric`/`decimal`, `real`/`double precision`, `money`, `bytea`, `inet`/`cidr`/`macaddr`, and resolved scalar arrays). Any other value binds bare:
+On PostgreSQL, a text-bound parameter is explicitly cast (`@p::<type>`) for column types in the dialect's cast allow-list (`uuid`, temporal types, `json`/`jsonb`, `boolean`, integers, `numeric`/`decimal`, `real`/`double precision`, `money`, `bytea`, `inet`/`cidr`/`macaddr`/`macaddr8`, `xml`, the geometric types (`point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`), `bit varying`, `tsvector`/`tsquery`, and resolved scalar arrays; `bit(n)` binds bare, because a cast to `bit` would be `bit(1)`). Any other value binds bare:
 
 | Value sent | Column type | Result |
 |------------|-------------|--------|

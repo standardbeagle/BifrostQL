@@ -22,6 +22,12 @@ public sealed class FilterParameterCastTests
     [InlineData("jsonb", "@p0::jsonb")]
     [InlineData("numeric", "@p0::numeric")]
     [InlineData("boolean", "@p0::boolean")]
+    // Text-input types PostgreSQL will not assign from a text parameter (TypeMuseum: an xml or
+    // point write failed "column is of type xml but expression is of type text").
+    [InlineData("xml", "@p0::xml")]
+    [InlineData("point", "@p0::point")]
+    [InlineData("box", "@p0::box")]
+    [InlineData("tsvector", "@p0::tsvector")]
     public void Postgres_CastParameterReference_CastsNonStringTypes(string dataType, string expected)
     {
         PostgresDialect.Instance.CastParameterReference("@p0", dataType).Should().Be(expected);
@@ -37,6 +43,8 @@ public sealed class FilterParameterCastTests
     // string filter. Unknown type names must stay bare.
     [InlineData("nvarchar")]
     [InlineData("nchar")]
+    // information_schema names bit(n) "bit"; $1::bit would be bit(1) and refuse a longer value.
+    [InlineData("bit")]
     public void Postgres_CastParameterReference_LeavesUncastableBare(string dataType)
     {
         PostgresDialect.Instance.CastParameterReference("@p0", dataType).Should().Be("@p0");

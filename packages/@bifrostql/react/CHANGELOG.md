@@ -91,6 +91,13 @@ the call-site update it requires.
   No call-site change; a test double that answers only the per-table
   document must also answer `query DbSchema` and `query Policy { _grants }`
   when the page uses `useDbSchema()`.
+- **`useBifrostTable` keeps the current rows on screen while the next page,
+  sort, filter or search loads** (edit-db's grid does the same). `data` and
+  `totalRows` used to empty until the new answer arrived; now they hold the
+  previous answer, and the new `isPlaceholderData` is `true` meanwhile.
+  Rows of a previous `table` are never kept. A screen that showed a spinner
+  on `data.length === 0` should read `isPlaceholderData` (or `loading` for
+  the first load); pass `keepPreviousRows: false` for the old behaviour.
 
 ### Added
 
@@ -306,6 +313,9 @@ the call-site update it requires.
   the whole document, or a lost connection.
 - **`BifrostGraphQLError.fieldErrors`.** Every GraphQL error now has `fieldErrors`. A server refusal that carries `extensions.columns` (a constraint listed in the table's `constraint-messages`) lists each field as `{ field, message, code }`, the shape `BifrostValidationError.fieldErrors` uses, so one form path shows client- and server-side refusals under their fields. Empty when no error names a field.
 - **A one-level nested column sorts through a to-one link.** `BifrostTable` / `useBifrostTable` send a `sortable` dotted column such as `client.name` as the server's `client__name_asc` / `_desc` member, and offer its sort button only when the table's sort enum (read once by introspection, `__type(name: "<Table>SortEnum")`) has that member; a collection, an unpublished column or a deeper path stays unsortable, and a restored or default sort the enum lacks is held back. `sorting.canSort(field)` and `TableHeader`'s `canSort` prop expose the check. `buildGraphqlQuery` / `useBifrostQuery` map a one-level `sort` field the same way and still refuse a deeper one.
+- **`useBifrost` / `useBifrostQuery` option `keepPreviousData`**: keep the
+  previous answer (with `isPlaceholderData: true`) while a query whose key
+  changed loads; a function form decides per previous answer.
 
 ### Fixed
 

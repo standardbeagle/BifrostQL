@@ -66,6 +66,7 @@ export function useBifrostQuery<T = unknown>(
     gcTime,
     refetchInterval,
     refetchOnWindowFocus,
+    keepPreviousData,
     ...queryOptions
   } = options;
 
@@ -82,6 +83,7 @@ export function useBifrostQuery<T = unknown>(
       gcTime,
       refetchInterval,
       refetchOnWindowFocus,
+      keepPreviousData,
     },
   );
 

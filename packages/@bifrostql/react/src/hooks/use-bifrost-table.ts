@@ -120,6 +120,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     searchDebounceMs = 300,
     searchFields,
     searchVia,
+    keepPreviousRows = true,
     ...bifrostOptions
   } = options;
 
@@ -252,6 +253,15 @@ export function useBifrostTable<T = Record<string, unknown>>(
     filter: serverFilter,
     sort: serverSort,
     pagination: { limit: pageSize, offset: page * pageSize },
+    // Keep the rows on screen while the next page, sort or filter loads, as
+    // edit-db's grid does, but never another table's rows: the answer's root
+    // field is the table, so a placeholder from a previous `table` is dropped.
+    keepPreviousData: keepPreviousRows
+      ? (previous) =>
+          typeof previous === 'object' &&
+          previous !== null &&
+          Object.prototype.hasOwnProperty.call(previous, table)
+      : false,
     ...bifrostOptions,
   });
 
@@ -441,6 +451,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     search,
     totalRows: queryResult.total,
     loading: queryResult.isLoading,
+    isPlaceholderData: queryResult.isPlaceholderData,
     error: queryResult.error,
     refetch: queryResult.refetch,
   };

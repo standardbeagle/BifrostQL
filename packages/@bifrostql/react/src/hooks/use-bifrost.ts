@@ -32,6 +32,14 @@ export interface UseBifrostOptions {
    * key `fetchBifrostQuery` prefetches under for SSR hydration.
    */
   queryKeySuffix?: string;
+  /**
+   * Keep showing the previous answer while a query whose key changed (a new
+   * page, sort or filter) loads, instead of `data` going `undefined`. The
+   * result's `isPlaceholderData` is `true` while the old answer stands in.
+   * A function decides per previous answer: return `false` to drop it (for
+   * example when it belongs to another table). Defaults to `false`.
+   */
+  keepPreviousData?: boolean | ((previousData: unknown) => boolean);
 }
 
 /**
@@ -77,6 +85,7 @@ export function useBifrost<T = unknown>(
     refetchInterval,
     refetchOnWindowFocus,
     queryKeySuffix,
+    keepPreviousData,
   } = options;
 
   const queryClient = useQueryClient();
@@ -95,6 +104,14 @@ export function useBifrost<T = unknown>(
       }),
     [queryClient, scope, query],
   );
+
+  const placeholderData = keepPreviousData
+    ? <D,>(previousData: D | undefined): D | undefined =>
+        previousData !== undefined &&
+        (keepPreviousData === true || keepPreviousData(previousData))
+          ? previousData
+          : undefined
+    : undefined;
 
   const result = useQuery<T>({
     queryKey,
@@ -117,6 +134,7 @@ export function useBifrost<T = unknown>(
     ...(gcTime !== undefined ? { gcTime } : {}),
     ...(refetchInterval !== undefined ? { refetchInterval } : {}),
     ...(refetchOnWindowFocus !== undefined ? { refetchOnWindowFocus } : {}),
+    ...(placeholderData ? { placeholderData } : {}),
   });
 
   return { ...result, invalidate };

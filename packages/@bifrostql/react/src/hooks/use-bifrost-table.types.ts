@@ -736,6 +736,13 @@ export interface UseBifrostTableOptions<
    * `rowKey` needs `parentKey`. See {@link SearchViaConfig}.
    */
   searchVia?: SearchViaConfig;
+  /**
+   * Keep the current rows (and `totalRows`) on screen while the next page,
+   * sort, filter or search loads, instead of `data` emptying until it
+   * answers; `isPlaceholderData` is `true` meanwhile. Rows of a previous
+   * `table` are never kept. Defaults to `true`.
+   */
+  keepPreviousRows?: boolean;
 }
 
 export interface UseBifrostTableResult<T = Record<string, unknown>> {
@@ -785,6 +792,11 @@ export interface UseBifrostTableResult<T = Record<string, unknown>> {
    */
   totalRows: number | undefined;
   loading: boolean;
+  /**
+   * The rows shown are the previous query's, kept on screen while the
+   * current one loads (see {@link UseBifrostTableOptions.keepPreviousRows}).
+   */
+  isPlaceholderData: boolean;
   error: Error | null;
   refetch: () => void;
 }

@@ -216,6 +216,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     via,
     searchFilter,
   } = useTableSearchFilter({
+    table,
     searchDebounceMs,
     searchFields,
     searchVia,

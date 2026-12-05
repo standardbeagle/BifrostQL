@@ -54,6 +54,10 @@ function createServer(
   rows: Record<string, unknown>[] = USERS,
   orders: Record<string, unknown>[] = [],
   sortMembers?: string[],
+  links?: {
+    singleJoins: Array<{ fieldName: string; sourceColumnNames: string[] }>;
+    multiJoins: Array<{ fieldName: string }>;
+  },
 ) {
   const sent: Sent[] = [];
   const respond = (data: unknown) =>
@@ -66,6 +70,10 @@ function createServer(
   const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as Sent;
     sent.push(body);
+    if (body.query.includes('query SearchLinks(')) {
+      // The table's links for dotted search fields; none when the test names none.
+      return respond({ _dbSchema: links ? [links] : [] });
+    }
     if (body.query.includes('_dbSchema')) {
       return respond({ _grants: [], _dbSchema: [FULL_ACCESS] });
     }
@@ -944,6 +952,162 @@ describe('BifrostTable search', () => {
         }),
       { timeout: 3000 },
     );
+  });
+
+  // users: `teams` is a to-one link (team_id), `orders` a to-many one.
+  const USER_LINKS = {
+    singleJoins: [{ fieldName: 'teams', sourceColumnNames: ['team_id'] }],
+    multiJoins: [{ fieldName: 'orders' }],
+  };
+
+  it("searches a to-one link's column as the nested relationship filter", async () => {
+    const server = createServer(USERS, [], undefined, USER_LINKS);
+    renderTable({
+      searchFields: ['name', 'team', 'teams.label'],
+      searchDebounceMs: 0,
+    });
+    await loaded();
+
+    fireEvent.change(screen.getByTestId('table-search'), {
+      target: { value: 'red' },
+    });
+
+    await waitFor(() =>
+      expect(server.userReads().at(-1)?.variables?.filter).toEqual({
+        or: [
+          { name: { _contains: 'red' } },
+          { team: { _contains: 'red' } },
+          { teams: { label: { _contains: 'red' } } },
+        ],
+      }),
+    );
+    expect(
+      server.sent.find((b) => b.query.includes('query SearchLinks('))
+        ?.variables,
+    ).toEqual({ table: 'users' });
+    // No read ever carried the dotted name as a flat filter key.
+    expect(JSON.stringify(server.userReads())).not.toContain('teams.label');
+  });
+
+  it('composes a dotted search field with searchVia', async () => {
+    const server = createServer(USERS, [{ user_id: 2 }], undefined, USER_LINKS);
+    renderTable({
+      searchFields: ['teams.label'],
+      searchVia: { table: 'orders', fields: ['sku'], key: 'user_id' },
+      searchDebounceMs: 0,
+    });
+    await loaded();
+
+    fireEvent.change(screen.getByTestId('table-search'), {
+      target: { value: 'blue' },
+    });
+
+    await waitFor(() =>
+      expect(server.userReads().at(-1)?.variables?.filter).toEqual({
+        or: [{ teams: { label: { _contains: 'blue' } } }, { id: { _in: [2] } }],
+      }),
+    );
+  });
+
+  it('refuses a search field that reads through a to-many relation', async () => {
+    class Catch extends Component<
+      { children: ReactNode },
+      { error: Error | null }
+    > {
+      state = { error: null as Error | null };
+      static getDerivedStateFromError(error: Error) {
+        return { error };
+      }
+      render() {
+        return this.state.error ? (
+          <p data-testid="caught">{this.state.error.message}</p>
+        ) : (
+          this.props.children
+        );
+      }
+    }
+    const server = createServer(USERS, [], undefined, USER_LINKS);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <BifrostProvider
+            config={{ endpoint: 'http://localhost:5000/graphql' }}
+          >
+            <Catch>
+              <BifrostTable
+                table="users"
+                columns={COLUMNS}
+                searchFields={['name', 'orders.sku']}
+                searchDebounceMs={0}
+                urlSync={false}
+              />
+            </Catch>
+          </BifrostProvider>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByTestId('caught')).toHaveTextContent(
+        /searchFields entry "orders\.sku" reads through a list \(a to-many relation\)/,
+      );
+      // The refusal comes before any search: no read carried the path.
+      expect(JSON.stringify(server.userReads())).not.toContain('orders');
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  it('refuses a search field through two links before any request', async () => {
+    class Catch extends Component<
+      { children: ReactNode },
+      { error: Error | null }
+    > {
+      state = { error: null as Error | null };
+      static getDerivedStateFromError(error: Error) {
+        return { error };
+      }
+      render() {
+        return this.state.error ? (
+          <p data-testid="caught">{this.state.error.message}</p>
+        ) : (
+          this.props.children
+        );
+      }
+    }
+    const server = createServer(USERS, [], undefined, USER_LINKS);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: { queries: { retry: false, gcTime: 0 } },
+            })
+          }
+        >
+          <BifrostProvider
+            config={{ endpoint: 'http://localhost:5000/graphql' }}
+          >
+            <Catch>
+              <BifrostTable
+                table="users"
+                columns={COLUMNS}
+                searchFields={['teams.region.name']}
+                urlSync={false}
+              />
+            </Catch>
+          </BifrostProvider>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByTestId('caught')).toHaveTextContent(
+        /"teams\.region\.name" goes through more than one relation/,
+      );
+      expect(server.userReads()).toHaveLength(0);
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   it('shows no search input without searchFields or searchVia', async () => {

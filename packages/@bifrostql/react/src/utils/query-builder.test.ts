@@ -156,6 +156,29 @@ describe('buildGraphqlQuery', () => {
     });
   });
 
+  it('serializes a relationship sub-filter as the related table filter', () => {
+    const { variables } = buildGraphqlQuery('projects', {
+      filter: {
+        clients: { name: { _contains: 'acme' }, active: true },
+      } as never,
+      fields: ['id'],
+    });
+    expect(variables).toEqual({
+      filter: {
+        clients: { name: { _contains: 'acme' }, active: { _eq: true } },
+      },
+    });
+  });
+
+  it('still refuses a misspelt operator rather than read it as a relation', () => {
+    expect(() =>
+      buildGraphqlQuery('users', {
+        filter: { name: { _contans: 'a' } } as never,
+        fields: ['id'],
+      }),
+    ).toThrow(/Invalid GraphQL filter operator: _contans/);
+  });
+
   it('serializes nested compound filters', () => {
     const { variables } = buildGraphqlQuery('users', {
       filter: {

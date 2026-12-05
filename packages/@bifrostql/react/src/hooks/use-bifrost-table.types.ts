@@ -720,6 +720,12 @@ export interface UseBifrostTableOptions<
    * Own columns the search term (`search.setSearch`) is matched against on
    * the server (`_contains`, any of them). Without `searchFields` or
    * `searchVia`, the term only feeds `search.debouncedSearch`.
+   *
+   * A dotted entry `link.column` (`clients.name`) matches a column of the
+   * row's linked parent and is sent as `{ clients: { name: { _contains } } }`.
+   * The link must be a to-one link with a single-column key, read from the
+   * table's `_dbSchema` joins; a to-many or composite-key link, or a path
+   * through two links, throws. Searching waits for that read.
    */
   searchFields?: readonly string[];
   /**

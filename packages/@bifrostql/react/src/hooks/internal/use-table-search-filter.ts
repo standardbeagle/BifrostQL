@@ -2,15 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AdvancedFilter } from '@bifrostql/types';
 import type { RowKeyColumns } from '../../utils/row-identity';
 import {
+  assertSearchLinks,
   buildTableSearchFilter,
+  parseSearchField,
   resolveSearchParentKey,
   type SearchViaConfig,
 } from '../../utils/table-search';
 import { readFromUrl, writeSearchToUrl } from '../../utils/url-state';
 import { useSearchTerm, type SearchTerm } from './use-table-search';
 import { useTableSearchVia, type SearchViaState } from './use-table-search-via';
+import { useTableSearchLinks } from './use-table-search-links';
 
 export interface UseTableSearchFilterOptions {
+  /** The table searched; its links decide which dotted fields are allowed. */
+  table: string;
   searchDebounceMs: number;
   searchFields: readonly string[] | undefined;
   searchVia: SearchViaConfig | undefined;
@@ -35,9 +40,12 @@ export interface UseTableSearchFilterResult {
 
 /**
  * Owns the table's server-side search: the debounced term, the `searchVia`
- * child keys, and the filter built from both.
+ * child keys, and the filter built from both. A dotted search field
+ * (`clients.name`) searches through a to-one link; one through a to-many or
+ * composite-key link, or through two links, throws at render.
  */
 export function useTableSearchFilter({
+  table,
   searchDebounceMs,
   searchFields,
   searchVia,
@@ -63,14 +71,32 @@ export function useTableSearchFilter({
   // arrived, so the own-field half and the child half describe the same term.
   const effectiveTerm = searchVia ? via.term : trimmed;
   const fieldsKey = searchFields?.join('\u0000') ?? '';
+  const fields = useMemo(
+    () => (fieldsKey === '' ? [] : fieldsKey.split('\u0000')),
+    [fieldsKey],
+  );
+  // The shape of every field is checked now, before any request: a path
+  // through two links or a non-GraphQL segment throws at render.
+  const hasDottedField = fields.some(
+    (field) => parseSearchField(field).link !== undefined,
+  );
+  const searchLinks = useTableSearchLinks(table, hasDottedField);
+  // A to-many or composite-key link throws once the table's links are known.
+  // When they cannot be read the nested filter goes out and the server,
+  // which refuses the same links, has the last word.
+  if (searchLinks.links) assertSearchLinks(fields, searchLinks.links);
   const searchFilter = useMemo(
     () =>
-      buildTableSearchFilter(
-        effectiveTerm,
-        fieldsKey === '' ? [] : fieldsKey.split('\u0000'),
-        parentKey !== undefined ? { parentKey, keys: via.keys } : undefined,
-      ),
-    [effectiveTerm, fieldsKey, parentKey, via.keys],
+      // Until the links are known a dotted field is unchecked, so nothing is
+      // searched yet, as a searchVia term waits for its child keys.
+      searchLinks.pending
+        ? undefined
+        : buildTableSearchFilter(
+            effectiveTerm,
+            fields,
+            parentKey !== undefined ? { parentKey, keys: via.keys } : undefined,
+          ),
+    [searchLinks.pending, effectiveTerm, fields, parentKey, via.keys],
   );
 
   // A term restored from the URL keeps the page restored with it.

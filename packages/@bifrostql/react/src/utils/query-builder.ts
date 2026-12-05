@@ -11,6 +11,18 @@ function isCompoundFilter(filter: AdvancedFilter): filter is CompoundFilter {
 }
 
 /**
+ * A field's value is a relationship sub-filter (the related table's own
+ * filter) rather than an operator object when it is an object none of whose
+ * keys is an operator-shaped `_name`. Every operator starts with `_`, so a
+ * misspelt operator (`{ _contans: 'a' }`) still fails as an operator.
+ */
+function isRelationshipFilter(value: object): boolean {
+  if (Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length > 0 && keys.every((key) => !key.startsWith('_'));
+}
+
+/**
  * Translate a client filter into the server's `TableFilter<Name>Input` value.
  * The result travels as the `$filter` variable, never as GraphQL text, so a
  * filter value cannot change the document and every distinct value reuses
@@ -36,6 +48,13 @@ export function buildFilterInput(
     }
     if (typeof value !== 'object') {
       input[field] = { _eq: value };
+      continue;
+    }
+    if (isRelationshipFilter(value)) {
+      // `{ clients: { name: { _contains: 'a' } } }`: the field is a to-one
+      // link and the value is the parent table's filter. The server decides
+      // whether the link can be filtered through.
+      input[field] = buildFilterInput(value as AdvancedFilter);
       continue;
     }
     const ops: Record<string, unknown> = {};

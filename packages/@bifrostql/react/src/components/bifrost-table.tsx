@@ -1392,6 +1392,8 @@ export interface BifrostTableProps<
   /**
    * Own columns the toolbar search matches (`_contains`, on the server).
    * Setting this or `searchVia` shows a search input (themed `searchInput`).
+   * `link.column` (`clients.name`) matches through one to-one link; a path
+   * through a to-many link throws. See `useBifrostTable`'s `searchFields`.
    */
   searchFields?: readonly string[];
   /**

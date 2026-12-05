@@ -58,6 +58,18 @@ the call-site update it requires.
 
 ### Added
 
+- **Search through a to-one link.** A `searchFields` entry `link.column`
+  (`['name', 'code', 'clients.name']`) matches the parent's column and is
+  sent as `{ clients: { name: { _contains: term } } }` inside the search's
+  `or`; it used to go out as the flat key `"clients.name"`, which the server
+  refused. The table reads its links from `_dbSchema` and throws at render
+  for a path through a to-many or composite-key link or a name that is no
+  link; a path through two links throws before any request. No search is
+  sent until the links are known. Needs a server that accepts a relationship
+  filter under `or` (BifrostQL after v0.4.34). `buildFilterInput` (and so
+  every `filter` option) now passes a relationship sub-filter through: a
+  field whose value is an object with no `_`-prefixed key is the related
+  table's filter.
 - **`BifrostTable` layout props.** `groupBy={{ field, renderGroup }}` puts a
   full-width group row before each run of rows sharing `field`'s value;
   `selectable` adds a checkbox column with a page select-all over

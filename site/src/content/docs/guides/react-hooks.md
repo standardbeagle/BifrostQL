@@ -628,6 +628,28 @@ Both branches are plain column filters, so the whole search runs on the server a
 - **Errors.** If the child read fails, the table searches its own fields only and exposes the error as `search.viaError` (`search.error` in `renderToolbar`); `BifrostTable` says so in the toolbar.
 - The search filter always goes to the server, even with `clientSideFilter` on, because the child keys exist only there. It is combined with the table's other filters by `and`.
 
+A `searchFields` entry can also name a column of the row's parent through one to-one link, as `link.column`:
+
+```tsx
+// Find a project by its name, its code, or its client's name.
+<BifrostTable table="projects" columns={columns} searchFields={['name', 'code', 'clients.name']} />
+```
+
+```js
+// The $filter variable of the table read for "acme"
+{ or: [
+  { name: { _contains: "acme" } },
+  { code: { _contains: "acme" } },
+  { clients: { name: { _contains: "acme" } } },
+] }
+```
+
+`link` is the to-one link's field (the one you select and filter by), which can differ from the parent table's name. The parent's own row rules apply on the server: a project whose client the caller cannot read does not match through it.
+
+- **To-one only.** The table reads its links once from `_dbSchema` (`singleJoins`, `multiJoins`) and throws at render, naming the field, when a dotted entry goes through a to-many link (`contacts.name`; use `searchVia` for a child table), a composite-key link, or a name that is not a link of the table. A path through two links (`clients.region.name`) or a segment that is not a GraphQL name throws before any request.
+- **Waiting for the links.** Until that read answers, no search is sent. If it fails, or the table is not in the caller's `_dbSchema`, the nested filter goes out unchecked and the server refuses a link it cannot filter through.
+- A dotted entry composes with `searchVia`: the `_in` branch is ORed with it like any other field.
+
 ### Export
 
 `useBifrostTable`'s `export` writes the visible columns, in their current order, as CSV (`exportCsv`), a tab-separated `.xls` (`exportExcel`), JSON (`exportJson`) or tab-separated text on the clipboard (`copyToClipboard`). `export.formatters` (`{ [field]: (value, field, row) => string }`) renders a column's cells; `export.filename` names the file. `BifrostTable` shows an Export CSV button with `exportable`.

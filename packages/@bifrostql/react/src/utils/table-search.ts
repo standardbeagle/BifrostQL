@@ -1,4 +1,5 @@
 import type { AdvancedFilter, TableFilter } from '@bifrostql/types';
+import { assertGraphqlName } from './graphql-identifiers';
 import { buildGraphqlQuery, type GraphqlRequest } from './query-builder';
 import type { RowKeyColumns } from './row-identity';
 
@@ -107,8 +108,107 @@ export function isSearchViaTruncated(
 }
 
 /**
+ * A search field split into its parts: an own column (`name`), or one to-one
+ * link and a column of the linked table (`clients.name`). Every segment must be
+ * a GraphQL name, and a path goes through one link at most, as the server's
+ * relationship filter and the dotted sort do. Throws otherwise.
+ */
+export function parseSearchField(field: string): {
+  link?: string;
+  column: string;
+} {
+  const segments = field.split('.');
+  if (segments.length > 2) {
+    throw new Error(
+      `searchFields entry "${field}" goes through more than one relation. ` +
+        'Search a column or `link.column` through one to-one link.',
+    );
+  }
+  for (const segment of segments) assertGraphqlName(segment, 'search field');
+  return segments.length === 2
+    ? { link: segments[0], column: segments[1] }
+    : { column: segments[0] };
+}
+
+/**
+ * What the table's `_dbSchema` says about its links, for checking dotted
+ * search fields: the filter field of every to-one link with a single-column
+ * key (`toOne`), of every to-one link with a composite key (`composite`), and
+ * of every to-many link (`toMany`).
+ */
+export interface SearchLinks {
+  toOne: ReadonlySet<string>;
+  composite: ReadonlySet<string>;
+  toMany: ReadonlySet<string>;
+}
+
+/** The `_dbSchema` join lists {@link searchLinksFromSchema} reads. */
+export interface SearchLinksSchema {
+  singleJoins?: Array<{ fieldName: string; sourceColumnNames: string[] }>;
+  multiJoins?: Array<{ fieldName: string }>;
+}
+
+/** `_dbSchema` joins as {@link SearchLinks}. */
+export function searchLinksFromSchema(schema: SearchLinksSchema): SearchLinks {
+  const toOne = new Set<string>();
+  const composite = new Set<string>();
+  for (const join of schema.singleJoins ?? []) {
+    (join.sourceColumnNames.length === 1 ? toOne : composite).add(
+      join.fieldName,
+    );
+  }
+  return {
+    toOne,
+    composite,
+    toMany: new Set((schema.multiJoins ?? []).map((join) => join.fieldName)),
+  };
+}
+
+/**
+ * Refuses a dotted search field the server cannot filter through: a to-many
+ * link (a row has many linked rows, so "its client's name" is not one value),
+ * a composite-key link, or a name that is no link of the table. Throws with
+ * the field named, like `groupBy` does for a to-many path.
+ */
+export function assertSearchLinks(
+  fields: readonly string[],
+  links: SearchLinks,
+): void {
+  for (const field of fields) {
+    const { link } = parseSearchField(field);
+    if (link === undefined || links.toOne.has(link)) continue;
+    if (links.toMany.has(link)) {
+      throw new Error(
+        `searchFields entry "${field}" reads through a list (a to-many relation), which the server cannot filter through. ` +
+          'Search a column or `link.column` through a to-one link, or use `searchVia` for a child table.',
+      );
+    }
+    if (links.composite.has(link)) {
+      throw new Error(
+        `searchFields entry "${field}" goes through "${link}", a link with a composite key, which the server cannot filter through.`,
+      );
+    }
+    throw new Error(
+      `searchFields entry "${field}": "${link}" is not a to-one link of this table.`,
+    );
+  }
+}
+
+/** One field's `_contains` branch: a column, or the nested filter of a `link.column` path. */
+function searchBranch(field: string, term: string): TableFilter {
+  const { link, column } = parseSearchField(field);
+  const leaf = { [column]: { _contains: term } };
+  // The nested shape is the server's relationship filter; the shared filter
+  // type has no slot for it, so it is asserted here, its one producer.
+  return (link === undefined
+    ? leaf
+    : { [link]: leaf }) as unknown as TableFilter;
+}
+
+/**
  * The table's search filter for one term: any own field contains it, or the
- * row's key is one of the child keys. With no child keys the `_in` branch is
+ * row's key is one of the child keys. A dotted field (`clients.name`) matches
+ * through its to-one link as `{ clients: { name: { _contains } } }`. With no child keys the `_in` branch is
  * left out (an empty `_in` is never sent). With no branch at all, the filter
  * matches nothing (`parentKey` is a key, so never null) rather than
  * everything.
@@ -119,9 +219,9 @@ export function buildTableSearchFilter(
   via?: { parentKey: string; keys: readonly unknown[] },
 ): AdvancedFilter | undefined {
   if (term === '') return undefined;
-  const branches: TableFilter[] = ownFields.map((field) => ({
-    [field]: { _contains: term },
-  }));
+  const branches: TableFilter[] = ownFields.map((field) =>
+    searchBranch(field, term),
+  );
   if (via && via.keys.length > 0) {
     branches.push({ [via.parentKey]: { _in: [...via.keys] } } as TableFilter);
   }

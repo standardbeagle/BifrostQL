@@ -123,6 +123,18 @@ the call-site update it requires.
 - **`searchVia` on a table with no primary key needs `parentKey`.** It used
   to match the child's key against `id`; it now throws at render naming the
   missing key, and waits (searches nothing) while the key is being read.
+- **A table export of every page is paged, and reads up to 100000 rows.**
+  `export.fetchAll()` and `exportCsv(true)` (and the other `allPages`
+  exports, and `BifrostTable`'s `exportAll`) used to send one request for
+  `export.maxRows + 1` rows (default 10000). They now page as edit-db's
+  export does: `export.pageSize` rows a request (default 500, never above
+  the server's `_maxQueryRows` when `useDbSchema()` has read it), each
+  offset advancing by the rows the server actually returned, in the
+  table's sort (its key when it has none), until the server's `total`, an
+  empty page, or `export.maxRows` (default now 100000, edit-db's limit).
+  `truncated` still reports a cut. Migration: pass `export: { maxRows:
+  10000 }` to keep the old cap; a test double must answer `limit`/`offset`
+  pages rather than one `limit: N+1` read.
 
 ### Added
 
@@ -348,6 +360,9 @@ the call-site update it requires.
   `_dbSchema` (`[]` for a keyless table); the per-table policy read now
   selects `primaryKeys`. `DbSchemaProjection` in `@bifrostql/types` gains
   the optional `primaryKeys`.
+- **`export.pageSize` and `fetchAll(signal, { onProgress })`**: the rows
+  each export page asks for, and a callback with the rows read so far and
+  the server's total after each page.
 
 ### Fixed
 

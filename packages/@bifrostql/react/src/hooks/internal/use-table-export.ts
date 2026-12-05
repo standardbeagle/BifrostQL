@@ -11,7 +11,6 @@ import type {
   ExportFormat,
   ExportResult,
   ExportState,
-  FetchAllResult,
 } from '../use-bifrost-table.types';
 
 export interface UseTableExportOptions {
@@ -22,7 +21,7 @@ export interface UseTableExportOptions {
   exportConfig: ExportConfig | undefined;
   table: string;
   /** Reads every row of the current query, for `allPages`. */
-  fetchAll: (signal?: AbortSignal) => Promise<FetchAllResult>;
+  fetchAll: ExportState['fetchAll'];
 }
 
 /** Derives export actions (CSV, Excel/TSV, JSON, clipboard) from the visible,

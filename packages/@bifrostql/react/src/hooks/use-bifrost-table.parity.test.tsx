@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { BifrostProvider } from '../components/bifrost-provider';
 import { useBifrostTable } from './use-bifrost-table';
+import { useDbSchema } from './use-db-schema';
 import type { ColumnConfig } from './use-bifrost-table';
 import type {
   BifrostTransportRequest,
@@ -330,5 +331,138 @@ describe('row identity without an implicit id key', () => {
     expect(result.current.rowKey).toBe('sku');
     expect(result.current.rowId(result.current.data[0])).toBe('A');
     expect(h.dataRequests().at(-1)!.query).toMatch(/\bsku\b/);
+  });
+});
+
+/** Answers a table read by its limit/offset, clamped to `ceiling` rows. */
+function pagedServer(table: string, all: unknown[], ceiling = Infinity) {
+  return (request: BifrostTransportRequest) => {
+    const limit = Number(/limit: (\d+)/.exec(request.query)?.[1] ?? 100);
+    const offset = Number(/offset: (\d+)/.exec(request.query)?.[1] ?? 0);
+    const size = Math.min(limit, ceiling);
+    return page(table, all.slice(offset, offset + size), all.length);
+  };
+}
+
+function windows(h: ReturnType<typeof harness>, table: string) {
+  return h
+    .dataRequests()
+    .filter((r) => r.query.includes(`${table}(`))
+    .map((r) => ({
+      limit: Number(/limit: (\d+)/.exec(r.query)?.[1]),
+      offset: Number(/offset: (\d+)/.exec(r.query)?.[1]),
+    }));
+}
+
+describe('paged export', () => {
+  const lines = Array.from({ length: 7 }, (_, i) => ({
+    order_id: '9007199254740993',
+    line_no: i,
+    qty: i,
+  }));
+  const LINE_SCHEMA = {
+    graphQlName: 'lines',
+    primaryKeys: ['order_id', 'line_no'],
+    columns: ['order_id', 'line_no', 'qty'],
+  };
+
+  it('pages below the server row ceiling from useDbSchema, in key order, exactly', async () => {
+    const h = harness([LINE_SCHEMA], pagedServer('lines', lines), 3);
+    const { result } = renderHook(
+      () => ({
+        schema: useDbSchema(),
+        table: useBifrostTable({
+          table: 'lines',
+          columns: [{ field: 'qty', header: 'Qty' }],
+          urlSync: false,
+          pagination: { pageSize: 2 },
+        }),
+      }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.schema.maxQueryRows).toBe(3));
+    await waitFor(() => expect(result.current.table.data).toHaveLength(2));
+    const before = h.dataRequests().length;
+    const progress: Array<[number, number | undefined]> = [];
+
+    let all: Awaited<ReturnType<typeof result.current.table.export.fetchAll>>;
+    await act(async () => {
+      all = await result.current.table.export.fetchAll(undefined, {
+        onProgress: (n, total) => progress.push([n, total]),
+      });
+    });
+
+    const exportReads = h.dataRequests().slice(before);
+    expect(exportReads.map((r) => /limit: (\d+), offset: (\d+)/.exec(r.query)?.slice(1))).toEqual([
+      ['3', '0'],
+      ['3', '3'],
+      ['3', '6'],
+    ]);
+    // No sort on the table: the pages go in key order, so none overlap.
+    expect(exportReads[0].query).toContain('sort: [order_id_asc, line_no_asc]');
+    expect(all!.truncated).toBe(false);
+    expect(all!.rows).toEqual(lines);
+    expect(progress).toEqual([
+      [3, 7],
+      [6, 7],
+      [7, 7],
+    ]);
+  });
+
+  it('reads on from the rows a clamped page returned, losing none', async () => {
+    const h = harness([LINE_SCHEMA], pagedServer('lines', lines, 2));
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'lines',
+          columns: [{ field: 'qty', header: 'Qty' }],
+          urlSync: false,
+          export: { pageSize: 4 },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.keyPending).toBe(false));
+    await waitFor(() => expect(result.current.data.length).toBeGreaterThan(0));
+    const before = windows(h, 'lines').length;
+    let all: Awaited<ReturnType<typeof result.current.export.fetchAll>>;
+    await act(async () => {
+      all = await result.current.export.fetchAll();
+    });
+    expect(windows(h, 'lines').slice(before)).toEqual([
+      { limit: 4, offset: 0 },
+      { limit: 4, offset: 2 },
+      { limit: 4, offset: 4 },
+      { limit: 4, offset: 6 },
+    ]);
+    expect(all!.rows.map((r) => r.line_no)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(all!.truncated).toBe(false);
+  });
+
+  it('stops at maxRows and reports the cut', async () => {
+    const h = harness([LINE_SCHEMA], pagedServer('lines', lines));
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'lines',
+          columns: [{ field: 'qty', header: 'Qty' }],
+          urlSync: false,
+          export: { pageSize: 3, maxRows: 4 },
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.data.length).toBeGreaterThan(0));
+    const before = windows(h, 'lines').length;
+    let all: Awaited<ReturnType<typeof result.current.export.fetchAll>>;
+    await act(async () => {
+      all = await result.current.export.fetchAll();
+    });
+    // The last page asks for one row past the cap: the sentinel.
+    expect(windows(h, 'lines').slice(before)).toEqual([
+      { limit: 3, offset: 0 },
+      { limit: 2, offset: 3 },
+    ]);
+    expect(all!.rows).toHaveLength(4);
+    expect(all!.truncated).toBe(true);
+    expect(all!.total).toBe(7);
   });
 });

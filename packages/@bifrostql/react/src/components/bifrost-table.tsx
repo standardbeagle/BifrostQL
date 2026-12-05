@@ -1412,8 +1412,8 @@ export interface TableToolbarActions<T = Record<string, unknown>> {
   /** Download the loaded page as CSV. */
   export: () => void;
   /**
-   * Download every row the current query matches as CSV, read in one
-   * request capped at `export.maxRows` (default 10000). Resolves to what was
+   * Download every row the current query matches as CSV, read page by
+   * page up to `export.maxRows` (default 100000). Resolves to what was
    * written; `truncated` means more rows matched than were exported.
    */
   exportAll: () => Promise<ExportResult>;

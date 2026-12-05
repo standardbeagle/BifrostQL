@@ -3135,7 +3135,7 @@ describe('useBifrostTable', () => {
       ]);
     });
 
-    it('exports every row of the query in one capped, unpaged read', async () => {
+    it('exports every row of the query, paged in the table sort', async () => {
       const mock = setupDownloadMocks();
       const { result } = renderSearchable();
       act(() => result.current.search.setSearch('widget'));
@@ -3154,8 +3154,8 @@ describe('useBifrostTable', () => {
       const exportRead = userReads().at(-1);
       expect(exportRead.variables).toEqual(pageRead.variables);
       expect(exportRead.query).toContain('sort: [name_desc]');
-      expect(exportRead.query).toContain('limit: 10001');
-      expect(exportRead.query).not.toContain('offset');
+      expect(exportRead.query).toContain('limit: 500');
+      expect(exportRead.query).toContain('offset: 0');
       const csv = mock.contents.at(-1)!;
       expect(csv.split('\n')).toHaveLength(4);
       // Computed columns are filled in on the exported rows too.
@@ -3180,9 +3180,22 @@ describe('useBifrostTable', () => {
     });
 
     it('also reports truncation when the server counts more than it sent', async () => {
-      globalThis.fetch = createFetchMock({
-        data: { users: paged(rows, 50_000) },
-      });
+      // The server answers one page and then nothing, while counting 50000.
+      let served = false;
+      const base = createFetchMock({ data: { users: paged(rows, 50_000) } });
+      globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        if (!body.query.includes('_dbSchema') && /offset: [1-9]/.test(body.query)) {
+          served = true;
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: () => Promise.resolve({ data: { users: paged([], 50_000) } }),
+          } as Response);
+        }
+        return base(input, init);
+      }) as unknown as typeof fetch;
       const { result } = renderHook(
         () =>
           useBifrostTable({
@@ -3196,6 +3209,7 @@ describe('useBifrostTable', () => {
 
       const all = await result.current.export.fetchAll();
 
+      expect(served).toBe(true);
       expect(all.truncated).toBe(true);
       expect(all.total).toBe(50_000);
       expect(all.rows).toHaveLength(3);

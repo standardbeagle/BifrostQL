@@ -18,6 +18,7 @@ import { useTableEditing } from './internal/use-table-editing';
 import { useTableExpansion } from './internal/use-table-expansion';
 import { useTableExport } from './internal/use-table-export';
 import { useTableFetchAll } from './internal/use-table-fetch-all';
+import { useTableExportSource } from './internal/use-table-export-source';
 import { useTableSearch } from './internal/use-table-search';
 import { useTableQueryState } from './internal/use-table-query-state';
 import { useTableSortMembers } from './internal/use-table-sort-members';
@@ -354,11 +355,17 @@ export function useBifrostTable<T = Record<string, unknown>>(
         : null,
     [clientFilterConfig.enabled, debouncedFilters, compoundFilter],
   );
-  const fetchAll = useTableFetchAll({
+  const exportSource = useTableExportSource({
     table,
     serverQuery,
+    rowKey,
+  });
+  const fetchAll = useTableFetchAll({
+    source: exportSource,
     columns,
     maxRows: exportConfig?.maxRows,
+    pageSize: exportConfig?.pageSize,
+    identity,
     clientFilter,
     clientSort: clientSortConfig.enabled ? sort : null,
   });

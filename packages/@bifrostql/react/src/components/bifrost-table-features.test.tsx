@@ -1156,8 +1156,7 @@ describe('BifrostTable renderToolbar export-all', () => {
     expect(outcome).toEqual({ rows: 4, truncated: false });
     const read = server.userReads().at(-1)!;
     expect(read.variables?.filter).toEqual({ name: { _contains: 'a' } });
-    expect(read.query).toContain('limit: 10001');
-    expect(read.query).not.toContain('offset');
+    expect(read.query).toContain('limit: 500, offset: 0');
     expect(click).toHaveBeenCalledTimes(1);
   });
 });

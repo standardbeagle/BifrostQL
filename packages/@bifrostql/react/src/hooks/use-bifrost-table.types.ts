@@ -295,11 +295,25 @@ export interface ExportConfig {
   formatters?: Record<string, ExportFormatter>;
   /**
    * Most rows an export of every page (`allPages`, `fetchAll`) reads.
-   * Defaults to 10000. The read asks for one row more; when it comes back,
-   * or the server's row ceiling cut the read short, the export holds the
-   * first `maxRows` rows and reports `truncated: true`.
+   * Defaults to 100000, edit-db's limit. When the query matches more, the
+   * export holds the first `maxRows` rows and reports `truncated: true`.
    */
   maxRows?: number;
+  /**
+   * Rows each page of an export of every page asks for. Defaults to 500,
+   * and never more than the server's row ceiling (`_maxQueryRows`) when
+   * `useDbSchema()` has read it.
+   */
+  pageSize?: number;
+}
+
+/** Options for {@link ExportState.fetchAll}. */
+export interface FetchAllOptions {
+  /**
+   * Called after each page with the rows read so far and the server's
+   * count of matching rows (when it sent one).
+   */
+  onProgress?: (fetched: number, total: number | undefined) => void;
 }
 
 /**
@@ -360,7 +374,7 @@ export interface ColumnManagementState {
  *
  * Without `allPages` an export writes the loaded page. With `allPages` it
  * first reads every row the table's current query matches ({@link fetchAll}:
- * one request, capped one row past `export.maxRows`) and writes those. Each
+ * page by page, up to `export.maxRows`) and writes those. Each
  * action resolves to what it wrote; `truncated` means the query matched more
  * rows than `maxRows` and only the first `maxRows` were written.
  */
@@ -374,10 +388,17 @@ export interface ExportState {
     allPages?: boolean,
   ) => Promise<ExportResult>;
   /**
-   * Read every row the table's current query matches, unpaged, for an
-   * export of your own. See {@link FetchAllResult}.
+   * Read every row the table's current query matches, for an export of
+   * your own: page by page (`export.pageSize` rows a request, below the
+   * server's row ceiling), each page through the provider's transport, in
+   * the table's sort (its key when it has none, so pages do not overlap),
+   * up to `export.maxRows`. Aborting `signal` stops between pages and
+   * rejects. See {@link FetchAllResult}.
    */
-  fetchAll: (signal?: AbortSignal) => Promise<FetchAllResult>;
+  fetchAll: (
+    signal?: AbortSignal,
+    options?: FetchAllOptions,
+  ) => Promise<FetchAllResult>;
 }
 
 export interface CellError {

@@ -18,6 +18,7 @@ import { getTheme } from './table-theme';
 
 const FULL_ACCESS: DbSchemaProjection = {
   graphQlName: 'users',
+  primaryKeys: ['id'],
   allowedActions: ['read', 'create', 'update', 'delete'],
   columns: ['id', 'name', 'team'].map((graphQlName) => ({
     graphQlName,

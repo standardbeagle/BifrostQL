@@ -31,6 +31,15 @@ describe('resolveSearchParentKey', () => {
     ).toThrow(/needs `parentKey`.*composite/);
   });
 
+  it('refuses a keyless table with no parentKey, naming the missing key', () => {
+    expect(() => resolveSearchParentKey([], VIA)).toThrow(
+      /needs `parentKey`: the table has no primary key/,
+    );
+    expect(resolveSearchParentKey([], { ...VIA, parentKey: 'uid' })).toBe(
+      'uid',
+    );
+  });
+
   it('lets parentKey name the column, also beside a composite rowKey', () => {
     expect(
       resolveSearchParentKey(['account_id', 'client_no'], {

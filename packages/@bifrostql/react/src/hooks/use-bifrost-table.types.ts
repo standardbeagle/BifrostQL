@@ -670,10 +670,18 @@ export interface UseBifrostTableOptions<
   clientSideFilter?: boolean | ClientSideFilterConfig;
   filterDebounceMs?: number;
   /**
-   * The column(s) identifying a row. Defaults to `'id'`. A table with a
-   * composite primary key passes every key column, in key order
-   * (`['order_id', 'line_no']`); one column of a composite key would merge
+   * The column(s) identifying a row. Defaults to the table's primary key as
+   * the server's `_dbSchema` publishes it (every column of a composite key,
+   * in key order). Pass it to identify rows by other columns, or before the
+   * schema answers. Passing one column of a composite key would merge
    * distinct rows in selection, editing and expansion.
+   *
+   * A table with no primary key (and no `rowKey`) identifies rows by their
+   * position on screen (`row-<index>`, valid for one render), and refuses
+   * keyed writes: `rowCan(row, 'update' | 'delete')` is `false`, `editable`
+   * is `false`, and a save reports the refusal as the row's `saveError`
+   * without calling `onRowUpdate` / `onBatchSave`. The same holds while the
+   * key is still being read.
    */
   rowKey?: RowKeyColumns;
   urlSync?: boolean | UrlSyncConfig;
@@ -797,6 +805,21 @@ export interface UseBifrostTableResult<T = Record<string, unknown>> {
    * current one loads (see {@link UseBifrostTableOptions.keepPreviousRows}).
    */
   isPlaceholderData: boolean;
+  /**
+   * The key columns rows are identified by: `rowKey`, else the table's
+   * primary key. `[]` for a keyless table and while the key is being read.
+   */
+  rowKey: RowKeyColumns;
+  /** The table has no key (or it is not known yet): rows go by position, keyed writes are refused. */
+  keyless: boolean;
+  /** No `rowKey` was passed and the table's primary key is still being read. */
+  keyPending: boolean;
+  /**
+   * A row's identity, as selection, editing (`editing.startEditing(rowId,
+   * field)`), expansion and the ARIA props use it: its key, or
+   * `row-<index>` on a keyless table.
+   */
+  rowId: (row: T) => string;
   error: Error | null;
   refetch: () => void;
 }

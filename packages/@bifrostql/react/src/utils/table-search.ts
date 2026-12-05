@@ -49,6 +49,11 @@ export function resolveSearchParentKey(
   if (via.parentKey) return via.parentKey;
   if (typeof rowKey === 'string') return rowKey;
   if (rowKey.length === 1) return rowKey[0];
+  if (rowKey.length === 0) {
+    throw new Error(
+      `searchVia on "${via.table}" needs \`parentKey\`: the table has no primary key for \`${via.key}\` to match.`,
+    );
+  }
   throw new Error(
     `searchVia on "${via.table}" needs \`parentKey\`: the table's rowKey (${rowKey.join(', ')}) is composite, ` +
       `and one child column (\`${via.key}\`) cannot match a composite key.`,

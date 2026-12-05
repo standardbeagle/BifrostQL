@@ -19,7 +19,11 @@ export interface UseTableSearchFilterOptions {
   searchDebounceMs: number;
   searchFields: readonly string[] | undefined;
   searchVia: SearchViaConfig | undefined;
-  rowKey: RowKeyColumns;
+  /**
+   * The table's key columns: `[]` for a keyless table, `undefined` while
+   * the key is still being read (a `searchVia` without `parentKey` waits).
+   */
+  rowKey: RowKeyColumns | undefined;
   /** Moves the table to a page; a new search starts from the first. */
   setPage: (page: number) => void;
   /**
@@ -55,9 +59,13 @@ export function useTableSearchFilter({
 }: UseTableSearchFilterOptions): UseTableSearchFilterResult {
   // Resolved before any request: a composite rowKey with no parentKey throws
   // here, at render, instead of filtering by one column of the key.
-  const parentKey = searchVia
-    ? resolveSearchParentKey(rowKey, searchVia)
-    : undefined;
+  const parentKey =
+    searchVia && (rowKey !== undefined || searchVia.parentKey)
+      ? resolveSearchParentKey(rowKey ?? [], searchVia)
+      : undefined;
+  // A searchVia whose parent column waits on the schema's key searches
+  // nothing until it is known, rather than the own fields alone.
+  const parentKeyPending = searchVia !== undefined && parentKey === undefined;
   // Read once, on mount: the URL seeds the term, then follows it.
   const [seed] = useState(() =>
     urlSync?.enabled && typeof window !== 'undefined'
@@ -89,14 +97,21 @@ export function useTableSearchFilter({
     () =>
       // Until the links are known a dotted field is unchecked, so nothing is
       // searched yet, as a searchVia term waits for its child keys.
-      searchLinks.pending
+      searchLinks.pending || parentKeyPending
         ? undefined
         : buildTableSearchFilter(
             effectiveTerm,
             fields,
             parentKey !== undefined ? { parentKey, keys: via.keys } : undefined,
           ),
-    [searchLinks.pending, effectiveTerm, fields, parentKey, via.keys],
+    [
+      searchLinks.pending,
+      parentKeyPending,
+      effectiveTerm,
+      fields,
+      parentKey,
+      via.keys,
+    ],
   );
 
   // A term restored from the URL keeps the page restored with it.

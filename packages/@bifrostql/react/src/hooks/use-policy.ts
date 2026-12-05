@@ -15,6 +15,8 @@ import {
 import { bifrostCacheScope } from '../utils/invalidation';
 import type { TableRules } from '../utils/validation';
 
+const NO_KEYS: readonly string[] = Object.freeze([]);
+
 /** Options for {@link usePolicy}. */
 export interface UsePolicyOptions {
   /**
@@ -48,6 +50,13 @@ export interface UsePolicyResult {
    * no table named, and for a table the server does not project.
    */
   rules: TableRules | undefined;
+  /**
+   * The named table's primary-key columns, in key order, as `_dbSchema`
+   * publishes them: `[]` for a table with no key. `undefined` while
+   * loading, on error, with no table named, for a table the server does not
+   * project, and from a server whose answer leaves the field out.
+   */
+  primaryKeys: readonly string[] | undefined;
   /** Effective grant names for the current identity (`_grants`). */
   grants: string[];
   isLoading: boolean;
@@ -126,6 +135,10 @@ export function usePolicy(
     readable: (name) => column(name)?.readable ?? false,
     writable: (name) => column(name)?.writable ?? false,
     rules: rulesFromSchema(schema),
+    primaryKeys:
+      table === undefined || table.primaryKeys === undefined
+        ? undefined
+        : (table.primaryKeys ?? NO_KEYS),
     grants: result.data?._grants ?? [],
     isLoading: result.isLoading,
     isError: result.isError,

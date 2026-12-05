@@ -33,6 +33,7 @@ const ENDPOINT = 'http://unused.invalid/graphql';
 
 const FULL_ACCESS: DbSchemaProjection = {
   graphQlName: 'users',
+  primaryKeys: ['id'],
   allowedActions: ['read', 'create', 'update', 'delete'],
   columns: ['id', 'name'].map((graphQlName) => ({
     graphQlName,

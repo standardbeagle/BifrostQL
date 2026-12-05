@@ -36,10 +36,11 @@ export type RowKey = RowKeyValue;
 /** Configuration for {@link createCrudHelpers}. */
 export interface CrudHelpersConfig {
   /**
-   * The table's primary-key columns, in order. Defaults to `['id']` — the
-   * convenience path for the common single-`id` table. Tables with a renamed
-   * or composite primary key MUST declare it here, or `detail`, `update`, and
-   * `delete` will target the wrong column.
+   * The table's primary-key columns, in order (every column of a
+   * composite key). Without it the helpers have no key: `list`, `create`
+   * and `lookup` work, while `detail`, `update` and `delete` throw before
+   * building anything, because a guessed key column would target the wrong
+   * rows. Read it from the schema (`useDbSchema().findTable(t)?.primaryKeys`).
    */
   primaryKeys?: readonly string[];
 }
@@ -154,9 +155,6 @@ export interface TypedDeleteOperation extends TypedOperation<
   readonly variables: { detail: Record<string, unknown> };
 }
 
-/** The conventional single primary-key column, used when none is configured. */
-const DEFAULT_PRIMARY_KEYS: readonly string[] = ['id'];
-
 /** Build an AND-of-equalities filter covering every primary-key column. */
 function keyFilter(keyValues: Record<string, unknown>): AdvancedFilter {
   const columns = Object.keys(keyValues);
@@ -200,12 +198,17 @@ export function createCrudHelpers<
   table: string,
   config: CrudHelpersConfig = {},
 ): CrudHelpers<TRow, TInsert, TUpdate> {
-  const primaryKeys = config.primaryKeys ?? DEFAULT_PRIMARY_KEYS;
-  if (primaryKeys.length === 0) {
-    throw new Error(
-      `createCrudHelpers("${table}"): primaryKeys must name at least one column.`,
-    );
-  }
+  const primaryKeys: readonly string[] = config.primaryKeys ?? [];
+  // A keyed operation on a table with no configured key is refused before
+  // anything is built: there is no column to target one row with.
+  const keyOf = (operation: string, key: RowKey) => {
+    if (primaryKeys.length === 0) {
+      throw new Error(
+        `createCrudHelpers("${table}").${operation}: no primaryKeys are configured, so no row can be targeted. Pass createCrudHelpers("${table}", { primaryKeys: [...] }).`,
+      );
+    }
+    return resolveRowKey(table, primaryKeys, key);
+  };
 
   return {
     list(options: ListOptions<TRow> = {}): TypedOperation<PagedResult<TRow>> {
@@ -227,7 +230,7 @@ export function createCrudHelpers<
       options: DetailOptions<TRow> = {},
     ): TypedOperation<PagedResult<TRow>> {
       const { query, variables } = buildGraphqlQuery(table, {
-        filter: keyFilter(resolveRowKey(table, primaryKeys, key)),
+        filter: keyFilter(keyOf('detail', key)),
         pagination: { limit: 1 },
         fields: options.fields ? [...options.fields] : undefined,
       });
@@ -245,7 +248,7 @@ export function createCrudHelpers<
       return {
         query: buildUpdateMutation(table),
         variables: {
-          detail: { ...changes, ...resolveRowKey(table, primaryKeys, key) },
+          detail: { ...changes, ...keyOf('update', key) },
         },
       };
     },
@@ -253,7 +256,7 @@ export function createCrudHelpers<
     delete(key: RowKey): TypedDeleteOperation {
       return {
         query: buildDeleteMutation(table),
-        variables: { detail: resolveRowKey(table, primaryKeys, key) },
+        variables: { detail: keyOf('delete', key) },
       };
     },
 

@@ -25,6 +25,11 @@ export interface UseTableA11yOptions<T> {
    */
   isCellEditable: (row: T | undefined, field: string) => boolean;
   rowKey: RowKeyColumns;
+  /**
+   * A row's identity, when the table resolves it itself (a keyless table's
+   * `row-<index>`). Defaults to `rowIdentity(row, rowKey)`.
+   */
+  rowId?: (row: unknown) => string;
   selectedRows: T[];
   expandedRows: Set<string>;
   editingCell: { rowKey: string; field: string } | null;
@@ -47,6 +52,7 @@ export function useTableA11y<T = Record<string, unknown>>({
   visibleColumns,
   isCellEditable,
   rowKey,
+  rowId,
   selectedRows,
   expandedRows,
   editingCell,
@@ -56,6 +62,11 @@ export function useTableA11y<T = Record<string, unknown>>({
   cancelEditing,
   toggleRow,
 }: UseTableA11yOptions<T>): AccessibilityState {
+  const idOf = useCallback(
+    (row: unknown) =>
+      rowId ? rowId(row) : rowIdentity(row as Record<string, unknown>, rowKey),
+    [rowId, rowKey],
+  );
   const [focusedCell, setFocusedCell] = useState<FocusPosition | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [prevSortKey, setPrevSortKey] = useState(() => sortKeyOf(sort));
@@ -160,18 +171,18 @@ export function useTableA11y<T = Record<string, unknown>>({
   const rowKeySet = useMemo(() => {
     const keys = new Set<string>();
     for (const row of data as Record<string, unknown>[]) {
-      keys.add(rowIdentity(row, rowKey));
+      keys.add(idOf(row));
     }
     return keys;
-  }, [data, rowKey]);
+  }, [data, idOf]);
 
   const selectedKeySet = useMemo(() => {
     const keys = new Set<string>();
     for (const row of selectedRows as Record<string, unknown>[]) {
-      keys.add(rowIdentity(row, rowKey));
+      keys.add(idOf(row));
     }
     return keys;
-  }, [selectedRows, rowKey]);
+  }, [selectedRows, idOf]);
 
   const getRowProps = useCallback(
     (rowIndex: number, rk?: string): AriaRowProps => {
@@ -296,7 +307,7 @@ export function useTableA11y<T = Record<string, unknown>>({
             const row = data[rowIndex];
             if (visField && row && isCellEditable(row, visField)) {
               startEditing(
-                rowIdentity(row as Record<string, unknown>, rowKey),
+                idOf(row),
                 visField,
               );
             }
@@ -330,7 +341,7 @@ export function useTableA11y<T = Record<string, unknown>>({
       visibleColumns,
       isCellEditable,
       data,
-      rowKey,
+      idOf,
       startEditing,
       editingCell,
       cancelEditing,

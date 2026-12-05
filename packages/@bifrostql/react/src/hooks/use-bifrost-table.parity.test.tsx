@@ -195,3 +195,140 @@ describe('placeholder rows while the next page loads', () => {
     await waitFor(() => expect(result.current.data).toHaveLength(1));
   });
 });
+
+describe('row identity without an implicit id key', () => {
+  const LINE_COLUMNS: ColumnConfig[] = [{ field: 'qty', header: 'Qty' }];
+
+  it('takes a composite key from the schema, selects it, and keeps 0 and BigInt strings exact', async () => {
+    const rows = [
+      { order_id: '9007199254740993', line_no: 0, qty: 1 },
+      { order_id: '9007199254740993', line_no: 1, qty: 2 },
+      { order_id: '9007199254740992', line_no: 0, qty: 3 },
+    ];
+    const h = harness(
+      [
+        {
+          graphQlName: 'lines',
+          primaryKeys: ['order_id', 'line_no'],
+          columns: ['order_id', 'line_no', 'qty'],
+        },
+      ],
+      () => page('lines', rows),
+    );
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'lines',
+          columns: LINE_COLUMNS,
+          urlSync: false,
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.keyPending).toBe(false));
+    await waitFor(() => expect(result.current.data).toHaveLength(3));
+    // The key columns are read although no column shows them.
+    const last = h.dataRequests().at(-1)!.query;
+    expect(last).toMatch(/\border_id\b/);
+    expect(last).toMatch(/\bline_no\b/);
+    expect(result.current.rowKey).toEqual(['order_id', 'line_no']);
+    expect(result.current.keyless).toBe(false);
+    expect(result.current.data.map((r) => result.current.rowId(r))).toEqual([
+      '["9007199254740993",0]',
+      '["9007199254740993",1]',
+      '["9007199254740992",0]',
+    ]);
+    act(() => result.current.selection.toggleRow(result.current.data[0]));
+    act(() => result.current.selection.toggleRow(result.current.data[2]));
+    expect(result.current.selection.selectedRows).toEqual([rows[0], rows[2]]);
+    expect(result.current.rowCan(result.current.data[0], 'update')).toBe(false);
+    expect(result.current.rowCan(result.current.data[0], 'delete')).toBe(true);
+  });
+
+  it('identifies a keyless table’s rows by position and refuses keyed writes before sending', async () => {
+    const rows = [
+      { message: 'a', qty: 1 },
+      { message: 'a', qty: 1 },
+    ];
+    const onRowUpdate = vi.fn(async () => {});
+    const h = harness(
+      [
+        {
+          graphQlName: 'audit_log',
+          primaryKeys: [],
+          columns: ['message', 'qty'],
+        },
+      ],
+      () => page('audit_log', rows),
+    );
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'audit_log',
+          columns: [
+            { field: 'message', header: 'Message' },
+            { field: 'qty', header: 'Qty' },
+          ],
+          urlSync: false,
+          onRowUpdate,
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.keyPending).toBe(false));
+    await waitFor(() => expect(result.current.data).toHaveLength(2));
+    // No `id` is guessed into the query.
+    expect(h.dataRequests().every((r) => !/\bid\b/.test(r.query))).toBe(true);
+    expect(result.current.keyless).toBe(true);
+    const ids = result.current.data.map((r) => result.current.rowId(r));
+    expect(ids).toEqual(['row-0', 'row-1']);
+
+    // Two identical rows stay two rows for selection.
+    act(() => result.current.selection.toggleRow(result.current.data[1]));
+    expect(result.current.selection.selectedRows).toHaveLength(1);
+    expect(result.current.selection.selectedRows[0]).toBe(
+      result.current.data[1],
+    );
+
+    expect(result.current.editable).toBe(false);
+    expect(result.current.rowCan(result.current.data[0], 'update')).toBe(false);
+    expect(result.current.rowCan(result.current.data[0], 'delete')).toBe(false);
+
+    act(() => result.current.editing.startEditing('row-1', 'qty'));
+    act(() => result.current.editing.setCellValue('row-1', 'qty', 5));
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await result.current.editing.saveRow('row-1');
+    });
+    expect(saved).toBe(false);
+    expect(onRowUpdate).not.toHaveBeenCalled();
+    expect(result.current.editing.getRowSaveError('row-1')?.message).toMatch(
+      /no primary key/,
+    );
+    let batch: { saved: number; failed: number } | undefined;
+    await act(async () => {
+      batch = await result.current.editing.saveAllDirty();
+    });
+    expect(batch).toEqual({ saved: 0, failed: 1 });
+    expect(onRowUpdate).not.toHaveBeenCalled();
+  });
+
+  it('prefers an explicit rowKey over the schema key', async () => {
+    const h = harness(
+      [{ graphQlName: 'items', primaryKeys: ['id'], columns: ['id', 'sku'] }],
+      () => page('items', [{ id: 1, sku: 'A' }]),
+    );
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'items',
+          columns: [{ field: 'id', header: 'ID' }],
+          rowKey: 'sku',
+          urlSync: false,
+        }),
+      { wrapper: h.Wrapper },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    expect(result.current.rowKey).toBe('sku');
+    expect(result.current.rowId(result.current.data[0])).toBe('A');
+    expect(h.dataRequests().at(-1)!.query).toMatch(/\bsku\b/);
+  });
+});

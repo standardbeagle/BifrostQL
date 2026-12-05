@@ -98,6 +98,31 @@ the call-site update it requires.
   Rows of a previous `table` are never kept. A screen that showed a spinner
   on `data.length === 0` should read `isPlaceholderData` (or `loading` for
   the first load); pass `keepPreviousRows: false` for the old behaviour.
+- **`useBifrostTable` / `BifrostTable` no longer default `rowKey` to
+  `'id'`.** Without a `rowKey` the key now comes from the table's primary
+  key in `_dbSchema` (every column of a composite key, in key order), read
+  by the policy request the table already sends, and those columns are
+  always selected. A table with no primary key used to collapse every row
+  onto one identity (`"undefined"`), so selecting or editing one row hit
+  them all; its rows are now identified by position (`row-<index>`, one
+  render's rows), and keyed writes are refused before anything is sent:
+  `rowCan(row, 'update' | 'delete')` and `editable` are `false`, and a save
+  sets the row's `saveError` without calling `onRowUpdate` / `onBatchSave`.
+  The same refusal holds while the key is still being read. Migration: a
+  table whose rows were identified by a column other than its primary key
+  must pass `rowKey` (it wins over the schema). Code that built
+  `editing.startEditing(String(row.id), …)` should use the new
+  `table.rowId(row)`. A test double that answers the policy read must add
+  `primaryKeys: ['id']` to the table it projects, or the table is keyless.
+- **`createCrudHelpers(table)` has no `['id']` default.** Without
+  `primaryKeys`, `detail`, `update` and `delete` throw before building
+  anything (`list`, `create`, `lookup` still work), and `primaryKeys: []`
+  no longer throws at creation. Migration: pass
+  `createCrudHelpers(table, { primaryKeys: ['id'] })`, or read the key from
+  `useDbSchema().findTable(table)?.primaryKeys`.
+- **`searchVia` on a table with no primary key needs `parentKey`.** It used
+  to match the child's key against `id`; it now throws at render naming the
+  missing key, and waits (searches nothing) while the key is being read.
 
 ### Added
 
@@ -316,6 +341,13 @@ the call-site update it requires.
 - **`useBifrost` / `useBifrostQuery` option `keepPreviousData`**: keep the
   previous answer (with `isPlaceholderData: true`) while a query whose key
   changed loads; a function form decides per previous answer.
+- **`useBifrostTable` row identity in the result**: `rowKey` (the resolved
+  key columns), `keyless`, `keyPending` and `rowId(row)`, the identity
+  selection, editing, expansion and the ARIA props use.
+- **`usePolicy(table).primaryKeys`**: the table's key columns from
+  `_dbSchema` (`[]` for a keyless table); the per-table policy read now
+  selects `primaryKeys`. `DbSchemaProjection` in `@bifrostql/types` gains
+  the optional `primaryKeys`.
 
 ### Fixed
 

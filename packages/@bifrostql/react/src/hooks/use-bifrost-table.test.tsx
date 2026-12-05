@@ -20,6 +20,7 @@ import type { DbSchemaProjection } from '@bifrostql/types';
 /** Every action allowed; the columns the editing fixtures use are writable. */
 const FULL_ACCESS: DbSchemaProjection = {
   graphQlName: 'users',
+  primaryKeys: ['id'],
   allowedActions: ['read', 'create', 'update', 'delete'],
   columns: ['id', 'name', 'email', 'age'].map((graphQlName) => ({
     graphQlName,
@@ -75,6 +76,19 @@ function lastQueryBodySelecting(field: string): {
   const match = bodies.filter((body) => body.query.includes(field)).pop();
   if (!match) throw new Error(`no fetch selected '${field}'`);
   return match;
+}
+
+/**
+ * The first fetch that is not a schema read: the table's data query. The
+ * policy read (which also names the table's key) may go out first.
+ */
+function firstDataCall(): [unknown, { body: string }] {
+  const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls;
+  const call = calls.find(
+    (c) => !JSON.parse(String(c[1]?.body)).query.includes('_dbSchema'),
+  );
+  if (!call) throw new Error('no data query was sent');
+  return call as [unknown, { body: string }];
 }
 
 /** Wrap rows in the server's paged envelope (`{ total, data }`). */
@@ -215,8 +229,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('id');
       expect(body.query).toContain('name');
@@ -238,8 +251,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('id');
       expect(body.query).toContain('name');
@@ -398,8 +410,7 @@ describe('useBifrostTable', () => {
         { field: 'name', direction: 'asc' },
       ]);
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('sort:');
       expect(body.query).toContain('name_asc');
@@ -575,8 +586,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('filter: $filter');
       expect(body.variables).toEqual({
@@ -723,8 +733,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('limit: 25');
       expect(body.query).toContain('offset: 0');
@@ -747,8 +756,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('limit: 10');
     });
@@ -1193,8 +1201,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('filter:');
       expect(body.query).toContain('sort:');
@@ -1745,8 +1752,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).toContain('id');
       expect(body.query).toContain('first_name');
@@ -3981,8 +3987,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).not.toContain('sort:');
     });
@@ -5042,8 +5047,7 @@ describe('useBifrostTable', () => {
 
       await waitFor(() => expect(result.current.loading).toBe(false));
 
-      const [, fetchOptions] = (globalThis.fetch as ReturnType<typeof vi.fn>)
-        .mock.calls[0];
+      const [, fetchOptions] = firstDataCall();
       const body = JSON.parse(fetchOptions.body);
       expect(body.query).not.toContain('filter:');
     });
@@ -6849,6 +6853,7 @@ describe('useBifrostTable', () => {
     describe("editable: 'auto' derived from the policy projection", () => {
       const MEMBER: DbSchemaProjection = {
         graphQlName: 'users',
+        primaryKeys: ['id'],
         allowedActions: ['read'],
         columns: ['id', 'name', 'email', 'age'].map((graphQlName) => ({
           graphQlName,
@@ -6858,6 +6863,7 @@ describe('useBifrostTable', () => {
       };
       const MANAGER: DbSchemaProjection = {
         graphQlName: 'users',
+        primaryKeys: ['id'],
         allowedActions: ['read', 'update', 'delete'],
         columns: [
           { graphQlName: 'id', readable: true, writable: false },

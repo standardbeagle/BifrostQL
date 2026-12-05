@@ -34,11 +34,7 @@ import { rowsToCsv, triggerDownload } from '../utils/table-export';
 import { getTheme } from './table-theme';
 import type { AnyThemeName, TableTheme } from './table-theme';
 import { InlineCellEditor } from './inline-cell-editor';
-import {
-  rowIdentity,
-  sameRowKey,
-  type RowKeyColumns,
-} from '../utils/row-identity';
+import type { RowKeyColumns } from '../utils/row-identity';
 import type { SearchViaConfig } from '../utils/table-search';
 import { isNestedField, readField, readGroupField } from '../utils/field-path';
 
@@ -917,7 +913,8 @@ function RowActionButton<T>({
 interface TableRowsProps<T> {
   data: T[];
   visibleColumns: ColumnConfig[];
-  rowKey: RowKeyColumns;
+  /** A row's identity, as `useBifrostTable` resolves it. */
+  rowId: (row: T) => string;
   striped: boolean;
   hoverable: boolean;
   rowCan: (row: T, action: RowCapability) => boolean;
@@ -997,7 +994,7 @@ function HoverableRow({
 function TableRows<T>({
   data,
   visibleColumns,
-  rowKey,
+  rowId,
   striped,
   hoverable,
   rowCan,
@@ -1025,10 +1022,7 @@ function TableRows<T>({
     <>
       {data.map((row, rowIndex) => {
         const rowRecord = row as Record<string, unknown>;
-        const key =
-          typeof rowKey === 'string'
-            ? String(rowRecord[rowKey] ?? rowIndex)
-            : rowIdentity(rowRecord, rowKey);
+        const key = rowId(row);
         const isStriped = striped && rowIndex % 2 === 1;
         const isExpanded = expandable && expansion.expandedRows.has(key);
 
@@ -1336,6 +1330,10 @@ export interface BifrostTableProps<
   renderExpandedRow?: (row: T, child: ChildRowData) => ReactNode;
   onRowClick?: (row: T) => void;
   rowActions?: RowAction<T>[];
+  /**
+   * The column(s) identifying a row. Defaults to the table's primary key
+   * from the schema; see `useBifrostTable`'s `rowKey`.
+   */
   rowKey?: RowKeyColumns;
   pagination?: PaginationConfig;
   defaultSort?: readonly SortOptionFor<T>[];
@@ -1471,7 +1469,7 @@ export function BifrostTable<T = Record<string, unknown>>(
     searchVia,
     searchPlaceholder = 'Search',
     searchDebounceMs,
-    rowKey = 'id',
+    rowKey,
     pagination: paginationConfig,
     defaultSort,
     defaultFilter,
@@ -1552,13 +1550,13 @@ export function BifrostTable<T = Record<string, unknown>>(
   // Open each row's children the first time the row is seen; a row the user
   // collapsed afterwards is not reopened when the data refetches.
   const seenForExpansionRef = useRef<Set<string>>(new Set());
-  const { expansion } = table;
+  const { expansion, rowId } = table;
   useEffect(() => {
     if (!defaultExpanded) return;
     const fresh: Array<[string, Record<string, unknown>]> = [];
     for (const row of table.data) {
       const record = row as Record<string, unknown>;
-      const id = rowIdentity(record, rowKey);
+      const id = rowId(row);
       if (!seenForExpansionRef.current.has(id)) {
         seenForExpansionRef.current.add(id);
         fresh.push([id, record]);
@@ -1575,20 +1573,14 @@ export function BifrostTable<T = Record<string, unknown>>(
         fresh.map(([rowId, row]) => ({ rowId, row })),
       );
     }
-  }, [defaultExpanded, table.data, rowKey, childQuery, expansion]);
+  }, [defaultExpanded, table.data, rowId, childQuery, expansion]);
 
   const { selectedRows, toggleRow, selectAll, clearSelection } =
     table.selection;
   const isSelected = useCallback(
     (row: T) =>
-      selectedRows.some((selected) =>
-        sameRowKey(
-          selected as Record<string, unknown>,
-          row as Record<string, unknown>,
-          rowKey,
-        ),
-      ),
-    [selectedRows, rowKey],
+      selectedRows.some((selected) => rowId(selected) === rowId(row)),
+    [selectedRows, rowId],
   );
   const pageSelectedCount = selectable
     ? table.data.filter(isSelected).length
@@ -1601,13 +1593,7 @@ export function BifrostTable<T = Record<string, unknown>>(
       selectAll(
         selectedRows.filter(
           (selected) =>
-            !table.data.some((row) =>
-              sameRowKey(
-                row as Record<string, unknown>,
-                selected as Record<string, unknown>,
-                rowKey,
-              ),
-            ),
+            !table.data.some((row) => rowId(row) === rowId(selected)),
         ),
       );
     } else {
@@ -1622,7 +1608,7 @@ export function BifrostTable<T = Record<string, unknown>>(
     selectedRows,
     table.data,
     isSelected,
-    rowKey,
+    rowId,
   ]);
   const rowSelection = useMemo(
     () => (selectable ? { isSelected, toggle: toggleRow } : undefined),
@@ -1662,19 +1648,17 @@ export function BifrostTable<T = Record<string, unknown>>(
   );
 
   const handleExpandAll = useCallback(() => {
-    const allKeys = table.data.map((row) =>
-      rowIdentity(row as Record<string, unknown>, rowKey),
-    );
+    const allKeys = table.data.map((row) => rowId(row));
     table.expansion.expandAll(allKeys);
     if (childQuery) {
       table.expansion.fetchChildDataForRows(
         table.data.map((row) => {
           const record = row as Record<string, unknown>;
-          return { rowId: rowIdentity(record, rowKey), row: record };
+          return { rowId: rowId(row), row: record };
         }),
       );
     }
-  }, [table.data, table.expansion, rowKey, childQuery]);
+  }, [table.data, table.expansion, rowId, childQuery]);
 
   const handleCollapseAll = useCallback(() => {
     table.expansion.collapseAll();
@@ -1838,7 +1822,7 @@ export function BifrostTable<T = Record<string, unknown>>(
               <TableRows<T>
                 data={table.data}
                 visibleColumns={visibleColumns}
-                rowKey={rowKey}
+                rowId={rowId}
                 striped={striped}
                 hoverable={hoverable}
                 rowCan={table.rowCan}

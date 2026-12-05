@@ -672,6 +672,20 @@ const RULES: Rule[] = [
       'There is no guarantee a table has a column called "id". Refuse to build the query instead of guessing a key column.',
     allow: {},
   },
+  {
+    // A key that DEFAULTS to 'id' (`rowKey = 'id'`, `PRIMARY_KEYS = ['id']`):
+    // a keyless table then collapses every row onto `"undefined"`, and a
+    // renamed key targets a column that is not there.
+    id: 'id-key-default',
+    hits: (code) =>
+      findHits(
+        code,
+        /\b\w*(?:key|Key|KEY)\w*\b[^=\n;(){}]*?=\s*\[?\s*['"`]id['"`]\s*\]?/g,
+      ),
+    guidance:
+      'A key column defaults to the schema\'s primary key (usePolicy(table).primaryKeys, useDbSchema), or to nothing: a keyless table is identified by row index and refuses keyed writes.',
+    allow: {},
+  },
 ];
 
 export function findHits(code: string, pattern: RegExp): Hit[] {
@@ -842,6 +856,17 @@ describe('pk-hygiene scanner', () => {
       0,
     );
     expect(RULES[2].hits("const k = col ?? 'id'")).toHaveLength(1);
+  });
+
+  it('flags a key that defaults to id, not a comparison with it', () => {
+    const idDefault = (code: string) => RULES[3].hits(stripComments(code));
+    expect(idDefault("const { rowKey: rk = 'id' } = options;")).toHaveLength(1);
+    expect(idDefault("function f({ rowKey = 'id' }) {}")).toHaveLength(1);
+    expect(
+      idDefault("const DEFAULT_PRIMARY_KEYS: readonly string[] = ['id'];"),
+    ).toHaveLength(1);
+    expect(idDefault("if (key === 'id') return;")).toHaveLength(0);
+    expect(idDefault("const idField = 'id';")).toHaveLength(0);
   });
 
   it('renames locals but not properties read through an object', () => {

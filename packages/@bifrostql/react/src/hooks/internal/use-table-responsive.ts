@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_BREAKPOINTS,
   getBreakpointFromWidth,
@@ -20,6 +20,11 @@ export interface UseTableResponsiveOptions<T> {
   visibleColumns: string[];
   columns: ColumnConfig[];
   rowKey: RowKeyColumns;
+  /**
+   * A row's identity, when the table resolves it itself (a keyless table's
+   * `row-<index>`). Defaults to `rowIdentity(row, rowKey)`.
+   */
+  rowId?: (row: unknown) => string;
   data: T[];
 }
 
@@ -33,8 +38,14 @@ export function useTableResponsive<T = Record<string, unknown>>({
   visibleColumns,
   columns,
   rowKey,
+  rowId,
   data,
 }: UseTableResponsiveOptions<T>): ResponsiveState<T> {
+  const idOf = useCallback(
+    (row: unknown) =>
+      rowId ? rowId(row) : rowIdentity(row as Record<string, unknown>, rowKey),
+    [rowId, rowKey],
+  );
   // Memoize on the numeric thresholds, not the prop object's identity: call
   // sites pass an inline literal, so identity-keyed memoization rebuilt this
   // object — and everything downstream of it, down to `cardViewData` — on
@@ -114,7 +125,7 @@ export function useTableResponsive<T = Record<string, unknown>>({
   const cardViewData = useMemo((): CardViewRow<T>[] => {
     const colMap = new Map(columns.map((c) => [c.field, c]));
     return data.map((row) => {
-      const rk = rowIdentity(row as Record<string, unknown>, rowKey);
+      const rk = idOf(row);
       const fields = responsiveVisibleColumns.map((field) => {
         const col = colMap.get(field);
         return {
@@ -125,7 +136,7 @@ export function useTableResponsive<T = Record<string, unknown>>({
       });
       return { key: rk, data: row, fields };
     });
-  }, [data, columns, rowKey, responsiveVisibleColumns]);
+  }, [data, columns, idOf, responsiveVisibleColumns]);
 
   return {
     currentBreakpoint,

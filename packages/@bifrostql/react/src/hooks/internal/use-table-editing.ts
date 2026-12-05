@@ -17,8 +17,18 @@ export interface UseTableEditingOptions<T> {
   writable: (field: string) => boolean;
   data: T[];
   rowKey: RowKeyColumns;
+  /**
+   * A row's identity, when the table resolves it itself (a keyless table's
+   * `row-<index>`). Defaults to `rowIdentity(row, rowKey)`.
+   */
+  rowId?: (row: unknown) => string;
   autoSave: boolean;
   onRowUpdate: RowUpdateFn | undefined;
+  /**
+   * Why no row write may be sent (a keyless table), or `null`. Every save
+   * path reports it as the row's `saveError` without calling a handler.
+   */
+  writeRefusal?: string | null;
   onBatchSave: BatchSaveFn | undefined;
   onSaveError?: SaveErrorFn | undefined;
   refetch: () => void;
@@ -85,13 +95,20 @@ export function useTableEditing<T = Record<string, unknown>>({
   writable,
   data,
   rowKey,
+  rowId,
   autoSave,
   onRowUpdate,
   onBatchSave,
+  writeRefusal = null,
   onSaveError,
   refetch,
   rules,
 }: UseTableEditingOptions<T>): UseTableEditingResult {
+  const idOf = useCallback(
+    (row: unknown) =>
+      rowId ? rowId(row) : rowIdentity(row as Record<string, unknown>, rowKey),
+    [rowId, rowKey],
+  );
   const [editingCell, setEditingCell] = useState<{
     rowKey: string;
     field: string;
@@ -159,10 +176,10 @@ export function useTableEditing<T = Record<string, unknown>>({
   const rowsByKey = useMemo(() => {
     const map = new Map<string, Record<string, unknown>>();
     for (const row of data as Record<string, unknown>[]) {
-      map.set(rowIdentity(row, rowKey), row);
+      map.set(idOf(row), row);
     }
     return map;
-  }, [data, rowKey]);
+  }, [data, idOf]);
 
   const getRowByKey = useCallback(
     (key: string): Record<string, unknown> | undefined => rowsByKey.get(key),
@@ -311,6 +328,15 @@ export function useTableEditing<T = Record<string, unknown>>({
 
     if (autoSave && onRowUpdate && editState.changes[field] !== undefined) {
       const changes = { [field]: editState.changes[field] };
+      if (writeRefusal) {
+        reportSaveFailure(
+          rk,
+          new Error(writeRefusal),
+          editState.original,
+          changes,
+        );
+        return;
+      }
       try {
         await onRowUpdate(editState.original, changes);
         setDirtyRows((prev) => settleSavedChanges(prev, rk, changes));
@@ -325,6 +351,7 @@ export function useTableEditing<T = Record<string, unknown>>({
     validateCell,
     autoSave,
     onRowUpdate,
+    writeRefusal,
     refetch,
     reportSaveFailure,
   ]);
@@ -396,6 +423,16 @@ export function useTableEditing<T = Record<string, unknown>>({
         return false;
       }
 
+      if (writeRefusal) {
+        reportSaveFailure(
+          rk,
+          new Error(writeRefusal),
+          editState.original,
+          editState.changes,
+        );
+        return false;
+      }
+
       if (!onRowUpdate) {
         // Editing is enabled but nothing can persist the change. Report it
         // rather than returning a bare `false` the caller cannot explain.
@@ -434,7 +471,14 @@ export function useTableEditing<T = Record<string, unknown>>({
         return false;
       }
     },
-    [dirtyRows, validateCell, onRowUpdate, refetch, reportSaveFailure],
+    [
+      dirtyRows,
+      validateCell,
+      onRowUpdate,
+      writeRefusal,
+      refetch,
+      reportSaveFailure,
+    ],
   );
 
   const saveAllDirty = useCallback(async (): Promise<{
@@ -445,6 +489,14 @@ export function useTableEditing<T = Record<string, unknown>>({
       ([, state]) => Object.keys(state.changes).length > 0,
     );
     if (dirtyEntries.length === 0) return { saved: 0, failed: 0 };
+
+    if (writeRefusal) {
+      const error = new Error(writeRefusal);
+      for (const [rk, state] of dirtyEntries) {
+        reportSaveFailure(rk, error, state.original, state.changes);
+      }
+      return { saved: 0, failed: dirtyEntries.length };
+    }
 
     if (onBatchSave) {
       const batch = dirtyEntries.map(([, state]) => ({
@@ -508,6 +560,7 @@ export function useTableEditing<T = Record<string, unknown>>({
   }, [
     dirtyRows,
     onBatchSave,
+    writeRefusal,
     validateCell,
     saveRow,
     refetch,

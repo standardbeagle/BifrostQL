@@ -142,6 +142,12 @@ export interface DbSchemaProjection {
   graphQlName: string;
   /** Actions allowed for the current identity on this table. */
   allowedActions: string[];
+  /**
+   * The caller-visible primary-key columns, in key order; empty or `null`
+   * for a table with no key. Optional here because a reader that does not
+   * select it gets no value; {@link DbSchemaTable} always carries it.
+   */
+  primaryKeys?: string[] | null;
   /** Policy flags for every column the caller may see. */
   columns: DbSchemaColumnProjection[];
 }

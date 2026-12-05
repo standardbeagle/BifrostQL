@@ -76,7 +76,7 @@ describe('createCrudHelpers — list', () => {
 
 describe('createCrudHelpers — detail', () => {
   it('builds a detail-by-id query filtered on id', () => {
-    const users = createCrudHelpers<UserRow>('users');
+    const users = createCrudHelpers<UserRow>('users', { primaryKeys: ['id'] });
     const op = users.detail(42, { fields: ['id', 'name'] });
     expect(op.query).toContain('users');
     expect(op.query).toContain('filter: $filter');
@@ -85,7 +85,7 @@ describe('createCrudHelpers — detail', () => {
   });
 
   it('infers the paged envelope as the detail result type', () => {
-    const users = createCrudHelpers<UserRow>('users');
+    const users = createCrudHelpers<UserRow>('users', { primaryKeys: ['id'] });
     const op = users.detail(1);
     expectTypeOf(op).toEqualTypeOf<TypedOperation<PagedResult<UserRow>>>();
   });
@@ -115,7 +115,7 @@ describe('createCrudHelpers — create', () => {
 
 describe('createCrudHelpers — update', () => {
   it('builds an update mutation string and merges the id into variables', () => {
-    const users = createCrudHelpers<UserRow>('users');
+    const users = createCrudHelpers<UserRow>('users', { primaryKeys: ['id'] });
     const op = users.update(7, { name: 'Grace' });
     expect(op.query).toContain('mutation Update');
     expect(op.query).toContain('Update_users');
@@ -124,7 +124,7 @@ describe('createCrudHelpers — update', () => {
   });
 
   it('types the changes and result', () => {
-    const users = createCrudHelpers<UserRow>('users');
+    const users = createCrudHelpers<UserRow>('users', { primaryKeys: ['id'] });
     const op = users.update(1, { name: 'x' });
     expectTypeOf(op).toEqualTypeOf<
       TypedUpdateOperation<UserRow, Partial<UserRow>>
@@ -135,7 +135,7 @@ describe('createCrudHelpers — update', () => {
 
 describe('createCrudHelpers — delete', () => {
   it('builds a delete mutation string with the id variable', () => {
-    const users = createCrudHelpers<UserRow>('users');
+    const users = createCrudHelpers<UserRow>('users', { primaryKeys: ['id'] });
     const op = users.delete(99);
     expect(op.query).toContain('mutation Delete');
     expect(op.query).toContain('Delete_users');
@@ -144,7 +144,7 @@ describe('createCrudHelpers — delete', () => {
   });
 
   it('infers the deleted-row-key result shape', () => {
-    const users = createCrudHelpers<UserRow>('users');
+    const users = createCrudHelpers<UserRow>('users', { primaryKeys: ['id'] });
     const op = users.delete(1);
     expectTypeOf(op).toEqualTypeOf<TypedDeleteOperation>();
     expectTypeOf(op.__result).toEqualTypeOf<
@@ -198,6 +198,34 @@ describe('createCrudHelpers — integration', () => {
 });
 
 describe('createCrudHelpers — primary key identity', () => {
+  it('has no implicit id key: keyed operations refuse, the rest still build', () => {
+    // A table with no configured key (a keyless table, or a caller that did
+    // not read the key) must not have a guessed `id` column targeted.
+    const logs = createCrudHelpers<UserRow>('audit_log');
+    expect(() => logs.detail(0)).toThrow(/no primaryKeys are configured/);
+    expect(() => logs.update(0, { name: 'x' })).toThrow(
+      /no primaryKeys are configured/,
+    );
+    expect(() => logs.delete({ id: 0 })).toThrow(
+      /no primaryKeys are configured/,
+    );
+    expect(logs.list({ fields: ['name'] }).query).toContain('audit_log');
+    expect(logs.create({ name: 'x' }).variables).toEqual({
+      detail: { name: 'x' },
+    });
+  });
+
+  it('carries a key value of 0 and a BigInt string exactly', () => {
+    const items = createCrudHelpers<LineItemRow>('order_items', {
+      primaryKeys: ['order_id', 'line_no'],
+    });
+    const remove = items.delete({ order_id: '9007199254740993', line_no: 0 });
+    expect(remove.variables.detail).toEqual({
+      order_id: '9007199254740993',
+      line_no: 0,
+    });
+  });
+
   it('filters detail on a renamed single primary key', () => {
     // Arrange / Act
     const orders = createCrudHelpers<OrderRow>('orders', {
@@ -281,9 +309,9 @@ describe('createCrudHelpers — primary key identity', () => {
     });
   });
 
-  it('keeps the single-`id` convenience path for tables that use it', () => {
+  it('targets a single `id` key when it is configured', () => {
     // Arrange / Act
-    const users = createCrudHelpers<UserRow>('users');
+    const users = createCrudHelpers<UserRow>('users', { primaryKeys: ['id'] });
 
     // Assert
     expect(users.detail(42).variables).toEqual({

@@ -37,6 +37,7 @@ import type { DbSchemaProjection } from '@bifrostql/types';
 /** Every action allowed and every default column readable and writable. */
 const FULL_ACCESS: DbSchemaProjection = {
   graphQlName: 'users',
+  primaryKeys: ['id'],
   allowedActions: ['read', 'create', 'update', 'delete'],
   columns: ['id', 'name', 'email'].map((graphQlName) => ({
     graphQlName,
@@ -48,6 +49,7 @@ const FULL_ACCESS: DbSchemaProjection = {
 /** A reader: no writes, nothing writable. */
 const MEMBER: DbSchemaProjection = {
   graphQlName: 'users',
+  primaryKeys: ['id'],
   allowedActions: ['read'],
   columns: ['id', 'name', 'email'].map((graphQlName) => ({
     graphQlName,
@@ -59,6 +61,7 @@ const MEMBER: DbSchemaProjection = {
 /** Updates and deletes allowed, but only `name` takes a write. */
 const MANAGER: DbSchemaProjection = {
   graphQlName: 'users',
+  primaryKeys: ['id'],
   allowedActions: ['read', 'update', 'delete'],
   columns: [
     { graphQlName: 'id', readable: true, writable: false },
@@ -2288,10 +2291,13 @@ describe('composable sub-components', () => {
           />
         </Wrapper>,
       );
-      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
       const bodyOf = (call: number) =>
         String((fetchMock.mock.calls[call][1] as { body: string }).body);
-      expect(bodyOf(0)).toContain('active');
+      // The policy read (which names the table's key) may go out first.
+      await waitFor(() => {
+        const bodies = fetchMock.mock.calls.map((_, i) => bodyOf(i));
+        expect(bodies.some((b) => b.includes('active'))).toBe(true);
+      });
 
       // Act
       rerender(

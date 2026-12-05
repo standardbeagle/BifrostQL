@@ -31,7 +31,7 @@ export interface TableSchemaQueryData {
  * validation share it, so a table's policy and rules are fetched once per
  * identity and cached together.
  */
-export const TABLE_SCHEMA_QUERY = `query Policy($table: String!) { _grants _dbSchema(graphQlName: $table) { graphQlName allowedActions columns { readable writable ${COLUMN_RULE_FIELDS} } } }`;
+export const TABLE_SCHEMA_QUERY = `query Policy($table: String!) { _grants _dbSchema(graphQlName: $table) { graphQlName allowedActions primaryKeys columns { readable writable ${COLUMN_RULE_FIELDS} } } }`;
 
 /** The caller's grants alone: `usePolicy()` with no table. */
 export const GRANTS_QUERY = 'query Policy { _grants }';

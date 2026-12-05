@@ -25,6 +25,8 @@ import { sortMemberStem } from '../utils/query-builder';
 import { useTableResponsive } from './internal/use-table-responsive';
 import { useTableSelection } from './internal/use-table-selection';
 import { useVirtualScroll } from './internal/use-table-virtual-scroll';
+import { useTableRowKey } from './internal/use-table-row-key';
+import { rowKeyColumnList } from '../utils/row-identity';
 import type {
   RowCapability,
   TableServerQuery,
@@ -97,7 +99,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     clientSideSort: clientSideSortProp,
     clientSideFilter: clientSideFilterProp,
     filterDebounceMs = 300,
-    rowKey: rowKeyProp = 'id',
+    rowKey: rowKeyProp,
     urlSync,
     localStorage: localStorageConfig,
     aggregates: aggregateConfigs,
@@ -179,16 +181,20 @@ export function useBifrostTable<T = Record<string, unknown>>(
     activeFilterCount,
   } = queryState;
 
+  // One policy document per table per identity, shared through the query
+  // cache with every other usePolicy(table, { identity }) in the tree. It
+  // also carries the table's primary key, used when no rowKey is passed.
+  const policy = usePolicy(table, { identity });
+
   // Row identity (selection, expansion, editing) reads the key columns off
-  // each row, so a caller-supplied rowKey is always selected even when no
-  // displayed column names it. The implicit 'id' default is not forced in:
-  // the table may not have that column.
-  const explicitKeyColumns =
-    options.rowKey === undefined
-      ? ''
-      : typeof options.rowKey === 'string'
-        ? options.rowKey
-        : options.rowKey.join('\u0000');
+  // each row, so the key (the caller's rowKey, else the schema's primary
+  // key) is always selected even when no displayed column names it. There
+  // is no 'id' guess: a table without a key is identified by row index.
+  const knownKeyColumns: readonly string[] | undefined =
+    rowKeyProp !== undefined
+      ? rowKeyColumnList(rowKeyProp)
+      : policy.primaryKeys;
+  const explicitKeyColumns = knownKeyColumns?.join('\u0000') ?? '';
   const fields = useMemo(() => {
     const base: readonly string[] =
       fieldsProp ?? columns.filter((c) => !c.computed).map((c) => c.field);
@@ -221,7 +227,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     searchDebounceMs,
     searchFields,
     searchVia,
-    rowKey: rowKeyProp,
+    rowKey: knownKeyColumns,
     setPage: queryState.pagination.setPage,
     urlSync: syncConfig,
   });
@@ -265,19 +271,10 @@ export function useBifrostTable<T = Record<string, unknown>>(
     ...bifrostOptions,
   });
 
-  // One policy document per table per identity, shared through the query
-  // cache with every other usePolicy(table, { identity }) in the tree.
-  const policy = usePolicy(table, { identity });
   // Whether the caller wants edits at all; the server then decides where.
   const wantsEditing =
     editable === 'auto' ? Boolean(onRowUpdate ?? onBatchSave) : editable;
   const tableEditable = wantsEditing && policy.can('update');
-  const rowCan = (row: T, action: RowCapability): boolean => {
-    const own = (row as { _can?: Partial<Record<RowCapability, boolean>> })
-      ._can?.[action];
-    const allowed = own ?? policy.can(action);
-    return action === 'update' ? wantsEditing && allowed : allowed;
-  };
   // Only a column the projection names readable:false is withheld. While
   // loading, on error, and for a table the server does not project, nothing
   // is masked — the cells show what the data query returned, which is all the
@@ -301,12 +298,22 @@ export function useBifrostTable<T = Record<string, unknown>>(
 
   const dataAsRecords = dataWithComputed as Record<string, unknown>[];
 
-  // An inline `rowKey={['a', 'b']}` is a new array every render; key the memo
-  // on its contents so the internal hooks' callbacks stay stable.
-  const rowKeySignature =
-    typeof rowKeyProp === 'string' ? rowKeyProp : rowKeyProp.join('\u0000');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const rowKey = useMemo(() => rowKeyProp, [rowKeySignature]);
+  const { rowKey, keyless, keyPending, rowId, sameRow, writeRefusal } =
+    useTableRowKey({
+      table,
+      explicit: rowKeyProp,
+      schemaKeys: policy.primaryKeys,
+      data: dataWithComputed,
+    });
+  const rowCan = (row: T, action: RowCapability): boolean => {
+    // A keyless table (or one whose key is not read yet) takes no keyed
+    // write: nothing would target this one row.
+    if (writeRefusal !== null) return false;
+    const own = (row as { _can?: Partial<Record<RowCapability, boolean>> })
+      ._can?.[action];
+    const allowed = own ?? policy.can(action);
+    return action === 'update' ? wantsEditing && allowed : allowed;
+  };
 
   // The rows the query matches, whatever page shows them: column filters,
   // the compound filter and the search (with searchVia's keys). A change
@@ -319,7 +326,10 @@ export function useBifrostTable<T = Record<string, unknown>>(
       ),
     [debouncedFilters, compoundFilter, searchFilter],
   );
-  const { selection, toggleRow } = useTableSelection<T>(rowKey, resultSetKey);
+  const { selection, toggleRow } = useTableSelection<T>(
+    sameRow,
+    resultSetKey,
+  );
 
   const { expansion, expandedRows } = useTableExpansion({
     expandable,
@@ -377,6 +387,8 @@ export function useBifrostTable<T = Record<string, unknown>>(
     writable: policy.writable,
     data: dataWithComputed,
     rowKey,
+    rowId,
+    writeRefusal,
     autoSave,
     onRowUpdate,
     onBatchSave,
@@ -394,6 +406,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     isCellEditable: (row, field) =>
       editableColumnSet.has(field) && (!row || rowCan(row, 'update')),
     rowKey,
+    rowId,
     selectedRows: selection.selectedRows,
     expandedRows,
     editingCell,
@@ -410,6 +423,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     visibleColumns,
     columns,
     rowKey,
+    rowId,
     data: dataWithComputed,
   });
 
@@ -439,7 +453,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     expansion,
     columnManagement,
     editing,
-    editable: tableEditable,
+    editable: tableEditable && writeRefusal === null,
     policy,
     rowCan,
     isColumnMasked,
@@ -452,6 +466,10 @@ export function useBifrostTable<T = Record<string, unknown>>(
     totalRows: queryResult.total,
     loading: queryResult.isLoading,
     isPlaceholderData: queryResult.isPlaceholderData,
+    rowKey,
+    keyless,
+    keyPending,
+    rowId,
     error: queryResult.error,
     refetch: queryResult.refetch,
   };

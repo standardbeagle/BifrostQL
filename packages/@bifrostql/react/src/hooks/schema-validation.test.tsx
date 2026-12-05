@@ -21,6 +21,7 @@ import type { ColumnConfig } from './use-bifrost-table';
  */
 const USERS_SCHEMA = {
   graphQlName: 'users',
+  primaryKeys: ['id'],
   allowedActions: ['read', 'create', 'update', 'delete'],
   columns: [
     {
@@ -59,6 +60,7 @@ const USERS_SCHEMA = {
 
 const ORDERS_SCHEMA = {
   graphQlName: 'orders',
+  primaryKeys: ['id'],
   allowedActions: ['read', 'create', 'update', 'delete'],
   columns: [
     {

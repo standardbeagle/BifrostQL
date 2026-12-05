@@ -74,7 +74,18 @@ namespace BifrostQL.Core.QueryModel
         internal Dictionary<string, TableFilter?> SortLinkScopes { get; } = new(StringComparer.Ordinal);
         public TableFilter? Filter { get; set; }
         public int? Limit { get; set; }
-        public int? Offset { get; set; }
+        /// <summary>
+        /// Rows to skip before the window. A negative offset reads as no offset (0), as
+        /// <c>_table</c>'s does: passed through, SQL Server refused <c>OFFSET -3 ROWS</c>,
+        /// the other dialects dropped it, and a per-parent window
+        /// (<see cref="ISqlDialect.ConnectedPaging"/>) shrank by it.
+        /// </summary>
+        public int? Offset
+        {
+            get => _offset;
+            set => _offset = value < 0 ? 0 : value;
+        }
+        private int? _offset;
         public bool IsFragment { get; set; }
         public bool IncludeResult { get; set; }
 

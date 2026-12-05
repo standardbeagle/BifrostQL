@@ -137,7 +137,7 @@ public sealed class GqlObjectQueryEdgeCaseTest
     }
 
     [Fact]
-    public void AddSqlParameterized_NegativeOffset_HandlesGracefully()
+    public void AddSqlParameterized_NegativeOffset_ReadsAsNoOffset()
     {
         // Arrange
         var dbModel = StandardTestFixtures.SimpleUsers();
@@ -155,8 +155,9 @@ public sealed class GqlObjectQueryEdgeCaseTest
         // Act
         query.AddSqlParameterized(dbModel, Dialect, sqls, parameters);
 
-        // Assert - negative offset should still generate SQL (database will handle the error)
-        sqls["Users"].Sql.Should().Contain("OFFSET -5 ROWS");
+        // Assert - a negative offset reads as no offset on every dialect (SQL Server refused
+        // OFFSET -5 ROWS; the other dialects dropped it): see NegativeOffsetTests.
+        sqls["Users"].Sql.Should().EndWith(" OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY");
     }
 
     #endregion

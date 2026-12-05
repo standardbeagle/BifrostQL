@@ -133,7 +133,9 @@ public interface ISqlDialect
             $"COUNT(*) OVER (PARTITION BY {partition}) AS {total} {fromAndWhere}";
 
         var actualLimit = limit switch { null => 100, -1 => (int?)null, _ => limit };
-        var actualOffset = offset ?? 0;
+        // Bounds are summed as long: an offset near int.MaxValue wrapped a 32-bit sum negative,
+        // so `offset + 1` admitted every row and dropped the total carriers.
+        long actualOffset = offset ?? 0;
         var lower = actualOffset + 1;
         var rnFilter = actualLimit.HasValue
             ? $"{rn} BETWEEN {lower} AND {actualOffset + actualLimit.Value}"

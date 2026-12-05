@@ -110,6 +110,23 @@ public sealed class NestedPagedEmptyWindowTests : IAsyncLifetime
             new[] { new[] { 12 }, Array.Empty<int>(), Array.Empty<int>() }, o => o.WithStrictOrdering());
     }
 
+    /// <summary>
+    /// The window bounds are <c>offset + 1</c> and <c>offset + limit</c>. Summed as <c>int</c>,
+    /// an offset of <see cref="int.MaxValue"/> wrapped to a negative lower bound, and every
+    /// parent's whole collection came back for a page that is past the end of all of them.
+    /// </summary>
+    [Theory]
+    [InlineData(int.MaxValue, 5)]
+    [InlineData(int.MaxValue - 1, 3)]
+    [InlineData(int.MaxValue, -1)]
+    public async Task OffsetNearIntMax_ReportsEachParentsTotalWithNoRows(int offset, int limit)
+    {
+        var pages = await OrderPagesAsync($"offset: {offset}, limit: {limit}, sort: [id_asc]");
+
+        pages.Select(p => p.Total).Should().Equal(3, 1, 0);
+        pages.Should().AllSatisfy(p => p.Ids.Should().BeEmpty());
+    }
+
     [Fact]
     public async Task ZeroLimitWithOffset_ReportsEachParentsTotalWithNoRows()
     {

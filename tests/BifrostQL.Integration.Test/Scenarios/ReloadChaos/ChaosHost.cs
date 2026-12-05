@@ -133,6 +133,14 @@ internal sealed class ChaosHost : IAsyncDisposable
             return started;
         });
 
+        // A host with a reload channel reloads once when its listener first runs LISTEN, to catch
+        // up on a NOTIFY it missed. That reload lands whenever the listener gets there (seconds,
+        // under load), so a test that migrates the database and then reads through the model it
+        // has not reloaded yet could have the catch-up publish the migrated model under it. It is
+        // the first request the reloader sees; wait until it has finished.
+        if (rules.Any(r => r.Contains("schema-reload-channel:", StringComparison.Ordinal)))
+            await host.Reloads.WaitForCompletedAsync(1).WaitAsync(TimeSpan.FromSeconds(60));
+
         var executor = host.Services.GetRequiredService<IQueryIntentExecutor>();
         var model = await executor.GetModelAsync(Endpoint);
         var visible = GrpcSchemaVisibility.ProjectAll(model);

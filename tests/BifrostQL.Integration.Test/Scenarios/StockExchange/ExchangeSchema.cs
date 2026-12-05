@@ -142,12 +142,16 @@ internal static class ExchangeSchema
         CREATE TRIGGER ledger_apply ON ledger_entries AFTER INSERT AS
         BEGIN
             SET NOCOUNT ON;
+            -- The overdraft check reads the rows the UPDATE itself wrote (OUTPUT), never
+            -- accounts again: a second read of accounts takes S locks that can wait on another
+            -- trader's X-locked account while that trader waits on ours (a deadlock).
+            DECLARE @applied TABLE (kind NVARCHAR(10) NOT NULL, cash DECIMAL(19,4) NOT NULL);
             UPDATE a SET cash = a.cash + d.delta
+            OUTPUT inserted.kind, inserted.cash INTO @applied
             FROM accounts a
             JOIN (SELECT account_id, SUM(CASE WHEN side = 'C' THEN amount ELSE -amount END) AS delta
                   FROM inserted GROUP BY account_id) d ON d.account_id = a.id;
-            IF EXISTS (SELECT 1 FROM accounts a WHERE a.kind = 'client' AND a.cash < 0
-                       AND a.id IN (SELECT account_id FROM inserted))
+            IF EXISTS (SELECT 1 FROM @applied WHERE kind = 'client' AND cash < 0)
             BEGIN
                 THROW 51001, N'{OverdraftMessage}', 1;
             END

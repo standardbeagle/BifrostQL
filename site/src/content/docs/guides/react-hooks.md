@@ -231,7 +231,7 @@ const remove = useBifrostMutation(buildDeleteMutation('users'), {
 remove.mutate({ detail: { id: 1 } });
 ```
 
-`useBifrostMutation` accepts `{ invalidateQueries?, onSuccess?, onError? }`. In `invalidateQueries`, a plain table name such as `'users'` invalidates every cached query on that provider's endpoint whose query text references `users` as a word; a string containing `{` matches as an exact query-key prefix.
+`useBifrostMutation` accepts `{ invalidateQueries?, onSuccess?, onError? }`. In `invalidateQueries`, a plain table name such as `'users'` invalidates every cached query in that provider's cache scope that reads rows, because a query can show `users` through a relationship field (`orders { user { name } }`) without naming the table; queries that read only `_dbSchema` / `_grants` are left alone. A string containing `{` matches as an exact query-key prefix.
 
 ### Idempotency keys
 

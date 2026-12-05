@@ -10,6 +10,14 @@ the call-site update it requires.
 
 ### Breaking changes
 
+- **A table name in `invalidateQueries` reaches every data query in the
+  provider's scope.** It used to invalidate only queries whose text named
+  the table, so a grid of `customers` selecting `billing_address { street }`
+  kept showing the old address after a write to `addresses`. Now every
+  cached query in the scope is invalidated except those that read only
+  schema metadata (`_dbSchema`, `_grants`, `_maxQueryRows`,
+  introspection). Queries on screen refetch after a write; to refetch less,
+  pass full query strings (an entry containing `{`) instead of table names.
 - **A GraphQL error is an auth failure only by its code.** An error with no
   `extensions.code` whose message said "unauthorized" or "unauthenticated"
   used to become a `BifrostAuthError` and fire `refreshToken` /

@@ -21,15 +21,14 @@ import {
 /** Options for the {@link useBifrostMutation} hook. */
 export interface UseBifrostMutationOptions {
   /**
-   * Queries to invalidate on success, on this provider's endpoint only.
-   * Bifrost queries are keyed `['bifrost', endpoint, <full query string>,
+   * Queries to invalidate on success, in this provider's cache scope only.
+   * Bifrost queries are keyed `['bifrost', scope, <full query string>,
    * vars, suffix?]` (see `bifrostQueryKey`), so each entry is matched one of
    * two ways: an entry containing `{` is treated as a full query string and
    * matched as an exact key prefix; anything else is treated as a TABLE NAME
-   * and invalidates every bifrost query whose query text references it as a
-   * word (`['users']` invalidates each cached query that reads `users`).
-   * Table-name matching may over-invalidate (a table name appearing in an
-   * unrelated query's text) — over-invalidation only costs a refetch.
+   * and invalidates every bifrost query in the scope that reads rows, since
+   * any of them may show the table through a relationship field. Queries
+   * that read only schema metadata (`_dbSchema`, `_grants`) are left alone.
    */
   invalidateQueries?: string[];
   /** Callback invoked when the mutation succeeds. */

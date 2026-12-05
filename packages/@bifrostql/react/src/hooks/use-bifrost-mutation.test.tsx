@@ -4,7 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { BifrostProvider } from '../components/bifrost-provider';
 import { useBifrostMutation } from './use-bifrost-mutation';
-import { BifrostGraphQLError } from '../utils/graphql-client';
+import {
+  BifrostGraphQLError,
+  type BifrostTransport,
+} from '../utils/graphql-client';
+import { useBifrost } from './use-bifrost';
 
 function createFetchMock(response: unknown, ok = true, status = 200) {
   return vi.fn().mockResolvedValue({
@@ -334,7 +338,7 @@ describe('useBifrostMutation', () => {
     });
   });
 
-  it('invalidates cached queries by table name, not just exact key prefix', async () => {
+  it('invalidates the data queries of its own scope by table name', async () => {
     globalThis.fetch = createFetchMock({ data: { users: 1 } });
 
     const queryClient = new QueryClient({
@@ -355,10 +359,19 @@ describe('useBifrostMutation', () => {
       usersText,
       {},
     ];
+    // orders may show users through a relationship field (orders.user), which
+    // the text alone cannot tell from a column: it is refetched too.
     const ordersKey = [
       'bifrost',
       'http://localhost:5000/graphql',
       '{\n  orders {\n    total\n    data {\n      id\n    }\n  }\n}',
+      {},
+    ];
+    // A schema read shows no rows: a write leaves it alone.
+    const schemaKey = [
+      'bifrost',
+      'http://localhost:5000/graphql',
+      '{ _dbSchema(graphQlName: "users") { graphQlName } }',
       {},
     ];
     // Same query text on another provider's endpoint: a write here must not
@@ -371,6 +384,7 @@ describe('useBifrostMutation', () => {
     ];
     queryClient.setQueryData(usersKey, { users: { total: 0, data: [] } });
     queryClient.setQueryData(ordersKey, { orders: { total: 0, data: [] } });
+    queryClient.setQueryData(schemaKey, { _dbSchema: [] });
     queryClient.setQueryData(otherEndpointUsersKey, {
       users: { total: 0, data: [] },
     });
@@ -400,10 +414,62 @@ describe('useBifrostMutation', () => {
     });
 
     expect(queryClient.getQueryState(usersKey)?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(ordersKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(ordersKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(schemaKey)?.isInvalidated).toBe(false);
     expect(
       queryClient.getQueryState(otherEndpointUsersKey)?.isInvalidated,
     ).toBe(false);
+  });
+
+  it('refetches a grid of another table that shows the written table through a relationship field', async () => {
+    let customerReads = 0;
+    const transport: BifrostTransport = async (request) => {
+      if (request.query.startsWith('mutation')) return { data: { addresses: 1 } };
+      customerReads += 1;
+      return {
+        data: {
+          customers: {
+            total: 1,
+            data: [{ id: 1, billing_address: { street: `v${customerReads}` } }],
+          },
+        },
+      };
+    };
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const config = { endpoint: 'http://localhost:5000/graphql', transport };
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <BifrostProvider config={config}>{children}</BifrostProvider>
+        </QueryClientProvider>
+      );
+    }
+
+    const { result } = renderHook(
+      () => ({
+        grid: useBifrost<{
+          customers: { data: Array<{ billing_address: { street: string } }> };
+        }>('{ customers { total data { id billing_address { street } } } }'),
+        write: useBifrostMutation(
+          'mutation Update($detail: Update_addresses) { addresses(update: $detail) }',
+          { invalidateQueries: ['addresses'] },
+        ),
+      }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.grid.isSuccess).toBe(true));
+
+    await act(async () => {
+      await result.current.write.mutateAsync({ detail: { id: 7, street: 'x' } });
+    });
+
+    await waitFor(() =>
+      expect(
+        result.current.grid.data?.customers.data[0].billing_address.street,
+      ).toBe('v2'),
+    );
   });
 
   it('provides standard mutation state properties', async () => {

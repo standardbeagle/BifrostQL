@@ -194,8 +194,8 @@ public sealed class DeferredUndoEngine
             string? refusal;
             try
             {
-                refusal = await RefusalAsync(policy, table, mutationType, data, context)
-                    ?? await RefusalAsync(tenantGuard, table, mutationType, data, context);
+                refusal = await DeferredUndoWriteCheck.RefusalAsync(policy, table, mutationType, data, context)
+                    ?? await DeferredUndoWriteCheck.RefusalAsync(tenantGuard, table, mutationType, data, context);
                 if (refusal is null && WriteScope.Binds(table, userContext))
                     WriteScope.ContextValues(_model, table, WriteScope.Resolve(_model, table), userContext);
             }
@@ -209,16 +209,6 @@ public sealed class DeferredUndoEngine
                     $"'{table.TableSchema}.{table.DbName}' ({refusal}).",
                     nameof(DeferredUndoEngine), BifrostExecutionError.AccessDeniedCode);
         }
-    }
-
-    private static async ValueTask<string?> RefusalAsync(IMutationTransformer transformer, IDbTable table,
-        MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
-    {
-        if (!transformer.AppliesTo(table, mutationType, context))
-            return null;
-        var result = await transformer.TransformAsync(table, mutationType,
-            new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase), context);
-        return result.Errors.Length == 0 ? null : string.Join("; ", result.Errors);
     }
 
     /// <summary>

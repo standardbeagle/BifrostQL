@@ -34,6 +34,8 @@ export default defineConfig(({ mode }) => ({
       // instance (a second copy breaks hooks), and both in-repo consumers
       // (examples/host-edit-db, src/BifrostQL.UI/frontend) declare them. @tanstack/react-query
       // is both a dependency and a peer, so the consumer's QueryClient is the one in context.
+      // @bifrostql/react (the data layer) is a regular dependency and external, so a consumer
+      // that also uses it gets one copy and one BifrostContext.
       // The other externalized packages are regular `dependencies`: any real installer
       // (npm/pnpm) pulls them in transitively, and the bundled dist file lives inside this
       // package's directory tree, so Node's node_modules walk-up resolves them even though no
@@ -45,6 +47,7 @@ export default defineConfig(({ mode }) => ({
         'react/jsx-runtime',
         'react/jsx-dev-runtime',
         '@tanstack/react-query',
+        '@bifrostql/react',
         '@tanstack/react-table',
         '@tanstack/react-form',
         'lucide-react',
@@ -57,6 +60,7 @@ export default defineConfig(({ mode }) => ({
           react: 'React',
           'react-dom': 'ReactDOM',
           '@tanstack/react-query': 'ReactQuery',
+          '@bifrostql/react': 'BifrostReact',
           '@tanstack/react-table': 'ReactTable',
           '@tanstack/react-form': 'ReactForm',
           'lucide-react': 'LucideReact',

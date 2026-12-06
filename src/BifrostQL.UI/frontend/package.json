@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsrs && vite build",
     "preview": "vite preview",
-    "check": "pnpm --filter @standardbeagle/edit-db build && pnpm --filter @bifrostql/binary-client build && tsrs --noEmit",
+    "check": "pnpm --sort --filter \"bifrostql-ui-frontend^...\" build && tsrs --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },

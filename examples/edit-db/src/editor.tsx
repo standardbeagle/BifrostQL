@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MainFrame } from './main-frame';
 import { PathProvider } from './hooks/usePath';
 import { SchemaProvider } from './hooks/useSchema';
-import { GraphQLFetcher, HttpGraphQLFetcher, FetcherProvider } from './common/fetcher';
+import { type GraphQLFetcher, EditorDataProvider } from './common/fetcher';
 import { EditorConfigProvider, type DefaultSort } from './hooks/useEditorConfig';
 import type { TableAction } from './lib/table-action';
 import { ToastProvider } from './hooks/useToast';
@@ -107,12 +107,6 @@ export function Editor({
     tableActions,
     saveFile,
 }: EditorProps) {
-    const resolvedFetcher = useMemo(() => {
-        if (fetcher) return fetcher;
-        if (!uri) return null;
-        return new HttpGraphQLFetcher(uri);
-    }, [uri, fetcher]);
-
     // Memoized: the config context feeds the schema filter and every grid, so a
     // fresh object each render would re-run those consumers for nothing.
     const config = useMemo(
@@ -129,7 +123,7 @@ export function Editor({
         },
     }), []);
 
-    if (!resolvedFetcher) {
+    if (!fetcher && !uri) {
         throw new Error(
             'Editor requires either a `fetcher` (GraphQLFetcher) or a `uri` prop to reach the GraphQL endpoint; neither was provided.',
         );
@@ -137,7 +131,7 @@ export function Editor({
 
     return (
         <QueryClientProvider client={queryClient}>
-            <FetcherProvider value={resolvedFetcher}>
+            <EditorDataProvider {...(fetcher ? { fetcher } : { uri: uri as string })}>
                 <EditorConfigProvider config={config}>
                     <ToastProvider>
                         <PathProvider path={uiPath || "/"}>
@@ -147,7 +141,7 @@ export function Editor({
                         </PathProvider>
                     </ToastProvider>
                 </EditorConfigProvider>
-            </FetcherProvider>
+            </EditorDataProvider>
         </QueryClientProvider>
     )
 }

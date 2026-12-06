@@ -20,7 +20,10 @@ cd "$(dirname "$0")/.."
 
 WWWROOT=src/BifrostQL.UI/wwwroot
 STAMP=src/BifrostQL.UI/obj/spa-build-inputs.sha256
-DEPS=(--filter "...@standardbeagle/edit-db" --filter "...@bifrostql/binary-client")
+# The SPA's workspace dependencies, transitively, without the SPA itself
+# (`<pkg>^...`). `...<pkg>` would select the package's DEPENDENTS instead: that
+# built edit-db but not @bifrostql/react, which edit-db now imports (#88).
+DEPS=(--filter "bifrostql-ui-frontend^...")
 
 pnpm install --frozen-lockfile --prefer-offline
 
@@ -42,7 +45,7 @@ if [[ "${BIFROST_SPA_FORCE:-0}" != 1 && -f "$WWWROOT/index.html" && -f "$STAMP" 
   exit 0
 fi
 
-pnpm "${DEPS[@]}" build
+pnpm --sort "${DEPS[@]}" build
 pnpm --dir src/BifrostQL.UI/frontend build
 
 # Hash again: a build that rewrites a tracked or unignored input would make

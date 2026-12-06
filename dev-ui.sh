@@ -65,7 +65,11 @@ wait_for_port() {
 # Ensure port is free
 kill_port "$PORT"
 
-# Step 1: Build edit-db in watch mode (background)
+# Step 1: Build edit-db's workspace dependencies once (@bifrostql/react and
+# @bifrostql/types: edit-db's build reads their dist), then edit-db in watch
+# mode (background)
+echo "[dev-ui] Building edit-db's workspace dependencies..."
+pnpm --dir "$SCRIPT_DIR" --sort --filter "@standardbeagle/edit-db^..." build
 echo "[dev-ui] Starting edit-db build (watch mode)..."
 cd "$SCRIPT_DIR/examples/edit-db"
 pnpm vite build --watch &

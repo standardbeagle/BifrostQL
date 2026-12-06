@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Breaking changes
+- **The data layer is `@bifrostql/react`** (issue #88). `@bifrostql/react` is now a dependency (installed with the editor, and external in the bundle so an app that also uses it gets one copy). Every editor request goes through its client: with `uri` its own HTTP POST, with `fetcher` your fetcher as its transport. What a host sees:
+  - `GraphQLRequestError` now extends `@bifrostql/react`'s `BifrostGraphQLError`: `instanceof` either class holds, `name` is still `'GraphQLRequestError'`, `errors`, `data` and the `; `-joined message are unchanged, and `code` and `fieldErrors` are new. `GraphQLError` is react's `GraphQLErrorEntry` (`extensions.code` typed as a string); `errors` is now a readonly array.
+  - `HttpGraphQLFetcher` and the `uri` prop: a non-2xx response rejects with `BifrostQL request failed: HTTP 500 Internal Server Error` (was `GraphQL request failed: 500 Internal Server Error`); a 401 rejects with react's `BifrostAuthError` (was a plain `Error`); an answer with neither `data` nor `errors` rejects (it resolved `undefined`); an empty `variables` object is left out of the body (was sent as `{}`). Match on `instanceof` or `code`, not the text.
+  - A `fetcher` now receives a third argument's `headers` (`GraphQLQueryOptions.headers`): the headers the data layer adds, such as a write's `Idempotency-Key`. A fetcher over HTTP should send them. A fetcher rejection that carries an `errors` list is read as the server's answer; any other rejection as a failure with no answer.
+
 ### Performance
 - Grid cells format through one compiled formatter per column (`columnFormatter`): no `Intl.NumberFormat` built per number/percent cell, no `toLocaleString` per `DateTime` cell. Number cells go from ~273 to ~7 µs each.
 

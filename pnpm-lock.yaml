@@ -67,6 +67,9 @@ importers:
 
   examples/edit-db:
     dependencies:
+      '@bifrostql/react':
+        specifier: workspace:*
+        version: link:../../packages/@bifrostql/react
       '@radix-ui/react-slot':
         specifier: ^1.5.0
         version: 1.5.0(@types/react@18.3.31)(react@18.3.1)

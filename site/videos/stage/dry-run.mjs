@@ -46,7 +46,8 @@ try {
   browser = await chromium.launch({args: ['--disable-gpu']});
   page = await (await browser.newContext({viewport: {width: 1280, height: 720}})).newPage();
   await page.goto(frameUrl);
-  const cf = () => page.frames().find((f) => f.name() === '__devtool_content_frame');
+  const contentFrame = seg.contentFrame || 'app';
+  const cf = () => page.frames().find((f) => f.name() === contentFrame);
   const box = async (t) => {
     if (t && typeof t === 'object' && 'width' in t) return t;
     const loc = typeof t === 'string' ? cf().locator(t).first() : t;
@@ -78,6 +79,7 @@ try {
       return wait ? p : Promise.resolve(p);
     },
     sleep: (ms) => page.waitForTimeout(ms), hold: (r, ms) => page.waitForTimeout(ms),
+    waitFor: (fn, arg, {frame, ...o} = {}) => (frame && typeof frame === 'object' ? frame : cf()).waitForFunction(fn, arg, {polling: 100, ...o}),
     stage: noop, goto: (u) => page.goto(u), hideCursor: noop, box,
     async moveTo(x, y) { await page.mouse.move(x, y); },
     async click(t, opts = {}) {
@@ -102,7 +104,7 @@ try {
   console.error(`[dry ${stamp()}] FAIL ${e.message.split('\n')[0]}`);
   if (page) {
     await page.screenshot({path: path.join(out, 'zz-failure.png')}).catch(() => {});
-    const f = page.frames().find((fr) => fr.name() === '__devtool_content_frame');
+    const f = page.frames().find((fr) => fr.name() === (seg.contentFrame || 'app'));
     if (f) fs.writeFileSync(path.join(out, 'zz-failure.aria.txt'), await f.locator('body').ariaSnapshot().catch(() => ''));
     const s = page.frames().find((fr) => fr.name() === '__stage_side');
     if (s) fs.writeFileSync(path.join(out, 'zz-failure.side.aria.txt'), `${s.url()}\n` + await s.locator('body').ariaSnapshot().catch(() => ''));

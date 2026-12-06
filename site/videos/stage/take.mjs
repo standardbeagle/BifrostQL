@@ -11,7 +11,8 @@
 //
 // The lane log (Lane) is the coding assistant's session: every line it shows
 // must be a real step the take performed (a stage action, a file written, a
-// command's real output). Its title says it is scripted.
+// command's real output). Its title names what it is (Terminal by default),
+// without harness words such as "scripted" or "test".
 
 export const stageClient = (d) => {
   const base = new URL(d.page.url()).origin;
@@ -28,24 +29,26 @@ export const stageClient = (d) => {
   };
 };
 
-// Point the content frame (the engine's __devtool_content_frame) at a URL and
+// Point the content frame (the stage's `app` iframe) at a URL and
 // wait for `ready` (a function evaluated in that frame) to hold.
 // {cover: true} (default) holds a still of the current frame over the apps
 // until `ready` holds, so the load never shows a blank frame on camera.
-export async function showMain(d, url, ready, {timeout = 30000, cover = true} = {}) {
+// Showing the URL already shown leaves the page as it is; `reload: true`
+// reloads it (its `ready` must tell the new content from the old).
+export async function showMain(d, url, ready, {timeout = 30000, cover = true, reload = false} = {}) {
   if (cover) {
     const still = await d.snapshot();
     await d.page.evaluate((s) => window.__stage.cover(s), still);
   }
   try {
-    await navigateMain(d, url, ready, timeout);
+    await navigateMain(d, url, ready, timeout, reload);
   } finally {
     if (cover) { await d.page.evaluate(() => window.__stage.uncover()); await d.page.waitForTimeout(280); }
   }
 }
 
-async function navigateMain(d, url, ready, timeout) {
-  await d.page.evaluate((u) => window.__stage.show(u), url);
+async function navigateMain(d, url, ready, timeout, reload) {
+  await d.page.evaluate(([u, r]) => window.__stage.show(u, r), [url, reload]);
   await d.page.waitForTimeout(300);
   await d.page.waitForFunction((u) => {
     const f = document.getElementById('main');
@@ -77,13 +80,13 @@ export const sideFrame = (d) => d.page.frames().find((f) => f.name() === '__stag
 // The assistant's session log in the engine's lane. Lines stack; the lane
 // keeps the newest `maxLines`.
 export class Lane {
-  constructor(d, {title = 'Claude · coding assistant · scripted take, real files and commands', maxLines = 22} = {}) {
+  constructor(d, {title = 'Terminal', maxLines = 22} = {}) {
     this.d = d; this.lines = []; this.opts = {pos: 'lane', title, maxLines};
   }
   // open(w) narrows the app and redraws the log; close() hides the log and
-  // gives the app the full frame (d.lane(0) alone leaves the log drawn).
+  // gives the app the full frame (d.lane(0) also removes the log).
   async open(w = 640) { this.w = w; await this.d.lane(w); if (this.lines.length) await this.d.hud(this.lines, this.opts); }
-  async close() { await this.d.unhud(); await this.d.lane(0); this.w = 0; }
+  async close() { await this.d.lane(0); this.w = 0; }
   async show(...ls) { this.lines.push(...ls); await this.d.hud(this.lines, this.opts); }
   user(s) { return this.show({t: 'user', s}); }
   call(s) { return this.show({t: 'call', s}); }

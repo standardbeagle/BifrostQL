@@ -11,9 +11,9 @@
 //   - the desktop UI (bifrostui --headless) bound to the same database;
 //   - a Vite dev server for a demo's own web app;
 //   - the frame page the agnt engine records: it holds the app in an iframe
-//     named __devtool_content_frame, the name the engine's stagecraft (labels,
-//     camera, lane, wipe) targets, so a raw segment gets the full toolbox with
-//     no agnt proxy in front of BifrostQL. A second iframe gives a split screen.
+//     named `app`; a segment names it with "contentFrame": "app", so the
+//     engine's stagecraft (labels, camera, lane, wipe) targets it and a raw
+//     segment gets the full toolbox with no agnt proxy in front of BifrostQL. A second iframe gives a split screen.
 //
 // A demo's upstream.mjs builds a Stage, starts what it needs, then calls
 // stage.serveFrame(PORT) and stage.holdUntilSignal(). The engine spawns that
@@ -92,12 +92,20 @@ export function runSql(engine, sql, {db} = {}) {
 
 // A fresh database. Returns {engine, name, conn (ADO.NET connection string),
 // display (the same with the password masked), sql(text) → stdout, drop()}.
-export function createDatabase(engine, purpose) {
+//
+// `name` gives the database a fixed name the viewer can read (e.g. Hartwell)
+// instead of the test-sweep name: a leftover from a crashed take is dropped
+// first, so only one take at a time may use it (renders hold a lock).
+export function createDatabase(engine, purpose, {name: fixed} = {}) {
   if (engine === 'sqlite') {
     throw new Error('createDatabase: use stage.sqliteDb(file) for SQLite');
   }
   const e = ENGINES[engine];
-  const name = testDbName(purpose);
+  const name = fixed || testDbName(purpose);
+  if (fixed && !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(fixed)) throw new Error(`createDatabase: bad database name ${fixed}`);
+  if (fixed && engine === 'sqlserver') {
+    runSql(engine, `IF DB_ID('${name}') IS NOT NULL BEGIN ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${name}]; END\nGO\n`);
+  } else if (fixed) throw new Error('createDatabase: a fixed name is SQL Server only for now');
   if (engine === 'sqlserver') {
     runSql(engine, `CREATE DATABASE [${name}];\nGO\nALTER DATABASE [${name}] SET RECOVERY SIMPLE;\nGO\n`);
   } else if (engine === 'postgres') {
@@ -196,13 +204,15 @@ export class Stage {
     }
     for (const p of projects) {
       const [proj, tfm] = Array.isArray(p) ? p : [p, 'net10.0'];
-      run('dotnet', ['build', proj, '-f', tfm, '-v', 'q', '--nologo', `-m:${this.cores}`]);
+      // At most 4 MSBuild nodes: 8 on a cold build outgrew the render's memory
+      // booking and MSBuild lost its child nodes (MSB4166).
+      run('dotnet', ['build', proj, '-f', tfm, '-v', 'q', '--nologo', `-m:${Math.min(this.cores, 4)}`]);
     }
   }
 
   // --- databases --------------------------------------------------------------
-  database(engine, purpose, {schema = [], seed = []} = {}) {
-    const db = createDatabase(engine, purpose);
+  database(engine, purpose, {schema = [], seed = [], name} = {}) {
+    const db = createDatabase(engine, purpose, {name});
     this.dbs.push(db);
     const t0 = Date.now();
     for (const s of [...schema, ...seed]) db.sql(typeof s === 'function' ? s() : fs.existsSync(s) ? fs.readFileSync(s, 'utf8') : s);
@@ -540,9 +550,9 @@ const FRAME_HTML = (main, side, title) => `<!DOCTYPE html><html><head><meta char
   body.split #rule{display:block;left:calc(var(--split,50%) - 3px)}
   body.solo-side #main{display:none} body.solo-side #side{display:block;width:100%;left:0}
   body.preload #side{display:block;left:100%;right:auto;width:calc(100% - var(--split,50%) - 3px)}
-  #cover{position:fixed;left:0;top:0;width:100%;height:100%;z-index:4;pointer-events:none;display:none;transition:opacity .25s}
+  #cover{position:fixed;left:0;top:0;width:100%;height:100%;z-index:4;pointer-events:none;display:none;transition:opacity .12s}
 </style></head><body>
-<iframe id="main" name="__devtool_content_frame" src="${main}"></iframe>
+<iframe id="main" name="app" src="${main}"></iframe>
 <div id="rule"></div>
 <iframe id="side" name="__stage_side" src="${side || 'about:blank'}"></iframe>
 <img id="cover" alt="">
@@ -555,7 +565,14 @@ const FRAME_HTML = (main, side, title) => `<!DOCTYPE html><html><head><meta char
       document.body.className = 'split';
     },
     unsplit() { document.body.className = ''; },
-    show(url) { const m = document.getElementById('main'); if (m.getAttribute('src') !== url) m.setAttribute('src', url); },
+    // The side app alone, full frame (after preload(url, 0) it is ready at that width).
+    solo() { document.body.className = 'solo-side'; },
+    // Same URL: a no-op unless reload is set (a page whose content changed on disk).
+    show(url, reload = false) {
+      const m = document.getElementById('main');
+      if (m.getAttribute('src') !== url) m.setAttribute('src', url);
+      else if (reload) m.contentWindow.location.reload();
+    },
     side(url) { document.getElementById('side').setAttribute('src', url); },
     // Load the side app off screen at its split width, so split() later
     // reveals it ready instead of loading on camera.
@@ -568,6 +585,6 @@ const FRAME_HTML = (main, side, title) => `<!DOCTYPE html><html><head><meta char
     // Hold a still of the current frame over the apps while one navigates
     // (no blank frame on camera); uncover() fades it out.
     cover(src) { const c = document.getElementById('cover'); c.src = src; c.style.opacity = '1'; c.style.display = 'block'; },
-    uncover() { const c = document.getElementById('cover'); c.style.opacity = '0'; setTimeout(() => { c.style.display = 'none'; }, 260); },
+    uncover() { const c = document.getElementById('cover'); c.style.opacity = '0'; setTimeout(() => { c.style.display = 'none'; }, 130); },
   };
 </script></body></html>`;

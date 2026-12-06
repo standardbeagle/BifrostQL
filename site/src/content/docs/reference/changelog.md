@@ -31,7 +31,7 @@ On `main` after v0.4.43; not yet on NuGet.
 
 ## 0.4.43 — 2026-12-06 (read-only column refusal, binary idempotency, reload and shutdown fixes)
 
-Tag `v0.4.43` · NuGet pending.
+Tag `v0.4.43` · NuGet `0.4.919` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.919`.
 
 ### Breaking
 

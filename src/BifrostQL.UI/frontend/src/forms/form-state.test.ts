@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   inferControlType,
-  humanizeLabel,
   buildFormFromTable,
   toggleField,
   setFieldLabel,
@@ -47,12 +46,25 @@ describe("inferControlType", () => {
   });
 });
 
-describe("humanizeLabel", () => {
-  it("turns snake_case and camelCase into Title Case", () => {
-    expect(humanizeLabel("customer_id")).toBe("Customer Id");
-    expect(humanizeLabel("customerId")).toBe("Customer Id");
-    expect(humanizeLabel("is_active")).toBe("Is Active");
-    expect(humanizeLabel("users")).toBe("Users");
+describe("generated labels", () => {
+  // The form builder shares @bifrostql/react's humanizer with the editor, so a
+  // legacy tbl table reads the same here as in the table list.
+  it("drops a legacy tbl prefix from the form and subform titles, not from field labels", () => {
+    const legacy: BuilderSchema = {
+      tables: [
+        { schema: "dbo", name: "tblOrderHdr", qualified: "dbo.tblOrderHdr", graphQlName: "tblOrderHdr" },
+        { schema: "dbo", name: "tblOrderLine", qualified: "dbo.tblOrderLine", graphQlName: "tblOrderLine" },
+      ],
+      columns: [
+        { table: "dbo.tblOrderHdr", name: "OrderId", type: "int", nullable: false, isPrimaryKey: true },
+        { table: "dbo.tblOrderHdr", name: "tblRef_code", type: "varchar(10)", nullable: true, isPrimaryKey: false },
+      ],
+      relationships: [{ leftTable: "dbo.tblOrderLine", leftColumns: ["OrderId"], rightTable: "dbo.tblOrderHdr", rightColumns: ["OrderId"] }],
+    } as BuilderSchema;
+    const def = buildFormFromTable(legacy, "dbo.tblOrderHdr");
+    expect(def.title).toBe("Order Hdr");
+    expect(def.subforms?.[0].label).toBe("Order Line");
+    expect(def.fields.map((f) => f.label)).toEqual(["Order Id", "Tbl Ref Code"]);
   });
 });
 

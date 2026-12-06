@@ -12,6 +12,7 @@
  * later slice; the definition shape is already what that runtime will bind to.
  */
 
+import { humanizeName, humanizeTableName } from "@bifrostql/react";
 import type { BuilderSchema, BuilderColumn } from "../lib/builder-bridge";
 
 export interface FormSubform {
@@ -84,23 +85,6 @@ export function inferControlType(col: BuilderColumn): FormControlType {
   return "text";
 }
 
-/** `customer_id` / `customerId` → `Customer Id`. Best-effort, deterministic. */
-export function humanizeLabel(column: string): string {
-  const spaced = column
-    .replace(/[_-]+/g, " ")
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .trim();
-  return spaced
-    .split(/\s+/)
-    .filter((w) => w.length > 0)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
-
-function unqualifiedName(qualified: string): string {
-  const dot = qualified.indexOf(".");
-  return dot >= 0 ? qualified.slice(dot + 1) : qualified;
-}
 
 /**
  * Generates a form from a table's columns. Every column becomes an included
@@ -111,7 +95,7 @@ export function buildFormFromTable(schema: BuilderSchema, qualified: string): Fo
   const cols = schema.columns.filter((c) => c.table === qualified);
   const fields: FormField[] = cols.map((c) => ({
     column: c.name,
-    label: humanizeLabel(c.name),
+    label: humanizeName(c.name),
     control: inferControlType(c),
     readOnly: c.isPrimaryKey,
     required: !c.nullable && !c.isPrimaryKey,
@@ -120,7 +104,7 @@ export function buildFormFromTable(schema: BuilderSchema, qualified: string): Fo
 
   return {
     table: qualified,
-    title: humanizeLabel(unqualifiedName(qualified)),
+    title: humanizeTableName(qualified),
     columns: 1,
     fields,
     subforms: schema.relationships
@@ -130,7 +114,7 @@ export function buildFormFromTable(schema: BuilderSchema, qualified: string): Fo
         childTable: r.leftTable,
         parentColumns: r.rightColumns,
         childColumns: r.leftColumns,
-        label: humanizeLabel(unqualifiedName(r.leftTable)),
+        label: humanizeTableName(r.leftTable),
         mode: "grid" as const,
       })),
   };

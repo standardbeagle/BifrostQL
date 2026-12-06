@@ -1,3 +1,4 @@
+import { humanizeTableName } from "@bifrostql/react";
 import type { BuilderSchema } from "../lib/builder-bridge";
 import { type DesignerState, type PlacedTable, tableRef, isColumnShown } from "./designer-state";
 
@@ -61,7 +62,7 @@ function TableBox({
     <div className="qbe-table-box" style={styles.box}>
       <div style={styles.boxHeader}>
         <span style={styles.boxTitle} title={placed.table}>
-          {placed.alias ? `${placed.alias} (${placed.table})` : placed.table}
+          {placed.alias ? `${placed.alias} (${humanizeTableName(placed.table)})` : humanizeTableName(placed.table)}
         </span>
         <button type="button" style={styles.remove} onClick={() => onRemoveTable(ref)} aria-label={`Remove ${ref}`}>
           ×

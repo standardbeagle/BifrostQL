@@ -1,6 +1,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { Edge, Node } from '@xyflow/react';
 import type { ErdJoin as Join, ErdTable as Table } from './types';
+import { humanizeTableName } from '@bifrostql/react';
 
 export type RelationshipKind = 'foreign-key' | 'many-to-many' | 'name-based' | 'polymorphic';
 export type ErdEdge = Edge<{ kind: RelationshipKind; columns: string; annotation?: string }>;
@@ -56,7 +57,7 @@ export function mapSchemaToErd(tables: Table[]): ErdGraph {
       const key = `m2m:${pair}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push({ id: key, source: table.name, target: m2m.targetTable, style: { strokeDasharray: '8 4' }, label: `M2M via ${m2m.junctionTable}`, data: { kind: 'many-to-many', columns: `${m2m.junctionSourceColumnNames.join(', ')} → ${m2m.junctionTargetColumnNames.join(', ')}` } });
+      edges.push({ id: key, source: table.name, target: m2m.targetTable, style: { strokeDasharray: '8 4' }, label: `M2M via ${humanizeTableName(m2m.junctionTable)}`, data: { kind: 'many-to-many', columns: `${m2m.junctionSourceColumnNames.join(', ')} → ${m2m.junctionTargetColumnNames.join(', ')}` } });
     }
   }
   return { nodes, edges };

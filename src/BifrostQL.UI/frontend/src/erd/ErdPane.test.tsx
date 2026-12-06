@@ -54,7 +54,7 @@ describe('ErdPane', () => {
   it('normalizes the live _dbSchema shape before mapping relationship edges', () => {
     const graph = mapSchemaToErd(normalizeErdSchema(liveSchemaFixture));
 
-    expect(graph.nodes[0].data).toMatchObject({ name: 'orderItems', label: 'Dbo.Order Items' });
+    expect(graph.nodes[0].data).toMatchObject({ name: 'orderItems', label: 'Order Items' });
     expect(graph.nodes[0].data.columns[0]).toMatchObject({ name: 'id' });
     expect(graph.edges[0].data?.kind).toBe('name-based');
     expect(GET_ERD_SCHEMA).toMatch(/relationshipKind/);

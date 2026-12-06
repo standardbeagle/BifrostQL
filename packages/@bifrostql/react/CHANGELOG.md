@@ -452,6 +452,7 @@ the call-site update it requires.
   form sent `""` to a column whose list does not have it. The list now checks
   it, as the server does; `null` still passes and blank text still skips
   length, range, pattern and input type.
+- **`humanizeName` and `humanizeTableName`** turn a column or table name into a display label (`customer_id` reads "Customer Id"; `dbo.tblOrderHdr` reads "Order Hdr"). edit-db and the desktop UI label tables and columns with them, so every screen shows the same name.
 
 - **Composite primary keys.** `useBifrostTable`/`BifrostTable` `rowKey`,
   `childQuery.parentKeyField`/`childFilterField` and `useBifrostDiff`

@@ -5,7 +5,7 @@ import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource, type NamedTable } from "../lib/visual-filter";
 import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
-import { randomUuid } from "@bifrostql/react";
+import { randomUuid, humanizeTableName } from "@bifrostql/react";
 
 type Table = NamedTable;
 const empty = (table = ""): PivotDefinition => ({ kind: "bifrost.pivot", version: 1, source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "", aggregate: "count" });
@@ -96,7 +96,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   const sourceKind = definition.source.kind;
   const visibleError = error ?? resolved.error;
   return <section className="bifrost-pivot-pane" aria-label="Pivot panel">
-    <header><h2>Pivot</h2><label>Table <select aria-label="Pivot table" value={active?.source.table ?? definition.source.table} onChange={(event) => chooseTable(event.target.value)}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{table.graphQlName}</option>)}</select></label>
+    <header><h2>Pivot</h2><label>Table <select aria-label="Pivot table" value={active?.source.table ?? definition.source.table} onChange={(event) => chooseTable(event.target.value)}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{humanizeTableName(table.graphQlName)}</option>)}</select></label>
       <label>Source <select aria-label="Pivot source kind" value={sourceKind} onChange={(event) => update({ source: { ...definition.source, kind: event.target.value as "table" | "saved-query" } })}><option value="table">Table</option><option value="saved-query">Saved query</option></select></label>
       {sourceKind === "saved-query" && <label>Saved query <select aria-label="Pivot saved query" value={definition.source.savedQueryRef ?? ""} onChange={(event) => update({ source: { ...definition.source, savedQueryRef: event.target.value } })}><option value="">Choose a saved query</option>{savedQueries.map(({ object }) => <option value={object.id} key={object.id}>{object.name}</option>)}</select></label>}</header>
     <p className="bifrost-pivot-field-list" aria-label="Pivot fields">Drag a schema field into a well: {fields.map((field) => <button key={field.graphQlName} type="button" draggable onDragStart={(event) => event.dataTransfer.setData("text/plain", field.graphQlName)}>{field.graphQlName}</button>)}</p>

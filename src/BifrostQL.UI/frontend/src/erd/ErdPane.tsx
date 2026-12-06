@@ -2,19 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow, Background, Controls, MiniMap, getBezierPath, type EdgeProps, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
+import { humanizeTableName } from '@bifrostql/react';
 import type { ErdSchemaTable, ErdTable as Table } from './types';
 import { layoutErd, mapSchemaToErd, neighborhood, schemaName, type ErdEdge, type ErdGraph } from './model';
 
 export const GET_ERD_SCHEMA = `query ErdSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys isEditable metadata { key value } columns { dbName graphQlName paramType dbType isPrimaryKey isIdentity isNullable isReadOnly metadata { key value } } multiJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } singleJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } manyToManyJoins { name targetTable junctionTable junctionTargetField sourceColumnNames junctionSourceColumnNames junctionTargetColumnNames targetColumnNames hasPayload } } }`;
-
-const humanizeName = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 /** Matches edit-db's schema normalization before graph mapping consumes it. */
 export function normalizeErdSchema(tables: ErdSchemaTable[]): Table[] {
   return tables.map((table) => ({
     ...table,
     name: table.graphQlName,
-    label: humanizeName(table.dbName),
+    label: humanizeTableName(table.dbName),
     columns: table.columns.map((column) => ({ ...column, name: column.graphQlName })),
   }));
 }

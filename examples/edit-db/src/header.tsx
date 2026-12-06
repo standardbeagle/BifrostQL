@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/select';
 import { ChevronLeft, Filter, Plus, Search, X, Loader2, Home } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { humanizeName } from './lib/humanize';
+import { humanizeTableName } from '@bifrostql/react';
 import { isNumericScalar, isStringScalar } from './lib/scalar-types';
 
 interface HeaderRouteParams {
@@ -118,11 +118,11 @@ export function Header() {
                                     : 'bg-muted/50 text-muted-foreground hover:bg-muted'
                             }`}
                         >
-                            {tableSchema?.label ?? humanizeName(tableData?.table ?? '')}
+                            {tableSchema?.label ?? humanizeTableName(tableData?.table ?? '')}
                         </button>
                         {columns.map((col, i) => {
                             const colTable = schema?.find((t: Table) => t.graphQlName === col.panel.tableName);
-                            const colLabel = colTable?.label ?? humanizeName(col.panel.tableName);
+                            const colLabel = colTable?.label ?? humanizeTableName(col.panel.tableName);
                             return (
                                 <span
                                     key={`${col.panel.tableName}-${col.panel.filterId ?? i}`}
@@ -153,7 +153,7 @@ export function Header() {
                     </div>
                 ) : (
                     <h2 className="text-sm font-semibold whitespace-nowrap">
-                        {tableSchema?.label ?? tableData?.table ?? "(Select)"}
+                        {tableSchema?.label ?? (tableData?.table ? humanizeTableName(tableData.table) : "(Select)")}
                     </h2>
                 )}
             </div>

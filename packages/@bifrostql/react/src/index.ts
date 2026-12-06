@@ -185,6 +185,8 @@ export {
   validationCode,
   COLUMN_RULE_FIELDS,
   randomUuid,
+  humanizeName,
+  humanizeTableName,
   bifrostCacheScope,
   bifrostQueryKey,
   invalidateBifrostQueries,

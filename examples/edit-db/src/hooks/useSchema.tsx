@@ -1,7 +1,6 @@
 import { createContext, useContext, useMemo, ReactNode } from "react";
-import { useDbSchema } from "@bifrostql/react";
+import { useDbSchema, humanizeName, humanizeTableName } from "@bifrostql/react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
-import { humanizeName, humanizeTableName } from "../lib/humanize";
 import { useEditorConfig } from "./useEditorConfig";
 
 interface MetadataItem {

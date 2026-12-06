@@ -31,7 +31,7 @@ describe("ChartPane", () => {
     const liveFetcher = fetcher();
     render(<ChartPane fetcher={liveFetcher as never} initialDefinition={initial} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
 
-    await screen.findByRole("option", { name: "orders" });
+    await screen.findByRole("option", { name: "Orders" });
     expect(liveFetcher.query.mock.calls[0][0]).toBe("query ChartSchema { _dbSchema { graphQlName columns { graphQlName } } }");
     expect(screen.getByRole("option", { name: "region" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "amount" })).toBeTruthy();
@@ -44,7 +44,7 @@ describe("ChartPane", () => {
         : { search_conversionsAggregate: [{ searched_category: "Electronics", purchased_category: "Books", _count: 13 }] })),
     };
     render(<ChartPane fetcher={liveFetcher as never} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
-    await screen.findByRole("option", { name: "search_conversions" });
+    await screen.findByRole("option", { name: "Search Conversions" });
 
     expect(screen.queryByLabelText("Sankey target dimension")).toBeNull();
     fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "sankey" } });
@@ -111,7 +111,7 @@ describe("ChartPane", () => {
       ? { _dbSchema: [...schema._dbSchema, { graphQlName: "customers", columns: [{ graphQlName: "city" }] }] }
       : { ordersAggregate: [], customersAggregate: [{ city: "Oslo", _count: 1 }] })) };
     render(<ChartPane fetcher={live as never} initialDefinition={seeded} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
-    await screen.findByRole("option", { name: "customers" });
+    await screen.findByRole("option", { name: "Customers" });
     fireEvent.change(screen.getByLabelText("Chart table"), { target: { value: "customers" } });
     fireEvent.change(screen.getByLabelText("Chart dimension"), { target: { value: "city" } });
     await waitFor(() => expect(live.query.mock.calls.some(([q]) => String(q).includes("customersAggregate"))).toBe(true));

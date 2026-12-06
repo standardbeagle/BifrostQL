@@ -10,6 +10,7 @@ import {
   getBuilderSchema,
   isBuilderBridgeAvailable,
   type BuilderSchema,
+  type BuilderTable,
 } from "../lib/builder-bridge";
 import {
   buildFormFromTable,
@@ -32,7 +33,14 @@ import {
   type SavedForm,
 } from "./forms-storage";
 import { usePanelSize } from "../hooks/usePanelSize";
-import { randomUuid } from "@bifrostql/react";
+import { randomUuid, humanizeTableName } from "@bifrostql/react";
+
+/** A table option: its shared display label, with the schema added only when two tables would read the same. */
+function tableOptionLabel(t: BuilderTable, all: readonly BuilderTable[]): string {
+  const label = humanizeTableName(t.name);
+  const clash = all.some((o) => o !== t && humanizeTableName(o.name) === label);
+  return clash ? `${label} (${t.schema})` : label;
+}
 
 const CONTROL_OPTIONS: { value: FormControlType; label: string }[] = [
   { value: "text", label: "Text" },
@@ -182,7 +190,7 @@ export function FormBuilderPane({
           >
             <option value="">Choose a table…</option>
             {sortedTables.map((t) => (
-              <option key={t.qualified} value={t.qualified}>{t.qualified}</option>
+              <option key={t.qualified} value={t.qualified} title={t.qualified}>{tableOptionLabel(t, sortedTables)}</option>
             ))}
           </select>
         </label>

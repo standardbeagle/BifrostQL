@@ -1,3 +1,4 @@
+import { humanizeTableName } from "@bifrostql/react";
 import type { BuilderSchema } from "../lib/builder-bridge";
 
 /**
@@ -19,7 +20,7 @@ export function TablePalette({
         {schema.tables.map((t) => (
           <li key={t.qualified} style={styles.row}>
             <span style={styles.name} title={t.qualified}>
-              {t.name}
+              {humanizeTableName(t.name)}
             </span>
             <button
               type="button"

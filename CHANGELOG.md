@@ -71,6 +71,7 @@ On `main` after v0.4.42; not yet on NuGet.
 ### Fixed
 
 - **The drill breadcrumb pairs each level with its own row (#91).** Opening a customer from an order's FK cell labelled the crumb "from Order Hdr #1151", and the collapsed order level showed "#1151", although 1151 is the customer's key. A drill that opens one row now reads "Customer #1151"; a child list reads "from Customer #1151"; a collapsed level shows its selected row only when the level below is scoped to it. A composite key names every column, `#(Order 7, Line 2)`, instead of the route text.
+- **A legacy `tbl` table reads the same on every screen.** `tblOrderHdr` showed as "Order Hdr" in the editor but as "Tbl Order Hdr" or `dbo.tblOrderHdr` in the desktop UI's ER diagram, query builder palette and canvas, form builder (table picker, form title, field and subform labels), chart and pivot table pickers and dashboard count labels. Every surface now uses one humanizer, `humanizeName` / `humanizeTableName` from `@bifrostql/react`, which drops the schema and a `tbl`/`TBL_` prefix; the form builder adds the schema only when two tables would read the same. A source scan (`examples/edit-db/src/lib/display-names-hygiene.test.ts`) fails on a second copy in any of the three client packages.
 
 ## 0.4.42 — 2026-12-06 (desktop UI fixes)
 

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { QueryClient, type QueryKey } from '@tanstack/react-query';
 import { invalidateAfterTableWrite } from './invalidate';
 import { editorQueryKey, type EditorQueryFamily } from './query-keys';
-import { GET_DB_SCHEMA } from '../common/schema-queries';
+import { DB_SCHEMA_QUERY } from '@bifrostql/react';
 
 const SCOPE = 'edit-db';
 
@@ -68,7 +68,7 @@ describe('invalidateAfterTableWrite', () => {
 
     it('keeps the schema read and other scopes', () => {
         const client = new QueryClient();
-        const schema = editorQueryKey(SCOPE, 'dbSchema', GET_DB_SCHEMA);
+        const schema = editorQueryKey(SCOPE, 'dbSchema', DB_SCHEMA_QUERY);
         const otherScope = editorQueryKey('/other', 'tableData', '{ users { data { id } } }');
         const rows = editorQueryKey(SCOPE, 'tableData', '{ users { data { id } } }');
         seed(client, [schema, otherScope, rows]);

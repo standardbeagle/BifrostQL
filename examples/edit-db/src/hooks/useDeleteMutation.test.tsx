@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { useDeleteMutation } from './useDeleteMutation';
 import { editorQueryKey, FETCHER_CACHE_SCOPE, type EditorQueryFamily } from '../lib/query-keys';
-import { GET_DB_SCHEMA } from '../common/schema-queries';
+import { DB_SCHEMA_QUERY } from '@bifrostql/react';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
 import type { Column, Table } from '../types/schema';
 
@@ -253,7 +253,7 @@ describe('useDeleteMutation', () => {
                 k('tableRef', 'query { values: orders { data { id } } }'),
                 k('m2mRows', 'query { user_roles { data { role_id } } }'),
             ];
-            const untouchedKey = k('dbSchema', GET_DB_SCHEMA);
+            const untouchedKey = k('dbSchema', DB_SCHEMA_QUERY);
             for (const key of [...seededKeys, untouchedKey]) queryClient.setQueryData(key, {});
 
             const { result } = renderHook(() => useDeleteMutation(users), { wrapper });

@@ -6,7 +6,7 @@ import { createElement, type ReactNode } from 'react';
 import { useTableMutation } from './useTableMutation';
 import { FetcherProvider, GraphQLRequestError, type GraphQLFetcher } from '../common/fetcher';
 import { editorQueryKey, FETCHER_CACHE_SCOPE, type EditorQueryFamily } from '../lib/query-keys';
-import { GET_DB_SCHEMA } from '../common/schema-queries';
+import { DB_SCHEMA_QUERY } from '@bifrostql/react';
 import type { Column, Table } from '../types/schema';
 
 function col(name: string, paramType: string, isPrimaryKey = false): Column {
@@ -394,7 +394,7 @@ describe('useTableMutation', () => {
                 m2mRows: k('m2mRows', 'query { user_roles { data { role_id } } }', { limit: 11, offset: 0 }),
                 groupMembers: k('groupMembers', 'query { orders { total data { id } } }'),
                 fkLookup: k('fkLookup', 'query { users { data { id label: name } } }'),
-                schema: k('dbSchema', GET_DB_SCHEMA),
+                schema: k('dbSchema', DB_SCHEMA_QUERY),
                 otherScope: editorQueryKey('/elsewhere', 'tableData', 'query { users { data { id } } }'),
             };
             for (const key of Object.values(keys)) queryClient.setQueryData(key, {});

@@ -62,6 +62,14 @@ describe('public export helpers', () => {
     expect(client.getQueryState(otherScope)?.isInvalidated).toBe(false);
   });
 
+  it('exports the full schema read useDbSchema sends, and its cache key', () => {
+    expect(publicApi.DB_SCHEMA_QUERY).toMatch(/^query DbSchema \{ _maxQueryRows _dbSchema \{/);
+    expect(publicApi.readsOnlySchema(publicApi.DB_SCHEMA_QUERY)).toBe(true);
+    expect(publicApi.dbSchemaQueryKey('s', 'u1')).toEqual(
+      publicApi.bifrostQueryKey('s', publicApi.DB_SCHEMA_QUERY, undefined, 'u1'),
+    );
+  });
+
   it('exports neutralizeFormula', () => {
     expect(publicApi.neutralizeFormula('=1+1')).toBe("'=1+1");
   });

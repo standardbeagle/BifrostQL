@@ -147,6 +147,10 @@ the call-site update it requires.
   (`['bifrost', scope, query, variables, suffix?]`) and have a write's
   `invalidateQueries` reach them. `bifrostCacheScope(config)` is the
   provider's scope (`cacheScope`, else `endpoint`).
+- **`DB_SCHEMA_QUERY` and `dbSchemaQueryKey(scope, identity?)` are
+  exported**: the document `useDbSchema()` sends and the key it caches the
+  answer under, for a test double that answers it or code that seeds or
+  reads the model from the cache.
 
 - **`useBifrostClient()`**: imperative `query(text, variables, { signal })`
   and `mutate(text, variables, { invalidateQueries })` on the provider's

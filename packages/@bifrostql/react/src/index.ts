@@ -189,6 +189,8 @@ export {
   bifrostQueryKey,
   invalidateBifrostQueries,
   readsOnlySchema,
+  DB_SCHEMA_QUERY,
+  dbSchemaQueryKey,
   buildSelection,
   buildSelectionSet,
   fkLabelFields,

@@ -111,6 +111,7 @@ export {
   invalidateBifrostQueries,
   readsOnlySchema,
 } from './invalidation';
+export { DB_SCHEMA_QUERY, dbSchemaQueryKey } from './table-schema';
 export { diff, detectConflicts } from './diff-engine';
 export type { DiffStrategy, DiffResult } from './diff-engine';
 export {

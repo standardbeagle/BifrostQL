@@ -1,9 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { GET_DB_SCHEMA } from "../common/schema-queries";
 import { createContext, useContext, useMemo, ReactNode } from "react";
+import { useDbSchema } from "@bifrostql/react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
-import { useFetcher } from "../common/fetcher";
-import { useEditorQueryKey } from '../lib/query-keys';
 import { humanizeName } from "../lib/humanize";
 import { useEditorConfig } from "./useEditorConfig";
 
@@ -55,11 +52,6 @@ interface DbSchemaItem {
     indexes?: { name: string; isUnique: boolean; isClustered: boolean; isPrimaryKey: boolean; columns: string[] }[];
 }
 
-interface DbSchemaResponse {
-    _dbSchema: DbSchemaItem[];
-    _maxQueryRows: number;
-}
-
 const SchemaContext = createContext<SchemaContextValue>({loading: true, error: null, data: [], findTable: () => undefined});
 
 /**
@@ -109,23 +101,24 @@ export function filterAllowedTables(tables: Table[], allowed?: string[]): Table[
     return tables.filter((t) => wanted.has(t.graphQlName.toLowerCase()) || wanted.has(t.dbName.toLowerCase()));
 }
 
+/**
+ * The schema model is `@bifrostql/react`'s `useDbSchema()`: one `_dbSchema` +
+ * `_maxQueryRows` read, cached with no expiry and shared with react's
+ * `usePolicy(table)` and write validation. This maps it onto the editor's
+ * `Table`/`Column` shape (names, humanized labels, parsed metadata and input
+ * types) and applies the host's table allow-list.
+ */
 function useSchemaLoader(): SchemaContextValue {
-    const fetcher = useFetcher();
-    const editorKey = useEditorQueryKey();
+    const { tables: dbTables, maxQueryRows, isLoading, error } = useDbSchema();
     const { tables: allowedTables } = useEditorConfig();
-
-    const { isLoading, error, data: dbData } = useQuery({
-        queryKey: editorKey('dbSchema', GET_DB_SCHEMA),
-        queryFn: () => fetcher.query<DbSchemaResponse>(GET_DB_SCHEMA),
-        staleTime: Infinity,
-    });
 
     return useMemo((): SchemaContextValue => {
         if (isLoading) return { loading: true, error: null, data: [], findTable: () => undefined };
-        if (error) return { loading: false, error: { message: (error as Error).message }, data: [], findTable: () => undefined };
-        if (!dbData) return { loading: false, error: null, data: [], findTable: () => undefined };
+        if (error) return { loading: false, error: { message: error.message }, data: [], findTable: () => undefined };
 
-        const allTables = dbData._dbSchema.map((s: DbSchemaItem): Table => ({
+        // The wire shape is the one the editor always read; react's type is
+        // stricter about nulls than the editor's optional fields.
+        const allTables = (dbTables as unknown as DbSchemaItem[]).map((s: DbSchemaItem): Table => ({
             ...s,
             name: s.graphQlName,
             label: humanizeName(s.dbName),
@@ -144,8 +137,8 @@ function useSchemaLoader(): SchemaContextValue {
         const findTable = (tableName: string): Table | undefined =>
             tables.find((t: Table) => t.graphQlName === tableName);
 
-        return { loading: false, error: null, data: tables, findTable, maxQueryRows: dbData._maxQueryRows };
-    }, [isLoading, error, dbData, allowedTables]);
+        return { loading: false, error: null, data: tables, findTable, maxQueryRows };
+    }, [isLoading, error, dbTables, maxQueryRows, allowedTables]);
 }
 
 function parseMetadata(metadata: MetadataItem[]): Record<string, string | TableMetadata['type']> {

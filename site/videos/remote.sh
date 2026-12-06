@@ -10,26 +10,58 @@
 # runner only sees the voice cache. The remote checkout is a plain copy (rsync,
 # gitignore-filtered) with its own node_modules, bin/obj and wwwroot that
 # persist between renders; `git init` once there lets scripts/build-ui-spa.sh
-# hash its inputs. The engine is copied read-only from the agnt checkout.
+# hash its inputs. Each local checkout (worktree) gets its own remote copy,
+# named after the checkout's directory, so two checkouts never render each
+# other's files. A manifest of the files last synced lets the next sync delete
+# the ones this checkout no longer has.
 #
-# Env: BIFROST_VIDEO_HOST (build3), RENDER_CORES (8), RENDER_MEM (6G), AGNT_ENGINE.
+# The engine is pinned: AGNT_REF (a commit in the agnt checkout) is exported
+# with `git archive` into a local copy, and that copy is what `voice` runs and
+# what the runner gets, never the agnt working tree. Its SHA goes in the
+# engine copy (.agnt-sha) and agnt-engine.mjs prints it at the top of every
+# voice and render log. AGNT_ENGINE (a plain engine directory) overrides the
+# pin for engine development only.
+#
+# Env: BIFROST_VIDEO_HOST (build3), RENDER_CORES (8), RENDER_MEM (5G, about 1.5x the measured peak),
+#      AGNT_REF (c08139d3), AGNT_REPO (~/work/core/agnt), AGNT_ENGINE.
 set -euo pipefail
 H=${BIFROST_VIDEO_HOST:-build3}
-RD=work/scratch/bifrost-videos
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-engine=${AGNT_ENGINE:-$HOME/work/core/agnt/site/screenshots/engine}
+RD=work/scratch/bifrost-videos/$(basename "$repo")
+AGNT_REF=${AGNT_REF:-c08139d3}
+AGNT_REPO=${AGNT_REPO:-$HOME/work/core/agnt}
+if [ -n "${AGNT_ENGINE:-}" ]; then
+  engine=$AGNT_ENGINE
+else
+  sha=$(git -C "$AGNT_REPO" rev-parse --verify "$AGNT_REF^{commit}")
+  pinned=${TMPDIR:-/tmp}/bifrost-agnt-engine-$sha
+  if [ ! -f "$pinned/engine/.agnt-sha" ]; then
+    rm -rf "$pinned" && mkdir -p "$pinned"
+    git -C "$AGNT_REPO" archive "$sha" site/screenshots/engine | tar -x -C "$pinned" --strip-components=2
+    echo "$sha" > "$pinned/engine/.agnt-sha"
+  fi
+  engine=$pinned/engine
+  export AGNT_ENGINE=$engine # for `voice`, run here
+fi
 CORES=${RENDER_CORES:-8}
-MEM=${RENDER_MEM:-6G}
+MEM=${RENDER_MEM:-5G}
 
 sync() {
   ssh "$H" "mkdir -p $RD/repo $RD/agnt/site/screenshots && cd $RD/repo && { [ -d .git ] || git init -q; }"
   # git's own view of the checkout (tracked + untracked, ignored excluded):
   # rsync's gitignore merge reads `!` as "clear the list", not negation.
-  (cd "$repo" && git ls-files -z --cached --others --exclude-standard) \
-    | rsync -az --from0 --files-from=- "$repo/" "$H:$RD/repo/"
-  # The demos' voice caches (gitignored, so not in the pass above).
-  for c in "$repo"/site/videos/demos/*/out/.work/cache; do
+  list=$(mktemp)
+  (cd "$repo" && git ls-files -z --cached --others --exclude-standard) > "$list"
+  rsync -az --from0 --files-from="$list" "$repo/" "$H:$RD/repo/"
+  # Files the last sync sent that this checkout no longer has (deleted or
+  # renamed here) go too: a stale test or source file breaks the remote build.
+  tr '\0' '\n' < "$list" | LC_ALL=C sort > "$list.txt"
+  rsync -az "$list.txt" "$H:$RD/sync-manifest.new"
+  ssh "$H" "cd $RD && touch sync-manifest && LC_ALL=C comm -23 sync-manifest sync-manifest.new | (cd repo && xargs -r -d '\n' rm -f --) && mv sync-manifest.new sync-manifest"
+  rm -f "$list" "$list.txt"
+  # The demos' voice caches and recorded clips (gitignored, so not in the pass above).
+  for c in "$repo"/site/videos/demos/*/out/.work/cache "$repo"/site/videos/demos/*/out/clips; do
     [ -d "$c" ] || continue
     rel=${c#"$repo"/}
     ssh "$H" "mkdir -p $RD/repo/$rel"

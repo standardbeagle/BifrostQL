@@ -39,6 +39,18 @@ if (!fs.existsSync(path.join(ENGINE, 'demo.mjs'))) {
   console.error(`agnt engine not found at ${ENGINE} (set AGNT_ENGINE)`);
   process.exit(2);
 }
+// The engine's commit, for the log: remote.sh writes .agnt-sha into a pinned
+// copy; a checkout reports its HEAD (and says when it has local changes).
+const engineSha = (() => {
+  const pin = path.join(ENGINE, '.agnt-sha');
+  if (fs.existsSync(pin)) return fs.readFileSync(pin, 'utf8').trim();
+  try {
+    const head = execFileSync('git', ['-C', ENGINE, 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+    const dirty = execFileSync('git', ['-C', ENGINE, 'status', '--porcelain', '.'], {encoding: 'utf8'}).trim();
+    return dirty ? `${head} + uncommitted changes (not pinned)` : head;
+  } catch { return 'unknown (not a pinned copy or a git checkout)'; }
+})();
+if (cmd !== 'publish') console.log(`agnt engine ${engineSha} at ${ENGINE}`);
 
 const env = {...process.env};
 if (!env.MINIMAX_API_KEY && env.MINIMAX_AUTH_TOKEN) env.MINIMAX_API_KEY = env.MINIMAX_AUTH_TOKEN;

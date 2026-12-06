@@ -9,6 +9,7 @@ namespace BifrostQL.TestDb;
 /// <see cref="TestDatabase"/> is dropped when the tests that used it passed and kept when one
 /// failed. A test assembly that creates databases registers it once:
 /// <code>[assembly: Xunit.TestFramework(OutcomeTrackingTestFramework.TypeName, OutcomeTrackingTestFramework.AssemblyName)]</code>
+/// Before the first test it starts the local databases the run needs (<see cref="LocalTestServices"/>).
 /// Discovery, ordering, parallelism and every other behaviour are xunit's own.
 /// </summary>
 public sealed class OutcomeTrackingTestFramework : XunitTestFramework
@@ -50,6 +51,17 @@ public sealed class OutcomeTrackingTestFramework : XunitTestFramework
         }
 
         protected override IMessageBus CreateMessageBus() => new RecordingMessageBus(base.CreateMessageBus(), _tracker);
+
+        // Before the first test: the local databases this run needs, started on demand (LocalTestServices).
+        protected override async Task AfterTestAssemblyStartingAsync()
+        {
+            await base.AfterTestAssemblyStartingAsync();
+            await LocalTestServices.EnsureUpAsync(line =>
+            {
+                Console.Error.WriteLine(line);
+                DiagnosticMessageSink.OnMessage(new DiagnosticMessage(line));
+            });
+        }
 
         protected override async Task BeforeTestAssemblyFinishedAsync()
         {

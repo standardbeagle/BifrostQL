@@ -108,7 +108,7 @@ function defaultBase() {
       return git(['merge-base', 'HEAD', ref], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
     } catch { /* try the next */ }
   }
-  throw new Error('no main or origin/main to compare against; pass a base commit');
+  return null;
 }
 
 function selfTest() {
@@ -135,6 +135,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (args.includes('--staged')) {
     errors = checkStaged();
     scope = 'the staged changes';
+  } else if (args[0] === undefined && defaultBase() === null) {
+    // A checkout with no main ref (a fleet-run copy, a detached clone) has no range to check; CI always
+    // passes one. Check what is about to be committed instead of failing the whole hygiene run.
+    errors = checkStaged();
+    scope = 'the staged changes (no main or origin/main here, so no commit range: pass a base commit to check one)';
+    console.log(`check-line-endings: no main or origin/main; checking ${scope.split(' (')[0]} only`);
   } else {
     const base = args[0] ?? defaultBase();
     const head = args[1] ?? 'HEAD';

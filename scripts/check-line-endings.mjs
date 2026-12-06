@@ -140,7 +140,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const head = args[1] ?? 'HEAD';
     const r = checkRange(base, head);
     errors = r.errors;
-    scope = `${r.commits} commit(s) in ${base.slice(0, 10)}..${head}`;
+    scope = `${r.commits} commit(s) in ${/^[0-9a-f]{40}$/.test(base) ? base.slice(0, 10) : base}..${head}`;
   }
   if (errors.length) {
     console.error(errors.join('\n'));

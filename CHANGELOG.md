@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.43 | 2026-12-06 | pending |
 | v0.4.42 | 2026-12-06 | 0.4.916 |
 | v0.4.41 | 2026-12-06 | 0.4.912 |
 | v0.4.40 | 2026-12-05 | 0.4.908 |
@@ -51,7 +52,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.42; not yet on NuGet.
+On `main` after v0.4.43; not yet on NuGet.
+
+## 0.4.43 — 2026-12-06 (read-only column refusal, binary idempotency, reload and shutdown fixes)
+
+Tag `v0.4.43` · NuGet pending.
 
 ### Breaking
 
@@ -76,7 +81,6 @@ On `main` after v0.4.42; not yet on NuGet.
 - **`@bifrostql/types` exports `Status` as a runtime `enum` again.** The package's `src/generated` is committed output of `@bifrostql/codegen`, and nothing regenerated it when the emitter switched from `export const enum` to `export enum` (a `const enum` is erased at compile time, so `export { Status }` breaks consumers that transpile files in isolation). The committed files are regenerated, prettier no longer reformats them (`.prettierignore`), and a codegen test fails when they differ from what the emitter produces from `fixtures/sample.proto`.
 - **The forms sample serves the current forms stylesheet and enhancement script.** `examples/forms-sample/wwwroot` holds copies of `src/BifrostQL.Server/wwwroot/bifrost-forms.css` and `bifrost-forms-enhance.js`; the server's copies gained autocomplete styles and per-field validation messages and the sample's did not. The copies are refreshed, and `scripts/check-copied-files.sh` (Repo Hygiene workflow) fails when a copy differs from its source. The same job fails on any lockfile other than the root `pnpm-lock.yaml` (`scripts/check-lockfiles.sh`).
 - **The HostedSpa sample's committed bundle matches its sources again, and CI fails when it doesn't.** `samples/HostedSpa/wwwroot` is committed build output that inlines `@bifrostql/react` and `@bifrostql/app-shell`. The rule was to rebuild it after changing `spa/src`, so react changes (the grid's filter variables among them) never reached it. It is rebuilt. The Repo Hygiene workflow now builds every workspace package, runs Prettier and ESLint in every package that has them (Prettier ran only in the React Package workflow, on react's paths), and fails when the build leaves the tree changed. `scripts/check-repo-hygiene.sh [--full]` runs the same checks locally.
-### Fixed
 - **Toolbars wrap instead of cutting controls off.** The toolbar above the editor grid was one row that never wrapped, so on a 1280 px window with Visualize, Export, the Stacked/Grid toggle and both Group selects showing, its right-hand controls ran past the edge and were clipped (the Group select read "Grou"). The grid toolbar and its pagination footer now wrap onto a second line, the action group staying right-aligned. The desktop UI's header (connection, profile, transport, the nine editor-pane buttons, About and Disconnect) had the same fixed single row and now wraps and grows to fit too. Separately, the desktop UI sized its window shell `100vw` x `100vh`; under a CSS `zoom` on the page (an embedding host or a screen recorder scaling the UI) viewport units are measured on the unzoomed window and then zoomed, so at zoom 1.5 the whole editor was half again wider and taller than the window and its right edge and pagination footer were cut off. The shell is now sized to the page (`100%`), as are the welcome and connection screens. Browser zoom (Ctrl +) was never affected.
 - **A bearer-only host serves requests.** With auth on, `AddBifrostQL` registered the OIDC login whether or not `JwtSettings` named a client, and ASP.NET validates that scheme's options on every request. So a host configured with only `JwtSettings:Bearer` (no `ClientId`) answered every request, a valid bearer token included, with 500 (`Value cannot be null. (Parameter 'ClientId')`). The OIDC login is now registered only when `JwtSettings:ClientId` is set. Without it, an anonymous browser navigation gets 401 instead of a login redirect, and `JwtSettings:SignOutOfProvider: true` stops startup, since there is no provider to sign out of.
 

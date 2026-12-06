@@ -68,6 +68,64 @@ describe('useTableQueryState default-option stability', () => {
   });
 });
 
+// The URL writer leaves out a default sort, so a shared "default sort, page 3"
+// link has no _sort. The reader's stored sort must not fill that gap: the URL
+// describes the whole view (ad4673c8's sibling, a restore clobbering the URL).
+describe('useTableQueryState URL over stored preferences', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a URL with table state and no sort opens on the default sort, not the stored one', async () => {
+    mockUsers([{ id: 1, name: 'Alice' }]);
+    window.localStorage.setItem(
+      'users-view',
+      JSON.stringify([{ field: 'name', direction: 'desc' }]),
+    );
+    window.history.replaceState(null, '', '/?u_page=2');
+
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'users',
+          columns,
+          urlSync: { enabled: true, prefix: 'u' },
+          localStorage: { key: 'users-view' },
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.sorting.current).toEqual([]);
+  });
+
+  it('a URL with no table state still restores the stored sort', async () => {
+    mockUsers([{ id: 1, name: 'Alice' }]);
+    window.localStorage.setItem(
+      'users-view',
+      JSON.stringify([{ field: 'name', direction: 'desc' }]),
+    );
+
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'users',
+          columns,
+          urlSync: { enabled: true, prefix: 'u' },
+          localStorage: { key: 'users-view' },
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.sorting.current).toEqual([
+      { field: 'name', direction: 'desc' },
+    ]);
+  });
+});
+
 describe('useTableQueryState controlled filter', () => {
   afterEach(() => {
     vi.restoreAllMocks();

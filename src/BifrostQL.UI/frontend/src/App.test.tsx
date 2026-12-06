@@ -7,7 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectionInfo } from './connection/types';
 
 const session = vi.hoisted(() => ({
@@ -15,7 +15,7 @@ const session = vi.hoisted(() => ({
   saveSession: vi.fn(),
 }));
 // Every `uiPath` an editor mount was given, in mount order.
-const editorMounts = vi.hoisted(() => ({ uiPaths: [] as Array<string | undefined> }));
+const editorMounts = vi.hoisted(() => ({ uiPaths: [] as Array<string | undefined>, onLocate: null as ((location: string) => void) | null }));
 vi.mock('./connection/session', () => session);
 
 
@@ -30,7 +30,8 @@ vi.mock('@standardbeagle/edit-db', async (importOriginal) => {
   const React = await import('react');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
-    default: ({ fetcher, uiPath }: { fetcher?: { query: (q: string) => Promise<unknown> }; uiPath?: string }) => {
+    default: ({ fetcher, uiPath, onLocate }: { fetcher?: { query: (q: string) => Promise<unknown> }; uiPath?: string; onLocate?: (location: string) => void }) => {
+      editorMounts.onLocate = onLocate ?? null;
       React.useEffect(() => {
         editorMounts.uiPaths.push(uiPath);
         void fetcher?.query('{ _dbSchema { dbName } }').catch(() => undefined);
@@ -88,6 +89,7 @@ function installFetch(): string[] {
 
 beforeEach(() => {
   editorMounts.uiPaths.length = 0;
+  editorMounts.onLocate = null;
   window.history.replaceState(null, '', '/');
   session.loadSession.mockClear();
   session.loadSession.mockReturnValue(null);
@@ -132,6 +134,27 @@ describe('App deep links', () => {
 
     await waitFor(() => expect(editorMounts.uiPaths.length).toBeGreaterThan(0));
     expect(editorMounts.uiPaths[0]).toBe('/tblItem?cf=abc');
+  });
+
+  // ad4673c8's sibling: a remount (here a profile switch; also a pane switch
+  // or a transport toggle) re-seeds the editor from the shell's route, which
+  // must be where the user navigated, not the window's first URL.
+  it('remounts the editor on the route the user navigated to', async () => {
+    window.history.replaceState(null, '', '/tblItem');
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch();
+
+    render(<App />);
+    await screen.findByRole('option', { name: 'Reporting' });
+    await waitFor(() => expect(editorMounts.onLocate).not.toBeNull());
+    act(() => editorMounts.onLocate!('/tblStock?cf=xyz'));
+    const before = editorMounts.uiPaths.length;
+
+    fireEvent.change(screen.getByLabelText('Profile'), { target: { value: 'reporting' } });
+
+    await waitFor(() => expect(editorMounts.uiPaths.length).toBeGreaterThan(before));
+    expect(editorMounts.uiPaths[editorMounts.uiPaths.length - 1]).toBe('/tblStock?cf=xyz');
+    expect(window.location.pathname + window.location.search).toBe('/tblStock?cf=xyz');
   });
 
   it('opens on the start page when the address bar names no route', async () => {

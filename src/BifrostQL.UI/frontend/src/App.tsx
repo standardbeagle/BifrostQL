@@ -132,7 +132,16 @@ export default function App() {
 
   // Transition into the editor view. Bumping the key remounts the editor so it
   // re-introspects the freshly connected schema.
+  // The first entry (a restored session, or the startup connection) opens on
+  // the address bar's route; a later connect is a new database, where the
+  // previous one's table route would read "Table not found".
+  const editorEnteredRef = useRef(Boolean(restored));
   const enterEditor = useCallback(() => {
+    if (editorEnteredRef.current) {
+      window.history.pushState(null, '', '/');
+      setEditorPath('/');
+    }
+    editorEnteredRef.current = true;
     setEditorKey((k) => k + 1);
     setCurrentView('editor');
   }, []);
@@ -524,6 +533,11 @@ export default function App() {
             saveFile={editorSaveFile}
             onLocate={(location) => {
               window.history.pushState(null, '', location);
+              // Every remount (a pane switch, a transport toggle, a profile
+              // switch) re-seeds the editor from editorPath: keep it on the
+              // route the user is on, or the remount reopens the window's
+              // first URL and onLocate writes that stale route back.
+              setEditorPath(location);
             }}
           />
         ) : (

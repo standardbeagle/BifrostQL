@@ -125,17 +125,25 @@ export function useTableQueryState({
   // -------------------------------------------------------------------------
   // Core query state: sort, filters (raw + debounced), page
   // -------------------------------------------------------------------------
-  const [sort, setSort] = useState<SortOption[]>(
-    () => initialUrlState?.sort ?? initialLocalStorageSort ?? [...defaultSort],
+  // A URL that carries any table state describes the whole view: the URL
+  // writer drops a default sort and an empty filter, so their absence there
+  // means "default", and the reader's stored preference must not fill the gap
+  // (a shared "page 3" would otherwise open page 3 of a different ordering).
+  const urlDescribesView =
+    initialUrlState !== null && Object.keys(initialUrlState).length > 0;
+  const [sort, setSort] = useState<SortOption[]>(() =>
+    urlDescribesView
+      ? (initialUrlState?.sort ?? [...defaultSort])
+      : (initialLocalStorageSort ?? [...defaultSort]),
   );
   // A controlled filter is authoritative: it outranks URL and localStorage
   // restoration, because the caller is describing which data set this table is
   // showing, not a user preference about how to view it.
   const initialFilters =
     controlledFilter ??
-    initialUrlState?.filter ??
-    initialLocalStorageFilters ??
-    defaultFilter;
+    (urlDescribesView
+      ? (initialUrlState?.filter ?? defaultFilter)
+      : (initialLocalStorageFilters ?? defaultFilter));
   const [filters, setFilters] = useState<TableFilter>(initialFilters);
   const [debouncedFilters, setDebouncedFilters] =
     useState<TableFilter>(initialFilters);

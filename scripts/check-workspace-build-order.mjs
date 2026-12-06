@@ -35,6 +35,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// How many invocations of a package with workspace deps were checked. A
+// parser that silently stops recognising commands would pass every file, so
+// the repo check demands a floor (see MIN_CHECKED).
+let checkedInvocations = 0;
+const MIN_CHECKED = 20;
+
 // Scripts that never read a dependency's dist.
 // scripts/build-ui-spa.sh builds this package and its dependency closure.
 const SPA_DIR = 'src/BifrostQL.UI/frontend';
@@ -267,6 +273,7 @@ export function checkText(file, text, ws, rootScripts = {}) {
       for (const n of inv.provides) providedBy(ctx.scope).add(n);
       if (SCRIPTS_WITHOUT_DEPS.has(inv.script)) continue;
       for (const t of inv.targets) {
+        if (ws.byName.get(t).closure.size > 0) checkedInvocations++;
         const p = ws.byName.get(t);
         const missing = [...p.closure].filter((d) => !providedBy(ctx.scope).has(d) && !inv.provides.has(d));
         if (missing.length === 0 && inv.script === 'build') {
@@ -393,11 +400,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     selfTest();
   } else {
     const errors = checkRepo(ROOT);
+    if (checkedInvocations < MIN_CHECKED) {
+      errors.push(`only ${checkedInvocations} invocation(s) of packages with workspace dependencies were recognised ` +
+        `(expected at least ${MIN_CHECKED}): the command parser has stopped seeing commands`);
+    }
     if (errors.length) {
       console.error(errors.join('\n'));
       console.error(`\ncheck-workspace-build-order: ${errors.length} command(s) run a workspace package before its workspace dependencies are built.`);
       process.exit(1);
     }
-    console.log('check-workspace-build-order: every command builds its workspace dependencies first');
+    console.log(`check-workspace-build-order: all ${checkedInvocations} invocations of packages with workspace dependencies build those dependencies first`);
   }
 }

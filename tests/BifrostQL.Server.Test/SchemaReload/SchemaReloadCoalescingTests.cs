@@ -2,7 +2,6 @@ using BifrostQL.Core.Schema;
 using BifrostQL.Server.SchemaReload;
 using FluentAssertions;
 using GraphQL;
-using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace BifrostQL.Server.Test.SchemaReload;
@@ -164,7 +163,7 @@ public sealed class SchemaReloadCoalescingTests
         var (cache, loader) = NewCache();
         loader.Gate = false;
         await cache.GetValueAsync(Path);
-        var clock = new FakeTimeProvider();
+        var clock = new CountingClock();
         // Far beyond the test's own wait budget: only the fake clock can release it.
         var reloader = new BifrostSchemaReloader(cache,
             new BifrostSchemaReloadOptions { MinInterval = TimeSpan.FromHours(1) }, clock);
@@ -173,7 +172,10 @@ public sealed class SchemaReloadCoalescingTests
         loader.Calls.Should().Be(2);
 
         var second = reloader.ReloadAsync();
-        await Task.Delay(100);
+        // Advance only once the reload waits on the clock. A wall-clock pause is not enough: a
+        // drain the thread pool starts late can read the clock, see one minute left, and arm its
+        // timer only after the second Advance, due a minute after it, so nothing fires it.
+        await WaitForAsync(() => clock.Timers == 1);
         loader.Calls.Should().Be(2, "a reload inside the minimum interval waits");
         second.IsCompleted.Should().BeFalse();
 
@@ -203,6 +205,13 @@ public sealed class SchemaReloadCoalescingTests
         result.Error.Should().Be(BifrostSchemaReloader.FailedMessage);
         result.Error.Should().NotContain("deadlocked", "the cause stays in the log");
         (await cache.GetValueAsync(Path)).Should().BeSameAs(first);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(Bound);
+        while (!condition())
+            await Task.Delay(10, timeout.Token);
     }
 
     [Theory]

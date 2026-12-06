@@ -3,9 +3,19 @@ title: "Web Admin Portal for a Legacy WPF SQL Server App"
 description: "Add a browser admin portal beside a legacy WPF SQL Server app using BifrostQL metadata rules, audit columns, local auth, and @standardbeagle/edit-db."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 :::note[Simulated case study]
 Meridian Supply Co. is fictional, but the server wiring, metadata rules, SQL, and React component in this walkthrough are real and runnable. Meridian needs a browser admin for the SQL Server database its WPF client already uses.
 :::
+
+The recording below is the same move on a smaller scale: a sample WinForms inventory app whose reorder-point rule is an `if` in a button handler. A BifrostQL host on the same SQL Server database turns that rule into one metadata line (`write-requires: purchasing`), so the host refuses a warehouse caller's write by policy and accepts the identical write from Purchasing, with SQL read after each.
+
+<DemoVideo
+  scene="build-from-legacy-db"
+  title="From a desktop app's hard-coded rule to one line on the server"
+  description="A WinForms app refuses a change; the same SQL Server database through a BifrostQL host, the rule as metadata, and the write refused for one role and accepted for another."
+/>
 
 ## The situation
 

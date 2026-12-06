@@ -196,8 +196,11 @@ down on SIGTERM (processes killed, databases dropped).
 - `stage.database(engine, purpose, {schema, seed})`: a database on the shared
   test containers (`sqlserver` 51433, `postgres` 55440, `mysql` 53306) under a
   TestDatabases-style `bft_…` name, so the test sweep reaps one a crashed take
-  leaves. `db.sql(text)` runs SQL through `docker exec`. `stage.sqliteDb(file)`
-  for SQLite.
+  leaves. `{name: 'Hartwell'}` gives it a fixed name instead, for a film whose
+  viewer reads the database name (the desktop UI and its commands show it): a
+  leftover from a crashed take is dropped first, and renders hold a lock, so
+  one take at a time uses it (SQL Server only). `db.sql(text)` runs SQL through
+  `docker exec`. `stage.sqliteDb(file)` for SQLite.
 - `stage.startHost(id, {db, port, metadata, settings, project})`: a host
   (default `src/BifrostQL.Host`) with its own `appsettings.json` in a per-take
   content root. `restartHost(id, {metadata})` restarts it with new metadata.
@@ -217,11 +220,14 @@ down on SIGTERM (processes killed, databases dropped).
   Anything the film claims to start starts here, during the take, so its timing
   is real.
 - `stage.serveFrame(port, {main})`: the page the engine records. Its main
-  iframe is named `__devtool_content_frame`, the name the engine's stagecraft
-  targets, so `d.click`, `d.label`, `d.focus`, `d.lane` and `d.wipe` work on a
-  raw segment. `window.__stage.split(url, frac)` opens a second app on the
+  iframe is named `app`; the segment says `"contentFrame": "app"`, so
+  `d.click`, `d.label`, `d.focus`, `d.lane` and `d.wipe` work on a raw
+  segment. `window.__stage.split(url, frac)` opens a second app on the
   right (`sideFrame(d)` returns its Playwright frame). Close the lane before
   splitting: the lane writes inline styles on the main iframe.
+  `preloadSide(d, url, 0)` then `window.__stage.solo()` gives the side app the
+  whole frame, ready: the way to show the desktop UI full frame after setting
+  it up off camera.
 - `showMain(d, url, ready)` (from `stage/take.mjs`) holds a still of the frame
   over the apps until `ready` holds, so a navigation never shows a blank
   frame. `preloadSide(d, url, frac)` loads the split's second app off screen
@@ -239,6 +245,21 @@ down on SIGTERM (processes killed, databases dropped).
   frame. `settingsPage()` and `sourcePage()` show a settings section or
   chosen source lines read from disk when the page loads; `window.mark(i)`
   highlights a marked line, so no tag covers the code beside it.
+  `clipPage(src, {chip})` plays a recording of a real program (paused until
+  `window.clipPlay()`, `window.clipTime()` for cues), `rulePage()` shows one
+  settings line in display type, and `diagramPage(state, db)` draws one
+  database feeding the desktop UI and a host from the stage's state
+  (`window.draw(n)` reveals it in steps).
+- A program that cannot run on the stage (a Windows desktop app) is recorded
+  where it runs and played as a clip (`clipPage`; `clipSeek(t)` resolves once a seek lands, and the stage serves binary routes with byte ranges, which Chromium needs to seek): `demos/build-from-legacy-db/legacy-app/`
+  is a sample WinForms app and `record.ps1` records it in a Windows desktop
+  session (ffmpeg gdigrab, real mouse and keyboard input). Lease the box with
+  `beaglectl fleet lease win-e2e`, start the task with `schtasks /it` (an ssh
+  session has no desktop), and give the app its database through
+  `ssh -R 127.0.0.1:51433:127.0.0.1:51433` from the runner whose test
+  container holds it (build3, not the agent hub): loopback to loopback, so no
+  listener widens. The clip goes in `demos/<name>/out/clips/` (gitignored;
+  `remote.sh sync` carries it).
 - `dblclick(d, target)` double-clicks with the visible cursor (the desktop
   grid edits a cell on double-click; `Save all` writes the staged edits).
 
@@ -253,9 +274,12 @@ Every claim is measured during the take, and the take throws when it does
 not hold (row counts, ready times, the value in SQL after an edit). The lane
 (`new Lane(d)` from `stage/take.mjs`) is a terminal or a coding assistant's
 session; it shows only steps the take really performed, with their real
-output, and its title says the take is scripted. Never call the assistant an "agent" in a
-narration line or HUD title (the strict lint flags it). Do not render fake
-apps: show the real schema and say what used to sit on it.
+output. Its title names what it is (`Terminal`, or the assistant's session)
+without harness words: no "scripted", "test" or "started on camera" on
+screen, and no `bft_…` name (use a fixed database name). Never call the
+assistant an "agent" in a narration line or HUD title (the strict lint flags
+it). Do not render fake apps: a legacy app on screen is a real program,
+recorded running, and the narration says it is a sample.
 
 Iterate on the take with the dry run before rendering. It brings the stage
 up, opens the frame page at 1280x720 and runs the segment with a stand-in
@@ -290,21 +314,28 @@ Traps the pilot hit, all caught by the dry run:
   combobox (`selectOption({label: 'Item No'})`), fill `Search...` and press
   Enter, then wait for `Page 1 of 1` rather than a row count.
 - Foreign keys: follow the cell's link (`a[href^="/tblItem/"]`), or "Open
-  in side column". Menus such as Columns do open: a 1.5x zoomed parent page
-  offsets Playwright's own click positions, so click with `d.click` (which
-  uses the stage's coordinates), not `locator.click()`.
+  in side column". Menus such as Columns open with `d.click`. For positions
+  of your own in a zoomed page use the driver's `d.boxOf(target)` (frame px
+  under any `uiZoom`; `d.moveTo` and `d.drag` take targets too), never raw
+  Playwright boxes.
 - A side app loaded with `preloadSide` sits off screen, where Chromium
-  stops animation frames: `frame.waitForFunction` there needs
-  `{polling: 250}` (its default polls on animation frames and never fires).
-  Load a Vite app once early in the take, so the shown load is fast.
-- `lane.open(w)` / `lane.close()`: `d.lane(0)` alone gives the app its
-  width back but leaves the log drawn over it. `lane.clear()` before a new section
-  keeps the log short enough to read.
+  stops animation frames: wait on it with the driver's
+  `d.waitFor(fn, arg, {frame})`, which polls in child frames. Load a Vite app
+  once early in the take, so the shown load is fast.
+- The engine is pinned. `remote.sh` exports `AGNT_REF` (default `c08139d3`,
+  agnt's `feat/demo-video-overhaul`) from `~/work/core/agnt` with
+  `git archive`, runs `voice` on that copy and syncs it to the runner, so a
+  render never picks up agnt's working tree. Every voice and render log
+  starts with `agnt engine <sha>`. Bump `AGNT_REF` in `remote.sh` when you
+  move to a newer engine; `AGNT_ENGINE=<dir>` bypasses the pin for engine
+  development only.
+- `lane.open(w)` / `lane.close()` open and close the lane (`d.lane(0)`
+  removes its log and terminal). `lane.clear()` before a new section keeps
+  the log short enough to read.
 - Metadata that sets any policy key needs `policy-actions` too: a table with
   `policy-write-deny` alone has no allowed action and leaves the schema.
 - Housekeeping that is not the story: avoid it on camera rather than cut
-  it. A segment's `keep` ranges cannot be used with `d.say` narration (the
-  engine refuses: say marks are take-relative). The edit form no longer
+  it (a segment's `keep` ranges and `d.say` can be combined). The edit form no longer
   asks "Discard?" once an edit is put back (fixed in edit-db), so the pilot
   restores the field and Cancel closes it.
 - When the take shows the product misbehaving, fix the product (its own
@@ -330,7 +361,7 @@ Renders on a runner use the voice cache only, so the key never goes there.
 ### Render
 
 Recording needs Playwright's Chromium, which the hub does not have. Render on
-build3, one at a time (`remote.sh` takes a lock and books 8 cores / 6 GB):
+build3, one at a time (`remote.sh` takes a lock and books 8 cores / 5 GB, about 1.5x the measured peak; override with RENDER_CORES / RENDER_MEM):
 
 ```bash
 beaglectl secret run MINIMAX_AUTH_TOKEN -- site/videos/remote.sh render <name>
@@ -339,7 +370,11 @@ node site/videos/agnt-engine.mjs publish <name>         # → site/public/videos
 ```
 
 `remote.sh render` voices locally, syncs the checkout (git's file list) and
-the engine, runs the take there, and copies `out/` back. Check
+the engine, runs the take there, and copies `out/` back. Each checkout or
+worktree syncs to its own directory on the runner
+(`~/work/scratch/bifrost-videos/<checkout dir>`), and files deleted locally
+are deleted there, so one checkout's files never break another's build. The
+first render from a new worktree builds from scratch. Check
 `out/.work/timing.txt`, the lint report and a contact sheet before publishing.
 
 ### The summit loop

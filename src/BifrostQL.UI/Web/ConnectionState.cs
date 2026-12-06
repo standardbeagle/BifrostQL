@@ -22,6 +22,7 @@ namespace BifrostQL.UI.Web
     public sealed class ConnectionState
     {
         private ActiveConnection? _active;
+        private ActiveConnection? _initial;
         private readonly SemaphoreSlim _activation = new(1, 1);
 
         /// <summary>The active connection, or null when nothing is connected. Read once per use.</summary>
@@ -45,8 +46,21 @@ namespace BifrostQL.UI.Web
         /// Binds the startup connection (the <c>bifrostui "&lt;connection&gt;"</c> argument) before
         /// the host builds its options, so there is nothing to rebind yet.
         /// </summary>
-        public void SetInitial(string connectionString, BifrostDbProvider provider) =>
-            Volatile.Write(ref _active, new ActiveConnection(connectionString, provider));
+        public void SetInitial(string connectionString, BifrostDbProvider provider)
+        {
+            var initial = new ActiveConnection(connectionString, provider);
+            Volatile.Write(ref _initial, initial);
+            Volatile.Write(ref _active, initial);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="connection"/> (a snapshot of <see cref="Active"/>) is still the
+        /// startup connection (the <c>bifrostui "&lt;connection&gt;"</c> argument), so a fresh window
+        /// can open on it instead of the welcome screen. Any later activation replaces it, even
+        /// with the same string.
+        /// </summary>
+        public bool IsStartupConnection(ActiveConnection? connection) =>
+            connection is not null && ReferenceEquals(connection, Volatile.Read(ref _initial));
 
         /// <summary>
         /// Makes <paramref name="connection"/> the active database: swaps the snapshot, rebinds

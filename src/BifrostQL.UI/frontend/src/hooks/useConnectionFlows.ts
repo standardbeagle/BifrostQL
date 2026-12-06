@@ -109,6 +109,50 @@ function restoreBinding(restored: ConnectionInfo | null): { label: string; rebin
   return null;
 }
 
+/** Set once a tab has opened the command-line connection on its own. */
+export const STARTUP_CONNECTION_OPENED_KEY = 'bifrost-ui:startup-connection-opened';
+
+// The server reports BifrostDbProvider lower-cased (`postgresql`); the shell's id is `postgres`.
+const PROVIDER_OF_SERVER_NAME: Readonly<Record<string, Provider>> = {
+  sqlserver: 'sqlserver',
+  postgresql: 'postgres',
+  mysql: 'mysql',
+  sqlite: 'sqlite',
+};
+
+/**
+ * The connection `bifrostui "<connection>"` bound at startup, as the server's
+ * health check reports it, or null when the server is bound to anything else
+ * (or nothing). The string itself never crosses HTTP: the header shows the
+ * database name.
+ */
+async function fetchStartupConnection(): Promise<ConnectionInfo | null> {
+  try {
+    const response = await fetch('/api/health');
+    if (!response.ok) return null;
+    const health = (await response.json()) as {
+      connected?: boolean;
+      startupConnection?: boolean;
+      provider?: string | null;
+      database?: string | null;
+    };
+    if (!health.connected || !health.startupConnection) return null;
+    const provider = PROVIDER_OF_SERVER_NAME[health.provider ?? ''] ?? 'sqlserver';
+    const database = health.database || 'Command-line connection';
+    return {
+      id: 'startup-connection',
+      name: database,
+      connectionString: '',
+      connectedAt: new Date().toISOString(),
+      server: 'localhost',
+      database,
+      provider,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: UseConnectionFlowsParams): UseConnectionFlowsResult {
   // A restored vault or SQLite session is 'connecting' until the server has
   // re-bound it: the shell holds the editor until then, so nothing introspects or
@@ -156,6 +200,25 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
         setErrorMessage(`Could not reconnect to "${binding.label}": ${cause instanceof Error ? cause.message : String(cause)}`);
         onRestoreFailed();
       });
+    return () => { live = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // `bifrostui "<connection>"` binds the server at startup. A window with no
+  // session of its own opens on that connection instead of the welcome screen,
+  // once per tab: after a Disconnect the session is gone, and a reload must not
+  // drag the user back into the database they just left.
+  useEffect(() => {
+    if (restored || sessionStorage.getItem(STARTUP_CONNECTION_OPENED_KEY)) return;
+    let live = true;
+    void fetchStartupConnection().then((info) => {
+      if (!live || !info) return;
+      sessionStorage.setItem(STARTUP_CONNECTION_OPENED_KEY, '1');
+      setConnectionInfo(info);
+      setSelectedProvider(info.provider);
+      saveSession(info);
+      enterEditor();
+      setConnectionState('connected');
+    });
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

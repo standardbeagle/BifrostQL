@@ -38,6 +38,8 @@ Pass a connection string directly:
 bifrostui "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
 ```
 
+The window opens on that database, with its name in the header. Disconnect returns to the welcome screen, and that tab stays there on a reload.
+
 Or launch without one and connect through the UI:
 
 ```bash
@@ -134,7 +136,7 @@ The desktop app bundles a full BifrostQL server inside a native window:
 | SQLite files | `POST /api/sqlite/test` and `POST /api/sqlite/connect` check, open, and bind a file (loopback callers only). The host builds the connection string from the path and opens it read-write; a missing file is an error unless **Create new database at this path** is ticked. A reloaded SQLite session re-binds its file the same way. |
 | SQLite quickstarts | Create local demo databases through `POST /api/database/create-quickstart` and stream progress with Server-Sent Events. |
 | Transport toggle | Header toggle switches the editor between HTTP and binary WebSocket (`/bifrost-ws`) transports. All editor GraphQL queries — schema, data grid, mutations, stats — route through the selected transport. |
-| Health and diagnostics | `GET /api/health` reports server status and connection state; `GET /api/diagnostics` adds host, engine, and runtime versions. |
+| Health and diagnostics | `GET /api/health` reports server status and connection state, and whether the bound database is still the command-line one (`startupConnection`, with its `database` name; never the connection string); `GET /api/diagnostics` adds host, engine, and runtime versions. |
 
 ## Navigator panes
 

@@ -206,7 +206,7 @@ down on SIGTERM (processes killed, databases dropped).
   the desktop UI (`bifrostui --headless`) with the database saved in its vault,
   so the welcome screen shows it and one click connects. That is a real first
   run. Started with a connection string instead (`connect: true`), the server
-  is bound but a fresh tab still opens on the welcome screen.
+  is bound and a fresh tab opens straight on that database's editor.
 - `stage.startVite(id, {config, port})`: a demo's own web app on the
   workspace's Vite. See `demos/build-from-legacy-db/app/vite.config.mjs` for
   aliasing `@bifrostql/react` to its source.

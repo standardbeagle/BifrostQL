@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useConnectionFlows } from './useConnectionFlows';
+import { useConnectionFlows, STARTUP_CONNECTION_OPENED_KEY } from './useConnectionFlows';
 import {
   loadRecentConnections,
   saveRecentConnections,
@@ -157,6 +157,72 @@ describe('useConnectionFlows vault session restore', () => {
     expect(result.current.errorMessage).toContain('password expired');
     expect(result.current.connectionInfo).toBeNull();
     expect(loadSession()).toBeNull();
+  });
+});
+
+/**
+ * `bifrostui "<connection>"` bound the server, but a fresh window opened on the
+ * welcome screen with no way to that connection: the shell entered the editor
+ * only from a connect it made itself or a restored tab session. The health
+ * check now names the startup connection, and a window with no session opens
+ * on it. The `startupConnection: false` control is a server bound by some
+ * earlier window's connect, which must still land on the welcome screen.
+ */
+describe('useConnectionFlows command-line connection', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  function stubHealth(health: Record<string, unknown>) {
+    const fetchMock = vi.fn((input: RequestInfo | URL) =>
+      String(input).includes('/api/health')
+        ? Promise.resolve({ ok: true, json: () => Promise.resolve(health) } as Response)
+        : Promise.resolve({ ok: true, json: () => Promise.resolve({ servers: [] }) } as Response),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  const healthCalls = (fetchMock: ReturnType<typeof stubHealth>) =>
+    fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/health')).length;
+
+  it('opens a window with no session on the startup connection', async () => {
+    stubHealth({ status: 'ok', connected: true, startupConnection: true, provider: 'postgresql', database: 'hartwell' });
+    const enterEditor = vi.fn();
+
+    const { result } = renderHook(() =>
+      useConnectionFlows({ restored: null, enterEditor, onRestoreFailed: () => {} }));
+
+    await waitFor(() => expect(enterEditor).toHaveBeenCalledTimes(1));
+    expect(result.current.connectionState).toBe('connected');
+    expect(result.current.connectionInfo).toMatchObject({ name: 'hartwell', database: 'hartwell', provider: 'postgres', connectionString: '' });
+    expect(loadSession()).toMatchObject({ name: 'hartwell', provider: 'postgres' });
+  });
+
+  it('stays on the welcome screen when the server is bound by a later connect', async () => {
+    const fetchMock = stubHealth({ status: 'ok', connected: true, startupConnection: false, provider: 'sqlserver', database: null });
+    const enterEditor = vi.fn();
+
+    const { result } = renderHook(() =>
+      useConnectionFlows({ restored: null, enterEditor, onRestoreFailed: () => {} }));
+
+    await waitFor(() => expect(healthCalls(fetchMock)).toBe(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(enterEditor).not.toHaveBeenCalled();
+    expect(result.current.connectionInfo).toBeNull();
+  });
+
+  it('opens it once per tab, so a reload after Disconnect stays on the welcome screen', async () => {
+    sessionStorage.setItem(STARTUP_CONNECTION_OPENED_KEY, '1');
+    const fetchMock = stubHealth({ status: 'ok', connected: true, startupConnection: true, provider: 'sqlserver', database: 'hartwell' });
+    const enterEditor = vi.fn();
+
+    renderHook(() => useConnectionFlows({ restored: null, enterEditor, onRestoreFailed: () => {} }));
+
+    await act(async () => { await Promise.resolve(); });
+    expect(healthCalls(fetchMock)).toBe(0);
+    expect(enterEditor).not.toHaveBeenCalled();
   });
 });
 

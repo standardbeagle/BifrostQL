@@ -363,11 +363,11 @@ export class Stage {
   // console). Metadata rules reach it through BifrostQL__Metadata__N keys.
   //
   // With `connect: true` (default) the server starts bound to `db` (the
-  // connection string argument). The SPA still opens on its welcome screen in
-  // a fresh tab, though: it enters the editor only from a connect it made
-  // itself or a restored tab session. To show a first run honestly, save the
-  // database with vaultAdd() and start with `connect: false`; the welcome
-  // screen then lists the vault entry and one click connects it.
+  // connection string argument), and a fresh tab opens straight on its editor
+  // (the health check names the startup connection). To show a first run from
+  // the welcome screen, save the database with vaultAdd() and start with
+  // `connect: false`; the welcome screen then lists the vault entry and one
+  // click connects it.
   async startUi(id, {db, port, connect = true, httpBridge = false, metadata = [], env = {}} = {}) {
     const dll = this.uiDll();
     const url = `http://127.0.0.1:${port}`;

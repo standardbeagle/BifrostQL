@@ -69,11 +69,17 @@ namespace BifrostQL.UI.Web
             app.MapGet("/api/health", () =>
             {
                 var active = state.Active;
+                var startup = state.IsStartupConnection(active);
                 return Results.Ok(new
                 {
                     status = "ok",
                     connected = active is not null,
                     provider = active?.Provider.ToString().ToLowerInvariant(),
+                    // The command-line connection: the SPA opens a fresh window on it
+                    // instead of the welcome screen. Only the database name crosses,
+                    // never the string (it can carry a password).
+                    startupConnection = startup,
+                    database = startup ? DatabaseNameOf(active!) : null,
                     version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
                 });
             });
@@ -94,6 +100,31 @@ namespace BifrostQL.UI.Web
                     provider = active?.Provider.ToString().ToLowerInvariant()
                 });
             });
+        }
+
+        /// <summary>
+        /// The database a connection string names, for display: <c>Database</c> or
+        /// <c>Initial Catalog</c>, or a SQLite file's name. Null when none parses.
+        /// </summary>
+        internal static string? DatabaseNameOf(ActiveConnection connection)
+        {
+            try
+            {
+                var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connection.ConnectionString };
+                foreach (var key in new[] { "Database", "Initial Catalog" })
+                {
+                    if (builder.TryGetValue(key, out var value) && value?.ToString() is { Length: > 0 } name)
+                        return name;
+                }
+                if (connection.Provider == BifrostDbProvider.Sqlite
+                    && builder.TryGetValue("Data Source", out var source) && source?.ToString() is { Length: > 0 } file)
+                    return Path.GetFileName(file);
+                return null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
         }
     }
 }

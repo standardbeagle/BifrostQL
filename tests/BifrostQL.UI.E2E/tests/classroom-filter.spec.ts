@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { runQuickstart, openTable, dataRows, selectOption } from './helpers';
+import { runQuickstart, openTable, dataRows, selectOption, gridSettled } from './helpers';
 
 /**
  * Field-filter happy paths. The toolbar filter is a Radix combobox (pick the
@@ -13,6 +13,9 @@ async function applyFilter(page: Page, columnPattern: RegExp, value: string): Pr
   await selectOption(page, columnSelect, columnPattern);
   await page.locator('header input[type="search"]').fill(value);
   await page.getByRole('button', { name: /^filter$/i }).click();
+  // The unfiltered rows stay on screen until the filtered read lands; counting them
+  // made "narrows the result set" fail with before == after.
+  await gridSettled(page);
   await expect(dataRows(page).first()).toBeVisible({ timeout: 10_000 });
 }
 
@@ -31,11 +34,12 @@ test.describe('Classroom field filter', () => {
 
     await applyFilter(page, /assignment/i, '1');
 
-    const after = await dataRows(page).count();
-    expect(after).toBeGreaterThan(0);
     // assignment 1 has ~6 submissions of ~50, so the visible page genuinely
     // shrinks — a strict < proves the filter narrowed (>= would pass vacuously).
-    expect(after).toBeLessThan(before);
+    // Polled: the settle in applyFilter can run before the grid goes busy.
+    await expect.poll(() => dataRows(page).count(), { timeout: 10_000 }).toBeLessThan(before);
+    await gridSettled(page);
+    expect(await dataRows(page).count()).toBeGreaterThan(0);
     await expectNoError(page);
   });
 

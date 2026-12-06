@@ -75,6 +75,17 @@ export async function openTable(page: Page, table: string): Promise<void> {
     page.getByRole('heading', { name: humanizeTableName(table), level: 2 }),
   ).toBeVisible({ timeout: 10_000 });
   await expect(dataGrid(page)).toBeVisible({ timeout: 10_000 });
+  await gridSettled(page);
+}
+
+/**
+ * Wait until no data grid is fetching. A grid keeps its previous rows on screen while a
+ * re-read (filter, sort, table switch) is in flight, and marks its scroll area
+ * `aria-busy="true"` until the new rows land (data-table.tsx). A "first row is visible"
+ * wait passes on those stale rows, so count or read rows only after this.
+ */
+export async function gridSettled(page: Page): Promise<void> {
+  await expect(page.locator('[aria-busy="true"]:has(td[data-col-id])')).toHaveCount(0, { timeout: 10_000 });
 }
 
 /**

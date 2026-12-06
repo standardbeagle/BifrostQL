@@ -25,7 +25,7 @@ scripts/check-repo-hygiene.sh [--full]        # Repo Hygiene workflow locally: b
 - A test still running after 10 min fails the run, naming it, with a mini dump in `TestResults` (`VSTestBlameHang*` in `Directory.Build.props`). Raise it for one run with `-p:VSTestBlameHangTimeout=...`, never in the props.
 - Tests: xUnit + NSubstitute + FluentAssertions; SQL validation via `Microsoft.SqlServer.TransactSql.ScriptDom`.
 - Writing a test: `.claude/rules/regression-test-non-vacuous.md` loads when you touch `tests/**`.
-- Line endings: LF and CRLF files sit side by side and git converts nothing (`.gitattributes`). Keep each file's endings (check with `file`); a tool that rewrites a CRLF file as LF turns a small fix into a whole-file diff. `node scripts/check-line-endings.mjs` (commits since main) or `--staged` fails on a flip; a deliberate conversion needs a `Line-endings: <reason>` trailer.
+- Line endings: every text file is LF (`.gitattributes`: `* text=auto eol=lf`; only `*.bat`/`*.cmd` are CRLF), and git normalizes on `git add`. A tool that needs CRLF in another file gets an `eol=crlf` line there, never `-text`. `node scripts/check-line-endings.mjs` (commits since main) or `--staged` still fails on a flip; a deliberate conversion needs a `Line-endings: <reason>` trailer.
 
 ## Generated output
 

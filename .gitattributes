@@ -1,19 +1,20 @@
 ###############################################################################
-# Line endings: git converts nothing; each file keeps the endings it has.
+# Line endings: every text file is stored with LF (#93).
 #
-# The tree holds LF and CRLF text files side by side with no per-directory or
-# per-extension pattern, so there is no `text`/`eol` rule that would pin them
-# without renormalizing hundreds of files. `!text` leaves the attribute
-# unspecified, which is what the old `text=false` line did too (git does not
-# recognise "false" as a value; it never normalized anything). Don't add
-# `text`, `text=auto` or `eol=` here without a deliberate renormalization
-# commit: they would rewrite every CRLF file on its next edit.
+# `text=auto` lets git detect text vs binary; `eol=lf` stores and checks out
+# text with LF on every platform, so an editor that writes CRLF cannot flip a
+# file: git normalizes it on `git add`. Windows command scripts are the one
+# exception (cmd.exe needs CRLF); add a line here for any other file a tool
+# requires CRLF in, never a per-file `-text` to dodge normalization.
 #
-# scripts/check-line-endings.mjs (Repo Hygiene workflow) fails a commit that
-# flips an existing file's endings. A deliberate conversion carries a
-# `Line-endings: <reason>` commit trailer.
+# The tree was renormalized once in a commit listed in .git-blame-ignore-revs
+# (use `git blame --ignore-revs-file .git-blame-ignore-revs`, or set
+# blame.ignoreRevsFile). scripts/check-line-endings.mjs (Repo Hygiene
+# workflow) still fails a commit that flips a file's endings.
 ###############################################################################
-* !text
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
 
 ###############################################################################
 # Set default behavior for command prompt diff.

@@ -34,7 +34,7 @@ jobs:
           node scripts/check-workspace-build-order.mjs
 
   line-endings:
-    name: Commits keep each file's line endings
+    name: Commits keep text files LF
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -45,10 +45,10 @@ jobs:
         with:
           node-version: 26
 
-      # LF and CRLF files coexist and .gitattributes converts nothing, so an
-      # editor that rewrites a CRLF file as LF turns a small fix into a
-      # whole-file diff. Each commit in the push/PR must keep every modified
-      # file's endings (or carry a `Line-endings: <reason>` trailer).
+      # .gitattributes stores every text file as LF (#93), so git normalizes
+      # an editor's CRLF on add. This still fails a commit that flips a file's
+      # endings, e.g. one marked -text to dodge normalization (a deliberate
+      # conversion carries a `Line-endings: <reason>` trailer).
       - name: Check line endings
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}

@@ -63,3 +63,14 @@ jobs:
           else
             node scripts/check-line-endings.mjs "$GITHUB_SHA~1" "$GITHUB_SHA"
           fi
+
+  static-drift:
+    name: One lockfile, copies match their sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check for nested or foreign lockfiles
+        run: scripts/check-lockfiles.sh
+      - name: Check files committed in two places are identical
+        run: scripts/check-copied-files.sh
+

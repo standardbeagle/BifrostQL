@@ -28,6 +28,20 @@
     }
   }
 
+  function clearFieldError(input) {
+    var group = input.closest(".form-group");
+    if (!group) return;
+    var errorId = input.id ? input.id + "-error" : "";
+    var errorSpan = errorId ? group.querySelector("#" + CSS.escape(errorId)) : null;
+    if (errorSpan) errorSpan.remove();
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+    // Only remove group error class if no other errors remain
+    if (!group.querySelector(".error-message")) {
+      group.classList.remove("error");
+    }
+  }
+
   function clearFieldErrors(form) {
     var groups = form.querySelectorAll(".form-group.error");
     for (var i = 0; i < groups.length; i++) {
@@ -44,6 +58,37 @@
     }
   }
 
+  function getFieldLabel(input) {
+    if (input.getAttribute("aria-label")) return input.getAttribute("aria-label");
+    var group = input.closest(".form-group");
+    if (group) {
+      var labelEl = group.querySelector("label[for]");
+      if (labelEl) return labelEl.textContent;
+    }
+    return input.name || input.id;
+  }
+
+  function getValidationMessage(input) {
+    var validity = input.validity;
+    var label = getFieldLabel(input);
+    if (validity.valueMissing) return label + " is required";
+    if (validity.typeMismatch) return "Invalid " + input.type;
+    if (validity.tooShort) return label + " must be at least " + input.minLength + " characters";
+    if (validity.tooLong) return label + " must be at most " + input.maxLength + " characters";
+    if (validity.rangeUnderflow) return label + " must be at least " + input.min;
+    if (validity.rangeOverflow) return label + " must be at most " + input.max;
+    if (validity.patternMismatch) return input.title || label + " format is invalid";
+    if (validity.stepMismatch) return label + " must be a multiple of " + input.step;
+    return input.validationMessage;
+  }
+
+  function validateField(input) {
+    clearFieldError(input);
+    if (!input.checkValidity()) {
+      showFieldError(input, getValidationMessage(input));
+    }
+  }
+
   function validateForm(form) {
     clearFieldErrors(form);
     if (form.checkValidity()) return true;
@@ -52,7 +97,7 @@
     for (var i = 0; i < inputs.length; i++) {
       var input = inputs[i];
       if (!input.checkValidity()) {
-        showFieldError(input, input.validationMessage);
+        showFieldError(input, getValidationMessage(input));
         if (!firstInvalid) firstInvalid = input;
       }
     }
@@ -70,6 +115,21 @@
           e.preventDefault();
         }
       });
+
+      // Real-time validation: validate on blur, clear on valid input
+      var fields = form.querySelectorAll("input, textarea, select");
+      for (var j = 0; j < fields.length; j++) {
+        (function (field) {
+          field.addEventListener("blur", function () {
+            validateField(field);
+          });
+          field.addEventListener("input", function () {
+            if (field.validity.valid) {
+              clearFieldError(field);
+            }
+          });
+        })(fields[j]);
+      }
     })(forms[i]);
   }
 
@@ -165,5 +225,135 @@
         }
       });
     })(ajaxForms[a]);
+  }
+
+  // --- Autocomplete enhancement for lookup selects ---
+  var autocompleteSelects = document.querySelectorAll(
+    "select[data-autocomplete]"
+  );
+  for (var ac = 0; ac < autocompleteSelects.length; ac++) {
+    (function (select) {
+      var group = select.closest(".form-group");
+      if (!group) return;
+
+      var wrapper = document.createElement("div");
+      wrapper.className = "autocomplete-wrapper";
+
+      var input = document.createElement("input");
+      input.type = "text";
+      input.className = "autocomplete-input";
+      input.placeholder = "Type to search...";
+      input.setAttribute("autocomplete", "off");
+
+      var dropdown = document.createElement("ul");
+      dropdown.className = "autocomplete-dropdown";
+      dropdown.setAttribute("role", "listbox");
+      dropdown.hidden = true;
+
+      var options = [];
+      for (var i = 0; i < select.options.length; i++) {
+        var opt = select.options[i];
+        if (opt.value) {
+          options.push({ value: opt.value, text: opt.text });
+        }
+      }
+
+      // Set initial display value from selected option
+      if (select.selectedIndex > 0) {
+        input.value = select.options[select.selectedIndex].text;
+      }
+
+      function showDropdown(filtered) {
+        dropdown.innerHTML = "";
+        if (filtered.length === 0) {
+          dropdown.hidden = true;
+          return;
+        }
+        for (var i = 0; i < filtered.length; i++) {
+          var li = document.createElement("li");
+          li.setAttribute("role", "option");
+          li.textContent = filtered[i].text;
+          li.dataset.value = filtered[i].value;
+          li.addEventListener("mousedown", function (e) {
+            e.preventDefault();
+            select.value = this.dataset.value;
+            input.value = this.textContent;
+            dropdown.hidden = true;
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+          });
+          dropdown.appendChild(li);
+        }
+        dropdown.hidden = false;
+      }
+
+      input.addEventListener("input", function () {
+        var query = this.value.toLowerCase();
+        if (!query) {
+          showDropdown(options);
+          return;
+        }
+        var filtered = [];
+        for (var i = 0; i < options.length; i++) {
+          if (options[i].text.toLowerCase().indexOf(query) !== -1) {
+            filtered.push(options[i]);
+          }
+        }
+        showDropdown(filtered);
+      });
+
+      input.addEventListener("focus", function () {
+        showDropdown(options);
+      });
+
+      input.addEventListener("blur", function () {
+        // Delay to allow click on dropdown item
+        setTimeout(function () {
+          dropdown.hidden = true;
+        }, 200);
+      });
+
+      // Keyboard navigation
+      input.addEventListener("keydown", function (e) {
+        var items = dropdown.querySelectorAll("li");
+        var active = dropdown.querySelector("li.active");
+        var idx = -1;
+        if (active) {
+          for (var i = 0; i < items.length; i++) {
+            if (items[i] === active) {
+              idx = i;
+              break;
+            }
+          }
+        }
+
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (active) active.classList.remove("active");
+          idx = (idx + 1) % items.length;
+          items[idx].classList.add("active");
+          items[idx].scrollIntoView({ block: "nearest" });
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (active) active.classList.remove("active");
+          idx = idx <= 0 ? items.length - 1 : idx - 1;
+          items[idx].classList.add("active");
+          items[idx].scrollIntoView({ block: "nearest" });
+        } else if (e.key === "Enter" && active) {
+          e.preventDefault();
+          select.value = active.dataset.value;
+          input.value = active.textContent;
+          dropdown.hidden = true;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        } else if (e.key === "Escape") {
+          dropdown.hidden = true;
+        }
+      });
+
+      select.style.display = "none";
+      select.parentNode.insertBefore(wrapper, select);
+      wrapper.appendChild(input);
+      wrapper.appendChild(dropdown);
+      wrapper.appendChild(select);
+    })(autocompleteSelects[ac]);
   }
 })();

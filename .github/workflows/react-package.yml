@@ -5,11 +5,17 @@ on:
     branches: [main]
     paths:
       - 'packages/@bifrostql/react/**'
+      # react's workspace dependencies: a change there can break react's build.
+      - 'packages/@bifrostql/types/**'
+      - 'pnpm-lock.yaml'
       - '.github/workflows/react-package.yml'
   pull_request:
     branches: [main]
     paths:
       - 'packages/@bifrostql/react/**'
+      # react's workspace dependencies: a change there can break react's build.
+      - 'packages/@bifrostql/types/**'
+      - 'pnpm-lock.yaml'
       - '.github/workflows/react-package.yml'
 
 # Opt JavaScript-based actions into Node.js 24 ahead of the 2026-09-16
@@ -40,7 +46,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build workspace dependencies
-        run: pnpm --dir packages/@bifrostql/types build
+        # Topological: every workspace package react imports, whatever they become.
+        run: pnpm --sort --filter "@bifrostql/react^..." build
 
       - name: Lint
         run: pnpm --dir packages/@bifrostql/react lint

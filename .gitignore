@@ -394,7 +394,7 @@ bifrostui
 /wwwroot
 
 # BifrostQL.UI frontend build output. Existing tracked assets are generated
-# publish artifacts; new hashes should come from `pnpm --dir src/BifrostQL.UI/frontend build`.
+# publish artifacts; new hashes should come from `scripts/build-ui-spa.sh`.
 src/BifrostQL.UI/wwwroot/assets/
 src/BifrostQL.UI/wwwroot/fonts/
 src/BifrostQL.UI/wwwroot/index.html

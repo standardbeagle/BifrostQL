@@ -14,7 +14,7 @@ A test that passes against the buggy code guards nothing. Full pre-trim text wit
 ## The proof
 
 - Before submitting fix + test: restore the pre-fix code, force a rebuild, and confirm the test fails with the bug's own signature. Record the RED in the commit body. Reviewers replay it.
-- A stale binary fakes GREEN. Run `dotnet build <mutated project>` before every mutant run, `touch` files restored with `mv`/`cp`, and rebuild workspace `dist` deps (e.g. `pnpm --dir packages/@bifrostql/react build`). Commit the fix first so `git checkout` can't eat it.
+- A stale binary fakes GREEN. Run `dotnet build <mutated project>` before every mutant run, `touch` files restored with `mv`/`cp`, and rebuild workspace `dist` deps (e.g. `pnpm --sort --filter "@bifrostql/react..." build`). Commit the fix first so `git checkout` can't eat it.
 - The mutant must reach the assertion under test, not trip an earlier one. A corrected assertion needs its own revert-proof. For characterization baselines, mutate the mechanism, not the expectation.
 - Findings inferred from a sibling's bug, refusals ("unifying would change behaviour"), and flake root causes are hypotheses until a fact goes RED or the mechanism is disproved.
 - DONE-condition checks are assertions too: name the baseline sha, and run numeric checks against the intended end state before writing them.

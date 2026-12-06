@@ -21,8 +21,8 @@ cd BifrostQL
 | Example | What it shows | Needs a database | Start command |
 | --- | --- | --- | --- |
 | `examples/forms-sample` | Server-rendered HTML forms, list views, detail views, validation | No (in-memory) | `dotnet run --project examples/forms-sample/forms-sample.csproj` |
-| `examples/edit-db` | Source for `@standardbeagle/edit-db` React data editor package | Via host API | `pnpm --dir examples/edit-db build` |
-| `examples/host-edit-db` | Minimal Vite + React app hosting `<Editor />` | Yes (running BifrostQL server) | `pnpm --dir examples/host-edit-db dev` |
+| `examples/edit-db` | Source for `@standardbeagle/edit-db` React data editor package | Via host API | `pnpm --sort --filter "@standardbeagle/edit-db..." build` |
+| `examples/host-edit-db` | Minimal Vite + React app hosting `<Editor />` | Yes (running BifrostQL server) | `pnpm --sort --filter "host-edit-db^..." build && pnpm --dir examples/host-edit-db dev` |
 | `examples/chat` | Streaming LLM chat SPA with explore, media, and plan connectors | Local SQLite (`chat-demo.db`) | `pnpm --dir examples/chat dev` |
 | `samples/HostedSpa` | ASP.NET Core host serving a pre-built Vite SPA and `/graphql` together | No (auto-seeded SQLite) | `dotnet run --project samples/HostedSpa --framework net10.0` |
 | `src/BifrostQL.Host` | Reference ASP.NET Core GraphQL server with all four SQL dialects | Yes (configured connection string) | `dotnet run --project src/BifrostQL.Host --framework net10.0` |
@@ -74,10 +74,11 @@ See the [Embeddable Data Editor guide](/BifrostQL/guides/embedded-editor/) for i
 
 A one-component Vite + React app that hosts `<Editor />` against a local BifrostQL endpoint. Use it as a starting template for an admin front end.
 
-Before starting it, run a BifrostQL server that allows cross-origin requests from the Vite dev server (for example, `src/BifrostQL.Host` in the `Development` environment) and build the workspace editor package (`pnpm --dir examples/edit-db build`). Then update `<Editor uri="..." />` in `examples/host-edit-db/src/App.tsx`. It ships hardcoded to `https://localhost:7077/raw`; change it to your server's GraphQL endpoint (such as `https://localhost:7077/graphql` or `http://localhost:5077/graphql`).
+Before starting it, run a BifrostQL server that allows cross-origin requests from the Vite dev server (for example, `src/BifrostQL.Host` in the `Development` environment) and build the workspace editor package with its own workspace dependencies (`pnpm --sort --filter "host-edit-db^..." build`). Then update `<Editor uri="..." />` in `examples/host-edit-db/src/App.tsx`. It ships hardcoded to `https://localhost:7077/raw`; change it to your server's GraphQL endpoint (such as `https://localhost:7077/graphql` or `http://localhost:5077/graphql`).
 
 ```bash
-pnpm --dir examples/host-edit-db install
+pnpm install
+pnpm --sort --filter "host-edit-db^..." build
 pnpm --dir examples/host-edit-db dev
 ```
 

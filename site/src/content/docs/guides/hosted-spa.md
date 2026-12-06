@@ -124,6 +124,7 @@ dotnet run --project samples/HostedSpa --framework net10.0
 
 # Terminal 2 — the Vite dev server (serves the SPA with hot reload).
 pnpm install
+pnpm --sort --filter "membership-manager-spa^..." build   # workspace deps first
 pnpm --dir samples/HostedSpa/spa dev
 ```
 
@@ -149,7 +150,7 @@ that produces static files with an `index.html` entry point works with
 
 ```bash
 pnpm install
-pnpm --dir samples/HostedSpa/spa build
+pnpm --sort --filter "membership-manager-spa..." build   # workspace deps, then the SPA
 ```
 
 With the `vite.config.ts` above, this writes the built assets into the host's

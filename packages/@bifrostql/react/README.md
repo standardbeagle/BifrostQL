@@ -561,6 +561,7 @@ type AggregateFn = 'sum' | 'avg' | 'min' | 'max' | 'count';
 
 ```bash
 pnpm install
+pnpm --sort --filter "@bifrostql/react^..." build   # workspace deps first (@bifrostql/types)
 pnpm --dir packages/@bifrostql/react test
 pnpm --dir packages/@bifrostql/react build
 pnpm --dir packages/@bifrostql/react lint

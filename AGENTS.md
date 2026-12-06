@@ -27,7 +27,7 @@ dotnet run --project src/BifrostQL.Host --framework net10.0       # web server
 ## Generated output
 
 - `src/BifrostQL.UI/wwwroot` is Vite output of `src/BifrostQL.UI/frontend`. Never hand-edit; `scripts/build-ui-spa.sh` builds it, skipping when inputs are unchanged.
-- `samples/HostedSpa/wwwroot` is committed on purpose (`HostedSpaSmokeTests` serves it, no pnpm step). After changing `samples/HostedSpa/spa/src`, run `pnpm --dir samples/HostedSpa/spa build` and commit the regenerated `wwwroot/`.
+- `samples/HostedSpa/wwwroot` is committed on purpose (`HostedSpaSmokeTests` serves it, no pnpm step). After changing `samples/HostedSpa/spa/src`, run `pnpm --sort --filter "membership-manager-spa..." build` and commit the regenerated `wwwroot/`.
 - `bin`, `obj`, `node_modules`, `dist`, coverage and Storybook output are artifacts.
 
 ## Package manager

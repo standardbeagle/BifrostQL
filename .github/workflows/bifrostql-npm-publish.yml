@@ -61,8 +61,10 @@ jobs:
           pnpm --dir packages/@bifrostql/types exec npm version ${{ inputs.version }} --no-git-tag-version --allow-same-version
           pnpm --dir packages/@bifrostql/react exec npm version ${{ inputs.version }} --no-git-tag-version --allow-same-version
 
-      - name: Build types
-        run: pnpm --dir packages/@bifrostql/types build
+      - name: Build types (and any other workspace dependency of react)
+        # Topological, so a new workspace dependency of react is built too.
+        # @bifrostql/types is one of them, and it is published below.
+        run: pnpm --sort --filter "@bifrostql/react^..." build
 
       - name: Test types
         run: pnpm --dir packages/@bifrostql/types test

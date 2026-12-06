@@ -40,12 +40,19 @@ The root `pnpm-lock.yaml` is the only JavaScript lockfile. Do not add package-sp
 
 ### JavaScript workspace commands
 
+Workspace packages import each other's built `dist/`, so build a package's
+workspace dependencies before testing, type-checking or running it:
+`pnpm --sort --filter "<package>^..." build` (`"<package>..."` builds the
+package too). `pnpm -r --sort build` builds everything.
+
 ```bash
 # React package
+pnpm --sort --filter "@bifrostql/react^..." build
 pnpm --dir packages/@bifrostql/react test
 pnpm --dir packages/@bifrostql/react typecheck
 
 # edit-db package
+pnpm --sort --filter "@standardbeagle/edit-db^..." build
 pnpm --dir examples/edit-db test
 pnpm --dir examples/edit-db ts
 

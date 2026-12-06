@@ -24,7 +24,7 @@ Build the codegen CLI, then point it at a `.proto` schema with the shared
 package's `src/generated` dir as the output:
 
 ```bash
-pnpm --filter @bifrostql/codegen build
+pnpm --sort --filter "@bifrostql/codegen..." build
 node packages/bifrost-codegen/dist/cli.js \
   --proto-file packages/bifrost-codegen/fixtures/sample.proto \
   --out packages/@bifrostql/types/src/generated

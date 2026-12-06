@@ -20,8 +20,8 @@ The harness builds and starts the apps it needs, drives them, synthesizes the
 narration, muxes, writes the posters, and stops the processes it started. A
 clean checkout reproduces every committed video from that one command.
 
-Workbench scenes rebuild the frontend (`pnpm --filter @standardbeagle/edit-db
-build`, then `pnpm --dir src/BifrostQL.UI/frontend build`) before starting the
+Workbench scenes rebuild the frontend (`scripts/build-ui-spa.sh`, which builds
+the SPA's workspace dependencies in topological order first) before starting the
 host. `src/BifrostQL.UI/wwwroot/assets` is gitignored build output that the
 .NET build copies but does not produce, so recording against whatever bundle
 happens to be on disk is how you end up with a grid full of `NULL`: an

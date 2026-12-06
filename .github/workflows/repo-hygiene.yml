@@ -1,0 +1,34 @@
+name: Repo Hygiene
+
+# Cheap, static checks for drift that no build or test notices on a warm
+# checkout. No paths filter: a README or a workflow can carry the bug too.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  workspace-build-order:
+    name: Workspace packages build their dependencies first
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      # Every pnpm command written down (scripts, workflows, package.json
+      # scripts, READMEs, steering docs, site pages) that runs a workspace
+      # package must first build that package's `workspace:` dependency
+      # closure topologically (`--filter "<pkg>^..."`, `"<pkg>..."`,
+      # `-r --sort build` or scripts/build-ui-spa.sh).
+      - name: Check workspace build order
+        run: |
+          node scripts/check-workspace-build-order.mjs --self-test
+          node scripts/check-workspace-build-order.mjs

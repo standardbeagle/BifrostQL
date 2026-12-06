@@ -150,13 +150,18 @@ for the full onboarding path and the claim-shape parity guarantee.
 The SPA source lives under `spa/`. To change it and rebuild into `wwwroot/`:
 
 ```bash
-cd samples/HostedSpa/spa
-npm install
-npm run build
+pnpm install
+pnpm --sort --filter "membership-manager-spa..." build
 ```
 
+The filter builds the SPA's workspace dependencies (`@bifrostql/types`,
+`@bifrostql/react`, `@bifrostql/app-shell`) first, in dependency order, then the
+SPA. Rebuild and commit `wwwroot/` after a change to any of them, not only to
+`spa/src`: the bundle inlines them.
+
 For a SPA dev-server workflow with hot reload, run the ASP.NET host (`dotnet run`)
-and `npm run dev` together — the Vite dev server proxies `/graphql` to the host.
+and `pnpm --dir samples/HostedSpa/spa dev` together (after the build above) — the
+Vite dev server proxies `/graphql` to the host.
 
 ## Project layout
 

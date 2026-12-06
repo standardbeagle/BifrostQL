@@ -65,11 +65,13 @@ wait_for_port() {
 # Ensure port is free
 kill_port "$PORT"
 
-# Step 1: Build edit-db's workspace dependencies once (@bifrostql/react and
-# @bifrostql/types: edit-db's build reads their dist), then edit-db in watch
-# mode (background)
-echo "[dev-ui] Building edit-db's workspace dependencies..."
-pnpm --dir "$SCRIPT_DIR" --sort --filter "@standardbeagle/edit-db^..." build
+# Step 1: Build the frontend's workspace dependencies once, in topological
+# order (edit-db reads @bifrostql/react's dist, the frontend reads edit-db's and
+# @bifrostql/binary-client's), then edit-db in watch mode (background). Building
+# only edit-db's dependencies left binary-client unbuilt on a clean checkout and
+# raced the Vite dev server against edit-db's first watch build.
+echo "[dev-ui] Building the frontend's workspace dependencies..."
+pnpm --dir "$SCRIPT_DIR" --sort --filter "bifrostql-ui-frontend^..." build
 echo "[dev-ui] Starting edit-db build (watch mode)..."
 cd "$SCRIPT_DIR/examples/edit-db"
 pnpm vite build --watch &

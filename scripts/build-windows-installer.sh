@@ -20,7 +20,11 @@ VERSION=$(grep -o '<Version>[^<]*' "$CSPROJ" | cut -d'>' -f2)
 [ -n "$VERSION" ] || { echo "error: no <Version> in $CSPROJ" >&2; exit 1; }
 
 echo "=== Building frontend ==="
-pnpm --dir "$REPO_ROOT/src/BifrostQL.UI/frontend" build
+# The repo's one SPA build: it builds the SPA's workspace dependencies
+# (edit-db, @bifrostql/react, @bifrostql/types, @bifrostql/binary-client) in
+# topological order first. Building the SPA alone packaged whatever stale dist
+# those packages had on disk, or failed on a clean checkout.
+"$REPO_ROOT/scripts/build-ui-spa.sh"
 
 echo "=== Publishing bifrostui for win-x64 (v$VERSION) ==="
 rm -rf "$PUBLISH_DIR"

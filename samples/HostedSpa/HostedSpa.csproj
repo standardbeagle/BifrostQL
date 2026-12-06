@@ -23,7 +23,7 @@
   <ItemGroup>
     <!-- The Vite SPA is committed pre-built under wwwroot (served by the Web SDK's
          default Content items) so the sample runs with a single `dotnet run`.
-         Rebuild it from spa/ with `npm install && npm run build`. -->
+         Rebuild it with the pnpm commands in README.md ("Rebuilding the SPA"). -->
     <Content Update="appsettings.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

@@ -329,6 +329,27 @@ A table with a to-one relationship (a foreign key to a parent table) also gets s
 - **Name collisions.** If the table has its own column whose GraphQL name equals a generated member (a column literally named `clients__name`), the own column keeps the name and the relationship member is left out. A name two relationships would both produce is left out too.
 - The `<table>History` field shares the sort enum but refuses relationship members, since trail rows have no relationships.
 
+### Sorting by whether a related row exists
+
+A table with a to-many relationship (another table's foreign key, or a polymorphic child, points at it) gets the sort members `<relationship>__exists_asc` and `_desc`. The value is 1 when the row has at least one related row the caller can read, else 0, so `_desc` puts rows that have one first. Placed after a group's sort key, it orders rows within each group: to list projects by client, with the caller's pinned projects first within each client:
+
+```graphql
+{
+  projects(sort: [clients__name_asc, pins__exists_desc, name_asc]) {
+    data { id name clients { name } }
+  }
+}
+```
+
+`<relationship>` is the collection field name the row type uses (`pins` above; a self-referencing link's is `<table>_children`).
+
+- **Read scope applies, and makes it per caller.** Only related rows the child table's read filters let the caller see count: tenant filter, `auto-filter`, soft delete and policy row scope. With `pins { policy-row-scope: person_id = {person_id} }`, `pins__exists` reads "the caller has pinned this row"; another person's pin does not move it.
+- **Polymorphic links are included.** The discriminator is part of the test (`entity_type = 'project'` for `polymorphic-map: project=projects`), as it is for the collection field, so a pin on another kind of row with the same id does not count.
+- **Column policy applies.** The test reads the child's foreign key column (and a polymorphic link's type column); a caller who may not read them, or may not read the child table, is refused, as for any sort column.
+- **Stable pages.** The primary key is still appended as the tie-breaker.
+- **Name collisions.** An own column, or a to-one member, of the same name keeps it, and the existence member is left out.
+- Many-to-many bridges get no existence member; sort by the junction table's to-many relationship instead.
+
 ## Pagination
 
 Page through results by advancing `offset` by `limit`:

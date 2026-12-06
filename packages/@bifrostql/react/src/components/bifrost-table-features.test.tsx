@@ -829,6 +829,71 @@ describe('BifrostTable nested fields', () => {
     );
   });
 
+  it('sends a sort-only member from defaultSort, so a group leads with rows that have a related row', async () => {
+    // `pins__exists` orders rows that have a pins row the caller can read
+    // first; no column shows it. The server applies the order, the table
+    // groups the runs it returns.
+    const SORTED = [PROJECTS[1], PROJECTS[0], PROJECTS[2]];
+    const server = createServer(
+      SORTED,
+      [],
+      [...MEMBERS, 'pins__exists_asc', 'pins__exists_desc'],
+    );
+    renderTable({
+      columns: [
+        { field: 'name', header: 'Name', sortable: true },
+        { field: 'client.name', header: 'Client', sortable: true },
+      ],
+      fields: ['id', 'name', 'client.name'],
+      groupBy: { field: 'client.name' },
+      defaultSort: [
+        { field: 'client.name', direction: 'asc' },
+        { field: 'pins.exists', direction: 'desc' },
+        { field: 'name', direction: 'asc' },
+      ],
+    });
+
+    await waitFor(() =>
+      expect(server.userReads().at(-1)!.query).toContain(
+        'sort: [client__name_asc, pins__exists_desc, name_asc]',
+      ),
+    );
+    await waitFor(() =>
+      expect(bodyRowTexts()).toEqual([
+        'Acme',
+        'BetaAcme',
+        'AlphaAcme',
+        'Zed',
+        'GammaZed',
+      ]),
+    );
+  });
+
+  it('holds back a sort-only member the sort enum lacks', async () => {
+    const server = createServer(PROJECTS, [], MEMBERS);
+    renderTable({
+      columns: [{ field: 'name', header: 'Name', sortable: true }],
+      fields: ['id', 'name'],
+      defaultSort: [
+        { field: 'pins.exists', direction: 'desc' },
+        { field: 'name', direction: 'asc' },
+      ],
+    });
+
+    // The enum is read (a dotted defaultSort entry asks for it) and lacks
+    // `pins__exists`, so only the own column is sent.
+    await waitFor(() =>
+      expect(
+        server.sent.find((b) => b.query.includes('__type('))?.variables,
+      ).toEqual({ name: 'usersSortEnum' }),
+    );
+    await waitFor(() =>
+      expect(server.userReads().at(-1)!.query).toContain('sort: [name_asc]'),
+    );
+    const sentPins = server.userReads().some((b) => b.query.includes('pins__'));
+    expect(sentPins).toBe(false);
+  });
+
   it('hands renderCell the nested value', async () => {
     createServer(PROJECTS.slice(0, 1));
     renderTable({

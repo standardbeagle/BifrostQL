@@ -552,6 +552,26 @@ Every segment of a path must be a GraphQL name, so a path can never add text of 
 
 A `sortable` nested column one level deep sorts on the server when its first segment is a to-one link: `client.name` is sent as the sort member `client__name_asc`. The table reads the table's sort enum once (`__type(name: "<Table>SortEnum")`, through introspection) and offers the sort button only when the member is there, so it is absent for a collection (`orders.total`), a column the parent does not publish, or while the enum is being read. A deeper path (`client.owner.name`) is never sortable. A `defaultSort` or a URL or stored sort on a dotted column the enum lacks is left out of the query rather than sent. `sorting.canSort(field)` tells a custom header the same thing. If that read fails (introspection disabled, say), no nested column is sortable: sort by the foreign key (`client_id`) instead. `useBifrostQuery` and `buildGraphqlQuery` accept a one-level `sort` field the same way, unchecked, and refuse a deeper one.
 
+A `defaultSort` entry may also name a dotted sort member that no column shows. `pins.exists` is sent as `pins__exists`, the server's [to-many existence member](/guides/queries/#sorting-by-whether-a-related-row-exists): 1 when the row has a related `pins` row the caller can read. After the group field it orders rows within each group, so a list grouped by client shows the caller's pinned projects first in each client:
+
+```tsx
+<BifrostTable
+  table="projects"
+  columns={[
+    { field: 'name', header: 'Project', sortable: true },
+    { field: 'clients.name', header: 'Client', sortable: true },
+  ]}
+  groupBy={{ field: 'clients.name' }}
+  defaultSort={[
+    { field: 'clients.name', direction: 'asc' },
+    { field: 'pins.exists', direction: 'desc' },
+    { field: 'name', direction: 'asc' },
+  ]}
+/>
+```
+
+The member is checked against the sort enum like a dotted column, and left out of the query if the enum lacks it. It is part of the sort state like any other entry, so a header click that replaces the sort drops it; use `multiSort` to keep it.
+
 ### Editing follows the server's policy
 
 Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projection for the caller (the same document `usePolicy` reads, fetched once per `identity` and shared through the query cache) and shape themselves from it:

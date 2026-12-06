@@ -237,7 +237,8 @@ public sealed class QueryTransformerService : IQueryTransformerService
         // A sort by a to-one relationship's column (`clients__name_asc`) reads the PARENT
         // table in a correlated sub-query, which needs the parent's own row scoping for the
         // same reason as a filter traversal: an ordering over rows the caller cannot see
-        // leaks their values.
+        // leaks their values. A to-many existence sort (`pins__exists_desc`) reads the CHILD
+        // table the same way, scoped by the child's filters.
         ScopeSortLinks(query, model, userContext);
 
         // A many-to-many collection reads its junction table in the bridge FROM, outside
@@ -314,14 +315,36 @@ public sealed class QueryTransformerService : IQueryTransformerService
 
     /// <summary>
     /// Records, for each to-one relationship a sort token orders by, the parent table's combined
-    /// transformer filter on <see cref="GqlObjectQuery.SortLinkScopes"/>. Resolution goes through
+    /// transformer filter on <see cref="GqlObjectQuery.SortLinkScopes"/>, and for each to-many
+    /// existence token (<c>pins__exists_desc</c>) the child table's on
+    /// <see cref="GqlObjectQuery.SortExistsScopes"/>. Resolution goes through
     /// <see cref="LinkSortColumns"/>, the same map the renderer and the read guards use.
     /// </summary>
     private void ScopeSortLinks(GqlObjectQuery query, IDbModel model, IDictionary<string, object?> userContext)
     {
         query.SortLinkScopes.Clear();
+        query.SortExistsScopes.Clear();
         foreach (var token in query.Sort)
         {
+            // A to-many existence token counts only the child rows the caller can read: the
+            // child table's combined read filter (a policy row scope narrows it to the caller's).
+            if (LinkSortColumns.TryResolveExists(query.DbTable, StripSortSuffix(token), out var exists))
+            {
+                if (query.SortExistsScopes.ContainsKey(exists.LinkName))
+                    continue;
+                var childContext = new QueryTransformContext
+                {
+                    Model = model,
+                    UserContext = userContext,
+                    QueryType = query.QueryType,
+                    Path = query.Path,
+                    IsNestedQuery = true,
+                };
+                var childScope = _filterTransformers.GetCombinedFilter(exists.Link.ChildTable, childContext);
+                ScopeFilterTraversals(childScope, exists.Link.ChildTable, model, userContext, query);
+                query.SortExistsScopes[exists.LinkName] = childScope;
+                continue;
+            }
             if (!LinkSortColumns.TryResolve(query.DbTable, StripSortSuffix(token), out var target)
                 || query.SortLinkScopes.ContainsKey(target.LinkName))
                 continue;
@@ -559,6 +582,15 @@ public sealed class QueryTransformerService : IQueryTransformerService
             var name = StripSortSuffix(s);
             if (LinkSortColumns.TryResolve(query.DbTable, name, out var target))
                 AddFiltered(target.Link.ParentTable, target.Column.DbName);
+            else if (LinkSortColumns.TryResolveExists(query.DbTable, name, out var exists))
+            {
+                // A to-many existence token reads the child's key columns (and a polymorphic
+                // link's discriminator), so the child table's guards decide them.
+                foreach (var childKey in exists.Link.ChildIds)
+                    AddFiltered(exists.Link.ChildTable, childKey.DbName);
+                if (exists.Link.TypePredicate is { } discriminator)
+                    AddFiltered(exists.Link.ChildTable, discriminator.Column.DbName);
+            }
             else
                 AddFiltered(query.DbTable, ResolveColumnDbName(query.DbTable, name));
         }

@@ -736,11 +736,22 @@ export interface UseBifrostTableOptions<
    *
    * A dotted path (`client.name`, `_can.update`) selects through a related
    * object as a nested selection; every segment must be a GraphQL name.
-   * Columns, `groupBy` and cells read the nested value. Sorting is limited
-   * to the table's own columns until the server sorts through relations.
+   * Columns, `groupBy` and cells read the nested value. A dotted sortable
+   * column sorts through the server's `<link>__<column>` member (one to-one
+   * link); see {@link defaultSort} for sort-only members.
    */
   fields?: readonly FieldNameOf<T>[];
   pagination?: PaginationConfig;
+  /**
+   * The sort the table starts with, before the URL or storage restores one.
+   * A dotted entry names a server sort member through a relation and is sent
+   * only when the table's sort enum lists it: `clients.name` (a to-one link's
+   * column) or `pins.exists` (whether the row has a related row the caller
+   * can read through the to-many `pins` link). The member needs no column,
+   * so `[{ field: 'clients.name', direction: 'asc' }, { field: 'pins.exists',
+   * direction: 'desc' }]` with `groupBy: { field: 'clients.name' }` puts each
+   * group's rows that have a pin first.
+   */
   defaultSort?: readonly SortOptionFor<T>[];
   /**
    * Uncontrolled seed for the filter state, read once on mount. Later changes

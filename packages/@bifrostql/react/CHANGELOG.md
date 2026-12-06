@@ -141,6 +141,15 @@ the call-site update it requires.
 
 ### Added
 
+- **A `defaultSort` entry may name a dotted sort member no column shows.**
+  `{ field: 'pins.exists', direction: 'desc' }` is sent as the server's
+  `pins__exists_desc` (rows with a related `pins` row the caller can read
+  first) when the table's sort enum lists it, and left out otherwise, as a
+  dotted column's sort is. After the `groupBy` field it orders rows within
+  each group: `defaultSort: [clients.name asc, pins.exists desc, name asc]`
+  with `groupBy: { field: 'clients.name' }` shows the caller's pinned rows
+  first in each client. Before, a dotted sort was sent only for a sortable
+  column of that field.
 - **`bifrostQueryKey`, `bifrostCacheScope`, `invalidateBifrostQueries` and
   `readsOnlySchema` are exported**, so code that runs its own `useQuery`
   (with `useBifrostClient`) can key its entries the way the hooks do

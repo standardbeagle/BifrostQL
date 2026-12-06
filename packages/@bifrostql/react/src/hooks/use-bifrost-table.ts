@@ -161,9 +161,12 @@ export function useBifrostTable<T = Record<string, unknown>>(
   // A dotted column (`clients.name`) sorts by the server's
   // `<link>__<column>` member, so it is offered only when the table's sort
   // enum has one: one level through a to-one link, a published column.
-  const wantsNestedSort = columns.some(
-    (c) => c.sortable && c.field.split('.').length === 2,
-  );
+  // A dotted `defaultSort` entry needs no column: `pins.exists` sends the
+  // server's `pins__exists` member (rows with a related row the caller can
+  // read), e.g. after the group field so those rows lead each group.
+  const wantsNestedSort =
+    columns.some((c) => c.sortable && c.field.split('.').length === 2) ||
+    defaultSort.some((s) => s.field.split('.').length === 2);
   const sortMembers = useTableSortMembers(table, wantsNestedSort);
   const canSortNested = useMemo(
     () => (field: string) => {
@@ -232,12 +235,18 @@ export function useBifrostTable<T = Record<string, unknown>>(
   }, [fieldsProp, columns, explicitKeyColumns]);
 
   // A sort restored from the URL, storage or `defaultSort` may name a dotted
-  // column the server cannot sort by (or not yet known to): hold it back
-  // rather than send a member the server's enum does not have.
+  // field the server cannot sort by (or not yet known to): hold it back
+  // rather than send a member the server's enum does not have. A dotted
+  // field the enum has is sent whether or not a column shows it, so a
+  // `defaultSort` can order by a sort-only member such as `pins.exists`.
   const canSort = queryState.sorting.canSort;
   const sendableSort = useMemo(
-    () => sort.filter((s) => !s.field.includes('.') || canSort(s.field)),
-    [sort, canSort],
+    () =>
+      sort.filter(
+        (s) =>
+          !s.field.includes('.') || canSort(s.field) || canSortNested(s.field),
+      ),
+    [sort, canSort, canSortNested],
   );
   const serverSort =
     !clientSortConfig.enabled && sendableSort.length > 0

@@ -96,7 +96,8 @@ export function tableFilterTypeName(table: string): string {
 /**
  * The server's sort-enum member stem for a sort field: the column's own name,
  * or `<link>__<column>` for a one-level dotted path through a to-one link
- * (`clients.name` → `clients__name`, sent as `clients__name_asc`). Every
+ * (`clients.name` → `clients__name`, sent as `clients__name_asc`), or
+ * `<link>__exists` for a to-many link (`pins.exists` → `pins__exists`). Every
  * segment is validated as a GraphQL name; a deeper path throws, because the
  * server sorts through one to-one link only. Whether the link is to-one and
  * the column sortable is the server's sort enum to say; see

@@ -221,6 +221,26 @@ describe('FormRunnerView — single PK', () => {
     expect(db.getRows()[0].name).toBe('Ada');
   });
 
+  // 94ad2bf7's sibling: dirty means changed, not touched. An edit typed back to
+  // the loaded value must not pin the form, or a concurrent writer's change
+  // never reaches it and Save writes the old values back over that change.
+  it('re-seeds on a refetch when an edit was typed back to the loaded value', async () => {
+    const db = makeDb(usersTable, [{ id: 1, name: 'Ada', active: true }]);
+    const { wrapper, queryClient } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: usersTable, definition: usersDef }), { wrapper });
+
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ada L' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ada' } });
+
+    // Another client renames the row; the form is not dirty, so it shows that.
+    db.getRows()[0].name = 'Ada King';
+    await act(async () => {
+      await queryClient.invalidateQueries({ predicate: (q) => q.queryKey[4] === 'formRunner' });
+    });
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada King'));
+  });
+
   it('re-seeds from the server when navigating to another row with edits pending', async () => {
     // The dirty guard must not outlive the row it protects: moving to a
     // different record has to show that record, not the abandoned draft.

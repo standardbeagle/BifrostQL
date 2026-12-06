@@ -454,6 +454,7 @@ the call-site update it requires.
   length, range, pattern and input type.
 - **`humanizeName` and `humanizeTableName`** turn a column or table name into a display label (`customer_id` reads "Customer Id"; `dbo.tblOrderHdr` reads "Order Hdr"). edit-db and the desktop UI label tables and columns with them, so every screen shows the same name.
 - **`BifrostTable` shows money and decimals formatted, and exports them raw.** A `money` cell of `5000.0000` read `5000.0000`; it now reads `5,000.00` through the new `formatCellForDisplay` (also exported, with `formatNumberForDisplay` and `exactNumericScale`), while CSV export keeps `5000.0000`. `formatAggregateValue` uses the same formatter. The inline cell editor keeps a decimal entry with more than 15 significant digits as text instead of rounding it to a double.
+- **Opening a cell editor no longer marks the row dirty.** `isRowDirty`, `dirtyRowCount` and `isDirty` from the table editing state counted every row a cell editor had opened on, so `BifrostTable` showed a row as edited and a host's leave-page guard fired with nothing changed. They now count only rows with a value that differs from the original.
 
 - **Composite primary keys.** `useBifrostTable`/`BifrostTable` `rowKey`,
   `childQuery.parentKeyField`/`childFilterField` and `useBifrostDiff`

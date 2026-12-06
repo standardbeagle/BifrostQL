@@ -66,6 +66,40 @@ describe('useTableEditing writable gate', () => {
   });
 });
 
+// Dirty means changed, not touched: opening an editor, cancelling it, or
+// typing a value back to the original leaves nothing to save.
+describe('useTableEditing dirty tracking', () => {
+  it('opening and cancelling a cell editor leaves the table clean', () => {
+    const { result } = renderEditing();
+    act(() => result.current.editing.startEditing('1', 'name'));
+    act(() => result.current.editing.cancelEditing());
+    expect(result.current.editing.isDirty).toBe(false);
+    expect(result.current.editing.dirtyRowCount).toBe(0);
+    expect(result.current.editing.isRowDirty('1')).toBe(false);
+  });
+
+  it('a value typed back to the original leaves the table clean', () => {
+    const { result } = renderEditing();
+    act(() => result.current.editing.startEditing('1', 'name'));
+    act(() => result.current.editing.setCellValue('1', 'name', 'Alicia'));
+    expect(result.current.editing.isDirty).toBe(true);
+    act(() => result.current.editing.setCellValue('1', 'name', 'Alice'));
+    expect(result.current.editing.isDirty).toBe(false);
+  });
+
+  it('counts only rows with a changed value', () => {
+    const { result } = renderEditing();
+    act(() => result.current.editing.startEditing('1', 'name'));
+    act(() => result.current.editing.startEditing('2', 'email'));
+    act(() =>
+      result.current.editing.setCellValue('2', 'email', 'b@example.com'),
+    );
+    expect(result.current.editing.dirtyRowCount).toBe(1);
+    expect(result.current.editing.isRowDirty('1')).toBe(false);
+    expect(result.current.editing.isRowDirty('2')).toBe(true);
+  });
+});
+
 describe('useTableEditing save-failure reporting', () => {
   it('surfaces an auto-save rejection instead of swallowing it', async () => {
     // Arrange: auto-save is on and the write rejects.

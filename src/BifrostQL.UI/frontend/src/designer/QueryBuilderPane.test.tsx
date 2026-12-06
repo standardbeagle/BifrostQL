@@ -280,6 +280,22 @@ describe("edit-as-query seed", () => {
     await waitFor(() => expect(onSeedHandled).toHaveBeenCalledTimes(1));
   });
 
+  // Dirty means changed, not "has tables": an untouched seeded design holds
+  // nothing to discard, so a second seed must not ask.
+  it("does not ask to discard an untouched seeded design", async () => {
+    bridge.getBuilderSchema.mockResolvedValue(schema());
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const { rerender } = render(<QueryBuilderPane seedTable="dbo.orders" onSeedHandled={() => {}} />);
+    await waitFor(() => expect(screen.getAllByText(/orders/i).length).toBeGreaterThan(0));
+    expect(screen.queryByLabelText(/unsaved changes/i)).toBeNull();
+
+    rerender(<QueryBuilderPane seedTable="dbo.customers" onSeedHandled={() => {}} />);
+    await waitFor(() => expect(screen.getAllByText(/customers/i).length).toBeGreaterThan(1));
+    expect(confirm).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   /** dbo.orders (GraphQL dbo_orders) plus sales.orders (sales_orders): one bare name, neither GraphQL name equal to it. */
   function twoSchemas(): BuilderSchema {
     const base = schema();

@@ -40,6 +40,11 @@ function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
 
+/** A row has unsaved edits only when a value differs from its original. */
+function hasChanges(state: RowEditState | undefined): boolean {
+  return state !== undefined && Object.keys(state.changes).length > 0;
+}
+
 /**
  * Settle a successful write of `sent` against the row's CURRENT edit state.
  * The user can keep editing while a write is in flight, so only the fields
@@ -389,8 +394,10 @@ export function useTableEditing<T = Record<string, unknown>>({
     [dirtyRows],
   );
 
+  // Opening a cell editor records the row's original values with no changes
+  // yet; a row is dirty only once a value differs from that original.
   const isRowDirty = useCallback(
-    (rk: string): boolean => dirtyRows.has(rk),
+    (rk: string): boolean => hasChanges(dirtyRows.get(rk)),
     [dirtyRows],
   );
 
@@ -581,8 +588,10 @@ export function useTableEditing<T = Record<string, unknown>>({
     setEditingCell(null);
   }, []);
 
-  const isDirty = dirtyRows.size > 0;
-  const dirtyRowCount = dirtyRows.size;
+  let dirtyRowCount = 0;
+  for (const state of dirtyRows.values())
+    if (hasChanges(state)) dirtyRowCount++;
+  const isDirty = dirtyRowCount > 0;
 
   return {
     editing: {

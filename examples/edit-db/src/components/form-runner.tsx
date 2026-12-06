@@ -86,6 +86,19 @@ interface BoundField {
  */
 const NEW_ROW_KEY = '\u0000new';
 
+/**
+ * Whether the draft holds an edit: a field whose value differs from the one it
+ * was seeded with. Inputs hand back text, so `5` and `"5"` (and an empty input
+ * over a null) are the same value.
+ */
+export function draftDiffers(draft: Record<string, unknown>, baseline: Record<string, unknown>): boolean {
+  const text = (v: unknown) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
+  for (const key of new Set([...Object.keys(draft), ...Object.keys(baseline)])) {
+    if (draft[key] !== baseline[key] && text(draft[key]) !== text(baseline[key])) return true;
+  }
+  return false;
+}
+
 /** Where the runner is currently pointed: an absolute row offset, or a pinned PK route. */
 type Location = { kind: 'offset'; index: number } | { kind: 'pk'; route: string };
 
@@ -284,7 +297,11 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
   // object-identity dependency then overwrote whatever the user had typed.
   // Same guard shape as the dirty check in data-edit.tsx.
   const rowKey = isNew ? NEW_ROW_KEY : currentRow ? rowIdOf(currentRow, table, 0) : null;
-  const [draftDirty, setDraftDirty] = useState(false);
+  // The values the draft was seeded with. The draft is dirty only while a value
+  // differs from them: typing a field back to what was loaded is not an edit,
+  // and must not pin the form against a re-seed (a concurrent writer's change
+  // would then be saved over with the old values).
+  const [baseline, setBaseline] = useState<Record<string, unknown>>({});
 
   // Seed the editable draft whenever the row under the form changes. Done
   // while rendering (comparing against the inputs of the last seed) rather
@@ -303,16 +320,17 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
     // Same row, unsaved edits pending: keep them. The guard is scoped to the row
     // it protects — a key change always re-seeds, so navigating away can never
     // leave an abandoned draft sitting over a different record.
-    if (!(seededFrom && seededFrom.rowKey === rowKey && draftDirty)) {
-      setDraftDirty(false);
+    if (!(seededFrom && seededFrom.rowKey === rowKey && draftDiffers(draft, baseline))) {
       setFieldErrors({});
       setFormError(null);
       if (isNew) {
         setDraft(initialValues);
+        setBaseline(initialValues);
       } else {
         const next: Record<string, unknown> = {};
         for (const b of bound) next[b.column.name] = currentRow?.[b.column.name] ?? null;
         setDraft(next);
+        setBaseline(next);
       }
     }
   }
@@ -355,7 +373,6 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
   }, [jump]);
 
   const setField = useCallback((name: string, value: unknown) => {
-    setDraftDirty(true);
     setDraft((d) => ({ ...d, [name]: value }));
   }, []);
 
@@ -403,7 +420,7 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
         // The draft is now what the server holds, so drop the dirty guard and let
         // the re-read below re-seed — otherwise the guard would pin the form to a
         // stale draft for the rest of the row's visit.
-        setDraftDirty(false);
+        setBaseline(draft);
         // Re-read so the displayed row reflects what was persisted.
         invalidateAfterTableWrite(queryClient, cacheScope, table.name);
       }

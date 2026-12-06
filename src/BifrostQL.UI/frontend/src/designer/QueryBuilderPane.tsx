@@ -207,9 +207,12 @@ export function QueryBuilderPane({
       onSeedHandled?.();
       return;
     }
-    setState(addTable(emptyDesignerState, match.qualified));
+    const seeded = addTable(emptyDesignerState, match.qualified);
+    setState(seeded);
     setSavedDefinition(null);
-    setSavedSnapshot(null);
+    // The seeded design is the baseline: until the user changes it there is
+    // nothing to discard (a null snapshot counted any table as unsaved work).
+    setSavedSnapshot(JSON.stringify(seeded));
     setActive(null);
     setAmbiguous([]);
     setM2mPlans([]);

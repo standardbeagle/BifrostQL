@@ -146,7 +146,10 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
   test('form builder lists the model tables and opens one', async ({ page }) => {
     await openPane(page, 'Form builder');
 
-    const picker = page.locator('select').filter({ hasText: 'main.products' }).first();
+    // The picker shows humanized names ("Products") and keeps the qualified name as each
+    // option's value, so find it by value: matching visible text broke when c31905e1
+    // humanized the labels.
+    const picker = page.locator('select:has(option[value="main.products"])').first();
     await expect(picker).toBeVisible({ timeout: 20_000 });
 
     await picker.selectOption('main.products');

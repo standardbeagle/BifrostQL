@@ -36,9 +36,15 @@ namespace BifrostQL.Mcp.Test
 
         protected override bool AdapterSupportsMutations => true;
 
-        // A write to an operation-id: required table cannot carry an id on this wire, so the
+        // A write to an operation-id: required table that sends no operation_id is refused, and the
         // refusal must reach the client as OPERATION_ID_REQUIRED, not as an internal error.
         protected override bool AdapterSupportsOperationIdRefusal => true;
+
+        // The write tools carry an operation id as their operation_id argument (#89). Every MCP
+        // write records it, so there is no unrecordable write to refuse as unsupported.
+        protected override bool AdapterCarriesOperationId => true;
+        protected override bool AdapterSupportsUnrecordableWrite => false;
+        protected override string InvalidValueWireFragment => "invalid_value";
 
         /// <summary>
         /// MCP sanitizes every <see cref="BifrostExecutionError"/> before it reaches the wire
@@ -111,6 +117,8 @@ namespace BifrostQL.Mcp.Test
                 }),
                 _ => throw new ArgumentOutOfRangeException(nameof(request), request.Action, "unknown mutation action"),
             };
+            if (request.OperationId is not null)
+                args["operation_id"] = request.OperationId;
 
             var payload = await CallToolAsync(request.Principal, enableWrites: true, tool, args);
             return DecodeJson(payload.GetProperty("result"));

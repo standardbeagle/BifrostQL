@@ -84,6 +84,15 @@ namespace BifrostQL.Core.Modules.OperationId
             return id;
         }
 
+        /// <summary>
+        /// The operation id a <see cref="MutationIntent"/> carries for <paramref name="table"/>
+        /// (<see cref="MutationIntent.OperationId"/>), read by the same rule as a GraphQL field's:
+        /// null when the table does not opt in or the intent carries none, refused when blank or
+        /// longer than <see cref="OperationIdConfig.MaxLength"/>.
+        /// </summary>
+        public static string? ResolveForIntent(IDbTable table, string? operationId)
+            => OperationIdConfig.ModeOf(table) == OperationIdMode.None ? null : Validated(operationId);
+
         private static string? HeaderOf(IBifrostFieldContext context)
             => context.UserContext.TryGetValue(OperationIdConfig.UserContextKey, out var header) ? header as string : null;
 

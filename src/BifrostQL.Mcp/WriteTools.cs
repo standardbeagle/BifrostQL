@@ -31,6 +31,13 @@ namespace BifrostQL.Mcp
         internal const string UpdateToolName = "bifrost_update";
         internal const string DeleteToolName = "bifrost_delete";
 
+        /// <summary>
+        /// The optional argument carrying the caller's operation id: MCP has no request headers of
+        /// its own, so the tool call is the unit that carries it. It becomes
+        /// <see cref="MutationIntent.OperationId"/>, which the pipeline records and replays.
+        /// </summary>
+        internal const string OperationIdArgument = "operation_id";
+
         internal static bool IsWriteTool(string? name) =>
             name is InsertToolName or UpdateToolName or DeleteToolName;
 
@@ -40,7 +47,8 @@ namespace BifrostQL.Mcp
               "type": "object",
               "properties": {
                 "table": { "type": "string", "description": "Database table name exactly as listed by bifrost_schema_overview." },
-                "values": { "type": "object", "description": "Column values for the new row, keyed by column name. Server-enforced columns (tenant id) are pinned by the pipeline and cannot be overridden." }
+                "values": { "type": "object", "description": "Column values for the new row, keyed by column name. Server-enforced columns (tenant id) are pinned by the pipeline and cannot be overridden." },
+                "operation_id": { "type": "string", "description": "Optional. Your id for this write (max 200 characters). On a table that records operation ids, repeating the call with the same id and the same arguments returns the recorded result instead of writing again; send it again only when a call's answer never arrived, and use a new id for a new write." }
               },
               "required": ["table", "values"],
               "additionalProperties": false
@@ -54,7 +62,8 @@ namespace BifrostQL.Mcp
               "properties": {
                 "table": { "type": "string", "description": "Database table name exactly as listed by bifrost_schema_overview." },
                 "id": { "description": "Primary-key value of the row to update. Composite keys: an array in primary-key column order, or a 'v1|v2' delimited string. Never just the first key column." },
-                "set": { "type": "object", "description": "Column values to change, keyed by column name." }
+                "set": { "type": "object", "description": "Column values to change, keyed by column name." },
+                "operation_id": { "type": "string", "description": "Optional. Your id for this write (max 200 characters). On a table that records operation ids, repeating the call with the same id and the same arguments returns the recorded result instead of writing again; send it again only when a call's answer never arrived, and use a new id for a new write." }
               },
               "required": ["table", "id", "set"],
               "additionalProperties": false
@@ -67,7 +76,8 @@ namespace BifrostQL.Mcp
               "type": "object",
               "properties": {
                 "table": { "type": "string", "description": "Database table name exactly as listed by bifrost_schema_overview." },
-                "id": { "description": "Primary-key value of the row to delete. Composite keys: an array in primary-key column order, or a 'v1|v2' delimited string. On a soft-delete table the row is marked deleted, not physically removed." }
+                "id": { "description": "Primary-key value of the row to delete. Composite keys: an array in primary-key column order, or a 'v1|v2' delimited string. On a soft-delete table the row is marked deleted, not physically removed." },
+                "operation_id": { "type": "string", "description": "Optional. Your id for this write (max 200 characters). On a table that records operation ids, repeating the call with the same id and the same arguments returns the recorded result instead of writing again; send it again only when a call's answer never arrived, and use a new id for a new write." }
               },
               "required": ["table", "id"],
               "additionalProperties": false
@@ -200,6 +210,7 @@ namespace BifrostQL.Mcp
                 Data = values,
                 UserContext = UserContexts.Copy(userContext),
                 Endpoint = endpoint,
+                OperationId = GetStringArgument(args, OperationIdArgument),
             };
         }
 
@@ -218,6 +229,7 @@ namespace BifrostQL.Mcp
                 PrimaryKey = ReadPrimaryKey(args, keyColumnCount),
                 UserContext = UserContexts.Copy(userContext),
                 Endpoint = endpoint,
+                OperationId = GetStringArgument(args, OperationIdArgument),
             };
         }
 
@@ -232,6 +244,7 @@ namespace BifrostQL.Mcp
                 PrimaryKey = ReadPrimaryKey(args, keyColumnCount),
                 UserContext = UserContexts.Copy(userContext),
                 Endpoint = endpoint,
+                OperationId = GetStringArgument(args, OperationIdArgument),
             };
 
         /// <summary>

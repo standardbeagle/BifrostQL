@@ -247,8 +247,7 @@ namespace BifrostQL.AdapterConformance
 
         /// <summary>
         /// Whether the adapter's write path is checked for the operation-id refusal: a write to a
-        /// table declaring <c>operation-id: required</c> carries no id (no adapter wire can send
-        /// one), so it is refused with <c>OPERATION_ID_REQUIRED</c>, and the wire must say so
+        /// table declaring <c>operation-id: required</c> that carries no id is refused with <c>OPERATION_ID_REQUIRED</c>, and the wire must say so
         /// rather than report an internal fault the client would retry. Opting in adds the
         /// <c>ledger</c> table and the hidden <c>operation_ids</c> store to the fixture. Requires
         /// <see cref="AdapterSupportsMutations"/>.
@@ -267,35 +266,56 @@ namespace BifrostQL.AdapterConformance
         /// (<see cref="ConformanceMutationRequest.OperationId"/>), so the refusals that only a write
         /// carrying one can meet (<c>OPERATION_ID_REUSED</c>, <c>OPERATION_ID_UNSUPPORTED</c>,
         /// <c>OPERATION_ID_ANONYMOUS</c>) run end to end. Only a wire that carries GraphQL text
-        /// (the <c>_operationId</c> argument) or the HTTP <c>Idempotency-Key</c> header can; see
-        /// <see cref="NoOperationIdOnWire"/> for why the intent-based adapters cannot. Requires
-        /// <see cref="AdapterSupportsOperationIdRefusal"/>; a derivation setting it implements
-        /// <see cref="ExecuteUnrecordableMutationAsync"/>.
+        /// (the <c>_operationId</c> argument), the HTTP <c>Idempotency-Key</c> header, or a slot of
+        /// its own that becomes <c>MutationIntent.OperationId</c> (gRPC <c>idempotency-key</c>
+        /// metadata, the MCP <c>operation_id</c> argument) can; see <see cref="NoOperationIdOnWire"/>
+        /// for the adapters that cannot. Requires <see cref="AdapterSupportsOperationIdRefusal"/>.
         /// </summary>
         protected virtual bool AdapterCarriesOperationId => false;
 
         /// <summary>
-        /// Skip reason for the operation-id facts on an adapter that cannot carry an id. Its writes
-        /// run as an <c>IMutationIntent</c>, which has no operation-id member, and the only server
-        /// slot for one (<c>bifrost:operation-id</c> in the user context) is filled solely from the
-        /// HTTP <c>Idempotency-Key</c> header: <c>IdentityContextMapper</c> and
-        /// <c>WireContextMerger</c> drop it from identity claims and wire context. The server
-        /// throws these codes only from the GraphQL mutation resolvers, after resolving an id, so
-        /// no request on such a wire can reach them.
+        /// Whether the adapter can send a write that cannot record an operation id (GraphQL's
+        /// <c>sync:</c>), so <c>OPERATION_ID_UNSUPPORTED</c> runs end to end. Defaults to
+        /// <see cref="AdapterCarriesOperationId"/>; a wire whose every write records one (the
+        /// intent adapters) turns it off. A derivation leaving it on implements
+        /// <see cref="ExecuteUnrecordableMutationAsync"/>.
+        /// </summary>
+        protected virtual bool AdapterSupportsUnrecordableWrite => AdapterCarriesOperationId;
+
+        /// <summary>
+        /// Skip reason for the operation-id facts on an adapter that cannot carry an id: its wire has
+        /// no slot to put one in (RESP's command grammar has none), and the server slot
+        /// (<c>bifrost:operation-id</c> in the user context) is never filled from identity claims or
+        /// wire context: <c>IdentityContextMapper</c> and <c>WireContextMerger</c> drop it.
         /// </summary>
         protected const string NoOperationIdOnWire =
-            "This adapter's wire carries no operation id (its writes are mutation intents, which have "
-            + "no operation-id member, and the identity projection drops the operation-id slot), so "
-            + "the server can never reuse, refuse or reject one through it.";
+            "This adapter's wire has no slot for an operation id (and the identity projection drops "
+            + "the operation-id slot), so the server can never replay, refuse or reject one through it.";
+
+        /// <summary>
+        /// Whether an unauthenticated caller's write reaches the write pipeline, so
+        /// <c>OPERATION_ID_ANONYMOUS</c> runs end to end. An adapter whose door refuses every
+        /// unauthenticated call first (gRPC answers UNAUTHENTICATED) turns it off: no anonymous id
+        /// ever reaches the operation-id check there.
+        /// </summary>
+        protected virtual bool AdapterAdmitsAnonymousWrites => true;
+
+        /// <summary>Skip reason for <c>OPERATION_ID_ANONYMOUS</c> on a door that refuses unauthenticated calls.</summary>
+        protected const string NoAnonymousWriteOnWire =
+            "This adapter refuses every unauthenticated call before the write pipeline, so no anonymous operation id reaches it.";
+
+        /// <summary>Skip reason for <c>OPERATION_ID_UNSUPPORTED</c> on a wire whose every write records an id.</summary>
+        protected const string NoUnrecordableWriteOnWire =
+            "Every write this adapter's wire can send records an operation id, so none can be refused as unsupported.";
 
         /// <summary>
         /// Executes <paramref name="request"/> as a write that cannot record an operation id
         /// (GraphQL's <c>sync:</c>), carrying <see cref="ConformanceMutationRequest.OperationId"/>.
-        /// Required when <see cref="AdapterCarriesOperationId"/> is true.
+        /// Required when <see cref="AdapterSupportsUnrecordableWrite"/> is true.
         /// </summary>
         protected virtual Task<object?> ExecuteUnrecordableMutationAsync(ConformanceMutationRequest request)
             => throw new NotSupportedException(
-                $"{GetType().Name} sets {nameof(AdapterCarriesOperationId)} but does not override {nameof(ExecuteUnrecordableMutationAsync)}.");
+                $"{GetType().Name} sets {nameof(AdapterSupportsUnrecordableWrite)} but does not override {nameof(ExecuteUnrecordableMutationAsync)}.");
 
         private IEnumerable<string> FixtureMetadataRules
         {
@@ -979,6 +999,57 @@ namespace BifrostQL.AdapterConformance
         }
 
         /// <summary>
+        /// A write retried with the operation id it was first sent with is answered from the
+        /// record: the second call returns the first call's result and writes nothing. The row is
+        /// changed behind the adapter's back between the two calls, so a retry that wrote again
+        /// would overwrite that change. This is the guarantee the id exists for (#89).
+        /// </summary>
+        [SkippableFact]
+        public async Task Retried_operation_id_replays_the_recorded_result_without_writing_again()
+        {
+            if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
+            Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
+
+            var first = await ExecuteMutationAsync(LedgerUpdate("recorded", "op-retried", TenantPrincipal("user-a", "tenant-a")));
+            (await DbScalarAsync("SELECT name FROM ledger WHERE id = 1"))
+                .Should().Be("recorded", "the first write under the id runs");
+            await Exec("UPDATE ledger SET name = 'changed-elsewhere' WHERE id = 1");
+
+            var retried = await ExecuteMutationAsync(LedgerUpdate("recorded", "op-retried", TenantPrincipal("user-a", "tenant-a")));
+
+            retried.Should().BeEquivalentTo(first, "a retry answers with the recorded result");
+            (await DbScalarAsync("SELECT name FROM ledger WHERE id = 1"))
+                .Should().Be("changed-elsewhere", "a retry with the same id does not write again");
+            (await DbScalarAsync("SELECT COUNT(*) FROM operation_ids")).Should().Be(1L, "one id, one record");
+        }
+
+        /// <summary>
+        /// The fragment the adapter's wire carries for an <c>INVALID_VALUE</c> refusal (a value the
+        /// request carried cannot be used). Defaults to the code itself, which GraphQL wires carry
+        /// as <c>extensions.code</c>; an adapter with its own fixed text overrides it.
+        /// </summary>
+        protected virtual string InvalidValueWireFragment => "INVALID_VALUE";
+
+        /// <summary>
+        /// A blank operation id is the caller's to fix: refused as an invalid value, never reported
+        /// as an internal fault the client would retry, and nothing is written.
+        /// </summary>
+        [SkippableFact]
+        public async Task Blank_operation_id_surfaces_as_an_invalid_value()
+        {
+            if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
+            Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
+
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => ExecuteMutationAsync(
+                LedgerUpdate("blank", " ", TenantPrincipal("user-a", "tenant-a"))));
+
+            var wire = FlattenMessages(error);
+            wire.Should().Contain(InvalidValueWireFragment, "a request the caller must correct is named, not an internal fault");
+            wire.Should().NotContain("ledger").And.NotContain("operation_ids", "the refusal text names no table");
+            (await DbScalarAsync("SELECT name FROM ledger WHERE id = 1")).Should().Be("seed", "a refused write changes nothing");
+        }
+
+        /// <summary>
         /// An operation id on a write that cannot record one (<c>sync:</c>) reaches the wire as
         /// <c>OPERATION_ID_UNSUPPORTED</c> rather than running unrecorded.
         /// </summary>
@@ -987,6 +1058,7 @@ namespace BifrostQL.AdapterConformance
         {
             if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
             Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
+            Skip.IfNot(AdapterSupportsUnrecordableWrite, NoUnrecordableWriteOnWire);
 
             var error = await Assert.ThrowsAnyAsync<Exception>(() => ExecuteUnrecordableMutationAsync(
                 LedgerUpdate("unrecordable", "op-unsupported", TenantPrincipal("user-a", "tenant-a"))));
@@ -1005,6 +1077,7 @@ namespace BifrostQL.AdapterConformance
         {
             if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
             Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
+            Skip.IfNot(AdapterAdmitsAnonymousWrites, NoAnonymousWriteOnWire);
 
             // An unauthenticated request: an authenticated principal without a subject is refused
             // earlier, by the identity projection, so it never reaches the operation-id check.

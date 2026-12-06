@@ -193,6 +193,13 @@ namespace BifrostQL.Server.Test.Grpc
 
         public string CapturedSql(string table) => string.Join("\n---\n", _sqlCapture.SqlFor(table));
 
+        /// <summary>Reads one scalar straight from the fixture database, bypassing the adapter.</summary>
+        public async Task<T> ScalarAsync<T>(string sql)
+        {
+            await using var cmd = new SqliteCommand(sql, _keepAlive);
+            return (T)Convert.ChangeType((await cmd.ExecuteScalarAsync())!, typeof(T), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         private async Task Exec(string sql)
         {
             await using var cmd = new SqliteCommand(sql, _keepAlive);

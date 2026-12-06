@@ -57,9 +57,9 @@ namespace BifrostQL.Server.Test.Grpc
 
             _ = verb switch
             {
-                "insert" => await GrpcMutationDispatcher.InsertAsync(executor, target, values, user, null, CancellationToken.None),
-                "update" => await GrpcMutationDispatcher.UpdateAsync(executor, target, values, user, null, CancellationToken.None),
-                _ => await GrpcMutationDispatcher.DeleteAsync(executor, target, values, user, null, CancellationToken.None),
+                "insert" => await GrpcMutationDispatcher.InsertAsync(executor, target, values, user, null, null, CancellationToken.None),
+                "update" => await GrpcMutationDispatcher.UpdateAsync(executor, target, values, user, null, null, CancellationToken.None),
+                _ => await GrpcMutationDispatcher.DeleteAsync(executor, target, values, user, null, null, CancellationToken.None),
             };
 
             captured.Should().NotBeNull();

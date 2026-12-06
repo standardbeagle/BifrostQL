@@ -87,6 +87,14 @@ namespace BifrostQL.Server.Test.Grpc
         // pipeline, not at the door's write allow-list.
         protected override string OperationIdLedgerRule => "*.ledger { operation-id: required; grpc-write: enabled }";
 
+        // A write RPC carries its operation id as idempotency-key metadata (#89). Every gRPC write
+        // records it, so there is no unrecordable write to refuse as unsupported.
+        protected override bool AdapterCarriesOperationId => true;
+        protected override bool AdapterSupportsUnrecordableWrite => false;
+        // The door answers an identity-less call UNAUTHENTICATED before any write runs.
+        protected override bool AdapterAdmitsAnonymousWrites => false;
+        protected override string InvalidValueWireFragment => GrpcStatusMapper.InvalidValueMessage;
+
         // Every fail-closed authorization fault is sanitized to one generic status (invariant 3); the
         // fail-closed facts assert the sanitized text the client actually receives, never the internal
         // reason. The read is still rejected with zero rows / zero writes — only the EXPECTED text is
@@ -190,6 +198,8 @@ namespace BifrostQL.Server.Test.Grpc
         protected override async Task<object?> ExecuteMutationAsync(ConformanceMutationRequest request)
         {
             var headers = IdentityFor(request.Principal);
+            if (request.OperationId is not null)
+                headers.Add(GrpcOperationIdMetadata.Key, request.OperationId);
             var table = _model.GetTableFromDbName(request.Table);
             var pkColumns = table.Columns.Where(c => c.IsPrimaryKey).Select(c => c.GraphQlName).ToList();
 

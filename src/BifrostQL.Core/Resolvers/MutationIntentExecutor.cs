@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Schema;
 using BifrostQL.Model;
 using GraphQL;
@@ -143,6 +144,23 @@ public sealed class MutationIntent
     /// without it a hidden table is the same sanitized miss as an unknown one.
     /// </summary>
     public HiddenTableAccess? HiddenTableAccess { get; init; }
+
+    /// <summary>
+    /// The caller's operation id for this write, as the adapter's wire carried it (gRPC
+    /// <c>idempotency-key</c> metadata, an MCP write tool's <c>operation_id</c> argument), or null.
+    /// On a table that declares <c>operation-id</c> the write runs as a GraphQL write with an id
+    /// does: claimed and recorded in the operation-id store with the write, so a retry with the
+    /// same id and the same write returns the recorded result without writing again, a different
+    /// write under the id is refused with <c>OPERATION_ID_REUSED</c>, and a caller without a user
+    /// id is refused with <c>OPERATION_ID_ANONYMOUS</c>. On a table that does not opt in it is
+    /// ignored, as the <c>Idempotency-Key</c> header is.
+    ///
+    /// <para>Records are owned by the caller and keyed by the table's GraphQL field name, as
+    /// GraphQL keys its own. An intent's record is bound to the intent wire, so an id recorded by
+    /// a GraphQL write and sent again by an adapter (or the other way round) is refused as reused
+    /// rather than replayed in the other wire's result shape.</para>
+    /// </summary>
+    public string? OperationId { get; init; }
 }
 
 /// <summary>
@@ -298,7 +316,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
         // MutationRestoreCapability, so this can only trip on a forged intent.
         var restore = ResolveRestoreCapability(intent);
 
-        var ctx = new MutationPipelineContext
+        MutationPipelineContext Context(OperationWriteScope? writeScope) => new()
         {
             Model = model,
             ConnFactory = connFactory,
@@ -314,9 +332,81 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             Services = _services,
             RestoreSoftDeleted = restore is { IsSoftDeleted: true },
             RestoreHardDeleted = restore is { IsSoftDeleted: false },
+            WriteScope = writeScope,
+            RecordsOperationId = writeScope is not null,
             CancellationToken = cancellationToken,
         };
 
+        // A write carrying an operation id claims, writes and records in one operation scope,
+        // through the same OperationIdExecution the GraphQL resolvers use: replay, REUSED,
+        // ANONYMOUS and the deadlock/claim-race handling are theirs, not a copy.
+        var operationId = OperationIdExecution.ResolveForIntent(table, intent.OperationId);
+        if (operationId is null)
+            return await RunAsync(table, intent, Context(null), restore);
+
+        if (restore is not null)
+            throw new BifrostExecutionError("This mutation cannot record an operation id.")
+            { ErrorCode = OperationIdExecution.UnsupportedCode };
+        var action = intent.Action switch
+        {
+            MutationIntentAction.Insert => MutationAction.Insert,
+            MutationIntentAction.Update => MutationAction.Update,
+            MutationIntentAction.Delete => MutationAction.Delete,
+            _ => throw new BifrostExecutionError($"Unsupported mutation intent action '{intent.Action}'."),
+        };
+        var primaryKey = action == MutationAction.Insert ? null : intent.PrimaryKey;
+        var recorded = await OperationIdExecution.ExecuteAsync(
+            model, connFactory, intent.UserContext, operationId, table.GraphQlName, IntentFingerprint(table, intent, action),
+            () => OperationIdExecution.AuthorizeReplay(table, model.TypeMapper, action, intent.Data, primaryKey, intent.UserContext),
+            async scope =>
+            {
+                var result = await RunAsync(table, intent, Context(scope), restore);
+                return new Dictionary<string, object?>
+                {
+                    [RecordedValue] = result.Value,
+                    [RecordedAffectedRows] = result.AffectedRows,
+                };
+            },
+            cancellationToken);
+        // A fresh write returns the dictionary above; a replay returns the recorded one, read back
+        // with case-insensitive keys and JSON number types.
+        var fields = (IReadOnlyDictionary<string, object?>)recorded!;
+        return new MutationIntentResult
+        {
+            Value = fields.TryGetValue(RecordedValue, out var value) ? value : null,
+            AffectedRows = fields.TryGetValue(RecordedAffectedRows, out var rows) && rows is not null
+                ? Convert.ToInt32(rows, System.Globalization.CultureInfo.InvariantCulture)
+                : null,
+        };
+    }
+
+    private const string RecordedValue = "value";
+    private const string RecordedAffectedRows = "affectedRows";
+
+    /// <summary>
+    /// The fingerprint an intent's write is recorded under: the verb, its data and positional key
+    /// (none on an insert), its module arguments, and the key it addresses, plus a marker that
+    /// binds the record to the intent wire (see <see cref="MutationIntent.OperationId"/>).
+    /// </summary>
+    private static OperationFingerprint IntentFingerprint(IDbTable table, MutationIntent intent, MutationAction action)
+    {
+        var verb = action.ToString().ToLowerInvariant();
+        var primaryKey = action == MutationAction.Insert ? null : intent.PrimaryKey;
+        var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            [verb] = new Dictionary<string, object?>(intent.Data, StringComparer.Ordinal),
+            ["wire"] = "intent",
+        };
+        if (primaryKey is not null)
+            arguments["_primaryKey"] = primaryKey;
+        OperationIdExecution.AddModuleArguments(arguments, intent.ModuleArguments);
+        var targetKey = MutationArgumentBinder.SplitProperties(table, intent.Data, primaryKey).keyData;
+        return OperationFingerprint.Of(table, verb, targetKey, arguments);
+    }
+
+    private static async Task<MutationIntentResult> RunAsync(
+        IDbTable table, MutationIntent intent, MutationPipelineContext ctx, MutationRestoreCapability? restore)
+    {
         // An update carries a real affected-row count out to the adapter: its own
         // Value is the primary key on a single-key table, which no caller can read
         // as "did this change a row?".

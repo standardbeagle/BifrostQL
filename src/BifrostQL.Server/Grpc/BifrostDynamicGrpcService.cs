@@ -140,7 +140,7 @@ namespace BifrostQL.Server.Grpc
         private delegate Task<GrpcMutationOutcome> MutationOp(
             IMutationIntentExecutor executor, IDbTable table,
             IReadOnlyDictionary<string, object?> requestValues, IDictionary<string, object?> userContext,
-            string? endpoint, CancellationToken cancellationToken);
+            string? endpoint, string? operationId, CancellationToken cancellationToken);
 
         private Task<byte[]> WriteAsync(
             IDbTable table, GrpcMessage requestMessage, GrpcMessage responseMessage,
@@ -153,7 +153,8 @@ namespace BifrostQL.Server.Grpc
                 var userContext = await ResolveIdentityAsync(context);
                 var values = GrpcMessageCodec.DecodeRequest(requestMessage, request);
                 var outcome = await op(
-                    _mutations, live, values, userContext, _options.Endpoint, context.CancellationToken);
+                    _mutations, live, values, userContext, _options.Endpoint,
+                    GrpcOperationIdMetadata.Read(context), context.CancellationToken);
                 return GrpcMessageCodec.EncodeMutationResponse(responseMessage, outcome);
             });
 

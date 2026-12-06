@@ -35,6 +35,7 @@ namespace BifrostQL.Server.Grpc
             IReadOnlyDictionary<string, object?> requestValues,
             IDictionary<string, object?> userContext,
             string? endpoint,
+            string? operationId,
             CancellationToken cancellationToken)
         {
             var intent = new MutationIntent
@@ -47,6 +48,7 @@ namespace BifrostQL.Server.Grpc
                 Data = new Dictionary<string, object?>(requestValues, StringComparer.OrdinalIgnoreCase),
                 UserContext = UserContexts.Copy(userContext),
                 Endpoint = endpoint,
+                OperationId = operationId,
             };
 
             var result = await executor.ExecuteAsync(intent, cancellationToken);
@@ -63,6 +65,7 @@ namespace BifrostQL.Server.Grpc
             IReadOnlyDictionary<string, object?> requestValues,
             IDictionary<string, object?> userContext,
             string? endpoint,
+            string? operationId,
             CancellationToken cancellationToken)
         {
             var (primaryKey, data) = SplitKeyAndData(table, requestValues);
@@ -74,6 +77,7 @@ namespace BifrostQL.Server.Grpc
                 PrimaryKey = primaryKey,
                 UserContext = UserContexts.Copy(userContext),
                 Endpoint = endpoint,
+                OperationId = operationId,
             };
 
             var result = await executor.ExecuteAsync(intent, cancellationToken);
@@ -89,6 +93,7 @@ namespace BifrostQL.Server.Grpc
             IReadOnlyDictionary<string, object?> requestValues,
             IDictionary<string, object?> userContext,
             string? endpoint,
+            string? operationId,
             CancellationToken cancellationToken)
         {
             var intent = new MutationIntent
@@ -102,6 +107,7 @@ namespace BifrostQL.Server.Grpc
                 PrimaryKey = KeyValues(table, requestValues),
                 UserContext = UserContexts.Copy(userContext),
                 Endpoint = endpoint,
+                OperationId = operationId,
             };
 
             var result = await executor.ExecuteAsync(intent, cancellationToken);

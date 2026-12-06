@@ -41,7 +41,7 @@ namespace BifrostQL.Server.Test.Grpc
 
             var outcome = await GrpcMutationDispatcher.DeleteAsync(
                 executor, WidgetTable(), new Dictionary<string, object?> { ["id"] = 7 },
-                new Dictionary<string, object?>(), endpoint: null, CancellationToken.None);
+                new Dictionary<string, object?>(), endpoint: null, operationId: null, CancellationToken.None);
 
             outcome.AffectedRows.Should().Be(affected);
         }
@@ -55,7 +55,7 @@ namespace BifrostQL.Server.Test.Grpc
 
             var outcome = await GrpcMutationDispatcher.InsertAsync(
                 executor, WidgetTable(), new Dictionary<string, object?> { ["name"] = "w" },
-                new Dictionary<string, object?>(), endpoint: null, CancellationToken.None);
+                new Dictionary<string, object?>(), endpoint: null, operationId: null, CancellationToken.None);
 
             outcome.AffectedRows.Should().Be(affected);
             outcome.ReturnedKey.Should().Be("42");
@@ -68,7 +68,7 @@ namespace BifrostQL.Server.Test.Grpc
 
             var outcome = await GrpcMutationDispatcher.InsertAsync(
                 executor, WidgetTable(), new Dictionary<string, object?> { ["name"] = "w" },
-                new Dictionary<string, object?>(), endpoint: null, CancellationToken.None);
+                new Dictionary<string, object?>(), endpoint: null, operationId: null, CancellationToken.None);
 
             outcome.AffectedRows.Should().Be(0);
         }
@@ -81,7 +81,7 @@ namespace BifrostQL.Server.Test.Grpc
 
             var outcome = await GrpcMutationDispatcher.DeleteAsync(
                 executor, WidgetTable(), new Dictionary<string, object?> { ["id"] = 7 },
-                new Dictionary<string, object?>(), endpoint: null, CancellationToken.None);
+                new Dictionary<string, object?>(), endpoint: null, operationId: null, CancellationToken.None);
 
             outcome.AffectedRows.Should().Be(0);
         }

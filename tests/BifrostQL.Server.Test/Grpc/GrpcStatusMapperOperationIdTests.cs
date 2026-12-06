@@ -8,9 +8,9 @@ using Xunit;
 namespace BifrostQL.Server.Test.Grpc
 {
     /// <summary>
-    /// The gRPC funnel maps every operation-id refusal by its code, not to INTERNAL. Only
-    /// <c>OPERATION_ID_REQUIRED</c> is reachable end to end (a gRPC write cannot carry an id;
-    /// the conformance kit covers it), so each code gets a fact here on the funnel itself. The
+    /// The gRPC funnel maps every operation-id refusal by its code, not to INTERNAL. The
+    /// conformance kit and <c>GrpcOperationIdTests</c> reach the codes end to end; each code also
+    /// gets a fact here on the funnel itself. The
     /// thrown message deliberately names a table: the wire text must be the per-code constant,
     /// never the exception's own message (invariant 3).
     /// </summary>

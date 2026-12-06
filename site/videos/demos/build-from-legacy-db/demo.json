@@ -15,7 +15,7 @@
     "name": "BifrostQL",
     "sub": "standardbeagle"
   },
-  "posterAt": 40,
+  "posterAt": 5,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5321/"
@@ -31,6 +31,7 @@
       "id": "film",
       "type": "browser",
       "raw": true,
+      "contentFrame": "app",
       "url": "http://127.0.0.1:5321/",
       "script": "./segments/film.mjs",
       "endAt": "mark:tagline-0.7"
@@ -39,14 +40,14 @@
       "id": "card-outro",
       "type": "card",
       "dur": 5,
-      "kicker": "BifrostQL · open source",
+      "kicker": "BifrostQL · open source · .NET",
       "title": "Keep the database.",
-      "sub": "Replace the app: your schema becomes a GraphQL API, and the rules live in metadata.",
+      "sub": "Put the rules on the server: your schema becomes a GraphQL API, and the rules live in metadata.",
       "cta": {
         "cmd": "dotnet add package BifrostQL.Server",
         "url": "github.com/standardbeagle/bifrostql"
       },
-      "footer": "The editor: bifrostui · Your host: the BifrostQL.Server package"
+      "footer": "Desktop editor: bifrostui · Your own host: the BifrostQL.Server package"
     }
   ],
   "narration": {
@@ -61,58 +62,54 @@
     "segments": [
       {
         "id": "n1",
-        "text": "Fifteen years of inventory in SQL Server, behind an app nobody wants to touch."
+        "text": "Lower a reorder point in Hartwell's inventory app, and it says: contact IT."
       },
       {
         "id": "n2",
-        "text": "BifrostQL is an open-source .NET library. One command, and this database is a GraphQL API."
+        "text": "That rule is an if in one button handler. It can't tell Purchasing from anyone else, and changing it means a rebuild and a reinstall on every desk."
       },
       {
         "id": "n3",
-        "text": "That one server answers GraphQL, and opens the same table in its editor. Both say forty-one."
+        "text": "Point BifrostQL's desktop editor at the same database. One command."
       },
       {
         "id": "n4",
-        "text": "Change it to sixty-six in the editor, and save."
-      },
-      {
-        "id": "n4b",
-        "text": "Run the same query again. Sixty-six."
+        "text": "The database never knew that rule, so any tool that connects can write it: one hundred becomes fifty. The rule belongs on a server."
       },
       {
         "id": "n5",
-        "text": "SQL Server agrees."
+        "text": "BifrostQL is an open-source .NET library that serves an existing database as a GraphQL API. This React screen gets its labels and locks from the host, through the schema hook."
       },
       {
         "id": "n6",
-        "text": "To ship it, run the same engine as an ASP.NET host. Its rules are metadata: a label, a locked column, soft delete."
+        "text": "Now the rule as the dialog meant it, one line in the host's settings: only the purchasing grant may write the reorder point. A restart. No rebuild."
       },
       {
         "id": "n7",
-        "text": "The screen is our own React, on BifrostQL's hooks. Headings and locks come from the server's schema."
+        "text": "Dana is signed in from the warehouse, so the screen locks the reorder point for her."
       },
       {
         "id": "n8",
-        "text": "Is the lock just the screen? Write the reorder point through GraphQL anyway."
-      },
-      {
-        "id": "n8b",
-        "text": "The server refuses. The field is not in its update input."
+        "text": "She writes eighty through GraphQL anyway."
       },
       {
         "id": "n9",
-        "text": "Remove a row, and it leaves the screen."
+        "text": "The host refuses her by policy, for every client, not just this screen. SQL still has fifty."
       },
       {
-        "id": "n9b",
-        "text": "SQL still has it, with the delete time stamped."
+        "id": "n10b",
+        "text": "Sam in Purchasing holds the grant. The same write goes through, and SQL has eighty."
       },
       {
-        "id": "n10",
+        "id": "n11",
+        "text": "The rule left the dialog for one line on the server. The next change is a settings edit and a restart."
+      },
+      {
+        "id": "n12",
         "at": "card-outro+0.35",
-        "text": "Keep the database. Replace the app.",
+        "text": "Keep the database. <#0.25#> Put the rules on the server.",
         "minimax": {
-          "vol": 1.4
+          "vol": 1.3
         }
       }
     ]

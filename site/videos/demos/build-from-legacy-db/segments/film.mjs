@@ -1,18 +1,38 @@
-// build-from-legacy-db: one continuous take on the stage's frame page, in
-// three beats: the legacy database; one command that answers GraphQL and opens
-// the table in an editor; rules in metadata that the server enforces.
+// build-from-legacy-db: one continuous take on the stage's frame page.
 //
-// Everything on screen is live: the schema page reads the seeded SQL Server
-// database, the desktop UI and the BifrostQL host start on camera (their ready
-// times are measured and shown), the console's Run button sends a real request
-// each time it is pressed, the web screen is real code on @bifrostql/react, and
-// the SQL is a real query. The lane shows only commands this take ran, with
-// their real output. The take throws when a claim does not hold.
-import {stageClient, showMain, preloadSide, split, sideFrame, dblclick, Lane, secs} from '../../../stage/take.mjs';
+//   1. The pain: Hartwell's desktop app (a sample WinForms app, legacy-app/,
+//      recorded running on Windows) refuses a reorder-point change, and the
+//      rule is an `if` in a button handler.
+//   2. One command opens the same database in BifrostQL's desktop editor:
+//      the rule lived in the app, not the database, so there the reorder
+//      point changes (SQL checked).
+//   3. Rules in metadata: a BifrostQL host on the same database and a React
+//      screen on its hooks (their source shown). The old app's rule goes
+//      into the host's settings as one line, write-requires: purchasing (the
+//      host restarts, no build): the screen locks the column for Dana (a
+//      warehouse token), the host refuses her write by policy and SQL is
+//      unchanged; Sam (a purchasing token) makes the same write and SQL has
+//      it. The `if` wipes into the rule's line.
+//
+// Everything on screen is real: the clip is a recording of the app running,
+// played at real speed; the desktop UI and the host start during the take
+// (their ready times are measured and shown); the console's Run button sends
+// a real request each time; the SQL is a real query. The take throws when a
+// claim does not hold.
+import {stageClient, showMain, preloadSide, split, sideFrame, dblclick, secs} from '../../../stage/take.mjs';
 
 const UI = 'http://127.0.0.1:5322';
 const APP = 'http://127.0.0.1:5324';
-const LANE_W = 820;
+// The clip starts with the edit dialog open, so the refusal lands inside 3 s.
+const CLIP_FROM = 2.6;
+const CLIP_REFUSED = 5.3; // the stop box is up (clip time)
+// The dialog and stop box in the clip, as fractions of its frame.
+const CLIP_DIALOG = {x: 0.30, y: 0.42, w: 0.40, h: 0.52};
+
+// The reorder point the editor sets on the film's row (the value the old app refused).
+const REO1 = 50;
+// The reorder point Purchasing sets through the host.
+const REO2 = 80;
 
 const must = (cond, what) => { if (!cond) throw new Error(`take: ${what}`); };
 
@@ -20,216 +40,230 @@ export default async function run(d) {
   const stage = stageClient(d);
   const st = await stage.state();
   const CONSOLE = `${stage.base}/console`;
-  const lane = new Lane(d, {title: 'Terminal · scripted take, real output', maxLines: 8});
   const cf = () => d.cf();
-  // After a click, the cursor goes to the corner, off the evidence.
-  const park = async () => { const v = d.page.viewportSize(); await d.moveTo(v.width - 24, v.height - 24, {ms: 450}); };
   // Cut to a new layout under a still of the current frame (no blank frames).
   const cut = async (change) => {
     await d.unfocus({ms: 0});
+    await d.clearLabels();
     await d.page.evaluate((s) => window.__stage.cover(s), await d.snapshot());
-    try { await change(); } finally { await d.sleep(200); await d.page.evaluate(() => window.__stage.uncover()); await d.sleep(260); }
+    try { await change(); } finally { await d.sleep(150); await d.page.evaluate(() => window.__stage.uncover()); await d.sleep(260); }
   };
-  // The row the whole film follows: the first Cleveland stock row.
-  const [{i: item, q: qty0}] = await sqlRows(stage, "SELECT TOP 1 ItemNo AS i, QtyOnHand AS q FROM dbo.tblStock WHERE WhseCode='CLE' AND DeletedDt IS NULL ORDER BY ItemNo");
-  const qty1 = Number(qty0) + 25;
-  // The narration says the numbers out loud.
-  must(Number(qty0) === 41 && qty1 === 66, `the film's row has 41 on hand (got ${qty0})`);
+  const mark = (i) => cf().evaluate((k) => window.mark(k), i);
+  const runBtn = () => cf().getByRole('button', {name: /^Run/});
+  const hero = () => cf().getByTestId('hero');
+  const runs = async (n) => cf().waitForFunction((k) => window.consoleRuns === k, n, {timeout: 15000});
+  const consoleSet = (c) => cf().evaluate((x) => window.consoleSet(x), c);
 
-  // --- 1. The pain: the legacy database ------------------------------------------
+  // The row the whole film follows: the first Cleveland stock row, the one
+  // the legacy clip opens.
+  const [{i: item, q: qty0, r: reorder0}] = await sqlRows(stage, "SELECT TOP 1 ItemNo AS i, QtyOnHand AS q, ReorderPt AS r FROM dbo.tblStock WHERE WhseCode='CLE' AND DeletedDt IS NULL ORDER BY ItemNo");
+  must(item === 'AB-15329' && Number(qty0) === 41 && Number(reorder0) === 100, `the film's row is CLE/AB-15329, 41 on hand, reorder 100 (got ${item} ${qty0} ${reorder0})`);
+  must(st.db.name === 'Hartwell' && st.db.tables === 6 && st.db.rows > 10000, `seeded Hartwell (${st.db.name}, ${st.db.tables} tables, ${st.db.rows} rows)`);
+
+  // --- 1. The pain: the legacy desktop app ------------------------------------------
   await d.stage();
-  // Off camera, the web screen loads once now so Vite has compiled it by the
-  // time it is shown (its host is not up yet; the editor replaces it here).
+  await d.hideCursor();
+  await cf().waitForFunction(() => window.clipReady === true, null, {timeout: 20000});
+  await cf().evaluate((t) => window.clipSeek(t), CLIP_FROM);
+  // Off camera, the web screen loads once now so Vite has compiled it when it
+  // is shown (its host is not up yet).
   await preloadSide(d, `${APP}/`, 0.45);
-  must(st.db.tables === 6 && st.db.rows > 10000, `seeded legacy db (${st.db.tables} tables, ${st.db.rows} rows)`);
+  await cf().evaluate(() => window.clipPlay());
   const n1 = d.say('n1', {wait: false});
-  const stockCard = cf().locator('[data-table="tblStock"]');
-  const pushed = d.push(stockCard, {scale: 1.6, ms: 3200});
-  await d.sleep(1500);
-  await d.label(stockCard.locator('header b'), 'since 2010', {tone: 'warn'});
+  const clipRect = async () => {
+    const b = await cf().locator('#v').boundingBox();
+    // object-fit: contain inside the element
+    const ar = 1884 / 1046, w = Math.min(b.width, b.height * ar), h = w / ar;
+    const x = b.x + (b.width - w) / 2, y = b.y + (b.height - h) / 2;
+    return {x: x + CLIP_DIALOG.x * w, y: y + CLIP_DIALOG.y * h, width: CLIP_DIALOG.w * w, height: CLIP_DIALOG.h * h};
+  };
+  // On motion from the first frame (the edit dialog is already open): a slow
+  // push toward it while the reorder point is typed and refused.
+  const pushed = d.push(await clipRect(), {scale: 1.35, ms: 3000});
+  await d.waitFor((t) => window.clipTime() >= t, CLIP_REFUSED, {timeout: 10000});
   await pushed;
   await n1;
-  await d.clearLabels();
+  await d.hold('payoff: the legacy app refuses', 700);
 
-  // --- 2. No code: one command, GraphQL and the editor -----------------------------
-  await d.unfocus({ms: 500});
-  await lane.open(LANE_W);
+  // The rule, in the app's source.
+  await cut(async () => {
+    await showMain(d, `${stage.base}/legacy-source`, () => !!document.querySelector('[data-mark="0"]'), {cover: false});
+  });
   const n2 = d.say('n2', {wait: false});
-  const ui = await stage.act('start-ui');
-  await lane.call(ui.command);
-  await lane.ok(`ready in ${secs(ui.readyMs)} · GraphQL at /graphql`);
-  must(ui.readyMs < 10000, `desktop UI ready in ${ui.readyMs} ms`);
-  // Off camera, the editor opens on the right at its split width (it starts on
-  // the command's database): the stock table, filtered to the film's item.
-  await preloadSide(d, `${UI}/tblStock`, 0.45);
-  const side = await waitSide(d, (f) => f.url().startsWith(UI));
-  const sideRow = () => side.locator('tbody tr', {hasText: 'Cleveland'}).first();
-  const sideQty = () => sideRow().locator('td').nth(4);
-  await openStock(side, item);
-  must(Number((await sideQty().innerText()).trim()) === Number(qty0), `editor shows ${qty0} for CLE/${item}`);
+  await d.sleep(400);
+  await mark(0);
   await n2;
 
-  // The console on the left, the editor on the right, in one cut.
-  await lane.close();
-  const gq = `{ tblStock(filter: {\n    whseCode: { _eq: "CLE" }\n    itemNo: { _eq: "${item}" } })\n  { data { itemNo qtyOnHand } } }`;
+  // --- 2. One command: the desktop editor ---------------------------------------------
   await cut(async () => {
-    await showMain(d, CONSOLE, () => typeof window.consoleSet === 'function', {cover: false});
-    await cf().evaluate((c) => window.consoleSet(c), {title: 'GraphQL', endpoint: `POST ${UI.replace('http://', '')}/graphql`,
-      action: 'graphql-ui', request: gq, hero: {path: 'data.tblStock.data.0.qtyOnHand', label: 'qtyOnHand'}});
-    await split(d, `${UI}/tblStock`, 0.45);
+    await showMain(d, `${stage.base}/terminal`, () => typeof window.termSet === 'function', {cover: false});
   });
-  const runBtn = cf().getByRole('button', {name: /^Run/});
-  const hero = cf().getByTestId('hero');
-  const runs = async (n) => cf().waitForFunction((k) => window.consoleRuns === k, n, {timeout: 15000});
   const n3 = d.say('n3', {wait: false});
-  await d.sleep(400);
-  await d.click(runBtn, {after: 200});
-  await runs(1);
-  const a1 = await cf().evaluate(() => window.consoleLast);
-  must(Number(a1?.data?.tblStock?.data?.[0]?.qtyOnHand) === Number(qty0), `GraphQL answers ${qty0} (${JSON.stringify(a1).slice(0, 200)})`);
-  await park();
-  await d.sleep(1200);
-  await d.label(sideQty(), String(qty0), {tone: 'good'});
-  await n3;
-  await d.clearLabels();
-
-  // Change it in the editor (double-click the cell, type, Enter, Save all).
-  const n4 = d.say('n4', {wait: false});
-  await d.frame([sideRow().locator('td').nth(1), sideQty()], {pad: 50, ms: 700});
-  await dblclick(d, sideQty());
-  await sideQty().locator('input').waitFor({timeout: 5000});
-  await d.page.keyboard.press('ControlOrMeta+A');
-  await d.page.keyboard.type(String(qty1), {delay: 90});
-  await d.page.keyboard.press('Enter');
-  await d.sleep(250);
-  await d.click(side.getByRole('button', {name: 'Save all'}), {after: 300});
-  await side.getByRole('button', {name: 'Save all'}).waitFor({state: 'detached', timeout: 15000});
-  await side.waitForFunction(([r, v]) => {
-    const td = [...document.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes(r))?.querySelectorAll('td')[4];
-    return td && td.textContent.trim() === String(v);
-  }, ['Cleveland', qty1], {timeout: 15000});
-  await n4;
-  // Run the same query again: a real re-run, no reload.
-  await d.unfocus({ms: 500});
-  const n4b = d.say('n4b', {wait: false});
-  await d.click(runBtn, {after: 200});
-  await runs(2);
-  const a2 = await cf().evaluate(() => window.consoleLast);
-  must(Number(a2?.data?.tblStock?.data?.[0]?.qtyOnHand) === qty1, `GraphQL answers ${qty1} after the save (${JSON.stringify(a2).slice(0, 200)})`);
-  await park();
-  await d.label(sideQty(), String(qty1), {tone: 'good'});
-  await n4b;
-  const [{q: sqlQty}] = await sqlRows(stage, `SELECT QtyOnHand AS q FROM dbo.tblStock WHERE WhseCode='CLE' AND ItemNo='${item}'`);
-  must(Number(sqlQty) === qty1, `SQL has ${qty1} for CLE/${item} (got ${sqlQty})`);
-  const n5 = d.say('n5', {wait: false});
-  await d.badge(`SQL Server: ${sqlQty}`, `SELECT QtyOnHand FROM dbo.tblStock · CLE / ${item}`, {tone: 'good', mode: 'stamp', at: 'bottom', holdMs: 2800});
-  // The host starts while the payoff holds.
-  const host = await stage.act('start-host');
-  must(host.readyMs < 15000, `host ready in ${host.readyMs} ms`);
-  await n5;
-  await d.hold('payoff: the same 66 in GraphQL, the editor and SQL', 1500);
-  await d.clearLabels();
-
-  // --- 3. Rules in metadata, enforced by the server ------------------------------------
-  // The host's settings, full width, with the command that started it.
-  await cut(async () => {
-    await d.page.evaluate(() => window.__stage.unsplit());
-    await showMain(d, `${stage.base}/settings`, () => !!document.querySelector('[data-mark="2"]'), {cover: false});
-  });
-  // Meanwhile the web screen loads off camera on the right, on the new host.
-  await preloadSide(d, `${APP}/`, 0.45);
-  const n6 = d.say('n6', {wait: false});
-  must((await cf().getByTestId('run-line').innerText()).includes('ready in'), 'settings page shows the host command and its ready time');
-  await d.label(cf().getByTestId('run-line'), 'the host, started on camera', {tone: 'info'});
-  const app = await waitSide(d, (f) => f.url().startsWith(APP));
-  await app.waitForFunction(() => [...document.querySelectorAll('th')].some((t) => t.textContent.includes('On hand')), null, {timeout: 20000, polling: 250})
-    .catch(async (e) => { throw new Error(`take: web screen has no 'On hand' heading (${app.url()}: ${(await app.locator('body').innerText().catch(() => '?')).slice(0, 300)})`); });
-  const heads = await app.locator('th').allInnerTexts();
-  must(heads.some((h) => h.includes('Reorder at') && h.includes('🔒')), `Reorder at is locked (${heads.join('|')})`);
-  await d.sleep(2600);
-  await d.clearLabels();
-  // Each rule lights up beside its effect on the web screen.
-  await split(d, `${APP}/`, 0.45);
-  const mark = (i) => cf().evaluate((k) => window.mark(k), i);
-  const effects = [
-    [app.locator('th', {hasText: 'On hand'}), 'On hand', 'info'],
-    [app.locator('th', {hasText: 'Reorder at'}), 'locked', 'warn'],
-    [app.getByRole('button', {name: `Remove ${item}`}), 'soft delete', 'info'],
-  ];
-  await d.sleep(900);
-  for (const [i, [target, text, tone]] of effects.entries()) {
-    await mark(i);
-    await d.label(target, text, {tone, only: true});
-    await d.sleep(850);
+  const {command} = await stage.act('ui-command');
+  await d.sleep(500);
+  for (let i = 6; i <= command.length; i += 5) {
+    await cf().evaluate((l) => window.termSet(l), [{t: 'cmd', s: command.slice(0, i)}]);
+    await d.sleep(25);
   }
-  await n6;
-  await d.clearLabels();
+  await cf().evaluate((l) => window.termSet(l), [{t: 'cmd', s: command}]);
+  const ui = await stage.act('start-ui');
+  must(ui.command === command, 'the terminal shows the command that ran');
+  await cf().evaluate((l) => window.termSet(l), [{t: 'cmd', s: ui.command}, {t: 'ok', s: `ready in ${secs(ui.readyMs)}`}]);
+  must(ui.readyMs < 10000, `desktop UI ready in ${ui.readyMs} ms`);
+  // Off camera, the editor opens at full width on the stock table, filtered to the film's row.
+  await preloadSide(d, `${UI}/tblStock`, 0);
+  const side = await waitSide(d, (f) => f.url().startsWith(UI));
+  const sideRow = () => side.locator('tbody tr', {hasText: 'Cleveland'}).first();
+  await openStock(side, item);
+  const heads0 = await side.locator('thead th').allInnerTexts();
+  const qtyCol = heads0.findIndex((h) => /Qty On Hand/.test(h));
+  const reoCol = heads0.findIndex((h) => /Reorder Pt/.test(h));
+  must(qtyCol > 0 && reoCol > 0, `the editor has Qty On Hand and Reorder Pt columns (${heads0.join('|')})`);
+  const sideReo = () => sideRow().locator('td').nth(reoCol);
+  must(Number((await sideReo().innerText()).trim()) === Number(reorder0), `editor shows reorder ${reorder0} for CLE/${item}`);
+  await n3;
+  // The host starts now, off camera: the web screen needs it two beats on.
+  const hostP = stage.act('start-host');
 
-  // The web screen's source: the hooks, and where headings and locks come from.
+  // The editor, full frame: the same row; the field the old app refused changes.
+  await cut(async () => {
+    await d.page.evaluate(() => window.__stage.solo());
+  });
+  const n4 = d.say('n4', {wait: false});
+  await d.frame([side.locator('thead th').first(), side.getByPlaceholder('Search...'), sideRow().locator('td').nth(reoCol)], {pad: 28, ms: 700, max: 1.5});
+  await d.sleep(2600);
+  await dblclick(d, sideReo());
+  await sideReo().locator('input').waitFor({timeout: 5000});
+  await d.page.keyboard.press('ControlOrMeta+A');
+  await d.page.keyboard.type(String(REO1), {delay: 100});
+  await d.page.keyboard.press('Enter');
+  await d.sleep(150);
+  await d.click(side.getByRole('button', {name: 'Save all'}), {after: 200});
+  await side.getByRole('button', {name: 'Save all'}).waitFor({state: 'detached', timeout: 15000});
+  await side.waitForFunction(([r, v, c]) => {
+    const td = [...document.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes(r))?.querySelectorAll('td')[c];
+    return td && td.textContent.trim() === String(v);
+  }, ['Cleveland', REO1, reoCol], {timeout: 15000});
+  await d.hideCursor();
+  const [{r: reoSaved}] = await sqlRows(stage, `SELECT ReorderPt AS r FROM dbo.tblStock WHERE WhseCode='CLE' AND ItemNo='${item}'`);
+  must(Number(reoSaved) === REO1, `SQL has reorder ${REO1} after the save (${reoSaved})`);
+  await d.badge(`Saved: ${REO1}`, `Reorder Pt · CLE / ${item} · in SQL Server`, {tone: 'warn', mode: 'stamp', at: 'bottom', holdMs: 1800});
+  await n4;
+  await d.hold('payoff: the database never had the rule', 700);
+  const host = await hostP;
+  must(host.readyMs < 15000, `host ready in ${host.readyMs} ms`);
+
+  // --- 3. A host you deploy; the rule as one metadata line ----------------------------
   await cut(async () => {
     await d.page.evaluate(() => window.__stage.unsplit());
+    await showMain(d, `${stage.base}/diagram`, () => typeof window.draw === 'function', {cover: false});
+    await preloadSide(d, `${APP}/`, 0.45);
+  });
+  const n5 = d.say('n5', {wait: false});
+  const draw = (n) => cf().evaluate((k) => window.draw(k), n);
+  await draw(1); await d.sleep(250);
+  await draw(2); await d.sleep(500);
+  await draw(3); await d.sleep(700);
+  await draw(4); await d.sleep(900);
+  // The screen's data layer: the hook calls, line numbers real.
+  await cut(async () => {
     await showMain(d, `${stage.base}/source`, () => !!document.querySelector('[data-mark="1"]'), {cover: false});
   });
-  const n7 = d.say('n7', {wait: false});
-  await d.frame([cf().locator('.l').first(), cf().locator('.l').last(), cf().locator('[data-mark="0"]')], {pad: 40, ms: 700});
-  await d.sleep(2600);
-  await mark(0);
-  await d.sleep(900);
+  await mark(0); await d.sleep(900);
   await mark(1);
-  await n7;
+  const app = await waitSide(d, (f) => f.url().startsWith(APP));
+  const heading = (re) => d.waitFor((s) => [...document.querySelectorAll('th')].some((t) => new RegExp(s).test(t.textContent)), re.source, {frame: app, timeout: 20000})
+    .catch(async () => { throw new Error(`take: web screen has no ${re} heading (${app.url()}: ${(await app.locator('body').innerText().catch(() => '?')).slice(0, 300)})`); });
+  await heading(/Reorder at/);
+  let heads = await app.locator('th').allInnerTexts();
+  must(heads.some((h) => h.includes('Reorder at') && !h.includes('🔒')), `before the rule, Reorder at is editable (${heads.join('|')})`);
+  await n5;
 
-  // The console comes back on the left, now pointed at the host.
-  const mq = `mutation {\n  tblStock(update: {\n    whseCode: "CLE", itemNo: "${item}"\n    reorderPt: 5 })\n}`;
+  // The host's settings beside the web screen; the rule goes in on camera.
+  const SETTINGS = `${stage.base}/settings`;
   await cut(async () => {
-    await showMain(d, CONSOLE, () => typeof window.consoleSet === 'function', {cover: false});
-    await cf().evaluate((c) => window.consoleSet(c), {title: 'GraphQL', endpoint: 'POST 127.0.0.1:5323/graphql',
-      action: 'graphql-host', request: mq, hero: {path: 'errors.0.message'}});
-    await split(d, `${APP}/`, 0.45);
+    await showMain(d, SETTINGS, () => !!document.querySelector('main .l'), {cover: false});
+    await split(d, `${APP}/`, 0.55);
   });
-  const n8 = d.say('n8', {wait: false});
-  await d.focus(cf().locator('#req'), {scale: 1.5, ms: 700});
-  await d.label(cf().locator('#req'), 'reorderPt: 5', {tone: 'warn'});
-  await n8;
-  await d.clearLabels();
-  await d.unfocus({ms: 300});
-  await d.click(runBtn, {after: 150});
-  const n8b = d.say('n8b', {wait: false});
+  await heading(/Reorder at/);
+  const n6 = d.say('n6', {wait: false});
+  await d.sleep(500);
+  const restarted = await stage.act('add-rule');
+  must(restarted.readyMs < 15000, `host restarted in ${restarted.readyMs} ms`);
+  // The file with the new line, run line empty until the line has typed in.
+  await showMain(d, `${SETTINGS}?run=0`, () => !!document.querySelector('[data-mark="0"]'), {cover: false});
+  await d.sleep(1500); // the new line types itself in
+  await mark(0);
+  await cf().evaluate((t) => window.setRun(t), restarted.line);
+  await d.sleep(600);
+  // The web screen reloads on the restarted host under a still (no blank pane).
+  await cut(async () => {
+    await app.goto(`${APP}/`);
+    await heading(/Reorder at.*🔒/);
+  });
+  heads = await app.locator('th').allInnerTexts();
+  must(heads.some((h) => h.includes('Reorder at') && h.includes('🔒')), `after the rule, Reorder at is locked for this caller (${heads.join('|')})`);
+  await n6;
+  await d.sleep(800); // the rule beside its lock
+  // The lock, full frame and close.
+  await cut(async () => {
+    await d.page.evaluate(() => window.__stage.solo());
+  });
+  const n7 = d.say('n7', {wait: false});
+  const lockRow = app.locator(`tr[data-row="${item}"]`);
+  const signedIn = app.getByTestId('signed-in');
+  must(/Dana/.test(await signedIn.innerText()) && /warehouse/.test(await signedIn.innerText()), `the screen says it is signed in as Dana, warehouse (${await signedIn.innerText()})`);
+  // Who is signed in, the locked heading and the row's value, in one close frame.
+  await d.frame([signedIn, app.locator('th', {hasText: 'Reorder at'}), lockRow.locator('td').nth(5)], {pad: 36, ms: 700, max: 2.2});
+  await n7;
+  await d.hold('payoff: the lock', 1400);
+
+  // Write the locked field through GraphQL anyway, full frame. The console's
+  // SQL strip is a real read of the row, before and after each Run.
+  const mq = `mutation {\n  tblStock(update: {\n    whseCode: "CLE", itemNo: "${item}"\n    reorderPt: ${REO2} })\n}`;
+  const reoSql = `SELECT ReorderPt FROM dbo.tblStock WHERE WhseCode = 'CLE' AND ItemNo = '${item}'`;
+  const check = {sql: reoSql, column: 'ReorderPt', label: 'SQL Server · ReorderPt'};
+  await cut(async () => {
+    await d.page.evaluate(() => window.__stage.unsplit());
+    await showMain(d, CONSOLE, () => typeof window.consoleSet === 'function', {cover: false});
+    await consoleSet({title: 'GraphQL', endpoint: 'POST localhost:5323/graphql', caller: {name: 'Dana', role: 'warehouse'},
+      action: 'graphql-host', request: mq, hero: {path: 'errors.0.message'}, check});
+  });
+  must(Number(await cf().evaluate(() => window.consoleCheck)) === REO1, `the SQL strip reads ${REO1} before Dana's write`);
+  await d.say('n8');
+  await d.click(runBtn(), {after: 150});
+  const n9 = d.say('n9', {wait: false});
   await runs(1);
   const probe = await cf().evaluate(() => window.consoleLast);
-  must(probe.errors?.length && /reorderPt/.test(probe.errors[0].message), `host refuses reorderPt writes (${JSON.stringify(probe).slice(0, 200)})`);
-  await park();
-  await d.focus(hero, {scale: 1.45, ms: 700});
-  await n8b;
-  await d.hold('payoff: the refusal', 1600);
-
-  // Soft delete: remove the row on the right, then read it from SQL on the left.
-  const appRow = () => app.locator(`tr[data-row="${item}"]`);
-  const countEl = app.getByTestId('row-count');
-  const countBefore = (await countEl.innerText()).trim();
-  const n9 = d.say('n9', {wait: false});
-  await d.frame([countEl, appRow().locator('td').first(), app.getByRole('button', {name: `Remove ${item}`})], {pad: 40, ms: 700});
-  await d.click(app.getByRole('button', {name: `Remove ${item}`}), {after: 300});
-  await appRow().waitFor({state: 'detached', timeout: 10000});
-  await park();
-  const countAfter = (await countEl.innerText()).trim();
-  must(countAfter !== countBefore, `row count changed (${countBefore} → ${countAfter})`);
-  await d.label(countEl, `${countBefore} → ${countAfter}`, {tone: 'good'});
+  must(probe.errors?.length && /not permitted by authorization policy/.test(probe.errors[0].message), `host refuses the reorderPt write by policy (${JSON.stringify(probe).slice(0, 240)})`);
+  must(Number(await cf().evaluate(() => window.consoleCheck)) === REO1, `ReorderPt still ${REO1} in SQL after Dana's write`);
+  await d.hideCursor();
   await n9;
-  await d.clearLabels();
-  const sql = `SELECT ItemNo, QtyOnHand, DeletedDt\n  FROM dbo.tblStock\n WHERE WhseCode = 'CLE'\n   AND ItemNo = '${item}'`;
-  await cf().evaluate((c) => window.consoleSet(c), {title: 'SQL Server', endpoint: 'sqlcmd · HartwellOps', action: 'sql-rows',
-    request: sql, hero: {column: 'DeletedDt'}});
-  await d.unfocus({ms: 400});
-  const n9b = d.say('n9b', {wait: false});
-  await d.click(runBtn, {after: 150});
+  await d.sleep(500);
+  // Sam in Purchasing: the identical request with his token goes through; SQL has it.
+  await d.unfocus({ms: 300});
+  await consoleSet({title: 'GraphQL', endpoint: 'POST localhost:5323/graphql', caller: {name: 'Sam', role: 'purchasing'},
+    action: 'graphql-host-purchasing', request: mq, hero: {path: 'data.tblStock', label: 'rows updated'}, check});
+  const n10b = d.say('n10b', {wait: false});
+  await d.sleep(1100);
+  await d.click(runBtn(), {after: 150});
   await runs(2);
-  const del = await cf().evaluate(() => window.consoleLast);
-  must(del.rows?.length === 1 && del.rows[0].DeletedDt && del.rows[0].DeletedDt !== 'NULL', `row still in SQL with DeletedDt (${JSON.stringify(del)})`);
-  must(Number(del.rows[0].QtyOnHand) === qty1, `the removed row is the one edited to ${qty1}`);
-  await park();
-  await d.frame([cf().locator('#res table'), hero], {pad: 30, ms: 700});
-  await n9b;
-  await d.hold('payoff: DeletedDt', 2000);
+  const ok2 = await cf().evaluate(() => window.consoleLast);
+  must(!ok2.errors && Number(ok2.data?.tblStock) === 1, `Sam's write goes through, one row (${JSON.stringify(ok2).slice(0, 240)})`);
+  must(Number(await cf().evaluate(() => window.consoleCheck)) === REO2, `SQL has ${REO2} after Sam's write`);
+  await d.hideCursor();
+  await n10b;
+  await d.hold('payoff: the right person, the same write', 1400);
+
+  // Before / after: the `if` from the dialog's source, then the host's line.
+  await cut(async () => {
+    await showMain(d, `${stage.base}/rule`, () => typeof window.reveal === 'function', {cover: false});
+  });
+  const n11 = d.say('n11', {wait: false});
+  await d.sleep(1300);
+  await cf().evaluate(() => window.reveal());
+  await n11;
+  await d.hold('payoff: the rule moved to the server', 1600);
   d.mark('tagline');
 }
 
@@ -244,8 +278,7 @@ async function waitSide(d, ok = () => true) {
 }
 
 // The editor's stock grid (the URL names the table), filtered to one item,
-// sidebar closed, scrolled to the quantity column. Off camera (raw Playwright
-// events, not d.click).
+// sidebar closed. Off camera (raw Playwright events, not d.click).
 async function openStock(side, item) {
   await side.locator('tbody tr', {hasText: 'Cleveland'}).first().waitFor({state: 'attached', timeout: 20000});
   const colPick = side.getByRole('banner').getByRole('combobox');
@@ -258,8 +291,6 @@ async function openStock(side, item) {
   await side.getByText(/^Page 1 of 1$/).waitFor({state: 'attached', timeout: 15000});
   if (await side.getByRole('navigation', {name: 'Tables'}).isVisible()) await side.getByRole('button', {name: 'Toggle sidebar'}).dispatchEvent('click');
   await side.waitForTimeout(400);
-  const qty = side.locator('tbody tr', {hasText: 'Cleveland'}).first().locator('td').nth(4);
-  await qty.evaluate((td) => td.scrollIntoView({block: 'nearest', inline: 'nearest'}));
 }
 
 // Run SQL through the stage (the console's own action) and return its rows.

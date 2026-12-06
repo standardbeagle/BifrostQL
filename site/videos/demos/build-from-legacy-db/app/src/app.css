@@ -21,7 +21,9 @@ body { margin: 0; font: 15px/1.4 Inter, 'Segoe UI', system-ui, sans-serif; color
 .grid td input { width: 80px; font: inherit; text-align: right; padding: 2px 6px; color: var(--ink); background: var(--bg); border: 2px solid var(--accent); border-radius: 5px; }
 .grid td.act { text-align: right; width: 1%; }
 .grid td.act button { border: 1px solid var(--line); background: transparent; color: #ff7b72; border-radius: 6px; padding: 3px 9px; font: 600 12px inherit; cursor: pointer; }
-.lock { font-size: 11px; }
+.lock { display: inline-block; margin-left: 6px; padding: 1px 7px; font-size: 15px; line-height: 1.3; border-radius: 6px; background: #3b2e10; border: 1px solid #9e6a03; }
+.who { margin-left: auto; padding: 5px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--mut); font-weight: 600; font-size: 15px; }
+.who b { color: var(--ink); }
 .err { color: #ff7b72; font-weight: 600; }
 tr.flash td { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: #3b3417; } to { background: transparent; } }

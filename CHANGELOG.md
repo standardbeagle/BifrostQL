@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.42 | 2026-12-06 | pending |
+| v0.4.42 | 2026-12-06 | 0.4.916 |
 | v0.4.41 | 2026-12-06 | 0.4.912 |
 | v0.4.40 | 2026-12-05 | 0.4.908 |
 | v0.4.39 | 2026-12-05 | 0.4.904 |
@@ -82,7 +82,7 @@ On `main` after v0.4.42; not yet on NuGet.
 
 ## 0.4.42 — 2026-12-06 (desktop UI fixes)
 
-Tag `v0.4.42` · NuGet pending.
+Tag `v0.4.42` · NuGet `0.4.916` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.916`.
 
 ### Fixed
 

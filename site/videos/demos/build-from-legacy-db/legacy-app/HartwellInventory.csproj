@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A sample, written for the build-from-legacy-db film: the kind of desktop
+    line-of-business app that sits on the Hartwell schema (../db/schema.sql).
+    It is not a customer's app and not part of BifrostQL. It builds and runs
+    on Windows only (WinForms); the film records it running for real.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>false</ApplicationVisualStyles>
+    <AssemblyName>HartwellInventory</AssemblyName>
+    <RootNamespace>Hartwell.Inventory</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.1" />
+  </ItemGroup>
+
+</Project>

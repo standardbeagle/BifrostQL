@@ -44,27 +44,57 @@ export function consolePage({title = 'Console'} = {}) {
   .hero{display:none;align-items:baseline;gap:16px;padding:16px 18px 20px;border-top:1px solid var(--line);background:var(--panel)}
   .hero.on{display:flex}
   .hero span{font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
-  .hero strong{font:800 54px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ok);font-variant-numeric:tabular-nums}
-  .hero.bad strong{color:var(--bad);font-size:30px;line-height:1.2}
+  .hero strong{font:800 72px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ok);font-variant-numeric:tabular-nums}
+  .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2}
   .hero.flash strong{animation:f .9s ease-out}@keyframes f{from{background:rgba(63,185,80,.35)}to{background:transparent}}
   .hero.bad.flash strong{animation-name:fb}@keyframes fb{from{background:rgba(255,123,114,.3)}to{background:transparent}}
   .idle{color:var(--mut)}
+  .who{display:none;flex:none;align-items:center;gap:10px;padding:6px 16px;border-radius:999px;border:2px solid var(--line);font:700 22px Inter,'Segoe UI',system-ui,sans-serif}
+  .who.on{display:flex}.who i{font-style:normal;font-weight:600;color:var(--mut)}
+  .foot{display:flex;align-items:stretch;border-top:1px solid var(--line);background:var(--panel)}
+  .foot .hero{flex:1;border-top:0}
+  .check{display:none;flex:none;flex-direction:column;justify-content:center;gap:4px;padding:12px 28px;border-left:1px solid var(--line)}
+  .check.on{display:flex}
+  .check span{font:600 16px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);white-space:nowrap}
+  .check strong{font:800 56px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ink);font-variant-numeric:tabular-nums}
+  .check.flash strong{animation:f .9s ease-out;color:var(--ok)}
 </style></head><body>
-<header><b id="title">${title}</b><code id="endpoint"></code><button id="run" type="button">Run ▶</button></header>
+<header><b id="title">${title}</b><code id="endpoint"></code><span class="who" id="who" data-testid="who"></span><button id="run" type="button">Run ▶</button></header>
 <pre class="req" id="req"></pre>
 <div class="res" id="res"><pre class="idle">Press Run.</pre></div>
-<div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong></div>
+<div class="foot"><div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong></div>
+<div class="check" id="check" data-testid="check"><span id="checkLabel"></span><strong id="checkValue"></strong></div></div>
 <script>
   let cfg = null;
   window.consoleRuns = 0;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const at = (o, p) => p.split('.').reduce((v, k) => (v == null ? v : v[k]), o);
-  window.consoleSet = (c) => {
+  // c.caller = {name, role}: a chip naming who the request runs as.
+  // c.check = {sql, column, label}: a real SQL read shown beside the result, run
+  // when the console is set and again after every Run; window.consoleCheck holds
+  // the value it shows, and consoleSet resolves once the first read is on screen.
+  window.consoleSet = async (c) => {
     cfg = c;
     $('title').textContent = c.title; $('endpoint').textContent = c.endpoint; $('req').textContent = c.request;
     $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; $('hero').className = 'hero';
+    const who = $('who');
+    if (c.caller) { who.innerHTML = esc(c.caller.name) + ' <i>' + esc(c.caller.role) + '</i>'; who.className = 'who on'; }
+    else who.className = 'who';
+    if (c.check) await check(false); else { $('check').className = 'check'; window.consoleCheck = undefined; }
   };
+  async function check(flash) {
+    const k = cfg.check;
+    const r = await fetch('/__stage/sql-rows', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sql: k.sql})});
+    const a = await r.json();
+    if (!a.rows || a.rows.length !== 1) throw new Error('console check: expected one row, got ' + JSON.stringify(a).slice(0, 200));
+    const v = a.rows[0][k.column];
+    const changed = window.consoleCheck !== undefined && String(window.consoleCheck) !== String(v);
+    window.consoleCheck = v;
+    $('checkLabel').textContent = k.label; $('checkValue').textContent = String(v);
+    const el = $('check'); el.className = 'check on';
+    if (flash && changed) { void el.offsetWidth; el.classList.add('flash'); }
+  }
   // Pretty JSON with the hero's value marked: the value itself, not its line.
   function json(v, hitPath, path = '', ind = '') {
     const pad = ind + '  ';
@@ -104,6 +134,7 @@ export function consolePage({title = 'Console'} = {}) {
         hero.className = 'hero on' + (bad ? ' bad' : '');
         void hero.offsetWidth; hero.classList.add('flash');
       }
+      if (cfg.check) await check(true);
       window.consoleRuns++;
     } finally { $('run').disabled = false; }
   }
@@ -117,40 +148,47 @@ export function consolePage({title = 'Console'} = {}) {
 // `mark` gets data-mark="<i>"; window.mark(i) highlights it on camera (and
 // window.mark() clears), so no tag has to cover the code next to it.
 // `footer` is a command line shown above the file (the command that runs on
-// it, with its real output); `size` is the code's font size in px.
-export function codePage(title, file, lines, {mark = [], color = (h) => h, footer = '', size = 19} = {}) {
+// it, with its real output); `size` is the code's font size in px. A line
+// holding `fresh` (a line just written to the file) types itself in when the
+// page loads. Long lines wrap under their own indent. `runSlot` keeps the run
+// line's place even when `footer` is empty; window.setRun(text) fills it.
+export function codePage(title, file, lines, {mark = [], color = (h) => h, footer = '', size = 19, fresh = '', runSlot = false} = {}) {
   const gutter = lines.some((l) => l.n != null);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const body = lines.map((l) => {
     if (l.gap) return '<div class="l gap"><i></i>⋯</div>';
     const i = mark.findIndex((m) => l.text.includes(m));
-    return `<div class="l"${i >= 0 ? ` data-mark="${i}"` : ''}><i>${l.n ?? ''}</i>${color(esc(l.text)) || ' '}</div>`;
+    const f = fresh && l.text.includes(fresh) ? ' fresh' : '';
+    return `<div class="l${f}"${i >= 0 ? ` data-mark="${i}"` : ''}><i>${l.n ?? ''}</i><span>${color(esc(l.text)) || ' '}</span></div>`;
   }).join('');
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
   body{margin:0;background:#0d1117;color:#e6edf3;font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif}
   header{display:flex;gap:12px;align-items:baseline;padding:12px 18px;background:#161b22;border-bottom:1px solid #2a313c}
   header b{font-weight:800;font-size:17px}header span{color:#8b949e;font:600 14px 'JetBrains Mono','DejaVu Sans Mono',monospace}
-  main{padding:14px 18px;font:${size}px/1.55 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre}
+  main{padding:14px 18px;font:${size}px/1.55 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap}
+  .l{display:flex}.l span{flex:1;white-space:pre-wrap;word-break:break-word}
+  .l.fresh span{clip-path:inset(0 100% 0 0);animation:type 1.1s steps(40,end) .35s forwards}@keyframes type{to{clip-path:inset(0 0 0 0)}}
   .run{padding:10px 18px;background:#010409;border-bottom:1px solid #2a313c;font:600 ${size}px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:#3fb950;white-space:pre-wrap}
   .l{border-left:4px solid transparent;padding-left:8px;transition:background .3s,border-color .3s}
-  .l i{display:${gutter ? 'inline-block' : 'none'};width:2.6em;color:#484f58;font-style:normal}.l.gap{color:#484f58}
+  .l i{display:${gutter ? 'inline-block' : 'none'};flex:none;width:2.6em;color:#484f58;font-style:normal}.l.gap{color:#484f58}
   .l.on{background:rgba(63,185,80,.16);border-left-color:#3fb950}
   .k{color:#79c0ff}.s{color:#a5d6ff}.f{color:#d2a8ff}
-</style></head><body><header><b>${esc(title)}</b><span>${esc(file)}</span></header>${footer ? `<div class="run" data-testid="run-line">${esc(footer)}</div>` : ''}<main>${body}</main>
-<script>window.mark = (i) => document.querySelectorAll('.l').forEach((l) => l.classList.toggle('on', l.dataset.mark === String(i)));</script>
+</style></head><body><header><b>${esc(title)}</b><span>${esc(file)}</span></header>${footer || runSlot ? `<div class="run" data-testid="run-line" id="run">${esc(footer) || ' '}</div>` : ''}<main>${body}</main>
+<script>window.setRun = (t) => { document.getElementById('run').textContent = t; };
+window.mark = (i) => document.querySelectorAll('.l').forEach((l) => l.classList.toggle('on', l.dataset.mark === String(i)));</script>
 </body></html>`;
 }
 
 // A JSON settings section (e.g. a host's BifrostQL:Metadata) on a code page,
 // keys and strings coloured.
-export function settingsPage(title, file, json, {mark = [], footer = '', size = 19} = {}) {
+export function settingsPage(title, file, json, {mark = [], footer = '', size = 19, fresh = '', runSlot = false} = {}) {
   const str = '("(?:[^"\\\\]|\\\\.)*")';
   const color = (h) => h
     .replace(new RegExp(`^(\\s*)${str}:`), '$1<span class="k">$2</span>:')
     .replace(new RegExp(`: ${str}(,?)$`), ': <span class="s">$1</span>$2')
     .replace(new RegExp(`^(\\s*)${str}(,?)$`), '$1<span class="s">$2</span>$3');
   const lines = JSON.stringify(json, null, 2).split('\n').map((text) => ({n: null, text}));
-  return codePage(title, file, lines, {mark: mark.map((m) => JSON.stringify(m)), color, footer, size});
+  return codePage(title, file, lines, {mark: mark.map((m) => JSON.stringify(m)), color, footer, size, fresh: fresh && JSON.stringify(fresh), runSlot});
 }
 
 // Chosen line ranges of a source file ([[from, to], ...], 1-based, inclusive)
@@ -164,4 +202,136 @@ export function sourcePage(title, file, text, ranges, {mark = []} = {}) {
   });
   const color = (h) => h.replace(/\b(use\w+|build\w+Mutation)\b/g, '<span class="f">$1</span>').replace(/(&#39;|')([^']*)'/g, '<span class="s">\'$2\'</span>');
   return codePage(title, file, lines, {mark, color});
+}
+
+// A recorded clip of a real program (e.g. a desktop app recorded on Windows),
+// letterboxed on black, paused on its first frame until the take calls
+// window.clipPlay(). window.clipReady is true once the whole clip can play;
+// window.clipTime() is the playhead in seconds. `chip` is one line of small
+// type over the clip's top-right corner (say what the clip is).
+export function clipPage(src, {chip = ''} = {}) {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>clip</title><style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+  .chip{position:fixed;top:10px;right:12px;padding:5px 10px;border-radius:6px;background:rgba(13,17,23,.82);color:#e6edf3;font:600 13px Inter,'Segoe UI',system-ui,sans-serif}
+</style></head><body><video id="v" src="${esc(src)}" preload="auto" muted playsinline></video>${chip ? `<div class="chip" data-testid="chip">${esc(chip)}</div>` : ''}
+<script>
+  const v = document.getElementById('v');
+  window.clipReady = false;
+  v.addEventListener('canplaythrough', () => { window.clipReady = true; });
+  window.clipPlay = () => v.play();
+  // Seek and resolve once the frame at t is shown; reject if the seek did not
+  // land (a server without byte ranges resets the playhead to 0).
+  window.clipSeek = (t) => new Promise((ok, fail) => {
+    v.addEventListener('seeked', () => Math.abs(v.currentTime - t) < 0.25 ? ok(v.currentTime)
+      : fail(new Error('clip seek to ' + t + ' s landed at ' + v.currentTime + ' s')), {once: true});
+    v.currentTime = t;
+  });
+  window.clipTime = () => v.currentTime;
+  window.clipEnded = () => v.ended;
+</script></body></html>`;
+}
+
+// One database feeding two front ends, drawn from what the take started
+// (the stage's state: the database, the desktop UI, the host). window.draw(n)
+// reveals the picture in steps: 1 the database, 2 the desktop UI, 3 the host,
+// 4 the web screen on the host.
+export function diagramPage(state, dbName) {
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const ms = (x) => (x && x.readyMs ? `ready in ${(x.readyMs / 1000).toFixed(1)} s` : '');
+  const db = state.db || {};
+  const rows = db.rows ? `${db.tables} tables · ${Number(db.rows).toLocaleString('en-US')} rows` : '';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>one database</title><style>
+  html,body{margin:0;height:100%;background:#0d1117;color:#e6edf3;font:16px/1.35 Inter,'Segoe UI',system-ui,sans-serif;overflow:hidden}
+  .box{position:absolute;width:300px;padding:16px 20px;border-radius:14px;background:#161b22;border:2px solid #2a313c;opacity:0;transform:translateY(10px);transition:opacity .45s,transform .45s}
+  .box.on{opacity:1;transform:none}
+  .box b{display:block;font-size:30px;font-weight:800;letter-spacing:-.01em}
+  .box span{display:block;color:#8b949e;font:600 17px 'JetBrains Mono','DejaVu Sans Mono',monospace;margin-top:4px}
+  .db{left:60px;top:250px;border-color:#d29922}.db b{color:#e3b341}
+  .ui{left:500px;top:110px}.host{left:500px;top:390px;border-color:#1f6feb}.app{left:920px;top:390px;width:280px;border-color:#3fb950}
+  svg{position:absolute;inset:0;width:100%;height:100%}
+  path{fill:none;stroke:#484f58;stroke-width:4;stroke-dasharray:700;stroke-dashoffset:700;transition:stroke-dashoffset .7s ease-out}
+  path.on{stroke-dashoffset:0}path.hot{stroke:#58a6ff}
+</style></head><body>
+<svg viewBox="0 0 1280 720" preserveAspectRatio="none">
+  <path id="e2" d="M364 300 C 440 300, 420 170, 500 170"/>
+  <path id="e3" class="hot" d="M364 330 C 440 330, 420 450, 500 450"/>
+  <path id="e4" class="hot" d="M804 450 L 920 450"/>
+</svg>
+<div class="box db" id="b1"><b>${esc(dbName)}</b><span>SQL Server · since 2010</span><span>${esc(rows)}</span></div>
+<div class="box ui" id="b2"><b>bifrostui</b><span>BifrostQL's desktop editor</span><span>${esc(ms(state.ui))}</span></div>
+<div class="box host" id="b3"><b>BifrostQL host</b><span>ASP.NET · appsettings.json</span><span>${esc(ms(state.host))}</span></div>
+<div class="box app" id="b4"><b>Your web screen</b><span>React · @bifrostql/react</span></div>
+<script>
+  window.draw = (n) => {
+    for (let i = 1; i <= 4; i++) {
+      document.getElementById('b' + i).classList.toggle('on', i <= n);
+      const e = document.getElementById('e' + i); if (e) e.classList.toggle('on', i <= n);
+    }
+  };
+</script></body></html>`;
+}
+
+// One line of a settings file alone, in display type, inside its file's
+// shape (e.g. a metadata rule that replaces code). The line is read by the
+// caller from the real file.
+export function rulePage(file, sub, line) {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(file)}</title><style>
+  html,body{margin:0;height:100%;background:#0d1117;color:#e6edf3;font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif}
+  header{display:flex;gap:12px;align-items:baseline;padding:12px 18px;background:#161b22;border-bottom:1px solid #2a313c}
+  header b{font-weight:800;font-size:17px}header span{color:#8b949e;font:600 14px 'JetBrains Mono','DejaVu Sans Mono',monospace}
+  main{display:flex;flex-direction:column;justify-content:center;height:calc(100% - 50px);padding:0 50px;font:26px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;color:#8b949e}
+  .on{color:#a5d6ff;background:rgba(63,185,80,.16);border-left:6px solid #3fb950;padding:6px 16px;margin:6px 0 6px 32px;font-size:29px;white-space:nowrap}
+</style></head><body><header><b>${esc(file)}</b><span>${esc(sub)}</span></header>
+<main><div>"BifrostQL": { "Metadata": [</div><div class="on" data-testid="rule">${esc(JSON.stringify(line))}</div><div>] }</div></main></body></html>`;
+}
+
+// Before / after in large type, stacked so each side gets the full width: the
+// old code (lines read from disk by the caller, [{n, text}]) under a BEFORE
+// label, and the line that replaces it under an AFTER label. The AFTER pane is
+// dimmed until window.reveal() lights it, so the take shows the old code
+// first and then what replaced it, both legible together for as long as the
+// take holds.
+export function beforeAfterPage({before, after}) {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const mono = `'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace`;
+  const lines = before.lines.map((l) => `<div class="l"><span class="n">${l.n}</span><span class="t">${esc(l.text)}</span></div>`).join('');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>before / after</title><style>
+  html,body{margin:0;height:100%;background:#0d1117;color:#e6edf3;font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif;overflow:hidden}
+  body{display:flex;flex-direction:column;gap:22px;padding:26px 34px;box-sizing:border-box}
+  section{border:1px solid #2a313c;border-radius:12px;background:#161b22;overflow:hidden;transition:opacity .45s,transform .45s}
+  section.after{opacity:.12;transform:translateY(10px)}section.after.on{opacity:1;transform:none}
+  h2{display:flex;align-items:baseline;gap:14px;margin:0;padding:12px 18px;border-bottom:1px solid #2a313c;font-size:17px}
+  h2 em{font-style:normal;font-weight:800;font-size:15px;letter-spacing:.08em;padding:3px 12px;border-radius:999px}
+  .before h2 em{color:#ff7b72;border:2px solid #ff7b72}.after h2 em{color:#3fb950;border:2px solid #3fb950}
+  h2 b{font-weight:800}h2 span{color:#8b949e;font:600 14px ${mono}}h2 strong{margin-left:auto;font-size:19px;font-weight:700}
+  .code{padding:12px 0;font:19px/1.55 ${mono};color:#c9d1d9}
+  .l{display:flex}.n{flex:none;width:58px;padding-right:16px;text-align:right;color:#6e7681}.t{white-space:pre-wrap}
+  .l:first-child .t{color:#ffa657}
+  .rule{margin:18px 22px;padding:10px 18px;border-left:6px solid #3fb950;background:rgba(63,185,80,.16);color:#a5d6ff;font:600 27px ${mono};white-space:nowrap}
+</style></head><body>
+<section class="before" data-testid="before"><h2><em>BEFORE</em><b>${esc(before.file)}</b><span>${esc(before.sub)}</span><strong>${esc(before.caption)}</strong></h2><div class="code">${lines}</div></section>
+<section class="after" id="after" data-testid="after"><h2><em>AFTER</em><b>${esc(after.file)}</b><span>${esc(after.sub)}</span><strong>${esc(after.caption)}</strong></h2><div class="rule" data-testid="rule">${esc(JSON.stringify(after.line))}</div></section>
+<script>window.reveal = () => document.getElementById('after').classList.add('on');</script>
+</body></html>`;
+}
+
+// A terminal in large type. The take prints what it really ran and what came
+// back: window.termSet([{t: 'cmd'|'ok'|'out', s}]). `title` is the window's.
+export function terminalPage(title = 'Terminal') {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
+  html,body{margin:0;height:100%;background:#010409;color:#e6edf3;overflow:hidden}
+  header{padding:10px 18px;background:#161b22;border-bottom:1px solid #2a313c;color:#8b949e;font:600 15px Inter,'Segoe UI',system-ui,sans-serif}
+  main{padding:56px 56px;font:34px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+  .cmd::before{content:'$ ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}
+  .caret{display:inline-block;width:.6em;height:1.1em;background:#e6edf3;vertical-align:text-bottom;animation:b 1s steps(1) infinite}@keyframes b{50%{opacity:0}}
+</style></head><body><header>${title}</header><main id="m"><div class="cmd"><span class="caret"></span></div></main>
+<script>
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  window.termSet = (lines) => {
+    document.getElementById('m').innerHTML = lines.map((l) => '<div class="' + l.t + '">' + esc(l.s) + '</div>').join('');
+  };
+</script></body></html>`;
 }

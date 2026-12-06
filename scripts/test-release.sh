@@ -19,4 +19,7 @@ cd "$(dirname "$0")/.."
 docker compose -f docker-compose.test.yml up -d --wait
 ./scripts/build-ui-spa.sh
 
-dotnet test BifrostQL.sln -p:ReleaseTests=true "$@"
+# TestTfmsInParallel=false runs a project's net9/net10/net11 testhosts one after another.
+# In parallel, the three Integration testhosts peak near 12 GB together, more than a shared
+# runner booking; one at a time peaks near 6 GB. The hang guard is in Directory.Build.props.
+dotnet test BifrostQL.sln -p:ReleaseTests=true -p:TestTfmsInParallel=false "$@"

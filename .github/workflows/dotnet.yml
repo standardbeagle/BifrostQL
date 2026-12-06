@@ -26,6 +26,8 @@ jobs:
   build-test:
 
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running to the 6 h default (usual: ~11 min).
+    timeout-minutes: 40
 
     services:
       sqlserver:
@@ -179,6 +181,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
 
     runs-on: ubuntu-latest
+    # A hang fails the job instead of running to the 6 h default (usual: ~18 min).
+    timeout-minutes: 60
 
     services:
       sqlserver:

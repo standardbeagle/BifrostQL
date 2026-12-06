@@ -19,6 +19,16 @@
          known-vulnerable dependency blocks the build (e.g. GHSA-2m69-gcr7-jv3q). -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
+
+    <!-- A hung test fails the run instead of holding it. `dotnet test` reads these: a test
+         still running after the timeout gets its testhost killed, the run fails naming that
+         test, and a mini dump lands in TestResults (where ptrace allows it). Without this a
+         release-tier run frozen by its runner's memory limit (memory.high throttling) held
+         the runner for 2 hours with a silent log. The longest legitimate test runs well under a minute; override per run
+         with -p:VSTestBlameHangTimeout=... when debugging. -->
+    <VSTestBlameHang>true</VSTestBlameHang>
+    <VSTestBlameHangTimeout>10m</VSTestBlameHangTimeout>
+    <VSTestBlameHangDumpType>mini</VSTestBlameHangDumpType>
   </PropertyGroup>
 
 </Project>

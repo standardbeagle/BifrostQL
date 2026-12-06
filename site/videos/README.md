@@ -192,7 +192,11 @@ builds a `Stage`, runs the callback, serves the frame page and tears it all
 down on SIGTERM (processes killed, databases dropped).
 
 - `stage.build({projects, spa})`: `dotnet build` (sized to `FLEET_RUN_CORES`)
-  and `scripts/build-ui-spa.sh`. `BIFROST_STAGE_SKIP_BUILD=1` skips it.
+  and `scripts/build-ui-spa.sh`. `BIFROST_STAGE_SKIP_BUILD=1` skips it;
+  `BIFROST_STAGE_BUILD_ONLY=1` builds and exits. `remote.sh render` builds
+  first and records with the build skipped, because the engine gives an
+  upstream only 20 s to serve its frame page, and a cold build (any render
+  after a rebase) takes minutes.
 - `stage.database(engine, purpose, {schema, seed})`: a database on the shared
   test containers (`sqlserver` 51433, `postgres` 55440, `mysql` 53306) under a
   TestDatabases-style `bft_…` name, so the test sweep reaps one a crashed take

@@ -208,6 +208,13 @@ export class Stage {
       // booking and MSBuild lost its child nodes (MSB4166).
       run('dotnet', ['build', proj, '-f', tfm, '-v', 'q', '--nologo', `-m:${Math.min(this.cores, 4)}`]);
     }
+    // remote.sh builds first with BIFROST_STAGE_BUILD_ONLY=1, then records with
+    // BIFROST_STAGE_SKIP_BUILD=1: the engine gives the upstream 20 s to serve its
+    // frame page, and a cold build (after a rebase) takes minutes.
+    if (process.env.BIFROST_STAGE_BUILD_ONLY === '1') {
+      log('build only: done');
+      process.exit(0);
+    }
   }
 
   // --- databases --------------------------------------------------------------

@@ -87,7 +87,11 @@ case "$cmd" in
     else echo "no MiniMax key in env: using the existing voice cache (wrap in beaglectl secret run MINIMAX_AUTH_TOKEN -- to synthesize)"; fi
     sync
     # Ports a demo declares are flocked so two renders of demos sharing a port serialise.
-    remote "$demo" "flock /tmp/bifrost-video-render.lock node site/videos/agnt-engine.mjs render $demo $*"
+    # The stage builds first (its upstream in build-only mode), then records with
+    # the builds skipped: the engine allows an upstream only 20 s to serve its
+    # frame page, and a cold build takes minutes.
+    up=site/videos/demos/$demo/upstream.mjs
+    remote "$demo" "flock /tmp/bifrost-video-render.lock bash -c 'set -e; if [ -f $up ]; then BIFROST_STAGE_BUILD_ONLY=1 node $up; export BIFROST_STAGE_SKIP_BUILD=1; fi; node site/videos/agnt-engine.mjs render $demo $*'"
     mkdir -p "$here/demos/$demo/out"
     rsync -az "$H:$RD/repo/site/videos/demos/$demo/out/" "$here/demos/$demo/out/" --exclude '.work'
     echo "RENDERED $here/demos/$demo/out/$demo.webm"

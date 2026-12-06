@@ -23,6 +23,7 @@ dotnet run --project src/BifrostQL.Host --framework net10.0       # web server
 - Tag fuzz tests `[Trait("Category", "Fuzz")]` with pinned `InlineData` seeds.
 - Tests: xUnit + NSubstitute + FluentAssertions; SQL validation via `Microsoft.SqlServer.TransactSql.ScriptDom`.
 - Writing a test: `.claude/rules/regression-test-non-vacuous.md` loads when you touch `tests/**`.
+- Line endings: LF and CRLF files sit side by side and git converts nothing (`.gitattributes`). Keep each file's endings (check with `file`); a tool that rewrites a CRLF file as LF turns a small fix into a whole-file diff. `node scripts/check-line-endings.mjs` (commits since main) or `--staged` fails on a flip; a deliberate conversion needs a `Line-endings: <reason>` trailer.
 
 ## Generated output
 

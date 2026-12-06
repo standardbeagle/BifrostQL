@@ -1,7 +1,19 @@
 ###############################################################################
-# Set default behavior to automatically normalize line endings.
+# Line endings: git converts nothing; each file keeps the endings it has.
+#
+# The tree holds LF and CRLF text files side by side with no per-directory or
+# per-extension pattern, so there is no `text`/`eol` rule that would pin them
+# without renormalizing hundreds of files. `!text` leaves the attribute
+# unspecified, which is what the old `text=false` line did too (git does not
+# recognise "false" as a value; it never normalized anything). Don't add
+# `text`, `text=auto` or `eol=` here without a deliberate renormalization
+# commit: they would rewrite every CRLF file on its next edit.
+#
+# scripts/check-line-endings.mjs (Repo Hygiene workflow) fails a commit that
+# flips an existing file's endings. A deliberate conversion carries a
+# `Line-endings: <reason>` commit trailer.
 ###############################################################################
-* text=false
+* !text
 
 ###############################################################################
 # Set default behavior for command prompt diff.

@@ -32,3 +32,34 @@ jobs:
         run: |
           node scripts/check-workspace-build-order.mjs --self-test
           node scripts/check-workspace-build-order.mjs
+
+  line-endings:
+    name: Commits keep each file's line endings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      # LF and CRLF files coexist and .gitattributes converts nothing, so an
+      # editor that rewrites a CRLF file as LF turns a small fix into a
+      # whole-file diff. Each commit in the push/PR must keep every modified
+      # file's endings (or carry a `Line-endings: <reason>` trailer).
+      - name: Check line endings
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          node scripts/check-line-endings.mjs --self-test
+          if [ -n "$PR_BASE" ]; then
+            node scripts/check-line-endings.mjs "$PR_BASE" "$PR_HEAD"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            node scripts/check-line-endings.mjs "$PUSH_BEFORE" "$GITHUB_SHA"
+          else
+            node scripts/check-line-endings.mjs "$GITHUB_SHA~1" "$GITHUB_SHA"
+          fi

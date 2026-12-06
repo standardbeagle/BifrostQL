@@ -282,9 +282,11 @@ export class Stage {
   // appsettings never leak into a take. `settings` is merged into
   // {ConnectionStrings: {bifrost}, BifrostQL: {...}}; `metadata` is the
   // BifrostQL:Metadata rule list. restartHost(id, {metadata}) rewrites the file
-  // and restarts: what an operator does after editing metadata.
+  // and restarts: what an operator does after editing metadata. A host with
+  // auth on (settings.BifrostQL.DisableAuth false plus JwtSettings) answers an
+  // anonymous probe with 401: pass `readyHeaders` (a bearer token, devToken).
   async startHost(id, {db, port, provider, metadata = [], settings = {}, project = 'src/BifrostQL.Host', tfm = 'net10.0',
-    env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE} = {}) {
+    env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE, readyHeaders = {}} = {}) {
     const root = path.join(this.workDir, id);
     fs.mkdirSync(root, {recursive: true});
     const appsettings = {
@@ -302,10 +304,10 @@ export class Stage {
     const url = `http://127.0.0.1:${port}`;
     await this.stopProc(id); // a restart: free our own port first
     await portFree(port);
-    const spec = {db, port, provider, metadata, settings, project, tfm, env, environment, readyQuery};
+    const spec = {db, port, provider, metadata, settings, project, tfm, env, environment, readyQuery, readyHeaders};
     const {readyMs} = await this.spawn(id, 'dotnet', [dll, '--contentRoot', root, '--urls', url], {
       env: {ASPNETCORE_ENVIRONMENT: environment, DOTNET_NOLOGO: '1', ...env},
-      ready: () => httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      ready: () => httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json', ...readyHeaders},
         body: JSON.stringify({query: readyQuery}), accept: (t) => t.includes('"data"') && !t.includes('"errors"')}),
     });
     // The command as run, relative to the repo, for a lane to show verbatim.
@@ -495,6 +497,18 @@ export class Stage {
     for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => bye(s));
     process.on('uncaughtException', async (e) => { console.error(e); await this.stop(); process.exit(1); });
   }
+}
+
+// An HS256 JWT for a host whose JwtSettings:Bearer holds a development
+// SigningKey (with its Issuer and Audience): `sub` and `role` claims, which
+// the host maps to the caller's id and roles (a role is also a grant, so a
+// column's write-requires accepts it). For takes only: the key is made per
+// take and never leaves it.
+export function devToken({sub, roles = [], issuer, audience, key, ttlSec = 3600, name}) {
+  const b64 = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${b64({alg: 'HS256', typ: 'JWT'})}.${b64({sub, ...(name ? {name} : {}), role: roles, iss: issuer, aud: audience, iat: now, nbf: now, exp: now + ttlSec})}`;
+  return `${body}.${crypto.createHmac('sha256', key).update(body).digest('base64url')}`;
 }
 
 // Bring a stage up from a demo's upstream script with teardown on any failure.

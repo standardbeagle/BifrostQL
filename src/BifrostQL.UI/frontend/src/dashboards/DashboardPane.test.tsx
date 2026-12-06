@@ -115,6 +115,19 @@ describe("DashboardPane", () => {
     expect(calls.filter((query) => query.includes("DashboardCount")).every((query) => query.includes("Aggregate") && !query.includes("limit:"))).toBe(true);
   });
 
+  // 213cf469's sibling: tiles polled only with refreshSeconds, which no UI
+  // sets, so a dashboard showed its first read until the pane was reopened.
+  it("re-runs every tile on Refresh", async () => {
+    const { live } = await openDashboardPane();
+    await screen.findByText("101");
+    const counts = () => (live.query.mock.calls as Array<[string]>).filter(([q]) => String(q).includes("DashboardCount")).length;
+    const tables = () => (live.query.mock.calls as Array<[string]>).filter(([q]) => String(q).includes("DashboardTable")).length;
+    const [countsBefore, tablesBefore] = [counts(), tables()];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh dashboard data" }));
+    await waitFor(() => expect(counts()).toBeGreaterThan(countsBefore));
+    await waitFor(() => expect(tables()).toBeGreaterThan(tablesBefore));
+  });
+
   it("renders every tile of a saved dashboard equal to independent SQL-equivalent server results", async () => {
     const data: DashboardServerFixture = {
       orders: [{ id: 101, region: "north" }, { id: 102, region: "north" }, { id: 103, region: "south" }, { id: 104, region: "south" }],

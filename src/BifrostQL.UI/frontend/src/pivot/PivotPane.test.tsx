@@ -33,6 +33,17 @@ describe("PivotPane", () => {
     expect(screen.queryByText("5000.0000")).toBeNull();
   });
 
+  // 213cf469's sibling: nothing re-ran the pivot over data changed elsewhere.
+  it("re-runs the pivot on Refresh", async () => {
+    const live = fetcher();
+    render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await screen.findByText("12");
+    const pivots = () => live.query.mock.calls.filter(([q]) => String(q).includes("salesPivot(")).length;
+    expect(pivots()).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh pivot data" }));
+    await waitFor(() => expect(pivots()).toBe(2));
+  });
+
   it("debounces one server re-query when a field moves between wells", async () => {
     vi.useFakeTimers(); const live = fetcher();
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);

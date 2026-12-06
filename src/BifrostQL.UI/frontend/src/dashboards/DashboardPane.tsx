@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { ChartPreview } from "../charts/ChartPane";
 import { buildChartAggregateQuery, mapChartData, parseChartDefinition, type ChartData, type ChartDefinition } from "../charts/chart-model";
@@ -62,6 +62,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   const [definition, setDefinition] = useState<DashboardDefinition>(blankDashboard);
   const [name, setName] = useState("Untitled dashboard");
   const [editMode, setEditMode] = useState(true);
+  const [reloadToken, setReloadToken] = useState(0);
   const [error, setError] = useState<string | null>(null);
   // null until _dbSchema answers: new tiles are seeded from it, so the add
   // buttons stay disabled until then rather than minting a tile with table "".
@@ -126,19 +127,19 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   const move = (id: string, target: DashboardLayout) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, x: target.x, y: target.y } }));
   const resize = (id: string) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, w: Math.min(definition.grid.cols, tile.layout.w + 1), h: tile.layout.h + 1 } }));
 
-  return <section className="bifrost-dashboard-pane" aria-label="Dashboards">
+  return <DashboardReload.Provider value={reloadToken}><section className="bifrost-dashboard-pane" aria-label="Dashboards">
     <aside className="bifrost-dashboard-list"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => { setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); }}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => open(object)}>{object.name}</button>)}</aside>
     <main className="bifrost-dashboard-main"><div className="bifrost-dashboard-toolbar">{editMode
       ? <><label>Name <input aria-label="Dashboard name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save dashboard</button>{active && <button type="button" onClick={() => void rename()}>Rename dashboard</button>}{active && <button type="button" onClick={() => void removeDashboard()}>Delete dashboard</button>}</>
       : <h2 className="bifrost-dashboard-title">{name}</h2>}
-      <button type="button" aria-pressed={editMode} onClick={() => setEditMode((value) => !value)}>{editMode ? "View dashboard" : "Edit dashboard"}</button>{editMode && <><button type="button" disabled={!canAddTiles} onClick={() => addTile("chart")}>Add chart</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("count")}>Add count</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("table")}>Add table</button></>}</div>
+      <button type="button" aria-pressed={editMode} onClick={() => setEditMode((value) => !value)}>{editMode ? "View dashboard" : "Edit dashboard"}</button><button type="button" aria-label="Refresh dashboard data" title="Re-run every tile over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button>{editMode && <><button type="button" disabled={!canAddTiles} onClick={() => addTile("chart")}>Add chart</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("count")}>Add count</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("table")}>Add table</button></>}</div>
       {error && <p role="alert">{error}</p>}
       {editMode && schemaError && <p role="alert">Schema failed to load, so new tiles cannot be added: {schemaError}</p>}
       <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} aria-label="Dashboard tile grid">
         {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={savedById} schema={schema} fetcher={fetcher} editMode={editMode} savedCharts={savedCharts} onBindChart={bindChart} onMove={move} onResize={resize} onRemove={removeTile} onOpenTable={onOpenTable} />)}
       </div>
     </main>
-  </section>;
+  </section></DashboardReload.Provider>;
 }
 
 function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCharts, onBindChart, onMove, onResize, onRemove, onOpenTable }: { tile: DashboardTile; savedById: Map<string, SavedObject>; schema: readonly SchemaTable[] | null; fetcher: GraphQLFetcher; editMode: boolean; savedCharts: SavedObject[]; onBindChart: (id: string, ref: string) => void; onMove: (id: string, target: DashboardLayout) => void; onResize: (id: string) => void; onRemove: (id: string) => void; onOpenTable?: (table: string) => void }) {
@@ -154,8 +155,12 @@ function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCh
   </article>;
 }
 
+/** Bumped by the pane's Refresh: every tile re-runs its request. */
+const DashboardReload = createContext(0);
+
 function useTileRequest<T>(run: () => Promise<T>, refreshSeconds?: number): { value: T | null; error: string | null } {
   const [state, setState] = useState<{ value: T | null; error: string | null }>({ value: null, error: null });
+  const reloadToken = useContext(DashboardReload);
   useEffect(() => {
     let live = true;
     // Promise.resolve().then(run): a request builder that throws synchronously
@@ -164,7 +169,7 @@ function useTileRequest<T>(run: () => Promise<T>, refreshSeconds?: number): { va
     const request = () => { void Promise.resolve().then(run).then((value) => live && setState({ value, error: null })).catch((reason) => live && setState({ value: null, error: reason instanceof Error ? reason.message : String(reason) })); };
     request(); const timer = refreshSeconds ? window.setInterval(request, refreshSeconds * 1000) : undefined;
     return () => { live = false; if (timer) window.clearInterval(timer); };
-  }, [run, refreshSeconds]);
+  }, [run, refreshSeconds, reloadToken]);
   return state;
 }
 

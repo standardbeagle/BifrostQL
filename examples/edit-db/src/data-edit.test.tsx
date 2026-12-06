@@ -693,6 +693,35 @@ describe('DataEditDialog unresolvable-record guards', () => {
     expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument();
   });
 
+  // 213cf469's sibling: the record query kept its 5-minute cache after the
+  // dialog closed, so reopening the row seeded the form with the old values
+  // and Save sent them back over another client's change.
+  it('reads the row again when the dialog is reopened', async () => {
+    const table = compositeTable();
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    // The editor's own default (editor.tsx): rows stay fresh for 5 minutes.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } } });
+    const dialog = () => (
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="order_lines" editId="7::3" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>
+    );
+    const noteInput = (value: string) => () => {
+      if (!screen.getAllByTestId('mock-input').some((i) => (i as HTMLInputElement).value === value)) throw new Error(`no ${value} input`);
+    };
+    fetcherQuery.mockResolvedValue({ value: { data: [{ order_id: '7', line_id: '3', note: 'hello' }] } });
+    const first = render(dialog());
+    await waitFor(noteInput('hello'));
+    first.unmount();
+    // A real reopen comes after at least one macrotask (the user clicks again).
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    fetcherQuery.mockResolvedValue({ value: { data: [{ order_id: '7', line_id: '3', note: 'changed elsewhere' }] } });
+    render(dialog());
+    await waitFor(noteInput('changed elsewhere'));
+  });
+
   it('shows a failed load inside the dialog', async () => {
     fetcherQuery.mockRejectedValue(new Error('permission denied for order_lines'));
     renderDialog('7::3');

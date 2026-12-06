@@ -201,6 +201,10 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: stri
         queryKey: editorKey('editRecord', queryStr, pkEq.variables),
         queryFn: () => fetcher.query<{ value: { data: Record<string, unknown>[] } }>(queryStr, pkEq.variables),
         enabled: !!dataTable && !isInsert && pkEq.filterText !== "",
+        // Dropped when the dialog closes, so reopening a row always reads it
+        // again: a cached copy (5-minute staleTime) would seed the form with
+        // values another client has since changed, and Save sends every field.
+        gcTime: 0,
     });
 
     // `data` is undefined while the query is in flight and defined once it settles,

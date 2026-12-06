@@ -97,6 +97,20 @@ describe('runReport', () => {
     expect(screen.queryByText('5000.0000')).toBeNull();
   });
 
+  // 213cf469's sibling: the report ran once per definition, with no re-run.
+  it('reads the data again on Re-run', async () => {
+    const query = vi.fn(async (text: string) => {
+      if (text.includes('ordersAggregate')) return { band0: [], band1: [], grand: [{ _sum: { amount: 1 } }] };
+      return { orders: { total: 1, data: [{ region: 'east', owner: 'a', amount: 1 }] } };
+    });
+    render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
+    const detailReads = () => query.mock.calls.filter(([text]) => !String(text).includes('ordersAggregate')).length;
+    await screen.findByRole('button', { name: 'Re-run report' });
+    const before = detailReads();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-run report' }));
+    await waitFor(() => expect(detailReads()).toBeGreaterThan(before));
+  });
+
   it('renders configured header and footer title, timestamp, and page-number fields', async () => {
     const query = vi.fn(async (text: string) => {
       if (text.includes('ordersAggregate')) return {

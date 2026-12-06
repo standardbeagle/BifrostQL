@@ -40,6 +40,8 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   const [activePivot, setActivePivot] = useState<SavedObject | null>(null);
   const [result, setResult] = useState<PivotPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped by Refresh: the pivot re-runs over data changed elsewhere.
+  const [reloadToken, setReloadToken] = useState(0);
   const savedQueries = useMemo(() => saved.flatMap((object) => {
     const parsed = parseQueryDefinition(object.definition);
     return object.type === PIVOT_SAVED_OBJECT_TYPE && parsed ? [{ object, definition: parsed }] : [];
@@ -74,7 +76,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
       } catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)); }
     }, 250);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [fetcher, active, ready]);
+  }, [fetcher, active, ready, reloadToken]);
 
   const update = (patch: Partial<PivotDefinition>) => setDefinition((current) => ({ ...current, ...patch }));
   const chooseTable = (table: string) => update({ source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "" });
@@ -98,7 +100,8 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   return <section className="bifrost-pivot-pane" aria-label="Pivot panel">
     <header><h2>Pivot</h2><label>Table <select aria-label="Pivot table" value={active?.source.table ?? definition.source.table} onChange={(event) => chooseTable(event.target.value)}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{humanizeTableName(table.graphQlName)}</option>)}</select></label>
       <label>Source <select aria-label="Pivot source kind" value={sourceKind} onChange={(event) => update({ source: { ...definition.source, kind: event.target.value as "table" | "saved-query" } })}><option value="table">Table</option><option value="saved-query">Saved query</option></select></label>
-      {sourceKind === "saved-query" && <label>Saved query <select aria-label="Pivot saved query" value={definition.source.savedQueryRef ?? ""} onChange={(event) => update({ source: { ...definition.source, savedQueryRef: event.target.value } })}><option value="">Choose a saved query</option>{savedQueries.map(({ object }) => <option value={object.id} key={object.id}>{object.name}</option>)}</select></label>}</header>
+      {sourceKind === "saved-query" && <label>Saved query <select aria-label="Pivot saved query" value={definition.source.savedQueryRef ?? ""} onChange={(event) => update({ source: { ...definition.source, savedQueryRef: event.target.value } })}><option value="">Choose a saved query</option>{savedQueries.map(({ object }) => <option value={object.id} key={object.id}>{object.name}</option>)}</select></label>}
+      <button type="button" aria-label="Refresh pivot data" title="Re-run the pivot over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button></header>
     <p className="bifrost-pivot-field-list" aria-label="Pivot fields">Drag a schema field into a well: {fields.map((field) => <button key={field.graphQlName} type="button" draggable onDragStart={(event) => event.dataTransfer.setData("text/plain", field.graphQlName)}>{field.graphQlName}</button>)}</p>
     <div className="bifrost-pivot-wells"><RowsWell fields={fields} values={definition.rowKeys} onAdd={addRow} onRemove={removeRow} /><FieldWell label="Columns" fields={fields} value={definition.pivotColumn} onChange={(pivotColumn) => update({ pivotColumn, rowKeys: definition.rowKeys.filter((key) => key !== pivotColumn) })} /><ValueWell fields={fields} value={definition.valueColumn} aggregate={definition.aggregate} onColumn={(valueColumn) => update({ valueColumn })} onAggregate={(aggregate) => update({ aggregate })} /></div>
     <div className="bifrost-pivot-save"><label>Pivot name <input aria-label="Pivot name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save pivot</button><label>Open saved pivot <select aria-label="Open saved pivot" defaultValue="" onChange={(event) => load(event.target.value)}><option value="">Open a saved pivot</option>{saved.filter((item) => openPivot(item) !== null).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{result && <button type="button" onClick={() => void exportMatrix()}>Export CSV</button>}</div>

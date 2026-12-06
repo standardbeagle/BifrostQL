@@ -17,7 +17,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFetcher } from '../common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from '../lib/query-keys';
-import { invalidateAfterTableWrite } from '../lib/invalidate';
+import { invalidateAfterTableWrite, refreshTableData } from '../lib/invalidate';
 import { useSchema } from '../hooks/useSchema';
 import { useTableMutation } from '../hooks/useTableMutation';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
@@ -463,6 +463,9 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
         <span className={classes.position} aria-label="Record position">{isNew ? 'New record' : positionText}</span>
         <button type="button" className={classes.btn} onClick={() => navigate('next')} disabled={isNew || !canNavigate(navPosition, total, 'next')} aria-label="Next record">▶</button>
         <button type="button" className={classes.btn} onClick={() => navigate('last')} disabled={isNew || !canNavigate(navPosition, total, 'last')} aria-label="Last record">⏭</button>
+        {/* Re-reads the record and its subforms after a change made elsewhere;
+            unsaved edits in the draft are kept (the dirty guard). */}
+        <button type="button" className={classes.btn} onClick={() => refreshTableData(queryClient, cacheScope, table.name)} disabled={isNew} aria-label="Refresh record" title="Refresh record">⟳</button>
         <span className={classes.spacer} />
         <input
           className={classes.jump}

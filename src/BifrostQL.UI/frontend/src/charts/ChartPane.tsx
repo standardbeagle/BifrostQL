@@ -22,6 +22,8 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   const [activeChart, setActiveChart] = useState<SavedObject | null>(null);
   const [data, setData] = useState<ChartData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped by Refresh: the chart re-runs its aggregate over data changed elsewhere.
+  const [reloadToken, setReloadToken] = useState(0);
   const columns = useMemo(() => definition.dimensions, [definition.dimensions]);
   const selectedTable = tables.find((table) => table.graphQlName === definition.source.table);
   // These are the field names declared by MetadataSchemaGenerator's _dbSchema
@@ -46,7 +48,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
       if (live) setData(mapChartData(result[`${definition.source.table}Aggregate`] ?? [], definition));
     }).catch((reason) => live && setError(reason instanceof Error ? reason.message : String(reason)));
     return () => { live = false; };
-  }, [fetcher, definition]);
+  }, [fetcher, definition, reloadToken]);
   const update = (patch: Partial<ChartDefinition>) => setDefinition((value) => ({ ...value, ...patch }));
   const addMeasure = () => update({ measures: [...definition.measures, { op: "count" }] });
   const save = async () => {
@@ -66,7 +68,8 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
       <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [e.target.value, ...columns.slice(1)] : [] })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select></label>
       {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={columns[1] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [columns[0] ?? "", e.target.value] : columns.slice(0, 1) })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select></label>}
       <label>Type <select aria-label="Chart type" value={definition.chartType} onChange={(e) => update({ chartType: e.target.value as ChartType })}><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option><option value="area">Area</option><option value="sankey">Sankey</option></select></label>
-      <button type="button" onClick={addMeasure}>Add measure</button></header>
+      <button type="button" onClick={addMeasure}>Add measure</button>
+      <button type="button" aria-label="Refresh chart data" title="Re-run the aggregate over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button></header>
     <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => { setDefinition(emptyDefinition("")); setChartName("Untitled chart"); setActiveChart(null); }}>New chart</button><label>Open saved chart <select aria-label="Open saved chart" defaultValue="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
     <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} measure={measure} columns={selectedTable?.columns ?? []} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} />)}</div>
     {error && <p role="alert">{error}</p>}

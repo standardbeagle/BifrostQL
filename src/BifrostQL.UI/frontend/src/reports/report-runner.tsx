@@ -180,6 +180,8 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  // Bumped by Re-run: the report reads the current data again.
+  const [reloadToken, setReloadToken] = useState(0);
   const exportCsv = async () => {
     setExporting(true);
     setExportStatus(null);
@@ -202,7 +204,7 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
       .then((result) => { if (!cancelled) setData(result); })
       .catch((reason) => { if (!cancelled) setError(String(reason)); });
     return () => { cancelled = true; controller.abort(); };
-  }, [fetcher, definition]);
+  }, [fetcher, definition, reloadToken]);
   if (error) return <div role="alert">{error}</div>;
   if (!data) return <div>Running report…</div>;
   const bands = definition.groupBands ?? [];
@@ -226,7 +228,7 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   }
   if (previous) for (let depth = bands.length - 1; depth >= 0; depth--) body.push(subtotal(previous, depth));
   return <section className="bifrost-report">
-    <header className="bifrost-report__page-header"><ReportPageFields fields={definition.pageHeader} now={now} heading /><button type="button" onClick={() => window.print()}>Print</button><button type="button" disabled={exporting} onClick={() => void exportCsv()}>Export CSV</button>{exportStatus && <span role="status">{exportStatus}</span>}</header>
+    <header className="bifrost-report__page-header"><ReportPageFields fields={definition.pageHeader} now={now} heading /><button type="button" onClick={() => window.print()}>Print</button><button type="button" aria-label="Re-run report" title="Re-run the report over the current data" onClick={() => { setData(null); setError(null); setReloadToken((token) => token + 1); }}>Re-run</button><button type="button" disabled={exporting} onClick={() => void exportCsv()}>Export CSV</button>{exportStatus && <span role="status">{exportStatus}</span>}</header>
     <table><thead><tr>{definition.columns.map((column) => <th key={column.column}>{column.label ?? column.column}</th>)}</tr></thead><tbody>
       {body}
     </tbody></table>

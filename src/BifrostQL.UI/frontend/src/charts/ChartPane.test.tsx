@@ -37,6 +37,18 @@ describe("ChartPane", () => {
     expect(screen.getByRole("option", { name: "amount" })).toBeTruthy();
   });
 
+  // 213cf469's sibling: the chart ran its aggregate once per definition, so a
+  // change made elsewhere never reached it without editing the chart.
+  it("re-runs the aggregate on Refresh", async () => {
+    const liveFetcher = fetcher();
+    render(<ChartPane fetcher={liveFetcher as never} initialDefinition={initial} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    const aggregateCalls = () => liveFetcher.query.mock.calls.filter(([q]) => String(q).includes("Aggregate")).length;
+    await waitFor(() => expect(aggregateCalls()).toBe(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh chart data" }));
+    await waitFor(() => expect(aggregateCalls()).toBe(2));
+  });
+
   it("shows the flow-to picker only for sankey, groups by both dimensions, and renders the sankey", async () => {
     const liveFetcher = {
       query: vi.fn((query: string) => Promise.resolve(query.includes("ChartSchema")

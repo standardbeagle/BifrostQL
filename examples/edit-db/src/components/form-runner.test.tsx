@@ -241,6 +241,21 @@ describe('FormRunnerView — single PK', () => {
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada King'));
   });
 
+  // 213cf469's sibling: the form runner reads a record once and caches it for
+  // minutes; a change made elsewhere needs a way onto the screen.
+  it('shows a change made by another client after Refresh record, and not before', async () => {
+    const db = makeDb(usersTable, [{ id: 1, name: 'Ada', active: true }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: usersTable, definition: usersDef }), { wrapper });
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada'));
+
+    db.getRows()[0].name = 'Ada King';
+    expect(screen.getByLabelText('Name')).toHaveValue('Ada');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh record' }));
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada King'));
+  });
+
   it('re-seeds from the server when navigating to another row with edits pending', async () => {
     // The dirty guard must not outlive the row it protects: moving to a
     // different record has to show that record, not the abandoned draft.

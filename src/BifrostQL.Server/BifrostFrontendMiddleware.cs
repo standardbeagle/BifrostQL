@@ -81,6 +81,14 @@ namespace BifrostQL.Server
                 return;
             }
 
+            // The Idempotency-Key header, read as the GraphQL HTTP mount reads it: one value or
+            // none, carried to the engine's single operation-id slot (OperationIdConfig.Carry).
+            if (!OperationIdHeader.TryRead(context.Request, out var operationId))
+            {
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, OperationIdHeader.MultipleValuesMessage);
+                return;
+            }
+
             // The same funnel covers the body parse: a malformed body maps to a 400 with a
             // GraphQL-shaped error, never an exception escaping to the host (M13).
             BifrostRequest? bifrostRequest;
@@ -117,6 +125,7 @@ namespace BifrostQL.Server
                 // identity rule impossible here.
                 UserContext = identityContext,
                 WireContext = bifrostRequest.UserContext,
+                OperationId = operationId,
                 RequestServices = context.RequestServices,
                 CancellationToken = context.RequestAborted,
             };

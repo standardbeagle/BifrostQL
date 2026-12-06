@@ -72,15 +72,42 @@ namespace BifrostQL.Server
             };
 
             if (result.Errors.Count > 0)
-            {
-                var errors = new ExecutionErrors();
-                foreach (var error in result.Errors)
-                    errors.Add(new ExecutionError(error.Message));
-                executionResult.Errors = errors;
-            }
+                executionResult.Errors = BifrostResultErrors.ToExecutionErrors(result.Errors);
 
             await _serializer.WriteAsync(output, executionResult, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Turns the engine's <see cref="BifrostResultError"/>s back into GraphQL errors for a wire that
+    /// writes the GraphQL JSON shape (<see cref="GraphQLFrontend"/>, the binary WebSocket's
+    /// payload), keeping what the GraphQL HTTP mount's body carries: the message, the path, and the
+    /// code as <c>extensions.code</c>, so a client tells a refusal it must act on
+    /// (<c>OPERATION_ID_REUSED</c>, <c>ACCESS_DENIED</c>) from a fault on whichever wire it uses.
+    /// </summary>
+    internal static class BifrostResultErrors
+    {
+        public static ExecutionErrors ToExecutionErrors(IReadOnlyList<BifrostResultError> errors)
+        {
+            var mapped = new ExecutionErrors();
+            foreach (var error in errors)
+            {
+                var executionError = new ExecutionError(error.Message);
+                if (CodeOf(error) is { Length: > 0 } code)
+                    executionError.Code = code;
+                if (error.Path is { Count: > 0 } path)
+                    executionError.Path = path;
+                mapped.Add(executionError);
+            }
+            return mapped;
+        }
+
+        /// <summary>The error's GraphQL code (<see cref="BifrostEngine.CodeExtension"/>), or null.</summary>
+        public static string? CodeOf(BifrostResultError error)
+            => error.Extensions is not null
+                && error.Extensions.TryGetValue(BifrostEngine.CodeExtension, out var code)
+                    ? code as string
+                    : null;
     }
 
     /// <summary>
@@ -155,6 +182,10 @@ namespace BifrostQL.Server
             // IHttpContextAccessor the HTTP path uses.
             var httpContext = services.GetService<IHttpContextAccessor>()?.HttpContext;
             var userContext = request.UserContext;
+            // The operation id comes from the request wire only, through the same slot the HTTP
+            // mount fills from Idempotency-Key, so replay and the OPERATION_ID_* refusals are the
+            // same on every transport this engine serves.
+            BifrostQL.Core.Modules.OperationId.OperationIdConfig.Carry(userContext, request.OperationId);
             // Every message on a binary socket carries the upgrade request's TraceIdentifier, so
             // each execution gets its own correlation id rather than the socket's.
             var (setup, error) = await BifrostExecutionPipeline.PrepareAsync(

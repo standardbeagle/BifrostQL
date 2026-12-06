@@ -33,10 +33,29 @@ namespace BifrostQL.Core.Modules.OperationId
         public const string Header = "Idempotency-Key";
 
         /// <summary>
-        /// The user-context key the GraphQL HTTP mount writes the <see cref="Header"/> value to.
-        /// The mount sets or removes it on every request, so no identity claim can supply it.
+        /// The user-context key a request's operation id is written to: the <see cref="Header"/>
+        /// value on the GraphQL HTTP mounts, the envelope's operation id on the binary WebSocket.
+        /// Every front door sets or removes it on every request through <see cref="Carry"/>, so no
+        /// identity claim can supply it.
         /// </summary>
         public const string UserContextKey = "bifrost:operation-id";
+
+        /// <summary>
+        /// Puts the operation id a request's wire carried into <paramref name="userContext"/>, the
+        /// one slot the mutation resolvers read it from, after removing whatever the slot held:
+        /// <paramref name="operationId"/> null means the request carried none. Every front door
+        /// that runs GraphQL calls this once per request, after the identity projection, so the
+        /// slot is filled from the request wire alone and replay and refusal behave the same on
+        /// each. The value is validated (blank, longer than <see cref="MaxLength"/>) where it is
+        /// read, as for the <see cref="Argument"/> argument.
+        /// </summary>
+        public static void Carry(IDictionary<string, object?> userContext, string? operationId)
+        {
+            ArgumentNullException.ThrowIfNull(userContext);
+            userContext.Remove(UserContextKey);
+            if (operationId is not null)
+                userContext[UserContextKey] = operationId;
+        }
 
         /// <summary>The longest id accepted, in characters.</summary>
         public const int MaxLength = 200;

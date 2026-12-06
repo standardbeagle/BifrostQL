@@ -47,6 +47,16 @@ namespace BifrostQL.Core.Resolvers
         public IDictionary<string, object?>? WireContext { get; init; }
 
         /// <summary>
+        /// The caller's operation id for the request's writes, as the wire carried it (the HTTP
+        /// <c>Idempotency-Key</c> header, the binary envelope's operation id), or null for none.
+        /// The engine puts it in the one user-context slot the mutation resolvers read, so a
+        /// retried write with the same id replays its recorded result instead of running twice,
+        /// exactly as on the GraphQL HTTP mount. An id under that slot in
+        /// <see cref="UserContext"/> or <see cref="WireContext"/> is ignored.
+        /// </summary>
+        public string? OperationId { get; init; }
+
+        /// <summary>
         /// DI service provider scoped to the current request.
         /// </summary>
         public IServiceProvider? RequestServices { get; init; }

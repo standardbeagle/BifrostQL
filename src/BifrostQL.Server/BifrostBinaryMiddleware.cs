@@ -1362,6 +1362,12 @@ namespace BifrostQL.Server
                 var bifrostRequest = new BifrostRequest
                 {
                     Query = request.Query,
+                    // The HTTP body's operationName and Idempotency-Key header, from the envelope's
+                    // own fields (16 and 15). The operation id never comes from the upgrade
+                    // request's headers, which every message on the socket shares: one key there
+                    // would answer every later write with the first one's recorded result.
+                    OperationName = request.OperationName.Length > 0 ? request.OperationName : null,
+                    OperationId = request.OperationId,
                     Variables = variables,
                     UserContext = userContext,
                     RequestServices = services,
@@ -1409,11 +1415,7 @@ namespace BifrostQL.Server
             return response;
         }
 
-        private static string? CodeOf(BifrostResultError error)
-            => error.Extensions is not null
-                && error.Extensions.TryGetValue(BifrostEngine.CodeExtension, out var code)
-                    ? code as string
-                    : null;
+        private static string? CodeOf(BifrostResultError error) => BifrostResultErrors.CodeOf(error);
 
         /// <summary>
         /// Serializes the execution result's data into the binary Payload using the same
@@ -1437,20 +1439,10 @@ namespace BifrostQL.Server
 
             // Executed must be true or the GraphQL serializer omits the "data" field entirely.
             var executionResult = new ExecutionResult { Data = result.Data, Executed = true };
+            // The code and path ride along, so the payload's errors carry the same
+            // extensions.code as the envelope's ErrorCodes, and the same path as the HTTP body.
             if (result.Errors.Count > 0)
-            {
-                var errors = new ExecutionErrors();
-                foreach (var error in result.Errors)
-                {
-                    // The code rides along, so the payload's errors carry the same
-                    // extensions.code as the envelope's ErrorCodes and the HTTP body.
-                    var executionError = new ExecutionError(error.Message);
-                    if (CodeOf(error) is { Length: > 0 } code)
-                        executionError.Code = code;
-                    errors.Add(executionError);
-                }
-                executionResult.Errors = errors;
-            }
+                executionResult.Errors = BifrostResultErrors.ToExecutionErrors(result.Errors);
 
             using var buffer = new PooledBufferStream();
             await serializer.WriteAsync(buffer, executionResult, cancellationToken);

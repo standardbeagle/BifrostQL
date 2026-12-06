@@ -81,17 +81,12 @@ namespace BifrostQL.Server
 
             // The Idempotency-Key header reaches the resolvers only through this one key, which
             // is overwritten or removed on every request so no identity claim can supply it.
-            userContext.Remove(OperationIdConfig.UserContextKey);
-            if (context.Request.Headers.TryGetValue(OperationIdConfig.Header, out var operationIds))
+            if (!OperationIdHeader.TryRead(context.Request, out var operationId))
             {
-                if (operationIds.Count != 1)
-                {
-                    await WriteErrorAsync(context, StatusCodes.Status400BadRequest,
-                        "The Idempotency-Key header must carry exactly one value.");
-                    return;
-                }
-                userContext[OperationIdConfig.UserContextKey] = operationIds[0];
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, OperationIdHeader.MultipleValuesMessage);
+                return;
             }
+            OperationIdConfig.Carry(userContext, operationId);
 
             var options = new ExecutionOptions
             {

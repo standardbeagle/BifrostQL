@@ -161,6 +161,52 @@ namespace BifrostQL.Server.Test
             bytes.Should().NotContain((byte)((14 << 3) | 2));
         }
 
+        /// <summary>
+        /// The operation id travels as field 15 (the binary twin of the HTTP Idempotency-Key
+        /// header). The raw bytes pin the field number the JS client encodes by number.
+        /// </summary>
+        [Fact]
+        public void OperationId_IsField15()
+        {
+            var bytes = new BifrostMessage { Type = BifrostMessageType.Mutation, Query = "mutation { x }", OperationId = "op-1" }.ToBytes();
+
+            BifrostMessage.FromBytes(bytes).OperationId.Should().Be("op-1");
+            var id = Encoding.UTF8.GetBytes("op-1");
+            var expected = new byte[] { (15 << 3) | 2, (byte)id.Length }.Concat(id).ToArray();
+            Convert.ToHexString(bytes).Should().Contain(Convert.ToHexString(expected));
+        }
+
+        /// <summary>
+        /// An empty operation id is written and read back as empty, never as "none": HTTP refuses
+        /// an empty Idempotency-Key as a blank id, and the binary wire must reach the same refusal
+        /// rather than run the write unrecorded. Paired control: no id writes no field 15.
+        /// </summary>
+        [Fact]
+        public void EmptyOperationId_KeepsItsPresence_AndNoneWritesNoField15()
+        {
+            var empty = new BifrostMessage { Type = BifrostMessageType.Mutation, OperationId = "" }.ToBytes();
+            BifrostMessage.FromBytes(empty).OperationId.Should().Be("");
+            Convert.ToHexString(empty).Should().Contain(Convert.ToHexString(new byte[] { (15 << 3) | 2, 0 }));
+
+            var none = new BifrostMessage { Type = BifrostMessageType.Mutation }.ToBytes();
+            BifrostMessage.FromBytes(none).OperationId.Should().BeNull();
+            none.Should().NotContain((byte)((15 << 3) | 2));
+        }
+
+        /// <summary>
+        /// The operation name travels as field 16 (the HTTP body's operationName); its tag is a
+        /// two-byte varint (130 = 0x82 0x01).
+        /// </summary>
+        [Fact]
+        public void OperationName_IsField16()
+        {
+            var bytes = new BifrostMessage { Query = "query A { a } query B { b }", OperationName = "B" }.ToBytes();
+
+            BifrostMessage.FromBytes(bytes).OperationName.Should().Be("B");
+            Convert.ToHexString(bytes).Should().Contain(Convert.ToHexString(new byte[] { 0x82, 0x01, 1, (byte)'B' }));
+            new BifrostMessage { Query = "{ a }" }.ToBytes().Should().NotContain((byte)0x82);
+        }
+
         [Fact]
         public void LargeRequestId_RoundTrips()
         {

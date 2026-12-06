@@ -14,6 +14,8 @@ const session = vi.hoisted(() => ({
   loadSession: vi.fn<() => ConnectionInfo | null>(() => null),
   saveSession: vi.fn(),
 }));
+// Every `uiPath` an editor mount was given, in mount order.
+const editorMounts = vi.hoisted(() => ({ uiPaths: [] as Array<string | undefined> }));
 vi.mock('./connection/session', () => session);
 
 
@@ -28,8 +30,9 @@ vi.mock('@standardbeagle/edit-db', async (importOriginal) => {
   const React = await import('react');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
-    default: ({ fetcher }: { fetcher?: { query: (q: string) => Promise<unknown> } }) => {
+    default: ({ fetcher, uiPath }: { fetcher?: { query: (q: string) => Promise<unknown> }; uiPath?: string }) => {
       React.useEffect(() => {
+        editorMounts.uiPaths.push(uiPath);
         void fetcher?.query('{ _dbSchema { dbName } }').catch(() => undefined);
         // Mount-only, matching the editor's per-mount schema query.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -84,6 +87,8 @@ function installFetch(): string[] {
 }
 
 beforeEach(() => {
+  editorMounts.uiPaths.length = 0;
+  window.history.replaceState(null, '', '/');
   session.loadSession.mockClear();
   session.loadSession.mockReturnValue(null);
   window.localStorage.clear();
@@ -107,6 +112,36 @@ describe('App session restore', () => {
     fireEvent.click(screen.getByTestId('connect-card'));
 
     expect(session.loadSession.mock.calls.length).toBe(afterMount);
+  });
+});
+
+/**
+ * The editor's route was seeded with a literal '/', so a window opened on a
+ * table's URL (a deep link, or a reload after `onLocate` had written the route
+ * to the address bar) landed on the start page of the restored session instead.
+ * The control pins the start page for a bare origin, so the deep-link fact
+ * cannot pass by the editor receiving the same path either way.
+ */
+describe('App deep links', () => {
+  it('opens the restored session on the table route in the address bar', async () => {
+    window.history.replaceState(null, '', '/tblItem?cf=abc');
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch();
+
+    render(<App />);
+
+    await waitFor(() => expect(editorMounts.uiPaths.length).toBeGreaterThan(0));
+    expect(editorMounts.uiPaths[0]).toBe('/tblItem?cf=abc');
+  });
+
+  it('opens on the start page when the address bar names no route', async () => {
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch();
+
+    render(<App />);
+
+    await waitFor(() => expect(editorMounts.uiPaths.length).toBeGreaterThan(0));
+    expect(editorMounts.uiPaths[0]).toBe('/');
   });
 });
 

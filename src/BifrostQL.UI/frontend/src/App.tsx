@@ -42,6 +42,12 @@ import './app.css';
 
 type AppView = 'welcome' | 'quickstart' | 'provider-select' | 'connect' | 'editor' | 'about';
 
+/** The editor route the window was opened on: the address bar's path and query. */
+function initialEditorPath(): string {
+  const { pathname, search } = window.location;
+  return `${pathname || '/'}${search}`;
+}
+
 export default function App() {
   // Lazy initializer, not a render-body call: loadSession() parses, sanitizes
   // and WRITES BACK to sessionStorage, and returns a fresh object each time.
@@ -139,7 +145,13 @@ export default function App() {
   // So the shell feeds the route in as a prop and remounts the editor to make
   // PathProvider re-seed; the token is separate from `editorKey` so a profile
   // or transport change still remounts independently.
-  const [editorPath, setEditorPath] = useState('/');
+  //
+  // Seeded from the address bar, not '/': the window opens on whatever URL the
+  // user (or a link) asked for, and `onLocate` below keeps that URL on the
+  // editor's route, so a reload or a deep link to `/<table>` must land there
+  // rather than on the start page. The server falls back to index.html for
+  // every unknown path, so any route reaches this.
+  const [editorPath, setEditorPath] = useState(initialEditorPath);
   const [editorRouteToken, setEditorRouteToken] = useState(0);
 
   const handleOpenTableView = useCallback((tableName: string, filters?: ChartDrillFilter[]) => {

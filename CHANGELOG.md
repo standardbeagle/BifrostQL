@@ -64,6 +64,7 @@ On `main` after v0.4.40; not yet on NuGet.
 
 - **Closing the desktop UI's table sidebar no longer blanks the grid.** On a narrow window (below 768 px, where the sidebar toggle shows), closing the sidebar set the table list to `display: none`, which took it out of the layout grid; the data panel then moved into the sidebar's zero-width column and disappeared. The closed sidebar now keeps its empty column.
 - **The desktop editor no longer asks to discard a form whose edits were put back.** Closing the edit dialog prompted "Discard unsaved changes?" whenever any field had been touched, even after it was typed back to the loaded value. It now prompts only while a value differs from the record.
+- **The desktop UI opens on the table a URL names.** The shell seeded the editor's route with `/` whatever the address bar held, so a deep link to `/<table>` (or a reload, after the editor had written its route to the address bar) landed on the start page of the restored session. The editor now starts on the address bar's path and query, so `/<table>?cf=…` opens that grid with its filters.
 
 ## 0.4.40 — 2026-12-05 (react at par with edit-db, typed gRPC, binary error codes)
 

@@ -428,7 +428,24 @@ export class Stage {
         if (this.routes[u.pathname]) {
           // A demo's own page (e.g. a schema view), served beside the frame.
           const r = await this.routes[u.pathname](u);
-          res.writeHead(200, {'Content-Type': r.type || 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+          const type = r.type || 'text/html; charset=utf-8';
+          // A binary body (a clip) answers byte ranges: Chromium seeks a
+          // <video> only when the server does, and resets to 0 otherwise.
+          if (Buffer.isBuffer(r.body)) {
+            const size = r.body.length;
+            const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+            if (m && (m[1] || m[2])) {
+              const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+              const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+              if (start >= size || start > end) { res.writeHead(416, {'Content-Range': `bytes */${size}`}); return res.end(); }
+              res.writeHead(206, {'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${size}`,
+                'Content-Length': end - start + 1, 'Cache-Control': 'no-store'});
+              return res.end(r.body.subarray(start, end + 1));
+            }
+            res.writeHead(200, {'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': size, 'Cache-Control': 'no-store'});
+            return res.end(r.body);
+          }
+          res.writeHead(200, {'Content-Type': type, 'Cache-Control': 'no-store'});
           return res.end(r.body);
         }
         if (u.pathname === '/__stage/log') {

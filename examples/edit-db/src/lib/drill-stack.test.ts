@@ -4,8 +4,12 @@ import {
     pushDrillFrame,
     popDrillFramesTo,
     buildDrillCrumbs,
+    selectedRowAtLevel,
+    rowIdentityText,
+    type DrillTableInfo,
     type DrillFrame,
 } from './drill-stack';
+import { encodeRouteParts } from './row-id';
 
 const frame = (overrides: Partial<DrillFrame> = {}): DrillFrame => ({
     tableName: 'orders',
@@ -117,7 +121,7 @@ describe('buildDrillCrumbs', () => {
         lineItems: 'Line Items',
         categories: 'Categories',
     };
-    const lookup = (name: string) => labels[name];
+    const lookup = (name: string) => (labels[name] ? { label: labels[name] } : undefined);
 
     it('returns only the root crumb for an empty stack', () => {
         const crumbs = buildDrillCrumbs('customers', [], lookup);
@@ -160,5 +164,62 @@ describe('buildDrillCrumbs', () => {
         const stack: DrillFrame[] = [frame({ filterTable: undefined, filterId: undefined, filterColumn: undefined })];
         const crumbs = buildDrillCrumbs('customers', stack, lookup);
         expect(crumbs[1].detail).toBeUndefined();
+    });
+
+    // #91: an FK drill opens one row of its own table. Its id is that table's key,
+    // so the crumb must not pair it with the level it was drilled from.
+    it('pairs an FK drill id with the drilled table, not the level it came from', () => {
+        const stack: DrillFrame[] = [frame({ tableName: 'customers', filterTable: undefined, filterId: '1151', filterColumn: undefined })];
+        const crumbs = buildDrillCrumbs('orders', stack, lookup);
+        expect(crumbs[1].label).toBe('Customers');
+        expect(crumbs[1].detail).toBe('#1151');
+        expect(crumbs.map((c) => c.detail ?? '').join(' ')).not.toContain('Orders');
+    });
+
+    it('shows every column of a composite parent key', () => {
+        const info: Record<string, DrillTableInfo> = {
+            orderLines: {
+                label: 'Order Lines',
+                primaryKeys: ['order_id', 'line_no'],
+                columns: [{ name: 'order_id', label: 'Order' }, { name: 'line_no', label: 'Line' }],
+            },
+            shipments: { label: 'Shipments' },
+        };
+        const stack: DrillFrame[] = [frame({ tableName: 'shipments', filterTable: 'orderLines', filterId: encodeRouteParts(['7', 'a::b']) })];
+        const crumbs = buildDrillCrumbs('orderLines', stack, (n) => info[n]);
+        expect(crumbs[1].detail).toBe('from Order Lines #(Order 7, Line a::b)');
+    });
+});
+
+describe('selectedRowAtLevel', () => {
+    it('is the parent row a child drill below the level is scoped to', () => {
+        const stack: DrillFrame[] = [frame({ tableName: 'orders', filterTable: 'customers', filterId: '1151', filterColumn: 'customer_id' })];
+        expect(selectedRowAtLevel('customers', stack, -1)).toBe('1151');
+    });
+
+    // #91: the collapsed orders level showed "Order Hdr #1151" from the customer
+    // FK drill below it.
+    it('is unknown when the next level is an FK drill into another table', () => {
+        const stack: DrillFrame[] = [frame({ tableName: 'customers', filterTable: undefined, filterId: '1151', filterColumn: undefined })];
+        expect(selectedRowAtLevel('orders', stack, -1)).toBeUndefined();
+    });
+
+    it('follows stack levels, not only the main grid', () => {
+        const stack: DrillFrame[] = [
+            frame({ tableName: 'orders', filterTable: 'customers', filterId: '1', filterColumn: 'customer_id' }),
+            frame({ tableName: 'lineItems', filterTable: 'orders', filterId: '7', filterColumn: 'order_id' }),
+        ];
+        expect(selectedRowAtLevel('customers', stack, 0)).toBe('7');
+        expect(selectedRowAtLevel('customers', stack, 1)).toBeUndefined();
+    });
+});
+
+describe('rowIdentityText', () => {
+    it('decodes a single-column route id', () => {
+        expect(rowIdentityText(encodeRouteParts(['a/b c']), { label: 'X', primaryKeys: ['id'] })).toBe('#a/b c');
+    });
+
+    it('shows a composite id that does not match the key count as it is', () => {
+        expect(rowIdentityText('7', { label: 'X', primaryKeys: ['a', 'b'] })).toBe('#7');
     });
 });

@@ -13,6 +13,8 @@ import {
     pushDrillFrame,
     popDrillFramesTo,
     buildDrillCrumbs,
+    rowIdentityText,
+    selectedRowAtLevel,
     type DrillFrame,
 } from './lib/drill-stack';
 import { detailTabs } from './lib/m2m';
@@ -94,7 +96,7 @@ export function DataPanel() {
     const crumbs = useMemo(
         () => buildDrillCrumbs(tableName ?? '', openColumns, (name) => {
             if (!data) return undefined;
-            return getTable(data, name)?.label;
+            return getTable(data, name);
         }),
         [tableName, openColumns, data]
     );
@@ -190,6 +192,14 @@ export function DataPanel() {
     // drilled into the next generation) unless the user re-expands them.
     const lastIndex = openColumns.length - 1;
     const isExpanded = (key: number, active: boolean) => active || expandedLevels.has(key);
+    // The chip of a collapsed level names that level's own row, decoded against
+    // that level's own key columns (#91).
+    const selectedRowText = (level: number): string | undefined => {
+        const rowId = selectedRowAtLevel(tableName, openColumns, level);
+        if (!rowId) return undefined;
+        const levelTable = level < 0 ? table : getTable(data!, openColumns[level].tableName);
+        return rowIdentityText(rowId, levelTable);
+    };
 
     return (
         <div className="flex flex-col flex-1 min-h-0">
@@ -201,7 +211,7 @@ export function DataPanel() {
             <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-0.5 p-0.5">
                 <StackLevel
                     title={table.label}
-                    selectedRowId={openColumns[0]?.filterId}
+                    selectedRow={selectedRowText(-1)}
                     expanded={isExpanded(-1, false)}
                     active={false}
                     onToggle={() => toggleLevel(-1)}
@@ -218,7 +228,7 @@ export function DataPanel() {
                             // middle frame doesn't remount/refetch every deeper frame.
                             key={`${col.tableName}|${col.filterTable ?? ''}|${col.filterId ?? ''}|${col.filterColumn ?? ''}`}
                             title={getTable(data!, col.tableName)?.label ?? col.tableName}
-                            selectedRowId={openColumns[index + 1]?.filterId}
+                            selectedRow={selectedRowText(index)}
                             expanded={isExpanded(index, active)}
                             active={active}
                             onToggle={() => toggleLevel(index)}
@@ -284,9 +294,9 @@ function DrillBreadcrumb({ crumbs, onCrumbClick, activeIndex }: DrillBreadcrumbP
 interface StackLevelProps {
     /** Table label shown in the level header. */
     title: string;
-    /** Id of this level's selected row (the row drilled into the next level);
-     *  shown as a chip when collapsed. */
-    selectedRowId?: string;
+    /** This level's selected row (the row drilled into the next level) as
+     *  display text; shown as a chip when collapsed. */
+    selectedRow?: string;
     /** Expanded → full grid; collapsed → header-only summary. */
     expanded: boolean;
     /** The deepest level — always expanded, badged "active". */
@@ -303,7 +313,7 @@ interface StackLevelProps {
  * selected-row chip, close) plus the grid when expanded. Collapsed it shrinks to
  * the header so deep stacks stay navigable under one outer scrollbar.
  */
-function StackLevel({ title, selectedRowId, expanded, active, onToggle, onClose, onRef, children }: StackLevelProps) {
+function StackLevel({ title, selectedRow, expanded, active, onToggle, onClose, onRef, children }: StackLevelProps) {
     return (
         <div ref={onRef} className="shrink-0 flex flex-col border border-border rounded-sm overflow-hidden">
             <div className="flex items-center gap-1 px-2 py-1 bg-muted/30 border-b border-border shrink-0">
@@ -321,8 +331,8 @@ function StackLevel({ title, selectedRowId, expanded, active, onToggle, onClose,
                 {active && (
                     <span className="text-[10px] uppercase tracking-wide text-primary/70 shrink-0">active</span>
                 )}
-                {!expanded && selectedRowId && (
-                    <span className="text-xs text-muted-foreground truncate">#{selectedRowId}</span>
+                {!expanded && selectedRow && (
+                    <span className="text-xs text-muted-foreground truncate">{selectedRow}</span>
                 )}
                 <div className="flex-1" />
                 {onClose && (

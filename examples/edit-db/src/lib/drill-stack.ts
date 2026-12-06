@@ -6,8 +6,10 @@
  * target table plus an optional filter (FK column + parent row id) that
  * scopes the child rows to those related to a row in the previous level.
  *
- * Kept dependency-free so it can be unit-tested without React or the DOM.
+ * Kept free of React and the DOM so it can be unit-tested on its own.
  */
+
+import { decodeRouteParts } from './row-id';
 
 /**
  * A single frame in the drill navigation chain, visible as one side column.
@@ -70,6 +72,16 @@ export function popDrillFramesTo(stack: DrillFrame[], index: number): DrillFrame
 }
 
 /**
+ * What the crumb builder needs to know about a table: its label, and its key
+ * columns so a composite row identity can show every column.
+ */
+export interface DrillTableInfo {
+    label: string;
+    primaryKeys?: string[];
+    columns?: { name: string; label: string }[];
+}
+
+/**
  * A crumb displayed in the breadcrumb bar above the drill panels.
  * `index = -1` represents the main (non-stack) view.
  */
@@ -78,10 +90,58 @@ export interface DrillCrumb {
     index: number;
     /** Display label — usually the table's human label. */
     label: string;
-    /** Optional secondary label showing filter context (e.g. "from Customers #42"). */
+    /**
+     * Optional secondary label: the row this level is scoped to, always paired
+     * with the table that row belongs to. A child drill reads "from Customers
+     * #42"; a drill that opens one row of its own table reads "#42".
+     */
     detail?: string;
     /** The underlying frame for index >= 0 (undefined for main view). */
     frame?: DrillFrame;
+}
+
+/**
+ * Display text for one row's identity, given the route-encoded id a drill frame
+ * carries (`rowIdOf` / `encodeRouteParts`). A single-column key reads `#42`; a
+ * composite key names every column, `#(Order 7, Line 2)`, so no key column is
+ * dropped. An id that does not decode against the table's key count is shown as
+ * it is rather than guessed at.
+ */
+export function rowIdentityText(routeId: string, table: DrillTableInfo | undefined): string {
+    const keys = table?.primaryKeys ?? [];
+    if (keys.length <= 1) return `#${decodeRouteParts(routeId, 1)[0]}`;
+    let parts: string[];
+    try {
+        parts = decodeRouteParts(routeId, keys.length);
+    } catch {
+        return `#${routeId}`;
+    }
+    const labelOf = (key: string) => table?.columns?.find((c) => c.name === key)?.label ?? key;
+    return `#(${keys.map((k, i) => `${labelOf(k)} ${parts[i]}`).join(', ')})`;
+}
+
+/**
+ * Whose row a frame's `filterId` identifies. A frame with a `filterTable` is a
+ * child list scoped to one row of `filterTable`; a frame without one opens a row
+ * of its own `tableName` (an FK or many-to-many drill). Never the previous
+ * level's table: that pairing is what labelled an order level with a customer id
+ * (#91).
+ */
+export function frameRowTable(frame: DrillFrame): string {
+    return frame.filterTable ?? frame.tableName;
+}
+
+/**
+ * The row selected at drill level `level` (-1 = main grid, 0+ = stack frames):
+ * the parent row the next frame is scoped to, when that frame is a child list of
+ * this level's table. An FK drill out of this level identifies a row of another
+ * table, so it says nothing about which row of this level was picked.
+ */
+export function selectedRowAtLevel(mainTable: string, stack: DrillFrame[], level: number): string | undefined {
+    const levelTable = level < 0 ? mainTable : stack[level]?.tableName;
+    const next = stack[level + 1];
+    if (!next || !next.filterId || !next.filterTable) return undefined;
+    return next.filterTable === levelTable ? next.filterId : undefined;
 }
 
 /**
@@ -89,15 +149,15 @@ export interface DrillCrumb {
  *
  * @param mainTable - GraphQL name of the root/main table
  * @param stack     - Current drill stack
- * @param lookup    - Function returning a human label for a given GraphQL table name,
- *                    or `undefined` if not found (caller falls back to the raw name).
+ * @param lookup    - Function returning a table's label and key columns for a GraphQL
+ *                    table name, or `undefined` if not found (the raw name is shown).
  */
 export function buildDrillCrumbs(
     mainTable: string,
     stack: DrillFrame[],
-    lookup: (tableName: string) => string | undefined,
+    lookup: (tableName: string) => DrillTableInfo | undefined,
 ): DrillCrumb[] {
-    const labelFor = (name: string): string => lookup(name) ?? name;
+    const labelFor = (name: string): string => lookup(name)?.label ?? name;
 
     const crumbs: DrillCrumb[] = [
         { index: -1, label: labelFor(mainTable) },
@@ -105,12 +165,12 @@ export function buildDrillCrumbs(
 
     for (let i = 0; i < stack.length; i++) {
         const frame = stack[i];
-        const parentName = frame.filterTable
-            ? labelFor(frame.filterTable)
-            : (i === 0 ? labelFor(mainTable) : labelFor(stack[i - 1].tableName));
-        const detail = frame.filterId
-            ? `from ${parentName} #${frame.filterId}`
-            : undefined;
+        let detail: string | undefined;
+        if (frame.filterId) {
+            const rowTable = frameRowTable(frame);
+            const identity = rowIdentityText(frame.filterId, lookup(rowTable));
+            detail = frame.filterTable ? `from ${labelFor(rowTable)} ${identity}` : identity;
+        }
         crumbs.push({
             index: i,
             label: labelFor(frame.tableName),

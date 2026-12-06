@@ -12,7 +12,7 @@ namespace BifrostQL.Server.SchemaReload
     /// resolves per request from <see cref="PathCache{T}"/>. A reload runs the endpoint's own
     /// loader (the same bootstrap a first request runs: schema read, metadata, enum values, base
     /// model and schema), then builds every profile the old cache had built, and only then
-    /// swaps the new Inputs in with one reference assignment (<see cref="PathCache{T}.ReloadAsync"/>).
+    /// swaps the new Inputs in with one reference assignment (<see cref="PathCache{T}.ReloadAsync(string, Func{T, T, Task})"/>).
     /// A request holds the Inputs it resolved, so it finishes on one model.
     /// </summary>
     internal sealed class BifrostSchemaReloader : IBifrostSchemaReloader
@@ -59,8 +59,9 @@ namespace BifrostQL.Server.SchemaReload
         {
             var path = ResolvePath(_endpoints, endpoint);
             var coalescer = _coalescers.GetOrAdd(path,
-                key => new SchemaReloadCoalescer(() => RunAsync(key), _options.MinInterval, _time));
-            return coalescer.RequestAsync().WaitAsync(cancellationToken);
+                key => new SchemaReloadCoalescer(generation => RunAsync(key, generation), _options.MinInterval, _time));
+            // Read now, not when the reload starts: a reset in between retires what was asked for.
+            return coalescer.RequestAsync(_endpoints.GenerationOf(path)).WaitAsync(cancellationToken);
         }
 
         /// <summary>
@@ -86,13 +87,13 @@ namespace BifrostQL.Server.SchemaReload
             };
         }
 
-        private async Task<SchemaReloadResult> RunAsync(string path)
+        private async Task<SchemaReloadResult> RunAsync(string path, long requestedAt)
         {
             Interlocked.Increment(ref _reloadsStarted);
             var previousHash = HashOf(path);
             try
             {
-                var fresh = await _endpoints.ReloadAsync(path, (previous, next) => PrepareAsync(path, previous, next))
+                var fresh = await _endpoints.ReloadAsync(path, (previous, next) => PrepareAsync(path, previous, next), requestedAt)
                     .ConfigureAwait(false);
                 var hash = ModelOf(fresh) is { } model ? SchemaIdentity.Of(model) : null;
                 _logger?.LogInformation(
@@ -108,7 +109,8 @@ namespace BifrostQL.Server.SchemaReload
             }
             catch (PathReloadSupersededException)
             {
-                // A reset (the desktop UI switching connection) landed while the reload ran. Not a
+                // A reset (the desktop UI switching connection) landed after the reload was
+                // requested: before it started, or while it ran. Not a
                 // fault: the reset's own load serves the next request, and the stale model was
                 // discarded on purpose.
                 _logger?.LogInformation(

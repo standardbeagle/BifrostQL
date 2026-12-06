@@ -181,7 +181,7 @@ curl -X POST https://api.example.com/_schema-reload \
 |---|---|
 | `200 {"status":"reloaded","endpoint":"/graphql","schemaHash":"…","changed":true}` | The new model is being served. |
 | `503 {"status":"failed","endpoint":"/graphql","schemaHash":"…","error":"…"}` | The reload failed; `schemaHash` is the model still being served. |
-| `409 {"status":"superseded","endpoint":"/graphql","schemaHash":"…","error":"…"}` | A schema reset (`ResetSchema`) landed while the reload ran, so the reloaded model was discarded. The next request loads the schema under the reset's settings. Not a server fault: it is logged at Information. `IBifrostSchemaReloader` reports it as `SchemaReloadResult.Superseded`. |
+| `409 {"status":"superseded","endpoint":"/graphql","schemaHash":"…","error":"…"}` | A schema reset (`ResetSchema`) landed after the reload was requested (while it ran, or while it waited behind another reload), so nothing it read was swapped in. The next request loads the schema under the reset's settings. Not a server fault: it is logged at Information. `IBifrostSchemaReloader` reports it as `SchemaReloadResult.Superseded`. |
 | `401` | No signed-in caller. |
 | `403` | The caller does not hold the admin role, or presented a credential the deployment cannot accept (an unmapped OIDC issuer, say; the same refusal every HTTP mount gives). |
 | `405` / `415` | Not a `POST`, or not `application/json`. |
@@ -224,7 +224,7 @@ A pgwire prepared statement keeps its SQL text, not a plan. Each execution is tr
 - Host configuration (`appsettings.json`, profile definitions, options) is read once at startup. A reload re-reads metadata from `IMetadataSource` sources, such as a metadata table, but not from configuration.
 - The gRPC contract (its methods and message fields) is fixed when the host maps the gRPC routes, because clients compile against it. After a reload, gRPC reads run on the reloaded model's table: its policy, tenant and soft-delete metadata apply from the next call, a table the reload removed answers like a method that does not exist, and a dropped column is left out of each row. Writes run on the reloaded table too: a reload that removes `grpc-write: enabled` (or the table) closes its Insert, Update and Delete methods from the next call, with the same `UNIMPLEMENTED` answer. A reload cannot open write methods that were not mapped at startup. New tables and columns appear on gRPC after a restart.
 - The app-metadata overlay (`/_app-metadata`) is loaded from its own source and is not reloaded.
-- `BifrostSetupOptions.ResetSchema(IServiceProvider)` still exists for a host that switches connection strings. It drops the cached model so the next request loads one from scratch; a reload that was running when it was called discards its result and reports `Superseded` (`409 superseded` on the HTTP trigger).
+- `BifrostSetupOptions.ResetSchema(IServiceProvider)` still exists for a host that switches connection strings. It drops the cached model so the next request loads one from scratch; a reload that was running or waiting when it was called discards its result (or never starts) and reports `Superseded` (`409 superseded` on the HTTP trigger).
 
 ## Naming conventions
 

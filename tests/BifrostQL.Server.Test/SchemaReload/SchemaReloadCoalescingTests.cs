@@ -158,6 +158,70 @@ public sealed class SchemaReloadCoalescingTests
     }
 
     [Fact]
+    public async Task A_queued_reload_a_reset_overtook_before_it_started_is_superseded_and_publishes_nothing()
+    {
+        // GitHub #90: a reload asked for before a reset, which starts only after it (here queued
+        // behind a running reload; on a busy CI box, a drain waiting for the thread pool), read
+        // the settings the reset installed and published a model although nothing had loaded
+        // under them. The schema-reload-channel listener's catch-up for a listen the reset
+        // dropped did exactly that, and served a migration whose NOTIFY no listen had seen.
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        await cache.GetValueAsync(Path);
+        loader.Gate = true;
+        var published = new List<int>();
+        cache.Published += (_, inputs) => { lock (published) published.Add(CallOf(inputs)); };
+        var reloader = new BifrostSchemaReloader(cache, new BifrostSchemaReloadOptions { MinInterval = TimeSpan.Zero });
+
+        var running = reloader.ReloadAsync();
+        await loader.WaitForCallsAsync(2);
+        var queued = reloader.ReloadAsync();
+        cache.Reset(Path);
+        // Ungated from here, so a queued reload that does read finishes and is seen publishing.
+        loader.Gate = false;
+        loader.Release(2);
+
+        (await running.WaitAsync(Bound)).Superseded.Should().BeTrue("the reset landed while it ran");
+        var result = await queued.WaitAsync(Bound);
+        result.Superseded.Should().BeTrue("the reset landed after it was asked for");
+        result.Succeeded.Should().BeFalse();
+        loader.Calls.Should().Be(2, "a superseded request reads nothing");
+        lock (published)
+            published.Should().BeEmpty("nothing loaded under the reset's settings yet");
+
+        // Control: a reload asked for after the reset runs and publishes.
+        (await reloader.ReloadAsync().WaitAsync(Bound)).Succeeded.Should().BeTrue();
+        lock (published)
+            published.Should().Equal(3);
+    }
+
+    [Fact]
+    public async Task A_reload_waiting_for_the_minimum_interval_when_a_reset_lands_is_superseded()
+    {
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        await cache.GetValueAsync(Path);
+        var clock = new CountingClock();
+        var reloader = new BifrostSchemaReloader(cache,
+            new BifrostSchemaReloadOptions { MinInterval = TimeSpan.FromHours(1) }, clock);
+        (await reloader.ReloadAsync().WaitAsync(Bound)).Succeeded.Should().BeTrue();
+        loader.Calls.Should().Be(2);
+
+        var published = 0;
+        cache.Published += (_, _) => Interlocked.Increment(ref published);
+
+        var waiting = reloader.ReloadAsync();
+        await WaitForAsync(() => clock.Timers == 1);
+        waiting.IsCompleted.Should().BeFalse("it waits out the minimum interval");
+        cache.Reset(Path);
+        clock.Advance(TimeSpan.FromHours(1));
+
+        (await waiting.WaitAsync(Bound)).Superseded.Should().BeTrue();
+        loader.Calls.Should().Be(2, "the superseded reload read nothing");
+        Volatile.Read(ref published).Should().Be(0, "nothing loaded under the reset's settings yet");
+    }
+
+    [Fact]
     public async Task Reload_starts_are_spaced_by_the_minimum_interval()
     {
         var (cache, loader) = NewCache();

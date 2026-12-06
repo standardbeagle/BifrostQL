@@ -6,42 +6,58 @@ namespace BifrostQL.Server.SchemaReload
     /// reload, which starts when the running one ends, so its caller gets an outcome that read
     /// the schema after the request was made. Starts are spaced by the minimum interval on the
     /// injected clock.
+    /// <para>Each request carries the endpoint's reset generation at the moment it was made, and
+    /// a reload runs at the newest generation among the requests it serves: a reset between a
+    /// request and its reload's start (the reload queued, or waited for the interval or a busy
+    /// thread pool) supersedes it, as a reset during the reload does.</para>
     /// </summary>
     internal sealed class SchemaReloadCoalescer
     {
-        private readonly Func<Task<SchemaReloadResult>> _run;
+        private readonly Func<long, Task<SchemaReloadResult>> _run;
         private readonly TimeSpan _minInterval;
         private readonly TimeProvider _time;
         private readonly object _gate = new();
         private bool _busy;
         private TaskCompletionSource<SchemaReloadResult>? _queued;
+        private long _queuedGeneration;
         private long? _lastStart;
 
-        public SchemaReloadCoalescer(Func<Task<SchemaReloadResult>> run, TimeSpan minInterval, TimeProvider time)
+        public SchemaReloadCoalescer(Func<long, Task<SchemaReloadResult>> run, TimeSpan minInterval, TimeProvider time)
         {
             _run = run ?? throw new ArgumentNullException(nameof(run));
             _minInterval = minInterval < TimeSpan.Zero ? TimeSpan.Zero : minInterval;
             _time = time ?? throw new ArgumentNullException(nameof(time));
         }
 
-        /// <summary>The outcome of the reload this request is served by.</summary>
-        public Task<SchemaReloadResult> RequestAsync()
+        /// <summary>
+        /// The outcome of the reload this request is served by. <paramref name="generation"/> is
+        /// the endpoint's reset generation when the request was made.
+        /// </summary>
+        public Task<SchemaReloadResult> RequestAsync(long generation)
         {
             lock (_gate)
             {
                 if (_busy)
                 {
-                    _queued ??= new TaskCompletionSource<SchemaReloadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (_queued is null)
+                    {
+                        _queued = new TaskCompletionSource<SchemaReloadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        _queuedGeneration = generation;
+                    }
+                    else
+                    {
+                        _queuedGeneration = Math.Max(_queuedGeneration, generation);
+                    }
                     return _queued.Task;
                 }
                 _busy = true;
                 var first = new TaskCompletionSource<SchemaReloadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _ = Task.Run(() => DrainAsync(first));
+                _ = Task.Run(() => DrainAsync(first, generation));
                 return first.Task;
             }
         }
 
-        private async Task DrainAsync(TaskCompletionSource<SchemaReloadResult> current)
+        private async Task DrainAsync(TaskCompletionSource<SchemaReloadResult> current, long generation)
         {
             while (true)
             {
@@ -50,7 +66,7 @@ namespace BifrostQL.Server.SchemaReload
                     await WaitForIntervalAsync().ConfigureAwait(false);
                     lock (_gate)
                         _lastStart = _time.GetTimestamp();
-                    current.TrySetResult(await _run().ConfigureAwait(false));
+                    current.TrySetResult(await _run(generation).ConfigureAwait(false));
                 }
                 catch (Exception ex)
                 {
@@ -67,6 +83,7 @@ namespace BifrostQL.Server.SchemaReload
                         return;
                     }
                     current = _queued;
+                    generation = _queuedGeneration;
                     _queued = null;
                 }
             }

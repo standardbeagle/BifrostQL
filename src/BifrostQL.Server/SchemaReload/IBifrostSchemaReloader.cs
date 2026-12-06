@@ -63,9 +63,10 @@ namespace BifrostQL.Server.SchemaReload
 
         /// <summary>
         /// True when a schema reset (<c>BifrostSetupOptions.ResetSchema</c>, used by the desktop UI
-        /// to switch connection) landed while the reload ran. The reset retired the settings the
-        /// reload read, so the reloaded model was discarded and the next request loads the schema
-        /// under the reset's settings. Not a failure of the database or the build: it is logged at
+        /// to switch connection) landed after the reload was requested: while it ran, or before it
+        /// started (it was queued behind another reload). The reset retired the settings the
+        /// reload was asked under, so nothing it read was swapped in (a reload that had not started
+        /// reads nothing) and the next request loads the schema under the reset's settings. Not a failure of the database or the build: it is logged at
         /// Information, and <see cref="Succeeded"/> is false because nothing was swapped in.
         /// </summary>
         public bool Superseded { get; init; }

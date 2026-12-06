@@ -145,16 +145,41 @@ namespace BifrostQL.Core.Schema
         /// has loaded.
         /// </param>
         public Task<T> ReloadAsync(string path, Func<T?, T, Task>? prepare = null)
+            => ReloadAsync(path, prepare, requestedAt: null);
+
+        /// <summary>
+        /// <see cref="ReloadAsync(string, Func{T, T, Task})"/> for a reload requested at
+        /// <paramref name="requestedAt"/> (a <see cref="GenerationOf"/> the caller read when the
+        /// reload was asked for), which may start later (it queued behind a running reload, or
+        /// waited for its turn on a busy thread pool). A reset between the request and the start
+        /// supersedes it too, and then it reads nothing: the settings it was asked under are
+        /// retired, and a value it built from the new ones would be published although nothing
+        /// loaded under them yet.
+        /// </summary>
+        internal Task<T> ReloadAsync(string path, Func<T?, T, Task>? prepare, long? requestedAt)
         {
             return _schemas.TryGetValue(path, out var cache)
-                ? cache.ReloadAsync(prepare)
+                ? cache.ReloadAsync(prepare, requestedAt)
+                : throw new ArgumentOutOfRangeException(nameof(path), "Path cache not configured for path:" + path);
+        }
+
+        /// <summary>
+        /// How many times <paramref name="path"/> has been reset: a reload requested at one
+        /// generation is superseded by any reset after it
+        /// (<see cref="ReloadAsync(string, Func{T, T, Task}, long?)"/>).
+        /// </summary>
+        internal long GenerationOf(string path)
+        {
+            return _schemas.TryGetValue(path, out var cache)
+                ? cache.Generation
                 : throw new ArgumentOutOfRangeException(nameof(path), "Path cache not configured for path:" + path);
         }
 
         /// <summary>
         /// Raised after a value is published for a path: a first load that completed, or a
-        /// <see cref="ReloadAsync"/> that swapped one in. Handlers run on the publishing thread and
-        /// must not block. A handler's exception is swallowed: the load already succeeded.
+        /// <see cref="ReloadAsync(string, Func{T, T, Task})"/> that swapped one in. Handlers run on
+        /// the publishing thread and must not block. A handler's exception is swallowed: the load
+        /// already succeeded.
         /// </summary>
         public event Action<string, T>? Published;
 
@@ -178,15 +203,16 @@ namespace BifrostQL.Core.Schema
     }
 
     /// <summary>
-    /// Thrown by <see cref="PathCache{T}.ReloadAsync"/> when the path was reset while the reload
-    /// ran: the reset retired the settings the fresh value was built from (the desktop UI switched
-    /// connection, say), so the fresh value is discarded and the next caller loads under the new
+    /// Thrown by <see cref="PathCache{T}.ReloadAsync(string, Func{T, T, Task})"/> when the path was
+    /// reset after the reload was requested: the reset retired the settings the fresh value was
+    /// built from (the desktop UI switched connection, say), so the fresh value is discarded (or,
+    /// for a reload that had not started, never read) and the next caller loads under the new
     /// settings.
     /// </summary>
     public sealed class PathReloadSupersededException : InvalidOperationException
     {
         public PathReloadSupersededException()
-            : base("The path was reset while the reload ran; the reloaded value was discarded.")
+            : base("The path was reset after the reload was requested; the reloaded value was discarded.")
         {
         }
     }
@@ -240,13 +266,24 @@ namespace BifrostQL.Core.Schema
             }
         }
 
-        public async Task<T> ReloadAsync(Func<T?, T, Task>? prepare)
+        public long Generation
+        {
+            get
+            {
+                lock (_gate)
+                    return _generation;
+            }
+        }
+
+        public async Task<T> ReloadAsync(Func<T?, T, Task>? prepare, long? requestedAt = null)
         {
             long generation;
             T? previous;
             lock (_gate)
             {
-                generation = _generation;
+                generation = requestedAt ?? _generation;
+                if (_generation != generation)
+                    throw new PathReloadSupersededException();
                 previous = _task is { IsCompletedSuccessfully: true } loaded ? loaded.Result : default;
             }
 

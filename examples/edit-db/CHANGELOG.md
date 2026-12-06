@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A placeholder instant (Unix epoch, year 0001) in a date column shows a muted `unset` with the stored value on hover. Nullable columns used to blank it to an empty-looking cell and NOT NULL ones printed it (`Dec 31, 1, …`); an unparseable date now shows its raw text instead of a blank
 - The form runner and its subforms (`FormRunner`, `FormRunnerView`, `FormSubformPanel`) style with the theme tokens instead of hard-coded light colors, so they follow dark mode and host themes like the rest of the editor
 - Select menus open directly beneath their trigger (`position="popper"` default); the item-aligned mode drifted long FK lists away from their label inside the scrolling edit dialog
+- Table labels drop a legacy `tbl` prefix (`tblStock` → "Stock", `tbl_order_hdr` → "Order Hdr"); column labels keep every word. `money`/`smallmoney`/`decimal`/`numeric` cells with no `display-format` are grouped and trimmed to their significant places, at least to the cent (`5000.0000` → `5,000.00`, `1.2345` kept), with the stored value on hover; `display-format: raw` keeps the stored text
 
 ### Changed
 - Boolean cells (grid, FK previews, many-to-many panels) render a check or a cross with the value as hover and screen-reader text, instead of the words `true`/`false`. A non-boolean value in a Boolean column still shows raw

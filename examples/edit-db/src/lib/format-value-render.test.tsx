@@ -92,6 +92,47 @@ describe('formatColumnValue (render)', () => {
         expect(container.textContent?.replace(/\D/g, '')).toBe('12345678901234567825');
     });
 
+    // Legacy money columns rendered the database's scale padding ("5000.0000").
+    // Separators are locale-dependent, so the digits carry the assertion: the
+    // padded fraction is gone, a non-zero sub-cent digit is kept, and a value
+    // past Number's precision is not rounded. `display-format: raw` is the
+    // control that the stored text is otherwise what reaches the cell.
+    describe('exact numeric columns without a display-format', () => {
+        const digits = (node: unknown) => render(<>{node as never}</>).container.textContent?.replace(/\D/g, '');
+        const money = col({ paramType: 'Decimal!', dbType: 'money', precision: 19, scale: 4 });
+
+        it('shows money to the cent, with the stored value as hover text', () => {
+            const { container } = render(<>{formatColumnValue('5000.0000', money)}</>);
+            expect(container.textContent).not.toBe('5000.0000');
+            expect(container.textContent?.replace(/\D/g, '')).toBe('500000');
+            expect(container.querySelector('span')!.getAttribute('title')).toBe('5000.0000');
+        });
+
+        it('keeps a non-zero digit past the cent rather than rounding it', () => {
+            expect(digits(formatColumnValue('1.2345', money))).toBe('12345');
+            expect(digits(formatColumnValue('1.2300', money))).toBe('123');
+        });
+
+        it('does not round a value past Number precision', () => {
+            expect(digits(formatColumnValue('922337203685477.5807', money))).toBe('9223372036854775807');
+        });
+
+        it('trims a decimal column to its significant places, up to the cent', () => {
+            const decimal4 = col({ paramType: 'Decimal', dbType: 'decimal', precision: 10, scale: 4 });
+            const decimal0 = col({ paramType: 'Decimal', dbType: 'numeric(12,0)', precision: 12, scale: 0 });
+            const decimal1 = col({ paramType: 'Decimal', dbType: 'decimal', precision: 5, scale: 1 });
+            expect(digits(formatColumnValue('12.5000', decimal4))).toBe('1250');
+            expect(digits(formatColumnValue('0.0625', decimal4))).toBe('00625');
+            expect(digits(formatColumnValue('42', decimal0))).toBe('42');
+            expect(digits(formatColumnValue('7.0', decimal1))).toBe('70');
+        });
+
+        it('shows the stored text when display-format is raw', () => {
+            const raw = col({ paramType: 'Decimal!', dbType: 'money', scale: 4, metadata: { 'display-format': 'raw' } });
+            expect(render(<>{formatColumnValue('5000.0000', raw)}</>).container.textContent).toBe('5000.0000');
+        });
+    });
+
     it('falls back to raw text for an unparseable date', () => {
         const { container } = render(<>{formatColumnValue('not-a-date', col({ dbType: 'datetime2' }))}</>);
         expect(container.textContent).toBe('not-a-date');

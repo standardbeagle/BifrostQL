@@ -77,9 +77,9 @@ const answer = {
     ],
 };
 
-function harness(tables?: string[]) {
+function harness(tables?: string[], schemaAnswer: typeof answer = answer) {
     const query = vi.fn(async (text: string) => {
-        if (text === DB_SCHEMA_QUERY) return answer;
+        if (text === DB_SCHEMA_QUERY) return schemaAnswer;
         return { order_lines: 1 };
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -117,6 +117,28 @@ describe('useSchema over react useDbSchema', () => {
         expect(email).toMatchObject({ name: 'contact_email', inputType: 'email', maxLength: 80, metadata: { hint: 'x' } });
         expect(body.inputType).toBeUndefined();
         expect(body.isLargeValue).toBe(true);
+    });
+
+    // Legacy databases name every table `tbl<Name>`; the label read "Tbl Stock".
+    // Only TABLE labels drop the prefix: the column named like one is the
+    // control that the strip is not applied to every name.
+    it('drops a legacy tbl prefix from table labels, not from column labels', async () => {
+        const legacy = {
+            _maxQueryRows: 5000,
+            _dbSchema: [
+                { ...answer._dbSchema[1], dbName: 'tblStock', graphQlName: 'tblStock', columns: [
+                    { ...answer._dbSchema[0].columns[0], dbName: 'tblRef', graphQlName: 'tblRef' },
+                ] },
+                { ...answer._dbSchema[1], dbName: 'tbl_order_hdr', graphQlName: 'tbl_order_hdr' },
+                { ...answer._dbSchema[1], dbName: 'tblx', graphQlName: 'tblx' },
+            ],
+        } as unknown as typeof answer;
+        const { wrapper } = harness(undefined, legacy);
+        const { result } = renderHook(() => useSchema(), { wrapper });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        expect(result.current.data.map((t) => t.label)).toEqual(['Stock', 'Order Hdr', 'Tblx']);
+        expect(result.current.findTable('tblStock')!.columns[0].label).toBe('Tbl Ref');
     });
 
     it("keeps only the host's allow-listed tables", async () => {

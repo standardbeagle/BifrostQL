@@ -370,7 +370,7 @@ Model load accepts **179** built-in keys: 49 at model scope, 105 at table scope 
 
 | Key | Applies to | Description |
 |---|---|---|
-| `display-format` | column | Preferred client display format for a column's values. Consumed by the edit-db client to render values concisely in the user's locale instead of raw DB strings (e.g. SQL Server `datetime2` "2026-05-11T22:17:47.7636626"). Recognized values: `date`, `datetime`, `time`, `relative` (humanized "4 hours ago", hover reveals the exact value), `number`, `percent`, `raw`. When unset the client infers date/datetime from the column type. |
+| `display-format` | column | Preferred client display format for a column's values. Consumed by the edit-db client to render values concisely in the user's locale instead of raw DB strings (e.g. SQL Server `datetime2` "2026-05-11T22:17:47.7636626"). Recognized values: `date`, `datetime`, `time`, `relative` (humanized "4 hours ago", hover reveals the exact value), `number`, `percent`, `raw`. When unset the client infers date/datetime from the column type, and shows `money`/`decimal` values grouped without the scale's trailing zeros (`5000.0000` reads `5,000.00`); `raw` shows the stored text. |
 | `display-format-preview` | column | Column-level display format for compact previews, such as the record popover the edit-db client shows when you hover a foreign key. Takes the same values as `display-format`; when unset, the preview uses `display-format`. |
 | `hidden` | table, column | Hide this table or column from the UI. |
 | `label` | table, column | Column label for display. |

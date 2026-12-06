@@ -143,7 +143,9 @@ namespace BifrostQL.Core.Model
             /// Recognized values: <c>date</c>, <c>datetime</c>, <c>time</c>,
             /// <c>relative</c> (humanized "4 hours ago", hover reveals the exact value),
             /// <c>number</c>, <c>percent</c>, <c>raw</c>. When unset the client infers
-            /// date/datetime from the column type.
+            /// date/datetime from the column type, and shows <c>money</c>/<c>decimal</c>
+            /// values grouped without the scale's trailing zeros (<c>5000.0000</c> reads
+            /// <c>5,000.00</c>); <c>raw</c> shows the stored text.
             /// </summary>
             public const string DisplayFormat = "display-format";
 

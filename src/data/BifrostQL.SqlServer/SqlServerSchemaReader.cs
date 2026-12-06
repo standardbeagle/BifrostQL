@@ -40,6 +40,12 @@ public sealed class SqlServerSchemaReader : ISchemaReader
     /// with no table, see <see cref="ReadOnceAsync"/>), and a scan whose page moved under it
     /// aborts with error 601, which <see cref="ReadSchemaAsync"/> retries.
     /// SqlServerSchemaSqlLockHintTests fails on a catalog view read without the hint.</para>
+    /// <para>Every statement runs <c>OPTION (KEEPFIXED PLAN)</c>. Concurrent DDL rewrites the
+    /// system tables, so their statistics are stale at almost every read; without the hint each
+    /// read recompiled its statements and refreshed those statistics synchronously
+    /// (WAIT_ON_SYNC_STATISTICS_REFRESH, then WRITELOG for the statistics update), and reads
+    /// overlapping a create-and-drop churn ran past the 30 s command timeout. The hint stops only
+    /// statistics-driven recompiles; the plan still compiles on first use and after eviction.</para>
     /// </summary>
     internal const string SchemaSql = @"
 -- Constraint columns, as INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE joined to TABLE_CONSTRAINTS
@@ -91,7 +97,8 @@ INNER JOIN sys.index_columns ic WITH (NOLOCK) ON i.object_id = ic.object_id AND 
 INNER JOIN sys.columns c WITH (NOLOCK) ON ic.object_id = c.object_id AND ic.column_id = c.column_id
 WHERE i.is_unique = 1
   AND i.is_primary_key = 0
-  AND t.is_ms_shipped = 0;
+  AND t.is_ms_shipped = 0
+OPTION (KEEPFIXED PLAN);
 
 -- Columns of every table and view, as INFORMATION_SCHEMA.COLUMNS reported them. The ordinal is
 -- the position among the table's live columns (COLUMNPROPERTY 'ordinal'), not column_id, which
@@ -135,7 +142,8 @@ SELECT DB_NAME() AS TABLE_CATALOG
   LEFT JOIN sys.types ut WITH (NOLOCK) ON ut.user_type_id = c.user_type_id
   LEFT JOIN sys.types st WITH (NOLOCK) ON st.user_type_id = c.system_type_id
   WHERE o.type IN ('U', 'V')
-  ORDER BY TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION;
+  ORDER BY TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION
+OPTION (KEEPFIXED PLAN);
 
 -- Tables and views, as INFORMATION_SCHEMA.TABLES reported them.
 SELECT DB_NAME() AS TABLE_CATALOG
@@ -145,7 +153,8 @@ SELECT DB_NAME() AS TABLE_CATALOG
   FROM sys.objects o WITH (NOLOCK)
   INNER JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id
   WHERE o.type IN ('U', 'V')
-  ORDER BY TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME;
+  ORDER BY TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME
+OPTION (KEEPFIXED PLAN);
 
 -- Foreign keys (child -> parent column pairs, ordered for composite keys).
 SELECT
@@ -165,7 +174,8 @@ INNER JOIN sys.columns cc WITH (NOLOCK) ON cc.object_id = fkc.parent_object_id  
 INNER JOIN sys.columns pc WITH (NOLOCK) ON pc.object_id = fkc.referenced_object_id AND pc.column_id = fkc.referenced_column_id
 INNER JOIN sys.tables  rt WITH (NOLOCK) ON rt.object_id = fkc.referenced_object_id
 INNER JOIN sys.schemas rs WITH (NOLOCK) ON rs.schema_id = rt.schema_id
-ORDER BY fs.name, ct.name, fk.name, fkc.constraint_column_id;
+ORDER BY fs.name, ct.name, fk.name, fkc.constraint_column_id
+OPTION (KEEPFIXED PLAN);
 
 -- Indexes (key columns in key order; included columns excluded — they carry no
 -- ordering). Heaps (index_id 0) have no name and are skipped; hypothetical and
@@ -189,7 +199,8 @@ WHERE i.type > 0
   AND i.is_disabled = 0
   AND ic.key_ordinal > 0
   AND t.is_ms_shipped = 0
-ORDER BY ts.name, t.name, i.index_id, ic.key_ordinal;
+ORDER BY ts.name, t.name, i.index_id, ic.key_ordinal
+OPTION (KEEPFIXED PLAN);
 ";
 
     /// <summary>SQL Server's "chosen as the deadlock victim" error.</summary>

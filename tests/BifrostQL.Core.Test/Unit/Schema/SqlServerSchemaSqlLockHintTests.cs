@@ -54,6 +54,34 @@ public sealed class SqlServerSchemaSqlLockHintTests
         reads.Should().Equal(("tables", true), ("columns", false));
     }
 
+    private static List<bool> KeepsPlanFixed(string sql)
+    {
+        var fragment = new TSql160Parser(initialQuotedIdentifiers: true).Parse(new StringReader(sql), out var errors);
+        errors.Should().BeEmpty();
+        return ((TSqlScript)fragment).Batches.SelectMany(b => b.Statements).OfType<SelectStatement>()
+            .Select(s => s.OptimizerHints.Any(h => h.HintKind == OptimizerHintKind.KeepFixedPlan))
+            .ToList();
+    }
+
+    [Fact]
+    public void Every_schema_read_statement_keeps_its_plan_when_the_catalog_statistics_change()
+    {
+        // Concurrent DDL rewrites the system tables, so their statistics go stale on every read:
+        // without the hint each read recompiled and refreshed them synchronously, and reads that
+        // overlapped a create-and-drop churn ran past the 30 s command timeout.
+        var statements = KeepsPlanFixed(SqlServerSchemaReader.SchemaSql);
+
+        statements.Should().HaveCount(5, "the batch is five SELECT statements");
+        statements.Should().OnlyContain(kept => kept);
+    }
+
+    [Fact]
+    public void A_statement_without_the_plan_hint_is_found()
+    {
+        KeepsPlanFixed("SELECT 1 OPTION (KEEPFIXED PLAN);\n-- OPTION (KEEPFIXED PLAN)\nSELECT 2;")
+            .Should().Equal(true, false);
+    }
+
     [Fact]
     public async Task A_read_aborted_by_a_dirty_scan_is_run_again_up_to_the_attempt_limit()
     {

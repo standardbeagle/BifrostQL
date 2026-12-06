@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { runQuickstart, openTable, dataGrid, dataRows, cell } from './helpers';
+import { runQuickstart, openTable, dataGrid, dataRows, cell, gridSettled } from './helpers';
 
 /**
  * Read-path happy flows for the data grid: table list, row rendering, column
@@ -50,10 +50,25 @@ test.describe('Browse & grid (Blog)', () => {
     }
   });
 
-  test('clicking a column header sorts without losing rows', async ({ page }) => {
+  test('sorting a column from its header menu orders the rows without losing any', async ({ page }) => {
     await openTable(page, 'posts');
-    await dataGrid(page).locator('thead th').filter({ hasText: /^Title$/ }).click();
-    await expect(dataRows(page).first()).toBeVisible({ timeout: 10_000 });
+    const before = await dataRows(page).count();
+    const title = dataGrid(page).locator('thead th').filter({ hasText: /^Title$/ });
+
+    // The header's button opens its menu; Asc/Desc in that menu sort. (The test this replaces
+    // clicked the cell's centre, which misses the button and never sorted, and its row check
+    // passed on the old rows.)
+    await title.locator('button[aria-haspopup="menu"]').click();
+    await page.getByRole('menuitem', { name: /^desc$/i }).click();
+    await expect(title).toHaveAttribute('aria-sort', 'descending', { timeout: 10_000 });
+    await gridSettled(page);
+
+    const titles = await dataRows(page).locator('td[data-col-id="title"]').allInnerTexts();
+    expect(titles.length).toBe(before);
+    // Ordinal comparison, matching the database's binary collation.
+    const sorted = [...titles].sort((x, y) => (x < y ? 1 : x > y ? -1 : 0));
+    expect(titles).toEqual(sorted);
+    expect(titles).not.toEqual([...titles].reverse()); // the page is not all one title
   });
 
   test('sidebar and grid coexist; switching tables updates the grid', async ({ page }) => {

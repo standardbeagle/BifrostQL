@@ -153,6 +153,7 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | `stage/take.mjs` | Helpers for a segment: the stage's actions, split screen, the lane log |
 | `stage/dry-run.mjs <name>` | Run a segment against its live stage without the engine (minutes, not a render) |
 | `stage/schema-page.mjs` | A dark SSMS-style page of a SQL Server schema (tables, keys, row counts) |
+| `stage/console-page.mjs` | Pages in large type: a GraphQL/SQL console whose Run button sends the real request, a settings file and a source excerpt read from disk |
 | `assets/sb-logo-light.png` | The band logo every demo uses |
 
 Takes, the voice cache and stage logs live in `demos/<name>/out/` (gitignored).
@@ -228,6 +229,18 @@ down on SIGTERM (processes killed, databases dropped).
   `fill`, `press`; it is off camera, so not `d.click`) while the main app is
   on camera, and `split()` then reveals it ready. `window.__stage.cover(still)`
   / `uncover()` do the same for any other reload.
+- `stage/console-page.mjs`, served as `stage.routes`: `consolePage()` is a
+  request console. The take sets a request (`window.consoleSet({action,
+  request, hero})`, where `action` is a stage action that sends it: a
+  GraphQL proxy or a SELECT) and clicks **Run** on camera; every click is a
+  real re-run, `window.consoleRuns` counts them and `window.consoleLast` is
+  the answer to assert on. `hero` lifts one value (a JSON path, a column of
+  the first row, or the first error) into a readout big enough to hold full
+  frame. `settingsPage()` and `sourcePage()` show a settings section or
+  chosen source lines read from disk when the page loads; `window.mark(i)`
+  highlights a marked line, so no tag covers the code beside it.
+- `dblclick(d, target)` double-clicks with the visible cursor (the desktop
+  grid edits a cell on double-click; `Save all` writes the staged edits).
 
 For the other films: multi-tenant (two `startHost` with different metadata or
 auth settings), bulk insert and RESP (a host with those adapters in
@@ -238,9 +251,9 @@ with `httpBridge: true` for the SQL console).
 
 Every claim is measured during the take, and the take throws when it does
 not hold (row counts, ready times, the value in SQL after an edit). The lane
-(`new Lane(d)` from `stage/take.mjs`) is the coding assistant's session; it
-shows only steps the take really performed, with their real output, and its
-title says the take is scripted. Never call the assistant an "agent" in a
+(`new Lane(d)` from `stage/take.mjs`) is a terminal or a coding assistant's
+session; it shows only steps the take really performed, with their real
+output, and its title says the take is scripted. Never call the assistant an "agent" in a
 narration line or HUD title (the strict lint flags it). Do not render fake
 apps: show the real schema and say what used to sit on it.
 
@@ -256,13 +269,15 @@ site/videos/remote.sh run 'node site/videos/stage/dry-run.mjs <name>'
 
 Traps the pilot hit, all caught by the dry run:
 
-- The desktop UI ignores a deep link in a restored session (it opens on
-  "Select a Table"), and its "Go back" button does not return to the grid
-  you came from. Navigate by clicking its nav links.
-- Re-opening, sorting or re-filtering a desktop UI grid serves cached rows.
-  To show another app's write, reload the frame (`side.goto(url)`, under a
-  cover) and open the table again, and assert the new value: the take must
-  throw if it is stale.
+- `bifrostui "<connection>"` (`startUi` with `connect: true`) opens a fresh
+  tab on that database, and a URL naming a table (`/<table>?cf=…`) opens on
+  that grid. Its "Go back" button does not return to the grid you came
+  from; navigate by clicking its nav links.
+- To show another app's write in the desktop grid, press its **Refresh
+  rows** toolbar button (a real re-read) and assert the new value: the take
+  must throw if it is stale. Never reload the frame to get there. The other
+  way round, an edit saved in the grid shows in a GraphQL console when Run
+  is pressed again.
 - Wide grids put the last columns off screen: `scrollIntoViewIfNeeded()` a
   target before `d.click` or `d.label` (the engine refuses to click what the
   camera cannot see). In a half-width split, scroll the desktop grid to the
@@ -274,8 +289,14 @@ Traps the pilot hit, all caught by the dry run:
 - Filtering the desktop grid to one record: pick the column in the banner
   combobox (`selectOption({label: 'Item No'})`), fill `Search...` and press
   Enter, then wait for `Page 1 of 1` rather than a row count.
-- Foreign keys: follow the cell's link (`a[href^="/tblItem/"]`). The
-  "Open in side column" button did nothing when the pilot clicked it.
+- Foreign keys: follow the cell's link (`a[href^="/tblItem/"]`), or "Open
+  in side column". Menus such as Columns do open: a 1.5x zoomed parent page
+  offsets Playwright's own click positions, so click with `d.click` (which
+  uses the stage's coordinates), not `locator.click()`.
+- A side app loaded with `preloadSide` sits off screen, where Chromium
+  stops animation frames: `frame.waitForFunction` there needs
+  `{polling: 250}` (its default polls on animation frames and never fires).
+  Load a Vite app once early in the take, so the shown load is fast.
 - `lane.open(w)` / `lane.close()`: `d.lane(0)` alone gives the app its
   width back but leaves the log drawn over it. `lane.clear()` before a new section
   keeps the log short enough to read.

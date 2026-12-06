@@ -2,6 +2,8 @@ using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using Grpc.Core;
 using Grpc.Reflection.V1Alpha;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Server.Grpc
@@ -57,10 +59,25 @@ namespace BifrostQL.Server.Grpc
                 var userContext = await GrpcIdentityGate.ResolveIdentityAsync(context, _authFactory, _logger);
                 var visibleSet = FileDescriptorSet.Parser.ParseFrom(_contracts.Generate(userContext).DescriptorSet);
 
-                await foreach (var request in requestStream.ReadAllAsync(context.CancellationToken))
+                // The stream reads until the client completes it, and Kestrel waits for open HTTP/2
+                // streams when the host stops: an idle reflection client held every stop until the
+                // shutdown timeout. A stopping host now ends the call (OK) between requests; the
+                // response being written finishes first, as on the raw-wire front doors.
+                var stopping = context.GetHttpContext().RequestServices
+                    .GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
+                using var reads = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, stopping);
+                try
                 {
-                    var response = Answer(request, visibleSet);
-                    await responseStream.WriteAsync(response);
+                    await foreach (var request in requestStream.ReadAllAsync(reads.Token))
+                    {
+                        var response = Answer(request, visibleSet);
+                        await responseStream.WriteAsync(response);
+                    }
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested
+                    && !context.CancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogDebug("Host stopping; ending the reflection stream");
                 }
             });
 

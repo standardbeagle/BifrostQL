@@ -49,6 +49,33 @@ namespace BifrostQL.Server.Test.Grpc
             onGrpc.Headers.Contains("grpc-status").Should().BeTrue();
         }
 
+        /// <summary>
+        /// Server reflection is a bidirectional stream that reads until the client completes it.
+        /// Kestrel waits for open HTTP/2 streams when the host stops, so a client that opened one
+        /// and went idle could hold the stop until the shutdown timeout, as the raw-wire front
+        /// doors did before they honoured the close request.
+        /// </summary>
+        [Fact]
+        public async Task Stopping_the_host_with_an_idle_reflection_stream_open_finishes_well_before_the_shutdown_timeout()
+        {
+            var (host, grpcPort) = await StartAsync();
+            using var _ = host;
+            using var channel = global::Grpc.Net.Client.GrpcChannel.ForAddress($"http://127.0.0.1:{grpcPort}");
+            var client = new global::Grpc.Reflection.V1Alpha.ServerReflection.ServerReflectionClient(channel);
+            using var call = client.ServerReflectionInfo(GrpcRealDbHarness.Identity("alice"));
+            await call.RequestStream.WriteAsync(new global::Grpc.Reflection.V1Alpha.ServerReflectionRequest { ListServices = "" });
+            using (var answered = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                (await call.ResponseStream.MoveNext(answered.Token)).Should().BeTrue("the stream is open and answering");
+            call.ResponseStream.Current.ListServicesResponse.Should().NotBeNull();
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using (var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                await host.StopAsync(shutdown.Token).WaitAsync(TimeSpan.FromSeconds(40));
+            // Before the fix: 30.02 s (twice), the stream reset at the timeout.
+            watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10),
+                "an idle reflection stream must not hold the stop until the 30 s shutdown timeout");
+        }
+
         [Fact]
         public async Task Host_pipeline_does_not_answer_on_the_grpc_listener()
         {
@@ -136,6 +163,8 @@ namespace BifrostQL.Server.Test.Grpc
             }
             builder.Services.AddSingleton(executor);
             builder.Services.AddSingleton(Substitute.For<IMutationIntentExecutor>());
+            // Identity from a test header, so a reflection stream can open (the shutdown fact).
+            builder.Services.AddSingleton<IBifrostAuthContextFactory, HeaderTestAuthContextFactory>();
             builder.Services.AddBifrostGrpc(o => o.Port = grpcPort);
 
             var app = builder.Build();

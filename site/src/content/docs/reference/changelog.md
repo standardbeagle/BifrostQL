@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.43; not yet on NuGet.
 
+### Fixed
+
+- **Stopping the host no longer waits out its shutdown timeout while a gRPC reflection stream is open.** Server reflection reads until the client completes the stream, and Kestrel waits for open HTTP/2 streams on stop, so an idle reflection client held every stop for the whole `HostOptions.ShutdownTimeout`. A stopping host now ends the stream between requests, after the response being written.
+
 ## 0.4.43 — 2026-12-06 (read-only column refusal, binary idempotency, reload and shutdown fixes)
 
 Tag `v0.4.43` · NuGet pending.

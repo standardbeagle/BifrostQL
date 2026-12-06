@@ -113,28 +113,30 @@
     .bifrost-report__page-number { font-size: 0; }
     .bifrost-report__page-number::after { content: 'Page ' counter(page) ' of ' counter(pages); font-size: 12px; }
   }
+  /* 100% of #root (html, body and #root are 100% in index.html), not 100vw/100vh:
+     under a CSS zoom on <html> (an embedding host, a recorder's UI zoom) viewport
+     units resolve against the unzoomed window and are then zoomed, so a 100vw shell
+     was 1.5x the window at zoom 1.5 and clipped its right and bottom edges. */
   .app-container {
-    height: 100vh;
-    width: 100vw;
+    height: 100%;
+    width: 100%;
     overflow: hidden;
     display: flex;
     flex-direction: column;
   }
 
-  /* Constrain the editor frame to viewport height (edit-db assumes full-viewport). */
-  .editdb-frame-layout {
-    height: 100vh;
-    min-height: auto;
-  }
-
   /* BifrostQL header when connected */
+  /* Wraps rather than clipping: brand, profile, transport, nine pane buttons and
+     About/Disconnect are wider than a 1280px window. min-height (not height) lets
+     a wrapped header grow instead of overlapping the editor below it. */
   .bifrost-header {
     position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem;
-    padding: 0 0.75rem;
-    height: 2.75rem;
+    gap: 0.375rem 0.75rem;
+    padding: 0.25rem 0.75rem;
+    min-height: 2.75rem;
     background: var(--void);
     border-bottom: 1px solid var(--void-border);
     flex-shrink: 0;
@@ -229,7 +231,7 @@
 
   /* Connection container — deep void background */
   .bifrost-connection-container {
-    min-height: 100vh;
+    min-height: 100%; /* of #root; not 100vh, see .app-container */
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -257,8 +259,11 @@
     transform: translateY(-1px);
   }
 
-  /* Welcome container — WelcomePanel handles its own full-page sizing */
+  /* Welcome container: fills #root; WelcomePanel's .welcome-container grows into it. */
   .bifrost-welcome-container {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
     background: var(--void);
   }
 

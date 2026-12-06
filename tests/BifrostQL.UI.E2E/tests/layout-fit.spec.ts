@@ -1,0 +1,103 @@
+import { test, expect, Page } from '@playwright/test';
+import { runQuickstart, openTable, dataRows } from './helpers';
+
+/**
+ * Nothing in the editor may be cut off at the window's edge. jsdom has no layout,
+ * so these measure a real browser: every control of the header, the grid toolbar
+ * and the pagination footer lies inside the window, while the wide grid scrolls
+ * inside its own scroller.
+ *
+ * Two different causes are pinned separately:
+ *  - A narrow window (or real browser zoom, which shrinks the viewport): the
+ *    header and grid toolbar were single non-wrapping flex rows, so their right
+ *    ends ran past the edge. Fixed by wrapping them.
+ *  - A CSS zoom on <html> (an embedding host, a recorder's UI zoom): the shell
+ *    was sized 100vw x 100vh, which resolves against the unzoomed window and is
+ *    then zoomed, so at zoom 1.5 the whole editor was 1.5x the window and its
+ *    right and bottom edges were clipped. Fixed by sizing the shell 100%.
+ *
+ * Rects are compared with <html>'s own rect, which is the window in the same
+ * coordinate space as every element's rect, zoomed or not.
+ */
+interface Box { name: string; left: number; right: number; top: number; bottom: number }
+
+async function layout(page: Page) {
+  return page.evaluate(() => {
+    const box = (name: string, el: Element): Box => {
+      const b = el.getBoundingClientRect();
+      return { name, left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+    };
+    const refresh = document.querySelector('button[aria-label="Refresh rows"]');
+    const toolbar = refresh?.parentElement?.parentElement ?? null;
+    const grid = document.querySelector('table:has(td[data-col-id])');
+    let scroller: HTMLElement | null = grid?.parentElement ?? null;
+    while (scroller && getComputedStyle(scroller).overflowX === 'visible') scroller = scroller.parentElement;
+    const label = (el: Element) => (el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 40);
+    const controls = [
+      ...[...document.querySelectorAll('.bifrost-header button, .bifrost-header select')].map((el) => box(`header: ${label(el)}`, el)),
+      ...(toolbar ? [...toolbar.querySelectorAll('button, [role="combobox"]')] : []).map((el) => box(`toolbar: ${label(el)}`, el)),
+      ...['First page', 'Last page'].flatMap((name) => {
+        const el = document.querySelector(`button[aria-label="${name}"]`);
+        return el ? [box(`footer: ${name}`, el)] : [];
+      }),
+    ];
+    const shell = document.querySelector('.app-container');
+    return {
+      window: box('window', document.documentElement),
+      shell: shell ? box('shell', shell) : null,
+      controls,
+      toolbarFound: !!toolbar,
+      gridScrolls: scroller ? scroller.scrollWidth > scroller.clientWidth + 1 : false,
+    };
+  });
+}
+
+function outside(boxes: Box[], frame: Box): string[] {
+  return boxes
+    .filter((b) => b.left < frame.left - 1 || b.right > frame.right + 1 || b.top < frame.top - 1 || b.bottom > frame.bottom + 1)
+    .map((b) => `${b.name} [${Math.round(b.left)}..${Math.round(b.right)} x ${Math.round(b.top)}..${Math.round(b.bottom)}]`);
+}
+
+async function openWidePosts(page: Page) {
+  await runQuickstart(page, 'Blog');
+  await openTable(page, 'posts');
+  await expect(dataRows(page).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: 'Refresh rows' })).toBeVisible();
+}
+
+test.describe('Editor layout fits the window (Blog posts)', () => {
+  test('a narrow window wraps the header and grid toolbar instead of clipping them', async ({ page }) => {
+    await page.setViewportSize({ width: 853, height: 600 });
+    await openWidePosts(page);
+    const m = await layout(page);
+
+    // Controls: the toolbar was found, all three control groups were measured,
+    // and the grid really is wider than its pane (so this is the wide-table case).
+    expect(m.toolbarFound).toBe(true);
+    expect(m.controls.filter((c) => c.name.startsWith('header: ')).length).toBeGreaterThanOrEqual(9);
+    expect(m.controls.filter((c) => c.name.startsWith('toolbar: ')).length).toBeGreaterThanOrEqual(4);
+    expect(m.controls.filter((c) => c.name.startsWith('footer: '))).toHaveLength(2);
+    expect(m.gridScrolls).toBe(true);
+
+    expect(outside(m.controls, m.window)).toEqual([]);
+  });
+
+  test('a CSS zoom on <html> keeps the shell and its controls inside the window', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.addInitScript(() => {
+      const apply = () => { document.documentElement.style.zoom = '1.5'; };
+      if (document.documentElement) apply();
+      else document.addEventListener('readystatechange', apply, { once: true });
+    });
+    await openWidePosts(page);
+    const m = await layout(page);
+
+    expect(m.shell).not.toBeNull();
+    expect(m.toolbarFound).toBe(true);
+    expect(m.controls.filter((c) => c.name.startsWith('footer: '))).toHaveLength(2);
+    expect(m.gridScrolls).toBe(true);
+
+    expect(outside([m.shell!], m.window)).toEqual([]);
+    expect(outside(m.controls, m.window)).toEqual([]);
+  });
+});

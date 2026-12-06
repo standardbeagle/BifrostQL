@@ -119,7 +119,7 @@ export function EditorHeader({
         </button>
       </div>
       {(
-        <div role="group" aria-label="Editor pane" style={{ display: 'flex', gap: 4, marginRight: 12 }}>
+        <div role="group" aria-label="Editor pane" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginRight: 12 }}>
           {([
             ['graphql', 'GraphQL'],
             ['sql', 'SQL'],

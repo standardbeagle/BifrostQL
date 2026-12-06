@@ -472,8 +472,11 @@ export function DataTable<TData extends RowData>({
 
     return (
         <div className="flex flex-col w-full min-h-0 flex-1">
-            <div className="flex items-center justify-between py-1 px-2">
-                <div className="flex items-center gap-2">
+            {/* Toolbar: both groups wrap, so a narrow viewport moves controls to a new
+                line instead of pushing them past the right edge (where they were clipped).
+                ml-auto keeps the right group right-aligned when it drops to its own line. */}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 px-2">
+                <div className="flex flex-wrap items-center gap-2">
                     {columnFilters.length > 0 && (
                         <Button
                             variant="outline"
@@ -530,7 +533,7 @@ export function DataTable<TData extends RowData>({
                         </>
                     )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 {onRefresh && (
                     <Button
                         variant="outline"
@@ -768,8 +771,8 @@ export function DataTable<TData extends RowData>({
                     />
                 )}
             </div>
-            <div className="flex items-center justify-between px-2 py-1.5 border-t border-border mt-auto shrink-0">
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1.5 border-t border-border mt-auto shrink-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>Rows per page</span>
                     <Select
                         value={fitMode ? String(FIT_SENTINEL) : String(pageSize)}
@@ -797,7 +800,7 @@ export function DataTable<TData extends RowData>({
                         </SelectContent>
                     </Select>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                     <span className="text-xs text-muted-foreground mr-2">
                         Page {pageIndex + 1} of {pageCount || 1}
                     </span>

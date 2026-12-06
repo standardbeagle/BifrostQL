@@ -572,3 +572,66 @@ describe('DataTable inline cell editing', () => {
         expect(onDiscardAllEdits).toHaveBeenCalledTimes(1);
     });
 });
+
+// jsdom has no layout, so it cannot see a control clipped past the right edge. These pin
+// the mechanism instead: each toolbar row and both of its groups wrap, and the right-hand
+// group keeps to the right when it drops to its own line. The rows are found from real
+// controls (Refresh rows, Clear filters, Rows per page, First page), not by index.
+describe('DataTable toolbars wrap instead of clipping controls', () => {
+    function renderFullToolbar() {
+        render(
+            <DataTable<EnrollmentRow>
+                columns={makeColumns()}
+                data={enrollmentRows}
+                pageCount={3}
+                pageIndex={0}
+                pageSize={50}
+                sorting={[]}
+                columnFilters={[{ id: 'grade', value: 'A' }]}
+                primaryKeys={['student_id', 'course_id']}
+                onSortingChange={() => { /* noop */ }}
+                onColumnFiltersChange={() => { /* noop */ }}
+                onPageIndexChange={() => { /* noop */ }}
+                onPageSizeChange={() => { /* noop */ }}
+                onRefresh={() => { /* noop */ }}
+                onVisualize={() => { /* noop */ }}
+                stackingEnabled={false}
+                onToggleStacking={() => { /* noop */ }}
+            />,
+        );
+    }
+
+    function classesOf(element: Element | null): string[] {
+        expect(element).not.toBeNull();
+        return (element!.getAttribute('class') ?? '').split(/\s+/);
+    }
+
+    it('the toolbar above the grid wraps, with the action group right-aligned', () => {
+        renderFullToolbar();
+
+        const rightGroup = screen.getByRole('button', { name: 'Refresh rows' }).parentElement;
+        const leftGroup = screen.getByRole('button', { name: /Clear filters/ }).parentElement;
+        const row = rightGroup!.parentElement;
+        expect(leftGroup!.parentElement).toBe(row);
+        // The right group is the one holding the controls that were clipped.
+        expect(rightGroup).toContainElement(screen.getByRole('switch'));
+        expect(rightGroup).toContainElement(screen.getByRole('button', { name: 'Visualize' }));
+
+        expect(classesOf(row)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'justify-between']));
+        expect(classesOf(leftGroup)).toContain('flex-wrap');
+        expect(classesOf(rightGroup)).toEqual(expect.arrayContaining(['flex-wrap', 'ml-auto', 'justify-end']));
+    });
+
+    it('the pagination footer wraps, with the page buttons right-aligned', () => {
+        renderFullToolbar();
+
+        const rightGroup = screen.getByRole('button', { name: 'First page' }).parentElement;
+        const leftGroup = screen.getByRole('combobox', { name: 'Rows per page' }).parentElement;
+        const row = rightGroup!.parentElement;
+        expect(leftGroup!.parentElement).toBe(row);
+
+        expect(classesOf(row)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'justify-between']));
+        expect(classesOf(leftGroup)).toContain('flex-wrap');
+        expect(classesOf(rightGroup)).toEqual(expect.arrayContaining(['flex-wrap', 'ml-auto', 'justify-end']));
+    });
+});

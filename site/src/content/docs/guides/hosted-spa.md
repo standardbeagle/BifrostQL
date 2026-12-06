@@ -402,4 +402,4 @@ function PaymentEditor({ amountCents, onAmountChange, onLoginRedirect }: {
 - [Host options reference](/BifrostQL/reference/host-options/) — registration methods and options defaults.
 - [Authentication](/BifrostQL/guides/authentication/) — securing the GraphQL endpoint.
 - [Authorization policies](/BifrostQL/guides/authorization/) — server-enforced grants and `_dbSchema` / `_grants` discovery.
-- [React hooks and components](/BifrostQL/guides/react-hooks/) — experimental `@bifrostql/react` hooks and `BifrostTable`.
+- [React hooks and components](/BifrostQL/guides/react-hooks/) — `@bifrostql/react` hooks and `BifrostTable`.

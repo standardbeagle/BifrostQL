@@ -3,7 +3,7 @@ title: "Using BifrostQL with React Native (@bifrostql/react)"
 description: "Use @bifrostql/react on React Native: fetch transport compatibility, token refresh, BifrostAuthError handling, crypto polyfills, and mobile caveats."
 ---
 
-`@bifrostql/react` is an experimental client package (not consumed by the shipped BifrostQL desktop app; see [React Hooks & Components](/BifrostQL/guides/react-hooks/)). Its GraphQL transport, query hooks, generated types, and builder utilities run on React Native, with two setup caveats: `useBifrostMutation` requires a global `crypto.randomUUID()` polyfill on Hermes, and the pre-built `BifrostTable` component is browser-only.
+`@bifrostql/react` is BifrostQL's client package (see [React Hooks & Components](/BifrostQL/guides/react-hooks/)). Its GraphQL transport, query hooks, generated types, and builder utilities run on React Native. The pre-built `BifrostTable` component is browser-only, and a crypto polyfill is recommended on Hermes (below).
 
 ## Install and setup
 
@@ -97,14 +97,16 @@ transport never touches `localStorage` itself.
 `useBifrostInfinite`, `useBifrostMutation`, `useBifrostBatch`, `useBifrostDiff`,
 `useBifrostTable`, `usePolicy`), the query/mutation builders, the diff engine,
 and the filter/sort serializers have no DOM dependencies, subject to three
-caveats on React Native:
+notes on React Native:
 
-- **`useBifrostMutation` requires `crypto.randomUUID()`.** Every mutation call
-  generates an `Idempotency-Key` header via global `crypto.randomUUID()` with no
-  built-in fallback. React Native's Hermes runtime does not provide
-  `crypto.randomUUID()` by default, so install a polyfill (for example via
-  `expo-crypto` or `react-native-get-random-values` with a UUID shim) at app
-  startup before running mutations:
+- **Install a crypto polyfill on Hermes for unpredictable write keys.** Every
+  mutation sends an `Idempotency-Key` from `randomUuid()`, which uses
+  `crypto.randomUUID()`, then `crypto.getRandomValues()`, and with neither
+  falls back to a unique but predictable id built from `Math.random` and a
+  clock. Hermes provides neither by default. The fallback is safe for the key's
+  purpose (the server keys a recorded operation by its caller), but install a
+  polyfill (for example via `expo-crypto` or `react-native-get-random-values`)
+  at app startup for random keys:
 
   ```ts
   import * as Crypto from 'expo-crypto';
@@ -211,9 +213,8 @@ distinguish an unrecoverable session failure from ordinary request errors with
   build. It is not bundled into a React Native app. Run codegen as part of your
   build pipeline; ship only its type output.
 - **Bundler and polyfills.** The package ships an ESM build (`dist/bifrost-react.js`) and a CommonJS build
-  (`dist/bifrost-react.cjs`) behind its `exports` map; Metro resolves either. Read queries through `executeGraphQL` need no
-  polyfills; `useBifrostMutation` requires a global `crypto.randomUUID()`
-  polyfill on Hermes.
+  (`dist/bifrost-react.cjs`) behind its `exports` map; Metro resolves either. Nothing requires a
+  polyfill; a crypto polyfill on Hermes makes write keys random (above).
 
 ## Related
 

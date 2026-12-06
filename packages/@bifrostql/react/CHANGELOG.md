@@ -492,6 +492,8 @@ the call-site update it requires.
 
 ### Changed
 
+- **No longer experimental.** `@bifrostql/react` is BifrostQL's supported hook and client layer, and `@standardbeagle/edit-db` is moving its data layer onto it, so each breaking change here is listed with its call-site update and reaches the shipped editor. The package description and README say so; the React Native guide no longer says `useBifrostMutation` needs a `crypto.randomUUID()` polyfill (write keys come from `randomUuid()`, which falls back on its own).
+
 - **`defaultExpanded` and Expand All read a page's child rows in one
   request.** `BifrostTable` sent one `childQuery` read per parent row. It now
   sends one read per page (`childFilterField: { _in: [page keys] }`, or an OR

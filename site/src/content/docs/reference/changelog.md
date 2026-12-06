@@ -37,7 +37,7 @@ Tag `v0.4.40` · NuGet pending.
 
 ### Packages
 
-- **npm `@bifrostql/react` (with `@bifrostql/types`) is now a full data layer for `@standardbeagle/edit-db`**, and makes breaking changes: `rowKey` no longer defaults to `'id'` (it comes from the schema), `createCrudHelpers` needs `primaryKeys`, previous rows stay on screen while a page loads, export pages up to 100,000 rows, error text changed, and a write refreshes every data query in its provider's scope. Additions: a pluggable `transport` (binary WebSocket), `useBifrostClient`, `randomUuid`, `useDbSchema`, `useBifrostDelta`, drill / by-id / rows-by-key builders, per-type filter operators, server grouping and a pluggable URL codec. The package's CHANGELOG lists each breaking change with its call-site update.
+- **npm `@bifrostql/react` (with `@bifrostql/types`) is no longer experimental: it is a full data layer for `@standardbeagle/edit-db`**, and makes breaking changes: `rowKey` no longer defaults to `'id'` (it comes from the schema), `createCrudHelpers` needs `primaryKeys`, previous rows stay on screen while a page loads, export pages up to 100,000 rows, error text changed, and a write refreshes every data query in its provider's scope. Additions: a pluggable `transport` (binary WebSocket), `useBifrostClient`, `randomUuid`, `useDbSchema`, `useBifrostDelta`, drill / by-id / rows-by-key builders, per-type filter operators, server grouping and a pluggable URL codec. The package's CHANGELOG lists each breaking change with its call-site update.
 
 ## 0.4.39 — 2026-12-05 (scenario-suite fixes, X-10, typed wire forms)
 

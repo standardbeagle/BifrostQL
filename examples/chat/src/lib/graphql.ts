@@ -1,9 +1,8 @@
 /**
  * Plain-fetch GraphQL client, local to this example on purpose.
  *
- * The repo intentionally keeps several small GraphQL clients side by side
- * (see AGENTS.md "Two Client Stacks") — this example does not import
- * graphql-client.ts, fetcher.ts, or QueryTransport. It only needs two queries
+ * This example does not import @bifrostql/react, fetcher.ts, or
+ * QueryTransport. It only needs two queries
  * against the demo chat tables, so a ~40-line client is the whole data layer.
  *
  * Table and column names below are constants matching the sample metadata in

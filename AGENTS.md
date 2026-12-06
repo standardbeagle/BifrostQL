@@ -103,7 +103,7 @@ The new-front-door checklist is in `.claude/rules/protocol-adapter-security.md`.
 
 ## Clients
 
-- **Two Client Stacks:** the shipped chain is `src/BifrostQL.UI/frontend` → `@standardbeagle/edit-db`. `@bifrostql/react` and `@bifrostql/app-shell` are experimental. Client rules (fetch clients, transport, table hook, GraphQL text) are in `.claude/rules/clients.md`; composite keys in `.claude/rules/composite-pk-compliance.md`. Both load when you touch client code.
+- **Client stack:** the shipped chain is `src/BifrostQL.UI/frontend` → `@standardbeagle/edit-db` → `@bifrostql/react`. `@bifrostql/react` is the supported low-level hook and client layer; edit-db is moving its data layer onto it (#88), so a breaking change in react is a breaking change for the shipped UI. `@bifrostql/app-shell` is experimental. Client rules (fetch clients, transport, table hook, GraphQL text) are in `.claude/rules/clients.md`; composite keys in `.claude/rules/composite-pk-compliance.md`. Both load when you touch client code.
 
 ## Releases & Changelog
 

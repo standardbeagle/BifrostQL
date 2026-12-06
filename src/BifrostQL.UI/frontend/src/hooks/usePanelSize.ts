@@ -3,9 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 /**
  * Persistent, drag-resizable panel dimension for the shell's panes (SQL
  * console editor, saved-query list, form-builder split). Same contract as
- * edit-db's hook of the same name — the two client stacks are deliberately
- * separate (see AGENTS.md "Two Client Stacks"), so this is a parallel
- * implementation, not an import.
+ * edit-db's hook of the same name; a parallel implementation, not an import.
  *
  * Returns the size plus pointer/keyboard handlers for a separator element.
  * Sizes clamp to [min, max] and persist per key; keyboard arrows resize in

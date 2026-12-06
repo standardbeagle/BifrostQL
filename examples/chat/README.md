@@ -19,8 +19,8 @@ A small Vite + React SPA over the BifrostQL chat module:
   state — the server persists final answer text only.
 
 The GraphQL client and SSE parser are local to this example on purpose — the
-repo intentionally keeps its GraphQL clients separate (see the root
-`AGENTS.md`, "Two Client Stacks").
+repo intentionally keeps its GraphQL clients separate (a two-query example
+needs no client package).
 
 Endpoint contract: [LLM Chat Endpoints guide](../../site/src/content/docs/guides/llm-chat.md).
 Metadata contract: [Chat over Your Tables](../../site/src/content/docs/concepts/chat.md).

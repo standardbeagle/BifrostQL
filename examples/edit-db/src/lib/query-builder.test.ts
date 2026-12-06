@@ -5,6 +5,8 @@ import {
     getRowPkValue,
     getGraphQlType,
     buildColumnFilters,
+    gridFilterInput,
+    buildQueryRequest,
     collectFilterErrors,
     serializeColumnFilters,
     deserializeColumnFilters,
@@ -132,44 +134,42 @@ describe('parseTableFilterString', () => {
     // distinguishable: the first may run unfiltered, the second must not run at all.
     it('returns empty result with no error for empty string', () => {
         const result = parseTableFilterString('');
-        expect(result).toEqual({ variables: {}, param: '', filterText: '', error: null });
+        expect(result).toEqual({ clause: null, error: null });
     });
 
     it('returns empty result with no error for null-like input', () => {
         const result = parseTableFilterString(undefined as unknown as string);
-        expect(result).toEqual({ variables: {}, param: '', filterText: '', error: null });
+        expect(result).toEqual({ clause: null, error: null });
     });
 
     it('parses valid filter JSON', () => {
         const input = JSON.stringify(['name', '_eq', 'test', 'String']);
         const result = parseTableFilterString(input);
-        expect(result.variables).toEqual({ filter: 'test' });
-        expect(result.param).toBe(', $filter: String');
-        expect(result.filterText).toBe('{name: {_eq: $filter} }');
+        expect(result.clause).toEqual({ name: { _eq: 'test' } });
         expect(result.error).toBeNull();
     });
 
     it('reports invalid JSON instead of silently dropping the predicate', () => {
         const result = parseTableFilterString('not json');
-        expect(result.filterText).toBe('');
+        expect(result.clause).toBeNull();
         expect(result.error).toMatch(/not valid JSON/);
     });
 
     it('reports a malformed tuple instead of silently dropping the predicate', () => {
         const result = parseTableFilterString(JSON.stringify([1]));
-        expect(result.filterText).toBe('');
+        expect(result.clause).toBeNull();
         expect(result.error).toMatch(/malformed/);
     });
 
     it('reports unsafe GraphQL identifiers instead of silently dropping the predicate', () => {
         const result = parseTableFilterString(JSON.stringify(['name) { injected', '_eq', 'test', 'String']));
-        expect(result.filterText).toBe('');
+        expect(result.clause).toBeNull();
         expect(result.error).toMatch(/not a valid column name/);
     });
 
     it('reports unsupported filter operators instead of silently dropping the predicate', () => {
         const result = parseTableFilterString(JSON.stringify(['name', '_contains_something', 'test', 'String']));
-        expect(result.filterText).toBe('');
+        expect(result.clause).toBeNull();
         expect(result.error).toMatch(/not supported/);
     });
 });
@@ -273,7 +273,7 @@ describe('dayBoundary', () => {
     });
 });
 
-// ── buildColumnFilters ─────────────────────────────────────────
+// ── buildColumnFilters / gridFilterInput ───────────────────────
 
 describe('buildColumnFilters', () => {
     const table = makeTable({
@@ -287,43 +287,35 @@ describe('buildColumnFilters', () => {
 
     it('returns empty for no filters', () => {
         const result = buildColumnFilters([], table);
-        expect(result).toEqual({ variables: {}, params: [], filterTexts: [], errors: [] });
+        expect(result).toEqual({ clauses: [], errors: [] });
     });
 
     it('builds simple equality filter', () => {
         const filters = [{ id: 'name', value: { operator: '_eq', value: 'test' } as ColumnFilterValue }];
         const result = buildColumnFilters(filters, table);
-        expect(result.variables).toEqual({ cf_name_0: 'test' });
-        expect(result.params).toEqual(['$cf_name_0: String']);
-        expect(result.filterTexts).toEqual(['{name: {_eq: $cf_name_0}}']);
+        expect(result.clauses).toEqual([{ name: { _eq: 'test' } }]);
     });
 
-    it('gives two filters on the same column distinct variable names', () => {
+    it('keeps two filters on the same column as two clauses', () => {
         const filters = [
             { id: 'age', value: { operator: '_gte', value: 10 } as ColumnFilterValue },
             { id: 'age', value: { operator: '_lte', value: 20 } as ColumnFilterValue },
         ];
         const result = buildColumnFilters(filters, table);
-        expect(result.variables).toEqual({ cf_age_0: 10, cf_age_1: 20 });
-        expect(result.params).toEqual(['$cf_age_0: Int', '$cf_age_1: Int']);
-        expect(result.filterTexts).toEqual([
-            '{age: {_gte: $cf_age_0}}',
-            '{age: {_lte: $cf_age_1}}',
-        ]);
+        expect(result.clauses).toEqual([{ age: { _gte: 10 } }, { age: { _lte: 20 } }]);
     });
 
     it('coerces a wire-string filter value to the column type (drill-down)', () => {
         // chart-model emits drill filters as `String(row[dimension])`; with an
-        // Int/Boolean dimension the variable would otherwise be declared
-        // `$cf_x_0: Int` while carrying "5", and the server rejects it.
+        // Int/Boolean dimension the value would otherwise reach the column's
+        // Int/Boolean filter field as "5", and the server rejects it.
         const filters = [
             { id: 'age', value: { operator: '_eq', value: '5' } as ColumnFilterValue },
             { id: 'active', value: { operator: '_eq', value: 'true' } as ColumnFilterValue },
         ];
         const result = buildColumnFilters(filters, table);
         expect(result.errors).toEqual([]);
-        expect(result.variables).toEqual({ cf_age_0: 5, cf_active_1: true });
-        expect(result.params).toEqual(['$cf_age_0: Int', '$cf_active_1: Boolean']);
+        expect(result.clauses).toEqual([{ age: { _eq: 5 } }, { active: { _eq: true } }]);
     });
 
     it('refuses a Boolean filter value outside true/false/0/1 instead of widening it', () => {
@@ -336,36 +328,26 @@ describe('buildColumnFilters', () => {
         const result = buildColumnFilters(filters, table);
         expect(result.errors).toHaveLength(1);
         expect(result.errors[0]).toMatch(/column 'active'.*not a Boolean/);
-        expect(result.variables).toEqual({ cf_age_1: 5 });
-        expect(result.filterTexts).toEqual(['{age: {_eq: $cf_age_1}}']);
+        expect(result.clauses).toEqual([{ age: { _eq: 5 } }]);
     });
 
-    it('builds _null filter without variable', () => {
-        const filters = [{ id: 'name', value: { operator: '_null', value: true } as ColumnFilterValue }];
-        const result = buildColumnFilters(filters, table);
-        expect(result.variables).toEqual({});
-        expect(result.params).toEqual([]);
-        expect(result.filterTexts).toEqual(['{name: {_null: true}}']);
+    it('builds _null filters as booleans', () => {
+        const isNull = buildColumnFilters([{ id: 'name', value: { operator: '_null', value: true } as ColumnFilterValue }], table);
+        expect(isNull.clauses).toEqual([{ name: { _null: true } }]);
+        const notNull = buildColumnFilters([{ id: 'name', value: { operator: '_null', value: false } as ColumnFilterValue }], table);
+        expect(notNull.clauses).toEqual([{ name: { _null: false } }]);
     });
 
-    it('builds _null false filter', () => {
-        const filters = [{ id: 'name', value: { operator: '_null', value: false } as ColumnFilterValue }];
+    it('builds _between with both bounds as the column scalar', () => {
+        const filters = [{ id: 'age', value: { operator: '_between', value: ['10', 20] } as ColumnFilterValue }];
         const result = buildColumnFilters(filters, table);
-        expect(result.filterTexts).toEqual(['{name: {_null: false}}']);
-    });
-
-    it('builds _between filter with two variables', () => {
-        const filters = [{ id: 'age', value: { operator: '_between', value: [10, 20] } as ColumnFilterValue }];
-        const result = buildColumnFilters(filters, table);
-        expect(result.variables).toEqual({ cf_age_0_lo: 10, cf_age_0_hi: 20 });
-        expect(result.params).toEqual(['$cf_age_0_lo: Int', '$cf_age_0_hi: Int']);
-        expect(result.filterTexts).toEqual(['{age: {_between: [$cf_age_0_lo, $cf_age_0_hi]}}']);
+        expect(result.clauses).toEqual([{ age: { _between: [10, 20] } }]);
     });
 
     // A header filter on a type with no operator entry used to fall through to the
-    // String set: _contains on a smallint, declared `String`, rejected by the
-    // server. Each of these must now declare its OWN scalar.
-    it('declares each numeric scalar as itself, not String', () => {
+    // String set: _contains on a smallint, sent as a string, rejected by the
+    // server. Each of these must carry its OWN scalar.
+    it('coerces each numeric scalar as itself, not String', () => {
         const typed = makeTable({
             columns: [
                 makeColumn({ name: 'small', paramType: 'Short' }),
@@ -375,23 +357,21 @@ describe('buildColumnFilters', () => {
             ],
         });
         const result = buildColumnFilters([
-            { id: 'small', value: { operator: '_eq', value: 6 } as ColumnFilterValue },
+            { id: 'small', value: { operator: '_eq', value: '6' } as ColumnFilterValue },
             { id: 'tiny', value: { operator: '_eq', value: 1 } as ColumnFilterValue },
             { id: 'big', value: { operator: '_eq', value: '9007199254740993' } as ColumnFilterValue },
             { id: 'money', value: { operator: '_gt', value: '19.99' } as ColumnFilterValue },
         ], typed);
         expect(result.errors).toEqual([]);
-        expect(result.params).toEqual([
-            '$cf_small_0: Short',
-            '$cf_tiny_1: Byte',
-            '$cf_big_2: BigInt',
-            '$cf_money_3: Decimal',
-        ]);
         // BigInt/Decimal bounds travel as decimal STRINGS. Through a JSON number
         // (a double) 9007199254740993 becomes ...992, filtering for a row the user
         // never asked for; the server's scalars accept the text form for this reason.
-        expect(result.variables.cf_big_2).toBe('9007199254740993');
-        expect(result.variables.cf_money_3).toBe('19.99');
+        expect(result.clauses).toEqual([
+            { small: { _eq: 6 } },
+            { tiny: { _eq: 1 } },
+            { big: { _eq: '9007199254740993' } },
+            { money: { _gt: '19.99' } },
+        ]);
     });
 
     describe('date-only bounds on a timestamp column', () => {
@@ -401,47 +381,42 @@ describe('buildColumnFilters', () => {
 
         const build = (operator: string, value: unknown) =>
             buildColumnFilters([{ id: 'created_at', value: { operator, value } as ColumnFilterValue }], dated);
+        const ops = (operator: string, value: unknown) =>
+            (build(operator, value).clauses[0] as Record<string, Record<string, unknown>>).created_at;
 
         // The control is <input type="date">, so its value has no time part — which
         // is not ISO-8601-complete and the DateTime scalar rejects it outright.
         it('widens "on" to the whole local day', () => {
             const result = build('_eq', '2024-02-01');
             expect(result.errors).toEqual([]);
-            expect(result.filterTexts).toEqual(['{created_at: {_between: [$cf_created_at_0_lo, $cf_created_at_0_hi]}}']);
-            expect(result.variables).toEqual({
-                cf_created_at_0_lo: '2024-02-01T00:00:00.000',
-                cf_created_at_0_hi: '2024-02-01T23:59:59.999',
-            });
+            expect(result.clauses).toEqual([
+                { created_at: { _between: ['2024-02-01T00:00:00.000', '2024-02-01T23:59:59.999'] } },
+            ]);
         });
 
         it('widens "not on" to a negated day range', () => {
-            expect(build('_neq', '2024-02-01').filterTexts)
-                .toEqual(['{created_at: {_nbetween: [$cf_created_at_0_lo, $cf_created_at_0_hi]}}']);
+            expect(ops('_neq', '2024-02-01')).toEqual({ _nbetween: ['2024-02-01T00:00:00.000', '2024-02-01T23:59:59.999'] });
         });
 
         // "On or before 1 Feb" must include rows recorded DURING 1 Feb; midnight
         // would exclude every one of them.
         it('takes the day-end edge for the operators that include the day', () => {
-            expect(build('_lte', '2024-02-01').variables.cf_created_at_0).toBe('2024-02-01T23:59:59.999');
-            expect(build('_gt', '2024-02-01').variables.cf_created_at_0).toBe('2024-02-01T23:59:59.999');
+            expect(ops('_lte', '2024-02-01')).toEqual({ _lte: '2024-02-01T23:59:59.999' });
+            expect(ops('_gt', '2024-02-01')).toEqual({ _gt: '2024-02-01T23:59:59.999' });
         });
 
         it('takes the day-start edge for the operators that exclude the day', () => {
-            expect(build('_gte', '2024-02-01').variables.cf_created_at_0).toBe('2024-02-01T00:00:00.000');
-            expect(build('_lt', '2024-02-01').variables.cf_created_at_0).toBe('2024-02-01T00:00:00.000');
+            expect(ops('_gte', '2024-02-01')).toEqual({ _gte: '2024-02-01T00:00:00.000' });
+            expect(ops('_lt', '2024-02-01')).toEqual({ _lt: '2024-02-01T00:00:00.000' });
         });
 
         it('spans a range from the start of the first day to the end of the last', () => {
-            const result = build('_between', ['2024-02-01', '2024-02-29']);
-            expect(result.variables).toEqual({
-                cf_created_at_0_lo: '2024-02-01T00:00:00.000',
-                cf_created_at_0_hi: '2024-02-29T23:59:59.999',
-            });
+            expect(ops('_between', ['2024-02-01', '2024-02-29']))
+                .toEqual({ _between: ['2024-02-01T00:00:00.000', '2024-02-29T23:59:59.999'] });
         });
 
         it('leaves a bound that already carries a time untouched', () => {
-            expect(build('_gte', '2024-02-01T08:30:00').variables.cf_created_at_0)
-                .toBe('2024-02-01T08:30:00');
+            expect(ops('_gte', '2024-02-01T08:30:00')).toEqual({ _gte: '2024-02-01T08:30:00' });
         });
     });
 
@@ -449,14 +424,14 @@ describe('buildColumnFilters', () => {
     it('skips filters with empty value without reporting an error', () => {
         const filters = [{ id: 'name', value: { operator: '_eq', value: '' } as ColumnFilterValue }];
         const result = buildColumnFilters(filters, table);
-        expect(result.filterTexts).toEqual([]);
+        expect(result.clauses).toEqual([]);
         expect(result.errors).toEqual([]);
     });
 
     it('skips filters with null value without reporting an error', () => {
         const filters = [{ id: 'name', value: { operator: '_eq', value: null } as ColumnFilterValue }];
         const result = buildColumnFilters(filters, table);
-        expect(result.filterTexts).toEqual([]);
+        expect(result.clauses).toEqual([]);
         expect(result.errors).toEqual([]);
     });
 
@@ -465,7 +440,7 @@ describe('buildColumnFilters', () => {
     it('reports filters for nonexistent columns', () => {
         const filters = [{ id: 'nonexistent', value: { operator: '_eq', value: 'x' } as ColumnFilterValue }];
         const result = buildColumnFilters(filters, table);
-        expect(result.filterTexts).toEqual([]);
+        expect(result.clauses).toEqual([]);
         expect(result.errors).toEqual(["Column 'nonexistent' is not on this table."]);
     });
 
@@ -475,7 +450,7 @@ describe('buildColumnFilters', () => {
         });
         const filters = [{ id: 'name) { injected', value: { operator: '_eq', value: 'x' } as ColumnFilterValue }];
         const result = buildColumnFilters(filters, unsafeTable);
-        expect(result.filterTexts).toEqual([]);
+        expect(result.clauses).toEqual([]);
         expect(result.errors).toHaveLength(1);
         expect(result.errors[0]).toMatch(/not a valid column name/);
     });
@@ -483,46 +458,67 @@ describe('buildColumnFilters', () => {
     it('reports unsupported operators for the column type', () => {
         const filters = [{ id: 'active', value: { operator: '_contains', value: true } as ColumnFilterValue }];
         const result = buildColumnFilters(filters, table);
-        expect(result.filterTexts).toEqual([]);
+        expect(result.clauses).toEqual([]);
         expect(result.errors).toHaveLength(1);
         expect(result.errors[0]).toMatch(/not supported/);
     });
 
     it('reports a range filter that does not carry exactly two bounds', () => {
-        const filters = [{ id: 'age', value: { operator: '_between', value: [10] } as ColumnFilterValue }];
-        const result = buildColumnFilters(filters, table);
-        expect(result.filterTexts).toEqual([]);
-        expect(result.errors).toHaveLength(1);
-        expect(result.errors[0]).toMatch(/exactly two bounds/);
-    });
-
-    it('skips _between with invalid range', () => {
-        const filters = [{ id: 'age', value: { operator: '_between', value: [10] } as ColumnFilterValue }];
-        expect(buildColumnFilters(filters, table).filterTexts).toEqual([]);
-    });
-
-    it('skips _between with non-array', () => {
-        const filters = [{ id: 'age', value: { operator: '_between', value: 'not-array' } as ColumnFilterValue }];
-        expect(buildColumnFilters(filters, table).filterTexts).toEqual([]);
+        for (const value of [[10], 'not-array']) {
+            const filters = [{ id: 'age', value: { operator: '_between', value } as ColumnFilterValue }];
+            const result = buildColumnFilters(filters, table);
+            expect(result.clauses).toEqual([]);
+            expect(result.errors).toHaveLength(1);
+            expect(result.errors[0]).toMatch(/exactly two bounds/);
+        }
     });
 
     it('handles multiple filters combined', () => {
         const filters = [
             { id: 'name', value: { operator: '_contains', value: 'test' } as ColumnFilterValue },
-            { id: 'age', value: { operator: '_gt', value: 18 } as ColumnFilterValue },
-        ];
-        const result = buildColumnFilters(filters, table);
-        expect(result.variables).toEqual({ cf_name_0: 'test', cf_age_1: 18 });
-        expect(result.params.length).toBe(2);
-        expect(result.filterTexts.length).toBe(2);
-    });
-
-    it('uses correct GraphQL type for each column', () => {
-        const filters = [
             { id: 'score', value: { operator: '_gt', value: 3.14 } as ColumnFilterValue },
         ];
         const result = buildColumnFilters(filters, table);
-        expect(result.params).toEqual(['$cf_score_0: Float']);
+        expect(result.clauses).toEqual([{ name: { _contains: 'test' } }, { score: { _gt: 3.14 } }]);
+    });
+});
+
+describe('gridFilterInput', () => {
+    const table = makeTable({
+        graphQlName: 'ledger',
+        name: 'ledger',
+        columns: [
+            makeColumn({ name: 'name', paramType: 'String' }),
+            makeColumn({ name: 'age', paramType: 'Int' }),
+            makeColumn({ name: 'entry_id', paramType: 'BigInt' }),
+        ],
+    });
+
+    it('is undefined when no filter applies', () => {
+        expect(gridFilterInput(table, '', [])).toEqual({ filter: undefined, errors: [] });
+    });
+
+    it("is one server filter value: header and column filters and-ed, through react's buildFilterInput", () => {
+        const header = JSON.stringify(['name', '_contains', 'al', 'String']);
+        const result = gridFilterInput(table, header, [
+            { id: 'age', value: { operator: '_between', value: [10, 20] } as ColumnFilterValue },
+        ]);
+        expect(result.errors).toEqual([]);
+        // buildFilterInput writes the server's `and` and sends `_between` as `_gte` + `_lte`.
+        expect(result.filter).toEqual({ and: [{ name: { _contains: 'al' } }, { age: { _gte: 10, _lte: 20 } }] });
+    });
+
+    it('carries a BigInt bound past 2^53 as its exact decimal text', () => {
+        const exact = '9007199254740993';
+        const result = gridFilterInput(table, '', [{ id: 'entry_id', value: { operator: '_eq', value: exact } as ColumnFilterValue }]);
+        expect(result.filter).toEqual({ entry_id: { _eq: exact } });
+        // Survives the JSON request body unchanged (a JSON number would round to ...992).
+        expect(JSON.parse(JSON.stringify(result.filter))).toEqual({ entry_id: { _eq: '9007199254740993' } });
+    });
+
+    it('reports every filter it could not apply, header first', () => {
+        const result = gridFilterInput(table, 'not json', [{ id: 'ghost', value: { operator: '_eq', value: 1 } as ColumnFilterValue }]);
+        expect(result.errors).toEqual(['The filter in the URL is not valid JSON.', "Column 'ghost' is not on this table."]);
     });
 });
 
@@ -795,29 +791,54 @@ describe('buildQuery', () => {
 
     it('includes filter text from filter string', () => {
         const filter = JSON.stringify(['name', '_eq', 'test', 'String']);
-        const q = buildQuery(table, schema, filter, [])!;
-        expect(q).toContain('filter:');
-        expect(q).toContain('$filter: String');
+        const request = buildQueryRequest(table, schema, filter, [])!;
+        // The value travels in the one `$filter` variable, typed by the table's
+        // filter input, never as GraphQL text.
+        expect(request.query).toContain(', $filter: TableFiltercoursesInput)');
+        expect(request.query).toContain('courses(sort: $sort limit: $limit offset: $offset filter: $filter)');
+        expect(request.query).not.toContain('test');
+        expect(request.variables).toEqual({ filter: { name: { _eq: 'test' } } });
     });
 
-    it('includes column filter params and text', () => {
-        const cf = [{ id: 'credits', value: { operator: '_gt', value: 3 } as ColumnFilterValue }];
-        const q = buildQuery(table, schema, '', cf)!;
-        expect(q).toContain('$cf_credits_0: Int');
-        expect(q).toContain('{credits: {_gt: $cf_credits_0}}');
+    it('sends column filters in $filter, coerced to the column scalar', () => {
+        const cf = [{ id: 'credits', value: { operator: '_gt', value: '3' } as ColumnFilterValue }];
+        const request = buildQueryRequest(table, schema, '', cf)!;
+        expect(request.query).toContain('filter: $filter');
+        expect(request.variables).toEqual({ filter: { credits: { _gt: 3 } } });
     });
 
-    it('combines filter string and column filters with AND', () => {
+    it('combines filter string and column filters with and inside $filter', () => {
         const filter = JSON.stringify(['name', '_eq', 'test', 'String']);
         const cf = [{ id: 'credits', value: { operator: '_gt', value: 3 } as ColumnFilterValue }];
-        const q = buildQuery(table, schema, filter, cf)!;
-        expect(q).toContain('{and: [');
+        const request = buildQueryRequest(table, schema, filter, cf)!;
+        expect(request.variables).toEqual({ filter: { and: [{ name: { _eq: 'test' } }, { credits: { _gt: 3 } }] } });
+    });
+
+    it('declares no $filter when no filter applies (an unused variable is a GraphQL error)', () => {
+        const request = buildQueryRequest(table, schema, '', [])!;
+        expect(request.query).not.toContain('$filter');
+        expect(request.variables).toEqual({});
+    });
+
+    it('returns the same document text for every filter value', () => {
+        const at = (v: number) => buildQueryRequest(table, schema, '', [{ id: 'credits', value: { operator: '_gt', value: v } as ColumnFilterValue }])!;
+        expect(at(3).query).toBe(at(4).query);
+        expect(at(3).variables).not.toEqual(at(4).variables);
     });
 
     it('generates id filter for single record lookup', () => {
-        const q = buildQuery(table, schema, '', [], '42')!;
-        expect(q).toContain('$id: Int');
-        expect(q).toContain('{ course_id: { _eq: $id}}');
+        const request = buildQueryRequest(table, schema, '', [], '42')!;
+        expect(request.query).toContain('$id: Int');
+        expect(request.query).toContain('{ course_id: { _eq: $id}}');
+        expect(request.variables).toEqual({ id: 42 });
+    });
+
+    it("narrows a by-id lookup with the grid's own filters as {and: [<key>, $filter]}", () => {
+        const cf = [{ id: 'credits', value: { operator: '_gt', value: 3 } as ColumnFilterValue }];
+        const request = buildQueryRequest(table, schema, '', cf, '42')!;
+        expect(request.query).toContain('$id: Int, $filter: TableFiltercoursesInput');
+        expect(request.query).toContain('filter: {and: [{ course_id: { _eq: $id}}, $filter]}');
+        expect(request.variables).toEqual({ id: 42, filter: { credits: { _gt: 3 } } });
     });
 
     it('drills a simple single-column FK child with a flat root filter (not MODEL B)', () => {
@@ -961,12 +982,13 @@ describe('buildQuery', () => {
         });
         const schema = makeSchema([parent, child]);
         const cf = [{ id: 'credits', value: { operator: '_gt', value: 3 } as ColumnFilterValue }];
-        const q = buildQuery(child, schema, '', cf, '5', 'courses')!;
+        const request = buildQueryRequest(child, schema, '', cf, '5', 'courses')!;
         // A drill grid's column filters are its own local state (useDataTable
         // never hands it the main grid's URL filters), so they narrow the child
         // rows on top of the FK scope.
-        expect(q).toContain('$cf_credits_0: Int');
-        expect(q).toContain('assignments(sort: $sort limit: $limit offset: $offset filter: {and: [{ course_id: { _eq: $id } }, {credits: {_gt: $cf_credits_0}}]})');
+        expect(request.query).toContain('$id: Int, $filter: TableFilterassignmentsInput');
+        expect(request.query).toContain('assignments(sort: $sort limit: $limit offset: $offset filter: {and: [{ course_id: { _eq: $id } }, $filter]})');
+        expect(request.variables).toEqual({ id: 5, filter: { credits: { _gt: 3 } } });
         // A filter the drill grid cannot apply refuses the query, as on the main grid.
         expect(buildQuery(child, schema, '', [{ id: 'nope', value: { operator: '_eq', value: 1 } as ColumnFilterValue }], '5', 'courses')).toBeNull();
     });
@@ -1716,9 +1738,7 @@ describe('composite FK tuple filter', () => {
     it('filters on every FK column, each bound as its own scalar', () => {
         const result = buildColumnFilters([tuple], lines);
         expect(result.errors).toEqual([]);
-        expect(result.filterTexts).toEqual(['{and: [{tenant_id: {_eq: $cf_tenant_id_0_0}}, {order_id: {_eq: $cf_tenant_id_0_1}}]}']);
-        expect(result.params).toEqual(['$cf_tenant_id_0_0: Int', '$cf_tenant_id_0_1: BigInt']);
-        expect(result.variables).toEqual({ cf_tenant_id_0_0: 7, cf_tenant_id_0_1: exact });
+        expect(result.clauses).toEqual([{ _and: [{ tenant_id: { _eq: 7 } }, { order_id: { _eq: exact } }] }]);
     });
 
     it('refuses the whole tuple when a pair names a column that is not on the table', () => {
@@ -1726,8 +1746,7 @@ describe('composite FK tuple filter', () => {
         const result = buildColumnFilters([bad], lines);
         expect(result.errors).toHaveLength(1);
         expect(result.errors[0]).toMatch(/'nope'/);
-        expect(result.filterTexts).toEqual([]);
-        expect(result.variables).toEqual({});
+        expect(result.clauses).toEqual([]);
     });
 
     it('refuses a malformed tuple value', () => {

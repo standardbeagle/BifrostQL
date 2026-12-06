@@ -24,4 +24,18 @@ describe('chartFilter', () => {
     expect(chartFilter([{ id: 'order_region', value: { operator: '_fk_tuple', value: [['order_region', 'eu'], ['order_no', '9007199254740993']] } }], lines))
       .toEqual({ and: [{ order_region: { _eq: 'eu' } }, { order_no: { _eq: '9007199254740993' } }] });
   });
+
+  it('sends the values the grid sends: coerced to the column scalar, a date-only day widened', () => {
+    const dated = { graphQlName: 'orders', name: 'orders', columns: [
+      { name: 'amount', graphQlName: 'amount', paramType: 'Int' },
+      { name: 'placed', graphQlName: 'placed', paramType: 'DateTime' },
+    ] } as unknown as Table;
+    expect(chartFilter([
+      { id: 'amount', value: { operator: '_gte', value: '10' } },
+      { id: 'placed', value: { operator: '_eq', value: '2024-02-01' } },
+    ], dated)).toEqual({ and: [
+      { amount: { _gte: 10 } },
+      { placed: { _gte: '2024-02-01T00:00:00.000', _lte: '2024-02-01T23:59:59.999' } },
+    ] });
+  });
 });

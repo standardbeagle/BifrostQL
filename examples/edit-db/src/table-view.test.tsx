@@ -221,8 +221,8 @@ describe('TableView Visualize shell event', () => {
         // filterType string is interpolated into the chart's aggregate document,
         // so a guessed name ("docsFilter", the shipped bug) makes every FILTERED
         // Visualize fail server-side with an unknown-type error.
-        // Filter ids are column NAMES; the emitted filter keys are graphQlNames
-        // (this fixture's columns all default to graphQlName 'col').
+        // The filter is the grid's own `$filter` value (gridFilterInput), keyed
+        // by the column name the filter carries (the schema's graphQlName).
         mockColumnFilters = [{ id: 'name', value: { operator: '_eq', value: 'Alpha' } }];
         try {
             renderGrid();
@@ -234,7 +234,7 @@ describe('TableView Visualize shell event', () => {
 
             expect(events).toEqual([{
                 table: 'docs',
-                filter: { col: { _eq: 'Alpha' } },
+                filter: { name: { _eq: 'Alpha' } },
                 filterType: 'TableFilterdocsInput',
             }]);
         } finally {

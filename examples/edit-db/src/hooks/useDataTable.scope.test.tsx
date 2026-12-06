@@ -75,10 +75,10 @@ describe('useDataTable drill grid filter scope', () => {
         act(() => result.current.onColumnFiltersChange([{ id: 'status', value: { operator: '_eq', value: 'open' } }]));
 
         expect(navigate).not.toHaveBeenCalled();
-        await waitFor(() => expect(query.mock.calls.some(([text]) => String(text).includes('status: {_eq: $cf_status_0}'))).toBe(true));
-        const [text, variables] = query.mock.calls.find(([t]) => String(t).includes('$cf_status_0'))!;
-        expect(text).toContain('customer_id: { _eq: $id }');
-        expect(variables).toMatchObject({ id: 7, cf_status_0: 'open' });
+        await waitFor(() => expect(query.mock.calls.some(([text]) => String(text).includes('$filter: TableFilterordersInput'))).toBe(true));
+        const [text, variables] = query.mock.calls.find(([t]) => String(t).includes('$filter: TableFilterordersInput'))!;
+        expect(text).toContain('{and: [{ customer_id: { _eq: $id } }, $filter]}');
+        expect(variables).toMatchObject({ id: 7, filter: { status: { _eq: 'open' } } });
         expect(result.current.columnFilters).toEqual([{ id: 'status', value: { operator: '_eq', value: 'open' } }]);
     });
 });

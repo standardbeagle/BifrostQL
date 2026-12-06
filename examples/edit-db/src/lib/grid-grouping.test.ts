@@ -59,9 +59,9 @@ describe('grid grouping request', () => {
         const request = buildGridGroupingRequest(orders, orders.columns[0], [
             { id: 'status', value: { operator: '_null', value: true } },
         ], '', DEFAULT_CEILING);
-        expect(request.query).toContain('ordersAggregate(filter: {status: {_null: true}}, groupBy: [status], limit: 1001)');
+        expect(request.query).toContain('query GridGrouping($filter: TableFilterordersInput) { ordersAggregate(filter: $filter, groupBy: [status], limit: 1001)');
         expect(request.query).toContain('_count');
-        expect(request.variables).toEqual({});
+        expect(request.variables).toEqual({ filter: { status: { _null: true } } });
     });
 
     it('defines deterministic aggregate ordering by group key or server count direction', () => {
@@ -84,10 +84,10 @@ describe('grid grouping request', () => {
         const request = buildGridGroupingRequest(orders, orders.columns[0], [
             { id: 'amount', value: { operator: '_gte', value: 10 } },
         ], JSON.stringify(['status', '_neq', 'cancelled', 'String']), DEFAULT_CEILING, groupingSumColumnFromUrl('amount', orders));
-        expect(request.query).toContain('filter: {and: [{status: {_neq: $filter} }, {amount: {_gte: $cf_amount_0}}]}');
-        expect(request.variables).toMatchObject({ filter: 'cancelled', cf_amount_0: '10' });
+        // The grid's own filter value (gridFilterInput): Decimal bounds as exact text.
+        expect(request.variables).toEqual({ filter: { and: [{ status: { _neq: 'cancelled' } }, { amount: { _gte: '10' } }] } });
         expect(request.query).toContain('_count _sum { amount }');
-        expect(request.query).toContain('ordersAggregate(filter: {and: [{status: {_neq: $filter} }, {amount: {_gte: $cf_amount_0}}]}, groupBy: [status], limit: 1001) {');
+        expect(request.query).toContain('ordersAggregate(filter: $filter, groupBy: [status], limit: 1001) {');
         // One aggregate field: no second GROUP BY probes the server's window.
         expect(request.query.match(/Aggregate\(/g)).toHaveLength(1);
         expect(request.query).not.toContain('offset');
@@ -116,13 +116,15 @@ describe('grid grouping request', () => {
     it('expands only the selected group and merges active filters, including distinct null and empty-string semantics', () => {
         const nullMembers = buildGridGroupMemberRequest(orders, orders.columns[0], null, [{ id: 'amount', value: { operator: '_gte', value: 10 } }], '', ['amount_desc']);
         expect(nullMembers.query).toContain('$sort: [ordersSortEnum!]');
-        expect(nullMembers.query).toContain('orders(filter: {and: [{amount: {_gte: $cf_amount_0}}, {status: {_null: true}}]} sort: $sort limit: $limit offset: $offset)');
-        expect(nullMembers.query).not.toContain('$member');
-        expect(nullMembers.variables).toMatchObject({ cf_amount_0: '10', sort: ['amount_desc'] });
+        expect(nullMembers.query).toContain('$filter: TableFilterordersInput');
+        expect(nullMembers.query).toContain('orders(filter: $filter sort: $sort limit: $limit offset: $offset)');
+        expect(nullMembers.variables).toEqual({
+            filter: { and: [{ amount: { _gte: '10' } }, { status: { _null: true } }] },
+            sort: ['amount_desc'], limit: 50, offset: 0,
+        });
         expect(nullMembers.responseKey).toBe('orders');
         const emptyMembers = buildGridGroupMemberRequest(orders, orders.columns[0], '', [], '');
-        expect(emptyMembers.query).toContain('orders(filter: {status: {_eq: $member}}');
-        expect(emptyMembers.variables.member).toBe('');
+        expect(emptyMembers.variables.filter).toEqual({ status: { _eq: '' } });
     });
 
     it('maps aggregate result rows rather than summing page rows and defines key-ascending group order', () => {
@@ -203,16 +205,15 @@ describe('grid grouping filters match the grid query', () => {
         const request = buildGridGroupingRequest(events, events.columns[0], [
             { id: 'at', value: { operator: '_eq', value: '2024-03-01' } },
         ], '', DEFAULT_CEILING);
-        expect(request.query).toContain('{at: {_between: [$cf_at_0_lo, $cf_at_0_hi]}}');
-        expect(request.variables).toEqual({ cf_at_0_lo: '2024-03-01T00:00:00.000', cf_at_0_hi: '2024-03-01T23:59:59.999' });
+        expect(request.variables).toEqual({ filter: { at: { _gte: '2024-03-01T00:00:00.000', _lte: '2024-03-01T23:59:59.999' } } });
     });
 
     it('sends a drill value that arrived as text as the column scalar', () => {
         const request = buildGridGroupingRequest(events, events.columns[0], [
             { id: 'level', value: { operator: '_eq', value: '5' } },
         ], '', DEFAULT_CEILING);
-        expect(request.variables).toEqual({ cf_level_0: 5 });
-        expect(buildGridGroupMemberRequest(events, events.columns[2], '5', [], '').variables.member).toBe(5);
+        expect(request.variables).toEqual({ filter: { level: { _eq: 5 } } });
+        expect(buildGridGroupMemberRequest(events, events.columns[2], '5', [], '').variables.filter).toEqual({ level: { _eq: 5 } });
     });
 
     it('refuses a filter the grid would refuse instead of counting a wider row set', () => {
@@ -265,7 +266,7 @@ function unknownTypeErrors(query: string, sdl: string): string[] {
 }
 
 describe('grid grouping documents validate against the generated schema', () => {
-    it('declares each filter variable as its column scalar for the filtered aggregate', () => {
+    it("declares the filter as the table's generated filter input for the filtered aggregate", () => {
         const request = buildGridGroupingRequest(orders, orders.columns[0], [
             { id: 'status', value: { operator: '_eq', value: 'paid' } },
             { id: 'amount', value: { operator: '_gte', value: '10' } },
@@ -273,8 +274,7 @@ describe('grid grouping documents validate against the generated schema', () => 
 
         expect(unknownTypeErrors(request.query, ORDERS_SDL)).toEqual([]);
         expect(declaredVariableTypes(request.query)).toEqual([
-            { variable: 'cf_status_0', type: 'String' },
-            { variable: 'cf_amount_1', type: 'Decimal' },
+            { variable: 'filter', type: 'TableFilterordersInput' },
         ]);
     });
 
@@ -289,7 +289,7 @@ describe('grid grouping documents validate against the generated schema', () => 
         const request = buildGridGroupMemberRequest(orders, orders.columns[0], 'paid', [], '', ['amount_desc']);
 
         expect(declaredVariableTypes(request.query)).toEqual([
-            { variable: 'member', type: 'String' },
+            { variable: 'filter', type: 'TableFilterordersInput' },
             { variable: 'sort', type: 'ordersSortEnum' },
             { variable: 'limit', type: 'Int' },
             { variable: 'offset', type: 'Int' },

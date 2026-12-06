@@ -5,20 +5,26 @@
 
 import type { Table, Column, Join, SchemaContextValue, TableIndex } from '../types/schema';
 import type { ColumnFiltersState } from '@tanstack/react-table';
+import { buildFilterInput, tableFilterTypeName as reactTableFilterTypeName, type AdvancedFilter } from '@bifrostql/react';
 import { rowIdOf, buildPkEqFilter, pkEqDeclaration, parsePkRoute, decodePkPart, type PkEqFilterResult, type PkFilter } from './row-id';
 import { coerceForGql, gqlTypeOf } from './fk';
 import { resolveChildJoin, childFieldName } from './polymorphic';
 import { isComposite } from './fk';
 import { isBinaryDbType, isLargeValueColumn } from './content-detect';
 
+/**
+ * The header filter's predicate, or why it could not be built.
+ *
+ * `clause` is a `@bifrostql/react` filter (`{column: {operator: value}}`); it
+ * reaches the wire inside the one `$filter` variable ({@link gridFilterInput}),
+ * never as GraphQL text.
+ */
 export interface FilterResult {
-    variables: Record<string, unknown>;
-    param: string;
-    filterText: string;
+    clause: AdvancedFilter | null;
     /**
      * Non-null when the filter could not be built. The predicate is NOT part of
      * the query, so the caller MUST refuse to run it rather than showing rows the
-     * filter was supposed to exclude. `null` with an empty `filterText` means
+     * filter was supposed to exclude. `null` with a `null` clause means
      * "no filter requested", which is a different thing entirely.
      */
     error: string | null;
@@ -66,9 +72,8 @@ interface ColumnWithJoin extends Column {
 }
 
 export interface ColumnFilterResult {
-    variables: Record<string, unknown>;
-    params: string[];
-    filterTexts: string[];
+    /** One `@bifrostql/react` filter per applied column filter, values coerced to the column's scalar. */
+    clauses: AdvancedFilter[];
     /**
      * One message per column filter that could not be turned into a predicate.
      * Non-empty means the built predicate is NARROWER than what the UI is showing
@@ -91,9 +96,9 @@ const NUMERIC_OPERATORS = ["_eq", "_neq", "_gt", "_gte", "_lt", "_lte", "_betwee
 
 // Every scalar a type mapper can produce needs an entry. A column type that is
 // MISSING here falls through to the String set below, which offers _contains and
-// declares the value under a `String` variable — and a String variable in a
-// `FilterType<T>Input` position is a hard GraphQL validation error, so the whole
-// grid query fails and the column reads as "filter does nothing". Short/Byte
+// coerces the value as a `String` — and a string where the column's
+// `FilterType<T>Input` expects another scalar is a hard GraphQL error, so the
+// whole grid query fails and the column reads as "filter does nothing". Short/Byte
 // (smallint/tinyint) and DateTimeOffset used to be exactly that gap; the header
 // menu also has to recognize them (see data-table-column-header.tsx) or the
 // Filter submenu never renders at all.
@@ -138,11 +143,12 @@ export function assertGraphQlName(value: unknown, kind: string): asserts value i
  * it inline invites the `<graphQlName>Filter` guess, which parses fine and then
  * fails server-side with "Unknown type '<graphQlName>Filter'." on every
  * FILTERED request while the unfiltered path keeps working. Every builder that
- * declares a `$filter` variable calls this, so the two sides cannot drift.
+ * declares a `$filter` variable calls this (react's producer underneath), so
+ * the two sides cannot drift.
  */
-export function tableFilterTypeName(table: Table): string {
+export function tableFilterTypeName(table: Pick<Table, 'graphQlName'>): string {
     assertGraphQlName(table.graphQlName, "table name");
-    return `TableFilter${table.graphQlName}Input`;
+    return reactTableFilterTypeName(table.graphQlName);
 }
 
 function isGraphQlType(value: unknown): value is string {
@@ -159,16 +165,18 @@ export function getFilterOperators(paramType: string): string[] {
 }
 
 function noFilter(): FilterResult {
-    return { variables: {}, param: "", filterText: "", error: null };
+    return { clause: null, error: null };
 }
 
 function filterFailed(error: string): FilterResult {
-    return { variables: {}, param: "", filterText: "", error };
+    return { clause: null, error };
 }
 
 /**
  * Parses the header filter (a JSON `[column, operator, value, type]` tuple carried
- * in the `filter` URL param) into a GraphQL predicate.
+ * in the `filter` URL param) into a predicate clause. `type` still picks the
+ * operator set; the value travels inside `$filter`, typed by the server's
+ * filter input.
  *
  * A rejected filter reports an error rather than degrading to "no filter". Silently
  * dropping it left the grid showing the UNFILTERED table while the filter UI still
@@ -196,12 +204,7 @@ export function parseTableFilterString(filterString: string): FilterResult {
     if (!isFilterOperator(action, type)) {
         return filterFailed(`Filter operator '${String(action)}' is not supported for ${String(type)} column '${String(column)}'.`);
     }
-    return {
-        variables: { filter: value },
-        param: `, $filter: ${type}`,
-        filterText: `{${column}: {${action}: $filter} }`,
-        error: null,
-    };
+    return { clause: { [column]: { [action]: value } } as AdvancedFilter, error: null };
 }
 
 export function getRowPkValue(row: RowData, table: Table, rowIndex = 0): string {
@@ -214,12 +217,12 @@ export function getRowPkValue(row: RowData, table: Table, rowIndex = 0): string 
 }
 
 /**
- * The GraphQL type a filter/lookup VARIABLE must be declared as for a column of
- * this paramType. It has to be the column's own scalar: the variable is used in a
- * `FilterType<T>Input` field position, and GraphQL rejects any variable whose
- * declared type is not that exact scalar — "Variable '$cf_x_0' of type 'String'
- * used in position expecting type 'DateTime'" fails the WHOLE document, so one
- * mistyped column empties the grid rather than degrading that one predicate.
+ * The scalar a column's filter values are coerced to (inside `$filter`) and a
+ * key/lookup VARIABLE is declared as. It has to be the column's own scalar: a
+ * variable in a `FilterType<T>Input` field position whose declared type is not
+ * that exact scalar ("Variable '$id' of type 'String' used in position expecting
+ * type 'DateTime'") fails the WHOLE document, and a value the scalar refuses
+ * inside `$filter` fails it too, so one mistyped column empties the grid.
  *
  * BigInt/Decimal values travel as decimal STRINGS (coerceForGql's default branch
  * stringifies): a JSON number is a double, which rounds a bigint key past 2^53 and
@@ -343,71 +346,57 @@ function coerceFilterValue(value: unknown, gqlType: string, column: string, erro
 }
 
 /**
- * The predicate of a composite-FK tuple filter: `{and: [{col: {_eq: $v}}, ...]}`
- * over every pair, each value bound as its own column's scalar. Null (with the
- * reason pushed onto `errors`) when the value is malformed or names a column
- * that is not on this table: the whole tuple is refused, never applied in part.
+ * The predicate of a composite-FK tuple filter: an AND of `{col: {_eq: v}}`
+ * over every pair, each value coerced to its own column's scalar. Null (with
+ * the reason pushed onto `errors`) when the value is malformed or names a
+ * column that is not on this table: the whole tuple is refused, never applied
+ * in part.
  */
 function buildFkTupleClause(
     value: unknown,
     table: Table,
-    varPrefix: string,
     anchor: string,
     errors: string[],
-): { variables: Record<string, unknown>; params: string[]; filterText: string } | null {
+): AdvancedFilter | null {
     if (!isFkTupleValue(value)) {
         errors.push(`The foreign-key filter on column '${anchor}' is malformed.`);
         return null;
     }
-    const variables: Record<string, unknown> = {};
-    const params: string[] = [];
-    const clauses: string[] = [];
-    for (let k = 0; k < value.length; k++) {
-        const [name, part] = value[k];
+    const clauses: AdvancedFilter[] = [];
+    for (const [name, part] of value) {
         const column = table.columns.find((c) => c.name === name);
         if (!column) {
             errors.push(`The foreign-key filter on column '${anchor}' names column '${name}', which is not on this table.`);
             return null;
         }
-        const gqlType = getGraphQlType(column.paramType);
-        const coerced = coerceFilterValue(part, gqlType, name, errors);
+        const coerced = coerceFilterValue(part, getGraphQlType(column.paramType), name, errors);
         if (coerced === INVALID_FILTER_VALUE) return null;
-        const varName = `${varPrefix}_${k}`;
-        variables[varName] = coerced;
-        params.push(`$${varName}: ${gqlType}`);
-        clauses.push(`{${name}: {_eq: $${varName}}}`);
+        clauses.push({ [name]: { _eq: coerced } } as AdvancedFilter);
     }
-    const filterText = clauses.length === 1 ? clauses[0] : `{and: [${clauses.join(', ')}]}`;
-    return { variables, params, filterText };
+    return andClauses(clauses);
+}
+
+/** One clause from several: undefined for none, the lone clause, or an `_and` of them all. */
+function andClauses(clauses: readonly AdvancedFilter[]): AdvancedFilter | null {
+    if (clauses.length === 0) return null;
+    return clauses.length === 1 ? clauses[0] : { _and: [...clauses] };
 }
 
 /**
- * The same tuple predicate as a GraphQL input OBJECT (for surfaces that pass the
- * filter as a variable, like the chart), keyed by each column's GraphQL name.
- * Null when the tuple would be refused by {@link buildColumnFilters}.
+ * The same tuple predicate as the server's filter input object (for surfaces
+ * that pass the filter as a variable, like the chart), keyed by each column's
+ * GraphQL name. Null when the tuple would be refused by {@link buildColumnFilters}.
  */
 export function fkTupleFilterObject(value: unknown, table: Table): Record<string, unknown> | null {
-    const errors: string[] = [];
-    if (!isFkTupleValue(value)) return null;
-    const clauses: Record<string, unknown>[] = [];
-    for (const [name, part] of value) {
-        const column = table.columns.find((c) => c.name === name);
-        if (!column) return null;
-        const coerced = coerceFilterValue(part, getGraphQlType(column.paramType), name, errors);
-        if (coerced === INVALID_FILTER_VALUE) return null;
-        clauses.push({ [column.graphQlName]: { _eq: coerced } });
-    }
-    return clauses.length === 1 ? clauses[0] : { and: clauses };
+    const clause = buildFkTupleClause(value, table, '', []);
+    return clause ? buildFilterInput(clause) : null;
 }
 
 export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Table): ColumnFilterResult {
-    const variables: Record<string, unknown> = {};
-    const params: string[] = [];
-    const filterTexts: string[] = [];
+    const clauses: AdvancedFilter[] = [];
     const errors: string[] = [];
 
-    for (let i = 0; i < columnFilters.length; i++) {
-        const cf = columnFilters[i];
+    for (const cf of columnFilters) {
         const filterValue = cf.value as ColumnFilterValue;
         // An empty value is "the user hasn't typed a bound yet", not a failure —
         // the filter row exists but asserts nothing, so skipping it is honest.
@@ -423,11 +412,8 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
             continue;
         }
         if (filterValue.operator === FK_TUPLE_OPERATOR) {
-            const tuple = buildFkTupleClause(filterValue.value, table, `cf_${cf.id}_${i}`, cf.id, errors);
-            if (!tuple) continue;
-            Object.assign(variables, tuple.variables);
-            params.push(...tuple.params);
-            filterTexts.push(tuple.filterText);
+            const tuple = buildFkTupleClause(filterValue.value, table, cf.id, errors);
+            if (tuple) clauses.push(tuple);
             continue;
         }
         if (!isFilterOperator(filterValue.operator, col.paramType)) {
@@ -435,14 +421,10 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
             continue;
         }
 
-        // Suffix with the filter index so two filters on the same column (e.g.
-        // _gte and _lte) get distinct variable names instead of colliding into
-        // one duplicated GraphQL variable.
-        const varName = `cf_${cf.id}_${i}`;
         const gqlType = getGraphQlType(col.paramType);
 
         if (filterValue.operator === "_null") {
-            filterTexts.push(`{${cf.id}: {_null: ${filterValue.value ? "true" : "false"}}}`);
+            clauses.push({ [cf.id]: { _null: !!filterValue.value } } as AdvancedFilter);
             continue;
         }
 
@@ -456,29 +438,48 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
                 errors.push(`The range filter on column '${cf.id}' needs exactly two bounds.`);
                 continue;
             }
-            const loVar = `${varName}_lo`;
-            const hiVar = `${varName}_hi`;
             const lo = coerceFilterValue(range[0], gqlType, cf.id, errors);
             const hi = coerceFilterValue(range[1], gqlType, cf.id, errors);
             if (lo === INVALID_FILTER_VALUE || hi === INVALID_FILTER_VALUE) continue;
-            variables[loVar] = lo;
-            variables[hiVar] = hi;
-            params.push(`$${loVar}: ${gqlType}`, `$${hiVar}: ${gqlType}`);
-            filterTexts.push(`{${cf.id}: {${wire.operator}: [$${loVar}, $${hiVar}]}}`);
+            clauses.push({ [cf.id]: { [wire.operator]: [lo, hi] } } as AdvancedFilter);
             continue;
         }
 
         // The value may arrive as a wire string (drill-down emits
-        // String(row[dimension])); the variable is declared as the column's
-        // scalar, so coerce it or an Int/Boolean filter ships "5" as $cf_x: Int.
+        // String(row[dimension])); coerce it to the column's scalar so an
+        // Int/Boolean filter does not ship "5", and a BigInt/Decimal bound stays
+        // decimal text (never a JS number, which rounds past 2^53).
         const coerced = coerceFilterValue(wire.value, gqlType, cf.id, errors);
         if (coerced === INVALID_FILTER_VALUE) continue;
-        variables[varName] = coerced;
-        params.push(`$${varName}: ${gqlType}`);
-        filterTexts.push(`{${cf.id}: {${wire.operator}: $${varName}}}`);
+        clauses.push({ [cf.id]: { [wire.operator]: coerced } } as AdvancedFilter);
     }
 
-    return { variables, params, filterTexts, errors };
+    return { clauses, errors };
+}
+
+/**
+ * The grid's filters as ONE server filter input value: the header filter and
+ * every column filter, `and`-ed, through `@bifrostql/react`'s
+ * `buildFilterInput`. It travels as the `$filter` variable (declared as
+ * {@link tableFilterTypeName}), so a filter value never becomes GraphQL text and
+ * every value reuses one parsed document. `filter` is undefined when no filter
+ * applies; a non-empty `errors` means the caller must refuse the query.
+ */
+export function gridFilterInput(
+    table: Table,
+    filterString: string,
+    columnFilters: ColumnFiltersState,
+): { filter: Record<string, unknown> | undefined; errors: string[] } {
+    const header = parseTableFilterString(filterString);
+    const columns = buildColumnFilters(columnFilters, table);
+    const errors = header.error ? [header.error, ...columns.errors] : columns.errors;
+    return { filter: filterInputOf([...(header.clause ? [header.clause] : []), ...columns.clauses]), errors };
+}
+
+/** Clauses as the server's filter input value, or undefined for none. */
+function filterInputOf(clauses: readonly AdvancedFilter[]): Record<string, unknown> | undefined {
+    const clause = andClauses(clauses);
+    return clause ? buildFilterInput(clause) : undefined;
 }
 
 /**
@@ -491,9 +492,7 @@ export function collectFilterErrors(
     filterString: string,
     columnFilters: ColumnFiltersState,
 ): string[] {
-    const header = parseTableFilterString(filterString);
-    const columns = buildColumnFilters(columnFilters, table);
-    return header.error ? [header.error, ...columns.errors] : columns.errors;
+    return gridFilterInput(table, filterString, columnFilters).errors;
 }
 
 /**
@@ -797,16 +796,17 @@ function buildDrillQuery(
     tableSchema: Table,
     dataColumns: string,
     allFields: string,
-    columnFilters: ColumnFiltersState,
+    own: Record<string, unknown> | undefined,
+    id: string,
     filterTable?: string,
     filterColumn?: string,
     forExport = false,
-): string | null {
+): GridQueryRequest | null {
     const drill = resolveDrillDown(table, schema, filterTable, filterColumn);
     // The drill grid's OWN column filters (local state, never the main grid's
-    // URL filters) narrow the child rows inside the parent scope.
-    const own = buildColumnFilters(columnFilters, table);
-    const ownParams = own.params.map((p) => `, ${p}`).join("");
+    // URL filters) narrow the child rows inside the parent scope, as `$filter`.
+    const ownParam = own ? `, $filter: ${tableFilterTypeName(table)}` : '';
+    const ownVariables = own ? { filter: own } : {};
     if (drill && canFlatFilterDrill(drill)) {
         // Simple single-column FK: query the child table directly with a flat
         // FK filter — a "parent grid with a filter applied" rather than MODEL
@@ -816,19 +816,22 @@ function buildDrillQuery(
         // the drill grid's own column filters apply.
         const fkCol = drill.childJoin.destinationColumnNames[0];
         const parentPkType = getPkTypes(drill.parentTable)[0]?.gqlType ?? "Int";
-        const param = `, $id: ${parentPkType}${ownParams}`;
-        const flatFilter = `filter: ${andFilters([`{ ${fkCol}: { _eq: $id } }`, ...own.filterTexts])}`;
+        const param = `, $id: ${parentPkType}${ownParam}`;
+        const flatFilter = `filter: ${withOwnFilter(`{ ${fkCol}: { _eq: $id } }`, own)}`;
         const flatMultiJoinFields = forExport ? '' : buildMultiJoinFields(
             schema,
             tableSchema.multiJoins.filter((join) => !sameJoin(join, drill.childJoin)),
         );
         const flatFields = flatMultiJoinFields ? `${dataColumns} ${flatMultiJoinFields}` : dataColumns;
-        return queryEnvelope(table, param, flatFilter, flatFields);
+        return {
+            query: queryEnvelope(table, param, flatFilter, flatFields),
+            variables: { ...buildPkEqVariables(id, drill.parentTable), ...ownVariables },
+        };
     }
     if (drill) {
         // The child collection field takes the drill grid's own column filters;
         // the main grid's URL filters never reach a drill (see useDataTable).
-        const childFilter = own.filterTexts.length > 0 ? ` filter: ${andFilters(own.filterTexts)}` : '';
+        const childFilter = own ? ' filter: $filter' : '';
         const childField = `${drill.childField}(limit: $limit offset: $offset sort: $sort${childFilter}) { total offset limit data {${allFields}} }`;
 
         const parentPkTypes = getPkTypes(drill.parentTable);
@@ -851,8 +854,11 @@ function buildDrillQuery(
             param = `, ${declaration.params.join(', ')}`;
             parentFilter = declaration.filterText;
         }
-        param += ownParams;
-        return `query Get${table.name}($sort: [${table.graphQlName}SortEnum!], $limit: Int, $offset: Int ${param}) { ${drill.parentTable.name}(filter: ${parentFilter}) { data { ${childField} } } }`;
+        param += ownParam;
+        return {
+            query: `query Get${table.name}($sort: [${table.graphQlName}SortEnum!], $limit: Int, $offset: Int ${param}) { ${drill.parentTable.name}(filter: ${parentFilter}) { data { ${childField} } } }`,
+            variables: { ...buildPkEqVariables(id, drill.parentTable), ...ownVariables },
+        };
     }
     // A drill was explicitly requested (id + filterTable/filterColumn) but the
     // parent→child relationship could not be resolved — e.g. no parent multi-join
@@ -864,15 +870,19 @@ function buildDrillQuery(
     return null;
 }
 
-/** One predicate from several: the lone clause, or an `and` of them all. */
-function andFilters(clauses: readonly string[]): string {
-    return clauses.length === 1 ? clauses[0] : `{and: [${clauses.join(", ")}]}`;
+/**
+ * The row-identity clause (typed `$id`/`$pk_*` variables) narrowed by the
+ * grid's own filters: `{and: [<key>, $filter]}`, or the key alone when no
+ * filter applies.
+ */
+function withOwnFilter(keyClause: string, own: Record<string, unknown> | undefined): string {
+    return own ? `{and: [${keyClause}, $filter]}` : keyClause;
 }
 
 /**
  * Single-record lookup keyed by the table's own primary key (composite-aware).
  */
-function buildByIdQuery(table: Table, tableSchema: Table, allFields: string, columnFilters: ColumnFiltersState): string | null {
+function buildByIdQuery(table: Table, tableSchema: Table, allFields: string, own: Record<string, unknown> | undefined, id: string): GridQueryRequest | null {
     const pkTypes = getPkTypes(tableSchema);
     // Same refusal as the drill path: a keyless table has no by-id lookup, and
     // guessing a column named "id" produces a filter on a column that need not
@@ -893,41 +903,27 @@ function buildByIdQuery(table: Table, tableSchema: Table, allFields: string, col
         filterText = declaration.filterText;
     }
     // The grid's own column filters still apply on top of the key.
-    const own = buildColumnFilters(columnFilters, table);
-    param += own.params.map((p) => `, ${p}`).join("");
-    return queryEnvelope(table, param, `filter: ${andFilters([filterText, ...own.filterTexts])}`, allFields);
+    if (own) param += `, $filter: ${tableFilterTypeName(table)}`;
+    return {
+        query: queryEnvelope(table, param, `filter: ${withOwnFilter(filterText, own)}`, allFields),
+        variables: { ...buildPkEqVariables(id, table), ...(own ? { filter: own } : {}) },
+    };
 }
 
 /**
- * Standard paged list query combining the header filter (`filterString`) and the
- * per-column filters into a single (optionally `and`-wrapped) predicate.
+ * Standard paged list query: the header filter and the per-column filters as
+ * one `$filter` value ({@link gridFilterInput}).
  */
 function buildListQuery(
     table: Table,
-    filterString: string,
-    columnFilters: ColumnFiltersState,
+    filter: Record<string, unknown> | undefined,
     allFields: string,
-): string {
-    let { param, filterText } = parseTableFilterString(filterString);
-
-    const { params: cfParams, filterTexts: cfFilterTexts } = buildColumnFilters(columnFilters, table);
-    if (cfParams.length > 0) {
-        param += cfParams.map((p) => `, ${p}`).join("");
-    }
-
-    const allFilterTexts: string[] = [];
-    if (filterText) allFilterTexts.push(filterText);
-    allFilterTexts.push(...cfFilterTexts);
-
-    if (allFilterTexts.length > 1) {
-        filterText = `{and: [${allFilterTexts.join(", ")}]}`;
-    } else if (allFilterTexts.length === 1) {
-        filterText = allFilterTexts[0];
-    } else {
-        filterText = "";
-    }
-
-    return queryEnvelope(table, param, filterText ? `filter: ${filterText}` : '', allFields);
+): GridQueryRequest {
+    if (!filter) return { query: queryEnvelope(table, '', '', allFields), variables: {} };
+    return {
+        query: queryEnvelope(table, `, $filter: ${tableFilterTypeName(table)}`, 'filter: $filter', allFields),
+        variables: { filter },
+    };
 }
 
 /**
@@ -953,7 +949,22 @@ export interface BuildQueryOptions {
     fields?: 'grid' | 'export';
 }
 
-export function buildQuery(
+/**
+ * A grid document and the variables it declares besides paging and sort
+ * (`$sort`, `$limit`, `$offset`, which the caller owns): the row key
+ * (`$id` / `$pk_*`) and the grid's filters as `$filter`.
+ */
+export interface GridQueryRequest {
+    query: string;
+    variables: Record<string, unknown>;
+}
+
+/**
+ * The grid's request. Null when no document may be sent: no schema yet, a
+ * filter that cannot be applied (the predicate would be narrower than the UI
+ * shows), or a drill whose relationship cannot be resolved.
+ */
+export function buildQueryRequest(
     table: Table,
     schema: SchemaContextValue,
     filterString: string,
@@ -962,7 +973,7 @@ export function buildQuery(
     filterTable?: string,
     filterColumn?: string,
     options?: BuildQueryOptions,
-): string | null {
+): GridQueryRequest | null {
     if (!table || !schema?.data) return null;
     const tableSchema = schema.findTable(table.graphQlName);
     if (!tableSchema) return null;
@@ -978,17 +989,35 @@ export function buildQuery(
     // claims are active — that query returns rows the user believes are filtered
     // out, and select-all + Delete over it destroys the wrong rows. Same refusal
     // shape as the unresolvable-drill branch: null, and the caller reports it.
+    // A by-id or drill grid applies only its own column filters (the header
+    // filter belongs to the main grid), as before.
+    const scoped = !!id;
     if (collectFilterErrors(table, filterString, columnFilters).length > 0) return null;
+    const { filter } = gridFilterInput(table, scoped ? '' : filterString, columnFilters);
 
     if (id && (filterColumn || filterTable)) {
-        return buildDrillQuery(table, schema, tableSchema, dataColumns, allFields, columnFilters, filterTable, filterColumn, forExport);
+        return buildDrillQuery(table, schema, tableSchema, dataColumns, allFields, filter, id, filterTable, filterColumn, forExport);
     }
 
     if (id && !filterTable && !filterColumn) {
-        return buildByIdQuery(table, tableSchema, allFields, columnFilters);
+        return buildByIdQuery(table, tableSchema, allFields, filter, id);
     }
 
-    return buildListQuery(table, filterString, columnFilters, allFields);
+    return buildListQuery(table, filter, allFields);
+}
+
+/** The grid document alone; see {@link buildQueryRequest} for its variables. */
+export function buildQuery(
+    table: Table,
+    schema: SchemaContextValue,
+    filterString: string,
+    columnFilters: ColumnFiltersState,
+    id?: string,
+    filterTable?: string,
+    filterColumn?: string,
+    options?: BuildQueryOptions,
+): string | null {
+    return buildQueryRequest(table, schema, filterString, columnFilters, id, filterTable, filterColumn, options)?.query ?? null;
 }
 
 export interface DrillDownTarget {

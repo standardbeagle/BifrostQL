@@ -9,14 +9,15 @@ namespace BifrostQL.Integration.Test.FullIntegration;
 /// The grid's column-header menu (edit-db <c>DataTableColumnHeader</c>) offers sort
 /// and filter commands per column. Both compile to a GraphQL document built by
 /// <c>examples/edit-db/src/lib/query-builder.ts</c>: sorting to a
-/// <c>&lt;table&gt;SortEnum</c> value, filtering to a variable whose DECLARED type comes
-/// from <c>getGraphQlType(column.paramType)</c> and whose position is the column's
-/// <c>FilterType&lt;T&gt;Input</c> field.
+/// <c>&lt;table&gt;SortEnum</c> value, filtering to ONE <c>$filter</c> variable declared
+/// as the table's <c>TableFilter&lt;T&gt;Input</c> (<c>gridFilterInput</c>, through
+/// <c>@bifrostql/react</c>'s <c>buildFilterInput</c>), whose column fields carry each
+/// value as that column's scalar.
 ///
-/// A declared type that does not match the filter field's type is a hard GraphQL
-/// validation error — the grid shows no rows, for every value the user types. These
-/// tests execute the client's exact document shapes against a live SQLite database so
-/// the client's type table cannot drift from the server's emitted schema. The column
+/// A value the column's scalar refuses is a hard GraphQL error — the grid shows no
+/// rows, for every value the user types. These tests execute the client's exact
+/// document shapes against a live SQLite database so the client's coercion cannot
+/// drift from the server's emitted schema. The column
 /// set deliberately spans every scalar the type mappers can produce (Int, Short, Byte,
 /// BigInt, Decimal, Float, Boolean, DateTime, String), not just the Int/String pair a
 /// convenience fixture would carry.
@@ -93,25 +94,36 @@ public class GridHeaderFilterSortTests : FullIntegrationTestBase, IAsyncLifetime
     }
 
     /// <summary>
-    /// The client's grid query envelope, with one column-filter variable — the exact
-    /// text <c>buildListQuery</c> emits for a single active header filter.
+    /// The client's grid query envelope with its filter — the exact text
+    /// <c>buildListQuery</c> emits whenever a filter is active.
     /// </summary>
-    private static string FilterQuery(string column, string op, string declaredType) =>
-        $"query Getwidgets($sort: [widgetsSortEnum!], $limit: Int, $offset: Int , $cf_{column}_0: {declaredType}) " +
-        $"{{ widgets(sort: $sort limit: $limit offset: $offset filter: {{{column}: {{{op}: $cf_{column}_0}}}}) " +
-        "{ total offset limit data { id name } } }";
+    private const string FilterQuery =
+        "query Getwidgets($sort: [widgetsSortEnum!], $limit: Int, $offset: Int , $filter: TableFilterwidgetsInput) " +
+        "{ widgets(sort: $sort limit: $limit offset: $offset filter: $filter) { total offset limit data {id name}}}";
 
-    private static Dictionary<string, object?> FilterVariables(string column, object? value, string sort = "id_asc") => new()
+    private static Dictionary<string, object?> FilterVariables(Dictionary<string, object?> filter, string sort = "id_asc") => new()
     {
         ["sort"] = new List<object?> { sort },
         ["limit"] = 50,
         ["offset"] = 0,
-        [$"cf_{column}_0"] = value,
+        ["filter"] = filter,
     };
 
-    private async Task<int> RunFilterAsync(string column, string op, string declaredType, object? value)
+    /// <summary>One column clause, as <c>buildFilterInput</c> writes it: <c>{column: {op: value}}</c>.</summary>
+    private static Dictionary<string, object?> Clause(string column, string op, object? value) =>
+        new() { [column] = new Dictionary<string, object?> { [op] = value } };
+
+    private static int Total(GraphQL.ExecutionResult result)
     {
-        var result = await ExecuteQueryAsync(FilterQuery(column, op, declaredType), FilterVariables(column, value));
+        result.Errors.Should().BeNullOrEmpty();
+        var data = ((RootExecutionNode)result.Data!).ToValue() as Dictionary<string, object?>;
+        var page = data!["widgets"] as Dictionary<string, object?>;
+        return Convert.ToInt32(page!["total"]);
+    }
+
+    private async Task<int> RunFilterAsync(string column, string op, object? value)
+    {
+        var result = await ExecuteQueryAsync(FilterQuery, FilterVariables(Clause(column, op, value)));
         result.Errors.Should().BeNullOrEmpty(
             $"the header filter on '{column}' must produce a document the server accepts");
         var data = ((RootExecutionNode)result.Data!).ToValue() as Dictionary<string, object?>;
@@ -119,32 +131,32 @@ public class GridHeaderFilterSortTests : FullIntegrationTestBase, IAsyncLifetime
         return Convert.ToInt32(page!["total"]);
     }
 
-    // The client's paramType -> declared GraphQL variable type table
-    // (getGraphQlType in query-builder.ts). Each row is a column the header menu
-    // offers a filter for, and the type its variable is declared as.
-    public static TheoryData<string, string, string, object?, int> FilterCases() => new()
+    // One row per column the header menu offers a filter for, spanning every scalar
+    // the client coerces a value to (coerceForGql via getGraphQlType in
+    // query-builder.ts): the value is what the client puts in `$filter`.
+    public static TheoryData<string, string, object?, int> FilterCases() => new()
     {
-        // column,       operator,     declared type, value,                 expected rows
-        { "name",        "_contains",  "String",      "alph",                1 },
-        { "name",        "_eq",        "String",      "beta",                1 },
-        { "qty",         "_gte",       "Int",         20,                    2 },
-        { "small_qty",   "_eq",        "Short",       6,                     1 },
-        { "tiny_flag",   "_eq",        "Byte",        1,                     2 },
-        { "big_ref",     "_eq",        "BigInt",      "9007199254740995",    1 },
-        { "price",       "_gt",        "Decimal",     "20.00",               2 },
-        { "ratio",       "_lt",        "Float",       2.0,                   1 },
-        { "active",      "_eq",        "Boolean",     true,                  2 },
+        // column,       operator,     value (scalar),                         expected rows
+        { "name",        "_contains",  "alph",                                 1 },
+        { "name",        "_eq",        "beta",                                 1 },
+        { "qty",         "_gte",       20,                                     2 },
+        { "small_qty",   "_eq",        6,                                      1 },
+        { "tiny_flag",   "_eq",        1,                                      2 },
+        { "big_ref",     "_eq",        "9007199254740995",                     1 },
+        { "price",       "_gt",        "20.00",                                2 },
+        { "ratio",       "_lt",        2.0,                                    1 },
+        { "active",      "_eq",        true,                                   2 },
         // The date control is date-only, so query-builder widens the bound to a
         // day edge — the value here is exactly what `dayBoundary(…, 'start')` emits.
-        { "created_at",  "_gte",       "DateTime",    "2024-02-01T00:00:00.000", 2 },
+        { "created_at",  "_gte",       "2024-02-01T00:00:00.000",              2 },
     };
 
     [Theory]
     [MemberData(nameof(FilterCases))]
     public async Task HeaderFilter_RunsAgainstTheServersFilterInput(
-        string column, string op, string declaredType, object? value, int expected)
+        string column, string op, object? value, int expected)
     {
-        var total = await RunFilterAsync(column, op, declaredType, value);
+        var total = await RunFilterAsync(column, op, value);
         total.Should().Be(expected);
     }
 
@@ -176,34 +188,53 @@ public class GridHeaderFilterSortTests : FullIntegrationTestBase, IAsyncLifetime
     }
 
     /// <summary>
-    /// `_between` declares TWO variables of the column type and passes them as a list
-    /// — a distinct position from `_eq` (the field is `[T!]`, not `T`), so it needs its
-    /// own coverage.
+    /// A range: <c>buildFilterInput</c> sends the client's <c>_between</c> as
+    /// <c>_gte</c> + <c>_lte</c> on the column, both bounds as the column's scalar.
     /// </summary>
     [Fact]
     public async Task HeaderFilter_Between_BindsBothBoundsAsTheColumnType()
     {
-        var query = "query Getwidgets($sort: [widgetsSortEnum!], $limit: Int, $offset: Int , $cf_qty_0_lo: Int, $cf_qty_0_hi: Int) " +
-                    "{ widgets(sort: $sort limit: $limit offset: $offset filter: {qty: {_between: [$cf_qty_0_lo, $cf_qty_0_hi]}}) " +
-                    "{ total offset limit data { id name } } }";
-        var result = await ExecuteQueryAsync(query, new Dictionary<string, object?>
+        var filter = new Dictionary<string, object?>
         {
-            ["sort"] = new List<object?> { "id_asc" },
-            ["limit"] = 50,
-            ["offset"] = 0,
-            ["cf_qty_0_lo"] = 15,
-            ["cf_qty_0_hi"] = 35,
-        });
+            ["qty"] = new Dictionary<string, object?> { ["_gte"] = 15, ["_lte"] = 35 },
+        };
+        Total(await ExecuteQueryAsync(FilterQuery, FilterVariables(filter))).Should().Be(2);
+    }
 
-        result.Errors.Should().BeNullOrEmpty();
-        var data = ((RootExecutionNode)result.Data!).ToValue() as Dictionary<string, object?>;
-        var page = data!["widgets"] as Dictionary<string, object?>;
-        Convert.ToInt32(page!["total"]).Should().Be(2);
+    /// <summary>
+    /// Several filters at once: the header filter and each column filter are
+    /// <c>and</c>-ed inside the one <c>$filter</c> value.
+    /// </summary>
+    [Fact]
+    public async Task HeaderFilter_SeveralFilters_AreAndedInOneValue()
+    {
+        var filter = new Dictionary<string, object?>
+        {
+            ["and"] = new List<object?> { Clause("qty", "_gte", 20), Clause("active", "_eq", true) },
+        };
+        Total(await ExecuteQueryAsync(FilterQuery, FilterVariables(filter))).Should().Be(1);
+    }
+
+    /// <summary>
+    /// A by-id or drill grid keeps its row key as a typed <c>$id</c> and narrows it
+    /// with its own filters as <c>{and: [&lt;key&gt;, $filter]}</c>: a whole input
+    /// object variable inside a list literal. Control: the key alone matches.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 20, 1)]
+    [InlineData(2, 25, 0)]
+    public async Task ById_KeyAndOwnFilter_AreAndedWithTheFilterVariable(int id, int minQty, int expected)
+    {
+        var query = "query Getwidgets($sort: [widgetsSortEnum!], $limit: Int, $offset: Int , $id: Int, $filter: TableFilterwidgetsInput) " +
+                    "{ widgets(sort: $sort limit: $limit offset: $offset filter: {and: [{ id: { _eq: $id}}, $filter]}) { total offset limit data {id name}}}";
+        var variables = FilterVariables(Clause("qty", "_gte", minQty));
+        variables["id"] = id;
+        Total(await ExecuteQueryAsync(query, variables)).Should().Be(expected);
     }
 
     /// <summary>
     /// A date-only bound widens to the whole local day: `_eq` becomes a `_between`
-    /// over the day, `_neq` a `_nbetween`. Sent as a bare midnight instant instead,
+    /// over the day (sent as `_gte` + `_lte`), `_neq` a `_nbetween`. Sent as a bare midnight instant instead,
     /// "on 15 Jan" would match nothing (no row is recorded at exactly 00:00) — the
     /// header's most obvious date command would silently return an empty grid.
     /// </summary>
@@ -212,22 +243,12 @@ public class GridHeaderFilterSortTests : FullIntegrationTestBase, IAsyncLifetime
     [InlineData("_nbetween", 2)]
     public async Task HeaderFilter_OnADay_SpansThatWholeDay(string op, int expected)
     {
-        var query = $"query Getwidgets($sort: [widgetsSortEnum!], $limit: Int, $offset: Int , $cf_created_at_0_lo: DateTime, $cf_created_at_0_hi: DateTime) " +
-                    $"{{ widgets(sort: $sort limit: $limit offset: $offset filter: {{created_at: {{{op}: [$cf_created_at_0_lo, $cf_created_at_0_hi]}}}}) " +
-                    "{ total offset limit data { id name } } }";
-        var result = await ExecuteQueryAsync(query, new Dictionary<string, object?>
-        {
-            ["sort"] = new List<object?> { "id_asc" },
-            ["limit"] = 50,
-            ["offset"] = 0,
-            ["cf_created_at_0_lo"] = "2024-01-15T00:00:00.000",
-            ["cf_created_at_0_hi"] = "2024-01-15T23:59:59.999",
-        });
-
-        result.Errors.Should().BeNullOrEmpty();
-        var data = ((RootExecutionNode)result.Data!).ToValue() as Dictionary<string, object?>;
-        var page = data!["widgets"] as Dictionary<string, object?>;
-        Convert.ToInt32(page!["total"]).Should().Be(expected);
+        const string start = "2024-01-15T00:00:00.000", end = "2024-01-15T23:59:59.999";
+        var range = op == "_between"
+            ? new Dictionary<string, object?> { ["_gte"] = start, ["_lte"] = end }
+            : new Dictionary<string, object?> { ["_nbetween"] = new List<object?> { start, end } };
+        var filter = new Dictionary<string, object?> { ["created_at"] = range };
+        Total(await ExecuteQueryAsync(FilterQuery, FilterVariables(filter))).Should().Be(expected);
     }
 
     /// <summary>
@@ -241,7 +262,7 @@ public class GridHeaderFilterSortTests : FullIntegrationTestBase, IAsyncLifetime
     [InlineData("9007199254740995", "gamma")]
     public async Task HeaderFilter_BigIntBeyondDoublePrecision_MatchesTheExactRow(string value, string expectedName)
     {
-        var result = await ExecuteQueryAsync(FilterQuery("big_ref", "_eq", "BigInt"), FilterVariables("big_ref", value));
+        var result = await ExecuteQueryAsync(FilterQuery, FilterVariables(Clause("big_ref", "_eq", value)));
 
         result.Errors.Should().BeNullOrEmpty();
         var data = ((RootExecutionNode)result.Data!).ToValue() as Dictionary<string, object?>;
@@ -258,7 +279,7 @@ public class GridHeaderFilterSortTests : FullIntegrationTestBase, IAsyncLifetime
     [Fact]
     public async Task HeaderFilter_DecimalAsText_ComparesExactly()
     {
-        var total = await RunFilterAsync("price", "_gte", "Decimal", "29.99");
+        var total = await RunFilterAsync("price", "_gte", "29.99");
         total.Should().Be(2);
     }
 
@@ -397,19 +418,8 @@ public class GridHeaderFilterSortTests : FullIntegrationTestBase, IAsyncLifetime
     [Fact]
     public async Task HeaderFilter_IsNull_MatchesNothingWhenEveryRowHasAValue()
     {
-        var query = "query Getwidgets($sort: [widgetsSortEnum!], $limit: Int, $offset: Int ) " +
-                    "{ widgets(sort: $sort limit: $limit offset: $offset filter: {price: {_null: true}}) " +
-                    "{ total offset limit data { id name } } }";
-        var result = await ExecuteQueryAsync(query, new Dictionary<string, object?>
-        {
-            ["sort"] = new List<object?> { "id_asc" },
-            ["limit"] = 50,
-            ["offset"] = 0,
-        });
-
-        result.Errors.Should().BeNullOrEmpty();
-        var data = ((RootExecutionNode)result.Data!).ToValue() as Dictionary<string, object?>;
-        var page = data!["widgets"] as Dictionary<string, object?>;
-        Convert.ToInt32(page!["total"]).Should().Be(0);
+        Total(await ExecuteQueryAsync(FilterQuery, FilterVariables(Clause("price", "_null", true)))).Should().Be(0);
+        // Control: the same predicate negated matches every row.
+        Total(await ExecuteQueryAsync(FilterQuery, FilterVariables(Clause("price", "_null", false)))).Should().Be(3);
     }
 }

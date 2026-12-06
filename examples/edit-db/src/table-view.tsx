@@ -19,7 +19,7 @@ import type { DrillFrame } from './lib/drill-stack';
 import { encodePkRoute, parsePkRoute, pkColumnsOf, pkFilterFor, rowIdOf, buildPkEqFilter, type PkFilter } from './lib/row-id';
 import { buildSingleRowQuery, buildRowsByPkQuery } from './lib/query-builder';
 import { describeDeleteRows } from './lib/delete-summary';
-import { buildColumnFilters, FK_TUPLE_OPERATOR, fkTupleFilterObject, getFilterOperators, tableFilterTypeName, type ColumnFilterValue } from './lib/query-builder';
+import { gridFilterInput, tableFilterTypeName } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
 import { useEditorQueryKey } from './lib/query-keys';
 import type { ColumnFiltersState } from '@tanstack/react-table';
@@ -42,26 +42,15 @@ type DeleteTarget =
     | { type: 'single'; pk: PkFilter }
     | { type: 'batch'; pks: PkFilter[] };
 
-/** Converts the already schema-validated grid filter state into GraphQL input
- * variables. No identifier text is accepted from the UI: columns are looked up
- * in the current schema and operators are validated by the shared builder. */
+/**
+ * The grid's column filters as the chart's `filter` variable: the same
+ * TableFilter<T>Input value the grid's own query sends (gridFilterInput), so
+ * the chart counts the rows the grid shows, day-widened and scalar-coerced
+ * alike. Filters the grid could not apply are left out, as the grid refuses
+ * them. No identifier text is accepted from the UI.
+ */
 export function chartFilter(filters: ColumnFiltersState, table: Table): Record<string, unknown> | undefined {
-    const valid = buildColumnFilters(filters, table);
-    if (valid.filterTexts.length === 0) return undefined;
-    const clauses: Record<string, unknown>[] = [];
-    for (const filter of filters) {
-        const value = filter.value as ColumnFilterValue;
-        const column = table.columns.find((candidate) => candidate.name === filter.id);
-        if (column && value.operator === FK_TUPLE_OPERATOR) {
-            const tuple = fkTupleFilterObject(value.value, table);
-            if (tuple) clauses.push(tuple);
-            continue;
-        }
-        if (!column || !getFilterOperators(column.paramType).includes(value.operator)) continue;
-        if (value.value === undefined || (value.value === '' && value.operator !== '_null')) continue;
-        clauses.push({ [column.graphQlName]: { [value.operator]: value.value } });
-    }
-    return clauses.length === 1 ? clauses[0] : clauses.length > 1 ? { and: clauses } : undefined;
+    return gridFilterInput(table, '', filters).filter;
 }
 
 /**

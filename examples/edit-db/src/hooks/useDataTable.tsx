@@ -20,15 +20,13 @@ import { columnFormatter } from "../lib/format-value";
 import { detectContentKind, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
 import {
     getFilterOperators,
-    parseTableFilterString,
     getRowPkValue,
-    buildColumnFilters,
     collectFilterErrors,
     serializeColumnFilters,
     deserializeColumnFilters,
     buildQuery,
+    buildQueryRequest,
     exportableColumns,
-    buildPkEqVariables,
     getPkTypes,
     pickIndexedSortColumn,
     resolveDrillDown,
@@ -442,36 +440,6 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
     return [...dataColumns, ...multiJoinColumns];
 }
 
-/**
- * Build the id-lookup variables dict that matches the query shape emitted by `buildQuery`
- * for the current table + filter context:
- *
- * - By own PK (composite-aware): `{id: ...}` for single PK, `{pk_${col}: ...}` per column.
- * - MODEL B drill-down: the query traverses the PARENT, so the lookup variable is the
- *   PARENT primary key — `{id: ...}` for a single parent PK, `{pk_${col}: ...}` per
- *   column for a composite parent PK.
- */
-function buildIdLookupVariables(
-    id: string,
-    table: Table,
-    schema: SchemaContextValue,
-    filterTable?: string,
-    filterColumn?: string,
-): Record<string, unknown> {
-    if (!filterTable && !filterColumn) {
-        return buildPkEqVariables(id, table);
-    }
-
-    const drill = resolveDrillDown(table, schema, filterTable, filterColumn);
-    if (drill) {
-        return buildPkEqVariables(id, drill.parentTable);
-    }
-
-    // No parent multi-join resolved — fall back to own-PK variables so the
-    // standard query (which buildQuery also falls back to) still binds.
-    return buildPkEqVariables(id, table);
-}
-
 type QueryData = Record<string, unknown>;
 
 /**
@@ -588,14 +556,6 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     const cfParam = scopedById ? '' : search.get('cf') ?? '';
     const gbParam = scopedById ? null : search.get('gb');
     const gsParam = scopedById ? null : search.get('gs');
-    // Memoized because its result feeds `queryVariables`, whose OBJECT IDENTITY is
-    // part of the react-query key. A fresh `variables` object every render meant
-    // that memo never hit, so the key changed on every render — the query was
-    // re-keyed continuously and the memo chain built to prevent that did nothing.
-    const filterVariables = useMemo(
-        () => parseTableFilterString(filterString).variables,
-        [filterString],
-    );
     const schema = useSchema();
     const fetcher = useFetcher();
     const editorKey = useEditorQueryKey();
@@ -709,15 +669,15 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         return table ? [`${defaultSortColumn}_asc`] : [];
     }, [sorting, table, defaultSortColumn]);
 
-    const query = useMemo(
-        () => buildQuery(table!, schema, filterString, effectiveColumnFilters, id, filterTable, filterColumn),
+    // The document and its key/filter variables come from one builder: the
+    // grid's filters travel as ONE `$filter` value (a TableFilter<T>Input), the
+    // row key as typed `$id`/`$pk_*` variables. Memoized because its variables'
+    // OBJECT IDENTITY feeds `queryVariables` and so the react-query key.
+    const request = useMemo(
+        () => buildQueryRequest(table!, schema, filterString, effectiveColumnFilters, id, filterTable, filterColumn),
         [table, schema, filterString, effectiveColumnFilters, id, filterTable, filterColumn]
     );
-
-    const cfVariables = useMemo(
-        () => table ? buildColumnFilters(effectiveColumnFilters, table).variables : {},
-        [effectiveColumnFilters, table]
-    );
+    const query = request?.query ?? null;
 
     // A filter that cannot be turned into a predicate used to be dropped silently:
     // buildQuery emitted the UNFILTERED table, the grid rendered every row, and the
@@ -738,10 +698,8 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         sort: appliedSort,
         limit: pageSize,
         offset,
-        ...(id && table ? buildIdLookupVariables(id, table, schema, filterTable, filterColumn) : {}),
-        ...filterVariables,
-        ...cfVariables,
-    }), [appliedSort, pageSize, offset, id, table, schema, filterTable, filterColumn, filterVariables, cfVariables]);
+        ...request?.variables,
+    }), [appliedSort, pageSize, offset, request]);
 
     const { isLoading, isFetching, error, data } = useQuery({
         queryKey: editorKey('tableData', query, queryVariables),

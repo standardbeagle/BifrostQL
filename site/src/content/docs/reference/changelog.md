@@ -23,7 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.41; not yet on NuGet.
+On `main` after v0.4.42; not yet on NuGet.
+
+## 0.4.42 — 2026-12-06 (desktop UI fixes)
+
+Tag `v0.4.42` · NuGet pending.
 
 ### Fixed
 

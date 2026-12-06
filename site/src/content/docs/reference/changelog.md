@@ -23,7 +23,15 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.40; not yet on NuGet.
+On `main` after v0.4.41; not yet on NuGet.
+
+## 0.4.41 — 2026-12-06 (existence sort, desktop UI fixes)
+
+Tag `v0.4.41` · NuGet pending.
+
+### Added
+
+- **Sort by whether a related row exists: `<relationship>__exists_asc` / `_desc`.** Every table with a to-many relationship (a child's foreign key, or a polymorphic child) gets these sort enum members. The value is 1 when the row has at least one related row the caller can read, else 0, rendered as a correlated `CASE WHEN EXISTS (...)` scoped by the child table's read filters (tenant, `auto-filter`, soft delete, policy row scope) and, for a polymorphic link, its discriminator. With a policy row scope on the child (`person_id = {person_id}`), `sort: [clients__name_asc, pins__exists_desc, name_asc]` lists projects by client with the caller's own pinned projects first within each client. The child's key and type columns pass the column read guards like any sort column. An own column or a to-one member of the same name keeps it. See the queries guide, "Sorting by whether a related row exists".
 
 ### Fixed
 

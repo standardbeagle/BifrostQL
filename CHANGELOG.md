@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.41 | 2026-12-06 | pending |
 | v0.4.40 | 2026-12-05 | 0.4.908 |
 | v0.4.39 | 2026-12-05 | 0.4.904 |
 | v0.4.38 | 2026-12-05 | not published (release tests failed) |
@@ -49,7 +50,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.40; not yet on NuGet.
+On `main` after v0.4.41; not yet on NuGet.
+
+## 0.4.41 — 2026-12-06 (existence sort, desktop UI fixes)
+
+Tag `v0.4.41` · NuGet pending.
 
 ### Added
 

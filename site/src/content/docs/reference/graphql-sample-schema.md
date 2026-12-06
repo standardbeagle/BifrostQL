@@ -170,6 +170,8 @@ enum customersSortEnum {
   email_desc
   created_at_asc
   created_at_desc
+  orders__exists_asc
+  orders__exists_desc
 }
 
 enum ordersEnum {

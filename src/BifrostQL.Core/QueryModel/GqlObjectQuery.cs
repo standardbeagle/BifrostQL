@@ -72,6 +72,15 @@ namespace BifrostQL.Core.QueryModel
         /// caller cannot see (that row's value sorts as NULL, like the link field reading null).
         /// </summary>
         internal Dictionary<string, TableFilter?> SortLinkScopes { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The child table's read filter for each to-many relationship a <see cref="Sort"/>
+        /// existence token orders by (<c>pins__exists_desc</c>, <see cref="LinkSortColumns.ExistsFor"/>),
+        /// keyed by link field name. Set by <c>QueryTransformerService</c>; null means the child
+        /// table has no read filter. The existence test ANDs it in, so only related rows the
+        /// caller can read count: under a policy row scope, only the caller's own.
+        /// </summary>
+        internal Dictionary<string, TableFilter?> SortExistsScopes { get; } = new(StringComparer.Ordinal);
         public TableFilter? Filter { get; set; }
         public int? Limit { get; set; }
         /// <summary>
@@ -196,6 +205,9 @@ namespace BifrostQL.Core.QueryModel
         /// <see cref="LinkSortColumns"/>) renders as a correlated scalar sub-query over the
         /// parent table, ANDed with that table's read filter from <see cref="SortLinkScopes"/>;
         /// its parameters are added to <paramref name="ctx"/>.</para>
+        /// <para>A to-many existence token (<c>pins__exists_desc</c>) renders as
+        /// <c>CASE WHEN EXISTS (...) THEN 1 ELSE 0 END</c> over the child table, ANDed with that
+        /// table's read filter from <see cref="SortExistsScopes"/>.</para>
         /// </summary>
         private static List<string>? RenderSortColumns(SqlBuildContext ctx, GqlObjectQuery node, string? alias = null)
         {
@@ -213,6 +225,8 @@ namespace BifrostQL.Core.QueryModel
                 var (graphQlName, direction) = SplitSortToken(s);
                 if (LinkSortColumns.TryResolve(table, graphQlName, out var target))
                     return $"{LinkSortExpression(ctx, node, target, alias)} {direction}";
+                if (LinkSortColumns.TryResolveExists(table, graphQlName, out var exists))
+                    return $"{ExistsSortExpression(ctx, node, exists, alias)} {direction}";
                 var (dbName, _) = ParseSortToken(table, s);
                 return $"{prefix}{dialect.EscapeIdentifier(dbName)} {direction}";
             }).ToList();
@@ -245,6 +259,46 @@ namespace BifrostQL.Core.QueryModel
             }
             var parentRef = dialect.TableReference(link.ParentTable.TableSchema, link.ParentTable.DbName);
             return $"(SELECT {ep}.{dialect.EscapeIdentifier(target.Column.DbName)} FROM {parentRef} {ep}{joins} WHERE {string.Join(" AND ", wheres)})";
+        }
+
+        /// <summary>
+        /// <c>(CASE WHEN EXISTS (SELECT 1 FROM child sortc WHERE sortc.fk = outer.key AND
+        /// discriminator AND scope) THEN 1 ELSE 0 END)</c>: 1 when the outer row has a related row
+        /// the caller can read through a to-many link, else 0. A polymorphic link's discriminator
+        /// (<c>sortc.entity_type = 'project'</c>) is ANDed in, as the collection field does. The
+        /// child is aliased so a self-referencing link still correlates to the outer row.
+        /// </summary>
+        private static string ExistsSortExpression(SqlBuildContext ctx, GqlObjectQuery node, LinkSortColumns.ExistsTarget target, string? alias)
+        {
+            var dialect = ctx.Dialect;
+            const string childAlias = "sortc";
+            var ec = dialect.EscapeIdentifier(childAlias);
+            var outer = dialect.EscapeIdentifier(alias ?? node.DbTable.DbName);
+            var link = target.Link;
+            var wheres = link.ChildIds.Zip(link.ParentIds,
+                (c, p) => $"{ec}.{dialect.EscapeIdentifier(c.DbName)} = {outer}.{dialect.EscapeIdentifier(p.DbName)}").ToList();
+
+            TableFilter? filter = null;
+            if (link.TypePredicate is { } predicate)
+                filter = TableFilter.FromObject(
+                    new Dictionary<string, object?>
+                    {
+                        [predicate.Column.GraphQlName] = new Dictionary<string, object?> { ["_eq"] = predicate.Value },
+                    },
+                    link.ChildTable);
+            if (node.SortExistsScopes.TryGetValue(target.LinkName, out var scope) && scope is not null)
+                filter = filter is null ? scope : TableFilter.CombineAnd(filter, scope);
+
+            var joins = "";
+            if (filter is not null)
+            {
+                var parts = filter.RenderParts(ctx.Model, dialect, ctx.Parameters, childAlias);
+                joins = parts.Joins;
+                if (!string.IsNullOrWhiteSpace(parts.Where))
+                    wheres.Add($"({parts.Where})");
+            }
+            var childRef = dialect.TableReference(link.ChildTable.TableSchema, link.ChildTable.DbName);
+            return $"(CASE WHEN EXISTS (SELECT 1 FROM {childRef} {ec}{joins} WHERE {string.Join(" AND ", wheres)}) THEN 1 ELSE 0 END)";
         }
 
         private static (string GraphQlName, string Direction) SplitSortToken(string token) => token switch

@@ -51,6 +51,10 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.40; not yet on NuGet.
 
+### Added
+
+- **Sort by whether a related row exists: `<relationship>__exists_asc` / `_desc`.** Every table with a to-many relationship (a child's foreign key, or a polymorphic child) gets these sort enum members. The value is 1 when the row has at least one related row the caller can read, else 0, rendered as a correlated `CASE WHEN EXISTS (...)` scoped by the child table's read filters (tenant, `auto-filter`, soft delete, policy row scope) and, for a polymorphic link, its discriminator. With a policy row scope on the child (`person_id = {person_id}`), `sort: [clients__name_asc, pins__exists_desc, name_asc]` lists projects by client with the caller's own pinned projects first within each client. The child's key and type columns pass the column read guards like any sort column. An own column or a to-one member of the same name keeps it. See the queries guide, "Sorting by whether a related row exists".
+
 ### Changed
 
 - **npm publishing is ordered: `@bifrostql/types` and `@bifrostql/react` first, then `@standardbeagle/edit-db`.** edit-db is moving onto `@bifrostql/react` as its data layer (issue #88), so its package must name a react version that is already on the registry. A tag's CI run now dispatches only `bifrostql-npm-publish.yml`; that workflow's last step dispatches `npm-publish.yml` (edit-db) with the same `0.4.<run>` version. `npm-publish.yml` waits (30 polls, 10 s apart) for `@bifrostql/react@<version>` on the registry before it publishes, so a manual dispatch is safe too; it stamps react's version as well as edit-db's, packs with `pnpm pack` (which rewrites `workspace:*` to that version), refuses the tarball if its `package.json` still holds a `workspace:` range, and publishes the tarball with `npm publish` (trusted publishing and provenance unchanged). A failed react publish now publishes no edit-db for that version.

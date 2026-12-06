@@ -427,6 +427,13 @@ namespace BifrostQL.Core.Schema
                 sb.AppendLine($"    {target.Name}_asc,");
                 sb.AppendLine($"    {target.Name}_desc,");
             }
+            // To-many relationships: `<link>__exists_desc` puts rows with a related row the
+            // caller can read first, scoped by the child table's read filters (LinkSortColumns).
+            foreach (var target in QueryModel.LinkSortColumns.ExistsFor(_table))
+            {
+                sb.AppendLine($"    {target.Name}_asc,");
+                sb.AppendLine($"    {target.Name}_desc,");
+            }
             sb.AppendLine("}");
             return sb.ToString();
         }

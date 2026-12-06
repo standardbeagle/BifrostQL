@@ -645,7 +645,9 @@ const SELECT_FIELD = '__select';
  * Group rows for `BifrostTable`'s `groupBy`: a full-width row before each run
  * of rows sharing `field`'s value, in the order the rows arrive. Sort by
  * `field` (e.g. `defaultSort`) for one group per value; the table does not
- * regroup rows the server returned in another order.
+ * regroup rows the server returned in another order. The sort keys after
+ * `field` order rows within each group: `pins.exists` descending puts rows
+ * with a related `pins` row the caller can read first.
  */
 export interface TableGroupBy<T = Record<string, unknown>> {
   /** The row field whose change starts a new group; a dotted path reads a related object. */

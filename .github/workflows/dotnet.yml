@@ -292,7 +292,7 @@ jobs:
     runs-on: ubuntu-latest
 
     # id-token: write lets NuGet/login request the OIDC token; actions: write starts
-    # npm-publish.yml and bifrostql-npm-publish.yml.
+    # bifrostql-npm-publish.yml (which in turn starts npm-publish.yml).
     permissions:
       contents: read
       id-token: write
@@ -440,16 +440,13 @@ jobs:
             src/BifrostQL.Tool; do
             dotnet nuget push "$project/bin/Release/*.nupkg" --source "nuget.org" -k "$NUGET_API_KEY" --skip-duplicate --no-symbols
           done
-      - name: publish npm package
-        # npm trusted publishing for @standardbeagle/edit-db names npm-publish.yml, so the
-        # tag hands the version to that workflow instead of publishing from this job.
-        run: gh workflow run npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.4.${{ github.run_number }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: publish @bifrostql npm packages
+      - name: publish npm packages
         # npm trusted publishing for @bifrostql/types and @bifrostql/react names
-        # bifrostql-npm-publish.yml, so the tag hands it the same version as NuGet and
-        # edit-db (0.4.<run>), keeping every package of one release in lockstep.
+        # bifrostql-npm-publish.yml, so the tag hands it the same version as NuGet
+        # (0.4.<run>). @standardbeagle/edit-db depends on @bifrostql/react, so it is not
+        # dispatched from here: bifrostql-npm-publish.yml's last step dispatches
+        # npm-publish.yml (edit-db's trusted publisher) with the same version once react
+        # is published, keeping every package of one release in lockstep.
         run: gh workflow run bifrostql-npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.4.${{ github.run_number }}
         env:
           GH_TOKEN: ${{ github.token }}

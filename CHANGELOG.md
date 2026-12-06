@@ -51,6 +51,10 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.40; not yet on NuGet.
 
+### Changed
+
+- **npm publishing is ordered: `@bifrostql/types` and `@bifrostql/react` first, then `@standardbeagle/edit-db`.** edit-db is moving onto `@bifrostql/react` as its data layer (issue #88), so its package must name a react version that is already on the registry. A tag's CI run now dispatches only `bifrostql-npm-publish.yml`; that workflow's last step dispatches `npm-publish.yml` (edit-db) with the same `0.4.<run>` version. `npm-publish.yml` waits (30 polls, 10 s apart) for `@bifrostql/react@<version>` on the registry before it publishes, so a manual dispatch is safe too; it stamps react's version as well as edit-db's, packs with `pnpm pack` (which rewrites `workspace:*` to that version), refuses the tarball if its `package.json` still holds a `workspace:` range, and publishes the tarball with `npm publish` (trusted publishing and provenance unchanged). A failed react publish now publishes no edit-db for that version.
+
 ## 0.4.40 — 2026-12-05 (react at par with edit-db, typed gRPC, binary error codes)
 
 Tag `v0.4.40` · NuGet pending.

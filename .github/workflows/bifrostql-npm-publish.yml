@@ -8,6 +8,11 @@ name: Publish @bifrostql packages to npm
 #
 # A version tag's CI run (dotnet.yml, pack-publish) dispatches this with 0.4.<run>,
 # the NuGet version. Manual dispatch remains for a re-publish.
+#
+# @standardbeagle/edit-db depends on @bifrostql/react, so its workflow
+# (npm-publish.yml, the trusted publisher npm names for edit-db) runs after this
+# one: the last step here dispatches it with the same version. A failed react
+# publish therefore publishes no edit-db for that version.
 
 on:
   workflow_dispatch:
@@ -25,9 +30,11 @@ jobs:
     runs-on: ubuntu-latest
     # id-token lets pnpm publish through npm trusted publishing (OIDC): each package
     # names this workflow as its trusted publisher. No token is stored.
+    # actions: write starts npm-publish.yml (edit-db) once react is published.
     permissions:
       contents: read
       id-token: write
+      actions: write
 
     steps:
       - uses: actions/checkout@v7
@@ -74,3 +81,11 @@ jobs:
 
       - name: Publish react
         run: pnpm --dir packages/@bifrostql/react publish --access public --no-git-checks
+
+      - name: Publish edit-db
+        # edit-db's own workflow (its npm trusted publisher) waits until react@<version>
+        # is on the registry, then packs and publishes edit-db with the same version.
+        run: gh workflow run npm-publish.yml --ref "$GITHUB_REF_NAME" -f version="$VERSION"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}

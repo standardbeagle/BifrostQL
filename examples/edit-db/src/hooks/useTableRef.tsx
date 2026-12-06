@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { SchemaContextValue, Table } from "../types/schema";
 import { useFetcher } from "../common/fetcher";
+import { useEditorQueryKey } from '../lib/query-keys';
 import {
     TABLE_REF_LIMIT,
     TABLE_REF_SEARCH_LIMIT,
@@ -36,6 +37,7 @@ function findTable(schema: SchemaContextValue, tableName: string): Table | undef
  */
 export function useTableRef(schema: SchemaContextValue, tableName: string, columnName: string, search = '', enabled = true): TableRef {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
 
     const table = useMemo(() => findTable(schema, tableName), [schema, tableName]);
     const term = search.trim();
@@ -49,7 +51,9 @@ export function useTableRef(schema: SchemaContextValue, tableName: string, colum
     // filters; otherwise one fetch is reused and filtering happens client-side.
     const effectiveTerm = plan?.serverSearch ? term : '';
     const { isLoading, error, data } = useQuery({
-        queryKey: ['tableRef', tableName, columnName, effectiveTerm],
+        queryKey: editorKey('tableRef', plan?.query, effectiveTerm
+            ? { limit: TABLE_REF_SEARCH_LIMIT, search: effectiveTerm }
+            : { limit: TABLE_REF_LIMIT }),
         queryFn: ({ signal }) => fetcher.query<{ values: { data: TableRefValue[] } }>(
             plan!.query,
             effectiveTerm
@@ -86,6 +90,7 @@ export interface TableRefLookup {
  */
 export function useTableRefValue(schema: SchemaContextValue, tableName: string, columnName: string, key: unknown): TableRefLookup {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
 
     const table = useMemo(() => findTable(schema, tableName), [schema, tableName]);
     const enabled = !schema.loading && !schema.error && !!table && key != null && key !== '';
@@ -96,7 +101,7 @@ export function useTableRefValue(schema: SchemaContextValue, tableName: string, 
     );
 
     const { isLoading, error, data } = useQuery({
-        queryKey: ['tableRefValue', tableName, columnName, String(key ?? '')],
+        queryKey: editorKey('tableRefValue', plan?.query, plan ? { key: coerceKeyValue(plan.keyType, key) } : null),
         queryFn: ({ signal }) => fetcher.query<{ values: { data: TableRefValue[] } }>(
             plan!.query,
             { key: coerceKeyValue(plan!.keyType, key) },

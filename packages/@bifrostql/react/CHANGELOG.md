@@ -141,6 +141,13 @@ the call-site update it requires.
 
 ### Added
 
+- **`bifrostQueryKey`, `bifrostCacheScope`, `invalidateBifrostQueries` and
+  `readsOnlySchema` are exported**, so code that runs its own `useQuery`
+  (with `useBifrostClient`) can key its entries the way the hooks do
+  (`['bifrost', scope, query, variables, suffix?]`) and have a write's
+  `invalidateQueries` reach them. `bifrostCacheScope(config)` is the
+  provider's scope (`cacheScope`, else `endpoint`).
+
 - **`useBifrostClient()`**: imperative `query(text, variables, { signal })`
   and `mutate(text, variables, { invalidateQueries })` on the provider's
   config, through the same transport, headers, token, refresh flow and error

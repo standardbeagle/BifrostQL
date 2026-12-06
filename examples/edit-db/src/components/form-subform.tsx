@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFetcher } from '../common/fetcher';
+import { useEditorQueryKey } from '../lib/query-keys';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
 import type { Join, Table } from '../types/schema';
 import type { FormDefinition, FormSubform } from '../lib/form-definition';
@@ -31,6 +32,7 @@ function childFormDefinition(child: Table): FormDefinition {
 /** Related child rows in a form. The selected parent values are always passed as GraphQL variables. */
 export function FormSubformPanel({ parent, child, subform, row }: Props) {
   const fetcher = useFetcher();
+  const editorKey = useEditorQueryKey();
   const queryClient = useQueryClient();
   const remove = useDeleteMutation(child);
   const [activeForm, setActiveForm] = useState<{ kind: 'create' | 'edit'; row?: Record<string, unknown>; index?: number } | null>(null);
@@ -45,7 +47,7 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
     assertGraphQlName(child.name, 'form subform table');
     return `query FormSubform_${child.name}(${plan.params.join(', ')}) { ${child.name}(filter: ${plan.filter}) { data { ${fields.join(' ')} } } }`;
   }, [child.name, fields, plan]);
-  const key = ['formSubform', parent.name, child.name, rowIdOf(row, parent, 0)];
+  const key = editorKey('formSubform', query, plan?.variables);
   const { data, isLoading, error } = useQuery({ queryKey: key, queryFn: () => fetcher.query<Record<string, { data: Record<string, unknown>[] }>>(query!, plan!.variables), enabled: !!query });
   const definition = useMemo(() => childFormDefinition(child), [child]);
   const prefill = useMemo(() => childPrefill(join, row), [join, row]);

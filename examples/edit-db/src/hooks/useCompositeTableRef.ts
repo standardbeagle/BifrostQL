@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { SchemaContextValue } from '../types/schema';
 import { useFetcher } from '../common/fetcher';
+import { useEditorQueryKey } from '../lib/query-keys';
 import { rowIdOf, encodeRouteParts } from '../lib/row-id';
 import { coerceForGql, gqlTypeOf } from '../lib/fk';
 import { isGraphQlName } from '../lib/query-builder';
@@ -54,6 +55,7 @@ export function useCompositeTableRef(
     options: CompositeTableRefOptions = {},
 ): CompositeTableRef {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const { search = '', enabled = true, currentValues = null } = options;
     const term = search.trim();
 
@@ -102,7 +104,9 @@ export function useCompositeTableRef(
     // Only vary the request by term when the server actually filters.
     const effectiveTerm = serverSearch ? term : '';
     const { isLoading, error, data } = useQuery({
-        queryKey: ['compositeTableRef', destTableName, destColumnNames.join('|'), effectiveTerm],
+        queryKey: editorKey('compositeTableRef', query, effectiveTerm
+            ? { limit: COMPOSITE_REF_SEARCH_LIMIT, search: effectiveTerm }
+            : { limit: COMPOSITE_REF_LIMIT }),
         queryFn: () => fetcher.query<{ values: { data: Record<string, unknown>[] } }>(
             query!,
             effectiveTerm
@@ -159,7 +163,7 @@ export function useCompositeTableRef(
     }, [destTable, destTableName, fields, destColumnNames, currentInWindow, currentRoute, currentValues, validQueryShape]);
 
     const { data: lookupData } = useQuery({
-        queryKey: ['compositeTableRefValue', destTableName, currentRoute],
+        queryKey: editorKey('compositeTableRefValue', lookupPlan?.query, lookupPlan?.variables),
         queryFn: () => fetcher.query<{ values: { data: Record<string, unknown>[] } }>(
             lookupPlan!.query,
             lookupPlan!.variables,

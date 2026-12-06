@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { useTableMutation } from './useTableMutation';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
+import { editorQueryKey, FETCHER_CACHE_SCOPE, type EditorQueryFamily } from '../lib/query-keys';
+import { GET_DB_SCHEMA } from '../common/schema-queries';
 import type { Column, Table } from '../types/schema';
 
 function col(name: string, paramType: string, isPrimaryKey = false): Column {
@@ -376,22 +378,33 @@ describe('useTableMutation', () => {
         const nameCol = col('name', 'String');
         const users = tbl('users', ['id'], [idCol, nameCol]);
 
+        // Keys as the editor builds them (lib/query-keys): react's key with the
+        // view's family last, in the fetcher provider's scope.
         function seedCaches(queryClient: QueryClient) {
+            const k = (family: EditorQueryFamily, query: string, variables: Record<string, unknown> = {}) =>
+                editorQueryKey(FETCHER_CACHE_SCOPE, family, query, variables);
             const keys = {
-                editRecordSame: ['editRecord', 'users', '1'],
-                editRecordOther: ['editRecord', 'orders', '9'],
-                tableDataOther: ['tableData', 'orders', 'q', {}],
-                tableRefSame: ['tableRef', 'users', 'name', ''],
-                tableRefOther: ['tableRef', 'orders', 'sku', ''],
-                tableRefValueSame: ['tableRefValue', 'users', 'name', '1'],
-                rowCounts: ['tableRowCounts', ['users', 'orders']],
-                m2mRows: ['m2mRows', 'user_roles', 'roles', '1'],
-            } as const;
-            for (const key of Object.values(keys)) queryClient.setQueryData(key as unknown as unknown[], {});
+                editRecordSame: k('editRecord', 'query { value: users(filter: {id: {_eq: $id}}) { data { name } } }', { id: 1 }),
+                editRecordOther: k('editRecord', 'query { value: orders(filter: {id: {_eq: $id}}) { data { sku } } }', { id: 9 }),
+                tableDataOther: k('tableData', 'query { orders { data { id user { id: id label: name } } } }'),
+                tableRefSame: k('tableRef', 'query { values: users { data { id label: name } } }', { limit: 1000 }),
+                tableRefOther: k('tableRef', 'query { values: orders { data { id label: sku } } }', { limit: 1000 }),
+                tableRefValueSame: k('tableRefValue', 'query { values: users { data { id label: name } } }', { key: 1 }),
+                rowCounts: k('tableRowCounts', 'query { users { total } orders { total } }'),
+                m2mRows: k('m2mRows', 'query { user_roles { data { role_id } } }', { limit: 11, offset: 0 }),
+                groupMembers: k('groupMembers', 'query { orders { total data { id } } }'),
+                fkLookup: k('fkLookup', 'query { users { data { id label: name } } }'),
+                schema: k('dbSchema', GET_DB_SCHEMA),
+                otherScope: editorQueryKey('/elsewhere', 'tableData', 'query { users { data { id } } }'),
+            };
+            for (const key of Object.values(keys)) queryClient.setQueryData(key, {});
             return keys;
         }
 
-        it('invalidates editRecord, other tables, ref lookups, counts, and m2m rows after update', async () => {
+        const rowKeys = ['editRecordSame', 'editRecordOther', 'tableDataOther', 'tableRefSame', 'tableRefOther',
+            'tableRefValueSame', 'rowCounts', 'm2mRows', 'groupMembers', 'fkLookup'] as const;
+
+        it('invalidates every row view in the scope after update, keeping the schema read and other scopes', async () => {
             const { wrapper, queryClient } = createHarness();
             const keys = seedCaches(queryClient);
             const { result } = renderHook(
@@ -404,19 +417,16 @@ describe('useTableMutation', () => {
             await waitFor(() => {
                 // The critical data-loss path: the edit dialog must not serve the
                 // pre-save row when reopened within staleTime.
-                expect(queryClient.getQueryState(keys.editRecordSame as unknown as unknown[])?.isInvalidated).toBe(true);
+                expect(queryClient.getQueryState(keys.editRecordSame)?.isInvalidated).toBe(true);
             });
-            expect(queryClient.getQueryState(keys.editRecordOther as unknown as unknown[])?.isInvalidated).toBe(true);
-            expect(queryClient.getQueryState(keys.tableDataOther as unknown as unknown[])?.isInvalidated).toBe(true);
-            expect(queryClient.getQueryState(keys.tableRefSame as unknown as unknown[])?.isInvalidated).toBe(true);
-            expect(queryClient.getQueryState(keys.tableRefValueSame as unknown as unknown[])?.isInvalidated).toBe(true);
-            expect(queryClient.getQueryState(keys.rowCounts as unknown as unknown[])?.isInvalidated).toBe(true);
-            expect(queryClient.getQueryState(keys.m2mRows as unknown as unknown[])?.isInvalidated).toBe(true);
-            // Ref lookups against an unrelated table stay cached.
-            expect(queryClient.getQueryState(keys.tableRefOther as unknown as unknown[])?.isInvalidated).toBe(false);
+            // Every row view, including other tables' (a grid can show `users` through a
+            // relationship field) and the families the old per-family list missed.
+            for (const name of rowKeys) expect(queryClient.getQueryState(keys[name])?.isInvalidated, name).toBe(true);
+            expect(queryClient.getQueryState(keys.schema)?.isInvalidated).toBe(false);
+            expect(queryClient.getQueryState(keys.otherScope)?.isInvalidated).toBe(false);
         });
 
-        it('invalidates the same families after insert', async () => {
+        it('invalidates the same entries after insert', async () => {
             const { wrapper, queryClient } = createHarness();
             const keys = seedCaches(queryClient);
             const { result } = renderHook(
@@ -427,10 +437,10 @@ describe('useTableMutation', () => {
             await result.current.insert({ name: 'Grace' });
 
             await waitFor(() => {
-                expect(queryClient.getQueryState(keys.editRecordSame as unknown as unknown[])?.isInvalidated).toBe(true);
+                expect(queryClient.getQueryState(keys.editRecordSame)?.isInvalidated).toBe(true);
             });
-            expect(queryClient.getQueryState(keys.rowCounts as unknown as unknown[])?.isInvalidated).toBe(true);
-            expect(queryClient.getQueryState(keys.tableRefOther as unknown as unknown[])?.isInvalidated).toBe(false);
+            for (const name of rowKeys) expect(queryClient.getQueryState(keys[name])?.isInvalidated, name).toBe(true);
+            expect(queryClient.getQueryState(keys.schema)?.isInvalidated).toBe(false);
         });
     });
 });

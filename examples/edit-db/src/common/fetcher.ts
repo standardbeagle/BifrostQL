@@ -10,6 +10,7 @@ import {
     type BifrostTransport,
     type GraphQLErrorEntry,
 } from '@bifrostql/react';
+import { FETCHER_CACHE_SCOPE } from '../lib/query-keys';
 
 /**
  * One entry of a GraphQL answer's `errors` list: `@bifrostql/react`'s
@@ -106,8 +107,7 @@ export function fetcherTransport(fetcher: GraphQLFetcher): BifrostTransport {
     };
 }
 
-/** The cache scope of a provider fed by a host fetcher (it has no endpoint URL). */
-export const FETCHER_CACHE_SCOPE = 'edit-db';
+export { FETCHER_CACHE_SCOPE };
 
 // Set by every editor data provider, so useFetcher can name the provider it needs.
 const EditorDataContext = createContext(false);

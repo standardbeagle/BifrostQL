@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useFetcher } from "../common/fetcher";
+import { useEditorQueryKey } from '../lib/query-keys';
 import { useSchema } from "./useSchema";
 import { useMemo } from "react";
 import { isGraphQlName } from "../lib/query-builder";
@@ -76,6 +77,7 @@ export function buildRowCountQuery(tableNames: string[]): string | null {
 export function useTableStats(enabled: boolean = true): UseTableStatsResult {
   const { data: tables, loading: schemaLoading, error: schemaError } = useSchema();
   const fetcher = useFetcher();
+  const editorKey = useEditorQueryKey();
 
   const tableNames = useMemo(() => tables.map((t) => t.name), [tables]);
 
@@ -89,7 +91,7 @@ export function useTableStats(enabled: boolean = true): UseTableStatsResult {
     isLoading: rowCountLoading,
     error: rowCountError,
   } = useQuery({
-    queryKey: ["tableRowCounts", tableNames],
+    queryKey: editorKey('tableRowCounts', rowCountQuery),
     queryFn: () => fetcher.query<Record<string, { total: number }>>(rowCountQuery!),
     enabled: enabled && !!rowCountQuery && tableNames.length > 0,
     staleTime: 5 * 60 * 1000, // 5 minutes

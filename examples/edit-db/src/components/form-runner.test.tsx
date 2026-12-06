@@ -210,7 +210,7 @@ describe('FormRunnerView — single PK', () => {
     db.getRows()[0].active = false;
     db.getRows().push({ id: 2, name: 'Grace', active: true });
     await act(async () => {
-      await queryClient.invalidateQueries({ queryKey: ['formRunner'] });
+      await queryClient.invalidateQueries({ predicate: (q) => q.queryKey[4] === 'formRunner' });
     });
     await waitFor(() =>
       expect(screen.getByLabelText('Record position')).toHaveTextContent('1 of 2'),

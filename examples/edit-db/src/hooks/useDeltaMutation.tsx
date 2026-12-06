@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useFetcher } from "../common/fetcher";
 import { Table } from "../types/schema";
 import { invalidateAfterTableWrite } from "../lib/invalidate";
+import { useEditorCacheScope } from "../lib/query-keys";
 import { useToast } from "./useToast";
 import { assertGraphQlName } from "../lib/query-builder";
 
@@ -33,6 +34,7 @@ export function useDeltaMutation(table: Table): UseDeltaMutationResult {
     assertGraphQlName(table.name, 'delta mutation table name');
     const fetcher = useFetcher();
     const queryClient = useQueryClient();
+    const cacheScope = useEditorCacheScope();
     const { toast } = useToast();
 
     const deltaQueryStr = useMemo(() =>
@@ -45,7 +47,7 @@ export function useDeltaMutation(table: Table): UseDeltaMutationResult {
     const deltaMutation = useMutation({
         mutationFn: (delta: DeltaDocument) => fetcher.query(deltaQueryStr, { delta }),
         onSuccess: (_data, delta) => {
-            invalidateAfterTableWrite(queryClient, table.name);
+            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
             const n = deltaChangeCount(delta);
             toast(`${n} ${n === 1 ? 'change' : 'changes'} saved`);
         },

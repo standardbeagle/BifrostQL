@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "@/components/ui/hover-card";
 import { useSchema } from "../hooks/useSchema";
 import { useFetcher } from "../common/fetcher";
+import { useEditorQueryKey } from '../lib/query-keys';
 import type { Column, Join, Table } from "../types/schema";
 import { buildFkEqFilter, coerceForGql, isComposite } from "../lib/fk";
 import { getGraphQlType } from "../lib/query-builder";
@@ -99,6 +100,7 @@ export function FkCellPopover({ tableName, fkValue, filterColumn, join, sourceRo
     const [open, setOpen] = useState(false);
     const schema = useSchema();
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
 
     const table = schema.findTable(tableName);
     const previewColumns = table ? getPreviewColumns(table.columns) : [];
@@ -108,7 +110,7 @@ export function FkCellPopover({ tableName, fkValue, filterColumn, join, sourceRo
         : null;
 
     const { data, isLoading, error } = useQuery({
-        queryKey: ["fkPreview", tableName, plan?.cacheKey],
+        queryKey: editorKey('fkPreview', plan?.query, plan?.variables),
         queryFn: () => fetcher.query<Record<string, { data: Record<string, unknown>[] }>>(plan!.query, plan!.variables),
         enabled: open && !!plan,
         staleTime: 5 * 60 * 1000,

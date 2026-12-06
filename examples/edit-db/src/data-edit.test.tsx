@@ -669,8 +669,13 @@ describe('DataEditDialog unresolvable-record guards', () => {
       </QueryClientProvider>,
     );
     await waitFor(() => expect(screen.queryAllByTestId('mock-input').length).toBeGreaterThan(0));
-    const keys = client.getQueryCache().getAll().map((q) => q.queryKey).filter((k) => k[0] === 'editRecord');
-    expect(keys).toEqual([['editRecord', 'order_lines', '7::3', ['order_id', 'line_id', 'note']]]);
+    // react's key: ['bifrost', scope, query, variables, family]. The projection is in
+    // the query text, the composite key in the variables (BigInt-safe strings).
+    const keys = client.getQueryCache().getAll().map((q) => q.queryKey).filter((k) => k[0] === 'bifrost' && k[4] === 'editRecord');
+    expect(keys).toHaveLength(1);
+    const [, , text, variables] = keys[0] as [string, string, string, Record<string, unknown>, string];
+    expect(text).toMatch(/data \{ order_id line_id note \}/);
+    expect(Object.values(variables)).toEqual(['7', '3']);
   });
 });
 

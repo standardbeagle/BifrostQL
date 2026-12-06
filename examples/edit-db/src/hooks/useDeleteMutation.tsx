@@ -4,6 +4,7 @@ import { useFetcher } from "../common/fetcher";
 import { Table } from "../types/schema";
 import type { PkFilter } from "../lib/row-id";
 import { invalidateAfterTableWrite } from "../lib/invalidate";
+import { useEditorCacheScope } from "../lib/query-keys";
 import { useToast } from "./useToast";
 import { assertGraphQlName } from "../lib/query-builder";
 import { coerceForGql } from "../lib/fk";
@@ -39,6 +40,7 @@ export function useDeleteMutation(table: Table): UseDeleteMutationResult {
     assertGraphQlName(table.name, 'delete mutation table name');
     const fetcher = useFetcher();
     const queryClient = useQueryClient();
+    const cacheScope = useEditorCacheScope();
     const { toast } = useToast();
 
     const columnParamType = useMemo(() => {
@@ -106,7 +108,7 @@ export function useDeleteMutation(table: Table): UseDeleteMutationResult {
     const deleteMutation = useMutation({
         mutationFn: (detail: PkFilter) => fetcher.query(deleteQueryStr, { detail }),
         onSuccess: () => {
-            invalidateAfterTableWrite(queryClient, table.name);
+            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
             toast('Row deleted');
         },
     });
@@ -114,7 +116,7 @@ export function useDeleteMutation(table: Table): UseDeleteMutationResult {
     const batchMutation = useMutation({
         mutationFn: (deleted: PkFilter[]) => fetcher.query(batchQueryStr, { delta: { deleted } }),
         onSuccess: (_data, deleted) => {
-            invalidateAfterTableWrite(queryClient, table.name);
+            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
             const n = deleted.length;
             toast(`${n} ${n === 1 ? 'row' : 'rows'} deleted`);
         },

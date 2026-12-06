@@ -16,6 +16,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFetcher } from '../common/fetcher';
+import { useEditorCacheScope, useEditorQueryKey } from '../lib/query-keys';
+import { invalidateAfterTableWrite } from '../lib/invalidate';
 import { useSchema } from '../hooks/useSchema';
 import { useTableMutation } from '../hooks/useTableMutation';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
@@ -177,6 +179,8 @@ interface FormRunnerViewProps {
  */
 export function FormRunnerView({ table, definition, fieldMetadata, onClose, schema, initialValues = EMPTY_VALUES, hiddenFields = [], startInNewMode = false, initialPkRoute, scope }: FormRunnerViewProps) {
   const fetcher = useFetcher();
+  const editorKey = useEditorQueryKey();
+  const cacheScope = useEditorCacheScope();
   const queryClient = useQueryClient();
 
   const columnByName = useMemo(
@@ -250,7 +254,7 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
   }, [isNew, bound.length, location, table, fields, scope]);
 
   const { data: rowData, isLoading, error: rowError } = useQuery({
-    queryKey: ['formRunner', table.name, location, isNew, scope?.variables ?? null],
+    queryKey: editorKey('formRunner', rowQuery?.text, rowQuery?.variables),
     queryFn: () => fetcher.query<BrowseResponse | SingleRowResponse>(rowQuery!.text, rowQuery!.variables),
     enabled: !isNew && rowQuery !== null,
   });
@@ -401,14 +405,14 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
         // stale draft for the rest of the row's visit.
         setDraftDirty(false);
         // Re-read so the displayed row reflects what was persisted.
-        await queryClient.invalidateQueries({ queryKey: ['formRunner', table.name] });
+        invalidateAfterTableWrite(queryClient, cacheScope, table.name);
       }
     } catch (e) {
       const mapped = mapServerError(e, editColumnNames);
       setFieldErrors(mapped.fields);
       setFormError(mapped.form);
     }
-  }, [bound, isEditable, draft, editColumnNames, isNew, mutation, table, columnByName, queryClient]);
+  }, [bound, isEditable, draft, editColumnNames, isNew, mutation, table, columnByName, queryClient, cacheScope]);
 
   const remove = useCallback(async () => {
     const pk = pkFilterFor(currentRow, table);
@@ -420,11 +424,11 @@ export function FormRunnerView({ table, definition, fieldMetadata, onClose, sche
       await del.deleteRow(pk);
       setMode('browse');
       setLocation({ kind: 'offset', index: Math.max(0, (currentIndex < 0 ? 0 : currentIndex) - 1) });
-      await queryClient.invalidateQueries({ queryKey: ['formRunner', table.name] });
+      invalidateAfterTableWrite(queryClient, cacheScope, table.name);
     } catch (e) {
       setFormError(e instanceof Error ? e.message : String(e));
     }
-  }, [currentRow, table, del, currentIndex, queryClient]);
+  }, [currentRow, table, del, currentIndex, queryClient, cacheScope]);
 
   if (bound.length === 0) {
     return <div className={classes.notice}>This form has no fields that match the current schema.</div>;

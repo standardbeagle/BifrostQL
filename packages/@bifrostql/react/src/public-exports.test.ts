@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as publicApi from './index';
 import { useDbSchema } from './hooks/use-db-schema';
+import { QueryClient } from '@tanstack/react-query';
 
 describe('public export helpers', () => {
   afterEach(() => {
@@ -33,6 +34,32 @@ describe('public export helpers', () => {
       ]),
     ).toEqual({ delta: { deleted: [{ a: 0, b: 1 }] } });
     expect(typeof publicApi.useBifrostDelta).toBe('function');
+  });
+
+  it('exports the cache-key producer and the invalidation rule', () => {
+    expect(publicApi.bifrostCacheScope({ endpoint: '/g' })).toBe('/g');
+    expect(
+      publicApi.bifrostCacheScope({ endpoint: '/g', cacheScope: 'edit-db' }),
+    ).toBe('edit-db');
+    expect(publicApi.bifrostQueryKey('s', '{ a }', { x: 1 }, 'grid')).toEqual([
+      'bifrost',
+      's',
+      '{ a }',
+      { x: 1 },
+      'grid',
+    ]);
+    expect(publicApi.readsOnlySchema('{ _dbSchema { name } }')).toBe(true);
+    expect(publicApi.readsOnlySchema('{ users { data { id } } }')).toBe(false);
+
+    const client = new QueryClient();
+    const rows = publicApi.bifrostQueryKey('s', '{ users { data { id } } }');
+    const schema = publicApi.bifrostQueryKey('s', '{ _dbSchema { name } }');
+    const otherScope = publicApi.bifrostQueryKey('t', '{ users { data { id } } }');
+    for (const key of [rows, schema, otherScope]) client.setQueryData(key, 1);
+    publicApi.invalidateBifrostQueries(client, 's', ['addresses']);
+    expect(client.getQueryState(rows)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(schema)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(otherScope)?.isInvalidated).toBe(false);
   });
 
   it('exports neutralizeFormula', () => {

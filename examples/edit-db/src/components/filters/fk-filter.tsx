@@ -11,6 +11,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { useFetcher } from '@/common/fetcher';
+import { useEditorQueryKey } from '@/lib/query-keys';
 import { useSchema } from '@/hooks/useSchema';
 import { coerceForGql, gqlTypeOf } from '@/lib/fk';
 import { FK_TUPLE_OPERATOR, isFkTupleValue, isGraphQlName, type FkTupleValue } from '@/lib/query-builder';
@@ -58,6 +59,7 @@ export function buildFkLookupQuery(
 
 export function FkFilter<TData extends RowData, TValue>({ column, joinTable, joinLabelColumn, joinFkColumn }: FkFilterProps<TData, TValue>) {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const schema = useSchema();
     const joinSchema = schema.findTable(joinTable);
 
@@ -71,7 +73,7 @@ export function FkFilter<TData extends RowData, TValue>({ column, joinTable, joi
     const { data: lookupData } = useQuery({
         // joinFkColumn is part of the projection (`id: ${joinFkColumn}`), so two
         // joins to the same table on different columns must not share a cache entry.
-        queryKey: ['fkLookup', joinTable, joinLabelColumn, joinFkColumn],
+        queryKey: editorKey('fkLookup', query),
         queryFn: () => fetcher.query<LookupResponse>(query!),
         staleTime: 5 * 60 * 1000,
         enabled: !!joinSchema && !!query,
@@ -190,13 +192,14 @@ function tupleKey(tuple: FkTupleValue): string {
  */
 export function FkTupleFilter<TData extends RowData, TValue>({ column, joinTable, joinLabelColumn, sourceColumns, destinationColumns }: FkTupleFilterProps<TData, TValue>) {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const schema = useSchema();
     const joinSchema = schema.findTable(joinTable);
     const paired = sourceColumns.length === destinationColumns.length;
     const query = paired ? buildFkTupleLookupQuery(joinTable, joinLabelColumn, destinationColumns, joinSchema?.columns) : null;
 
     const { data: lookupData } = useQuery({
-        queryKey: ['fkTupleLookup', joinTable, joinLabelColumn, ...destinationColumns],
+        queryKey: editorKey('fkTupleLookup', query),
         queryFn: () => fetcher.query<TupleLookupResponse>(query!),
         staleTime: 5 * 60 * 1000,
         enabled: !!joinSchema && !!query,

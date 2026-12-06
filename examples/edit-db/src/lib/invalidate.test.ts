@@ -1,69 +1,92 @@
 import { describe, it, expect } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, type QueryKey } from '@tanstack/react-query';
 import { invalidateAfterTableWrite } from './invalidate';
+import { editorQueryKey, type EditorQueryFamily } from './query-keys';
+import { GET_DB_SCHEMA } from '../common/schema-queries';
 
-function seed(client: QueryClient, keys: readonly (readonly unknown[])[]) {
-    for (const key of keys) client.setQueryData(key as unknown[], {});
+const SCOPE = 'edit-db';
+
+function seed(client: QueryClient, keys: readonly QueryKey[]) {
+    for (const key of keys) client.setQueryData(key, {});
 }
 
-function isInvalidated(client: QueryClient, key: readonly unknown[]): boolean {
-    return client.getQueryState(key as unknown[])?.isInvalidated ?? false;
+function isInvalidated(client: QueryClient, key: QueryKey): boolean {
+    return client.getQueryState(key)?.isInvalidated ?? false;
 }
+
+// Every family the editor caches rows under. The last seven were missed by the
+// old per-family list (a write left them stale).
+const ROW_FAMILIES: EditorQueryFamily[] = [
+    'tableData',
+    'editRecord',
+    'tableRowCounts',
+    'm2mRows',
+    'fkPreview',
+    'tableRef',
+    'tableRefValue',
+    'compositeTableRef',
+    'm2mTargets',
+    'formSubform',
+    'tableGrouping',
+    'groupMembers',
+    'contentPanelValue',
+    'compositeTableRefValue',
+    'fkLookup',
+    'fkTupleLookup',
+    'formRunner',
+];
 
 describe('invalidateAfterTableWrite', () => {
-    it('invalidates every cross-table family regardless of which table the query targets', () => {
+    it('invalidates every row family in the scope, whichever table its query reads', () => {
         const client = new QueryClient();
-        const keys = [
-            ['tableData', 'users', 'query-text', { limit: 50 }],
-            ['tableData', 'orders', 'query-text', { limit: 50 }], // other table: joined labels can embed users
-            ['editRecord', 'users', '1'],
-            ['editRecord', 'orders', '7'], // other table's edit dialog can show users labels
-            ['tableRowCounts', ['users', 'orders']],
-            ['m2mRows', 'user_roles', 'roles', '1'],
-            ['fkPreview', 'users', 'user_id:1'],
-        ] as const;
+        const keys = ROW_FAMILIES.map((family) =>
+            editorQueryKey(SCOPE, family, `query { orders { data { id } } }`, { family }),
+        );
         seed(client, keys);
 
-        invalidateAfterTableWrite(client, 'users');
+        invalidateAfterTableWrite(client, SCOPE, 'users');
 
         for (const key of keys) expect(isInvalidated(client, key), JSON.stringify(key)).toBe(true);
     });
 
-    it('invalidates table-scoped families only for the written table', () => {
+    it("refetches a grid of A that shows B's label through an aliased FK field after a write to B", () => {
+        // The grid selects `billing_address { id: id label: street }`: the text never
+        // names `addresses`, so a word match on the table name would miss it.
         const client = new QueryClient();
-        seed(client, [
-            ['tableRef', 'users', 'name', ''],
-            ['tableRef', 'orders', 'sku', ''],
-            ['tableRefValue', 'users', 'name', '1'],
-            ['tableRefValue', 'orders', 'sku', '9'],
-            ['compositeTableRef', 'users', 'a|b'],
-            ['m2mTargets', 'users', ''],
-            ['m2mTargets', 'orders', ''],
-        ]);
+        const grid = editorQueryKey(
+            SCOPE,
+            'tableData',
+            'query Q($limit: Int) { customers(limit: $limit) { data { id billing_address { id: id label: street } } } }',
+            { limit: 50 },
+        );
+        seed(client, [grid]);
 
-        invalidateAfterTableWrite(client, 'users');
+        invalidateAfterTableWrite(client, SCOPE, 'addresses');
 
-        expect(isInvalidated(client, ['tableRef', 'users', 'name', ''])).toBe(true);
-        expect(isInvalidated(client, ['tableRefValue', 'users', 'name', '1'])).toBe(true);
-        expect(isInvalidated(client, ['compositeTableRef', 'users', 'a|b'])).toBe(true);
-        expect(isInvalidated(client, ['m2mTargets', 'users', ''])).toBe(true);
-        expect(isInvalidated(client, ['tableRef', 'orders', 'sku', ''])).toBe(false);
-        expect(isInvalidated(client, ['tableRefValue', 'orders', 'sku', '9'])).toBe(false);
-        expect(isInvalidated(client, ['m2mTargets', 'orders', ''])).toBe(false);
+        expect(isInvalidated(client, grid)).toBe(true);
     });
 
-    it('leaves unrelated families and malformed keys untouched', () => {
+    it('keeps the schema read and other scopes', () => {
         const client = new QueryClient();
-        seed(client, [
-            ['schema'],
-            ['somethingElse', 'users'],
-            [{ not: 'a-string' }, 'users'],
-        ]);
+        const schema = editorQueryKey(SCOPE, 'dbSchema', GET_DB_SCHEMA);
+        const otherScope = editorQueryKey('/other', 'tableData', '{ users { data { id } } }');
+        const rows = editorQueryKey(SCOPE, 'tableData', '{ users { data { id } } }');
+        seed(client, [schema, otherScope, rows]);
 
-        invalidateAfterTableWrite(client, 'users');
+        invalidateAfterTableWrite(client, SCOPE, 'users');
 
-        expect(isInvalidated(client, ['schema'])).toBe(false);
+        expect(isInvalidated(client, rows)).toBe(true);
+        expect(isInvalidated(client, schema)).toBe(false);
+        expect(isInvalidated(client, otherScope)).toBe(false);
+    });
+
+    it('leaves keys outside the bifrost key space untouched', () => {
+        const client = new QueryClient();
+        seed(client, [['tableData', 'users', 'q', {}], ['somethingElse', 'users']]);
+
+        invalidateAfterTableWrite(client, SCOPE, 'users');
+
+        expect(isInvalidated(client, ['tableData', 'users', 'q', {}])).toBe(false);
         expect(isInvalidated(client, ['somethingElse', 'users'])).toBe(false);
-        expect(isInvalidated(client, [{ not: 'a-string' }, 'users'])).toBe(false);
     });
 });

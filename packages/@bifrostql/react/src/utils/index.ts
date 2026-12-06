@@ -105,6 +105,12 @@ export type {
 } from './crud-helpers';
 export type { RowKeyColumns, RowKeyValue } from './row-identity';
 export { randomUuid } from './random-uuid';
+export {
+  bifrostCacheScope,
+  bifrostQueryKey,
+  invalidateBifrostQueries,
+  readsOnlySchema,
+} from './invalidation';
 export { diff, detectConflicts } from './diff-engine';
 export type { DiffStrategy, DiffResult } from './diff-engine';
 export {

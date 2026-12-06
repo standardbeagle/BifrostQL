@@ -4,6 +4,8 @@ import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { useDeleteMutation } from './useDeleteMutation';
+import { editorQueryKey, FETCHER_CACHE_SCOPE, type EditorQueryFamily } from '../lib/query-keys';
+import { GET_DB_SCHEMA } from '../common/schema-queries';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
 import type { Column, Table } from '../types/schema';
 
@@ -240,16 +242,18 @@ describe('useDeleteMutation', () => {
     describe('cache invalidation after a delete', () => {
         const users = tbl('users', ['id'], [col('id', 'Int!', true), col('name', 'String')]);
 
-        it('invalidates editRecord, cross-table data, counts, and own-table ref lookups', async () => {
+        it('invalidates every row view in the scope, keeping the schema read', async () => {
             const { wrapper, queryClient } = createHarness();
+            const k = (family: EditorQueryFamily, query: string) => editorQueryKey(FETCHER_CACHE_SCOPE, family, query, {});
             const seededKeys = [
-                ['editRecord', 'users', '1'],
-                ['tableData', 'orders', 'q', {}],
-                ['tableRowCounts', ['users', 'orders']],
-                ['tableRef', 'users', 'name', ''],
-                ['m2mRows', 'user_roles', 'roles', '1'],
+                k('editRecord', 'query { value: users { data { name } } }'),
+                k('tableData', 'query { orders { data { id user { id: id label: name } } } }'),
+                k('tableRowCounts', 'query { users { total } orders { total } }'),
+                k('tableRef', 'query { values: users { data { id } } }'),
+                k('tableRef', 'query { values: orders { data { id } } }'),
+                k('m2mRows', 'query { user_roles { data { role_id } } }'),
             ];
-            const untouchedKey = ['tableRef', 'orders', 'sku', ''];
+            const untouchedKey = k('dbSchema', GET_DB_SCHEMA);
             for (const key of [...seededKeys, untouchedKey]) queryClient.setQueryData(key, {});
 
             const { result } = renderHook(() => useDeleteMutation(users), { wrapper });
@@ -266,7 +270,7 @@ describe('useDeleteMutation', () => {
 
         it('invalidates after a batch delete too', async () => {
             const { wrapper, queryClient } = createHarness();
-            const key = ['editRecord', 'users', '2'];
+            const key = editorQueryKey(FETCHER_CACHE_SCOPE, 'editRecord', 'query { value: users { data { name } } }', { id: 2 });
             queryClient.setQueryData(key, {});
 
             const { result } = renderHook(() => useDeleteMutation(users), { wrapper });

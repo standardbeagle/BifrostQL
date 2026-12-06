@@ -7,6 +7,7 @@ import { Table, Column, Join, SchemaContextValue } from "../types/schema";
 import { ColumnDef, ColumnFiltersState, SortingState } from "@tanstack/react-table";
 import type { DataTableFeatures } from "../lib/table-features";
 import { useFetcher } from "../common/fetcher";
+import { useEditorQueryKey } from '../lib/query-keys';
 import { DataTableColumnHeader } from "../components/data-table-column-header";
 import { FkCellPopover } from "../components/fk-cell-popover";
 import { PanelRight, List } from "lucide-react";
@@ -597,6 +598,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     );
     const schema = useSchema();
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
 
     const { defaultSort } = useEditorConfig();
     // The host's configured opening sort (e.g. newest-first). Seeding the
@@ -742,7 +744,8 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     }), [appliedSort, pageSize, offset, id, table, schema, filterTable, filterColumn, filterVariables, cfVariables]);
 
     const { isLoading, isFetching, error, data } = useQuery({
-        queryKey: ['tableData', table?.name, query, queryVariables],
+        queryKey: editorKey('tableData', query, queryVariables),
+        meta: { table: table?.name },
         queryFn: ({ signal }) => fetcher.query<QueryData>(query!, queryVariables, { signal }),
         enabled: !!query && !!table && appliedSort.length > 0,
         // Keep the previous rows on screen while the next page/sort/filter loads
@@ -750,7 +753,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         // table switch, drop the placeholder so the new table's columns don't
         // render over the old table's rows (and stale total/pageCount).
         placeholderData: (previousData, previousQuery) => {
-            const prevTable = (previousQuery?.queryKey as unknown[] | undefined)?.[1];
+            const prevTable = previousQuery?.meta?.table;
             return prevTable === table?.name ? previousData : undefined;
         },
     });
@@ -764,7 +767,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         [table, groupingColumn, groupingSumColumn, effectiveColumnFilters, filterString, groupingSort, filterError, schema.maxQueryRows],
     );
     const groupingQuery = useQuery({
-        queryKey: ['tableGrouping', table?.name, groupingRequest?.query, groupingRequest?.variables],
+        queryKey: editorKey('tableGrouping', groupingRequest?.query, groupingRequest?.variables),
         queryFn: ({ signal }) => fetcher.query<Record<string, unknown>>(
             groupingRequest!.query,
             groupingRequest!.variables,

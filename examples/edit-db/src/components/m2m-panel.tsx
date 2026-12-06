@@ -5,6 +5,7 @@ import type { ManyToManyJoin, Table } from '../types/schema';
 import type { DrillFrame } from '../lib/drill-stack';
 import { useSchema } from '../hooks/useSchema';
 import { useFetcher } from '../common/fetcher';
+import { useEditorQueryKey } from '../lib/query-keys';
 import { useTableMutation } from '../hooks/useTableMutation';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
 import { useToast } from '../hooks/useToast';
@@ -71,6 +72,7 @@ interface M2mPanelBodyProps extends M2mPanelProps {
 
 function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mPanelBodyProps) {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const queryClient = useQueryClient();
     const { toast } = useToast();
     const [picking, setPicking] = useState(false);
@@ -94,13 +96,17 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
     // Memoize so the array identity is stable across renders — otherwise the
     // invalidate callback below (which depends on it) is rebuilt every render,
     // defeating its useCallback memoization.
-    const queryKey = useMemo(
-        () => ['m2mRows', m2m.junctionTable, m2m.targetTable, parentRowId],
-        [m2m.junctionTable, m2m.targetTable, parentRowId],
+    // The plan is rebuilt every render; key the variables by value so their
+    // identity (and the key's) holds while the request is the same.
+    const variablesJson = JSON.stringify(variables);
+    const rowsVariables = useMemo(
+        () => ({ ...(JSON.parse(variablesJson) as Record<string, unknown>), limit: M2M_ROW_LIMIT, offset: 0 }),
+        [variablesJson],
     );
+    const queryKey = useMemo(() => editorKey('m2mRows', query, rowsVariables), [editorKey, query, rowsVariables]);
     const { data, isLoading, error } = useQuery({
         queryKey,
-        queryFn: () => fetcher.query<Record<string, { data: JunctionRow[] }>>(query!, { ...variables, limit: M2M_ROW_LIMIT, offset: 0 }),
+        queryFn: () => fetcher.query<Record<string, { data: JunctionRow[] }>>(query!, rowsVariables),
         enabled: !!query,
     });
 
@@ -289,6 +295,7 @@ interface TargetPickerProps {
 /** Dialog that lists target rows and inserts a junction row for the chosen one. */
 function TargetPicker({ target, junction, m2m, parentRowId, linkedIds, onClose, onLinked }: TargetPickerProps) {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     // The two bridge FK columns are the only fields we insert; pass them as the
     // mutation's edit columns so their string route ids get numeric coercion.
     const fkColumns = junction.columns
@@ -324,7 +331,7 @@ function TargetPicker({ target, junction, m2m, parentRowId, linkedIds, onClose, 
         // one fetch is reused and filtering happens client-side. The query text
         // is in the key: two relationships to one target can select different
         // link columns, and must not share rows that lack theirs.
-        queryKey: ['m2mTargets', target.name, query, serverSearch ? term : ''],
+        queryKey: editorKey('m2mTargets', query, serverSearch && term ? { limit: pickerLimit, search: term } : { limit: pickerLimit }),
         queryFn: ({ signal }) => fetcher.query<Record<string, { data: Record<string, unknown>[] }>>(
             query,
             serverSearch && term ? { limit: pickerLimit, search: term } : { limit: pickerLimit },

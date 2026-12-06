@@ -3,6 +3,7 @@ import { GET_DB_SCHEMA } from "../common/schema-queries";
 import { createContext, useContext, useMemo, ReactNode } from "react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
 import { useFetcher } from "../common/fetcher";
+import { useEditorQueryKey } from '../lib/query-keys';
 import { humanizeName } from "../lib/humanize";
 import { useEditorConfig } from "./useEditorConfig";
 
@@ -110,10 +111,11 @@ export function filterAllowedTables(tables: Table[], allowed?: string[]): Table[
 
 function useSchemaLoader(): SchemaContextValue {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const { tables: allowedTables } = useEditorConfig();
 
     const { isLoading, error, data: dbData } = useQuery({
-        queryKey: ['dbSchema'],
+        queryKey: editorKey('dbSchema', GET_DB_SCHEMA),
         queryFn: () => fetcher.query<DbSchemaResponse>(GET_DB_SCHEMA),
         staleTime: Infinity,
     });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useFetcher } from '@/common/fetcher';
+import { useEditorQueryKey } from '@/lib/query-keys';
 import type { GridGroupMemberRequest, GroupingRow, GroupingSort } from '@/lib/grid-grouping';
 
 interface GroupedGridSummaryProps {
@@ -22,6 +23,7 @@ interface GroupedGridSummaryProps {
 /** Server aggregate groups with local group paging and one expandable, server-filtered member bucket. */
 export function GroupedGridSummary({ label, rows, truncated, loading, error, sumLabel, pageSize, sort, onSortChange, memberRequest }: GroupedGridSummaryProps) {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const [page, setPage] = useState(0);
     const [expanded, setExpanded] = useState<GroupingRow | null>(null);
     const groupIdentity = rows.map((row) => `${String(row.value)}:${row.count}:${String(row.sum)}`).join('|');
@@ -37,7 +39,7 @@ export function GroupedGridSummary({ label, rows, truncated, loading, error, sum
     }
     const request = expanded === null ? null : memberRequest(expanded.value);
     const members = useQuery({
-        queryKey: ['groupMembers', request?.query, request?.variables],
+        queryKey: editorKey('groupMembers', request?.query, request?.variables),
         queryFn: ({ signal }) => fetcher.query<Record<string, { total?: number; data?: Record<string, unknown>[] }>>(request!.query, request!.variables, { signal }),
         enabled: request !== null,
     });

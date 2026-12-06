@@ -21,6 +21,7 @@ import { buildSingleRowQuery, buildRowsByPkQuery } from './lib/query-builder';
 import { describeDeleteRows } from './lib/delete-summary';
 import { buildColumnFilters, FK_TUPLE_OPERATOR, fkTupleFilterObject, getFilterOperators, tableFilterTypeName, type ColumnFilterValue } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
+import { useEditorQueryKey } from './lib/query-keys';
 import type { ColumnFiltersState } from '@tanstack/react-table';
 
 interface TableViewParams {
@@ -196,6 +197,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
 
     const { toast } = useToast();
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const isEditable = table.isEditable !== false;
 
     const panelPkRoute = useMemo(
@@ -231,11 +233,11 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     const panelNeedsFetch = !!panel && !!panelColumn && !!panelPkEq
         && isLargeValueColumn(panelColumn)
         && panelRow !== undefined && !(panelColumn.name in panelRow);
+    const panelValueQuery = panelNeedsFetch ? buildSingleRowQuery(table, panelPkEq!, [panelColumn!.name]) : null;
     const { data: panelFetchedValue, isLoading: panelValueLoading, error: panelValueError } = useQuery({
-        queryKey: ['contentPanelValue', table.name, panel?.columnName, panelPkRoute],
+        queryKey: editorKey('contentPanelValue', panelValueQuery, panelPkEq?.variables),
         queryFn: async () => {
-            const q = buildSingleRowQuery(table, panelPkEq!, [panelColumn!.name]);
-            const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(q, panelPkEq!.variables);
+            const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(panelValueQuery!, panelPkEq!.variables);
             const row = res?.value?.data?.at(0);
             if (!row) throw new Error('Row no longer exists.');
             return (row[panelColumn!.name] ?? null) as unknown;

@@ -7,6 +7,7 @@ import { SchemaContextValue, Table, Column, Join } from "./types/schema";
 import { TableRefValue, useTableRef, useTableRefValue } from "./hooks/useTableRef";
 import { useCompositeTableRef } from "./hooks/useCompositeTableRef";
 import { useFetcher } from "./common/fetcher";
+import { useEditorQueryKey } from './lib/query-keys';
 import { useTableMutation } from "./hooks/useTableMutation";
 import { parsePkRoute, buildPkEqFilter, encodeRouteParts, pkColumnsOf } from "./lib/row-id";
 import { validateFieldValue } from "./lib/field-validation";
@@ -166,6 +167,7 @@ function useTable(schema: SchemaContextValue, tableName: string) {
  */
 function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: string) {
     const fetcher = useFetcher();
+    const editorKey = useEditorQueryKey();
     const isInsert = editId === undefined || editId === '';
 
     const parsedPk = useMemo(
@@ -196,7 +198,7 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: stri
     const { isLoading, error, data } = useQuery({
         // The projected columns are part of the key: a cached row read with a
         // different projection would seed the form without these fields.
-        queryKey: ['editRecord', dataTable.name, editId, editColumns.map(({ column: c }) => c.name)],
+        queryKey: editorKey('editRecord', queryStr, pkEq.variables),
         queryFn: () => fetcher.query<{ value: { data: Record<string, unknown>[] } }>(queryStr, pkEq.variables),
         enabled: !!dataTable && !isInsert && pkEq.filterText !== "",
     });

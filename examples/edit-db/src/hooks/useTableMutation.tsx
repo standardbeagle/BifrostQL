@@ -4,6 +4,7 @@ import { useFetcher } from "../common/fetcher";
 import { Table, Column } from "../types/schema";
 import { parsePkRoute } from "../lib/row-id";
 import { invalidateAfterTableWrite } from "../lib/invalidate";
+import { useEditorCacheScope } from "../lib/query-keys";
 import { useToast } from "./useToast";
 import { assertGraphQlName } from "../lib/query-builder";
 import { validateRowValues } from "../lib/field-validation";
@@ -26,6 +27,7 @@ export function useTableMutation(
     assertGraphQlName(table.name, 'table mutation table name');
     const fetcher = useFetcher();
     const queryClient = useQueryClient();
+    const cacheScope = useEditorCacheScope();
     const { toast } = useToast();
     const isInsert = editId === undefined || editId === '';
 
@@ -46,7 +48,7 @@ export function useTableMutation(
     const updateMutation = useMutation({
         mutationFn: (detail: Record<string, unknown>) => fetcher.query(updateQueryStr, { detail }),
         onSuccess: () => {
-            invalidateAfterTableWrite(queryClient, table.name);
+            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
             toast(`${table.label ?? table.name} saved`);
         },
     });
@@ -54,7 +56,7 @@ export function useTableMutation(
     const insertMutation = useMutation({
         mutationFn: (detail: Record<string, unknown>) => fetcher.query(insertQueryStr, { detail }),
         onSuccess: () => {
-            invalidateAfterTableWrite(queryClient, table.name);
+            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
             toast(`${table.label ?? table.name} created`);
         },
     });

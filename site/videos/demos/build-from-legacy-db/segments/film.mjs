@@ -53,8 +53,8 @@ export default async function run(d) {
   await showMain(d, `${UI}/`, () => !!document.querySelector('[aria-label="Connect to HartwellOps"]'));
   await d.click(cf().getByRole('button', {name: 'Connect to HartwellOps'}), {after: 500});
   const nav = cf().getByRole('navigation', {name: 'Tables'});
-  await nav.getByRole('link', {name: /^Tbl Stock/}).waitFor({timeout: 20000});
-  await d.click(nav.getByRole('link', {name: /^Tbl Stock/}), {after: 600});
+  await nav.getByRole('link', {name: /^Stock/}).waitFor({timeout: 20000});
+  await d.click(nav.getByRole('link', {name: /^Stock/}), {after: 600});
   const cle = () => cf().locator('tbody tr', {hasText: 'Cleveland Main'}).first();
   await cle().waitFor({timeout: 20000});
   await n2;
@@ -105,7 +105,7 @@ export default async function run(d) {
   const n4b = d.say('n4b', {wait: false});
   const itemLink = cle().locator('a[href^="/tblItem/"]');
   await d.click(itemLink, {after: 1000});
-  await cf().getByRole('heading', {name: 'Tbl Item'}).waitFor({timeout: 15000});
+  await cf().getByRole('heading', {name: 'Item', exact: true}).waitFor({timeout: 15000});
   must(d.cf().url().endsWith(`/tblItem/${item}`), `FK link opened tblItem/${item} (${d.cf().url()})`);
   await d.focus(cf().locator('table').first(), {scale: 1.5, ms: 600});
   await d.label(cf().getByRole('cell', {name: item, exact: true}), 'tblItem, via the FK', {tone: 'good'});
@@ -143,7 +143,7 @@ export default async function run(d) {
   const sideRow = () => side.locator('tbody tr', {hasText: 'Cleveland Main'}).first();
   const sideQty = () => sideRow().locator('td').nth(4);
   const openSideStock = async () => {
-    const stockLink = side.getByRole('navigation', {name: 'Tables'}).getByRole('link', {name: /^Tbl Stock/});
+    const stockLink = side.getByRole('navigation', {name: 'Tables'}).getByRole('link', {name: /^Stock/});
     await stockLink.waitFor({state: 'attached', timeout: 20000});
     await stockLink.dispatchEvent('click');
     await sideRow().waitFor({state: 'attached', timeout: 20000});

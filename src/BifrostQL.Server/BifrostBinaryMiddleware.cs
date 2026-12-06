@@ -6,6 +6,7 @@ using BifrostQL.Server.Auth;
 using GraphQL;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Server
@@ -459,6 +460,37 @@ namespace BifrostQL.Server
                     FailFromRequestAsync(WebSocketCloseStatus.PolicyViolation, "Read deadline exceeded"));
             }
 
+            private int _hostStopping;
+            private Task _hostStopClose = Task.CompletedTask;
+
+            /// <summary>True once <see cref="HostStopping"/> has started the close.</summary>
+            public bool HostIsStopping => Volatile.Read(ref _hostStopping) != 0;
+
+            /// <summary>The close <see cref="HostStopping"/> started, or a completed task.</summary>
+            public Task HostStopClose => Volatile.Read(ref _hostStopClose);
+
+            /// <summary>
+            /// The host is stopping. Kestrel waits for an upgraded WebSocket request to end and
+            /// does not end it itself, so a connected client held every host stop for the whole
+            /// shutdown timeout, which then aborted the socket. The requests in flight answer
+            /// first; then the EndpointUnavailable (1001, going away) close is sent and the reader
+            /// ends on the peer's echo or <see cref="CloseHandshakeTimeout"/> later. A frame read
+            /// after this point is not served. Called at most once per connection.
+            /// </summary>
+            public void HostStopping()
+            {
+                if (Interlocked.Exchange(ref _hostStopping, 1) != 0)
+                    return;
+                _logger.LogDebug("Host stopping; closing the binary connection once its requests answer");
+                Volatile.Write(ref _hostStopClose, CloseForHostStopAsync());
+            }
+
+            private async Task CloseForHostStopAsync()
+            {
+                await DrainAsync();
+                await FailFromRequestAsync(WebSocketCloseStatus.EndpointUnavailable, "Server shutting down");
+            }
+
             /// <summary>The status the connection ends with: a fault's, else a normal closure.</summary>
             public (WebSocketCloseStatus Status, string Reason) CloseWith { get; private set; }
                 = (WebSocketCloseStatus.NormalClosure, "Connection closed");
@@ -743,6 +775,9 @@ namespace BifrostQL.Server
                 webSocket, httpContext, CreateChunkReceiver(), chunkSender, chunkBuffer, _writeTimeout, _timeProvider, _logger);
             // Read once, with the snapshot: request tasks may be running when the reader checks it.
             var requestAborted = httpContext.RequestAborted;
+            // A stopping host closes the connection once its requests answer (HostStopping).
+            var onHostStopping = httpContext.RequestServices?.GetService<IHostApplicationLifetime>()
+                ?.ApplicationStopping.Register(connection.HostStopping);
 
             try
             {
@@ -791,7 +826,8 @@ namespace BifrostQL.Server
                     // The deadline covers the wait for a frame, not its handling.
                     onReadDeadline.Dispose();
                     // A frame that raced the deadline is not served: the close is already out.
-                    if (messageType == WebSocketMessageType.Close || connection.ReadDeadlineHasPassed)
+                    if (messageType == WebSocketMessageType.Close || connection.ReadDeadlineHasPassed
+                        || connection.HostIsStopping)
                         break;
 
                     if (messageType != WebSocketMessageType.Binary)
@@ -834,6 +870,10 @@ namespace BifrostQL.Server
                 await connection.DrainAsync();
                 // The read deadline's close runs off the deadline timer; it ends before disposal.
                 await connection.ReadDeadlineClose;
+                // Unregistering waits for a callback already running, so a host stop that raced
+                // the end of the loop has published its close by now; a later one cannot start.
+                onHostStopping?.Dispose();
+                await connection.HostStopClose;
                 // Every request has ended, so nothing else writes: the full close handshake
                 // is safe here.
                 await connection.CloseAsync();

@@ -151,6 +151,7 @@ namespace BifrostQL.Server.Pgwire
         // SQLSTATE codes used by the extended query protocol + connection admission (slice 5).
         public const string SqlStateQueryCanceled = "57014";        // query_canceled (CancelRequest matched)
         public const string SqlStateTooManyConnections = "53300";   // too_many_connections (over the limit)
+        public const string SqlStateAdminShutdown = "57P01";        // admin_shutdown (the host is stopping)
         public const string SqlStateInvalidSqlStatementName = "26000"; // reference to an unknown prepared statement/portal
         /// <summary>
         /// program_limit_exceeded, for a per-session cap (<c>MaxPreparedStatements</c>,
@@ -212,6 +213,7 @@ namespace BifrostQL.Server.Pgwire
 
         /// <summary>Client-safe ErrorResponse message when the connection limit is reached.</summary>
         public const string TooManyConnectionsMessage = "too many connections for the pgwire endpoint";
+        public const string AdminShutdownMessage = "terminating connection due to server shutdown";
 
         /// <summary>
         /// Generic, client-safe ErrorResponse message for a query that failed with an

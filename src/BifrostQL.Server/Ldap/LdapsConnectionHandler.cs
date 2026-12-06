@@ -63,9 +63,12 @@ namespace BifrostQL.Server.Ldap
                 var source = ProtocolSourceKey.Of(connection.RemoteEndPoint);
 
                 SslStream ssl;
+                // A host stop also ends a handshake still in progress (ProtocolConnectionClose).
+                using var handshake = CancellationTokenSource.CreateLinkedTokenSource(
+                    connection.ConnectionClosed, ProtocolConnectionClose.Requested(connection));
                 try
                 {
-                    ssl = await _tls.AuthenticateAsync(transport, _options.TlsHandshakeTimeout, connection.ConnectionClosed);
+                    ssl = await _tls.AuthenticateAsync(transport, _options.TlsHandshakeTimeout, handshake.Token);
                 }
                 catch (Exception ex) when (ex is AuthenticationException
                                               or IOException
@@ -81,7 +84,8 @@ namespace BifrostQL.Server.Ldap
                     // The slot is already held (taken above, before the handshake); the shared
                     // session host still arms this connection's pre-auth deadline.
                     await _session.RunAdmittedSessionAsync(
-                        ssl, connection.ConnectionClosed, source, tlsEstablished: true);
+                        ssl, connection.ConnectionClosed, source, tlsEstablished: true,
+                        closeRequested: ProtocolConnectionClose.Requested(connection));
             }
             finally
             {

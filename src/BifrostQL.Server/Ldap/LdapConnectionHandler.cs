@@ -81,7 +81,8 @@ namespace BifrostQL.Server.Ldap
         {
             await using var stream = new DuplexPipeStream(connection.Transport);
             var source = SourceKey(connection.RemoteEndPoint);
-            await HandleConnectionAsync(stream, connection.ConnectionClosed, source);
+            await HandleConnectionAsync(stream, connection.ConnectionClosed, source,
+                closeRequested: ProtocolConnectionClose.Requested(connection));
         }
 
         /// <summary>
@@ -96,11 +97,12 @@ namespace BifrostQL.Server.Ldap
         /// cleartext.</para>
         /// </summary>
         internal async Task HandleConnectionAsync(
-            Stream stream, CancellationToken ct, string source = "unknown", bool tlsEstablished = false)
+            Stream stream, CancellationToken ct, string source = "unknown", bool tlsEstablished = false,
+            CancellationToken closeRequested = default)
         {
             await _sessions.RunAsync(
                 ct,
-                deadline => RunSessionAsync(stream, deadline, ct, source, tlsEstablished),
+                deadline => RunSessionAsync(stream, deadline, ct, source, tlsEstablished, closeRequested),
                 async () =>
                 {
                     _logger.LogWarning("ldap connection refused: at the {Max}-connection cap.", _sessions.MaxConnections);
@@ -116,9 +118,10 @@ namespace BifrostQL.Server.Ldap
         /// ones that reached a TLS state machine) are bounded rather than exempt.
         /// </summary>
         internal Task RunAdmittedSessionAsync(
-            Stream stream, CancellationToken ct, string source, bool tlsEstablished)
+            Stream stream, CancellationToken ct, string source, bool tlsEstablished,
+            CancellationToken closeRequested = default)
             => _sessions.RunAdmittedAsync(
-                ct, deadline => RunSessionAsync(stream, deadline, ct, source, tlsEstablished));
+                ct, deadline => RunSessionAsync(stream, deadline, ct, source, tlsEstablished, closeRequested));
 
         /// <summary>
         /// Runs the message loop of ONE admitted connection: read a message, answer it, repeat, until
@@ -127,7 +130,8 @@ namespace BifrostQL.Server.Ldap
         /// and owns the transport's lifetime.
         /// </summary>
         private async Task RunSessionAsync(
-            Stream stream, ProtocolPreAuthDeadline deadline, CancellationToken ct, string source, bool tlsEstablished)
+            Stream stream, ProtocolPreAuthDeadline deadline, CancellationToken ct, string source, bool tlsEstablished,
+            CancellationToken closeRequested)
         {
             // Read through a buffer so the framing reader costs one socket read per burst instead of
             // one per byte — and so anything the peer PIPELINED behind the current message is visible
@@ -170,7 +174,7 @@ namespace BifrostQL.Server.Ldap
                     LdapRequest? request;
                     try
                     {
-                        request = await ReadWithDeadlineAsync(reader, wire, readTimeout, ct);
+                        request = await ReadWithDeadlineAsync(reader, wire, readTimeout, ct, closeRequested);
                     }
                     catch (Exception ex) when (ex is LdapProtocolException or FormatException or OverflowException or ArgumentException)
                     {
@@ -186,7 +190,14 @@ namespace BifrostQL.Server.Ldap
                     }
 
                     if (request is null)
+                    {
+                        // The host is stopping (ProtocolConnectionClose): tell the client why the
+                        // connection ends (RFC 4511 §4.4.1) instead of a bare EOF.
+                        if (closeRequested.IsCancellationRequested && !ct.IsCancellationRequested)
+                            await TrySendAsync(wire, LdapMessageWriter.NoticeOfDisconnection(
+                                LdapResultCode.Unavailable, "server shutting down"), ct);
                         return; // clean EOF: peer closed
+                    }
 
                     // One operation at a time: the next request is not read until this one is
                     // answered, so pipelining is bounded by this loop plus TCP backpressure.
@@ -550,8 +561,12 @@ namespace BifrostQL.Server.Ldap
         // session is unauthenticated. A read cancelled by that deadline (not the outer connection
         // token) surfaces as a clean end-of-connection, not a protocol error.
         private async Task<LdapRequest?> ReadWithDeadlineAsync(
-            LdapMessageReader reader, Stream stream, TimeSpan deadline, CancellationToken ct)
+            LdapMessageReader reader, Stream stream, TimeSpan deadline, CancellationToken ct,
+            CancellationToken closeRequested)
         {
+            // The host stopping ends the session between operations (ProtocolConnectionClose).
+            if (closeRequested.IsCancellationRequested)
+                return null;
             // Own the timer rather than calling CancelAfter on the linked source: a
             // CancellationTokenSource constructed with a TimeProvider fires on the injected clock,
             // which is what makes a silent-peer deadline testable without sleeping real time — and
@@ -559,7 +574,7 @@ namespace BifrostQL.Server.Ldap
             using var timer = deadline == Timeout.InfiniteTimeSpan
                 ? new CancellationTokenSource()
                 : new CancellationTokenSource(deadline, _timeProvider);
-            using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token, closeRequested);
             try
             {
                 return await reader.ReadRequestAsync(stream, idle.Token);

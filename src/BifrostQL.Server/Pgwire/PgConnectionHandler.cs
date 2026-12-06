@@ -80,7 +80,7 @@ namespace BifrostQL.Server.Pgwire
         {
             await using var stream = new DuplexPipeStream(connection.Transport);
             await HandleConnectionAsync(stream, connection.ConnectionClosed,
-                ProtocolSourceKey.Of(connection.RemoteEndPoint));
+                ProtocolSourceKey.Of(connection.RemoteEndPoint), ProtocolConnectionClose.Requested(connection));
         }
 
         /// <summary>
@@ -91,7 +91,8 @@ namespace BifrostQL.Server.Pgwire
         /// via <see cref="ProtocolSourceKey"/>, never "ip:port" (an ephemeral port would make
         /// the cap per-connection); a null/empty source shares one bucket ("unknown").
         /// </summary>
-        internal Task HandleConnectionAsync(Stream rawStream, CancellationToken ct, string? source = null)
+        internal Task HandleConnectionAsync(
+            Stream rawStream, CancellationToken ct, string? source = null, CancellationToken closeRequested = default)
             // ---- Admission + pre-auth deadline, BEFORE any work ----
             // The slot is reserved at accept — ahead of the pre-startup negotiation, the TLS
             // handshake, the credential lookup and the SCRAM exchange. Admission used to happen
@@ -104,7 +105,7 @@ namespace BifrostQL.Server.Pgwire
             // The shared host owns both halves, so this front door cannot drift from the other two.
             => _sessions.RunAsync(
                 ct,
-                deadline => RunSessionAsync(rawStream, deadline, ct, source),
+                deadline => RunSessionAsync(rawStream, deadline, ct, source, closeRequested),
                 () => RejectAsync(rawStream, PgWireProtocol.SqlStateTooManyConnections,
                     PgWireProtocol.TooManyConnectionsMessage, ct));
 
@@ -117,14 +118,18 @@ namespace BifrostQL.Server.Pgwire
         /// catch below.
         /// </summary>
         private async Task RunSessionAsync(
-            Stream rawStream, ProtocolPreAuthDeadline deadline, CancellationToken ct, string? source)
+            Stream rawStream, ProtocolPreAuthDeadline deadline, CancellationToken ct, string? source,
+            CancellationToken closeRequested)
         {
             PgCancellationRegistration? cancellation = null;
             Stream? sessionStream = null;
             PgWriteDeadlineStream? writeDeadline = null;
+            // A host stop also ends a handshake still in progress (ProtocolConnectionClose): an
+            // unauthenticated peer would otherwise hold the stop until its pre-auth deadline.
+            using var handshake = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, closeRequested);
             try
             {
-                var handshakeToken = deadline.Token;
+                var handshakeToken = handshake.Token;
 
                 var (stream, startup, negotiatedTls) = await NegotiateStartupAsync(rawStream, handshakeToken);
                 sessionStream = stream;
@@ -238,7 +243,7 @@ namespace BifrostQL.Server.Pgwire
                 // IQueryIntentExecutor under _userContext (the transformer pipeline is
                 // unskippable); query errors surface as non-fatal ErrorResponses that leave the
                 // autocommit session usable. An in-flight query is cancelable via CancelRequest.
-                await RunQueryLoopAsync(stream, _userContext, cancellation, ct);
+                await RunQueryLoopAsync(stream, _userContext, cancellation, ct, closeRequested);
             }
             catch (PgProtocolException ex) when (sessionStream is not null)
             {
@@ -480,7 +485,7 @@ namespace BifrostQL.Server.Pgwire
         /// </summary>
         private async Task RunQueryLoopAsync(
             Stream stream, IDictionary<string, object?> userContext,
-            PgCancellationRegistration cancellation, CancellationToken ct)
+            PgCancellationRegistration cancellation, CancellationToken ct, CancellationToken closeRequested)
         {
             // The query seams are resolved once per connection and shared by the simple and the
             // extended paths, so both run one security pipeline and one set of encoders.
@@ -494,13 +499,25 @@ namespace BifrostQL.Server.Pgwire
             while (true)
             {
                 PgFrontendMessage message;
+                // The host stopping ends the session between messages (ProtocolConnectionClose):
+                // the read for the next message is cancelled, the one being answered is not. The
+                // client is told why, with the FATAL a PostgreSQL server sends on shutdown.
+                using var nextMessage = CancellationTokenSource.CreateLinkedTokenSource(ct, closeRequested);
                 try
                 {
-                    message = await PgProtocolIO.ReadMessageAsync(stream, ct);
+                    if (closeRequested.IsCancellationRequested)
+                        throw new OperationCanceledException(closeRequested);
+                    message = await PgProtocolIO.ReadMessageAsync(stream, nextMessage.Token);
                 }
                 catch (EndOfStreamException)
                 {
                     return; // client disconnected
+                }
+                catch (OperationCanceledException) when (closeRequested.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    await TrySendFatalAsync(stream, PgWireProtocol.SqlStateAdminShutdown,
+                        PgWireProtocol.AdminShutdownMessage, ct);
+                    return;
                 }
 
                 switch (message.Type)

@@ -256,10 +256,14 @@ public sealed class ReloadChaosStormTests
                 var watch = Stopwatch.StartNew();
                 using var shutdown = new CancellationTokenSource(ChaosHost.ShutdownTimeout);
                 await host.StopAsync(shutdown.Token).WaitAsync(ChaosHost.ShutdownTimeout + TimeSpan.FromSeconds(5));
-                // Bounded, not hung: the timeout plus teardown after it. A 1 s teardown allowance
-                // failed on the CI runner (MySQL, 16.16 s against 16 s); the WaitAsync guard
-                // above already allows 5 s, and a hang still fails there.
-                watch.Elapsed.Should().BeLessThan(ChaosHost.ShutdownTimeout + TimeSpan.FromSeconds(5), "shutdown is bounded by its timeout");
+                // Graceful, not merely bounded: every connection closes when the host asks, so the
+                // stop ends before its timeout instead of aborting what is left at it. The pgwire,
+                // RESP and LDAP loops and the binary WebSocket ignored the request, so every stop
+                // here took the full 15 s, then RST the players' 16 sessions, and only a 5 s
+                // allowance for the teardown after the abort stood between that and a failure on a
+                // loaded runner.
+                watch.Elapsed.Should().BeLessThan(ChaosHost.ShutdownTimeout,
+                    "every front door closes its sessions when the host stops, so none is left for the timeout to abort");
                 stop.Cancel();
                 await Task.WhenAll(workers).WaitAsync(TimeSpan.FromSeconds(60));
                 foreach (var s in sessions)

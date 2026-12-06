@@ -112,6 +112,7 @@ namespace BifrostQL.Server.Resp
             await HandleConnectionAsync(
                 stream, connection.ConnectionClosed, confidential,
                 alreadyAdmitted: connection.Items.ContainsKey(AdmittedItemKey),
+                closeRequested: ProtocolConnectionClose.Requested(connection),
                 // The ADDRESS only: including the ephemeral port would give every reconnect a fresh
                 // budget and make the per-source cap inert. The shared key rule, as LDAP uses it.
                 source: ProtocolSourceKey.Of(connection.RemoteEndPoint));
@@ -128,7 +129,7 @@ namespace BifrostQL.Server.Resp
         /// </summary>
         internal async Task HandleConnectionAsync(
             Stream stream, CancellationToken ct, bool confidentialTransport = false,
-            bool alreadyAdmitted = false, string? source = null)
+            bool alreadyAdmitted = false, string? source = null, CancellationToken closeRequested = default)
         {
             // ---- Admission, BEFORE the codec reads a byte ----
             // The listener had NO connection cap at all: any peer could exhaust sockets, threads
@@ -139,19 +140,19 @@ namespace BifrostQL.Server.Resp
             if (alreadyAdmitted)
             {
                 await _sessions.RunAdmittedAsync(
-                    ct, deadline => RunConnectionAsync(stream, deadline, ct, confidentialTransport, source));
+                    ct, deadline => RunConnectionAsync(stream, deadline, ct, confidentialTransport, source, closeRequested));
                 return;
             }
 
             await _sessions.RunAsync(
                 ct,
-                deadline => RunConnectionAsync(stream, deadline, ct, confidentialTransport, source),
+                deadline => RunConnectionAsync(stream, deadline, ct, confidentialTransport, source, closeRequested),
                 () => RespWriter.WriteAsync(stream, RespValue.Err(RespProtocol.TooManyConnectionsError), ct));
         }
 
         private async Task RunConnectionAsync(
             Stream stream, ProtocolPreAuthDeadline deadline, CancellationToken ct,
-            bool confidentialTransport, string? source = null)
+            bool confidentialTransport, string? source = null, CancellationToken closeRequested = default)
         {
             var id = Interlocked.Increment(ref _connectionCounter);
             // A direct SslStream (tests, non-Kestrel hosts) is confidential too — detected on the
@@ -223,7 +224,11 @@ namespace BifrostQL.Server.Resp
                     using var readTimer = budget is { } window
                         ? new CancellationTokenSource(window, _timeProvider)
                         : new CancellationTokenSource();
-                    using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, readTimer.Token);
+                    // The host stopping ends the session between commands (ProtocolConnectionClose):
+                    // the read for the next command is cancelled, the one being answered is not.
+                    if (closeRequested.IsCancellationRequested)
+                        return;
+                    using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, readTimer.Token, closeRequested);
                     var readToken = readDeadline.Token;
 
                     try

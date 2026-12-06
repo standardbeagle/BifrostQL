@@ -1,4 +1,6 @@
 using BifrostQL.Server.Ldap;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Connections.Features;
 using BifrostQL.Server.Pgwire;
 using BifrostQL.Server.Resp;
 
@@ -156,6 +158,27 @@ namespace BifrostQL.Server
     /// pre-auth timeout is read in exactly one file — which
     /// <c>ProtocolPreAuthDeadlineUnificationTests</c> asserts.</para>
     /// </summary>
+    /// <summary>
+    /// The host is stopping and asks a raw-wire connection to close.
+    ///
+    /// <para>On StopAsync Kestrel stops accepting, asks every open connection to close
+    /// (<see cref="IConnectionLifetimeNotificationFeature.ConnectionClosedRequested"/>) and waits
+    /// for them until the host's shutdown timeout, then aborts the rest. HTTP connections honour
+    /// the request; a ConnectionHandler must do so itself. The pgwire, RESP and LDAP loops did
+    /// not, so one connected client (a pooled driver stays connected for hours) held every host
+    /// stop for the whole <c>HostOptions.ShutdownTimeout</c> and ended it with an abort.</para>
+    ///
+    /// <para>Each loop reads its NEXT message under this token and closes when it fires. A request
+    /// already being answered finishes first, so a stop never cuts a reply in half.</para>
+    /// </summary>
+    internal static class ProtocolConnectionClose
+    {
+        /// <summary>The connection's close request, or <see cref="CancellationToken.None"/> off Kestrel.</summary>
+        public static CancellationToken Requested(ConnectionContext connection)
+            => connection.Features.Get<IConnectionLifetimeNotificationFeature>()?.ConnectionClosedRequested
+               ?? CancellationToken.None;
+    }
+
     internal abstract class ProtocolSessionHost
     {
         private readonly TimeSpan _preAuthTimeout;

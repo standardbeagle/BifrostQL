@@ -156,6 +156,43 @@ namespace BifrostQL.Server.Test.Ldap
             }
         }
 
+        /// <summary>
+        /// Kestrel asks every connection to close when the host stops, and waits for them until the
+        /// shutdown timeout. The session loop ignored the request, so an idle client held the stop
+        /// for the whole timeout and was then reset. It now ends between operations with a Notice
+        /// of Disconnection, on both ports, and the stop finishes long before the timeout. The
+        /// cleartext session is anonymous (a bind there needs StartTLS), so it also covers a
+        /// session still inside its pre-auth window; the LDAPS one is bound.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task StoppingTheHost_ClosesAnIdleSession_WithANotice_WellBeforeTheShutdownTimeout(bool ldaps)
+        {
+            var (socket, client) = ldaps ? await ConnectLdapsAsync() : await ConnectAsync(_port);
+            using (socket)
+            {
+                if (ldaps)
+                    await BindAsync(client, "alice");
+                else
+                {
+                    // One answered operation first, so the session loop is running when the stop lands.
+                    await client.SendAsync(LdapWire.Message(1, LdapWire.ExtendedRequest("1.3.6.1.4.1.4203.1.11.1")));
+                    (await ReadAsync(client)).OpTag.Should().Be(LdapProtocol.ExtendedResponse);
+                }
+
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                using (var shutdown = new CancellationTokenSource(Timeout))
+                    await _host.StopAsync(shutdown.Token).WaitAsync(Timeout + TimeSpan.FromSeconds(10));
+                watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10),
+                    "the session closes when the host asks instead of being aborted at the 30 s timeout");
+
+                var notice = await ReadAsync(client);
+                notice.OpTag.Should().Be(LdapProtocol.ExtendedResponse, "a Notice of Disconnection is an unsolicited ExtendedResponse");
+                notice.ResultCode.Should().Be(LdapResultCode.Unavailable);
+            }
+        }
+
         [Fact]
         public async Task Ldaps_HandshakesOnItsOwnPort_ThenBindsAndSearchesThroughTheSameSessionLoop()
         {

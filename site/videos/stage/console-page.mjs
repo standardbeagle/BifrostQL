@@ -21,6 +21,12 @@
 // {columns, rows}, and the page prints a table; `hero: {column: 'DeletedDt'}`
 // lifts one cell of the first row into the readout. A GraphQL answer with
 // errors prints them in red and the readout shows the first message.
+// `hero.text` shows a fixed word in the readout instead of the value (the
+// real answer stays in the response pane). `rows: {path, total}` prints the
+// array at `path` of a GraphQL answer as a table (and the number at `total`
+// above it) instead of the JSON, so a page of rows fits; `hit` (a column)
+// marks that cell of the first row. `prior: {label,
+// value, bad}` keeps an earlier outcome in the footer beside this one.
 // `window.consoleLast` is the last parsed answer, for the take to assert on.
 
 export function consolePage({title = 'Console'} = {}) {
@@ -35,6 +41,7 @@ export function consolePage({title = 'Console'} = {}) {
   header button:disabled{opacity:.6}
   pre{margin:0;font:19px/1.45 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
   .req{padding:14px 18px;border-bottom:1px solid var(--line);color:#d2a8ff}
+  .req.reveal{animation:rv 1.2s steps(24,end)}@keyframes rv{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0 0)}}
   .res{flex:1;overflow:hidden;padding:14px 18px}
   .res .k{color:var(--key)}.res .s{color:var(--str)}.res .n{color:var(--num)}.res .e{color:var(--bad)}
   .res .hit{background:rgba(63,185,80,.18);outline:2px solid var(--ok);border-radius:4px}
@@ -58,11 +65,18 @@ export function consolePage({title = 'Console'} = {}) {
   .check span{font:600 16px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);white-space:nowrap}
   .check strong{font:800 56px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ink);font-variant-numeric:tabular-nums}
   .check.flash strong{animation:f .9s ease-out;color:var(--ok)}
+  .prior{display:none;flex:none;flex-direction:column;justify-content:center;gap:4px;padding:12px 28px;border-right:1px solid var(--line);opacity:.85}
+  .prior.on{display:flex}.prior span{font:600 16px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);white-space:nowrap}
+  .prior strong{font:800 30px/1.1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ok)}.prior.bad strong{color:var(--bad)}
+  .res .total{font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);margin:0 0 10px}.res .total b{color:var(--num)}
+  .claims{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:#11161d;font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
+  .claims.on{display:flex}.claims code{color:var(--ink)}.claims b{color:#e3b341;font-weight:800}
 </style></head><body>
 <header><b id="title">${title}</b><code id="endpoint"></code><span class="who" id="who" data-testid="who"></span><button id="run" type="button">Run ▶</button></header>
+<div class="claims" id="claims" data-testid="claims"></div>
 <pre class="req" id="req"></pre>
 <div class="res" id="res"><pre class="idle">Press Run.</pre></div>
-<div class="foot"><div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong></div>
+<div class="foot"><div class="prior" id="prior" data-testid="prior"><span id="priorLabel"></span><strong id="priorValue"></strong></div><div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong></div>
 <div class="check" id="check" data-testid="check"><span id="checkLabel"></span><strong id="checkValue"></strong></div></div>
 <script>
   let cfg = null;
@@ -70,7 +84,9 @@ export function consolePage({title = 'Console'} = {}) {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const at = (o, p) => p.split('.').reduce((v, k) => (v == null ? v : v[k]), o);
-  // c.caller = {name, role}: a chip naming who the request runs as.
+  // c.caller = {name, role, claims}: a chip naming who the request runs as;
+  // claims (the bearer token's decoded payload, as sent) show under the header
+  // with the role claim picked out.
   // c.check = {sql, column, label}: a real SQL read shown beside the result, run
   // when the console is set and again after every Run; window.consoleCheck holds
   // the value it shows, and consoleSet resolves once the first read is on screen.
@@ -78,17 +94,36 @@ export function consolePage({title = 'Console'} = {}) {
     cfg = c;
     $('title').textContent = c.title; $('endpoint').textContent = c.endpoint; $('req').textContent = c.request;
     $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; $('hero').className = 'hero';
+    const pr = $('prior');
+    if (c.prior) { $('priorLabel').textContent = c.prior.label; $('priorValue').textContent = c.prior.value; pr.className = 'prior on' + (c.prior.bad ? ' bad' : ''); }
+    else pr.className = 'prior';
     const who = $('who');
     if (c.caller) { who.innerHTML = esc(c.caller.name) + ' <i>' + esc(c.caller.role) + '</i>'; who.className = 'who on'; }
     else who.className = 'who';
+    const cl = $('claims');
+    if (c.caller && c.caller.claims) {
+      const shown = Object.fromEntries(Object.entries(c.caller.claims).filter(([k]) => ['sub', 'name', 'role'].includes(k)));
+      cl.innerHTML = 'Bearer token claims <code>{ ' + Object.entries(shown).map(([k, v]) => (k === 'role' ? '<b>' : '')
+        + esc(JSON.stringify(k) + ': ' + JSON.stringify(v)) + (k === 'role' ? '</b>' : '')).join(', ') + ' }</code>';
+      cl.className = 'claims on';
+    } else cl.className = 'claims';
     if (c.check) await check(false); else { $('check').className = 'check'; window.consoleCheck = undefined; }
   };
-  async function check(flash) {
+  // Read the SQL value (no paint), so a Run can show its answer and the
+  // re-read in the same frame: never a result beside a stale SQL value.
+  // The request writes itself in, top to bottom (a take that opens on the
+  // console needs motion from its first frame).
+  window.consoleReveal = () => { const r = $('req'); r.classList.remove('reveal'); void r.offsetWidth; r.classList.add('reveal'); };
+  async function readCheck() {
     const k = cfg.check;
     const r = await fetch('/__stage/sql-rows', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sql: k.sql})});
     const a = await r.json();
     if (!a.rows || a.rows.length !== 1) throw new Error('console check: expected one row, got ' + JSON.stringify(a).slice(0, 200));
-    const v = a.rows[0][k.column];
+    return a.rows[0][k.column];
+  }
+  async function check(flash, read) {
+    const k = cfg.check;
+    const v = read === undefined ? await readCheck() : read;
     const changed = window.consoleCheck !== undefined && String(window.consoleCheck) !== String(v);
     window.consoleCheck = v;
     $('checkLabel').textContent = k.label; $('checkValue').textContent = String(v);
@@ -111,6 +146,7 @@ export function consolePage({title = 'Console'} = {}) {
       const body = cfg.action.startsWith('sql') ? {sql: cfg.request} : {query: cfg.request};
       const r = await fetch('/__stage/' + cfg.action, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
       const a = await r.json();
+      const read = cfg.check ? await readCheck() : undefined;
       window.consoleLast = a;
       const hero = $('hero'); let value = null; let bad = false;
       if (a.columns) {
@@ -125,16 +161,23 @@ export function consolePage({title = 'Console'} = {}) {
         value = a.errors[0].message; bad = true;
       } else {
         const hp = cfg.hero && cfg.hero.path;
-        $('res').innerHTML = '<pre>' + json(a, hp) + '</pre>';
+        const list = cfg.rows && at(a, cfg.rows.path);
+        if (Array.isArray(list)) {
+          const cols = list.length ? Object.keys(list[0]) : [];
+          const total = cfg.rows.total ? at(a, cfg.rows.total) : null;
+          $('res').innerHTML = (total != null ? '<p class="total">total <b>' + esc(total) + '</b> matched · ' + list.length + ' returned</p>' : '')
+            + '<table><tr>' + cols.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
+            + list.map((row, i) => '<tr>' + cols.map((c) => '<td class="' + (i === 0 && c === cfg.rows.hit ? 'hit' : '') + '">' + esc(row[c] ?? 'null') + '</td>').join('') + '</tr>').join('') + '</table>';
+        } else $('res').innerHTML = '<pre>' + json(a, hp) + '</pre>';
         if (hp) value = at(a, hp);
       }
       if (cfg.hero && value != null) {
-        $('heroLabel').textContent = bad ? 'error' : (cfg.hero.label || cfg.hero.column || '');
-        $('heroValue').textContent = String(value);
+        $('heroLabel').textContent = bad ? (cfg.hero.label || 'error') : (cfg.hero.label || cfg.hero.column || '');
+        $('heroValue').textContent = cfg.hero.text || String(value);
         hero.className = 'hero on' + (bad ? ' bad' : '');
         void hero.offsetWidth; hero.classList.add('flash');
       }
-      if (cfg.check) await check(true);
+      if (cfg.check) await check(true, read);
       window.consoleRuns++;
     } finally { $('run').disabled = false; }
   }
@@ -152,14 +195,18 @@ export function consolePage({title = 'Console'} = {}) {
 // holding `fresh` (a line just written to the file) types itself in when the
 // page loads. Long lines wrap under their own indent. `runSlot` keeps the run
 // line's place even when `footer` is empty; window.setRun(text) fills it.
+// The run line is one line (never wraps), so filling the slot moves nothing.
 export function codePage(title, file, lines, {mark = [], color = (h) => h, footer = '', size = 19, fresh = '', runSlot = false} = {}) {
   const gutter = lines.some((l) => l.n != null);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const body = lines.map((l) => {
-    if (l.gap) return '<div class="l gap"><i></i>⋯</div>';
+    if (l.gap) return `<div class="l gap"><i></i><span style="padding-left:${l.indent || 0}ch">⋯</span></div>`;
     const i = mark.findIndex((m) => l.text.includes(m));
     const f = fresh && l.text.includes(fresh) ? ' fresh' : '';
-    return `<div class="l${f}"${i >= 0 ? ` data-mark="${i}"` : ''}><i>${l.n ?? ''}</i><span>${color(esc(l.text)) || ' '}</span></div>`;
+    // The indent is padding, not spaces: a long line wraps under its own
+    // indent and never breaks after its leading whitespace.
+    const ind = l.text.match(/^ */)[0].length;
+    return `<div class="l${f}"${i >= 0 ? ` data-mark="${i}"` : ''}><i>${l.n ?? ''}</i><span${ind ? ` style="padding-left:${ind}ch"` : ''}>${color(esc(l.text.slice(ind))) || ' '}</span></div>`;
   }).join('');
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
   body{margin:0;background:#0d1117;color:#e6edf3;font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif}
@@ -168,7 +215,7 @@ export function codePage(title, file, lines, {mark = [], color = (h) => h, foote
   main{padding:14px 18px;font:${size}px/1.55 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap}
   .l{display:flex}.l span{flex:1;white-space:pre-wrap;word-break:break-word}
   .l.fresh span{clip-path:inset(0 100% 0 0);animation:type 1.1s steps(40,end) .35s forwards}@keyframes type{to{clip-path:inset(0 0 0 0)}}
-  .run{padding:10px 18px;background:#010409;border-bottom:1px solid #2a313c;font:600 ${size}px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:#3fb950;white-space:pre-wrap}
+  .run{padding:10px 18px;background:#010409;border-bottom:1px solid #2a313c;font:600 ${size}px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:#3fb950;white-space:pre;overflow:hidden;text-overflow:ellipsis}
   .l{border-left:4px solid transparent;padding-left:8px;transition:background .3s,border-color .3s}
   .l i{display:${gutter ? 'inline-block' : 'none'};flex:none;width:2.6em;color:#484f58;font-style:normal}.l.gap{color:#484f58}
   .l.on{background:rgba(63,185,80,.16);border-left-color:#3fb950}
@@ -181,19 +228,30 @@ window.mark = (i) => document.querySelectorAll('.l').forEach((l) => l.classList.
 
 // A JSON settings section (e.g. a host's BifrostQL:Metadata) on a code page,
 // keys and strings coloured.
-export function settingsPage(title, file, json, {mark = [], footer = '', size = 19, fresh = '', runSlot = false} = {}) {
+// `collapse`: keys whose array or object body folds to an elision line (the
+// file is unchanged; the beat is about the lines around it).
+export function settingsPage(title, file, json, {mark = [], footer = '', size = 19, fresh = '', runSlot = false, collapse = []} = {}) {
   const str = '("(?:[^"\\\\]|\\\\.)*")';
   const color = (h) => h
     .replace(new RegExp(`^(\\s*)${str}:`), '$1<span class="k">$2</span>:')
     .replace(new RegExp(`: ${str}(,?)$`), ': <span class="s">$1</span>$2')
-    .replace(new RegExp(`^(\\s*)${str}(,?)$`), '$1<span class="s">$2</span>$3');
-  const lines = JSON.stringify(json, null, 2).split('\n').map((text) => ({n: null, text}));
+    .replace(new RegExp(`^(\\s*)${str}(,?)$`), '$1<span class="s">$2</span>$3')
+    // A long value (a connection string) wraps after a semicolon, not mid-word.
+    .replace(/(?<!&(?:amp|lt|gt));/g, ';<wbr>');
+  let lines = JSON.stringify(json, null, 2).split('\n').map((text) => ({n: null, text}));
+  for (const key of collapse) {
+    const open = lines.findIndex((l) => l.text && new RegExp(`^\\s*"${key}": [\\[{]$`).test(l.text));
+    if (open < 0) throw new Error(`settingsPage: no "${key}" block to collapse`);
+    const ind = lines[open].text.match(/^ */)[0];
+    const close = lines.findIndex((l, i) => i > open && l.text && l.text.startsWith(ind) && /^[\]}]/.test(l.text.slice(ind.length)));
+    lines = [...lines.slice(0, open + 1), {gap: true, indent: ind.length + 2}, ...lines.slice(close)];
+  }
   return codePage(title, file, lines, {mark: mark.map((m) => JSON.stringify(m)), color, footer, size, fresh: fresh && JSON.stringify(fresh), runSlot});
 }
 
 // Chosen line ranges of a source file ([[from, to], ...], 1-based, inclusive)
 // with their real line numbers and an elision between ranges.
-export function sourcePage(title, file, text, ranges, {mark = []} = {}) {
+export function sourcePage(title, file, text, ranges, {mark = [], footer = '', size = 19, runSlot = false} = {}) {
   const all = text.split('\n');
   const lines = [];
   ranges.forEach(([a, b], k) => {
@@ -201,7 +259,7 @@ export function sourcePage(title, file, text, ranges, {mark = []} = {}) {
     for (let n = a; n <= b; n++) lines.push({n, text: all[n - 1]});
   });
   const color = (h) => h.replace(/\b(use\w+|build\w+Mutation)\b/g, '<span class="f">$1</span>').replace(/(&#39;|')([^']*)'/g, '<span class="s">\'$2\'</span>');
-  return codePage(title, file, lines, {mark, color});
+  return codePage(title, file, lines, {mark, color, footer, size, runSlot});
 }
 
 // A recorded clip of a real program (e.g. a desktop app recorded on Windows),

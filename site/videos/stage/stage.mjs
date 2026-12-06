@@ -189,13 +189,16 @@ export class Stage {
   // --- build ----------------------------------------------------------------
   // dotnet projects (Release of nothing: Debug, one TFM) and, for the desktop
   // UI, its SPA. Skipped per item when BIFROST_STAGE_SKIP_BUILD=1.
-  build({projects = [], spa = false} = {}) {
+  // `pnpm`: install the workspace (a demo's Vite app imports workspace
+  // packages from source); the SPA build installs it too.
+  build({projects = [], spa = false, pnpm = false} = {}) {
     if (process.env.BIFROST_STAGE_SKIP_BUILD === '1') return;
     const run = (cmd, args, opts = {}) => {
       log('$', cmd, args.join(' '));
       const r = spawnSync(cmd, args, {cwd: REPO, stdio: 'inherit', ...opts});
       if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (exit ${r.status})`);
     };
+    if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline']);
     if (spa) {
       // The repo's one SPA build (skips itself when its inputs are unchanged).
       // A stale bundle records a grid of NULLs. It hashes inputs with git

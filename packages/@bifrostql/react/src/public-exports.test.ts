@@ -54,7 +54,10 @@ describe('public export helpers', () => {
     const client = new QueryClient();
     const rows = publicApi.bifrostQueryKey('s', '{ users { data { id } } }');
     const schema = publicApi.bifrostQueryKey('s', '{ _dbSchema { name } }');
-    const otherScope = publicApi.bifrostQueryKey('t', '{ users { data { id } } }');
+    const otherScope = publicApi.bifrostQueryKey(
+      't',
+      '{ users { data { id } } }',
+    );
     for (const key of [rows, schema, otherScope]) client.setQueryData(key, 1);
     publicApi.invalidateBifrostQueries(client, 's', ['addresses']);
     expect(client.getQueryState(rows)?.isInvalidated).toBe(true);
@@ -63,10 +66,17 @@ describe('public export helpers', () => {
   });
 
   it('exports the full schema read useDbSchema sends, and its cache key', () => {
-    expect(publicApi.DB_SCHEMA_QUERY).toMatch(/^query DbSchema \{ _maxQueryRows _dbSchema \{/);
+    expect(publicApi.DB_SCHEMA_QUERY).toMatch(
+      /^query DbSchema \{ _maxQueryRows _dbSchema \{/,
+    );
     expect(publicApi.readsOnlySchema(publicApi.DB_SCHEMA_QUERY)).toBe(true);
     expect(publicApi.dbSchemaQueryKey('s', 'u1')).toEqual(
-      publicApi.bifrostQueryKey('s', publicApi.DB_SCHEMA_QUERY, undefined, 'u1'),
+      publicApi.bifrostQueryKey(
+        's',
+        publicApi.DB_SCHEMA_QUERY,
+        undefined,
+        'u1',
+      ),
     );
   });
 

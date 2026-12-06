@@ -112,6 +112,15 @@ function SchemaGate({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
+/**
+ * The closed sidebar keeps its (0px) grid cell. `hidden` (display: none)
+ * took the nav out of the grid, so <main> slid into the 0px first column
+ * and the data panel vanished whenever the sidebar was toggled closed.
+ */
+export function sidebarNavVisibility(open: boolean): string {
+    return open ? 'visible' : 'invisible md:visible';
+}
+
 function Layout() {
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
@@ -144,7 +153,7 @@ function Layout() {
                         </ErrorBoundary>
                     </div>
                 </div>
-                <nav aria-label="Tables" className={`relative border-r border-border overflow-hidden min-h-0 ${sidebarOpen ? '' : 'hidden'} md:block`}>
+                <nav aria-label="Tables" className={`relative border-r border-border overflow-hidden min-h-0 ${sidebarNavVisibility(sidebarOpen)}`}>
                     <ErrorBoundary section="Table List">
                         <TableList />
                     </ErrorBoundary>

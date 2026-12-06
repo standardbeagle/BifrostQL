@@ -68,12 +68,29 @@ namespace BifrostQL.Server.Test.Grpc
                 (await call.ResponseStream.MoveNext(answered.Token)).Should().BeTrue("the stream is open and answering");
             call.ResponseStream.Current.ListServicesResponse.Should().NotBeNull();
 
+            // An idle streaming client waits in a read for the next response. That pending read is
+            // what sees the stream end; a client that never reads cannot see the server's
+            // GOAWAY and reset, and keeps the connection open whatever the server does.
+            var nextResponse = call.ResponseStream.MoveNext(CancellationToken.None);
+
             var watch = System.Diagnostics.Stopwatch.StartNew();
             using (var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 await host.StopAsync(shutdown.Token).WaitAsync(TimeSpan.FromSeconds(40));
-            // Before the fix: 30.02 s (twice), the stream reset at the timeout.
+            // Before the fix: 30.00-30.02 s, the connection reset at the shutdown timeout.
             watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10),
                 "an idle reflection stream must not hold the stop until the 30 s shutdown timeout");
+            // The client's pending read ends too: no further response, whichever way the closed
+            // connection surfaces.
+            var ended = await Task.WhenAny(nextResponse, Task.Delay(TimeSpan.FromSeconds(10)));
+            ended.Should().BeSameAs(nextResponse, "the stopped host ended the stream the client was reading");
+            try
+            {
+                (await nextResponse).Should().BeFalse("no response follows the stop");
+            }
+            catch (global::Grpc.Core.RpcException)
+            {
+                // The closed connection surfaced as a call error: also an ended stream.
+            }
         }
 
         [Fact]

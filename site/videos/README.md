@@ -326,8 +326,8 @@ Traps the pilot hit, all caught by the dry run:
   stops animation frames: wait on it with the driver's
   `d.waitFor(fn, arg, {frame})`, which polls in child frames. Load a Vite app
   once early in the take, so the shown load is fast.
-- The engine is pinned. `remote.sh` exports `AGNT_REF` (default `c08139d3`,
-  agnt's `feat/demo-video-overhaul`) from `~/work/core/agnt` with
+- The engine is pinned. `remote.sh` exports `AGNT_REF` (default `a0ab56bc`,
+  agnt's `main`; it retries transient TTS failures with backoff) from `~/work/core/agnt` with
   `git archive`, runs `voice` on that copy and syncs it to the runner, so a
   render never picks up agnt's working tree. Every voice and render log
   starts with `agnt engine <sha>`. Bump `AGNT_REF` in `remote.sh` when you

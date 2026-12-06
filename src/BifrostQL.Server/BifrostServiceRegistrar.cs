@@ -604,6 +604,8 @@ namespace BifrostQL.Server
                 sp.GetService<BifrostQL.Server.Feeds.IFeedCredentialStore>(),
                 sp.GetService<ILogger<BifrostQL.Server.Feeds.FeedAuthenticator>>()));
 
+            // A write naming a read-only column is refused as read-only, not as an unknown field.
+            services.AddSingleton<GraphQL.DI.IConfigureExecution, BifrostQL.Core.Schema.ReadOnlyColumnWriteRefusal>();
             services.AddGraphQL(b => b
                     // Variables keep a number no decimal or double holds exactly as its own
                     // token, so a JSON column stores it verbatim (ExactNumberInputsJsonConverter).

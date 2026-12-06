@@ -415,7 +415,16 @@ unconditional or grant-conditional:
 
 - A column write-denied for **every** caller (unconditional `policy-write-deny`,
   no roles) leaves the table's insert/update input types entirely, so a NOT NULL
-  server-maintained column does not make the table un-insertable.
+  server-maintained column does not make the table un-insertable. It leaves the
+  `save`, `sync` and `updateWhere` inputs too. A write that names it anyway (in
+  `insert`, `update`, `upsert`, `<table>_batch`, `delta`, `save`, `sync` or
+  `updateWhere`, inline or in a variable) fails validation with
+  `Column 'reorder_pt' on 'stock' is read-only.`, `extensions.code`
+  `COLUMN_READ_ONLY` and `extensions.columns` `["reorder_pt"]`. That holds only
+  for a column the caller may read: a column hidden from the caller by
+  `policy-read-deny`, a `visibility: hidden` column, or a column of a table the
+  caller cannot read answers exactly like a name that does not exist (GraphQL's
+  unknown-field error), so the message never confirms a hidden column.
 - A grant-conditional column (a role-qualified deny, or `write-requires`) stays
   in the shared input type but becomes optional there, so a caller without the
   grant can omit it. The mutation pipeline remains the enforcement backstop.

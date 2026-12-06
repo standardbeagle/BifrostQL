@@ -126,6 +126,16 @@ namespace BifrostQL.Core.Resolvers
         public const string AccessDeniedCode = "ACCESS_DENIED";
 
         /// <summary>
+        /// <see cref="ErrorCode"/> for a GraphQL write that names a column no write may set: one an
+        /// unconditional <c>policy-write-deny</c> denies to every caller, a computed column, or an
+        /// identity column on insert. The message is
+        /// <c>Column '&lt;column&gt;' on '&lt;table&gt;' is read-only.</c> and
+        /// <c>extensions.columns</c> names the column. A column the caller may not read, or a name
+        /// that does not exist, gets GraphQL's own unknown-field error instead.
+        /// </summary>
+        public const string ColumnReadOnlyCode = "COLUMN_READ_ONLY";
+
+        /// <summary>
         /// <see cref="ErrorCode"/> marking an address that names nothing the caller can see: an
         /// unknown table or key, a malformed address, or a row scoped away by the read pipeline.
         /// The file-object seam raises it so a wire mapper can answer "not found" by condition

@@ -347,7 +347,7 @@ Example error response for a key-only update:
 }
 ```
 
-Columns the database computes are never write inputs. Do not rely on a computed column being absent from (or required in) an input type to stop writes — use `policy-write-deny`, which the policy transformer enforces on every write path.
+Columns the database computes are never write inputs; a write that names one the caller can read is refused with `COLUMN_READ_ONLY` (`Column '<column>' on '<table>' is read-only.`), as is an identity column on insert. Do not rely on a computed column being absent from (or required in) an input type to stop writes — use `policy-write-deny`, which the policy transformer enforces on every write path.
 
 ## Mutations with modules
 

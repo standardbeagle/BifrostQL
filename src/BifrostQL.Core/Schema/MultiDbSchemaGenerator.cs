@@ -131,10 +131,10 @@ namespace BifrostQL.Core.Schema
                 if (!historyTargets.Contains(generator.Table))
                 {
                     if (generator.HasInsertInput)
-                        builder.AppendLine(generator.GetMutationParameterType(MutateActions.Insert, IdentityType.None));
-                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Update, IdentityType.Required));
-                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Upsert, IdentityType.Optional));
-                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Delete, IdentityType.Optional, true));
+                        builder.AppendLine(generator.GetMutationParameterType(MutateActions.Insert, TableSchemaGenerator.RowInputIdentity(MutateActions.Insert)));
+                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Update, TableSchemaGenerator.RowInputIdentity(MutateActions.Update)));
+                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Upsert, TableSchemaGenerator.RowInputIdentity(MutateActions.Upsert)));
+                    builder.AppendLine(generator.GetMutationParameterType(MutateActions.Delete, TableSchemaGenerator.RowInputIdentity(MutateActions.Delete), true));
                     builder.AppendLine(generator.GetBatchMutationParameterType());
                 }
                 builder.AppendLine(generator.GetTableFilterDefinition());

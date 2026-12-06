@@ -462,7 +462,7 @@ namespace BifrostQL.Core.Schema
         /// (a lone identity or rowid key, computed columns) has none, and GraphQL has no empty
         /// input object, so its insert form is left out rather than breaking the whole schema.
         /// </summary>
-        public bool HasInsertInput => MutationInputColumns(MutateActions.Insert, IdentityType.None, false).Any();
+        public bool HasInsertInput => MutationInputColumns(MutateActions.Insert, RowInputIdentity(MutateActions.Insert), false).Any();
 
         /// <summary><paramref name="forms"/> without the forms this table cannot offer (see <see cref="HasInsertInput"/>).</summary>
         public Modules.MutationForms OfferedForms(Modules.MutationForms forms)
@@ -477,25 +477,110 @@ namespace BifrostQL.Core.Schema
             return forms;
         }
 
+        /// <summary>
+        /// Why <paramref name="column"/> is left out of the <paramref name="action"/> row input
+        /// type, or <see cref="RowInputExclusion.None"/> when it is in it. The one rule for the
+        /// row input shape: <see cref="MutationInputColumns"/> emits by it, and
+        /// <see cref="ReadOnlyColumnWriteRefusal"/> asks it why a name a client sent is missing.
+        /// Hidden and blind-index columns come first: they are not published, so a name that is
+        /// both hidden and computed is answered as hidden.
+        /// </summary>
+        private RowInputExclusion ExclusionFrom(ColumnDto column, MutateActions action, IdentityType identityType, bool isDelete)
+        {
+            if (!IsColumnVisible(column))
+                return RowInputExclusion.Hidden;
+            if (IsBlindIndexTarget(column))
+                return RowInputExclusion.BlindIndex;
+            if (identityType == IdentityType.None && column.IsIdentity)
+                return RowInputExclusion.Identity;
+            // A computed column is never written, with one exception: an engine-managed
+            // concurrency token (SQL Server rowversion) rides the update input so the
+            // client can send the version it read; the transformer guards on it and
+            // drops it from the SET.
+            if (column.IsComputed && !(action == MutateActions.Update && IsConcurrencyToken(column)))
+                return RowInputExclusion.Computed;
+            // E19: a column no caller may write leaves the insert/update
+            // input types; a delete input keeps every column (keys).
+            if (!isDelete && IsUnconditionallyWriteDenied(column))
+                return RowInputExclusion.WriteDenied;
+            return RowInputExclusion.None;
+        }
+
+        /// <summary>
+        /// Why <paramref name="column"/> is left out of the tree inputs (<c>&lt;t&gt;_sync_insert</c>,
+        /// <c>&lt;t&gt;_save</c>). Keys stay (optional): a row with a key is reconciled against the
+        /// stored row. A column no caller may write leaves them as it leaves the row inputs (E19).
+        /// </summary>
+        private RowInputExclusion TreeInputExclusion(ColumnDto column)
+        {
+            if (!IsColumnVisible(column))
+                return RowInputExclusion.Hidden;
+            if (IsBlindIndexTarget(column))
+                return RowInputExclusion.BlindIndex;
+            if (column.IsComputed)
+                return RowInputExclusion.Computed;
+            if (IsUnconditionallyWriteDenied(column))
+                return RowInputExclusion.WriteDenied;
+            return RowInputExclusion.None;
+        }
+
+        /// <summary>
+        /// Why <paramref name="column"/> is left out of the <c>&lt;t&gt;_set</c> fieldset: a
+        /// set-update never moves the row's identity, so keys and identity columns stay out with the
+        /// columns no write may set.
+        /// </summary>
+        private RowInputExclusion SetInputExclusion(ColumnDto column)
+        {
+            if (!IsColumnVisible(column))
+                return RowInputExclusion.Hidden;
+            if (IsBlindIndexTarget(column))
+                return RowInputExclusion.BlindIndex;
+            if (column.IsComputed)
+                return RowInputExclusion.Computed;
+            if (column.IsIdentity)
+                return RowInputExclusion.Identity;
+            if (column.IsPrimaryKey)
+                return RowInputExclusion.Key;
+            if (IsUnconditionallyWriteDenied(column))
+                return RowInputExclusion.WriteDenied;
+            return RowInputExclusion.None;
+        }
+
+        /// <summary>
+        /// Every input type of <paramref name="table"/> whose fields are its columns, by GraphQL type
+        /// name, with the rule that says why a column is not a field of it. The emitters build each
+        /// type by the same rule, so <see cref="ReadOnlyColumnWriteRefusal"/> reads the schema's own
+        /// reasons rather than a copy.
+        /// </summary>
+        internal static IReadOnlyDictionary<string, Func<ColumnDto, RowInputExclusion>> ColumnInputTypes(IDbTable table)
+        {
+            var generator = new TableSchemaGenerator(table);
+            var types = new Dictionary<string, Func<ColumnDto, RowInputExclusion>>(StringComparer.Ordinal);
+            foreach (var action in new[] { MutateActions.Insert, MutateActions.Update, MutateActions.Upsert })
+                types[table.GetActionTypeName(action)] = column =>
+                    generator.ExclusionFrom(column, action, RowInputIdentity(action), isDelete: false);
+            types[NestedSyncInsertTypeNameFor(table)] = generator.TreeInputExclusion;
+            types[NestedSaveTypeNameFor(table)] = generator.TreeInputExclusion;
+            types[SetTypeNameFor(table)] = generator.SetInputExclusion;
+            return types;
+        }
+
+        /// <summary>
+        /// The identity rule each row input type is built with: insert leaves identity columns
+        /// out, update requires the key, upsert and delete take it optionally.
+        /// </summary>
+        internal static IdentityType RowInputIdentity(MutateActions action) => action switch
+        {
+            MutateActions.Insert => IdentityType.None,
+            MutateActions.Update => IdentityType.Required,
+            _ => IdentityType.Optional,
+        };
+
         private IEnumerable<(ColumnDto Column, bool IsNullable)> MutationInputColumns(MutateActions action, IdentityType identityType, bool isDelete)
         {
             foreach (var column in _table.Columns)
             {
-                if (!IsColumnVisible(column))
-                    continue;
-                if (identityType == IdentityType.None && column.IsIdentity)
-                    continue;
-                // A computed column is never written, with one exception: an engine-managed
-                // concurrency token (SQL Server rowversion) rides the update input so the
-                // client can send the version it read; the transformer guards on it and
-                // drops it from the SET.
-                if (column.IsComputed && !(action == MutateActions.Update && IsConcurrencyToken(column)))
-                    continue;
-                if (IsBlindIndexTarget(column))
-                    continue;
-                // E19: a column no caller may write leaves the insert/update
-                // input types; a delete input keeps every column (keys).
-                if (!isDelete && IsUnconditionallyWriteDenied(column))
+                if (ExclusionFrom(column, action, identityType, isDelete) != RowInputExclusion.None)
                     continue;
 
                 var isNullable = action switch
@@ -555,11 +640,7 @@ namespace BifrostQL.Core.Schema
             result.AppendLine($"input {NestedSyncInsertTypeName} {{");
             foreach (var column in _table.Columns)
             {
-                if (!IsColumnVisible(column))
-                    continue;
-                if (column.IsComputed)
-                    continue;
-                if (IsBlindIndexTarget(column))
+                if (TreeInputExclusion(column) != RowInputExclusion.None)
                     continue;
                 // Primary keys are included (optional): a row with a key is
                 // reconciled against the existing row (update / orphan-detect);
@@ -596,9 +677,7 @@ namespace BifrostQL.Core.Schema
             result.AppendLine($"input {SetTypeName} {{");
             foreach (var column in _table.Columns)
             {
-                if (!IsColumnVisible(column) || column.IsComputed || column.IsIdentity || column.IsPrimaryKey)
-                    continue;
-                if (IsBlindIndexTarget(column))
+                if (SetInputExclusion(column) != RowInputExclusion.None)
                     continue;
                 var fieldType = ResolveFieldType(column, true, FieldTypeKind.Insert);
                 result.AppendLine($"\t{column.GraphQlName} : {fieldType}");
@@ -640,11 +719,7 @@ namespace BifrostQL.Core.Schema
             result.AppendLine($"\t_op : bifrost_save_op");
             foreach (var column in _table.Columns)
             {
-                if (!IsColumnVisible(column))
-                    continue;
-                if (column.IsComputed)
-                    continue;
-                if (IsBlindIndexTarget(column))
+                if (TreeInputExclusion(column) != RowInputExclusion.None)
                     continue;
                 var saveType = ResolveFieldType(column, true, FieldTypeKind.Sync);
                 result.AppendLine($"\t{column.GraphQlName} : {saveType}");
@@ -836,13 +911,13 @@ namespace BifrostQL.Core.Schema
 
             var result = new StringBuilder();
             if (rowTypes.HasFlag(Modules.MutationForms.Insert))
-                result.AppendLine(GetMutationParameterType(MutateActions.Insert, IdentityType.None));
+                result.AppendLine(GetMutationParameterType(MutateActions.Insert, RowInputIdentity(MutateActions.Insert)));
             if (rowTypes.HasFlag(Modules.MutationForms.Update))
-                result.AppendLine(GetMutationParameterType(MutateActions.Update, IdentityType.Required));
+                result.AppendLine(GetMutationParameterType(MutateActions.Update, RowInputIdentity(MutateActions.Update)));
             if (rowTypes.HasFlag(Modules.MutationForms.Upsert))
-                result.AppendLine(GetMutationParameterType(MutateActions.Upsert, IdentityType.Optional));
+                result.AppendLine(GetMutationParameterType(MutateActions.Upsert, RowInputIdentity(MutateActions.Upsert)));
             if (rowTypes.HasFlag(Modules.MutationForms.Delete))
-                result.AppendLine(GetMutationParameterType(MutateActions.Delete, IdentityType.Optional, true));
+                result.AppendLine(GetMutationParameterType(MutateActions.Delete, RowInputIdentity(MutateActions.Delete), true));
             if (forms.HasFlag(Modules.MutationForms.Batch))
                 result.AppendLine(GetBatchMutationParameterType(batchRows));
             if (forms.HasFlag(Modules.MutationForms.Delta))
@@ -858,5 +933,24 @@ namespace BifrostQL.Core.Schema
         {
             return SchemaGenerator.GetOnType(_table);
         }
+    }
+
+    /// <summary>Why a column is not a field of a row input type (<c>Insert_&lt;t&gt;</c>, <c>Update_&lt;t&gt;</c>, …).</summary>
+    internal enum RowInputExclusion
+    {
+        /// <summary>The column is a field of the input type.</summary>
+        None,
+        /// <summary><c>visibility: hidden</c>: not published anywhere in the schema.</summary>
+        Hidden,
+        /// <summary>A <c>blind-index</c> shadow column: server-derived and never published.</summary>
+        BlindIndex,
+        /// <summary>An identity column on insert: the database assigns it.</summary>
+        Identity,
+        /// <summary>A computed column: the database computes it.</summary>
+        Computed,
+        /// <summary>An unconditional <c>policy-write-deny</c>: no caller may write it.</summary>
+        WriteDenied,
+        /// <summary>A key column in a set-update fieldset, which never moves the row's identity.</summary>
+        Key,
     }
 }

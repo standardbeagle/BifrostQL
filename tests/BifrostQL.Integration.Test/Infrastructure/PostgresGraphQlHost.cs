@@ -132,6 +132,16 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>Posts <paramref name="query"/> with <paramref name="variables"/> as an anonymous caller.</summary>
+    public async Task<JsonDocument> PostWithVariablesAsync(string query, object variables)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql");
+        request.Content = new StringContent(JsonSerializer.Serialize(new { query, variables }), Encoding.UTF8);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var response = await _client.SendAsync(request);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    }
+
     /// <summary>
     /// Posts <paramref name="query"/> with raw request <paramref name="headers"/> (for example
     /// <c>X-Test-User</c>, <c>X-Test-Tenant</c>, <c>Idempotency-Key</c>; a repeated name sends

@@ -87,6 +87,16 @@ public sealed class SqlServerGraphQlHost : IAsyncDisposable
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>Posts <paramref name="query"/> with <paramref name="variables"/> as an anonymous caller.</summary>
+    public async Task<JsonDocument> PostWithVariablesAsync(string query, object variables)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql");
+        request.Content = new StringContent(JsonSerializer.Serialize(new { query, variables }), Encoding.UTF8);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var response = await _client.SendAsync(request);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    }
+
     public async ValueTask DisposeAsync()
     {
         _client.Dispose();

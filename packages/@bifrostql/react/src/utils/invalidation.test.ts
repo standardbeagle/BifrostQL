@@ -71,10 +71,22 @@ describe('readsOnlySchema', () => {
 
   it.each([
     ['a table', '{ users { total data { id } } }'],
-    ['a table next to a schema field', '{ _dbSchema { graphQlName } users { total } }'],
-    ['an alias naming a schema field over a table', '{ _dbSchema: users { total } }'],
-    ['a fragment spread at the root', '{ ...Rows } fragment Rows on Query { users { total } }'],
-    ['a table whose argument mentions _dbSchema', '{ users(filter: { name: { _eq: "_dbSchema" } }) { total } }'],
+    [
+      'a table next to a schema field',
+      '{ _dbSchema { graphQlName } users { total } }',
+    ],
+    [
+      'an alias naming a schema field over a table',
+      '{ _dbSchema: users { total } }',
+    ],
+    [
+      'a fragment spread at the root',
+      '{ ...Rows } fragment Rows on Query { users { total } }',
+    ],
+    [
+      'a table whose argument mentions _dbSchema',
+      '{ users(filter: { name: { _eq: "_dbSchema" } }) { total } }',
+    ],
     ['a comment naming a schema field', '{ # _dbSchema\n users { total } }'],
     ['empty text', ''],
   ])('false for %s', (_label, text) => {

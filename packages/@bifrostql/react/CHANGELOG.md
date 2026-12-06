@@ -24,14 +24,12 @@ the call-site update it requires.
   `onSessionExpired`; it is now a `BifrostGraphQLError`. Only HTTP 401 (or a
   transport's `status: 401`) and the codes `UNAUTHENTICATED` /
   `UNAUTHORIZED` take the session flow. A gateway or server operation that
-  expires a session must send one of those codes (`ErrorCode =
-  "UNAUTHENTICATED"`) or a 401.
+  expires a session must send one of those codes (`ErrorCode = "UNAUTHENTICATED"`) or a 401.
 - **Error text changed.** `BifrostGraphQLError.message` joins the server's
   messages with `"; "` (was `", "`). A non-2xx response reads
   `BifrostQL request failed: HTTP 500 Internal Server Error` (was
   `BifrostQL request failed: 500 Internal Server Error`); a 401 the same
-  way. An answer with neither `data` nor `errors` reads `BifrostQL answer
-  had no data and no errors` (was `BifrostQL response contained no data`).
+  way. An answer with neither `data` nor `errors` reads `BifrostQL answer had no data and no errors` (was `BifrostQL response contained no data`).
   Match on `code`, `instanceof` or `isGraphQLAnswer` instead of the text.
 - **An empty `errors` list is not an error.** An answer with `errors: []`
   and `data` resolves with the data; it used to throw a
@@ -132,8 +130,7 @@ the call-site update it requires.
   offset advancing by the rows the server actually returned, in the
   table's sort (its key when it has none), until the server's `total`, an
   empty page, or `export.maxRows` (default now 100000, edit-db's limit).
-  `truncated` still reports a cut. Migration: pass `export: { maxRows:
-  10000 }` to keep the old cap; a test double must answer `limit`/`offset`
+  `truncated` still reports a cut. Migration: pass `export: { maxRows: 10000 }` to keep the old cap; a test double must answer `limit`/`offset`
   pages rather than one `limit: N+1` read.
 - **`TableServerQuery.fields` (`useBifrostTable().serverQuery.fields`) is
   `readonly SelectionEntry[]`** (was `readonly string[]`): it carries a
@@ -157,8 +154,7 @@ the call-site update it requires.
   tell a server answer from a failure with no answer (only the latter may
   have applied unseen).
 - **`BifrostConfig.transport`: one seam for every request.** Set it to a
-  `BifrostTransport`, `({ query, variables, headers, signal }) =>
-  Promise<{ data?, errors?, status?, statusText? }>`, and every GraphQL
+  `BifrostTransport`, `({ query, variables, headers, signal }) => Promise<{ data?, errors?, status?, statusText? }>`, and every GraphQL
   request react makes uses it instead of an HTTP POST to `endpoint`:
   `useBifrost`, the write hooks, `useBifrostInfinite`, `useBifrostTable`'s
   page, export and child reads, `useDbSchema`, `usePolicy` and the
@@ -240,8 +236,7 @@ the call-site update it requires.
   JSON); `{ extended: true }` returns every operator the server's
   `FilterType<T>Input` takes for it, plus `_nnull`. `isFilterOperatorFor`
   checks one.
-- **Date-only filters on timestamp columns.** `widenDateOnlyFilter(filter,
-  columnScalars)` widens a `YYYY-MM-DD` value on a DateTime or DateTimeOffset
+- **Date-only filters on timestamp columns.** `widenDateOnlyFilter(filter, columnScalars)` widens a `YYYY-MM-DD` value on a DateTime or DateTimeOffset
   column to that local day: `_eq` becomes the day's `_between`, `_neq`
   `_nbetween`, and `_gt`/`_gte`/`_lt`/`_lte`/`_between` take the edge that
   keeps them true for the whole day, as edit-db's `toWireFilter` does
@@ -283,16 +278,14 @@ the call-site update it requires.
   new term's keys arrive. A failed child read falls back to own fields and
   sets `search.viaError`. A new search returns to the first page.
 
-- **Client-side validation from `_dbSchema`.** `validateRow(rules, row,
-  mode)` checks a row against the rules the server publishes per column
+- **Client-side validation from `_dbSchema`.** `validateRow(rules, row, mode)` checks a row against the rules the server publishes per column
   and returns each refusal as `{ field, message, code }`, worded as the
   server words it (`name is required.`, `age must be at least 18.`), so a
   form shows the same sentence before submit as after. `required` follows
   the server: an insert must send every required field; an update is
   checked only on the fields it sends. `validateField` checks one value.
   `usePolicy(table).rules` holds a table's rules.
-- **`validate` on the write hooks.** `useBifrostMutation` (`validate: {
-  table, mode }`), `useBifrostDiff` (`validate: true`) and
+- **`validate` on the write hooks.** `useBifrostMutation` (`validate: { table, mode }`), `useBifrostDiff` (`validate: true`) and
   `useBifrostBatch` (`validate: true`) check each row before sending. A row
   that breaks a rule is not sent: the call rejects with a
   `BifrostValidationError`, a `BifrostGraphQLError` carrying the server's
@@ -339,8 +332,7 @@ the call-site update it requires.
   console warning, and `export.fetchAll()` hands those rows to your own
   export. The read asks for one row past `export.maxRows` (default 10000):
   when that row comes back, or the server's row ceiling cut the read short,
-  the export holds the first `maxRows` rows and resolves `{ rows, truncated:
-  true }`.
+  the export holds the first `maxRows` rows and resolves `{ rows, truncated: true }`.
 - **Table columns can read through a relation.** `BifrostTable` and
   `useBifrostTable` accept dotted selection paths in `fields`,
   `columns[].field`, `groupBy.field` and `renderCell`: `client.name` or
@@ -413,8 +405,7 @@ the call-site update it requires.
 
 - **Writes work on a non-secure origin.** `useBifrostMutation` built its
   `Idempotency-Key` with `crypto.randomUUID()`, which exists only in secure
-  contexts, so every write threw on a LAN IP over plain HTTP (`bifrostui
-  --expose`). Keys now come from `randomUuid()` (see Added).
+  contexts, so every write threw on a LAN IP over plain HTTP (`bifrostui --expose`). Keys now come from `randomUuid()` (see Added).
 - **`validateRow` compares an `enumValues` list on a numeric field by value**,
   as the server now does: on an `Int`, `Short`, `Byte`, `BigInt`, `Float` or
   `Decimal` field, `1.0` (or `"1.0"`) is the listed `1`. A text field still
@@ -508,8 +499,7 @@ the call-site update it requires.
   matched to its parent.
 - **`useBifrostTable`'s export actions return a promise.** `exportCsv`,
   `exportExcel`, `exportJson` and `downloadFile` returned `void`; with
-  `allPages` they read from the server first, so each now resolves to `{ rows,
-  truncated }` (as does `copyToClipboard`, which resolved to `void`). A caller
+  `allPages` they read from the server first, so each now resolves to `{ rows, truncated }` (as does `copyToClipboard`, which resolved to `void`). A caller
   that ignores the result is unaffected; one with `no-floating-promises`
   linting should `void` or await the call.
 

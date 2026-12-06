@@ -242,7 +242,11 @@ function checkEnum(
   text: string | undefined,
   declared: (message: string) => void,
 ): void {
-  if (!column.enumValues || column.enumValues.length === 0 || text === undefined)
+  if (
+    !column.enumValues ||
+    column.enumValues.length === 0 ||
+    text === undefined
+  )
     return;
   const number = NUMERIC_SCALARS.has(baseScalar(column.paramType))
     ? canonicalNumber(text)

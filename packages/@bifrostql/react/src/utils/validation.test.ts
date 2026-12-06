@@ -163,7 +163,11 @@ describe('validateRow: declared rules, worded as the server words them', () => {
     expect(messages(big, '9007199254740992')).toEqual([
       'big must be one of: 9007199254740993.',
     ]);
-    const grade = { graphQlName: 'grade', paramType: 'String', enumValues: ['1', '2'] };
+    const grade = {
+      graphQlName: 'grade',
+      paramType: 'String',
+      enumValues: ['1', '2'],
+    };
     expect(messages(grade, '1.0')).toEqual(['grade must be one of: 1, 2.']);
   });
 

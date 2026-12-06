@@ -120,12 +120,8 @@ describe('buildDeltaVariables', () => {
   it('carries every column of a composite key, BigInt values as strings', () => {
     const { delta } = buildDeltaVariables(
       {
-        updated: [
-          { order_id: '9007199254740993', line_no: 2, status: 'paid' },
-        ],
-        deleted: [
-          { order_id: '9007199254740993', line_no: 3, status: 'gone' },
-        ],
+        updated: [{ order_id: '9007199254740993', line_no: 2, status: 'paid' }],
+        deleted: [{ order_id: '9007199254740993', line_no: 3, status: 'gone' }],
       },
       ['order_id', 'line_no'],
     );
@@ -148,7 +144,12 @@ describe('buildDeltaVariables', () => {
     ).toThrow("Delta row deleted[0] is missing primary-key column 'line_no'.");
     expect(() =>
       buildDeltaVariables(
-        { updated: [{ order_id: 1, line_no: 1 }, { line_no: 2, x: 1 }] },
+        {
+          updated: [
+            { order_id: 1, line_no: 1 },
+            { line_no: 2, x: 1 },
+          ],
+        },
         ['order_id', 'line_no'],
       ),
     ).toThrow("Delta row updated[1] is missing primary-key column 'order_id'.");
@@ -198,10 +199,9 @@ describe('buildDeltaVariables', () => {
 
   it('leaves out empty lists and copies rows rather than sharing them', () => {
     const row = { id: 1, name: 'a' };
-    const { delta } = buildDeltaVariables(
-      { inserted: [], updated: [row] },
-      ['id'],
-    );
+    const { delta } = buildDeltaVariables({ inserted: [], updated: [row] }, [
+      'id',
+    ]);
     expect(delta).toEqual({ updated: [{ id: 1, name: 'a' }] });
     expect(delta.updated?.[0]).not.toBe(row);
   });
@@ -221,8 +221,8 @@ describe('buildDeltaVariables', () => {
     ).toThrow(
       'Delta row updated[0] needs a primary key, and the table has none: a keyless table takes only inserted rows.',
     );
-    expect(() =>
-      buildDeltaVariables({ deleted: [{ msg: 'hi' }] }, []),
-    ).toThrow(/keyless table takes only inserted rows/);
+    expect(() => buildDeltaVariables({ deleted: [{ msg: 'hi' }] }, [])).toThrow(
+      /keyless table takes only inserted rows/,
+    );
   });
 });

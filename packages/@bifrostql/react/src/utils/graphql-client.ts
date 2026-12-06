@@ -324,7 +324,10 @@ function readAnswer<T>(answer: BifrostTransportResponse): T {
   }
 
   if (answer.errors && answer.errors.length > 0) {
-    const error = new BifrostGraphQLError(answer.errors, answer.data ?? undefined);
+    const error = new BifrostGraphQLError(
+      answer.errors,
+      answer.data ?? undefined,
+    );
     if (answer.errors.some(isAuthError)) {
       // The cause marks the failure as a GraphQL answer, not a transport failure.
       throw new BifrostAuthError(error.message, error);

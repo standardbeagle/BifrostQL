@@ -67,7 +67,9 @@ export function invalidateBifrostQueries(
         predicate: (q) =>
           q.queryKey[0] === 'bifrost' &&
           q.queryKey[1] === scope &&
-          !(typeof q.queryKey[2] === 'string' && readsOnlySchema(q.queryKey[2])),
+          !(
+            typeof q.queryKey[2] === 'string' && readsOnlySchema(q.queryKey[2])
+          ),
       });
     }
   }

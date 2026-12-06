@@ -424,7 +424,8 @@ describe('useBifrostMutation', () => {
   it('refetches a grid of another table that shows the written table through a relationship field', async () => {
     let customerReads = 0;
     const transport: BifrostTransport = async (request) => {
-      if (request.query.startsWith('mutation')) return { data: { addresses: 1 } };
+      if (request.query.startsWith('mutation'))
+        return { data: { addresses: 1 } };
       customerReads += 1;
       return {
         data: {
@@ -436,7 +437,10 @@ describe('useBifrostMutation', () => {
       };
     };
     const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
     });
     const config = { endpoint: 'http://localhost:5000/graphql', transport };
     function Wrapper({ children }: { children: ReactNode }) {
@@ -462,7 +466,9 @@ describe('useBifrostMutation', () => {
     await waitFor(() => expect(result.current.grid.isSuccess).toBe(true));
 
     await act(async () => {
-      await result.current.write.mutateAsync({ detail: { id: 7, street: 'x' } });
+      await result.current.write.mutateAsync({
+        detail: { id: 7, street: 'x' },
+      });
     });
 
     await waitFor(() =>

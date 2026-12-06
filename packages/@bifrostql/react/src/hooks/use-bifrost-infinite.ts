@@ -124,13 +124,7 @@ export function useBifrostInfinite<TData = unknown, TPageParam = unknown>(
   const invalidate = useCallback(
     () =>
       queryClient.invalidateQueries({
-        queryKey: [
-          'bifrost',
-          scope,
-          query,
-          'infinite',
-          initialPageParam,
-        ],
+        queryKey: ['bifrost', scope, query, 'infinite', initialPageParam],
       }),
     [queryClient, scope, query, initialPageParam],
   );

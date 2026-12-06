@@ -12,7 +12,8 @@ import {
 import { useBifrostClient } from './use-bifrost-client';
 import { useBifrost } from './use-bifrost';
 
-const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UPDATE =
   'mutation Update($detail: Update_users) { users(update: $detail) }';
 
@@ -23,9 +24,7 @@ function setup(config: Partial<BifrostConfig> = {}) {
   const full: BifrostConfig = { endpoint: 'http://h/graphql', ...config };
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
-      <BifrostProvider config={full}>
-        {children}
-      </BifrostProvider>
+      <BifrostProvider config={full}>{children}</BifrostProvider>
     </QueryClientProvider>
   );
   return { queryClient, wrapper };
@@ -40,7 +39,11 @@ function recording(
     requests.push(request);
     return answer(request);
   };
-  return { transport, requests, keys: () => requests.map((r) => r.headers['Idempotency-Key']) };
+  return {
+    transport,
+    requests,
+    keys: () => requests.map((r) => r.headers['Idempotency-Key']),
+  };
 }
 
 describe('useBifrostClient', () => {
@@ -56,14 +59,18 @@ describe('useBifrostClient', () => {
     expect(() =>
       renderHook(() => useBifrostClient(), {
         wrapper: ({ children }) => (
-          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
         ),
       }),
     ).toThrow('useBifrostClient must be used within a BifrostProvider');
   });
 
   it('query sends text, variables, signal and the config headers, and resolves data', async () => {
-    const t = recording(async () => ({ data: { users: { total: 0, data: [] } } }));
+    const t = recording(async () => ({
+      data: { users: { total: 0, data: [] } },
+    }));
     const { wrapper } = setup({
       transport: t.transport,
       headers: { 'X-Tenant': 't1' },
@@ -72,9 +79,13 @@ describe('useBifrostClient', () => {
     const { result } = renderHook(() => useBifrostClient(), { wrapper });
     const controller = new AbortController();
 
-    const data = await result.current.query('query($n: Int) { users }', { n: 1 }, {
-      signal: controller.signal,
-    });
+    const data = await result.current.query(
+      'query($n: Int) { users }',
+      { n: 1 },
+      {
+        signal: controller.signal,
+      },
+    );
 
     expect(data).toEqual({ users: { total: 0, data: [] } });
     expect(t.requests[0]).toMatchObject({
@@ -97,9 +108,9 @@ describe('useBifrostClient', () => {
     const { result } = renderHook(() => useBifrostClient(), { wrapper });
 
     await expect(result.current.query('{ a }')).resolves.toEqual({ a: 1 });
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe(
-      'http://h/graphql',
-    );
+    expect(
+      (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0],
+    ).toBe('http://h/graphql');
   });
 
   it('query rejects with the BifrostGraphQLError of an errors answer', async () => {
@@ -222,9 +233,13 @@ describe('useBifrostClient', () => {
     await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
 
     await act(async () => {
-      await result.current.client.mutate(UPDATE, { detail: { id: 1 } }, {
-        invalidateQueries: ['users'],
-      });
+      await result.current.client.mutate(
+        UPDATE,
+        { detail: { id: 1 } },
+        {
+          invalidateQueries: ['users'],
+        },
+      );
     });
 
     await waitFor(() => expect(reads).toBe(2));
@@ -233,7 +248,9 @@ describe('useBifrostClient', () => {
   it('returns the same client across renders', () => {
     const t = recording(async () => ({ data: {} }));
     const { wrapper } = setup({ transport: t.transport });
-    const { result, rerender } = renderHook(() => useBifrostClient(), { wrapper });
+    const { result, rerender } = renderHook(() => useBifrostClient(), {
+      wrapper,
+    });
     const first = result.current;
 
     rerender();

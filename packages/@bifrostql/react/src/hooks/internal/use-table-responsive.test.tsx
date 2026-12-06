@@ -60,7 +60,8 @@ describe('useTableResponsive resize handling', () => {
     const addEventListener = window.addEventListener;
     const removeEventListener = window.removeEventListener;
     (window as unknown as Record<string, unknown>).addEventListener = undefined;
-    (window as unknown as Record<string, unknown>).removeEventListener = undefined;
+    (window as unknown as Record<string, unknown>).removeEventListener =
+      undefined;
     setWidth(undefined as unknown as number);
     try {
       const { result, unmount } = renderHook(() =>

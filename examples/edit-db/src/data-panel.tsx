@@ -29,6 +29,21 @@ export function detailRegionFlex(collapsed: boolean, size: number): string {
     return collapsed ? '0 0 auto' : `0 0 ${size}px`;
 }
 
+/** A selected grid row, with the table whose row it is. */
+export interface RowSelection {
+    table: string;
+    rowId: string;
+}
+
+/**
+ * The selected row id for the table on screen, or null. A selection belongs
+ * to the table it was made in: navigating to another table (an FK cell, the
+ * table list) must not open that table's detail panel on the old table's key.
+ */
+export function selectedRowIn(selection: RowSelection | null, tableName: string): string | null {
+    return selection !== null && selection.table === tableName ? selection.rowId : null;
+}
+
 function getTable(data: Table[], tableName: string): Table | undefined {
     return data.find((x) => x.name === tableName);
 }
@@ -37,7 +52,12 @@ export function DataPanel() {
     const params = useParams();
     const { table: tableName, id, filterTable } = params as { table: string; id: string; filterTable: string };
     const { loading, error, data } = useSchema();
-    const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+    const [selection, setSelection] = useState<RowSelection | null>(null);
+    const selectedRowId = selectedRowIn(selection, tableName);
+    const selectRow = useCallback(
+        (rowId: string | null) => setSelection(rowId === null ? null : { table: tableName, rowId }),
+        [tableName],
+    );
     // A collapsed detail panel is its header alone; its region then sizes to
     // the header instead of keeping the split height as blank space.
     const [detailCollapsed, setDetailCollapsed] = useState(false);
@@ -148,7 +168,7 @@ export function DataPanel() {
             id={id}
             filterTable={filterTable}
             selectedRowId={hasMultiJoins ? selectedRowId : undefined}
-            onRowSelect={hasMultiJoins ? setSelectedRowId : undefined}
+            onRowSelect={hasMultiJoins ? selectRow : undefined}
             onOpenColumn={drillHandler}
             stackingEnabled={stackingEnabled}
             onToggleStacking={handleToggleStacking}
@@ -192,7 +212,7 @@ export function DataPanel() {
                                     selectedRowId={selectedRowId}
                                     collapsed={detailCollapsed}
                                     onCollapsedChange={setDetailCollapsed}
-                                    onClose={() => { setSelectedRowId(null); setDetailCollapsed(false); }}
+                                    onClose={() => { setSelection(null); setDetailCollapsed(false); }}
                                     onOpenColumn={drillHandler}
                                 />
                             </div>

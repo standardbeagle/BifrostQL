@@ -95,3 +95,14 @@ export class Lane {
 
 // Format milliseconds the way the narration says them: 2.4 s.
 export const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+
+// Double-click a target with the visible cursor and a press ring (the engine
+// has d.click only): the desktop UI's grid edits a cell on double-click.
+export async function dblclick(d, target) {
+  const b = d.onCamera ? await d.onCamera(target) : await d.box(target);
+  const x = b.x + b.width / 2, y = b.y + b.height / 2;
+  await d.moveTo(x, y, {ms: 450});
+  await d.page.evaluate(() => window.__agntStage?.press());
+  d.sfx('click');
+  await d.page.mouse.dblclick(x, y);
+}

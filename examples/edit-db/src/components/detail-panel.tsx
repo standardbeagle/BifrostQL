@@ -15,6 +15,13 @@ interface DetailPanelProps {
     selectedRowId: string;
     onClose?: () => void;
     onOpenColumn?: (panel: DrillFrame) => void;
+    /**
+     * Controlled collapse, for a host that sizes the panel: collapsed, the
+     * panel is its header alone, and the host must give the space back (a
+     * fixed-height host left the body's height as blank space).
+     */
+    collapsed?: boolean;
+    onCollapsedChange?: (collapsed: boolean) => void;
 }
 
 /** A child collection tab's destination table; a m2m tab's target table. */
@@ -22,11 +29,16 @@ function tabTargetTable(tab: DetailTab): string {
     return tab.kind === 'child' ? tab.join.destinationTable : tab.m2m.targetTable;
 }
 
-export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn }: DetailPanelProps) {
+export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn, collapsed: collapsedProp, onCollapsedChange }: DetailPanelProps) {
     const schema = useSchema();
     const tabs = detailTabs(parentTable);
     const [activeKey, setActiveKey] = useState<string>(tabs[0]?.key ?? '');
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsedState, setCollapsedState] = useState(false);
+    const collapsed = collapsedProp ?? collapsedState;
+    const setCollapsed = (next: boolean) => {
+        setCollapsedState(next);
+        onCollapsedChange?.(next);
+    };
     // Selection within this panel's child table, used to drill the next level
     // deeper (a nested DetailPanel beneath). Cleared whenever the parent row or
     // active tab changes so a stale id can't filter the wrong table.

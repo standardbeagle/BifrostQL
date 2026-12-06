@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type CSSProperties } from 'react'
 import { TableList } from './table-list';
 import { DataPanel } from './data-panel';
 import { Route, Routes, usePath } from './hooks/usePath';
@@ -121,6 +121,18 @@ export function sidebarNavVisibility(open: boolean): string {
     return open ? 'visible' : 'invisible md:visible';
 }
 
+/**
+ * The sidebar's grid track. The toggle exists only below `md`, so a sidebar
+ * closed on a narrow window must come back at `md` and wider: a fixed 0px
+ * track there left the table list unreachable (no toggle, and the resize
+ * handle inside the 0px cell) until the window was narrowed again.
+ */
+export function sidebarGridColumns(open: boolean): string {
+    return open
+        ? 'grid-cols-[var(--sidebar-width)_1fr]'
+        : 'grid-cols-[0px_1fr] md:grid-cols-[var(--sidebar-width)_1fr]';
+}
+
 function Layout() {
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
@@ -129,8 +141,8 @@ function Layout() {
         <SchemaGate>
         <ColumnNavProvider>
             <div
-                className="grid h-full flex-1 min-h-0 grid-rows-[auto_1fr]"
-                style={{ gridTemplateColumns: sidebarOpen ? `${sidebar.size}px 1fr` : '0px 1fr' }}
+                className={`grid h-full flex-1 min-h-0 grid-rows-[auto_1fr] ${sidebarGridColumns(sidebarOpen)}`}
+                style={{ '--sidebar-width': `${sidebar.size}px` } as CSSProperties}
             >
                 <div className="col-span-full sticky top-0 z-50 bg-background border-b border-border flex items-center">
                     <Button

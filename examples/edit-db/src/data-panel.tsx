@@ -20,6 +20,15 @@ import {
 import { detailTabs } from './lib/m2m';
 import { usePanelSize } from './hooks/usePanelSize';
 
+/**
+ * The detail region's flex basis: the split height when expanded, the
+ * header's own height when collapsed (a fixed basis kept the collapsed body's
+ * height as blank space below the header).
+ */
+export function detailRegionFlex(collapsed: boolean, size: number): string {
+    return collapsed ? '0 0 auto' : `0 0 ${size}px`;
+}
+
 function getTable(data: Table[], tableName: string): Table | undefined {
     return data.find((x) => x.name === tableName);
 }
@@ -29,6 +38,9 @@ export function DataPanel() {
     const { table: tableName, id, filterTable } = params as { table: string; id: string; filterTable: string };
     const { loading, error, data } = useSchema();
     const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+    // A collapsed detail panel is its header alone; its region then sizes to
+    // the header instead of keeping the split height as blank space.
+    const [detailCollapsed, setDetailCollapsed] = useState(false);
     // Detail split height in px; the handle sits ABOVE the panel, so dragging
     // up must grow it (invert). Clamped so neither the grid nor the detail
     // can be collapsed to nothing.
@@ -155,27 +167,32 @@ export function DataPanel() {
                     </div>
                     {detailOpen && (
                         <>
-                            <div
-                                role="separator"
-                                aria-orientation="horizontal"
-                                aria-label="Resize detail panel"
-                                tabIndex={0}
-                                data-testid="detail-resize-handle"
-                                className="h-1.5 shrink-0 cursor-row-resize select-none touch-none hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none"
-                                onPointerDown={detailSplit.onPointerDown}
-                                onKeyDown={detailSplit.onKeyDown}
-                            />
+                            {!detailCollapsed && (
+                                <div
+                                    role="separator"
+                                    aria-orientation="horizontal"
+                                    aria-label="Resize detail panel"
+                                    tabIndex={0}
+                                    data-testid="detail-resize-handle"
+                                    className="h-1.5 shrink-0 cursor-row-resize select-none touch-none hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none"
+                                    onPointerDown={detailSplit.onPointerDown}
+                                    onKeyDown={detailSplit.onKeyDown}
+                                />
+                            )}
                             <div
                                 // Scrolls (not clips): nested detail levels each keep a
                                 // usable minimum height, so a deep chain overflows this
                                 // fixed-height region instead of halving into slivers.
+                                data-testid="detail-region"
                                 className="min-h-0 overflow-y-auto flex flex-col"
-                                style={{ flex: `0 0 ${detailSplit.size}px` }}
+                                style={{ flex: detailRegionFlex(detailCollapsed, detailSplit.size) }}
                             >
                                 <DetailPanel
                                     parentTable={table}
                                     selectedRowId={selectedRowId}
-                                    onClose={() => setSelectedRowId(null)}
+                                    collapsed={detailCollapsed}
+                                    onCollapsedChange={setDetailCollapsed}
+                                    onClose={() => { setSelectedRowId(null); setDetailCollapsed(false); }}
                                     onOpenColumn={drillHandler}
                                 />
                             </div>

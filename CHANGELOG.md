@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.40 | 2026-12-05 | pending |
+| v0.4.40 | 2026-12-05 | 0.4.908 |
 | v0.4.39 | 2026-12-05 | 0.4.904 |
 | v0.4.38 | 2026-12-05 | not published (release tests failed) |
 | v0.4.37 | 2026-12-05 | not published (release tests failed) |
@@ -58,7 +58,7 @@ On `main` after v0.4.40; not yet on NuGet.
 
 ## 0.4.40 — 2026-12-05 (react at par with edit-db, typed gRPC, binary error codes)
 
-Tag `v0.4.40` · NuGet pending.
+Tag `v0.4.40` · NuGet `0.4.908` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.908`.
 
 ### Breaking
 

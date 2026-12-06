@@ -27,7 +27,7 @@ On `main` after v0.4.40; not yet on NuGet.
 
 ## 0.4.40 — 2026-12-05 (react at par with edit-db, typed gRPC, binary error codes)
 
-Tag `v0.4.40` · NuGet pending.
+Tag `v0.4.40` · NuGet `0.4.908` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.908`.
 
 ### Breaking
 

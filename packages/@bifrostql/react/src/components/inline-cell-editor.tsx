@@ -31,8 +31,19 @@ export function parseEditorInput(
   column: ColumnConfig,
 ): unknown {
   switch (editorType) {
-    case 'number':
-      return text.trim() === '' ? null : Number(text);
+    case 'number': {
+      const trimmed = text.trim();
+      if (trimmed === '') return null;
+      // A double holds about 15 significant digits. Past that, decimal text
+      // (a BigInt or Decimal column, sent and accepted as a string) stays text
+      // so the saved value keeps every digit the user typed.
+      if (
+        EXACT_DECIMAL.test(trimmed) &&
+        trimmed.replace(/^-|\./g, '').replace(/^0+/, '').length > 15
+      )
+        return trimmed;
+      return Number(trimmed);
+    }
     case 'select': {
       const option = column.editorOptions?.find(
         (o) => String(o.value) === text,
@@ -43,6 +54,8 @@ export function parseEditorInput(
       return text;
   }
 }
+
+const EXACT_DECIMAL = /^-?\d+(?:\.\d+)?$/;
 
 /** The raw value as input text — no display formatting. */
 function toInputText(value: unknown): string {

@@ -187,6 +187,9 @@ export {
   randomUuid,
   humanizeName,
   humanizeTableName,
+  formatNumberForDisplay,
+  formatCellForDisplay,
+  exactNumericScale,
   bifrostCacheScope,
   bifrostQueryKey,
   invalidateBifrostQueries,
@@ -219,6 +222,7 @@ export {
   widenDateOnlyFilter,
 } from './utils';
 export type {
+  NumberDisplayOptions,
   ColumnRules,
   TableRules,
   FieldValidationError,

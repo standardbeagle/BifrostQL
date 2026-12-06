@@ -31,6 +31,7 @@ import type {
   TableFilter,
 } from '../types';
 import { rowsToCsv, triggerDownload } from '../utils/table-export';
+import { formatCellForDisplay } from '../utils/number-display';
 import { getTheme } from './table-theme';
 import type { AnyThemeName, TableTheme } from './table-theme';
 import { InlineCellEditor } from './inline-cell-editor';
@@ -58,14 +59,22 @@ function useTableTheme(): TableTheme {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
+/** A cell's display text: money and decimals through the shared number formatter. */
 function formatCellValue(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (value instanceof Date) return value.toLocaleDateString();
+  return formatCellForDisplay(value);
+}
+
+/** A cell's CSV text: as the table shows it, except numbers stay raw for re-import. */
+function exportCellValue(value: unknown): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (value instanceof Date) return value.toLocaleDateString();
   return String(value);
 }
 
-/** Download the given rows as CSV, rendering cells the way the table does. */
+/** Download the given rows as CSV, rendering cells the way the table does (numbers raw). */
 function downloadRowsAsCsv<T>(
   data: T[],
   columns: ColumnConfig[],
@@ -74,7 +83,7 @@ function downloadRowsAsCsv<T>(
   const fields = columns.map((c) => c.field);
   const headers = columns.map((c) => c.header);
   const formatters = Object.fromEntries(
-    fields.map((field) => [field, (value: unknown) => formatCellValue(value)]),
+    fields.map((field) => [field, (value: unknown) => exportCellValue(value)]),
   );
   const csv = rowsToCsv(
     data as Record<string, unknown>[],

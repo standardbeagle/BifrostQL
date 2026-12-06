@@ -94,8 +94,10 @@ describe('cell formatting cost', () => {
     it('builds no Intl.NumberFormat per number or percent cell', () => {
         const number = col({ paramType: 'Int', metadata: { 'display-format': 'number' } });
         const percent = col({ paramType: 'Float', metadata: { 'display-format': 'percent' } });
-        columnFormatter(number);
-        columnFormatter(percent);
+        // The shared formatter (@bifrostql/react formatNumberForDisplay) builds
+        // each option set once, on first use: warm both, then count.
+        formatColumnValue(1, number);
+        formatColumnValue(0.5, percent);
         const ctor = vi.spyOn(Intl, 'NumberFormat');
 
         for (let i = 0; i < 50; i++) {

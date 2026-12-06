@@ -8,6 +8,7 @@ import type { FormDefinition, FormSubform } from '../lib/form-definition';
 import { childFilterPlan, childPrefill } from '../lib/form-subform';
 import { assertGraphQlName } from '../lib/query-builder';
 import { pkFilterFor, rowIdOf } from '../lib/row-id';
+import { formatColumnValue } from '../lib/format-value';
 import { FormRunnerView } from './form-runner';
 import { ConfirmDialog } from './confirm-dialog';
 
@@ -91,8 +92,8 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
         onClose={() => { void closeChildForm(); }}
       />
     </div> : rows.length === 0 ? <p className={classes.notice}>No related records.</p> : subform.mode === 'grid' ? (
-      <table className={classes.table}><thead><tr>{child.columns.map((c) => <th key={c.name} className={classes.cell}>{c.label}</th>)}<th /></tr></thead><tbody>{rows.map((r, index) => <tr key={rowIdOf(r, child, index)}>{child.columns.map((c) => <td key={c.name} className={classes.cell}>{String(r[c.name] ?? '')}</td>)}<td><button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></td></tr>)}</tbody></table>
-    ) : <div>{rows.map((r, index) => <article key={rowIdOf(r, child, index)} className={classes.card}>{child.columns.map((c) => <div key={c.name}><strong>{c.label}: </strong>{String(r[c.name] ?? '')}</div>)}<button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></article>)}</div>}
+      <table className={classes.table}><thead><tr>{child.columns.map((c) => <th key={c.name} className={classes.cell}>{c.label}</th>)}<th /></tr></thead><tbody>{rows.map((r, index) => <tr key={rowIdOf(r, child, index)}>{child.columns.map((c) => <td key={c.name} className={classes.cell}>{formatColumnValue(r[c.name], c)}</td>)}<td><button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></td></tr>)}</tbody></table>
+    ) : <div>{rows.map((r, index) => <article key={rowIdOf(r, child, index)} className={classes.card}>{child.columns.map((c) => <div key={c.name}><strong>{c.label}: </strong>{formatColumnValue(r[c.name], c)}</div>)}<button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></article>)}</div>}
     <ConfirmDialog
       open={pendingDelete !== null}
       onOpenChange={(open) => { if (!open) setPendingDelete(null); }}

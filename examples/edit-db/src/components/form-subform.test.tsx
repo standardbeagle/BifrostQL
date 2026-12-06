@@ -30,6 +30,17 @@ function wrapper(fetcher: GraphQLFetcher) {
 }
 
 describe('FormSubformPanel', () => {
+  // 98d864e9's sibling: the subform grid printed the stored text ("5000.0000")
+  // where the main grid shows 5,000.00.
+  it('shows a money column the way the grid does', async () => {
+    const priced = table('order_lines', [...child.columns, column('price', { paramType: 'Decimal', dbType: 'money' })], child.primaryKeys);
+    const query = vi.fn(async () => ({ order_lines: { data: [{ tenant_id: 7, order_id: 42, line_no: 1, qty: 3, price: '5000.0000' }] } }));
+    render(createElement(FormSubformPanel, { parent, child: priced, subform, row: { tenant_id: 7, order_id: 42 } }), { wrapper: wrapper({ query: query as GraphQLFetcher['query'] }) });
+    const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(5000);
+    expect(await screen.findByText(money)).toBeInTheDocument();
+    expect(screen.queryByText('5000.0000')).not.toBeInTheDocument();
+  });
+
   it('creates and edits child rows through FormRunnerView with every composite FK prefilled and hidden', async () => {
     const inserted: Record<string, unknown>[] = [];
     const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {

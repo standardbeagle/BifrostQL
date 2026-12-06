@@ -4,7 +4,10 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart,
 import { buildChartAggregateQuery, drillFilter, mapChartData, measureKey, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
-import { randomUuid, humanizeTableName } from "@bifrostql/react";
+import { randomUuid, humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
+
+/** Axis ticks and tooltips show measures through the shared number formatter. */
+const showNumber = (value: unknown): string => formatNumberForDisplay(value) ?? String(value);
 
 const palette = ["var(--accent-action)", "var(--accent-success)", "var(--accent-warning)", "var(--text-secondary)"];
 const emptyDefinition = (table: string): ChartDefinition => ({ kind: "bifrost.chart", version: 1, source: { kind: "table", table }, dimensions: [], measures: [{ op: "count" }], chartType: "bar", limit: 100 });
@@ -140,7 +143,7 @@ export function ChartPreview({ type, data, measures, dimensions, onDrill }: { ty
         node={<SankeyNodeShape />}
         link={<SankeyLinkShape onDrillFlow={drillFlow} />}
         margin={{ top: 16, right: 130, bottom: 16, left: 130 }}>
-        <Tooltip />
+        <Tooltip formatter={showNumber} />
       </Sankey>
     </ResponsiveContainer></div>;
   }
@@ -150,7 +153,7 @@ export function ChartPreview({ type, data, measures, dimensions, onDrill }: { ty
   const clickEntry = drillCategory
     ? (entry: { payload?: { category?: unknown }; category?: unknown } | undefined) => drillCategory(entry?.payload?.category ?? entry?.category)
     : undefined;
-  if (type === "pie") return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}><PieChart><Tooltip /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ResponsiveContainer></div>;
+  if (type === "pie") return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}><PieChart><Tooltip formatter={showNumber} /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ResponsiveContainer></div>;
   const Chart = type === "bar" ? BarChart : type === "line" ? LineChart : AreaChart;
-  return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}><Chart data={points}><CartesianGrid stroke="var(--ui-border)" /><XAxis dataKey="category" stroke="var(--text-secondary)" /><YAxis stroke="var(--text-secondary)" /><Tooltip /><Legend />{common.map((s) => type === "bar" ? <Bar key={s.key} dataKey={s.key} fill={s.stroke} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /> : type === "line" ? <Line key={s.key} dataKey={s.key} stroke={s.stroke} /> : <Area key={s.key} dataKey={s.key} stroke={s.stroke} fill={s.stroke} />)}</Chart></ResponsiveContainer></div>;
+  return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}><Chart data={points}><CartesianGrid stroke="var(--ui-border)" /><XAxis dataKey="category" stroke="var(--text-secondary)" /><YAxis stroke="var(--text-secondary)" tickFormatter={showNumber} /><Tooltip formatter={showNumber} /><Legend />{common.map((s) => type === "bar" ? <Bar key={s.key} dataKey={s.key} fill={s.stroke} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /> : type === "line" ? <Line key={s.key} dataKey={s.key} stroke={s.stroke} /> : <Area key={s.key} dataKey={s.key} stroke={s.stroke} fill={s.stroke} />)}</Chart></ResponsiveContainer></div>;
 }

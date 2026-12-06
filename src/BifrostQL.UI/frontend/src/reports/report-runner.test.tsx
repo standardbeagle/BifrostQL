@@ -78,6 +78,25 @@ describe('runReport', () => {
     expect(screen.getByText('owner: c subtotal _sum.amount: 11')).toBeTruthy();
   });
 
+  // 98d864e9's sibling: money arrives as decimal text padded to the scale;
+  // detail cells and subtotals read like the grid, and keys stay as stored.
+  it('shows money cells and totals through the shared number formatter, keys as they are', async () => {
+    const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {
+      if (text.includes('ordersAggregate')) return {
+        band0: [{ region: 'east', _sum: { amount: '5000.0000' } }],
+        band1: [{ region: 'east', owner: '1151', _sum: { amount: '5000.0000' } }],
+        grand: [{ _sum: { amount: '5000.0000' } }],
+      };
+      return { orders: { total: 1, data: variables?.offset === 0 ? [{ region: 'east', owner: '1151', amount: '5000.0000' }] : [] } };
+    });
+    render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
+    const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(5000);
+    await waitFor(() => expect(screen.getByText(`region: east subtotal _sum.amount: ${money}`)).toBeTruthy());
+    expect(screen.getByText(money, { selector: 'td' })).toBeTruthy();
+    expect(screen.getByText('1151', { selector: 'td' })).toBeTruthy();
+    expect(screen.queryByText('5000.0000')).toBeNull();
+  });
+
   it('renders configured header and footer title, timestamp, and page-number fields', async () => {
     const query = vi.fn(async (text: string) => {
       if (text.includes('ordersAggregate')) return {

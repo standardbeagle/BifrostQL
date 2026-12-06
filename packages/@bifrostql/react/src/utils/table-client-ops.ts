@@ -15,6 +15,7 @@ import type {
   GroupRow,
 } from '../hooks/use-bifrost-table.types';
 import { readField, readGroupField } from './field-path';
+import { formatNumberForDisplay } from './number-display';
 
 export const DEFAULT_COLUMN_WIDTH = 150;
 
@@ -448,30 +449,20 @@ export function formatAggregateValue(
 ): string | null {
   if (!format) return null;
   if (typeof format === 'function') return format(value);
-  // An exact aggregate (or cell) is canonical decimal text. Intl formats that
-  // string itself, so no digit is rounded through a double.
-  const formattable: number | Intl.StringNumericLiteral | null =
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string' && CANONICAL_DECIMAL.test(value)
-        ? (value as Intl.StringNumericLiteral)
-        : null;
-  if (formattable === null) return String(value ?? '');
-  switch (format) {
-    case 'currency':
-      return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
-      }).format(formattable);
-    case 'percentage':
-      return new Intl.NumberFormat(undefined, {
-        style: 'percent',
-        minimumFractionDigits: 1,
-        maximumFractionDigits: 1,
-      }).format(formattable);
-    case 'number':
-      return new Intl.NumberFormat(undefined).format(formattable);
-  }
+  // An exact aggregate (or cell) is canonical decimal text; the shared
+  // formatter formats that string itself, so no digit is rounded through a double.
+  const style =
+    format === 'currency'
+      ? 'currency'
+      : format === 'percentage'
+        ? 'percent'
+        : 'number';
+  return (
+    formatNumberForDisplay(value, {
+      style,
+      ...(style === 'percent' ? { scale: 1 } : {}),
+    }) ?? String(value ?? '')
+  );
 }
 
 export function computeAggregateForRows(

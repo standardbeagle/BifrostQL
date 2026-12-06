@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { exactNumericScale, formatNumberForDisplay } from '@bifrostql/react';
 import { Check, X } from 'lucide-react';
 import { EmptyValue } from '../components/empty-value';
 import type { Column } from '../types/schema';
@@ -170,46 +171,21 @@ export function enumLabelFor(value: unknown, column: Column): string | null {
     return enumLabelMap(column)?.get(String(value)) ?? null;
 }
 
-// Intl formatters are expensive to construct (hundreds of µs) and cheap to call, so
-// every one a cell uses is built once here.
-const numberFmt = new Intl.NumberFormat(undefined);
-const DECIMAL_TEXT = /^-?\d+(?:\.\d+)?$/;
-const percentFmt = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
-
 /** Renders one cell value of a column. Built once per column by {@link columnFormatter}. */
 export type CellFormatter = (value: unknown) => ReactNode;
 
-/** Exact numeric types (`money`, `decimal(10,4)`, …): the base name, lower-cased, without its arguments. */
-function exactNumericKind(column: Column): 'money' | 'decimal' | null {
-    const db = baseType(column).db.replace(/\(.*$/, '').trim();
-    if (db === 'money' || db === 'smallmoney') return 'money';
-    if (db === 'decimal' || db === 'numeric' || db === 'dec') return 'decimal';
-    return null;
-}
-
 /**
- * Display for an exact numeric column with no `display-format`: grouped digits
- * and a fraction no longer than it needs to be. The database pads every value
- * to the declared scale (`money` is `decimal(19,4)`, so 5000 arrives as
- * `5000.0000`); the cell shows `5,000.00`. Up to two places always show (one
- * fewer when the scale is smaller), so prices keep their cents; digits
- * past that show only when they are not zero, so no value is rounded. The exact
- * value is the hover text. `display-format: raw` shows the stored text instead.
+ * Display for an exact numeric column (`money`, `decimal(10,4)`, …) with no
+ * `display-format`, through `@bifrostql/react`'s shared number formatter: the
+ * database pads every value to the declared scale (`money` is
+ * `decimal(19,4)`, so 5000 arrives as `5000.0000`); the cell shows `5,000.00`.
+ * The exact value is the hover text. `display-format: raw` shows the stored
+ * text instead.
  */
-function exactNumericFormatter(column: Column, kind: 'money' | 'decimal'): (value: unknown) => ReactNode {
-    const scale = kind === 'money' ? 4 : (typeof column.scale === 'number' && column.scale >= 0 ? column.scale : 20);
-    const display = new Intl.NumberFormat(undefined, {
-        minimumFractionDigits: Math.min(scale, 2),
-        maximumFractionDigits: Math.min(scale, 20),
-    });
+function exactNumericFormatter(scale: number): (value: unknown) => ReactNode {
     return (value) => {
-        if (typeof value === 'string' && DECIMAL_TEXT.test(value)) {
-            return <span title={value}>{display.format(value as Intl.StringNumericLiteral)}</span>;
-        }
-        if (typeof value === 'number' && Number.isFinite(value)) {
-            return <span title={String(value)}>{display.format(value)}</span>;
-        }
-        return String(value);
+        const text = formatNumberForDisplay(value, { scale });
+        return text === null ? String(value) : <span title={String(value)}>{text}</span>;
     };
 }
 
@@ -240,17 +216,14 @@ function formatterFor(fmt: DisplayFormat | null): (value: unknown) => ReactNode 
             };
         case 'number':
         case 'percent': {
-            const display = fmt === 'percent' ? percentFmt : numberFmt;
+            const style = fmt;
             return (value) => {
-                // The server sends BigInt and Decimal as decimal strings. Intl
-                // formats a numeric string exactly; through Number() a value past
-                // 15–17 significant digits would display different digits.
-                if (typeof value === 'string' && DECIMAL_TEXT.test(value)) {
-                    return <span title={value}>{display.format(value as Intl.StringNumericLiteral)}</span>;
-                }
-                const num = typeof value === 'number' ? value : Number(value);
-                if (isNaN(num)) return String(value);
-                return <span title={String(value)}>{display.format(num)}</span>;
+                // The server sends BigInt and Decimal as decimal strings; the
+                // shared formatter formats them exactly, never through Number().
+                // Other text ("1e3", " 12 ") is read as a JS number, as before.
+                const text = formatNumberForDisplay(value, { style })
+                    ?? (typeof value === 'string' ? formatNumberForDisplay(Number(value), { style }) : null);
+                return text === null ? String(value) : <span title={String(value)}>{text}</span>;
             };
         }
         default:
@@ -280,11 +253,11 @@ function compileColumnFormatter(column: Column, formatKey: string | undefined): 
     const displayFormat = resolveDisplayFormat(column, formatKey);
     // With no explicit format, a boolean column renders as a glyph and an exact
     // numeric one without the database's scale padding.
-    const numericKind = displayFormat === null ? exactNumericKind(column) : null;
+    const numericScale = displayFormat === null ? exactNumericScale(baseType(column).db, column.scale) : null;
     const format = displayFormat === null && baseType(column).param === 'boolean'
         ? formatBoolean
-        : numericKind
-            ? exactNumericFormatter(column, numericKind)
+        : numericScale !== null
+            ? exactNumericFormatter(numericScale)
             : formatterFor(displayFormat);
     return (value) => {
         if (value === null || value === undefined) return <EmptyValue kind="null" />;

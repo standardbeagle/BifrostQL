@@ -5,7 +5,7 @@ import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource, type NamedTable } from "../lib/visual-filter";
 import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
-import { randomUuid, humanizeTableName } from "@bifrostql/react";
+import { randomUuid, humanizeTableName, formatCellForDisplay, formatNumberForDisplay } from "@bifrostql/react";
 
 type Table = NamedTable;
 const empty = (table = ""): PivotDefinition => ({ kind: "bifrost.pivot", version: 1, source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "", aggregate: "count" });
@@ -121,5 +121,5 @@ function ValueWell({ fields, value, aggregate, onColumn, onAggregate }: { fields
 }
 
 export function PivotGrid({ result }: { result: PivotPayload }) {
-  return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{result.pivotColumn}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{key}</th>)}{result.columns.map((column) => <th key={column}>{displayPivotColumn(column)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key}>{row[key] == null ? "" : String(row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{result.pivotColumn}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{key}</th>)}{result.columns.map((column) => <th key={column}>{displayPivotColumn(column)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key}>{formatCellForDisplay(row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : formatNumberForDisplay(row.cells[column]) ?? String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
 }

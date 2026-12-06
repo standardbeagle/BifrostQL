@@ -131,6 +131,24 @@ export function nameSplitHits(code: string): Hit[] {
     return hits;
 }
 
+/** The shared number formatter: its one constructor call is the whole allowance. */
+const NUMBER_ALLOW: Record<string, { count: number; why: string }> = {
+    'packages/@bifrostql/react/src/utils/number-display.ts': {
+        count: 1,
+        why: 'The one number display formatter, cached per option set.',
+    },
+};
+
+const NUMBER_FORMAT_CALL = /\bIntl\s*\.\s*NumberFormat\s*\(/g;
+
+/** `Intl.NumberFormat(...)` constructions (with or without `new`) in comment-stripped code. */
+export function numberFormatHits(code: string): Hit[] {
+    return [...code.matchAll(NUMBER_FORMAT_CALL)].map((m) => ({
+        line: code.slice(0, m.index).split('\n').length,
+        text: m[0],
+    }));
+}
+
 function walk(dir: string, files: string[] = []): string[] {
     for (const entry of readdirSync(dir)) {
         if (entry === 'node_modules' || entry.startsWith('.')) continue;
@@ -172,8 +190,28 @@ describe('display-name hygiene', () => {
             );
     });
 
+    it('builds no Intl.NumberFormat outside @bifrostql/react number-display.ts', () => {
+        const problems: string[] = [];
+        for (const { rel, code } of SOURCE_FILES) {
+            const hits = numberFormatHits(code);
+            const allowed = NUMBER_ALLOW[rel];
+            if (allowed) {
+                if (hits.length !== allowed.count)
+                    problems.push(`  ${rel}: ${hits.length} hit(s), allowlisted ${allowed.count}`);
+                continue;
+            }
+            for (const h of hits) problems.push(`  ${rel}:${h.line}\n    ${h.text}`);
+        }
+        if (problems.length > 0)
+            throw new Error(
+                'Found a number formatter outside @bifrostql/react. Display numbers with ' +
+                    'formatNumberForDisplay / formatCellForDisplay from @bifrostql/react, so money and ' +
+                    'decimals read the same on every screen (exports stay raw).\n' + problems.join('\n'),
+            );
+    });
+
     it('anchors the allowlist on a positive hit count in a file that exists', () => {
-        for (const [file, allowed] of Object.entries(ALLOW)) {
+        for (const [file, allowed] of [...Object.entries(ALLOW), ...Object.entries(NUMBER_ALLOW)]) {
             expect(SOURCE_FILES.some((f) => f.rel === file), file).toBe(true);
             expect(allowed.count).toBeGreaterThan(0);
         }
@@ -200,6 +238,25 @@ describe('display-name hygiene', () => {
             ['underscore to nothing', `x.replace(/_/g, '')`],
             ['a key normalised with spaces', `k.trim().toLowerCase().replace(/[_-]+/g, ' ')`],
             ['image mime', `m.replace('image/', '')`],
+        ])('ignores %s', (_, src) => {
+            expect(scan(src)).toHaveLength(0);
+        });
+    });
+
+    describe('the number pattern', () => {
+        const scan = (src: string) => numberFormatHits(stripComments(src));
+        it.each([
+            ['new', `const f = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });`],
+            ['no new', `Intl.NumberFormat('en').format(x)`],
+            ['wrapped', `new Intl\n  .NumberFormat(\n undefined)`],
+            ['after a // literal', `const u = '//'; const f = new Intl.NumberFormat();`],
+        ])('catches %s', (_, src) => {
+            expect(scan(src)).toHaveLength(1);
+        });
+        it.each([
+            ['a type', `const m = new Map<string, Intl.NumberFormat>();`],
+            ['an options type', `const o: Intl.NumberFormatOptions = {};`],
+            ['a comment', `// new Intl.NumberFormat()`],
         ])('ignores %s', (_, src) => {
             expect(scan(src)).toHaveLength(0);
         });

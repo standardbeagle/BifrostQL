@@ -23,6 +23,16 @@ describe("PivotPane", () => {
     expect(calls.every((query) => !query.includes("Aggregate"))).toBe(true);
   });
 
+  // 98d864e9's sibling: a sum over a money column arrives as decimal text padded
+  // to the scale ("5000.0000"); the cell reads like the grid, not the wire.
+  it("shows money sums through the shared number formatter", async () => {
+    const money = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1"], rows: [{ region: "north", cells: { Q1: "5000.0000" } }] } };
+    render(<PivotPane fetcher={fetcher(money as never) as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    const shown = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(5000);
+    expect(await screen.findByText(shown)).toBeTruthy();
+    expect(screen.queryByText("5000.0000")).toBeNull();
+  });
+
   it("debounces one server re-query when a field moves between wells", async () => {
     vi.useFakeTimers(); const live = fetcher();
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);

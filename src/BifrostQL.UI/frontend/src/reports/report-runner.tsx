@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
+import { formatCellForDisplay, formatNumberForDisplay } from '@bifrostql/react';
 import { parseReportDefinition, reportTotalKey, type ReportDefinition, type ReportTotal } from './report-definition';
 
 export interface ReportData {
@@ -211,16 +212,16 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
     const values = data.bandTotals[depth]?.get(groupKey(row, depth));
     // A group the server's group window cut off has no aggregate row: say so
     // rather than print a subtotal line with no numbers.
-    const text = values ? Object.entries(values).map(([key, value]) => `${key}: ${String(value ?? '')}`).join(' ') : 'unavailable (server group limit reached)';
-    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{band.column}: {String(row[band.column] ?? '')} subtotal {text}</th></tr>;
+    const text = values ? Object.entries(values).map(([key, value]) => `${key}: ${formatNumberForDisplay(value) ?? String(value ?? '')}`).join(' ') : 'unavailable (server group limit reached)';
+    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{band.column}: {formatCellForDisplay(row[band.column])} subtotal {text}</th></tr>;
   };
   const body: ReactNode[] = [];
   let previous: Record<string, unknown> | null = null;
   for (const [index, row] of data.rows.entries()) {
     const changed = previous ? bands.findIndex((band) => row[band.column] !== previous![band.column]) : 0;
     if (previous && changed >= 0) for (let depth = bands.length - 1; depth >= changed; depth--) body.push(subtotal(previous, depth));
-    if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{bands[depth].column}: {String(row[bands[depth].column] ?? '')}</th></tr>);
-    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{String(row[column.column] ?? '')}</td>)}</tr>);
+    if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{bands[depth].column}: {formatCellForDisplay(row[bands[depth].column])}</th></tr>);
+    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{formatCellForDisplay(row[column.column])}</td>)}</tr>);
     previous = row;
   }
   if (previous) for (let depth = bands.length - 1; depth >= 0; depth--) body.push(subtotal(previous, depth));
@@ -229,6 +230,6 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
     <table><thead><tr>{definition.columns.map((column) => <th key={column.column}>{column.label ?? column.column}</th>)}</tr></thead><tbody>
       {body}
     </tbody></table>
-    <footer className="bifrost-report__page-footer"><ReportPageFields fields={definition.pageFooter} now={now} />{data.truncated && <span className="bifrost-report__truncated">Showing the first {data.rows.length} rows (row cap reached).</span>}{Object.entries(data.grandTotals).map(([key, value]) => <span key={key}>{key}: {String(value ?? '')} </span>)}</footer>
+    <footer className="bifrost-report__page-footer"><ReportPageFields fields={definition.pageFooter} now={now} />{data.truncated && <span className="bifrost-report__truncated">Showing the first {data.rows.length} rows (row cap reached).</span>}{Object.entries(data.grandTotals).map(([key, value]) => <span key={key}>{key}: {formatNumberForDisplay(value) ?? String(value ?? '')} </span>)}</footer>
   </section>;
 }

@@ -9,7 +9,7 @@ import { assertDashboardName, blankDashboard, type CountTileConfig, type Dashboa
 import { openChart } from "../charts/chart-store";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
 import "./dashboard.css";
-import { randomUuid, humanizeTableName } from "@bifrostql/react";
+import { randomUuid, humanizeTableName, formatCellForDisplay, formatNumberForDisplay } from "@bifrostql/react";
 
 type ResolvedTile = { kind: "chart"; config: ChartDefinition } | { kind: "count"; config: CountTileConfig } | { kind: "table"; config: TableTileConfig } | { error: string } | { pending: string };
 type SchemaTable = NamedTable;
@@ -180,7 +180,7 @@ function CountTile({ fetcher, config, refreshSeconds }: { fetcher: GraphQLFetche
   const request = useMemo(() => () => { assertDashboardName(config.table, "table"); if (config.filter && !config.filterType) throw new Error("Count filter is missing its schema-derived type."); if (config.filterType) assertDashboardName(config.filterType, "filter type"); const declaration = config.filter ? `($filter: ${config.filterType})` : ""; const argument = config.filter ? "(filter: $filter)" : ""; return fetcher.query<Record<string, Array<{ _count?: number }>>>(`query DashboardCount${declaration} { ${config.table}Aggregate${argument} { _count } }`, config.filter ? { filter: config.filter } : {}).then((data) => Number(data[`${config.table}Aggregate`]?.[0]?._count ?? 0)); }, [fetcher, config]);
   const { value, error } = useTileRequest<number>(request, refreshSeconds);
   if (error) return <p className="bifrost-dashboard-error" role="alert">Count failed: {error}</p>;
-  return <div className="bifrost-dashboard-count-card"><p className="bifrost-dashboard-count" aria-label={config.label ?? humanizeTableName(config.table)}>{value ?? "…"}</p>{config.label && <p className="bifrost-dashboard-count__label">{config.label}</p>}</div>;
+  return <div className="bifrost-dashboard-count-card"><p className="bifrost-dashboard-count" aria-label={config.label ?? humanizeTableName(config.table)}>{value == null ? "…" : formatNumberForDisplay(value)}</p>{config.label && <p className="bifrost-dashboard-count__label">{config.label}</p>}</div>;
 }
 
 function TableTile({ fetcher, config, refreshSeconds, onOpenTable }: { fetcher: GraphQLFetcher; config: TableTileConfig; refreshSeconds?: number; onOpenTable?: (table: string) => void }) {
@@ -189,5 +189,5 @@ function TableTile({ fetcher, config, refreshSeconds, onOpenTable }: { fetcher: 
   const { value, error } = useTileRequest<Record<string, unknown>[]>(request, refreshSeconds);
   if (error) return <p className="bifrost-dashboard-error" role="alert">Table failed: {error}</p>;
   if (!value) return <p>Loading table…</p>;
-  return <><table className="bifrost-dashboard-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{value.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column}>{row[column] == null ? "" : String(row[column])}</td>)}</tr>)}</tbody></table>{onOpenTable && <button type="button" onClick={() => onOpenTable(config.table)}>Open full grid</button>}</>;
+  return <><table className="bifrost-dashboard-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{value.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column}>{formatCellForDisplay(row[column])}</td>)}</tr>)}</tbody></table>{onOpenTable && <button type="button" onClick={() => onOpenTable(config.table)}>Open full grid</button>}</>;
 }

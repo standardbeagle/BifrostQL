@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { formatCellForDisplay, formatNumberForDisplay } from '@bifrostql/react';
 import { useFetcher } from '@/common/fetcher';
 import { useEditorQueryKey } from '@/lib/query-keys';
 import type { GridGroupMemberRequest, GroupingRow, GroupingSort } from '@/lib/grid-grouping';
@@ -75,9 +76,9 @@ export function GroupedGridSummary({ label, rows, truncated, loading, error, sum
         {truncated && <p role="note" className="mb-1 text-xs text-muted-foreground">More than {rows.length} groups match. Only the first {rows.length} by {label} are shown and ordered; narrow the filter to see the rest.</p>}
         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 gap-y-1 text-sm">
             {visible.map((row, index) => <div key={`${String(row.value)}-${index}`} className="contents">
-                <button type="button" className="text-left underline-offset-2 hover:underline" aria-expanded={expanded === row} onClick={() => setExpanded(expanded === row ? null : row)}>{row.value === null || row.value === undefined ? '(null)' : String(row.value)}</button>
+                <button type="button" className="text-left underline-offset-2 hover:underline" aria-expanded={expanded === row} onClick={() => setExpanded(expanded === row ? null : row)}>{row.value === null || row.value === undefined ? '(null)' : formatCellForDisplay(row.value)}</button>
                 <span className="tabular-nums text-muted-foreground">{row.count}</span>
-                <span className="tabular-nums text-muted-foreground">{sumLabel ? String(row.sum ?? '—') : ''}</span>
+                <span className="tabular-nums text-muted-foreground">{sumLabel ? (formatNumberForDisplay(row.sum) ?? String(row.sum ?? '—')) : ''}</span>
             </div>)}
             {rows.length === 0 && <span className="text-muted-foreground">No grouped results.</span>}
         </div>

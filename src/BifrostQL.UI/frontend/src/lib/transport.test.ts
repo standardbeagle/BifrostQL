@@ -399,6 +399,25 @@ describe("HttpTransport", () => {
     const result = await t.query("{ broken }");
     expect(result.data).toBeNull();
     expect(result.errors).toEqual(["HTTP 500 Internal Server Error"]);
+    expect(result.status).toBe(500);
+  });
+
+  it("sends the headers the editor's data layer hands it, keeping JSON content type", async () => {
+    let sent: Record<string, string> | undefined;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      sent = init.headers as Record<string, string>;
+      return new Response(JSON.stringify({ data: { ok: 1 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const result = await new HttpTransport("http://localhost:5000/graphql").query(
+      "mutation { x }",
+      undefined,
+      { headers: { "Idempotency-Key": "k-1", "Content-Type": "text/plain" } }
+    );
+
+    expect(sent?.["Idempotency-Key"]).toBe("k-1");
+    expect(sent?.["Content-Type"]).toBe("application/json");
+    expect(result.status).toBeUndefined();
   });
 
   it("reports connected as true and close is a no-op", () => {
@@ -901,6 +920,24 @@ describe("TransportGraphQLFetcher", () => {
       { message: "denied", extensions: { code: "ACCESS_DENIED" } },
       { message: "boom" },
     ]);
+  });
+
+  it("rejects a non-2xx status as a failure with no answer, not a GraphQL answer", async () => {
+    // The editor's data layer reads a rejection carrying `errors` as the server's
+    // answer and forgets the write's Idempotency-Key; a 500 must not look like one,
+    // or the retry of a write that may have applied would mint a new key.
+    const fake = new FakeTransport();
+    fake.next = { data: null, errors: ["HTTP 502 Bad Gateway"], status: 502 };
+
+    const error = await new TransportGraphQLFetcher(fake).query("mutation { x }").then(
+      () => null,
+      (e: unknown) => e as Error & { errors?: unknown }
+    );
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error!.name).toBe("Error");
+    expect(error!.message).toBe("HTTP 502 Bad Gateway");
+    expect(error!.errors).toBeUndefined();
   });
 
   it("routes through whichever transport instance it was given", async () => {

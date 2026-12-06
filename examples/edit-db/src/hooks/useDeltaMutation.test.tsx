@@ -75,7 +75,7 @@ describe('useDeltaMutation', () => {
         await result.current.saveDelta(delta);
 
         expect(query).toHaveBeenCalledTimes(1);
-        expect(query.mock.calls[0][0]).toContain('mutation saveDelta($delta: orders_delta)');
+        expect(query.mock.calls[0][0]).toContain('mutation Delta($delta: orders_delta)');
         expect(query.mock.calls[0][0]).toContain('orders(delta: $delta)');
         expect(query.mock.calls[0][1]).toEqual({ delta });
     });

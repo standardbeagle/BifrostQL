@@ -95,7 +95,7 @@ describe('BulkEditDialog', () => {
         expect(query.mock.calls[0][0]).toContain('GetRowsByPk_orders');
         // Call 2: ONE delta document — every payload echoes required columns, keys
         // stay composite and BigInt-string, the change overlays each row.
-        expect(query.mock.calls[1][0]).toContain('mutation saveDelta($delta: orders_delta)');
+        expect(query.mock.calls[1][0]).toContain('mutation Delta($delta: orders_delta)');
         expect(query.mock.calls[1][1]).toEqual({
             delta: {
                 updated: [

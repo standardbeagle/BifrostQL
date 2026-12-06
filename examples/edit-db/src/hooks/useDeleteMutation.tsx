@@ -1,10 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { useFetcher } from "../common/fetcher";
+import { useBifrostDelta, useBifrostMutation } from "@bifrostql/react";
+import { toEditorError } from "../common/fetcher";
 import { Table } from "../types/schema";
 import type { PkFilter } from "../lib/row-id";
-import { invalidateAfterTableWrite } from "../lib/invalidate";
-import { useEditorCacheScope } from "../lib/query-keys";
 import { useToast } from "./useToast";
 import { assertGraphQlName } from "../lib/query-builder";
 import { coerceForGql } from "../lib/fk";
@@ -38,9 +36,6 @@ function coerceKeyValue(value: unknown, paramType: string | undefined, column: s
 
 export function useDeleteMutation(table: Table): UseDeleteMutationResult {
     assertGraphQlName(table.name, 'delete mutation table name');
-    const fetcher = useFetcher();
-    const queryClient = useQueryClient();
-    const cacheScope = useEditorCacheScope();
     const { toast } = useToast();
 
     const columnParamType = useMemo(() => {
@@ -94,33 +89,20 @@ export function useDeleteMutation(table: Table): UseDeleteMutationResult {
         [table]
     );
 
-    // Multi-key deletes ride the collection-diff document (`delta: { deleted }`):
-    // the SAME one-transaction batch pipeline as `_batch`, but at or above the
-    // table's bulk-batch-threshold the server applies it as ONE set-based
-    // DELETE..JOIN instead of a statement per row.
-    const batchQueryStr = useMemo(() =>
-        `mutation deleteMany($delta: ${table.name}_delta){
-            ${table.name}(delta: $delta)
-        }`,
-        [table]
-    );
-
-    const deleteMutation = useMutation({
-        mutationFn: (detail: PkFilter) => fetcher.query(deleteQueryStr, { detail }),
-        onSuccess: () => {
-            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
-            toast('Row deleted');
-        },
+    // Writes go through `@bifrostql/react`: an `Idempotency-Key` per call (repeated
+    // on a retry of an unanswered call) and invalidation of every data entry in the
+    // editor's cache scope.
+    const deleteMutation = useBifrostMutation<unknown, { detail: PkFilter }>(deleteQueryStr, {
+        invalidateQueries: [table.name],
+        onSuccess: () => toast('Row deleted'),
     });
 
-    const batchMutation = useMutation({
-        mutationFn: (deleted: PkFilter[]) => fetcher.query(batchQueryStr, { delta: { deleted } }),
-        onSuccess: (_data, deleted) => {
-            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
-            const n = deleted.length;
-            toast(`${n} ${n === 1 ? 'row' : 'rows'} deleted`);
-        },
-    });
+    // Multi-key deletes ride the collection-diff document (`delta: { deleted }`,
+    // react's useBifrostDelta): the SAME one-transaction batch pipeline as `_batch`,
+    // but at or above the table's bulk-batch-threshold the server applies it as ONE
+    // set-based DELETE..JOIN instead of a statement per row. Each key is checked
+    // against every primary-key column again before anything is sent.
+    const batchMutation = useBifrostDelta(table.name, { primaryKeys: pkColumns });
 
     const deleteRow = (detail: DeleteInput) => {
         let payload: PkFilter;
@@ -129,7 +111,7 @@ export function useDeleteMutation(table: Table): UseDeleteMutationResult {
         } catch (e) {
             return Promise.reject(e);
         }
-        return deleteMutation.mutateAsync(payload);
+        return deleteMutation.mutateAsync({ detail: payload }).catch((e: unknown) => { throw toEditorError(e); });
     };
 
     const deleteRows = (details: DeleteInput[]) => {
@@ -139,10 +121,17 @@ export function useDeleteMutation(table: Table): UseDeleteMutationResult {
         } catch (e) {
             return Promise.reject(e);
         }
-        return batchMutation.mutateAsync(deleted);
+        return batchMutation.mutateAsync({ deleted }).then(
+            (data) => {
+                const n = deleted.length;
+                toast(`${n} ${n === 1 ? 'row' : 'rows'} deleted`);
+                return data;
+            },
+            (e: unknown) => { throw toEditorError(e); },
+        );
     };
 
-    const error = deleteMutation.error ?? batchMutation.error;
+    const error = toEditorError(deleteMutation.error ?? batchMutation.error);
 
     return {
         deleteRow,

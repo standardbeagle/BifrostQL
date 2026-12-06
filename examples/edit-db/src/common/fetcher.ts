@@ -49,8 +49,8 @@ export interface GraphQLFetcher {
     query<T = unknown>(query: string, variables?: Record<string, unknown>, options?: GraphQLQueryOptions): Promise<T>;
 }
 
-/** A GraphQL answer's error as the editor throws it: react's error, renamed. */
-function toEditorError(error: unknown): unknown {
+/** A GraphQL answer's error as the editor throws it: react's error, renamed. Anything else passes through. */
+export function toEditorError(error: unknown): unknown {
     if (
         error instanceof BifrostGraphQLError &&
         !(error instanceof GraphQLRequestError) &&

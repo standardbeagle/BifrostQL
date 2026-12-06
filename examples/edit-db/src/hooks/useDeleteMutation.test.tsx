@@ -104,7 +104,7 @@ describe('useDeleteMutation', () => {
             expect(query).toHaveBeenCalledTimes(1);
             // Multi-key deletes ride `delta: { deleted }` — the same one-transaction
             // batch pipeline, but eligible for the server's set-based fast path.
-            expect(query.mock.calls[0][0]).toContain('mutation deleteMany($delta: users_delta)');
+            expect(query.mock.calls[0][0]).toContain('mutation Delta($delta: users_delta)');
             const variables = query.mock.calls[0][1];
             expect(variables).toEqual({
                 delta: { deleted: [{ id: 1 }, { id: 2 }, { id: 3 }] },

@@ -1,9 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { useFetcher } from "../common/fetcher";
+import { useBifrostDelta } from "@bifrostql/react";
+import { toEditorError } from "../common/fetcher";
 import { Table } from "../types/schema";
-import { invalidateAfterTableWrite } from "../lib/invalidate";
-import { useEditorCacheScope } from "../lib/query-keys";
 import { useToast } from "./useToast";
 import { assertGraphQlName } from "../lib/query-builder";
 
@@ -32,30 +30,26 @@ export function deltaChangeCount(delta: DeltaDocument): number {
 
 export function useDeltaMutation(table: Table): UseDeltaMutationResult {
     assertGraphQlName(table.name, 'delta mutation table name');
-    const fetcher = useFetcher();
-    const queryClient = useQueryClient();
-    const cacheScope = useEditorCacheScope();
     const { toast } = useToast();
+    const primaryKeys = useMemo(() => table.primaryKeys ?? [], [table]);
 
-    const deltaQueryStr = useMemo(() =>
-        `mutation saveDelta($delta: ${table.name}_delta){
-            ${table.name}(delta: $delta)
-        }`,
-        [table]
-    );
-
-    const deltaMutation = useMutation({
-        mutationFn: (delta: DeltaDocument) => fetcher.query(deltaQueryStr, { delta }),
-        onSuccess: (_data, delta) => {
-            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
-            const n = deltaChangeCount(delta);
-            toast(`${n} ${n === 1 ? 'change' : 'changes'} saved`);
-        },
-    });
+    // `@bifrostql/react`'s delta save: an `Idempotency-Key` per call (repeated on
+    // a retry of an unanswered call), a refusal of an updated or deleted row that
+    // misses a key column before anything is sent, and invalidation of every data
+    // entry in the editor's cache scope.
+    const deltaMutation = useBifrostDelta(table.name, { primaryKeys });
 
     return {
-        saveDelta: (delta: DeltaDocument) => deltaMutation.mutateAsync(delta),
+        saveDelta: (delta: DeltaDocument) =>
+            deltaMutation.mutateAsync(delta).then(
+                (data) => {
+                    const n = deltaChangeCount(delta);
+                    toast(`${n} ${n === 1 ? 'change' : 'changes'} saved`);
+                    return data;
+                },
+                (e: unknown) => { throw toEditorError(e); },
+            ),
         isPending: deltaMutation.isPending,
-        error: deltaMutation.error as Error | null,
+        error: toEditorError(deltaMutation.error) as Error | null,
     };
 }

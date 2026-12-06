@@ -85,12 +85,24 @@ export interface QueryTransportResult {
    * shorter than `errors` means "no code" for the missing entries.
    */
   errorCodes?: string[];
+  /**
+   * The HTTP status when it was not 2xx (HTTP transport only). The request
+   * then got no GraphQL answer: `errors` holds the status line only.
+   */
+  status?: number;
 }
 
 /** Per-request options common to every transport. */
 export interface QueryTransportOptions {
   /** Aborts the request when fired (superseded/unmounted queries). */
   signal?: AbortSignal;
+  /**
+   * Headers the editor's data layer adds to the request, such as a write's
+   * `Idempotency-Key`. The HTTP transport sends them; the binary transport has
+   * no header field and drops them (a Mutation frame is never replayed on
+   * reconnect, so an interrupted write is not resent).
+   */
+  headers?: Record<string, string>;
 }
 
 /**
@@ -323,7 +335,7 @@ export class HttpTransport implements QueryTransport {
   ): Promise<QueryTransportResult> {
     const response = await fetch(this.url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...options?.headers, "Content-Type": "application/json" },
       body: JSON.stringify({ query: text, variables }),
       signal: options?.signal,
     });
@@ -335,6 +347,7 @@ export class HttpTransport implements QueryTransport {
       return {
         data: null,
         errors: [`HTTP ${response.status} ${response.statusText}`],
+        status: response.status,
       };
     }
 

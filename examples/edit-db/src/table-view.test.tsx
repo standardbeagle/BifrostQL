@@ -13,7 +13,13 @@ vi.mock('./components/data-table', () => ({
 vi.mock('./data-edit', () => ({ DataEditDialog: () => null }));
 
 const fetcherQuery = vi.fn();
-vi.mock('./common/fetcher', () => ({ useFetcher: () => ({ query: fetcherQuery }) }));
+// Partial mock: the editor's write hooks run on @bifrostql/react, whose
+// BifrostProvider (FetcherProvider below) routes them through the same mock.
+vi.mock('./common/fetcher', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./common/fetcher')>()),
+  useFetcher: () => ({ query: fetcherQuery }),
+}));
+import { FetcherProvider, type GraphQLFetcher } from './common/fetcher';
 
 // Controlled useDataTable: rows come from the mutable module-level `mockRows`
 // (so a test can simulate a background refetch reordering/removing rows), and
@@ -97,7 +103,7 @@ function ui() {
 
 function renderGrid() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(<QueryClientProvider client={client}>{ui()}</QueryClientProvider>);
+    return render(<QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>{ui()}</FetcherProvider></QueryClientProvider>);
 }
 
 async function openPanelAtIndex(index: number, column = 'doc') {
@@ -133,7 +139,7 @@ describe('TableView content panel row identity (PK snapshot)', () => {
 
         // Background refetch reorders the page: index 0 is now row B.
         mockRows = [rowB, rowA];
-        rerender(<QueryClientProvider client={new QueryClient()}>{ui()}</QueryClientProvider>);
+        rerender(<QueryClientProvider client={new QueryClient()}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>{ui()}</FetcherProvider></QueryClientProvider>);
 
         // The panel follows the PK, not the index — still row A.
         expect(screen.getByText('hello A')).toBeInTheDocument();
@@ -185,7 +191,7 @@ describe('TableView content panel row identity (PK snapshot)', () => {
 
         // Refetch drops row A entirely (deleted / filtered away).
         mockRows = [rowB];
-        rerender(<QueryClientProvider client={new QueryClient()}>{ui()}</QueryClientProvider>);
+        rerender(<QueryClientProvider client={new QueryClient()}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>{ui()}</FetcherProvider></QueryClientProvider>);
 
         await waitFor(() => expect(screen.queryByText('hello A')).not.toBeInTheDocument());
         // And it must not silently re-point at row B.
@@ -202,7 +208,7 @@ describe('TableView content panel row identity (PK snapshot)', () => {
 
         // Row A moves from index 0 to index 1 — same row, new position.
         mockRows = [rowB, rowA];
-        rerender(<QueryClientProvider client={new QueryClient()}>{ui()}</QueryClientProvider>);
+        rerender(<QueryClientProvider client={new QueryClient()}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>{ui()}</FetcherProvider></QueryClientProvider>);
 
         // The editor (and the unsaved text) survives the move.
         expect(screen.getByRole('textbox')).toHaveValue('in-progress edit');

@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { useTableMutation } from './useTableMutation';
-import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
+import { FetcherProvider, GraphQLRequestError, type GraphQLFetcher } from '../common/fetcher';
 import { editorQueryKey, FETCHER_CACHE_SCOPE, type EditorQueryFamily } from '../lib/query-keys';
 import { GET_DB_SCHEMA } from '../common/schema-queries';
 import type { Column, Table } from '../types/schema';
@@ -441,6 +441,51 @@ describe('useTableMutation', () => {
             });
             for (const name of rowKeys) expect(queryClient.getQueryState(keys[name])?.isInvalidated, name).toBe(true);
             expect(queryClient.getQueryState(keys.schema)?.isInvalidated).toBe(false);
+        });
+    });
+
+    describe('idempotency key (a retried save applies once)', () => {
+        const idCol = col('id', 'Int!', true);
+        const nameCol = col('name', 'String');
+        const users = tbl('users', ['id'], [idCol, nameCol]);
+        const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+        function sentKeys(query: ReturnType<typeof createHarness>['query']): (string | undefined)[] {
+            return query.mock.calls.map(
+                (call) => ((call as unknown[])[2] as { headers?: Record<string, string> } | undefined)?.headers?.['Idempotency-Key'],
+            );
+        }
+
+        it('repeats the key when the save is retried after a call that got no answer, and mints a new one after', async () => {
+            const { query, wrapper } = createHarness();
+            query.mockRejectedValueOnce(new Error('network down'));
+            const { result } = renderHook(() => useTableMutation(users, editCols(nameCol), [idCol], '1'), { wrapper });
+
+            await expect(result.current.update({ name: 'Ada' })).rejects.toThrow('network down');
+            await result.current.update({ name: 'Ada' });
+            await result.current.update({ name: 'Ada B' });
+
+            const [first, retry, next] = sentKeys(query);
+            expect(first).toMatch(UUID);
+            expect(retry).toBe(first);
+            expect(next).toMatch(UUID);
+            expect(next).not.toBe(first);
+        });
+
+        it('mints a new key after the server answered with errors (nothing applied unseen)', async () => {
+            const { query, wrapper } = createHarness();
+            query.mockRejectedValueOnce(Object.assign(new Error('conflict'), { errors: [{ message: 'conflict', extensions: { code: 'CONFLICT' } }] }));
+            const { result } = renderHook(() => useTableMutation(users, editCols(nameCol), [idCol], '1'), { wrapper });
+
+            const error = await result.current.update({ name: 'Ada' }).catch((e: unknown) => e);
+            await result.current.update({ name: 'Ada' });
+
+            expect(error).toBeInstanceOf(GraphQLRequestError);
+            expect((error as GraphQLRequestError).code).toBe('CONFLICT');
+            const [first, second] = sentKeys(query);
+            expect(first).toMatch(UUID);
+            expect(second).toMatch(UUID);
+            expect(second).not.toBe(first);
         });
     });
 });

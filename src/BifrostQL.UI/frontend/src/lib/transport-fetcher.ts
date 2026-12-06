@@ -31,13 +31,9 @@ import type { QueryTransport, QueryTransportOptions } from "./transport";
  * flipped, and it used to — this adapter threw a bare `Error` carrying only a
  * joined string, so `errors` and any partial `data` vanished on the binary path.
  *
- * The editor's class itself cannot be reused: `@standardbeagle/edit-db` does
- * not re-export `GraphQLRequestError` from its package root, and its `exports`
- * map exposes only `.` and `./style.css`, so there is no importable path to it.
- * That leaves structural parity — enough for `name` checks and for reading
- * `errors`/`data`, but NOT for `instanceof`. Re-exporting the class from
- * edit-db's index would close that last gap; the two client stacks are
- * deliberately separate (see AGENTS.md), so this stops short of merging them.
+ * The editor reads a rejection that carries an `errors` list as the server's
+ * GraphQL answer (and rethrows it as its own `GraphQLRequestError`, a
+ * `BifrostGraphQLError`), so structural parity is all this class needs.
  *
  * Each error carries its GraphQL code as `extensions.code`, as the editor's
  * HTTP fetcher's errors do, on either transport: the binary wire sends the
@@ -63,9 +59,8 @@ export class GraphQLRequestError extends Error {
 export class TransportGraphQLFetcher implements GraphQLFetcher {
   constructor(private readonly transport: QueryTransport) {}
 
-  // `options` is structurally the package's GraphQLQueryOptions ({ signal? });
-  // that type isn't re-exported from the package root, so we reuse the
-  // transport's own option shape — the two are interchangeable.
+  // `options` is structurally the package's GraphQLQueryOptions ({ signal?,
+  // headers? }); the transport's own option shape is the same.
   async query<T = unknown>(
     query: string,
     variables?: Record<string, unknown>,
@@ -73,11 +68,17 @@ export class TransportGraphQLFetcher implements GraphQLFetcher {
   ): Promise<T> {
     // Forward the abort signal so superseded binary/HTTP requests are cancelled
     // rather than left to run to completion (or to the request timeout).
-    const { data, errors, errorCodes } = await this.transport.query(
+    const { data, errors, errorCodes, status } = await this.transport.query(
       query,
       variables,
       options
     );
+    if (status !== undefined) {
+      // A non-2xx status is no GraphQL answer: reject with a plain Error, so the
+      // editor's data layer treats the write as possibly applied and repeats its
+      // Idempotency-Key on the retry instead of minting a new one.
+      throw new Error((errors ?? []).join("; ") || `HTTP ${status}`);
+    }
     if ((errors ?? []).length > 0) {
       // The Editor's hooks rely on the fetcher rejecting so react-query can
       // surface the failure. Carry the structured errors and any partial data

@@ -1,10 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
-import { useFetcher } from "../common/fetcher";
+import { useBifrostMutation } from "@bifrostql/react";
+import { toEditorError } from "../common/fetcher";
 import { Table, Column } from "../types/schema";
 import { parsePkRoute } from "../lib/row-id";
-import { invalidateAfterTableWrite } from "../lib/invalidate";
-import { useEditorCacheScope } from "../lib/query-keys";
 import { useToast } from "./useToast";
 import { assertGraphQlName } from "../lib/query-builder";
 import { validateRowValues } from "../lib/field-validation";
@@ -25,9 +23,6 @@ export function useTableMutation(
     editId?: string
 ): UseTableMutationResult {
     assertGraphQlName(table.name, 'table mutation table name');
-    const fetcher = useFetcher();
-    const queryClient = useQueryClient();
-    const cacheScope = useEditorCacheScope();
     const { toast } = useToast();
     const isInsert = editId === undefined || editId === '';
 
@@ -45,20 +40,19 @@ export function useTableMutation(
         [table]
     );
 
-    const updateMutation = useMutation({
-        mutationFn: (detail: Record<string, unknown>) => fetcher.query(updateQueryStr, { detail }),
-        onSuccess: () => {
-            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
-            toast(`${table.label ?? table.name} saved`);
-        },
+    // `@bifrostql/react` sends each write with an `Idempotency-Key`; a save retried
+    // after a call that got no answer (the request failed, the status was not 2xx)
+    // repeats it, so a server recording operation ids applies the save once. A
+    // write invalidates every data entry in the editor's cache scope (react's rule
+    // for a table name; see lib/invalidate.ts for why).
+    const updateMutation = useBifrostMutation<unknown, { detail: Record<string, unknown> }>(updateQueryStr, {
+        invalidateQueries: [table.name],
+        onSuccess: () => toast(`${table.label ?? table.name} saved`),
     });
 
-    const insertMutation = useMutation({
-        mutationFn: (detail: Record<string, unknown>) => fetcher.query(insertQueryStr, { detail }),
-        onSuccess: () => {
-            invalidateAfterTableWrite(queryClient, cacheScope, table.name);
-            toast(`${table.label ?? table.name} created`);
-        },
+    const insertMutation = useBifrostMutation<unknown, { detail: Record<string, unknown> }>(insertQueryStr, {
+        invalidateQueries: [table.name],
+        onSuccess: () => toast(`${table.label ?? table.name} created`),
     });
 
     const pkFilter = useMemo(() => {
@@ -80,8 +74,16 @@ export function useTableMutation(
     }, []);
 
     // mutateAsync is stable across renders; the mutation result objects are not.
-    const updateAsync = updateMutation.mutateAsync;
-    const insertAsync = insertMutation.mutateAsync;
+    const updateSend = updateMutation.mutateAsync;
+    const insertSend = insertMutation.mutateAsync;
+    const updateAsync = useCallback(
+        (detail: Record<string, unknown>) => updateSend({ detail }).catch((e: unknown) => { throw toEditorError(e); }),
+        [updateSend],
+    );
+    const insertAsync = useCallback(
+        (detail: Record<string, unknown>) => insertSend({ detail }).catch((e: unknown) => { throw toEditorError(e); }),
+        [insertSend],
+    );
 
     // Stable for unchanged inputs, so memoized consumers of a save handler built
     // on these do not re-render on every parent render.
@@ -128,7 +130,7 @@ export function useTableMutation(
 
     // Pre-flight first: it is the reason no request was sent, so it describes the
     // current attempt while the react-query errors may still hold a previous one.
-    const error = preflightError ?? updateMutation.error ?? insertMutation.error;
+    const error = preflightError ?? toEditorError(updateMutation.error ?? insertMutation.error);
 
     return {
         update,

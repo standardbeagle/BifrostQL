@@ -13,7 +13,13 @@ const schemaMock = vi.hoisted(() => ({
 vi.mock('./hooks/useSchema', () => ({ useSchema: () => schemaMock.schema }));
 
 const fetcherQuery = vi.hoisted(() => vi.fn());
-vi.mock('./common/fetcher', () => ({ useFetcher: () => ({ query: fetcherQuery }) }));
+// Partial mock: the editor's write hooks run on @bifrostql/react, whose
+// BifrostProvider (FetcherProvider below) routes them through the same mock.
+vi.mock('./common/fetcher', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./common/fetcher')>()),
+  useFetcher: () => ({ query: fetcherQuery }),
+}));
+import { FetcherProvider, type GraphQLFetcher } from './common/fetcher';
 
 import { selectControlValue, NONE_VALUE, DataEditDialog, isFkOrEnumColumn } from './data-edit';
 
@@ -613,9 +619,9 @@ describe('DataEditDialog unresolvable-record guards', () => {
     schemaMock.schema.findTable.mockReturnValue(table);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
         <DataEditDialog table="order_lines" editId={editId} onClose={() => {}} />
-      </QueryClientProvider>,
+      </FetcherProvider></QueryClientProvider>,
     );
   }
 
@@ -664,9 +670,9 @@ describe('DataEditDialog unresolvable-record guards', () => {
     schemaMock.schema.findTable.mockReturnValue(table);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
         <DataEditDialog table="order_lines" editId="7::3" onClose={() => {}} />
-      </QueryClientProvider>,
+      </FetcherProvider></QueryClientProvider>,
     );
     await waitFor(() => expect(screen.queryAllByTestId('mock-input').length).toBeGreaterThan(0));
     // react's key: ['bifrost', scope, query, variables, family]. The projection is in
@@ -734,9 +740,9 @@ describe('DataEditDialog FK select shows the stored value', () => {
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
         <DataEditDialog table="invoices" editId="1" onClose={() => {}} />
-      </QueryClientProvider>,
+      </FetcherProvider></QueryClientProvider>,
     );
 
     await waitFor(() => expect(screen.queryAllByTestId('mock-input').length).toBeGreaterThan(0));
@@ -817,9 +823,9 @@ describe('DataEditDialog explicit NULL for nullable text', () => {
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     render(
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
         <DataEditDialog table="memos" editId="1" onClose={() => {}} />
-      </QueryClientProvider>,
+      </FetcherProvider></QueryClientProvider>,
     );
     await waitFor(() => expect(document.getElementById('notes')).not.toBeNull());
   }

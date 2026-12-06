@@ -1,6 +1,6 @@
 # @bifrostql/react
 
-> **Status: supported.** `@bifrostql/react` is BifrostQL's low-level hook and client layer. `@standardbeagle/edit-db`, the editor the BifrostQL desktop UI ships, is moving its data layer onto it (fetch transport, cache keys, writes, validation, schema and filters).
+> **Status: supported.** `@bifrostql/react` is BifrostQL's low-level hook and client layer. `@standardbeagle/edit-db`, the editor the BifrostQL desktop UI ships, runs its data layer on it (fetch transport, cache keys, writes, validation, schema and filters).
 >
 > **Change policy (0.x):** breaking changes are allowed while the major version is 0, but they are never silent — every breaking change lands as a version bump with a `### Breaking changes` entry in [CHANGELOG.md](./CHANGELOG.md) describing the rename or removal and how to update call sites. `@bifrostql/types` and `@bifrostql/react` publish to npm as a matched version pair (see the `bifrostql-npm-publish` workflow), so pinning a version pins the whole contract.
 

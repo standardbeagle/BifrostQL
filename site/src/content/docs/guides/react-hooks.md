@@ -6,7 +6,7 @@ description: "Query and mutate a BifrostQL GraphQL API in React with TanStack Qu
 `@bifrostql/react` provides React hooks and table components for BifrostQL GraphQL endpoints. It wraps [TanStack Query](https://tanstack.com/query), which handles caching, background refetching, and cache invalidation.
 
 :::note[Package status]
-`@bifrostql/react` is BifrostQL's supported hook and client layer, and the data layer `@standardbeagle/edit-db` (the desktop editor) is moving onto. `@bifrostql/react` and `@bifrostql/types` are published to npm as a matched version pair, at the same version as each BifrostQL release. Peer dependencies are `react` `^18.0.0 || ^19.0.0`, `react-dom` `^18.0.0 || ^19.0.0`, and `@tanstack/react-query` `^5.0.0`. While the major version is `0`, breaking changes may land in any release and are documented under `Breaking changes` in the package changelog.
+`@bifrostql/react` is BifrostQL's supported hook and client layer, and the data layer `@standardbeagle/edit-db` (the desktop editor) runs on. `@bifrostql/react` and `@bifrostql/types` are published to npm as a matched version pair, at the same version as each BifrostQL release. Peer dependencies are `react` `^18.0.0 || ^19.0.0`, `react-dom` `^18.0.0 || ^19.0.0`, and `@tanstack/react-query` `^5.0.0`. While the major version is `0`, breaking changes may land in any release and are documented under `Breaking changes` in the package changelog.
 :::
 
 ## Install and configure

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The film's BifrostQL host: the `dotnet new bifrost` template's shape
+       (Program.cs is the whole app), built against this repo's projects
+       instead of the BifrostQL.Server / BifrostQL.SqlServer packages, so a
+       render shows the code at this commit. No appsettings.json is
+       committed: the stage writes one per take into the take's content root
+       (out/.work, gitignored), holding the loopback test container's
+       connection string and the dev issuer and audience. The signing key is
+       random per take and reaches the host only as the environment variable
+       JwtSettings__Bearer__SigningKey. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <ProjectReference Include="../../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>

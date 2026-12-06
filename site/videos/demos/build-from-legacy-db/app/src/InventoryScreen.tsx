@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   buildDeleteMutation,
   buildUpdateMutation,
@@ -16,6 +16,13 @@ export function InventoryScreen() {
   const stock = schema.findTable(TABLE);
   const [whse, setWhse] = useState('CLE');
   const [edit, setEdit] = useState<{ id: string; field: string; value: string } | null>(null);
+  // A click on a cell the schema marks read-only for this caller says so.
+  const [denied, setDenied] = useState<{ id: string; field: string } | null>(null);
+  useEffect(() => {
+    if (!denied) return;
+    const t = setTimeout(() => setDenied(null), 4000);
+    return () => clearTimeout(t);
+  }, [denied]);
 
   const columns = useMemo(
     () =>
@@ -71,12 +78,12 @@ export function InventoryScreen() {
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c.field} className={c.numeric ? 'num' : ''}>
+              <th key={c.field} data-field={c.field} className={c.numeric ? 'num' : ''}>
                 {c.header}
                 {!c.editable && !table.rowKey.includes(c.field) && <span className="lock" title="read-only"> 🔒</span>}
               </th>
             ))}
-            <th />
+            <th className="act" />
           </tr>
         </thead>
         <tbody>
@@ -91,7 +98,10 @@ export function InventoryScreen() {
                       key={c.field}
                       data-field={c.field}
                       className={(c.numeric ? 'num ' : '') + (c.editable ? 'editable' : '')}
-                      onClick={() => c.editable && !editing && setEdit({ id, field: c.field, value: String(row[c.field] ?? '') })}
+                      onClick={() => {
+                        if (c.editable) { if (!editing) setEdit({ id, field: c.field, value: String(row[c.field] ?? '') }); }
+                        else if (!table.rowKey.includes(c.field)) setDenied({ id, field: c.field });
+                      }}
                     >
                       {editing ? (
                         <input
@@ -101,7 +111,12 @@ export function InventoryScreen() {
                           onKeyDown={(e) => e.key === 'Enter' && commit(row)}
                         />
                       ) : (
-                        fmt(row[c.field])
+                        <>
+                          {denied?.id === id && denied.field === c.field && (
+                            <span className="ro" role="status">🔒 read-only for your role</span>
+                          )}
+                          {fmt(row[c.field])}
+                        </>
                       )}
                     </td>
                   );

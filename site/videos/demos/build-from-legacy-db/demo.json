@@ -18,7 +18,8 @@
   "posterAt": 5,
   "setup": {
     "upstream": "./upstream.mjs",
-    "waitFor": "http://127.0.0.1:5321/"
+    "waitFor": "http://127.0.0.1:5321/",
+    "upstreamReadyMs": 180000
   },
   "brand": {
     "image": "../../assets/sb-logo-light.png",
@@ -42,12 +43,13 @@
       "dur": 5,
       "kicker": "BifrostQL · open source · .NET",
       "title": "Keep the database.",
-      "sub": "Put the rules on the server: your schema becomes a GraphQL API, and the rules live in metadata.",
+      "sub": "Your schema becomes a GraphQL API, and the rules live in metadata on the server.",
       "cta": {
         "cmd": "dotnet add package BifrostQL.Server",
-        "url": "github.com/standardbeagle/bifrostql"
+        "url": "github.com/standardbeagle/bifrostql",
+        "typed": false
       },
-      "footer": "Desktop editor: bifrostui · Your own host: the BifrostQL.Server package"
+      "footer": "Program.cs + appsettings.json · the rules in BifrostQL:Metadata"
     }
   ],
   "narration": {
@@ -62,47 +64,43 @@
     "segments": [
       {
         "id": "n1",
-        "text": "Lower a reorder point in Hartwell's inventory app, and it says: contact IT."
+        "text": "Hartwell's inventory app won't let anyone change a reorder point: contact IT."
       },
       {
         "id": "n2",
-        "text": "That rule is an if in one button handler. It can't tell Purchasing from anyone else, and changing it means a rebuild and a reinstall on every desk."
+        "text": "BifrostQL serves that same database as a GraphQL API. Here's the same stock item, reorder point one hundred, live."
       },
       {
         "id": "n3",
-        "text": "Point BifrostQL's desktop editor at the same database. One command."
+        "text": "Behind the refusal is an if in one button handler. Changing it means reinstalling every desk."
       },
       {
         "id": "n4",
-        "text": "The database never knew that rule, so any tool that connects can write it: one hundred becomes fifty. The rule belongs on a server."
+        "text": "One NuGet package, and this is the whole host: the same Hartwell database, and who issues the tokens. No resolvers to write."
       },
       {
-        "id": "n5",
-        "text": "BifrostQL is an open-source .NET library that serves an existing database as a GraphQL API. This React screen gets its labels and locks from the host, through the schema hook."
+        "id": "n6a",
+        "text": "A new React screen takes its labels and its locks from the host's schema, through BifrostQL's hooks."
       },
       {
         "id": "n6",
-        "text": "Now the rule as the dialog meant it, one line in the host's settings: only the purchasing grant may write the reorder point. A restart. No rebuild."
+        "text": "Now Purchasing owns the reorder point: one line of metadata. A restart. No rebuild."
       },
       {
         "id": "n7",
-        "text": "Dana is signed in from the warehouse, so the screen locks the reorder point for her."
+        "text": "Dana is in the warehouse. She can read the reorder point, but not change it."
       },
       {
         "id": "n8",
-        "text": "She writes eighty through GraphQL anyway."
+        "text": "She sends the write anyway. The host refuses it by policy, for every client of the host, and SQL still has one hundred."
       },
       {
         "id": "n9",
-        "text": "The host refuses her by policy, for every client, not just this screen. SQL still has fifty."
+        "text": "Same request, only the token changed: Sam's carries the purchasing role. SQL has fifty."
       },
       {
-        "id": "n10b",
-        "text": "Sam in Purchasing holds the grant. The same write goes through, and SQL has eighty."
-      },
-      {
-        "id": "n11",
-        "text": "The rule left the dialog for one line on the server. The next change is a settings edit and a restart."
+        "id": "n10",
+        "text": "Six lines on every desk became one line on the server."
       },
       {
         "id": "n12",

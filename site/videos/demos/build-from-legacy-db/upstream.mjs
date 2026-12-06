@@ -1,14 +1,14 @@
 // Upstream for build-from-legacy-db: the engine spawns this, waits for the
 // frame page on PORT, records, then SIGTERMs it.
 //
-// Off camera it builds the host, the desktop UI and its SPA, creates a SQL
-// Server database on the shared test container, seeds the Hartwell legacy
-// schema, copies the demo web app to the take's work dir and starts its Vite
-// dev server. Everything the film shows starting (the desktop UI, the
-// BifrostQL host with its metadata) starts ON camera through the actions
-// below, so the timings on screen are real. The console page sends its
-// requests through the actions too: GraphQL to the UI or the host, SQL to the
-// database.
+// Off camera it builds the film's host (HartwellHost/: the `dotnet new
+// bifrost` template's Program.cs, built against this repo), installs the
+// workspace for the demo web app, creates a SQL Server database on the shared
+// test container, seeds the Hartwell legacy schema, copies the web app to the
+// take's work dir and starts its Vite dev server. The host starts and
+// restarts through the actions below, so the times on screen are measured.
+// The console page sends its requests through the actions too: GraphQL to the
+// host as Dana or Sam, SQL to the database.
 //
 // The host runs with auth on: JwtSettings:Bearer with a development signing
 // key made for this take (the shipped bearer path; production uses an
@@ -21,11 +21,13 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {REPO, runUpstream, devToken} from '../../stage/stage.mjs';
 import {schemaPage, sqlServerSchema} from '../../stage/schema-page.mjs';
-import {consolePage, settingsPage, sourcePage, clipPage, diagramPage, beforeAfterPage, terminalPage} from '../../stage/console-page.mjs';
+import {consolePage, settingsPage, sourcePage, clipPage, beforeAfterPage} from '../../stage/console-page.mjs';
 import {seedSql} from './db/seed.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const PORTS = {frame: Number(process.env.PORT || 5321), ui: 5322, host: 5323, app: 5324};
+export const PORTS = {frame: Number(process.env.PORT || 5321), host: 5323, app: 5324};
+// The film's host project (its Program.cs is shown as the whole host).
+const HOST_PROJECT = path.relative(REPO, path.join(here, 'HartwellHost'));
 export const WORK = path.join(here, 'out', '.work', 'stage');
 const APP = path.join(WORK, 'app');
 
@@ -49,9 +51,9 @@ export const RULE = 'dbo.tblStock.ReorderPt { write-requires: purchasing }';
 // The line the film points at on the settings page.
 export const MARKED = [RULE];
 
-let hostSettings, danaHeaders, samHeaders;
+let hostSettings, hostEnv, danaHeaders, samHeaders;
 await runUpstream('build-from-legacy-db', WORK, async (stage) => {
-  stage.build({projects: ['src/BifrostQL.Host', 'src/BifrostQL.UI'], spa: true});
+  stage.build({projects: [HOST_PROJECT], pnpm: true});
 
   // The database the viewer reads as "Hartwell" (the legacy app's status bar
   // says the same): a fixed name, dropped first if a crashed take left it.
@@ -69,41 +71,39 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   // The web app's working copy (Vite writes its cache next to it).
   fs.rmSync(APP, {recursive: true, force: true});
   fs.cpSync(path.join(here, 'app'), APP, {recursive: true});
-  // The host's bearer settings and the two people's tokens.
-  const bearer = {Issuer: 'hartwell-dev', Audience: 'hartwell-inventory', SigningKey: crypto.randomBytes(32).toString('hex')};
-  const token = (sub, name, roles) => devToken({sub, name, roles, issuer: bearer.Issuer, audience: bearer.Audience, key: bearer.SigningKey});
+  // The host's bearer settings and the two people's tokens. The signing key
+  // is random per take and never written to a file: the host reads it from
+  // its environment (JwtSettings__Bearer__SigningKey), so its appsettings.json
+  // holds only the issuer and audience.
+  const bearer = {Issuer: 'hartwell-dev', Audience: 'hartwell-inventory'};
+  const devSigningKey = crypto.randomBytes(32).toString('hex');
+  hostEnv = {JwtSettings__Bearer__SigningKey: devSigningKey};
+  const token = (sub, name, roles) => devToken({sub, name, roles, issuer: bearer.Issuer, audience: bearer.Audience, key: devSigningKey});
   const DANA = token('dana', 'Dana', ['warehouse']);
   const SAM = token('sam', 'Sam', ['purchasing']);
   hostSettings = {BifrostQL: {DisableAuth: false}, JwtSettings: {Bearer: bearer}};
   danaHeaders = {Authorization: `Bearer ${DANA}`};
   samHeaders = {Authorization: `Bearer ${SAM}`};
   stage.routes['/console'] = async () => ({body: consolePage({title: 'GraphQL'})});
-  stage.routes['/terminal'] = async () => ({body: terminalPage('Terminal')});
   await stage.startVite('app', {config: path.join(APP, 'vite.config.mjs'), port: PORTS.app,
     // The screen is Dana's: it sends her token (the app's login is out of frame).
     env: {BIFROST_REPO: REPO, BIFROST_HOST: `http://127.0.0.1:${PORTS.host}`, VITE_HARTWELL_TOKEN: DANA}});
 
-  // One command: the desktop UI on the connection string (it opens on that
-  // database). The terminal shows the string cut after the database name;
-  // the rest holds the password.
-  const uiCommand = `bifrostui "${db.conn.split(';').slice(0, 2).join(';')};…" --headless --port ${PORTS.ui}`;
-  stage.actions['ui-command'] = async () => ({command: uiCommand});
-  stage.actions['start-ui'] = async () => {
-    const ui = await stage.startUi('ui', {db, port: PORTS.ui, connect: true});
-    return {url: ui.url, readyMs: ui.readyMs, command: uiCommand};
-  };
+  // The two people's token claims, decoded from the tokens the requests carry.
+  const claimsOf = (t) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString('utf8'));
+  stage.actions['claims'] = async () => ({dana: claimsOf(DANA), sam: claimsOf(SAM)});
   // The deployable host, started once with the metadata the film points at.
   let hostFile = null;
   let hostLine = '';
   const hostUp = (h, verb) => {
     hostFile = h.appsettings;
     // The command as run (the content root is the take's work dir), and its ready time.
-    hostLine = `$ dotnet BifrostQL.Host.dll --urls ${h.url}  ✓ ${verb} in ${(h.readyMs / 1000).toFixed(1)} s`;
+    hostLine = `$ dotnet HartwellHost.dll  ✓ ${verb} in ${(h.readyMs / 1000).toFixed(1)} s`;
     return {url: h.url, readyMs: h.readyMs, command: h.command, line: hostLine};
   };
   stage.actions['start-host'] = async () =>
     hostUp(await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: METADATA,
-      settings: hostSettings, readyHeaders: danaHeaders}), 'ready');
+      settings: hostSettings, env: hostEnv, readyHeaders: danaHeaders, project: HOST_PROJECT}), 'ready');
   // The rule goes in the file and the host restarts on it: no build.
   stage.actions['add-rule'] = async () => {
     return hostUp(await stage.restartHost('host', {metadata: [...METADATA, RULE]}), 'restarted');
@@ -115,10 +115,32 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   stage.routes['/settings'] = async (u) => ({body: settingsPage('appsettings.json', 'BifrostQL:Metadata',
     {Metadata: JSON.parse(fs.readFileSync(hostFile, 'utf8')).BifrostQL.Metadata},
     {mark: MARKED, fresh: RULE, footer: u.searchParams.get('run') === '0' ? '' : hostLine, runSlot: true, size: 17})});
-  // The web screen's data layer: the hook calls in its source, line numbers real.
-  stage.routes['/source'] = async () => ({body: sourcePage('InventoryScreen.tsx', 'the web screen · @bifrostql/react',
-    fs.readFileSync(path.join(APP, 'src', 'InventoryScreen.tsx'), 'utf8'), [[15, 16], [25, 27]],
-    {mark: ["m.key === 'label'", 'c.writable']})});
+  // The web screen's data layer: its hook calls as on disk (line numbers
+  // real), found by their text so an edit to the screen cannot misplace them.
+  stage.routes['/source'] = async () => {
+    const src = fs.readFileSync(path.join(APP, 'src', 'InventoryScreen.tsx'), 'utf8').replace(/\r/g, '');
+    const at = (needle) => { const n = src.split('\n').findIndex((l) => l.includes(needle)) + 1; if (!n) throw new Error(`InventoryScreen.tsx has no ${needle}`); return n; };
+    return {body: sourcePage('InventoryScreen.tsx', 'the React screen · @bifrostql/react', src,
+      [[at('useDbSchema()'), at('findTable(')], [at("m.key === 'label'"), at('c.writable')], [at('useBifrostTable({'), at('useBifrostTable({') + 1]],
+      {mark: ["m.key === 'label'", 'c.writable'], size: 17})};
+  };
+  // The whole host: its Program.cs as on disk, and the run line (the command
+  // that started it, with its measured ready time).
+  const programSrc = fs.readFileSync(path.join(here, 'HartwellHost', 'Program.cs'), 'utf8').replace(/\r/g, '');
+  stage.routes['/program'] = async () => ({body: sourcePage('Program.cs', 'the whole host · dotnet add package BifrostQL.Server',
+    programSrc, [[1, programSrc.trimEnd().split('\n').length]], {footer: hostLine, size: 17, mark: ['AddBifrostQL', 'UseBifrostQL']})});
+  // The host's appsettings.json as it is on disk, with the database password
+  // masked (the signing key is not in the file; take: it must stay out).
+  stage.routes['/appsettings'] = async () => {
+    const a = JSON.parse(fs.readFileSync(hostFile, 'utf8'));
+    a.ConnectionStrings.bifrost = a.ConnectionStrings.bifrost.replace(/(Password|Pwd)=[^;]*/i, '$1=•••');
+    if (a.JwtSettings?.Bearer?.SigningKey) throw new Error('the signing key leaked into the host appsettings.json');
+    delete a.Logging;
+    // The metadata folds to an elision here: this beat is about the database
+    // and the token issuer around it (the rule beat shows the list).
+    return {body: settingsPage('appsettings.json', 'password masked', a,
+      {mark: ['ConnectionStrings', 'JwtSettings'], size: 17, collapse: ['Metadata']})};
+  };
   // The legacy desktop app (a sample, legacy-app/): the clip recorded running
   // on Windows (legacy-app/record.ps1), played at real speed, and the rule in
   // its source, read from disk.
@@ -147,8 +169,6 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
       after: {file: 'appsettings.json', sub: 'the BifrostQL host', caption: 'one line, for every client of the host', line},
     })};
   };
-  // One database, two front ends: drawn from what this take started.
-  stage.routes['/diagram'] = async () => ({body: diagramPage(stage.state, db.name)});
   stage.actions['sql'] = async ({sql}) => ({out: db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`)});
   // A SELECT for the console: rows keyed by the select list's column names.
   stage.actions['sql-rows'] = async ({sql}) => {
@@ -160,7 +180,6 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   };
   const graphql = (port, headers = {}) => async ({query}) => (await fetch(`http://127.0.0.1:${port}/graphql`, {method: 'POST',
     headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify({query})})).json();
-  stage.actions['graphql-ui'] = graphql(PORTS.ui);
   // The host as Dana (no purchasing role) and as Sam (role purchasing).
   stage.actions['graphql-host'] = graphql(PORTS.host, danaHeaders);
   stage.actions['graphql-host-purchasing'] = graphql(PORTS.host, samHeaders);

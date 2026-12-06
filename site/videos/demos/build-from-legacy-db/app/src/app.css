@@ -22,6 +22,9 @@ body { margin: 0; font: 15px/1.4 Inter, 'Segoe UI', system-ui, sans-serif; color
 .grid td.act { text-align: right; width: 1%; }
 .grid td.act button { border: 1px solid var(--line); background: transparent; color: #ff7b72; border-radius: 6px; padding: 3px 9px; font: 600 12px inherit; cursor: pointer; }
 .lock { display: inline-block; margin-left: 6px; padding: 1px 7px; font-size: 15px; line-height: 1.3; border-radius: 6px; background: #3b2e10; border: 1px solid #9e6a03; }
+.grid td { position: relative; }
+.ro { position: absolute; right: 0; top: 100%; margin-top: 2px; z-index: 2; padding: 4px 10px; white-space: nowrap; font: 700 14px Inter, system-ui, sans-serif; color: #f2cc60; background: #3b2e10; border: 1px solid #9e6a03; border-radius: 6px; animation: ro-in .18s ease-out; }
+@keyframes ro-in { from { opacity: 0; transform: translateY(-4px); } }
 .who { margin-left: auto; padding: 5px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--mut); font-weight: 600; font-size: 15px; }
 .who b { color: var(--ink); }
 .err { color: #ff7b72; font-weight: 600; }
@@ -33,5 +36,11 @@ tr.flash td { animation: flash 1.6s ease-out; }
   .toolbar { gap: 8px; }
   .toolbar h1 { font-size: 18px; white-space: nowrap; }
   .count { white-space: nowrap; }
-  .grid th, .grid td { padding: 6px 7px; font-size: 13px; white-space: nowrap; }
+  .grid th, .grid td { padding: 8px 10px; font-size: 17px; white-space: nowrap; }
+  /* Half width keeps the columns the screen is about: item, on hand, reorder
+     (the warehouse is the toolbar's filter). */
+  .grid [data-field="whseCode"], .grid [data-field="binLoc"], .grid [data-field="lastCountDt"], .grid .act { display: none; }
+  .lock { font-size: 20px; }
+  .bar { height: 46px; }
+  .who { font-size: 16px; }
 }

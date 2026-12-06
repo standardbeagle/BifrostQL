@@ -22,30 +22,29 @@ public sealed class SchemaReaderConcurrentDdlTests
     private const int Reads = 150;
 
     // Created-only tables stay until the database is dropped, and every read scans all of them:
-    // an unbounded churn makes each read slower than the last. 150 was too few for SQL Server
-    // (out of these theories for now, see below): the churn finished before the reads overlapped
-    // it, and the unfixed reader passed 6 of 6.
+    // an unbounded churn makes each read slower than the last. 150 was too few for SQL Server:
+    // the churn finished before the reads overlapped it, and the reader that deadlocked passed
+    // 6 of 6.
     private const int MaxCreatedTables = 600;
 
     /// <summary>
-    /// SQL Server is left out of both theories: a known, deferred, dev-only issue. Its catalog
-    /// views read system-table rows under shared locks and resolve object names under
-    /// schema-stability locks, and CREATE and DROP TABLE take the same two in the opposite order,
-    /// so a read that overlaps DDL can be chosen as a deadlock victim (error 1205). Reading only
-    /// sys.* views, with no per-object metadata function, made that rarer but did not remove it.
-    /// The read is not retried: it fails the model load with an error naming the schema read and
-    /// the concurrent DDL (SqlServerSchemaReaderDeadlockTests), and the next request loads again.
-    /// Re-enable the SqlServer cases here with the fix tracked in GitHub issue #80.
+    /// On SQL Server a read that overlapped DDL was chosen as a deadlock victim (error 1205,
+    /// GitHub issue #80): the catalog views read system-table rows under shared locks and
+    /// resolve object names under schema-stability locks, and CREATE and DROP TABLE take the same
+    /// two in the opposite order. The reader now reads every catalog view WITH (NOLOCK)
+    /// (SqlServerSchemaSqlLockHintTests), so the read holds no lock the DDL waits for.
     /// </summary>
     [SkippableTheory]
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.MySql)]
+    [InlineData(TestEngine.SqlServer)]
     public Task Reader_returns_a_consistent_schema_while_another_session_creates_and_drops_tables(TestEngine engine)
         => ReadWhileChurningAsync(engine, dropEach: true);
 
     [SkippableTheory]
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.MySql)]
+    [InlineData(TestEngine.SqlServer)]
     public Task Reader_returns_a_consistent_schema_while_another_session_creates_tables(TestEngine engine)
         => ReadWhileChurningAsync(engine, dropEach: false);
 

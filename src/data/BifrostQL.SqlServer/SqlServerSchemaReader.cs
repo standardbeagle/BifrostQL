@@ -28,10 +28,18 @@ public sealed class SqlServerSchemaReader : ISchemaReader
     /// scan already holds a shared lock on its system-table row; a concurrent CREATE or DROP
     /// TABLE takes those two in the opposite order (Sch-M on the object, then X on the row), so
     /// the INFORMATION_SCHEMA views this reader used to query deadlocked a model load against a
-    /// running migration (error 1205). The catalog views' own joins still take both locks, so
-    /// this makes the deadlock rarer without removing it (GitHub issue #80; see
-    /// <see cref="ReadSchemaAsync"/>). The expressions below reproduce the view columns the
+    /// running migration (error 1205). The expressions below reproduce the view columns the
     /// reader consumes; SqlServerSchemaReaderParityTests pins the result against the old views.
+    /// <para>Every catalog view is read <c>WITH (NOLOCK)</c>. The views' own joins read
+    /// system-table rows under shared locks too, so without the hint a read and a CREATE or
+    /// DROP TABLE still deadlocked (GitHub issue #80): the read held S on a system-table row and
+    /// waited for Sch-S on the table being changed, the DDL held Sch-M on that table and waited
+    /// for X on the row. With no shared row locks the read holds nothing the DDL waits for. The
+    /// price is a dirty read: a table another session is creating or dropping in an open
+    /// transaction may be seen half-made (the reader drops a table with no columns and columns
+    /// with no table, see <see cref="ReadOnceAsync"/>), and a scan whose page moved under it
+    /// aborts with error 601, which <see cref="ReadSchemaAsync"/> retries.
+    /// SqlServerSchemaSqlLockHintTests fails on a catalog view read without the hint.</para>
     /// </summary>
     internal const string SchemaSql = @"
 -- Constraint columns, as INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE joined to TABLE_CONSTRAINTS
@@ -41,46 +49,46 @@ public sealed class SqlServerSchemaReader : ISchemaReader
 SELECT DB_NAME() AS TABLE_CATALOG, ts.name AS TABLE_SCHEMA, t.name AS TABLE_NAME, c.name AS COLUMN_NAME,
        DB_NAME() AS CONSTRAINT_CATALOG, fs.name AS CONSTRAINT_SCHEMA, f.name AS CONSTRAINT_NAME,
        'FOREIGN KEY' AS CONSTRAINT_TYPE
-FROM sys.foreign_keys f
-INNER JOIN sys.schemas fs ON fs.schema_id = f.schema_id
-INNER JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id
-INNER JOIN sys.tables t ON t.object_id = f.parent_object_id
-INNER JOIN sys.schemas ts ON ts.schema_id = t.schema_id
-INNER JOIN sys.columns c ON c.object_id = k.parent_object_id AND c.column_id = k.parent_column_id
+FROM sys.foreign_keys f WITH (NOLOCK)
+INNER JOIN sys.schemas fs WITH (NOLOCK) ON fs.schema_id = f.schema_id
+INNER JOIN sys.foreign_key_columns k WITH (NOLOCK) ON k.constraint_object_id = f.object_id
+INNER JOIN sys.tables t WITH (NOLOCK) ON t.object_id = f.parent_object_id
+INNER JOIN sys.schemas ts WITH (NOLOCK) ON ts.schema_id = t.schema_id
+INNER JOIN sys.columns c WITH (NOLOCK) ON c.object_id = k.parent_object_id AND c.column_id = k.parent_column_id
 UNION ALL
 SELECT DB_NAME(), ts.name, t.name, c.name,
        DB_NAME(), ks.name, k.name,
        CASE k.type WHEN 'PK' THEN 'PRIMARY KEY' ELSE 'UNIQUE' END
-FROM sys.key_constraints k
-INNER JOIN sys.schemas ks ON ks.schema_id = k.schema_id
-INNER JOIN sys.index_columns ic ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id
-INNER JOIN sys.tables t ON t.object_id = k.parent_object_id
-INNER JOIN sys.schemas ts ON ts.schema_id = t.schema_id
-INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+FROM sys.key_constraints k WITH (NOLOCK)
+INNER JOIN sys.schemas ks WITH (NOLOCK) ON ks.schema_id = k.schema_id
+INNER JOIN sys.index_columns ic WITH (NOLOCK) ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id
+INNER JOIN sys.tables t WITH (NOLOCK) ON t.object_id = k.parent_object_id
+INNER JOIN sys.schemas ts WITH (NOLOCK) ON ts.schema_id = t.schema_id
+INNER JOIN sys.columns c WITH (NOLOCK) ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 UNION ALL
 SELECT DB_NAME(), us.name, u.name, c.name,
        DB_NAME(), ks.name, k.name,
        'CHECK'
-FROM sys.check_constraints k
-INNER JOIN sys.schemas ks ON ks.schema_id = k.schema_id
-INNER JOIN sys.objects u ON u.object_id = k.parent_object_id
-INNER JOIN sys.schemas us ON us.schema_id = u.schema_id
-INNER JOIN sys.sql_dependencies d ON d.class = 1
+FROM sys.check_constraints k WITH (NOLOCK)
+INNER JOIN sys.schemas ks WITH (NOLOCK) ON ks.schema_id = k.schema_id
+INNER JOIN sys.objects u WITH (NOLOCK) ON u.object_id = k.parent_object_id
+INNER JOIN sys.schemas us WITH (NOLOCK) ON us.schema_id = u.schema_id
+INNER JOIN sys.sql_dependencies d WITH (NOLOCK) ON d.class = 1
     AND d.object_id = k.object_id
     AND d.column_id = 0
     AND d.referenced_major_id = u.object_id
-INNER JOIN sys.columns c ON c.object_id = d.referenced_major_id AND c.column_id = d.referenced_minor_id
+INNER JOIN sys.columns c WITH (NOLOCK) ON c.object_id = d.referenced_major_id AND c.column_id = d.referenced_minor_id
 WHERE u.type <> 'TF'
 UNION ALL
 -- Unique constraints from unique indexes
 SELECT DB_NAME(), ts.name, t.name, c.name,
        DB_NAME(), ts.name, i.name,
        'UNIQUE'
-FROM sys.indexes i
-INNER JOIN sys.tables t ON i.object_id = t.object_id
-INNER JOIN sys.schemas ts ON ts.schema_id = t.schema_id
-INNER JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id
-INNER JOIN sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id
+FROM sys.indexes i WITH (NOLOCK)
+INNER JOIN sys.tables t WITH (NOLOCK) ON i.object_id = t.object_id
+INNER JOIN sys.schemas ts WITH (NOLOCK) ON ts.schema_id = t.schema_id
+INNER JOIN sys.index_columns ic WITH (NOLOCK) ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+INNER JOIN sys.columns c WITH (NOLOCK) ON ic.object_id = c.object_id AND ic.column_id = c.column_id
 WHERE i.is_unique = 1
   AND i.is_primary_key = 0
   AND t.is_ms_shipped = 0;
@@ -121,11 +129,11 @@ SELECT DB_NAME() AS TABLE_CATALOG
       ,CASE WHEN c.default_object_id <> 0 OR ISNULL(st.name, ut.name) = 'timestamp'
             OR c.is_identity = 1
             THEN 1 ELSE 0 END AS HAS_DEFAULT
-  FROM sys.objects o
-  INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
-  INNER JOIN sys.columns c ON c.object_id = o.object_id
-  LEFT JOIN sys.types ut ON ut.user_type_id = c.user_type_id
-  LEFT JOIN sys.types st ON st.user_type_id = c.system_type_id
+  FROM sys.objects o WITH (NOLOCK)
+  INNER JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id
+  INNER JOIN sys.columns c WITH (NOLOCK) ON c.object_id = o.object_id
+  LEFT JOIN sys.types ut WITH (NOLOCK) ON ut.user_type_id = c.user_type_id
+  LEFT JOIN sys.types st WITH (NOLOCK) ON st.user_type_id = c.system_type_id
   WHERE o.type IN ('U', 'V')
   ORDER BY TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION;
 
@@ -134,8 +142,8 @@ SELECT DB_NAME() AS TABLE_CATALOG
       ,s.name AS TABLE_SCHEMA
       ,o.name AS TABLE_NAME
       ,CASE o.type WHEN 'U' THEN 'BASE TABLE' ELSE 'VIEW' END AS TABLE_TYPE
-  FROM sys.objects o
-  INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
+  FROM sys.objects o WITH (NOLOCK)
+  INNER JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id
   WHERE o.type IN ('U', 'V')
   ORDER BY TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME;
 
@@ -149,14 +157,14 @@ SELECT
     rt.name                       AS parent_table,
     pc.name                       AS parent_column,
     fkc.constraint_column_id      AS ordinal_position
-FROM sys.foreign_keys fk
-INNER JOIN sys.schemas fs ON fs.schema_id = fk.schema_id
-INNER JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
-INNER JOIN sys.objects ct ON ct.object_id = fkc.parent_object_id
-INNER JOIN sys.columns cc ON cc.object_id = fkc.parent_object_id     AND cc.column_id = fkc.parent_column_id
-INNER JOIN sys.columns pc ON pc.object_id = fkc.referenced_object_id AND pc.column_id = fkc.referenced_column_id
-INNER JOIN sys.tables  rt ON rt.object_id = fkc.referenced_object_id
-INNER JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+FROM sys.foreign_keys fk WITH (NOLOCK)
+INNER JOIN sys.schemas fs WITH (NOLOCK) ON fs.schema_id = fk.schema_id
+INNER JOIN sys.foreign_key_columns fkc WITH (NOLOCK) ON fkc.constraint_object_id = fk.object_id
+INNER JOIN sys.objects ct WITH (NOLOCK) ON ct.object_id = fkc.parent_object_id
+INNER JOIN sys.columns cc WITH (NOLOCK) ON cc.object_id = fkc.parent_object_id     AND cc.column_id = fkc.parent_column_id
+INNER JOIN sys.columns pc WITH (NOLOCK) ON pc.object_id = fkc.referenced_object_id AND pc.column_id = fkc.referenced_column_id
+INNER JOIN sys.tables  rt WITH (NOLOCK) ON rt.object_id = fkc.referenced_object_id
+INNER JOIN sys.schemas rs WITH (NOLOCK) ON rs.schema_id = rt.schema_id
 ORDER BY fs.name, ct.name, fk.name, fkc.constraint_column_id;
 
 -- Indexes (key columns in key order; included columns excluded — they carry no
@@ -171,11 +179,11 @@ SELECT
     i.is_primary_key         AS is_primary_key,
     c.name                   AS column_name,
     ic.key_ordinal           AS key_ordinal
-FROM sys.indexes i
-INNER JOIN sys.tables t ON i.object_id = t.object_id
-INNER JOIN sys.schemas ts ON ts.schema_id = t.schema_id
-INNER JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id
-INNER JOIN sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id
+FROM sys.indexes i WITH (NOLOCK)
+INNER JOIN sys.tables t WITH (NOLOCK) ON i.object_id = t.object_id
+INNER JOIN sys.schemas ts WITH (NOLOCK) ON ts.schema_id = t.schema_id
+INNER JOIN sys.index_columns ic WITH (NOLOCK) ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+INNER JOIN sys.columns c WITH (NOLOCK) ON ic.object_id = c.object_id AND ic.column_id = c.column_id
 WHERE i.type > 0
   AND i.is_hypothetical = 0
   AND i.is_disabled = 0
@@ -188,6 +196,16 @@ ORDER BY ts.name, t.name, i.index_id, ic.key_ordinal;
     internal const int DeadlockVictimError = 1205;
 
     /// <summary>
+    /// SQL Server's "could not continue scan with NOLOCK due to data movement": a dirty-read scan
+    /// lost its place because another session moved the page it was on. Nothing was read wrongly;
+    /// the statement is aborted and running it again succeeds.
+    /// </summary>
+    internal const int DirtyScanAbortedError = 601;
+
+    /// <summary>How many times a read aborted by <see cref="DirtyScanAbortedError"/> runs in all.</summary>
+    internal const int MaxReadAttempts = 3;
+
+    /// <summary>
     /// What a model load reports when SQL Server picked the schema read as a deadlock victim.
     /// </summary>
     internal const string DeadlockedReadMessage =
@@ -197,22 +215,46 @@ ORDER BY ts.name, t.name, i.index_id, ic.key_ordinal;
 
     /// <inheritdoc />
     /// <remarks>
-    /// The catalog views still read system-table rows under shared locks and resolve object
-    /// names under schema-stability locks, and CREATE and DROP TABLE take the same two in the
-    /// opposite order, so a read that overlaps DDL can still be chosen as a deadlock victim.
-    /// That is not retried here: it surfaces as a failed model load (an
-    /// <see cref="InvalidOperationException"/> carrying <see cref="DeadlockedReadMessage"/>, with
-    /// the driver's exception inside), which the host logs and retries on its next request.
+    /// The catalog is read without shared locks (<see cref="SchemaSql"/>), so a read that
+    /// overlaps DDL is not a deadlock victim. A dirty-read scan that loses its page
+    /// (<see cref="DirtyScanAbortedError"/>) is run again, up to <see cref="MaxReadAttempts"/>
+    /// times in all with a short backoff. A deadlock is not retried: should one still happen it
+    /// surfaces as a failed model load (an <see cref="InvalidOperationException"/> carrying
+    /// <see cref="DeadlockedReadMessage"/>, with the driver's exception inside), which the host
+    /// logs and retries on its next request.
     /// </remarks>
     public async Task<SchemaData> ReadSchemaAsync(DbConnection connection)
     {
         try
         {
-            return await ReadOnceAsync(connection);
+            return await RetryAsync(() => ReadOnceAsync(connection),
+                ex => ex is SqlException { Number: DirtyScanAbortedError },
+                attempt => Task.Delay(TimeSpan.FromMilliseconds(50 * attempt)));
         }
         catch (SqlException ex) when (ex.Number == DeadlockVictimError)
         {
             throw new InvalidOperationException(DeadlockedReadMessage, ex);
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="attempt"/> up to <see cref="MaxReadAttempts"/> times while it fails
+    /// with an exception <paramref name="retryable"/> accepts, waiting
+    /// <paramref name="backoff"/>(n) after the n-th failure; the last failure is rethrown.
+    /// </summary>
+    internal static async Task<T> RetryAsync<T>(
+        Func<Task<T>> attempt, Func<Exception, bool> retryable, Func<int, Task> backoff)
+    {
+        for (var n = 1; ; n++)
+        {
+            try
+            {
+                return await attempt();
+            }
+            catch (Exception ex) when (n < MaxReadAttempts && retryable(ex))
+            {
+                await backoff(n);
+            }
         }
     }
 

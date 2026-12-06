@@ -6,11 +6,11 @@ using Xunit;
 namespace BifrostQL.Integration.Test.SchemaReaders;
 
 /// <summary>
-/// A SQL Server schema read can still be chosen as a deadlock victim against concurrent DDL (see
-/// <see cref="SchemaReaderConcurrentDdlTests"/>). It is not retried: the model load fails with an
-/// error an operator can act on, naming the schema read and the concurrent DDL, with the driver's
-/// 1205 inside. The deadlock here is a deterministic two-table one, so the test pins the error
-/// shape, not the catalog lock order.
+/// The SQL Server schema read takes no shared catalog locks, so concurrent DDL no longer makes it
+/// a deadlock victim (see <see cref="SchemaReaderConcurrentDdlTests"/>). Should a deadlock still
+/// happen, it is not retried: the model load fails with an error an operator can act on, naming
+/// the schema read and the concurrent DDL, with the driver's 1205 inside. The deadlock here is a
+/// deterministic two-table one, so the test pins the error shape, not the catalog lock order.
 /// </summary>
 public sealed class SqlServerSchemaReaderDeadlockTests
 {

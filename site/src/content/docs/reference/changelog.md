@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.40; not yet on NuGet.
 
+### Fixed
+
+- **The desktop editor no longer asks to discard a form whose edits were put back.** Closing the edit dialog prompted "Discard unsaved changes?" whenever any field had been touched, even after it was typed back to the loaded value. It now prompts only while a value differs from the record.
+
 ## 0.4.40 — 2026-12-05 (react at par with edit-db, typed gRPC, binary error codes)
 
 Tag `v0.4.40` · NuGet `0.4.908` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.908`.

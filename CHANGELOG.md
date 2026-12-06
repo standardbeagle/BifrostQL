@@ -60,6 +60,10 @@ On `main` after v0.4.40; not yet on NuGet.
 - **npm publishing is ordered: `@bifrostql/types` and `@bifrostql/react` first, then `@standardbeagle/edit-db`.** edit-db is moving onto `@bifrostql/react` as its data layer (issue #88), so its package must name a react version that is already on the registry. A tag's CI run now dispatches only `bifrostql-npm-publish.yml`; that workflow's last step dispatches `npm-publish.yml` (edit-db) with the same `0.4.<run>` version. `npm-publish.yml` waits (30 polls, 10 s apart) for `@bifrostql/react@<version>` on the registry before it publishes, so a manual dispatch is safe too; it stamps react's version as well as edit-db's, packs with `pnpm pack` (which rewrites `workspace:*` to that version), refuses the tarball if its `package.json` still holds a `workspace:` range, and publishes the tarball with `npm publish` (trusted publishing and provenance unchanged). A failed react publish now publishes no edit-db for that version.
 - **Desktop UI ids come from `@bifrostql/react`'s `randomUuid`.** New saved queries, forms, charts, pivots, dashboards, dashboard tiles and native-bridge correlation ids used `crypto.randomUUID`, falling back to a `<kind>-<Date.now()>` id (or a `Math.random` composite for bridge requests) where it is missing. It is missing on a plain-HTTP LAN origin (`bifrostui --expose`), which is not a secure context, and two saves in one millisecond got the same id there. Every id is now a v4 UUID on every origin. `lib/saved-object-id.ts` (`newSavedObjectId`) is gone; the frontend depends on `@bifrostql/react` directly.
 
+### Fixed
+
+- **The desktop editor no longer asks to discard a form whose edits were put back.** Closing the edit dialog prompted "Discard unsaved changes?" whenever any field had been touched, even after it was typed back to the loaded value. It now prompts only while a value differs from the record.
+
 ## 0.4.40 — 2026-12-05 (react at par with edit-db, typed gRPC, binary error codes)
 
 Tag `v0.4.40` · NuGet `0.4.908` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.908`.

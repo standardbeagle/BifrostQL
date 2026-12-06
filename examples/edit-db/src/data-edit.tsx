@@ -279,7 +279,9 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
 
     // Guard against silently dropping unsaved edits: closing a dirty form
     // (Escape, overlay click, header X, Cancel) prompts for confirmation first.
-    const isDirty = useStore(form.store, (s: { isDirty: boolean }) => s.isDirty);
+    // isDirty stays true after an edit is put back, so a form whose values all
+    // equal the loaded record closes without asking.
+    const isDirty = useStore(form.store, (s: { isDirty: boolean; isDefaultValue: boolean }) => s.isDirty && !s.isDefaultValue);
     const [confirmDiscard, setConfirmDiscard] = useState(false);
     const requestClose = () => {
         if (isDirty) setConfirmDiscard(true);

@@ -654,6 +654,45 @@ describe('DataEditDialog unresolvable-record guards', () => {
     expect(screen.queryByText('Cannot edit record')).not.toBeInTheDocument();
   });
 
+  async function openLoaded(onClose: () => void) {
+    fetcherQuery.mockResolvedValue({ value: { data: [{ order_id: '7', line_id: '3', note: 'hello' }] } });
+    const table = compositeTable();
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="order_lines" editId="7::3" onClose={onClose} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+    return waitFor(() => {
+      const input = screen.getAllByTestId('mock-input').find((i) => (i as HTMLInputElement).value === 'hello');
+      if (!input) throw new Error('note input not rendered');
+      return input as HTMLInputElement;
+    });
+  }
+
+  it('asks before discarding an edited value', async () => {
+    const onClose = vi.fn();
+    const note = await openLoaded(onClose);
+    fireEvent.change(note, { target: { value: 'hello world' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('closes without asking when an edit is put back to the loaded value', async () => {
+    // isDirty stays true once a field changed; a form whose values all equal
+    // the loaded record has nothing to lose.
+    const onClose = vi.fn();
+    const note = await openLoaded(onClose);
+    fireEvent.change(note, { target: { value: 'hello world' } });
+    fireEvent.change(note, { target: { value: 'hello' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument();
+  });
+
   it('shows a failed load inside the dialog', async () => {
     fetcherQuery.mockRejectedValue(new Error('permission denied for order_lines'));
     renderDialog('7::3');

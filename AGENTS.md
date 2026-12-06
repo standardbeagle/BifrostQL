@@ -15,6 +15,7 @@ scripts/test-release.sh                       # release tier: net9/10/11 + Fuzz 
 ./dev-ui.sh [--port 5000]                     # desktop UI dev mode (edit-db watch + backend + Vite)
 dotnet run --project src/BifrostQL.Host --framework net10.0       # web server
 ./scripts/kill-dev-processes.sh [--kill]      # stray dev processes for this checkout (dry-run default)
+scripts/check-repo-hygiene.sh [--full]        # Repo Hygiene workflow locally: build order, line endings, lockfiles, copies; --full adds build+prettier+eslint+clean tree
 ```
 
 - Both test scripts start `docker-compose.test.yml` (loopback ports 51433/55440/53306, `restart: "no"`; a bare `dotnet test` of Integration.Test or Server.Test starts the ones it needs, `LocalTestServices`) and run `scripts/build-ui-spa.sh`, because `BifrostQL.UI.Tests` serves the SPA; a bare `dotnet test` skips the SPA build. `tests/BifrostQL.Integration.Test/local-databases.runsettings` is the one copy of the `BIFROST_TEST_*` connection strings; a bare `dotnet test` reads it outside CI. An env-gated skip locally means the containers are down and could not be started (the run's stderr says why).
@@ -28,7 +29,7 @@ dotnet run --project src/BifrostQL.Host --framework net10.0       # web server
 ## Generated output
 
 - `src/BifrostQL.UI/wwwroot` is Vite output of `src/BifrostQL.UI/frontend`. Never hand-edit; `scripts/build-ui-spa.sh` builds it, skipping when inputs are unchanged.
-- `samples/HostedSpa/wwwroot` is committed on purpose (`HostedSpaSmokeTests` serves it, no pnpm step). After changing `samples/HostedSpa/spa/src`, run `pnpm --sort --filter "membership-manager-spa..." build` and commit the regenerated `wwwroot/`.
+- `samples/HostedSpa/wwwroot` is committed on purpose (`HostedSpaSmokeTests` serves it, no pnpm step). It inlines `@bifrostql/react`, `app-shell` and `types`, so after changing `samples/HostedSpa/spa/src` or any of them, run `pnpm --sort --filter "membership-manager-spa..." build` and commit the regenerated `wwwroot/`.
 - `bin`, `obj`, `node_modules`, `dist`, coverage and Storybook output are artifacts.
 
 ## Package manager

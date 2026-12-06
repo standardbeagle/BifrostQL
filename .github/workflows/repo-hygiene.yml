@@ -74,3 +74,48 @@ jobs:
       - name: Check files committed in two places are identical
         run: scripts/check-copied-files.sh
 
+  js-drift:
+    name: Format, lint and committed build output
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.1.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      # --frozen-lockfile fails when a package.json and pnpm-lock.yaml disagree.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build every workspace package
+        run: pnpm -r --if-present --sort build
+
+      # Prettier ran only in react-package.yml (react's paths only), so a
+      # format slip in types or app-shell, or in react from a change outside
+      # its folder, reached main unseen.
+      - name: Prettier (every package with a format script)
+        run: pnpm -r --if-present --no-bail format
+
+      - name: ESLint (every package with a lint script)
+        run: pnpm -r --if-present --no-bail lint
+
+      # A build that rewrites a tracked file means the committed copy had
+      # drifted from its sources: samples/HostedSpa/wwwroot inlines
+      # @bifrostql/react and app-shell, so a react change stales it even when
+      # spa/src is untouched. An unignored new file is the same failure.
+      - name: Build left the tree clean
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "The build changed the tree. Commit the regenerated output (e.g. pnpm --sort --filter \"membership-manager-spa...\" build) or gitignore it:" >&2
+            git status --short >&2
+            git diff --stat >&2
+            exit 1
+          fi

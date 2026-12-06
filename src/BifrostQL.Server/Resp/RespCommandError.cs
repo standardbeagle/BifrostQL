@@ -41,6 +41,10 @@ namespace BifrostQL.Server.Resp
                 return RespProtocol.SchemaReloadedError;
             if (OperationIdWireRefusal.Of(ex) is var (code, description))
                 return code + " " + description;
+            // A value the database could not read as its column's type: the caller's to fix, not
+            // an internal fault. Fixed text: the authored message can echo the value (invariant 3).
+            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.InvalidValueCode })
+                return RespProtocol.InvalidValueError;
             return RespProtocol.InternalError;
         }
     }

@@ -39,6 +39,9 @@ namespace BifrostQL.Server.Grpc
         /// <summary>Text for a <see cref="BifrostExecutionError.ConflictCode"/> write (ABORTED).</summary>
         internal const string ConflictMessage = "The write conflicts with the current state of the row; reload and retry.";
 
+        /// <summary>Text for a <see cref="BifrostExecutionError.InvalidValueCode"/> fault (INVALID_ARGUMENT).</summary>
+        internal const string InvalidValueMessage = "A value in the request is not valid.";
+
         /// <summary>
         /// Maps <paramref name="ex"/> to the gRPC status to fault the call with. A caller
         /// cancellation/deadline is distinguished from an internal failure; everything that is not
@@ -124,6 +127,13 @@ namespace BifrostQL.Server.Grpc
                     return new Status(
                         OperationIdWireRefusal.IsReused(refused) ? StatusCode.AlreadyExists : StatusCode.FailedPrecondition,
                         refusalText);
+
+                case BifrostExecutionError invalid when invalid.ErrorCode == BifrostExecutionError.InvalidValueCode:
+                    // A value the caller sent cannot be used: one the database could not read as
+                    // its column's type, or a blank or over-long idempotency-key. The caller's to
+                    // fix, so INVALID_ARGUMENT, never INTERNAL (which a client retries). Fixed text:
+                    // an authored INVALID_VALUE message can echo the value (invariant 3).
+                    return new Status(StatusCode.InvalidArgument, InvalidValueMessage);
 
                 default:
                     // BifrostExecutionError and everything else: treat as untrusted on the wire.

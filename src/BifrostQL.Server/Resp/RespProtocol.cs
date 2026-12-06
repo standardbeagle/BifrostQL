@@ -216,6 +216,13 @@ namespace BifrostQL.Server.Resp
         public const string InternalError = "ERR internal error";
 
         /// <summary>
+        /// Refusal for a command carrying a value its column cannot hold (text into a number column,
+        /// a malformed date). The caller's to fix, so not <see cref="InternalError"/>; fixed and
+        /// identifier-free like every other error here.
+        /// </summary>
+        public const string InvalidValueError = "ERR a value in the command is not valid for its column";
+
+        /// <summary>
         /// Refusal for a command the authorization policy denied. Uses Redis's own
         /// <c>-NOPERM</c> prefix, which clients already treat as a terminal permission
         /// failure rather than a retryable server fault. Deliberately identifier-free: the

@@ -55,6 +55,22 @@ namespace BifrostQL.Server.Test.Resp
         }
 
         [Fact]
+        public void InvalidValue_MapsToItsOwnFixedError_NotInternalError()
+        {
+            // A value the column cannot hold is the caller's to fix: "internal error" told the
+            // client to retry a command that can never succeed. The authored text can echo the
+            // value, so only the fixed reply crosses the wire.
+            var invalid = new BifrostExecutionError("'abc' is not a valid integer for main.products.qty")
+                { ErrorCode = BifrostExecutionError.InvalidValueCode };
+
+            var mapped = RespCommandError.Map(invalid);
+
+            mapped.Should().Be(RespProtocol.InvalidValueError);
+            mapped.Should().NotBe(RespProtocol.InternalError);
+            mapped.Should().NotContain("abc").And.NotContain("products");
+        }
+
+        [Fact]
         public void UntaggedExecutionError_StaysGenericInternalError()
         {
             // Anything not positively identified as a denial keeps the sanitized generic

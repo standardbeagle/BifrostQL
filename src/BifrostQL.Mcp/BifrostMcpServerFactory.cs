@@ -511,6 +511,13 @@ namespace BifrostQL.Mcp
         /// <summary>The stable wire code for any other execution failure.</summary>
         internal const string ExecutionErrorCode = "execution_error";
 
+        /// <summary>
+        /// The stable wire code for a value the request carried that cannot be used (one the
+        /// database could not read as its column's type, a blank or over-long <c>operation_id</c>):
+        /// the agent's to fix, so it is not reported as an execution failure.
+        /// </summary>
+        internal const string InvalidValueCode = "invalid_value";
+
         private const string UnmappedIssuerMessage =
             "Authentication failed: the presented token could not be resolved to an identity.";
 
@@ -521,6 +528,10 @@ namespace BifrostQL.Mcp
 
         private const string SchemaReloadedMessage =
             SchemaReloadedCode + ": " + QueryIntentExecutor.StaleModelMessage;
+
+        private const string InvalidValueMessage =
+            InvalidValueCode + ": a value in the request is not valid (a value the column cannot hold, or a blank " +
+            "or over-long operation_id). Correct the arguments and call again.";
 
         private const string ExecutionErrorMessage =
             ExecutionErrorCode + ": the request could not be completed. Retrying the identical call is " +
@@ -564,6 +575,11 @@ namespace BifrostQL.Mcp
                     // Debug like a denial. The text is the per-code constant, never the message.
                     logger?.LogDebug(refused, "MCP write refused for its operation id.");
                     return refusalText;
+                case BifrostExecutionError invalid when invalid.ErrorCode == BifrostExecutionError.InvalidValueCode:
+                    // The caller's to fix, never a fault, so Debug. Fixed text: an authored
+                    // INVALID_VALUE message can echo the value (invariant 3).
+                    logger?.LogDebug(invalid, "MCP request carried a value that cannot be used.");
+                    return InvalidValueMessage;
                 case BifrostExecutionError stale when stale.ErrorCode == QueryIntentExecutor.StaleModelCode:
                     // A schema reload overtook the read. Untagged, it fell to execution_error,
                     // whose text tells the agent a retry is "unlikely to help" (the opposite of

@@ -25,14 +25,6 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.41; not yet on NuGet.
 
-## 0.4.41 — 2026-12-06 (existence sort, desktop UI fixes)
-
-Tag `v0.4.41` · NuGet pending.
-
-### Added
-
-- **Sort by whether a related row exists: `<relationship>__exists_asc` / `_desc`.** Every table with a to-many relationship (a child's foreign key, or a polymorphic child) gets these sort enum members. The value is 1 when the row has at least one related row the caller can read, else 0, rendered as a correlated `CASE WHEN EXISTS (...)` scoped by the child table's read filters (tenant, `auto-filter`, soft delete, policy row scope) and, for a polymorphic link, its discriminator. With a policy row scope on the child (`person_id = {person_id}`), `sort: [clients__name_asc, pins__exists_desc, name_asc]` lists projects by client with the caller's own pinned projects first within each client. The child's key and type columns pass the column read guards like any sort column. An own column or a to-one member of the same name keeps it. See the queries guide, "Sorting by whether a related row exists".
-
 ### Fixed
 
 - **Closing the desktop UI's table sidebar no longer blanks the grid.** On a narrow window (below 768 px, where the sidebar toggle shows), closing the sidebar set the table list to `display: none`, which took it out of the layout grid; the data panel then moved into the sidebar's zero-width column and disappeared. The closed sidebar now keeps its empty column.
@@ -42,6 +34,14 @@ Tag `v0.4.41` · NuGet pending.
 - **Legacy table names and money columns read like the rest of the editor.** A `tbl` prefix (`tblStock`, `tbl_order_hdr`) is dropped from table labels, so the table list, grid titles and detail tabs say "Stock" instead of "Tbl Stock"; column labels are unchanged. `money` and `decimal` columns with no `display-format` render grouped and without the database's scale padding: `5000.0000` reads `5,000.00`, a non-zero digit past the cent is kept (`1.2345`), and the stored value is the hover text. `display-format: raw` shows the stored text as before.
 - **A table that vanishes because its policy lists no actions now says why.** A policy key without `policy-actions` (for example `policy-write-deny` alone) leaves the table's action allow-list empty, so every non-admin caller is denied every action and the table drops out of their schema; in the desktop UI it simply left the table list. That is the documented rule and it is unchanged. The model load now logs a warning per such table naming the keys set and the fix (`<schema>.<table> { policy-actions: read,create,update,delete }`). A table whose only policy is `:root { policy-default: deny }` is deliberate and gets no warning.
 - **The editor grid has a Refresh control.** Nothing pushes changes made outside the editor (another window, another client, a script), and the editor keeps rows fresh for five minutes, so such a change stayed off the grid until the page was reloaded, even after navigating away and back. The grid toolbar now has a Refresh button (`Refresh rows`) that re-reads the rows in place, with the same reach as a write: joined labels and lookups refresh too, and staged cell edits are kept. Writes made in the editor itself already refreshed the grid (edit dialog, inline cell saves).
+
+## 0.4.41 — 2026-12-06 (existence sort, ordered npm publishing)
+
+Tag `v0.4.41` · NuGet `0.4.912` · npm `@bifrostql/react`, `@bifrostql/types` and `@standardbeagle/edit-db` `0.4.912`.
+
+### Added
+
+- **Sort by whether a related row exists: `<relationship>__exists_asc` / `_desc`.** Every table with a to-many relationship (a child's foreign key, or a polymorphic child) gets these sort enum members. The value is 1 when the row has at least one related row the caller can read, else 0, rendered as a correlated `CASE WHEN EXISTS (...)` scoped by the child table's read filters (tenant, `auto-filter`, soft delete, policy row scope) and, for a polymorphic link, its discriminator. With a policy row scope on the child (`person_id = {person_id}`), `sort: [clients__name_asc, pins__exists_desc, name_asc]` lists projects by client with the caller's own pinned projects first within each client. The child's key and type columns pass the column read guards like any sort column. An own column or a to-one member of the same name keeps it. See the queries guide, "Sorting by whether a related row exists".
 
 ## 0.4.40 — 2026-12-05 (react at par with edit-db, typed gRPC, binary error codes)
 

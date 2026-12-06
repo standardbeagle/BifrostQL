@@ -72,6 +72,8 @@ public sealed class UserContextCopySourceScanTests
         ["BifrostQL.Server/AppMetadataVisibility.cs|kv => kv.Key, kv => kv.Value, StringComparer.Ordinal"] = 1,
         // The operation-id fingerprint canonicalises write values ordinally on purpose.
         ["BifrostQL.Core/Modules/OperationId/OperationFingerprint.cs|kv => kv.Key, kv => kv.Value, StringComparer.Ordinal"] = 1,
+        // An intent write's recorded fingerprint copies its row values ordinally, like the GraphQL path's.
+        ["BifrostQL.Core/Resolvers/MutationIntentExecutor.cs|intent.Data, StringComparer.Ordinal"] = 1,
         // Workflow step outputs.
         ["BifrostQL.Core/Workflows/IWorkflowRunner.cs|context.NamedOutputs"] = 1,
         // Mutation row data and SQL parameter bags.

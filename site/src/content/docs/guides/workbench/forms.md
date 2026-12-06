@@ -7,14 +7,14 @@ BifrostQL provides two form stacks over the same `DbModel`: an interactive workb
 
 | Stack | Runs in | Persistence | Composite primary keys | Subforms | Use when |
 |---|---|---|---|---|---|
-| Workbench form builder & runner | Desktop workbench (`FormBuilderPane`) / SPA (`FormRunner`) | Browser `localStorage` (`bifrostql_saved_forms`), with one-time boot import to `/_saved-objects` | Supported (full key fetched, updated, and deleted) | Foreign-key child grids and stacked cards | You want interactive data entry in the desktop app or SPA |
+| Workbench form builder & runner | Desktop workbench (`FormBuilderPane`) / SPA (`FormRunner`) | [Saved objects](/BifrostQL/concepts/saved-objects/) (`/_saved-objects`, `type: form`) | Supported (full key fetched, updated, and deleted) | Foreign-key child grids and stacked cards | You want interactive data entry in the desktop app or SPA |
 | Server-side HTML builders (`BifrostFormBuilder`, `ListViewBuilder`, `DetailViewBuilder`) | ASP.NET Core server (no JavaScript required) | None (rendered on demand from `IDbModel`) | Supported (every key column is a URL path segment) | Not built in | You want server-rendered CRUD pages in an ASP.NET Core app |
 
 ## Workbench form builder and runner
 
 The form runner displays one record at a time from a saved form definition, navigates between records, and creates, edits, and deletes rows through the same mutation hooks and validation the grid uses.
 
-Form definitions are stored in browser `localStorage` under the `bifrostql_saved_forms` key, so they stay in that browser and do not follow you to another browser or device. The first time the workbench connects to a server that exposes `/_saved-objects`, any pre-existing local forms are imported once into the [saved objects](/BifrostQL/concepts/saved-objects/) store as `type: form`. Subsequent saves still write only to `localStorage`.
+Form definitions are stored in the [saved objects](/BifrostQL/concepts/saved-objects/) store as `type: form`, with saved queries, charts and dashboards, so they follow `bifrostui --vault` and every window on that server sees them. Forms an older build saved in browser `localStorage` (`bifrostql_saved_forms`) are imported into the store when the workbench connects.
 
 ### Building and opening a form
 
@@ -25,7 +25,7 @@ The form builder (`FormBuilderPane`) reads schema metadata through the desktop b
 3. Set the form **Title** and layout **Columns** (`1` to `4`).
 4. For each column, toggle **Show**, edit the **Label**, choose a **Control** (`Text`, `Multi-line`, `Number`, `Checkbox`, `Date`, `Date & time`, or `Dropdown`), toggle **Read-only**, and reorder rows with **↑** and **↓**.
 5. If child tables reference the selected table by foreign key, choose **Grid** or **Stacked** under **Related records**.
-6. Click **Save** to store the form in `localStorage` (reopen saved forms from the **Saved** dropdown, or remove the open form with **Delete**), then click **Run form** to launch the live record runner.
+6. Click **Save** to store the form as a saved object (reopen saved forms from the **Saved** dropdown, or remove the open form with **Delete**), then click **Run form** to launch the live record runner.
 
 To verify the form works, confirm the toolbar shows the record position (or `No records. Use “New” to create one.` on an empty table), fields populate from the active row, and clicking **New** followed by **Create** lands on the inserted row by its primary key.
 
@@ -119,7 +119,7 @@ The `{key}` part of `BifrostFormBuilder` form actions, and of the row links `Lis
 
 Both form stacks read the same `DbModel` and schema metadata. Server-rendered inputs derive their HTML validation attributes from `ValidationRules.ForColumn` — the `min`, `max`, `step`, `minlength`, `maxlength`, `pattern`, `pattern-message`, `input-type`, and `required` metadata keys. A column marked `populate` is dropped from the form entirely. File inputs follow the `file` and `storage` keys.
 
-Above the schema model, the two stacks do not share definitions or storage. The workbench form builder saves `FormDefinition` JSON in browser `localStorage`, and the runner reads schema over GraphQL; the C# builders emit finished HTML directly from `IDbModel` and read neither that JSON nor browser storage. Use the server builders for a server-rendered CRUD page in an ASP.NET Core app, and use the form runner in the desktop workbench or SPA.
+Above the schema model, the two stacks do not share definitions or storage. The workbench form builder saves `FormDefinition` JSON as a saved object, and the runner reads schema over GraphQL; the C# builders emit finished HTML directly from `IDbModel` and read neither that JSON nor browser storage. Use the server builders for a server-rendered CRUD page in an ASP.NET Core app, and use the form runner in the desktop workbench or SPA.
 
 ### Wiring the builders
 

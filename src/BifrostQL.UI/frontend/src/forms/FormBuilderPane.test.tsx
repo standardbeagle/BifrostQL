@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { BuilderSchema } from "../lib/builder-bridge";
 import { loadFormFieldMetadata } from "./form-field-metadata";
+import type { SavedObject } from "@standardbeagle/edit-db";
 
 const runnerProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
@@ -24,18 +25,53 @@ vi.mock("@standardbeagle/edit-db", async (importOriginal) => ({
 
 const { FormBuilderPane } = await import("./FormBuilderPane");
 
-afterEach(() => { cleanup(); runnerProps.length = 0; });
+afterEach(() => { cleanup(); runnerProps.length = 0; window.localStorage.clear(); });
+
+/** An in-memory saved-object store, as the server's /_saved-objects keeps them. */
+function memoryStore(initial: SavedObject[] = []) {
+  const objects = new Map(initial.map((o) => [`${o.type}:${o.id}`, o]));
+  return {
+    objects,
+    list: vi.fn(async (type?: string) => [...objects.values()].filter((o) => !type || o.type === type)),
+    get: vi.fn(async (type: string, id: string) => objects.get(`${type}:${id}`) ?? null),
+    put: vi.fn(async (object: SavedObject) => { const saved = { ...object, version: object.version + 1 }; objects.set(`${object.type}:${object.id}`, saved); return saved; }),
+    remove: vi.fn(async (type: string, id: string) => { objects.delete(`${type}:${id}`); }),
+  };
+}
 
 describe("FormBuilderPane run form", () => {
   it("hands the app-metadata overlay's field hints to the runner", async () => {
     const hints = { notes: { widget: "textarea", visible: true, readOnly: true } };
     const loadFieldMetadata = vi.fn(async () => hints);
-    render(<FormBuilderPane fetcher={{ query: vi.fn() } as never} loadFieldMetadata={loadFieldMetadata} />);
+    render(<FormBuilderPane fetcher={{ query: vi.fn() } as never} loadFieldMetadata={loadFieldMetadata} store={memoryStore()} />);
     fireEvent.change(await screen.findByRole("combobox"), { target: { value: "dbo.orders" } });
     fireEvent.click(screen.getByRole("button", { name: "Run form" }));
     await screen.findByTestId("runner");
     expect(loadFieldMetadata).toHaveBeenCalledWith("dbo.orders");
     expect(runnerProps[runnerProps.length - 1]?.fieldMetadata).toEqual(hints);
+  });
+});
+
+// e87bc1ad's sibling: bifrostui --vault moves saved objects to the vault
+// folder, but forms were written to this WebView's localStorage, outside it
+// and invisible to the form runner's saved-object list.
+describe("FormBuilderPane saved forms", () => {
+  it("saves a form to the saved-object store, not localStorage", async () => {
+    const store = memoryStore();
+    render(<FormBuilderPane store={store} />);
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "dbo.orders" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
+    expect(store.put.mock.calls[0][0]).toMatchObject({ type: "form", name: "Orders", definition: { table: "dbo.orders" } });
+    expect(window.localStorage.getItem("bifrostql_saved_forms")).toBeNull();
+  });
+
+  it("lists the forms the store holds", async () => {
+    const definition = { table: "dbo.orders", title: "Order entry", columns: 1, fields: [{ column: "id", label: "Id", control: "number", readOnly: true, required: false, include: true }] };
+    const store = memoryStore([{ id: "f1", type: "form", name: "Order entry", definition, version: 3 }]);
+    render(<FormBuilderPane store={store} />);
+    expect(await screen.findByRole("option", { name: "Order entry" })).toBeTruthy();
   });
 });
 

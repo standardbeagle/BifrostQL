@@ -3,11 +3,10 @@
  * (`bifrostql_saved_forms`, see forms-storage.ts) into the server-backed
  * saved-object store as `type: 'form'` objects.
  *
- * NOTE this is a bootstrap, not a retirement of localStorage: FormBuilderPane
- * still writes NEW forms only to localStorage, and the once-per-browser flag
- * below means forms saved after this migration ran are never migrated. The
- * localStorage path (forms-storage.ts) remains the live write path for forms;
- * only saved queries write to the server store today.
+ * FormBuilderPane now saves to the server store, so this only carries over
+ * what older builds left in localStorage. The flag is versioned: builds before
+ * the switch kept writing localStorage after the first import ran, so the
+ * second version runs once more to collect forms saved in between.
  *
  * Idempotent: guarded by a localStorage flag so it runs at most once per browser,
  * and it skips any form already present on the server (never clobbers a newer
@@ -22,7 +21,7 @@ import {
 } from "@standardbeagle/edit-db";
 import { loadForms } from "./forms-storage";
 
-export const FORMS_MIGRATION_FLAG = "bifrostql_forms_migrated_to_saved_objects";
+export const FORMS_MIGRATION_FLAG = "bifrostql_forms_migrated_to_saved_objects_v2";
 
 export interface FormsMigrationResult {
   imported: number;

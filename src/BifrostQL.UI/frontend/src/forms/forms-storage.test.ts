@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadForms, upsertForm, deleteForm, type SavedForm } from "./forms-storage";
+import { loadForms, type SavedForm } from "./forms-storage";
 import type { FormDefinition } from "./form-state";
 
 // In-memory localStorage shim — same approach as connection/session.test.ts
@@ -27,18 +27,11 @@ const def: FormDefinition = {
   fields: [{ column: "id", label: "Id", control: "number", readOnly: true, required: false, include: true }],
 };
 
-/** Storage whose writes always fail, as under a full quota or private browsing. */
-function failingStorage(message = "QuotaExceededError"): Storage {
-  const base = memStorage();
-  return {
-    ...base,
-    getItem: (k: string) => base.getItem(k),
-    removeItem: (k: string) => base.removeItem(k),
-    setItem: () => {
-      throw new DOMException(message, "QuotaExceededError");
-    },
-    get length() { return base.length; },
-  } as Storage;
+/** What an older build wrote: the stored list, as the migration reads it. */
+function seed(entries: Array<{ id: string; name: string; definition: FormDefinition }>, updatedAt = "t"): SavedForm[] {
+  const list = entries.map((e) => ({ ...e, updatedAt }));
+  localStorage.setItem("bifrostql_saved_forms", JSON.stringify(list));
+  return list;
 }
 
 describe("forms-storage", () => {
@@ -46,44 +39,9 @@ describe("forms-storage", () => {
     expect(loadForms()).toEqual([]);
   });
 
-  // A write that cannot land must not look like a write that did. The failure
-  // used to be logged to the console and swallowed, so the builder reported
-  // "Saved" and the definition was simply gone on the next reload.
-  it("propagates a failed write from upsertForm", () => {
-    g.localStorage = failingStorage();
-    expect(() =>
-      upsertForm([], { id: "f1", name: "Customers", definition: def }, "2026-01-01T00:00:00Z"),
-    ).toThrow(/could not be saved/i);
-  });
-
-  it("propagates a failed write from deleteForm", () => {
-    const existing = upsertForm([], { id: "f1", name: "Customers", definition: def }, "2026-01-01T00:00:00Z");
-    g.localStorage = failingStorage();
-    expect(() => deleteForm(existing, "f1")).toThrow(/could not be saved/i);
-  });
-
-  it("upserts, persists and round-trips a form", () => {
-    const after = upsertForm([], { id: "f1", name: "Customers", definition: def }, "2026-01-01T00:00:00Z");
-    expect(after).toHaveLength(1);
-    expect(after[0]).toMatchObject({ id: "f1", name: "Customers", updatedAt: "2026-01-01T00:00:00Z" });
+  it("round-trips a stored form", () => {
+    const after = seed([{ id: "f1", name: "Customers", definition: def }], "2026-01-01T00:00:00Z");
     expect(loadForms()).toEqual(after);
-  });
-
-  it("replaces an existing form by id and moves it to the front", () => {
-    let list = upsertForm([], { id: "a", name: "A", definition: def }, "2026-01-01T00:00:00Z");
-    list = upsertForm(list, { id: "b", name: "B", definition: def }, "2026-01-02T00:00:00Z");
-    list = upsertForm(list, { id: "a", name: "A2", definition: def }, "2026-01-03T00:00:00Z");
-    expect(list.map((f) => f.id)).toEqual(["a", "b"]);
-    expect(list[0].name).toBe("A2");
-    expect(list[0].updatedAt).toBe("2026-01-03T00:00:00Z");
-  });
-
-  it("deletes a form by id", () => {
-    let list = upsertForm([], { id: "a", name: "A", definition: def }, "t");
-    list = upsertForm(list, { id: "b", name: "B", definition: def }, "t");
-    list = deleteForm(list, "a");
-    expect(list.map((f) => f.id)).toEqual(["b"]);
-    expect(loadForms().map((f) => f.id)).toEqual(["b"]);
   });
 
   it("drops malformed entries on load", () => {
@@ -201,7 +159,7 @@ describe("forms-storage", () => {
         },
       ],
     };
-    const saved = upsertForm([], { id: "f1", name: "Customers", definition: withSubforms }, "t");
+    const saved = seed([{ id: "f1", name: "Customers", definition: withSubforms }]);
     const loaded = loadForms();
     expect(loaded).toEqual(saved);
     expect(loaded[0].definition.subforms).toEqual(withSubforms.subforms);

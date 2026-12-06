@@ -72,10 +72,9 @@ force.
 **Saved objects.** Saved queries, charts, pivots, reports, and dashboards
 persist through the unified [saved-object store](/BifrostQL/concepts/saved-objects/)
 — a dedicated `/_saved-objects` REST endpoint, separate from schema metadata and
-from the app-metadata overlay. **Form builder** currently writes forms to browser
-`localStorage` (`bifrostql_saved_forms`); on connect, a one-time per-browser boot
-migration imports pre-existing local forms into `/_saved-objects`, while new and
-edited forms continue saving to `localStorage`.
+from the app-metadata overlay. **Form builder** saves forms there too
+(`type: form`); forms an older build kept in browser `localStorage`
+(`bifrostql_saved_forms`) are imported on connect.
 
 **Transports.** The GraphQL panes (data grid, charts, pivot, dashboards, ER
 diagram, report runner, and the live form runner launched from **Form builder**)
@@ -141,4 +140,4 @@ This walkthrough uses the bundled **E-commerce** Quick Start schema. Launch
    from the list. Each tile restores and refetches its own data.
 
 Each query, chart, pivot, report, and dashboard you save is a
-[saved object](/BifrostQL/concepts/saved-objects/) you can reopen. Saved queries and dashboards can also be renamed and deleted in their panes; charts, pivots, and reports have no delete button. Forms created in **Form builder** are saved in browser `localStorage`.
+[saved object](/BifrostQL/concepts/saved-objects/) you can reopen. Saved queries and dashboards can also be renamed and deleted in their panes; charts, pivots, and reports have no delete button. Forms created in **Form builder** are saved objects too.

@@ -1,12 +1,11 @@
 /**
- * localStorage persistence for saved form definitions — the LIVE write path
- * for forms. FormBuilderPane saves here; the server-backed saved-object store
- * only receives forms via the one-time bootstrap in forms-migration.ts (saved
- * queries, by contrast, write to the server store directly).
+ * Reads form definitions an older build saved to this WebView's localStorage,
+ * for the one-time import in forms-migration.ts. Nothing writes here any more:
+ * FormBuilderPane saves to the server's saved-object store (type `form`), which
+ * follows `bifrostui --vault` and is what the form runner lists.
  *
- * Forms are keyed by a stable id so the builder can list, reopen, overwrite and
- * delete them. Mirrors connection/recent-connections.ts: SSR-safe guards, defensive
- * try/catch, and a tolerant load that drops anything that no longer parses.
+ * A tolerant load that drops anything that no longer parses; the definition
+ * parser is shared with the saved-object path.
  */
 
 import type { FormControlType, FormDefinition, FormField, FormSubform } from "./form-state";
@@ -70,51 +69,7 @@ export function loadForms(): SavedForm[] {
   }
 }
 
-/**
- * Persists the form list. Throws when the write cannot land — a full quota or
- * blocked storage (private browsing) is the difference between a saved form
- * and one that silently vanishes on the next reload, so the caller has to be
- * able to tell the user. `loadForms` stays tolerant by design; only writes
- * fail loudly.
- */
-function writeForms(forms: SavedForm[]): void {
-  if (typeof localStorage === "undefined") {
-    throw new Error("Forms could not be saved: this browser has no local storage.");
-  }
-  try {
-    localStorage.setItem(FORMS_KEY, JSON.stringify(forms));
-  } catch (error) {
-    throw new Error(
-      `Forms could not be saved: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-}
-
-/**
- * Inserts or replaces a form (by id) and persists. Returns the updated list,
- * most-recently-updated first. `now` is injected so callers/tests stay
- * deterministic (the bridge layer forbids Date.now in some contexts).
- */
-export function upsertForm(
-  forms: SavedForm[],
-  entry: { id: string; name: string; definition: FormDefinition },
-  now: string
-): SavedForm[] {
-  const saved: SavedForm = { ...entry, updatedAt: now };
-  const without = forms.filter((f) => f.id !== entry.id);
-  const next = [saved, ...without];
-  writeForms(next);
-  return next;
-}
-
-/** Removes a form by id and persists. Returns the updated list. */
-export function deleteForm(forms: SavedForm[], id: string): SavedForm[] {
-  const next = forms.filter((f) => f.id !== id);
-  writeForms(next);
-  return next;
-}
-
-function parseFormDefinition(value: unknown): FormDefinition | null {
+export function parseFormDefinition(value: unknown): FormDefinition | null {
   if (typeof value !== "object" || value === null) return null;
 
   const def = value as Record<string, unknown>;

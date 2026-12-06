@@ -26,12 +26,8 @@ import {
   type FormDefinition,
   type FormControlType,
 } from "./form-state";
-import {
-  loadForms,
-  upsertForm,
-  deleteForm,
-  type SavedForm,
-} from "./forms-storage";
+import { parseFormDefinition as parseStoredForm } from "./forms-storage";
+import { createSavedObjectsClient, type SavedObject, type SavedObjectsClient } from "@standardbeagle/edit-db";
 import { usePanelSize } from "../hooks/usePanelSize";
 import { randomUuid, humanizeTableName } from "@bifrostql/react";
 
@@ -40,6 +36,26 @@ function tableOptionLabel(t: BuilderTable, all: readonly BuilderTable[]): string
   const label = humanizeTableName(t.name);
   const clash = all.some((o) => o !== t && humanizeTableName(o.name) === label);
   return clash ? `${label} (${t.schema})` : label;
+}
+
+/**
+ * Saved forms live in the server's saved-object store (type `form`), with
+ * saved queries, charts and dashboards: that store follows `bifrostui --vault`
+ * and is what the form runner lists. Writing them to this WebView's
+ * localStorage left a form invisible to the runner and to any other window,
+ * and outside the vault the operator chose.
+ */
+export const formStore = createSavedObjectsClient();
+export const FORM_SAVED_OBJECT_TYPE = "form" as const;
+
+interface StoredForm {
+  object: SavedObject;
+  definition: FormDefinition;
+}
+
+function toStoredForm(object: SavedObject): StoredForm | null {
+  const definition = object.type === FORM_SAVED_OBJECT_TYPE ? parseStoredForm(object.definition) : null;
+  return definition ? { object, definition } : null;
 }
 
 const CONTROL_OPTIONS: { value: FormControlType; label: string }[] = [
@@ -56,7 +72,7 @@ const CONTROL_OPTIONS: { value: FormControlType; label: string }[] = [
  * The Access-style form builder pane: pick a table, then design a bound
  * single-record data-entry form over it — toggle fields, rename labels, choose
  * controls, reorder, and set the layout column count, with a live preview.
- * Definitions persist to localStorage. Photino-only; in a browser the schema
+ * Definitions persist to the saved-object store (see {@link formStore}). Photino-only; in a browser the schema
  * bridge is absent and a notice is shown.
  *
  * The design preview renders controls disabled. "Run form" opens the live
@@ -67,8 +83,11 @@ const CONTROL_OPTIONS: { value: FormControlType; label: string }[] = [
 export function FormBuilderPane({
   fetcher,
   loadFieldMetadata = loadFormFieldMetadata,
+  store = formStore,
 }: {
   fetcher?: GraphQLFetcher;
+  /** Where saved forms are read and written. */
+  store?: SavedObjectsClient;
   /** Field hints from the host's app-metadata overlay; resolves undefined when it serves none. */
   loadFieldMetadata?: (table: string) => Promise<Record<string, FieldWidgetHint> | undefined>;
 }) {
@@ -76,7 +95,7 @@ export function FormBuilderPane({
   const [schema, setSchema] = useState<BuilderSchema | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [def, setDef] = useState<FormDefinition | null>(null);
-  const [forms, setForms] = useState<SavedForm[]>(() => loadForms());
+  const [forms, setForms] = useState<StoredForm[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   // `error` distinguishes a real failure from a confirmation. A failed save
   // used to be indistinguishable from a successful one, so a form lost to a
@@ -87,6 +106,19 @@ export function FormBuilderPane({
   const [runningMetadata, setRunningMetadata] = useState<Record<string, FieldWidgetHint> | undefined>(undefined);
 
   const available = isBuilderBridgeAvailable();
+
+  useEffect(() => {
+    let cancelled = false;
+    store
+      .list(FORM_SAVED_OBJECT_TYPE)
+      .then((objects) => {
+        if (!cancelled) setForms(objects.map(toStoredForm).filter((f): f is StoredForm => f !== null));
+      })
+      .catch((e) => !cancelled && setStatus({ text: `Saved forms failed to load: ${e instanceof Error ? e.message : String(e)}`, error: true }));
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
 
   useEffect(() => {
     if (!available) return;
@@ -114,47 +146,48 @@ export function FormBuilderPane({
     [schema],
   );
 
-  const onSave = useCallback(() => {
+  const onSave = useCallback(async () => {
     if (!def) return;
     const id = activeId ?? randomUuid();
-    let next;
+    const existing = forms.find((f) => f.object.id === id);
+    let saved: SavedObject;
     try {
-      next = upsertForm(forms, { id, name: def.title, definition: def }, new Date().toISOString());
+      saved = await store.put({ id, type: FORM_SAVED_OBJECT_TYPE, name: def.title, definition: def, version: existing?.object.version ?? 0 });
     } catch (error) {
       // The definition stays on screen so the user can retry or copy it out;
       // what must not happen is reporting success over a write that failed.
       setStatus({ text: error instanceof Error ? error.message : String(error), error: true });
       return;
     }
-    setForms(next);
+    const stored = { object: saved, definition: def };
+    setForms((current) => [...current.filter((f) => f.object.id !== id), stored]);
     setActiveId(id);
     setStatus({ text: `Saved "${def.title}"` });
-  }, [def, activeId, forms]);
+  }, [def, activeId, forms, store]);
 
   const onLoad = useCallback(
     (id: string) => {
-      const found = forms.find((f) => f.id === id);
+      const found = forms.find((f) => f.object.id === id);
       if (!found) return;
       setDef(found.definition);
       setActiveId(id);
-      setStatus({ text: `Loaded "${found.name}"` });
+      setStatus({ text: `Loaded "${found.object.name}"` });
     },
     [forms],
   );
 
-  const onDelete = useCallback(() => {
+  const onDelete = useCallback(async () => {
     if (!activeId) return;
-    let next;
     try {
-      next = deleteForm(forms, activeId);
+      await store.remove(FORM_SAVED_OBJECT_TYPE, activeId);
     } catch (error) {
       setStatus({ text: error instanceof Error ? error.message : String(error), error: true });
       return;
     }
-    setForms(next);
+    setForms((current) => current.filter((f) => f.object.id !== activeId));
     setActiveId(null);
     setStatus({ text: "Deleted" });
-  }, [forms, activeId]);
+  }, [activeId, store]);
 
   // Launch the live runtime for a definition — from the builder (current def) or
   // from the saved-object list (a saved form's stored definition). Routed through
@@ -205,16 +238,16 @@ export function FormBuilderPane({
             >
               <option value="">Open a saved form…</option>
               {forms.map((f) => (
-                <option key={f.id} value={f.id}>{f.name}</option>
+                <option key={f.object.id} value={f.object.id}>{f.object.name}</option>
               ))}
             </select>
           </label>
         )}
 
         <div style={styles.spacer} />
-        {def && <button type="button" style={styles.btn} onClick={onSave}>Save</button>}
+        {def && <button type="button" style={styles.btn} onClick={() => void onSave()}>Save</button>}
         {def && fetcher && <button type="button" style={styles.btn} onClick={() => void onRun(def)}>Run form</button>}
-        {activeId && <button type="button" style={styles.btn} onClick={onDelete}>Delete</button>}
+        {activeId && <button type="button" style={styles.btn} onClick={() => void onDelete()}>Delete</button>}
         {status && (
           <span
             style={status.error ? styles.statusError : styles.status}

@@ -27,3 +27,15 @@ import { invalidateBifrostQueries } from '@bifrostql/react';
 export function invalidateAfterTableWrite(queryClient: QueryClient, scope: string, tableName: string): void {
     invalidateBifrostQueries(queryClient, scope, [tableName]);
 }
+
+/**
+ * The grid's Refresh control: re-read what the editor shows from `tableName`'s
+ * grid, after a change made somewhere else (another window, another client, a
+ * script). Nothing pushes such changes to the editor, and its cached rows stay
+ * fresh for minutes, so this is how a viewer sees them. Same reach as a write
+ * (rows, joined labels, lookups; the schema is kept), so a refreshed grid
+ * cannot show new rows beside stale labels.
+ */
+export function refreshTableData(queryClient: QueryClient, scope: string, tableName: string): void {
+    invalidateBifrostQueries(queryClient, scope, [tableName]);
+}

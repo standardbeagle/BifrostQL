@@ -12,7 +12,8 @@ import { BulkEditDialog } from './components/bulk-edit-dialog';
 import { buildStagedUpdatePayloads, offersExplicitNull } from './lib/mutation-payload';
 import { ContentPanel, type ContentPanelTarget } from './components/content-panel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { refreshTableData } from './lib/invalidate';
 import { isBinaryDbType, isJsonColumn, isLargeValueColumn } from './lib/content-detect';
 import { Table, Column } from './types/schema';
 import type { DrillFrame } from './lib/drill-stack';
@@ -21,7 +22,7 @@ import { buildSingleRowQuery, buildRowsByPkQuery } from './lib/query-builder';
 import { describeDeleteRows } from './lib/delete-summary';
 import { gridFilterInput, tableFilterTypeName } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
-import { useEditorQueryKey } from './lib/query-keys';
+import { useEditorCacheScope, useEditorQueryKey } from './lib/query-keys';
 import type { ColumnFiltersState } from '@tanstack/react-table';
 
 interface TableViewParams {
@@ -471,6 +472,13 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         [stagedEdits],
     );
 
+    const queryClient = useQueryClient();
+    const cacheScope = useEditorCacheScope();
+    const handleRefresh = useCallback(
+        () => refreshTableData(queryClient, cacheScope, table.name),
+        [queryClient, cacheScope, table.name],
+    );
+
     const handleVisualize = useCallback(() => {
         const filter = chartFilter(columnFilters, table);
         window.dispatchEvent(new CustomEvent('bifrostql:visualize', {
@@ -536,6 +544,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 onGroupingChange={onGroupingChange}
                 onGroupingSumChange={onGroupingSumChange}
                 onVisualize={handleVisualize}
+                onRefresh={handleRefresh}
             />
             <ConfirmDialog
                 open={deleteTarget !== null}

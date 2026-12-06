@@ -44,6 +44,7 @@ import {
     Columns3,
     FilterX,
     PanelRight,
+    RefreshCw,
     Rows3,
     Pencil,
     Trash2,
@@ -163,6 +164,12 @@ interface DataTableProps<TData extends RowData> {
     totalRows?: number;
     /** Opens a chart prefilled from this table and its schema-aware filters. */
     onVisualize?: () => void;
+    /**
+     * Re-reads the grid's rows from the server. Changes made outside this editor
+     * (another window, another client) reach the grid only through this: nothing
+     * pushes them, and cached rows stay fresh for minutes.
+     */
+    onRefresh?: () => void;
     /** Schema columns offered by the URL-backed server grouping selector. */
     groupableColumns?: readonly Column[];
     grouping?: { column: Column; sumColumn: Column | null; rows: GroupingRow[]; truncated: boolean; loading: boolean; error: Error | null; sort: GroupingSort; onSortChange: (sort: GroupingSort) => void; memberRequest: (value: unknown) => GridGroupMemberRequest } | null;
@@ -236,6 +243,7 @@ export function DataTable<TData extends RowData>({
     exportRows,
     totalRows,
     onVisualize,
+    onRefresh,
     groupableColumns,
     grouping,
     onGroupingChange,
@@ -523,6 +531,17 @@ export function DataTable<TData extends RowData>({
                     )}
                 </div>
                 <div className="flex items-center gap-2">
+                {onRefresh && (
+                    <Button
+                        variant="outline"
+                        size="icon-sm"
+                        onClick={onRefresh}
+                        aria-label="Refresh rows"
+                        title="Reload the rows from the database, including changes made elsewhere"
+                    >
+                        <RefreshCw className={fetching ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
+                    </Button>
+                )}
                 {onVisualize && <Button
                     variant="outline"
                     size="sm"

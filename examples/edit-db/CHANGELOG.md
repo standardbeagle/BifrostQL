@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The form runner and its subforms (`FormRunner`, `FormRunnerView`, `FormSubformPanel`) style with the theme tokens instead of hard-coded light colors, so they follow dark mode and host themes like the rest of the editor
 - Select menus open directly beneath their trigger (`position="popper"` default); the item-aligned mode drifted long FK lists away from their label inside the scrolling edit dialog
 - Table labels drop a legacy `tbl` prefix (`tblStock` → "Stock", `tbl_order_hdr` → "Order Hdr"); column labels keep every word. `money`/`smallmoney`/`decimal`/`numeric` cells with no `display-format` are grouped and trimmed to their significant places, at least to the cent (`5000.0000` → `5,000.00`, `1.2345` kept), with the stored value on hover; `display-format: raw` keeps the stored text
+- A change made outside the editor (another client, a script) stayed off the grid until a page reload: rows are cached for five minutes and nothing pushes changes. The grid toolbar has a Refresh button (`aria-label="Refresh rows"`) that re-reads every cached data entry of the editor (`refreshTableData` in `lib/invalidate`, the same reach as a write), spinning while the grid fetches; staged cell edits survive it
 
 ### Changed
 - Boolean cells (grid, FK previews, many-to-many panels) render a check or a cross with the value as hover and screen-reader text, instead of the words `true`/`false`. A non-boolean value in a Boolean column still shows raw

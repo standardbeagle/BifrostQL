@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -553,5 +553,32 @@ describe("grant catalogue beside the proto output", () => {
       expect(code).toBe(2);
       expect(stderr).toMatch(/^error: --grants requires --proto-file \(/);
     });
+  });
+});
+
+// @bifrostql/types ships src/generated as committed output of this emitter
+// over fixtures/sample.proto. Nothing regenerated it when the emitter changed,
+// so the package kept shipping `export const enum Status` (which isolated
+// transpilers cannot value-import) long after emitEnum moved to `enum`. This
+// pins the committed files to what the emitter produces today.
+describe("committed @bifrostql/types generated output", () => {
+  const SAMPLE_PROTO = fileURLToPath(new URL("../fixtures/sample.proto", import.meta.url));
+  const GENERATED_DIR = fileURLToPath(
+    new URL(`../../@bifrostql/types/src/${SHARED_PACKAGE_GENERATED_DIR}/`, import.meta.url),
+  );
+  const REGENERATE =
+    'regenerate: pnpm --sort --filter "@bifrostql/codegen..." build && node packages/bifrost-codegen/dist/cli.js ' +
+    "--proto-file packages/bifrost-codegen/fixtures/sample.proto --out packages/@bifrostql/types/src/generated";
+
+  it("matches emitSchema(fixtures/sample.proto) file for file, byte for byte", async () => {
+    const files = emitSchema(parseProto(await readFile(SAMPLE_PROTO, "utf8")));
+    expect(files.length).toBeGreaterThan(1);
+
+    const committed = (await readdir(GENERATED_DIR)).sort();
+    expect(committed, REGENERATE).toEqual(files.map((f) => f.filename).sort());
+    for (const file of files) {
+      const onDisk = await readFile(join(GENERATED_DIR, file.filename), "utf8");
+      expect(onDisk, `${file.filename}: ${REGENERATE}`).toBe(file.content);
+    }
   });
 });

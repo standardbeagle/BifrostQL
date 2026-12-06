@@ -1,0 +1,4 @@
+# Committed output of @bifrostql/codegen (README "Regeneration"). A test in
+# packages/bifrost-codegen pins it byte for byte to the emitter, so prettier
+# leaves it as emitted.
+src/generated/

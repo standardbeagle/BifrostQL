@@ -19,6 +19,12 @@ import {
   ReconnectController,
   type BackoffPolicy,
 } from "./reconnect.js";
+import {
+  OPERATION_ID_FIELD,
+  OPERATION_NAME_FIELD,
+  resolveRequestOptions,
+  type RequestOptions,
+} from "./request-options.js";
 
 export {
   ChunkReassembler,
@@ -36,6 +42,15 @@ export {
   MAX_QUEUE_SIZE,
   type StreamChunk,
 } from "./streaming.js";
+
+export {
+  IDEMPOTENCY_KEY_HEADER,
+  OPERATION_ID_FIELD,
+  OPERATION_NAME_FIELD,
+  resolveRequestOptions,
+  type RequestOptions,
+  type ResolvedRequestOptions,
+} from "./request-options.js";
 
 export {
   ExponentialBackoff,
@@ -207,6 +222,10 @@ export const enum BifrostMessageType {
  *   field 13: error_code      (string, length-delimited) — Error frames only
  *   field 14: error_codes     (repeated string, length-delimited) — the GraphQL
  *             code of each entry in `errors`, index for index ("" for none)
+ *   field 15: operation_id    (string, length-delimited) — the request's
+ *             operation id, the twin of the HTTP Idempotency-Key header
+ *   field 16: operation_name  (string, length-delimited) — the HTTP body's
+ *             operationName
  */
 export interface BifrostMessage {
   requestId: number;
@@ -241,6 +260,18 @@ export interface BifrostMessage {
    * every frame from a server that predates the field.
    */
   errorCodes: string[];
+  /**
+   * Wire field 15 (`operation_id`): the caller's operation id for a request's
+   * writes, what the HTTP wire carries in the `Idempotency-Key` header.
+   * `undefined` writes no field; `""` is written, and the server refuses it
+   * as a blank id, as HTTP refuses an empty header.
+   */
+  operationId?: string;
+  /**
+   * Wire field 16 (`operation_name`): which operation of a multi-operation
+   * document to run, the HTTP body's `operationName`. Empty or absent for none.
+   */
+  operationName?: string;
 }
 
 export function encodeMessage(msg: BifrostMessage): Uint8Array {
@@ -297,6 +328,12 @@ export function encodeMessage(msg: BifrostMessage): Uint8Array {
   }
   for (const code of msg.errorCodes) {
     writer.tag(ERROR_CODES_FIELD, WireType.LengthDelimited).string(code);
+  }
+  if (msg.operationId !== undefined) {
+    writer.tag(OPERATION_ID_FIELD, WireType.LengthDelimited).string(msg.operationId);
+  }
+  if (msg.operationName) {
+    writer.tag(OPERATION_NAME_FIELD, WireType.LengthDelimited).string(msg.operationName);
   }
 
   return writer.finish();
@@ -361,6 +398,12 @@ export function decodeMessage(data: Uint8Array): BifrostMessage {
         break;
       case ERROR_CODES_FIELD:
         msg.errorCodes.push(reader.string());
+        break;
+      case OPERATION_ID_FIELD:
+        msg.operationId = reader.string();
+        break;
+      case OPERATION_NAME_FIELD:
+        msg.operationName = reader.string();
         break;
       default:
         reader.skip(wireType);
@@ -1160,6 +1203,8 @@ export class BifrostBinaryClient implements StreamingClientInternals {
       lastSequence: partial.lastSequence ?? 0,
       errorCode: partial.errorCode ?? "",
       errorCodes: partial.errorCodes ?? [],
+      operationId: partial.operationId,
+      operationName: partial.operationName,
     };
   }
 
@@ -1178,25 +1223,33 @@ export class BifrostBinaryClient implements StreamingClientInternals {
   /**
    * Sends a GraphQL query over the binary transport.
    * Returns a promise that resolves when the server responds with the matching request_id.
+   * The third argument is an `AbortSignal` or `RequestOptions` (signal,
+   * operation id, operation name, or an `Idempotency-Key` header).
    */
   query(
     queryText: string,
     variables?: Record<string, unknown>,
-    signal?: AbortSignal
+    options?: AbortSignal | RequestOptions
   ): Promise<BifrostQueryResult> {
-    return this.send(BifrostMessageType.Query, queryText, variables, signal);
+    return this.send(BifrostMessageType.Query, queryText, variables, options);
   }
 
   /**
    * Sends a GraphQL mutation over the binary transport.
    * Returns a promise that resolves when the server responds with the matching request_id.
+   *
+   * A mutation interrupted by a dropped socket is rejected, never resent: the
+   * client cannot know whether it ran. To retry it safely, send it with an
+   * `operationId` (or an `Idempotency-Key` header) and repeat the same id on
+   * the retry; a server that records operation ids answers with the recorded
+   * result instead of writing twice.
    */
   mutate(
     mutationText: string,
     variables?: Record<string, unknown>,
-    signal?: AbortSignal
+    options?: AbortSignal | RequestOptions
   ): Promise<BifrostQueryResult> {
-    return this.send(BifrostMessageType.Mutation, mutationText, variables, signal);
+    return this.send(BifrostMessageType.Mutation, mutationText, variables, options);
   }
 
   /**
@@ -1216,9 +1269,10 @@ export class BifrostBinaryClient implements StreamingClientInternals {
    */
   stream(
     queryText: string,
-    variables?: Record<string, unknown>
+    variables?: Record<string, unknown>,
+    options?: Omit<RequestOptions, "signal">
   ): AsyncIterableIterator<StreamChunk> {
-    return createChunkStream(this, BifrostMessageType.Query, queryText, variables);
+    return createChunkStream(this, BifrostMessageType.Query, queryText, variables, options);
   }
 
   /**
@@ -1226,13 +1280,15 @@ export class BifrostBinaryClient implements StreamingClientInternals {
    */
   streamMutation(
     mutationText: string,
-    variables?: Record<string, unknown>
+    variables?: Record<string, unknown>,
+    options?: Omit<RequestOptions, "signal">
   ): AsyncIterableIterator<StreamChunk> {
     return createChunkStream(
       this,
       BifrostMessageType.Mutation,
       mutationText,
-      variables
+      variables,
+      options
     );
   }
 
@@ -1451,9 +1507,18 @@ export class BifrostBinaryClient implements StreamingClientInternals {
     type: BifrostMessageType,
     queryText: string,
     variables?: Record<string, unknown>,
-    signal?: AbortSignal
+    options?: AbortSignal | RequestOptions
   ): Promise<BifrostQueryResult> {
     return new Promise((resolve, reject) => {
+      // A header the wire cannot carry rejects here, before anything is sent.
+      let resolved;
+      try {
+        resolved = resolveRequestOptions(options);
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      const { signal, operationId, operationName } = resolved;
       // Already-aborted requests never touch the wire.
       if (signal?.aborted) {
         reject(abortError());
@@ -1471,6 +1536,8 @@ export class BifrostBinaryClient implements StreamingClientInternals {
           type,
           query: queryText,
           variablesJson: variables ? JSON.stringify(variables) : "",
+          operationId,
+          operationName,
         })
       );
       if (bytes.length > MAX_REQUEST_BYTES) {

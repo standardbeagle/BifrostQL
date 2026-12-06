@@ -34,6 +34,13 @@ import {
   type TransportMode,
 } from "./transport";
 import { TransportGraphQLFetcher } from "./transport-fetcher";
+import {
+  BifrostBinaryClient,
+  decodeMessage,
+  emptyChunkInfo,
+  encodeMessage,
+  type BifrostClientOptions,
+} from "@bifrostql/binary-client";
 
 /**
  * Minimal in-memory storage that satisfies the slice of the Storage
@@ -65,11 +72,13 @@ class FakeBinaryClient {
     text: string;
     variables?: Record<string, unknown>;
     signal?: AbortSignal;
+    operationId?: string;
   }> = [];
   mutateCalls: Array<{
     text: string;
     variables?: Record<string, unknown>;
     signal?: AbortSignal;
+    operationId?: string;
   }> = [];
   closeCalls = 0;
   isConnected = false;
@@ -100,18 +109,18 @@ class FakeBinaryClient {
   async query(
     text: string,
     variables?: Record<string, unknown>,
-    signal?: AbortSignal
+    options?: { signal?: AbortSignal; operationId?: string }
   ): Promise<{ data: unknown; errors: string[]; errorCodes?: string[] }> {
-    this.queryCalls.push({ text, variables, signal });
+    this.queryCalls.push({ text, variables, ...options });
     return this.nextResult;
   }
 
   async mutate(
     text: string,
     variables?: Record<string, unknown>,
-    signal?: AbortSignal
+    options?: { signal?: AbortSignal; operationId?: string }
   ): Promise<{ data: unknown; errors: string[]; errorCodes?: string[] }> {
-    this.mutateCalls.push({ text, variables, signal });
+    this.mutateCalls.push({ text, variables, ...options });
     return this.nextResult;
   }
 
@@ -522,6 +531,80 @@ describe("BinaryTransport", () => {
     expect(fake.mutateCalls[0].text).toContain("insert_users");
     expect(fake.mutateCalls[0].variables).toEqual({ name: "Bob" });
     expect(fake.mutateCalls[0].signal).toBe(controller.signal);
+  });
+
+  it("puts a write's Idempotency-Key on the wire as the frame's operation id (#89)", async () => {
+    // The real binary client over an in-memory socket: what reaches the wire,
+    // not what the transport hands a fake. Before #89 the transport passed only
+    // the signal, so the key never left the browser and a retried write ran twice.
+    const sent: Uint8Array[] = [];
+    class MemorySocket {
+      static OPEN = 1;
+      readyState = 0;
+      binaryType = "blob";
+      onopen: ((ev: unknown) => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      constructor() {
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.onopen?.({});
+        });
+      }
+      send(data: Uint8Array): void {
+        sent.push(new Uint8Array(data));
+        const request = decodeMessage(new Uint8Array(data));
+        const reply = encodeMessage({
+          requestId: request.requestId,
+          // BifrostMessageType is a const enum, which an isolated-modules build cannot read
+          // across packages: 2 is Result.
+          type: 2,
+          query: "",
+          variablesJson: "",
+          payload: new TextEncoder().encode('{"data":{"notes":7}}'),
+          errors: [],
+          chunkInfo: emptyChunkInfo(),
+          lastSequence: 0,
+          errorCode: "",
+          errorCodes: [],
+        });
+        queueMicrotask(() => this.onmessage?.({ data: reply.slice().buffer }));
+      }
+      close(): void {
+        this.readyState = 3;
+      }
+    }
+    const t = new BinaryTransport(
+      "ws://localhost:5000/bifrost-ws",
+      (url, options) =>
+        new BifrostBinaryClient({
+          url,
+          ...options,
+          WebSocket: MemorySocket as unknown as BifrostClientOptions["WebSocket"],
+        })
+    );
+
+    // The headers react hands every transport: its Content-Type, the config's
+    // headers and, on a write, the Idempotency-Key. Only the key has a frame field;
+    // the rest must not fail the request (binary-client refuses unknown headers).
+    const result = await t.query(
+      'mutation { notes(insert: { title: "x" }) }',
+      undefined,
+      { headers: { "Content-Type": "application/json", "X-App": "editor", "Idempotency-Key": "k-89" } }
+    );
+    const read = await t.query("{ notes { data { id } } }", undefined, {
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(result.data).toEqual({ notes: 7 });
+    expect(read.data).toEqual({ notes: 7 });
+    expect(sent).toHaveLength(2);
+    const frame = decodeMessage(sent[0]);
+    expect(frame.type).toBe(1); // Mutation
+    expect(frame.operationId).toBe("k-89");
+    expect(decodeMessage(sent[1]).operationId).toBeUndefined();
+    t.close();
   });
 
   it("routes mutations preceded by comments and whitespace through mutate()", async () => {

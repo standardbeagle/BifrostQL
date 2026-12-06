@@ -46,6 +46,7 @@
  */
 import { emptyChunkInfo, verifyChecksum } from "./chunking.js";
 import { StreamPayloadExtractor } from "./stream-payload.js";
+import { resolveRequestOptions, type RequestOptions } from "./request-options.js";
 import {
   BifrostMessageType,
   encodeMessage,
@@ -506,8 +507,18 @@ export function createChunkStream(
   client: StreamingClientInternals,
   type: BifrostMessageType,
   queryText: string,
-  variables?: Record<string, unknown>
+  variables?: Record<string, unknown>,
+  options?: Omit<RequestOptions, "signal">
 ): AsyncIterableIterator<StreamChunk> {
+  let operationId: string | undefined;
+  let operationName: string | undefined;
+  try {
+    ({ operationId, operationName } = resolveRequestOptions(options));
+  } catch (err) {
+    const failed = new StreamingQueue(0, () => {});
+    failed.error(err instanceof Error ? err : new Error(String(err)));
+    return failed;
+  }
   if (!client.connected) {
     const failed = new StreamingQueue(0, () => {});
     failed.error(new Error("Not connected"));
@@ -526,6 +537,8 @@ export function createChunkStream(
     lastSequence: 0,
     errorCode: "",
     errorCodes: [],
+    operationId,
+    operationName,
   };
   const bytes = encodeMessage(frame);
   if (bytes.length > MAX_REQUEST_BYTES) {

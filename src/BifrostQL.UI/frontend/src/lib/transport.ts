@@ -98,9 +98,12 @@ export interface QueryTransportOptions {
   signal?: AbortSignal;
   /**
    * Headers the editor's data layer adds to the request, such as a write's
-   * `Idempotency-Key`. The HTTP transport sends them; the binary transport has
-   * no header field and drops them (a Mutation frame is never replayed on
-   * reconnect, so an interrupted write is not resent).
+   * `Idempotency-Key`. The HTTP transport sends them. The binary transport
+   * carries `Idempotency-Key` as the envelope's operation id (field 15), so a
+   * write retried after a dropped socket replays its recorded result instead
+   * of running twice. It has no per-request field for any other header
+   * (identity and profile ride the WebSocket upgrade), so it leaves them out:
+   * react adds `Content-Type` to every request, which must not fail binary.
    */
   headers?: Record<string, string>;
 }
@@ -384,6 +387,17 @@ export class HttpTransport implements QueryTransport {
  * the UI badge reflects the real socket state — including disconnects and
  * the auto-reconnect cycle.
  */
+/**
+ * The `Idempotency-Key` among a request's headers (any case), which the binary
+ * transport sends as the frame's operation id.
+ */
+function idempotencyKeyOf(headers: Record<string, string> | undefined): string | undefined {
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (name.toLowerCase() === "idempotency-key") return value;
+  }
+  return undefined;
+}
+
 export class BinaryTransport implements QueryTransport {
   readonly mode: TransportMode = "binary";
   private client: BifrostBinaryClient | null = null;
@@ -439,10 +453,16 @@ export class BinaryTransport implements QueryTransport {
     // GraphQL mutations must travel as Mutation-typed frames so the binary
     // client's at-most-once reconnect guard applies. Sending them as Query
     // frames would let an interrupted mutation be replayed on reconnect and
-    // execute twice on the server.
+    // execute twice on the server. The headers go along so a write's
+    // Idempotency-Key reaches the server as the envelope's operation id: the
+    // data layer repeats it when it retries a write whose answer never came.
+    const requestOptions = {
+      signal: options?.signal,
+      operationId: idempotencyKeyOf(options?.headers),
+    };
     const result: BifrostQueryResult = isMutationDocument(text)
-      ? await this.client!.mutate(text, variables, options?.signal)
-      : await this.client!.query(text, variables, options?.signal);
+      ? await this.client!.mutate(text, variables, requestOptions)
+      : await this.client!.query(text, variables, requestOptions);
     // The binary client reads each error's code from wire field 14 (or the
     // payload's extensions.code), so the codes match what HTTP returns.
     return {

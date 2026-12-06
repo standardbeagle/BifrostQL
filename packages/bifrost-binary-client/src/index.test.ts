@@ -233,6 +233,32 @@ describe("encodeMessage / decodeMessage", () => {
       .finish();
     expect(Array.from(bytes)).toEqual(Array.from(expected));
   });
+
+  it("encodes operationId as field 15 and operationName as field 16", () => {
+    const bytes = encodeMessage(
+      emptyMessage({ type: BifrostMessageType.Mutation, operationId: "op-1", operationName: "Save" })
+    );
+    const expected = new BinaryWriter()
+      .tag(2, WireType.Varint).int32(BifrostMessageType.Mutation)
+      .tag(15, WireType.LengthDelimited).string("op-1")
+      .tag(16, WireType.LengthDelimited).string("Save")
+      .finish();
+    expect(Array.from(bytes)).toEqual(Array.from(expected));
+    const decoded = decodeMessage(bytes);
+    expect(decoded.operationId).toBe("op-1");
+    expect(decoded.operationName).toBe("Save");
+  });
+
+  it("writes an empty operationId (a blank id the server refuses) and no field 15 for none", () => {
+    const empty = encodeMessage(emptyMessage({ operationId: "" }));
+    expect(Array.from(empty)).toEqual(
+      Array.from(new BinaryWriter().tag(15, WireType.LengthDelimited).string("").finish())
+    );
+    expect(decodeMessage(empty).operationId).toBe("");
+    const none = encodeMessage(emptyMessage());
+    expect(none.length).toBe(0);
+    expect(decodeMessage(none).operationId).toBeUndefined();
+  });
 });
 
 describe("BifrostBinaryClient", () => {
@@ -376,6 +402,62 @@ describe("BifrostBinaryClient", () => {
         WebSocket: tracker.ctor,
       });
       await expect(fresh.query("{ x }")).rejects.toThrowError("Not connected");
+    });
+
+    it("carries an Idempotency-Key header (any case) as the frame's operation id", async () => {
+      const ws = tracker.last;
+      const pending = [
+        client.mutate("mutation { a }", undefined, { headers: { "Idempotency-Key": "k-1" } }),
+        client.mutate("mutation { b }", undefined, { headers: { "idempotency-key": "k-2" } }),
+        client.query("{ c }", undefined, { operationId: "k-3", operationName: "C" }),
+        client.query("{ d }"),
+      ].map((p) => p.catch(() => undefined));
+
+      const sent = ws.sentFrames.map((f) => decodeMessage(f));
+      expect(sent.map((m) => m.operationId)).toEqual(["k-1", "k-2", "k-3", undefined]);
+      expect(sent[2]!.operationName).toBe("C");
+      client.close();
+      await Promise.all(pending);
+    });
+
+    it("ignores the HTTP body-encoding headers an HTTP-shaped request carries", async () => {
+      // @bifrostql/react adds Content-Type to every request it hands a transport;
+      // refusing it would fail every request routed over binary.
+      const ws = tracker.last;
+      const pending = client
+        .mutate("mutation { a }", undefined, {
+          headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": "k-1" },
+        })
+        .catch(() => undefined);
+      expect(ws.sentFrames).toHaveLength(1);
+      expect(decodeMessage(ws.sentFrames[0]!).operationId).toBe("k-1");
+      client.close();
+      await pending;
+    });
+
+    it("still takes an AbortSignal as the third argument", async () => {
+      const ws = tracker.last;
+      const controller = new AbortController();
+      const p = client.mutate("mutation { a }", undefined, controller.signal);
+      controller.abort();
+      await expect(p).rejects.toThrow(/aborted/);
+      expect(decodeMessage(ws.sentFrames[0]!).operationId).toBeUndefined();
+    });
+
+    it("refuses a request header the binary wire cannot carry, sending nothing", async () => {
+      const ws = tracker.last;
+      await expect(
+        client.mutate("mutation { a }", undefined, {
+          headers: { "Idempotency-Key": "k-1", Authorization: "Bearer t" },
+        })
+      ).rejects.toThrow(/cannot carry the "Authorization" request header/);
+      await expect(
+        client.mutate("mutation { a }", undefined, {
+          operationId: "k-1",
+          headers: { "Idempotency-Key": "k-2" },
+        })
+      ).rejects.toThrow(/different values/);
+      expect(ws.sentFrames).toHaveLength(0);
     });
 
     it("rejects the pending request when the response payload is not valid JSON", async () => {

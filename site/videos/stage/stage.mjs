@@ -1,0 +1,542 @@
+// The Bifrost stage: everything a narrated demo needs running behind the
+// camera, brought up for one take and torn down after it.
+//
+//   - a database on the shared test containers (docker-compose.test.yml:
+//     SQL Server 51433, Postgres 55440, MySQL 53306) under a TestDatabases-style
+//     name (bft_<utc>_<host>_<pid>_<seq>_<purpose>, so the test sweep reaps one a
+//     crashed take leaves behind), or a SQLite file in the demo's work dir;
+//   - BifrostQL hosts (src/BifrostQL.Host, or any host project) with their own
+//     appsettings.json in a per-take content root, restartable on camera after a
+//     metadata edit;
+//   - the desktop UI (bifrostui --headless) bound to the same database;
+//   - a Vite dev server for a demo's own web app;
+//   - the frame page the agnt engine records: it holds the app in an iframe
+//     named __devtool_content_frame, the name the engine's stagecraft (labels,
+//     camera, lane, wipe) targets, so a raw segment gets the full toolbox with
+//     no agnt proxy in front of BifrostQL. A second iframe gives a split screen.
+//
+// A demo's upstream.mjs builds a Stage, starts what it needs, then calls
+// stage.serveFrame(PORT) and stage.holdUntilSignal(). The engine spawns that
+// upstream, waits on the frame page, records, and SIGTERMs it; the stage then
+// stops every process it started and drops its database.
+//
+// Segments reach the stage over HTTP on the frame port (GET /__stage/state,
+// POST /__stage/<action>), so a take can restart a host, run SQL or read a row
+// count without importing the upstream's process state.
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {spawn, spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const REPO = path.resolve(here, '..', '..', '..');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (...a) => console.log('[stage]', ...a);
+
+// --- database engines -------------------------------------------------------
+
+export const ENGINES = {
+  sqlserver: {
+    container: process.env.BIFROST_MSSQL_CONTAINER || 'bifrost-mssql',
+    port: Number(process.env.BIFROST_MSSQL_PORT || 51433),
+    user: 'sa',
+    password: process.env.BIFROST_MSSQL_PASSWORD || 'Bifrost!CI!Test1234',
+  },
+  postgres: {
+    container: process.env.BIFROST_PG_CONTAINER || 'bifrost-pg',
+    port: Number(process.env.BIFROST_PG_PORT || 55440),
+    user: 'postgres',
+    password: process.env.BIFROST_PG_PASSWORD || 'bifrost_ci_test',
+  },
+  mysql: {
+    container: process.env.BIFROST_MYSQL_CONTAINER || 'bifrost-mysql',
+    port: Number(process.env.BIFROST_MYSQL_PORT || 53306),
+    user: 'root',
+    password: process.env.BIFROST_MYSQL_PASSWORD || 'bifrost_ci_test',
+  },
+};
+
+// TestDatabaseName's shape (tests/BifrostQL.TestDb/TestDatabaseName.cs), so the
+// shared sweep treats a stage database like a test database: dropped when its
+// owner pid is gone and it is older than the grace period.
+let seq = 0;
+export function testDbName(purpose) {
+  const t = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const host = crypto.createHash('sha256').update(os.hostname().toUpperCase()).digest('hex').slice(0, 6);
+  const p = purpose.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20) || 'db';
+  return `bft_${t}_${host}_${process.pid}_${(seq++ & 0xffff).toString(16).padStart(4, '0')}_${p}`;
+}
+
+// Run SQL inside the engine's container (its own client, no driver needed on
+// the host). Throws with the client's output on failure.
+export function runSql(engine, sql, {db} = {}) {
+  const e = ENGINES[engine];
+  let args;
+  if (engine === 'sqlserver') {
+    args = ['exec', '-i', e.container, '/opt/mssql-tools18/bin/sqlcmd', '-S', 'localhost', '-U', e.user, '-P', e.password,
+      '-C', '-b', '-I', '-h', '-1', '-W', '-s', '\t', ...(db ? ['-d', db] : []), '-i', '/dev/stdin'];
+  } else if (engine === 'postgres') {
+    args = ['exec', '-i', e.container, 'psql', '-U', e.user, '-v', 'ON_ERROR_STOP=1', '-qtAX', '-F', '\t', ...(db ? ['-d', db] : [])];
+  } else if (engine === 'mysql') {
+    args = ['exec', '-i', '-e', `MYSQL_PWD=${e.password}`, e.container, 'mysql', '-u', e.user, '-N', '-B', ...(db ? [db] : [])];
+  } else throw new Error(`runSql: unknown engine ${engine}`);
+  const r = spawnSync('docker', args, {input: sql, encoding: 'utf8', maxBuffer: 64 << 20});
+  if (r.status !== 0) throw new Error(`${engine} SQL failed (exit ${r.status}):\n${(r.stdout || '').slice(-2000)}\n${(r.stderr || '').slice(-2000)}`);
+  return r.stdout;
+}
+
+// A fresh database. Returns {engine, name, conn (ADO.NET connection string),
+// display (the same with the password masked), sql(text) → stdout, drop()}.
+export function createDatabase(engine, purpose) {
+  if (engine === 'sqlite') {
+    throw new Error('createDatabase: use stage.sqliteDb(file) for SQLite');
+  }
+  const e = ENGINES[engine];
+  const name = testDbName(purpose);
+  if (engine === 'sqlserver') {
+    runSql(engine, `CREATE DATABASE [${name}];\nGO\nALTER DATABASE [${name}] SET RECOVERY SIMPLE;\nGO\n`);
+  } else if (engine === 'postgres') {
+    runSql(engine, `CREATE DATABASE "${name}";`);
+  } else {
+    runSql(engine, `CREATE DATABASE \`${name}\`;`);
+  }
+  const conn = engine === 'sqlserver'
+    ? `Server=127.0.0.1,${e.port};Database=${name};User Id=${e.user};Password=${e.password};TrustServerCertificate=True;Encrypt=False`
+    : engine === 'postgres'
+      ? `Host=127.0.0.1;Port=${e.port};Database=${name};Username=${e.user};Password=${e.password}`
+      : `Server=127.0.0.1;Port=${e.port};Database=${name};User Id=${e.user};Password=${e.password};AllowPublicKeyRetrieval=True;SslMode=Preferred`;
+  const db = {
+    engine, name, conn,
+    display: conn.replace(/(Password=)[^;]*/i, '$1•••'),
+    sql: (text) => runSql(engine, text, {db: name}),
+    drop: () => {
+      try {
+        if (engine === 'sqlserver') runSql(engine, `ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nGO\nDROP DATABASE [${name}];\nGO\n`);
+        else if (engine === 'postgres') runSql(engine, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`);
+        else runSql(engine, `DROP DATABASE IF EXISTS \`${name}\`;`);
+        log('dropped', name);
+      } catch (err) { log('drop failed (the test sweep will reap it):', name, err.message.split('\n')[0]); }
+    },
+  };
+  log('created', engine, name);
+  return db;
+}
+
+// --- processes ---------------------------------------------------------------
+
+// Throws when something already listens on the port (a process a crashed take
+// left behind would otherwise answer the readiness probe for this one). Waits
+// up to `waitMs` for a port a restart just released.
+async function portFree(port, {waitMs = 5000} = {}) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const free = await new Promise((resolve) => {
+      const s = net.createServer().once('error', () => resolve(false))
+        .once('listening', () => s.close(() => resolve(true))).listen(port, '127.0.0.1');
+    });
+    if (free) return;
+    if (Date.now() > deadline) throw new Error(`port ${port} is in use: a process from an earlier take? (ss -ltnp | grep :${port})`);
+    await sleep(200);
+  }
+}
+
+async function httpOk(url,{method = 'GET', body, headers = {}, accept = () => true, timeoutMs = 3000} = {}) {
+  try {
+    const res = await fetch(url, {method, body, headers, signal: AbortSignal.timeout(timeoutMs)});
+    if (!res.ok) return false;
+    const text = await res.text();
+    return accept(text) ? text : false;
+  } catch { return false; }
+}
+
+export async function gql(url, query, variables, headers = {}) {
+  const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', ...headers},
+    body: JSON.stringify({query, variables}), signal: AbortSignal.timeout(30000)});
+  const json = await res.json();
+  if (json.errors?.length) throw new Error(`GraphQL error: ${json.errors.map((e) => e.message).join('; ')}`);
+  return json.data;
+}
+
+const SCHEMA_PROBE = '{ _dbSchema { dbName } }';
+
+export class Stage {
+  constructor({name, workDir}) {
+    this.name = name;
+    this.workDir = workDir;
+    fs.mkdirSync(workDir, {recursive: true});
+    this.procs = new Map();
+    this.reapOrphans();
+    this.dbs = [];
+    this.state = {};       // published to segments at GET /__stage/state
+    this.actions = {};     // POST /__stage/<name> handlers a demo registers
+    this.routes = {};      // GET <path> → async (url) => {type, body}: a demo's own pages
+    this.cores = Number(process.env.FLEET_RUN_CORES || 4);
+  }
+
+  // --- build ----------------------------------------------------------------
+  // dotnet projects (Release of nothing: Debug, one TFM) and, for the desktop
+  // UI, its SPA. Skipped per item when BIFROST_STAGE_SKIP_BUILD=1.
+  build({projects = [], spa = false} = {}) {
+    if (process.env.BIFROST_STAGE_SKIP_BUILD === '1') return;
+    const run = (cmd, args, opts = {}) => {
+      log('$', cmd, args.join(' '));
+      const r = spawnSync(cmd, args, {cwd: REPO, stdio: 'inherit', ...opts});
+      if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (exit ${r.status})`);
+    };
+    if (spa) {
+      // The repo's one SPA build (skips itself when its inputs are unchanged).
+      // A stale bundle records a grid of NULLs. It hashes inputs with git
+      // ls-files, so a synced copy needs `git init` once (remote.sh does it).
+      run('bash', ['scripts/build-ui-spa.sh']);
+    }
+    for (const p of projects) {
+      const [proj, tfm] = Array.isArray(p) ? p : [p, 'net10.0'];
+      run('dotnet', ['build', proj, '-f', tfm, '-v', 'q', '--nologo', `-m:${this.cores}`]);
+    }
+  }
+
+  // --- databases --------------------------------------------------------------
+  database(engine, purpose, {schema = [], seed = []} = {}) {
+    const db = createDatabase(engine, purpose);
+    this.dbs.push(db);
+    const t0 = Date.now();
+    for (const s of [...schema, ...seed]) db.sql(typeof s === 'function' ? s() : fs.existsSync(s) ? fs.readFileSync(s, 'utf8') : s);
+    if (schema.length || seed.length) log(`seeded ${db.name} in ${Date.now() - t0} ms`);
+    return db;
+  }
+
+  sqliteDb(file, {schema = [], seed = []} = {}) {
+    fs.rmSync(file, {force: true});
+    for (const s of [...schema, ...seed]) {
+      const text = typeof s === 'function' ? s() : fs.existsSync(s) ? fs.readFileSync(s, 'utf8') : s;
+      const r = spawnSync('sqlite3', [file], {input: text, encoding: 'utf8'});
+      if (r.status !== 0) throw new Error(`sqlite3 failed: ${r.stderr}`);
+    }
+    return {engine: 'sqlite', name: path.basename(file), conn: `Data Source=${file}`, display: `Data Source=${path.basename(file)}`,
+      sql: (text) => spawnSync('sqlite3', ['-tabs', file], {input: text, encoding: 'utf8'}).stdout, drop: () => {}};
+  }
+
+  // --- generic process --------------------------------------------------------
+  // Spawn `cmd args` in its own process group, log to <workDir>/<id>.log, and
+  // wait until `ready()` returns truthy. Returns {proc, readyMs}.
+  async spawn(id, cmd, args, {env = {}, cwd = REPO, ready, timeoutMs = 120000} = {}) {
+    await this.stopProc(id);
+    const logFile = path.join(this.workDir, `${id}.log`);
+    const fd = fs.openSync(logFile, 'w');
+    const t0 = Date.now();
+    const child = spawn(cmd, args, {cwd, env: {...process.env, ...env}, stdio: ['ignore', fd, fd], detached: true});
+    fs.closeSync(fd);
+    const entry = {id, child, logFile, exited: null};
+    child.on('exit', (code, sig) => { entry.exited = sig || code; });
+    this.procs.set(id, entry);
+    fs.writeFileSync(path.join(this.workDir, `${id}.pid`), String(child.pid));
+    while (Date.now() - t0 < timeoutMs) {
+      if (entry.exited !== null) break;
+      const ok = ready ? await ready() : true;
+      if (ok) {
+        const readyMs = Date.now() - t0;
+        log(`${id} ready in ${readyMs} ms`);
+        return {child, readyMs, value: ok};
+      }
+      await sleep(150);
+    }
+    const tail = fs.readFileSync(logFile, 'utf8').split('\n').slice(-40).join('\n');
+    throw new Error(`${id} did not become ready (${entry.exited !== null ? 'exited ' + entry.exited : 'timeout'}); ${logFile}:\n${tail}`);
+  }
+
+  // A take the engine aborts can kill this upstream before stop() runs, and
+  // the processes it started (their own process groups) live on holding their
+  // ports. spawn() leaves <id>.pid in the work dir; at the next bring-up, kill
+  // every recorded group whose leader still runs a command from this repo.
+  reapOrphans() {
+    for (const f of fs.readdirSync(this.workDir).filter((n) => n.endsWith('.pid'))) {
+      const pidFile = path.join(this.workDir, f);
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      fs.rmSync(pidFile, {force: true});
+      let cmdline = '';
+      try { cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { continue; }
+      if (!cmdline.includes(REPO)) continue;
+      try { process.kill(-pid, 'SIGKILL'); log(`reaped ${f.replace(/\.pid$/, '')} (pid ${pid}) left by an earlier take`); } catch { /* gone */ }
+    }
+  }
+
+  async stopProc(id) {
+    const e = this.procs.get(id);
+    if (!e) return;
+    this.procs.delete(id);
+    fs.rmSync(path.join(this.workDir, `${id}.pid`), {force: true});
+    if (e.exited !== null) return;
+    try { process.kill(-e.child.pid, 'SIGTERM'); } catch { /* gone */ }
+    for (let i = 0; i < 40 && e.exited === null; i++) await sleep(100);
+    if (e.exited === null) { try { process.kill(-e.child.pid, 'SIGKILL'); } catch { /* gone */ } }
+  }
+
+  // --- BifrostQL host -----------------------------------------------------------
+  // Runs a built host project (default src/BifrostQL.Host) with its own content
+  // root holding the appsettings.json written here, so the project's checked-in
+  // appsettings never leak into a take. `settings` is merged into
+  // {ConnectionStrings: {bifrost}, BifrostQL: {...}}; `metadata` is the
+  // BifrostQL:Metadata rule list. restartHost(id, {metadata}) rewrites the file
+  // and restarts: what an operator does after editing metadata.
+  async startHost(id, {db, port, provider, metadata = [], settings = {}, project = 'src/BifrostQL.Host', tfm = 'net10.0',
+    env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE} = {}) {
+    const root = path.join(this.workDir, id);
+    fs.mkdirSync(root, {recursive: true});
+    const appsettings = {
+      ConnectionStrings: {bifrost: db.conn},
+      Logging: {LogLevel: {Default: 'Warning', 'Microsoft.Hosting.Lifetime': 'Information'}},
+      BifrostQL: {Path: '/graphql', Playground: '/graphiql', DisableAuth: true,
+        ...(provider ? {Provider: provider} : {}), Metadata: metadata, ...(settings.BifrostQL || {})},
+      ...Object.fromEntries(Object.entries(settings).filter(([k]) => k !== 'BifrostQL')),
+    };
+    const file = path.join(root, 'appsettings.json');
+    fs.writeFileSync(file, JSON.stringify(appsettings, null, 2) + '\n');
+    const asm = path.basename(project);
+    const dll = path.join(REPO, project, 'bin', 'Debug', tfm, `${asm}.dll`);
+    if (!fs.existsSync(dll)) throw new Error(`${dll} is missing: stage.build({projects: ['${project}']}) first`);
+    const url = `http://127.0.0.1:${port}`;
+    await this.stopProc(id); // a restart: free our own port first
+    await portFree(port);
+    const spec = {db, port, provider, metadata, settings, project, tfm, env, environment, readyQuery};
+    const {readyMs} = await this.spawn(id, 'dotnet', [dll, '--contentRoot', root, '--urls', url], {
+      env: {ASPNETCORE_ENVIRONMENT: environment, DOTNET_NOLOGO: '1', ...env},
+      ready: () => httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({query: readyQuery}), accept: (t) => t.includes('"data"') && !t.includes('"errors"')}),
+    });
+    // The command as run, relative to the repo, for a lane to show verbatim.
+    const command = `dotnet ${path.relative(REPO, dll)} --contentRoot ${path.relative(REPO, root)} --urls ${url}`;
+    const host = {id, url, graphql: `${url}/graphql`, appsettings: file, readyMs, spec, command};
+    this.state[id] = {url, graphql: host.graphql, readyMs, appsettings: file, metadata};
+    this[`_host_${id}`] = host;
+    return host;
+  }
+
+  async restartHost(id, {metadata} = {}) {
+    const h = this[`_host_${id}`];
+    if (!h) throw new Error(`no host ${id}`);
+    return this.startHost(id, {...h.spec, ...(metadata ? {metadata} : {})});
+  }
+
+  // --- desktop UI ---------------------------------------------------------------
+  uiDll() {
+    const dll = path.join(REPO, 'src', 'BifrostQL.UI', 'bin', 'Debug', 'net10.0', 'bifrostui.dll');
+    if (!fs.existsSync(dll)) throw new Error(`${dll} is missing: stage.build({projects: ['src/BifrostQL.UI'], spa: true}) first`);
+    if (!fs.existsSync(path.join(path.dirname(dll), 'wwwroot', 'index.html'))) throw new Error('BifrostQL.UI has no wwwroot: build with spa: true');
+    return dll;
+  }
+
+  // The UI's credential vault for this take (its master key is the sibling
+  // file, so nothing touches ~/.config/bifrost).
+  vaultPath(id) {
+    const vault = path.join(this.workDir, id, 'vault.json.enc');
+    fs.mkdirSync(path.dirname(vault), {recursive: true});
+    return vault;
+  }
+
+  // Save `db` in the UI's vault the way an operator does:
+  //   bifrostui vault add <name> --provider ... --password-stdin
+  // The password goes in on stdin, never argv. Returns the command as typed
+  // (the take's vault path left off) and how long it took.
+  vaultAdd(id, {db, name, tags = []}) {
+    const e = ENGINES[db.engine];
+    if (!e) throw new Error(`vaultAdd: unknown engine ${db.engine}`);
+    const args = ['vault', 'add', name, '--provider', db.engine, '--host', '127.0.0.1', '--port', String(e.port),
+      '--database', db.name, '--username', e.user, '--password-stdin',
+      ...(db.engine === 'sqlserver' ? ['--trust-server-certificate'] : []),
+      ...tags.flatMap((t) => ['--tag', t])];
+    const t0 = Date.now();
+    // --vault is a root option: it goes before the subcommand.
+    const r = spawnSync('dotnet', [this.uiDll(), '--vault', this.vaultPath(id), ...args], {
+      input: `${e.password}\n`, encoding: 'utf8', env: {...process.env, DOTNET_NOLOGO: '1'}});
+    if (r.status !== 0) throw new Error(`bifrostui vault add failed: ${(r.stderr || r.stdout || '').trim().split('\n')[0]}`);
+    const ms = Date.now() - t0;
+    log(`vault add ${name} in ${ms} ms`);
+    return {ms, command: `bifrostui ${args.join(' ')}`, out: (r.stdout || '').trim()};
+  }
+
+  // bifrostui --headless on loopback, optionally with the HTTP bridge (SQL
+  // console). Metadata rules reach it through BifrostQL__Metadata__N keys.
+  //
+  // With `connect: true` (default) the server starts bound to `db` (the
+  // connection string argument). The SPA still opens on its welcome screen in
+  // a fresh tab, though: it enters the editor only from a connect it made
+  // itself or a restored tab session. To show a first run honestly, save the
+  // database with vaultAdd() and start with `connect: false`; the welcome
+  // screen then lists the vault entry and one click connects it.
+  async startUi(id, {db, port, connect = true, httpBridge = false, metadata = [], env = {}} = {}) {
+    const dll = this.uiDll();
+    const url = `http://127.0.0.1:${port}`;
+    await this.stopProc(id); // a restart: free our own port first
+    await portFree(port);
+    const menv = Object.fromEntries(metadata.map((m, i) => [`BifrostQL__Metadata__${i}`, m]));
+    const vault = this.vaultPath(id);
+    const {readyMs} = await this.spawn(id, 'dotnet', [dll, ...(connect ? [db.conn] : []), '--headless', '--port', String(port), '--vault', vault,
+      ...(httpBridge ? ['--enable-http-bridge'] : [])], {
+      env: {DOTNET_NOLOGO: '1', ...menv, ...env},
+      ready: connect
+        ? async () => (await httpOk(`${url}/api/health`, {accept: (t) => t.includes('"connected":true')}))
+          && httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({query: SCHEMA_PROBE}), accept: (t) => t.includes('"data"') && !t.includes('"errors"')})
+        : () => httpOk(`${url}/api/health`),
+    });
+    this.state[id] = {url, readyMs};
+    return {id, url, graphql: `${url}/graphql`, readyMs};
+  }
+
+  // --- a demo's web app (Vite dev server) ------------------------------------------
+  // `config` is the app's vite config file; Vite comes from the workspace
+  // (packages/@bifrostql/react's devDependency), so a demo app needs no
+  // package.json or lockfile entry of its own.
+  async startVite(id, {config, port, env = {}}) {
+    const vite = path.join(REPO, 'packages', '@bifrostql', 'react', 'node_modules', 'vite', 'bin', 'vite.js');
+    if (!fs.existsSync(vite)) throw new Error(`${vite} is missing: pnpm install first`);
+    const url = `http://127.0.0.1:${port}`;
+    await this.stopProc(id); // a restart: free our own port first
+    await portFree(port);
+    const {readyMs} = await this.spawn(id, process.execPath, [vite, '--config', config, '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
+      cwd: path.dirname(config), env,
+      ready: () => httpOk(`${url}/`),
+    });
+    this.state[id] = {url, readyMs};
+    return {id, url, readyMs};
+  }
+
+  // The last `n` lines a started process printed (e.g. Vite's hmr line, to show
+  // it as it really appeared).
+  logTail(id, n = 5) {
+    const f = path.join(this.workDir, `${id}.log`);
+    if (!fs.existsSync(f)) return [];
+    // eslint-disable-next-line no-control-regex
+    return fs.readFileSync(f, 'utf8').replace(/\x1b\[[0-9;]*m/g, '').split('\n').filter((l) => l.trim()).slice(-n);
+  }
+
+  // --- frame page + control channel -------------------------------------------------
+  serveFrame(port, {main, side = '', title = 'BifrostQL'} = {}) {
+    const page = FRAME_HTML(main, side, title);
+    const server = http.createServer(async (req, res) => {
+      try {
+        const u = new URL(req.url, 'http://x');
+        if (u.pathname === '/' || u.pathname === '/index.html') {
+          res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+          return res.end(page);
+        }
+        if (this.routes[u.pathname]) {
+          // A demo's own page (e.g. a schema view), served beside the frame.
+          const r = await this.routes[u.pathname](u);
+          res.writeHead(200, {'Content-Type': r.type || 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+          return res.end(r.body);
+        }
+        if (u.pathname === '/__stage/log') {
+          res.writeHead(200, {'Content-Type': 'application/json'});
+          return res.end(JSON.stringify(this.logTail(u.searchParams.get('id'), Number(u.searchParams.get('n') || 5))));
+        }
+        if (u.pathname === '/__stage/state') {
+          res.writeHead(200, {'Content-Type': 'application/json'});
+          return res.end(JSON.stringify(this.state));
+        }
+        const m = u.pathname.match(/^\/__stage\/([\w-]+)$/);
+        if (m && req.method === 'POST' && this.actions[m[1]]) {
+          let body = '';
+          for await (const c of req) body += c;
+          const out = await this.actions[m[1]](body ? JSON.parse(body) : {});
+          res.writeHead(200, {'Content-Type': 'application/json'});
+          return res.end(JSON.stringify(out ?? {}));
+        }
+        res.writeHead(404); res.end();
+      } catch (e) {
+        log('action failed:', e.message);
+        res.writeHead(500, {'Content-Type': 'application/json'});
+        res.end(JSON.stringify({error: e.message}));
+      }
+    });
+    server.listen(port, '127.0.0.1');
+    this.frameServer = server;
+    log(`frame page on http://127.0.0.1:${port}/  main=${main}${side ? ' side=' + side : ''}`);
+    return `http://127.0.0.1:${port}/`;
+  }
+
+  // --- lifetime ---------------------------------------------------------------------
+  async stop() {
+    if (this._stopping) return;
+    this._stopping = true;
+    this.frameServer?.close();
+    // All at once: the engine exits right after its SIGTERM, and a slow
+    // one-by-one teardown can be cut off (reapOrphans covers that case).
+    await Promise.all([...this.procs.keys()].map((id) => this.stopProc(id)));
+    for (const db of this.dbs) db.drop();
+    log('stopped');
+  }
+
+  // Keep the upstream alive until the engine SIGTERMs it, then tear down.
+  holdUntilSignal() {
+    const bye = async (sig) => { log('signal', sig); await this.stop(); process.exit(0); };
+    for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => bye(s));
+    process.on('uncaughtException', async (e) => { console.error(e); await this.stop(); process.exit(1); });
+  }
+}
+
+// Bring a stage up from a demo's upstream script with teardown on any failure.
+export async function runUpstream(name, workDir, up) {
+  const stage = new Stage({name, workDir});
+  stage.holdUntilSignal();
+  try {
+    await up(stage);
+  } catch (e) {
+    console.error('[stage] bring-up failed:', e.stack || e.message);
+    await stage.stop();
+    process.exit(1);
+  }
+  return stage;
+}
+
+// The page the engine records. #main is the content frame the engine's
+// stagecraft targets; #side is a second app for split screens. window.__stage
+// switches layouts from a segment (d.page.evaluate).
+const FRAME_HTML = (main, side, title) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0e14;overflow:hidden}
+  iframe{position:fixed;top:0;border:0;background:#fff;height:100%}
+  #main{left:0;width:100%}
+  #side{display:none;right:0;width:50%}
+  #rule{display:none;position:fixed;top:0;bottom:0;width:6px;background:#0b0e14;z-index:5}
+  body.split #main{width:calc(var(--split,50%) - 3px)}
+  body.split #side{display:block;width:calc(100% - var(--split,50%) - 3px)}
+  body.split #rule{display:block;left:calc(var(--split,50%) - 3px)}
+  body.solo-side #main{display:none} body.solo-side #side{display:block;width:100%;left:0}
+  body.preload #side{display:block;left:100%;right:auto;width:calc(100% - var(--split,50%) - 3px)}
+  #cover{position:fixed;left:0;top:0;width:100%;height:100%;z-index:4;pointer-events:none;display:none;transition:opacity .25s}
+</style></head><body>
+<iframe id="main" name="__devtool_content_frame" src="${main}"></iframe>
+<div id="rule"></div>
+<iframe id="side" name="__stage_side" src="${side || 'about:blank'}"></iframe>
+<img id="cover" alt="">
+<script>
+  window.__stage = {
+    split(url, frac) {
+      const s = document.getElementById('side');
+      if (url && s.getAttribute('src') !== url) s.setAttribute('src', url);
+      document.body.style.setProperty('--split', Math.round((frac || 0.5) * 1000) / 10 + '%');
+      document.body.className = 'split';
+    },
+    unsplit() { document.body.className = ''; },
+    show(url) { const m = document.getElementById('main'); if (m.getAttribute('src') !== url) m.setAttribute('src', url); },
+    side(url) { document.getElementById('side').setAttribute('src', url); },
+    // Load the side app off screen at its split width, so split() later
+    // reveals it ready instead of loading on camera.
+    preload(url, frac) {
+      const s = document.getElementById('side');
+      if (url && s.getAttribute('src') !== url) s.setAttribute('src', url);
+      document.body.style.setProperty('--split', Math.round((frac || 0.5) * 1000) / 10 + '%');
+      document.body.className = 'preload';
+    },
+    // Hold a still of the current frame over the apps while one navigates
+    // (no blank frame on camera); uncover() fades it out.
+    cover(src) { const c = document.getElementById('cover'); c.src = src; c.style.opacity = '1'; c.style.display = 'block'; },
+    uncover() { const c = document.getElementById('cover'); c.style.opacity = '0'; setTimeout(() => { c.style.display = 'none'; }, 260); },
+  };
+</script></body></html>`;

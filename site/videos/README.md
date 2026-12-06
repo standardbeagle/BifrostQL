@@ -136,3 +136,215 @@ will fail the same way if it is ever requested.)
    `<DemoVideo scene="<id>" title="…" description="…" />`.
 
 Keep the committed total under ~30 MB; the current six scenes are about 17 MB.
+
+## Narrated demos on the agnt engine (`demos/`)
+
+The longer product films (60-90 s, a voice, a coding-assistant lane, split
+screens) use agnt's scripted demo engine instead of `capture.mjs`. The engine
+stays in the agnt checkout (`~/work/core/agnt/site/screenshots/engine`, or
+`AGNT_ENGINE`); nothing here copies or patches it. This directory holds the
+demos, the stage that runs BifrostQL behind them, and two thin wrappers:
+
+| File | What it does |
+|---|---|
+| `agnt-engine.mjs voice\|render\|publish <name>` | Synthesize the narration, record + assemble, copy the result to `site/public/videos/` |
+| `remote.sh sync\|run\|render` | The same on a fleet runner (build3), booked through `fleet-run hold --kind job` |
+| `stage/stage.mjs` | Databases, hosts, the desktop UI, Vite, the frame page the engine records |
+| `stage/take.mjs` | Helpers for a segment: the stage's actions, split screen, the lane log |
+| `stage/dry-run.mjs <name>` | Run a segment against its live stage without the engine (minutes, not a render) |
+| `stage/schema-page.mjs` | A dark SSMS-style page of a SQL Server schema (tables, keys, row counts) |
+| `assets/sb-logo-light.png` | The band logo every demo uses |
+
+Takes, the voice cache and stage logs live in `demos/<name>/out/` (gitignored).
+Only the published `site/public/videos/<name>.webm` and `<name>-poster.png`
+are committed.
+
+### Add a demo
+
+```
+demos/<name>/
+  demo.json          # the spec: segments, narration, card
+  upstream.mjs       # the stage for this film (spawned by the engine)
+  segments/film.mjs  # the take: export default async function run(d)
+  db/                # schema + seed, if it needs its own data
+  app/               # a web app the film builds, if any
+```
+
+Start from `demos/build-from-legacy-db/`. `demo.json` keeps the house
+boilerplate: `viewport` 1920x1080, `uiZoom` 1.5 (apps render at 1280x720 CSS
+px, legible at 1080p), `fps` 30, `captionBand` 100, `lint.strict`, the band
+`brand` and `cardBrand: {name: "BifrostQL"}`. The film is one `raw` browser
+segment pointed at the stage's frame page (`setup.upstream` + `waitFor`, no
+`proxy` block: BifrostQL runs without the agnt proxy in front of it) and ends
+at a mark (`"endAt": "mark:tagline-0.7"`; it must fall inside the take,
+within 0.5 s of its end), followed by a `card` with the `cta`
+(`dotnet add package BifrostQL.Server`, `github.com/standardbeagle/bifrostql`).
+The payoff line sits on the card (`"at": "card-outro+0.35"`); a card longer
+than 3 s needs `lint.maxOutro`. A `coldopen` segment (`from: "film"`,
+`at: "mark:<climax>-1.6"`, `dur` up to 4, `push` above 1 so it is not a
+still) opens on the climax before the story starts.
+
+### The stage
+
+`upstream.mjs` calls `runUpstream(name, workDir, async (stage) => …)`, which
+builds a `Stage`, runs the callback, serves the frame page and tears it all
+down on SIGTERM (processes killed, databases dropped).
+
+- `stage.build({projects, spa})`: `dotnet build` (sized to `FLEET_RUN_CORES`)
+  and `scripts/build-ui-spa.sh`. `BIFROST_STAGE_SKIP_BUILD=1` skips it.
+- `stage.database(engine, purpose, {schema, seed})`: a database on the shared
+  test containers (`sqlserver` 51433, `postgres` 55440, `mysql` 53306) under a
+  TestDatabases-style `bft_…` name, so the test sweep reaps one a crashed take
+  leaves. `db.sql(text)` runs SQL through `docker exec`. `stage.sqliteDb(file)`
+  for SQLite.
+- `stage.startHost(id, {db, port, metadata, settings, project})`: a host
+  (default `src/BifrostQL.Host`) with its own `appsettings.json` in a per-take
+  content root. `restartHost(id, {metadata})` restarts it with new metadata.
+  Both return `readyMs` (measured to the first good GraphQL answer) and
+  `command`.
+- `stage.vaultAdd(id, {db, name})` + `stage.startUi(id, {port, connect: false})`:
+  the desktop UI (`bifrostui --headless`) with the database saved in its vault,
+  so the welcome screen shows it and one click connects. That is a real first
+  run. Started with a connection string instead (`connect: true`), the server
+  is bound but a fresh tab still opens on the welcome screen.
+- `stage.startVite(id, {config, port})`: a demo's own web app on the
+  workspace's Vite. See `demos/build-from-legacy-db/app/vite.config.mjs` for
+  aliasing `@bifrostql/react` to its source.
+- `stage.routes[path]`: extra pages beside the frame (the legacy schema view).
+- `stage.actions[name] = async (body) => result`: what the take triggers on
+  camera (`POST /__stage/<name>`), e.g. start the UI, restart the host, run SQL.
+  Anything the film claims to start starts here, during the take, so its timing
+  is real.
+- `stage.serveFrame(port, {main})`: the page the engine records. Its main
+  iframe is named `__devtool_content_frame`, the name the engine's stagecraft
+  targets, so `d.click`, `d.label`, `d.focus`, `d.lane` and `d.wipe` work on a
+  raw segment. `window.__stage.split(url, frac)` opens a second app on the
+  right (`sideFrame(d)` returns its Playwright frame). Close the lane before
+  splitting: the lane writes inline styles on the main iframe.
+- `showMain(d, url, ready)` (from `stage/take.mjs`) holds a still of the frame
+  over the apps until `ready` holds, so a navigation never shows a blank
+  frame. `preloadSide(d, url, frac)` loads the split's second app off screen
+  at its final width: get it ready with raw Playwright (`dispatchEvent`,
+  `fill`, `press`; it is off camera, so not `d.click`) while the main app is
+  on camera, and `split()` then reveals it ready. `window.__stage.cover(still)`
+  / `uncover()` do the same for any other reload.
+
+For the other films: multi-tenant (two `startHost` with different metadata or
+auth settings), bulk insert and RESP (a host with those adapters in
+`settings`, a lane showing the real client output), UI features (`startUi`
+with `httpBridge: true` for the SQL console).
+
+### Writing the take
+
+Every claim is measured during the take, and the take throws when it does
+not hold (row counts, ready times, the value in SQL after an edit). The lane
+(`new Lane(d)` from `stage/take.mjs`) is the coding assistant's session; it
+shows only steps the take really performed, with their real output, and its
+title says the take is scripted. Never call the assistant an "agent" in a
+narration line or HUD title (the strict lint flags it). Do not render fake
+apps: show the real schema and say what used to sit on it.
+
+Iterate on the take with the dry run before rendering. It brings the stage
+up, opens the frame page at 1280x720 and runs the segment with a stand-in
+driver whose clicks are real mouse clicks at the target's centre; narration
+and stagecraft are skipped, a screenshot is saved at each `d.say`
+(`out/dry-run/`), and a failure saves the frame and its aria snapshot:
+
+```bash
+site/videos/remote.sh run 'node site/videos/stage/dry-run.mjs <name>'
+```
+
+Traps the pilot hit, all caught by the dry run:
+
+- The desktop UI ignores a deep link in a restored session (it opens on
+  "Select a Table"), and its "Go back" button does not return to the grid
+  you came from. Navigate by clicking its nav links.
+- Re-opening, sorting or re-filtering a desktop UI grid serves cached rows.
+  To show another app's write, reload the frame (`side.goto(url)`, under a
+  cover) and open the table again, and assert the new value: the take must
+  throw if it is stale.
+- Wide grids put the last columns off screen: `scrollIntoViewIfNeeded()` a
+  target before `d.click` or `d.label` (the engine refuses to click what the
+  camera cannot see). In a half-width split, scroll the desktop grid to the
+  column you are proving. Its "Toggle sidebar" button closes the table
+  list below 768 px (fixed in edit-db: it used to blank the grid).
+- Hover-only buttons (the grid's "Edit row"): move the visible mouse there
+  with `d.moveTo`; `locator.hover()` gets intercepted. The row's own
+  "Edit row" locator misses; the frame-wide `.first()` after the hover hits.
+- Filtering the desktop grid to one record: pick the column in the banner
+  combobox (`selectOption({label: 'Item No'})`), fill `Search...` and press
+  Enter, then wait for `Page 1 of 1` rather than a row count.
+- Foreign keys: follow the cell's link (`a[href^="/tblItem/"]`). The
+  "Open in side column" button did nothing when the pilot clicked it.
+- `lane.open(w)` / `lane.close()`: `d.lane(0)` alone gives the app its
+  width back but leaves the log drawn over it. `lane.clear()` before a new section
+  keeps the log short enough to read.
+- Metadata that sets any policy key needs `policy-actions` too: a table with
+  `policy-write-deny` alone has no allowed action and leaves the schema.
+- Housekeeping that is not the story: avoid it on camera rather than cut
+  it. A segment's `keep` ranges cannot be used with `d.say` narration (the
+  engine refuses: say marks are take-relative). The edit form no longer
+  asks "Discard?" once an edit is put back (fixed in edit-db), so the pilot
+  restores the field and Cancel closes it.
+- When the take shows the product misbehaving, fix the product (its own
+  commit, test and changelog entry) instead of filming around it. The
+  pilot's two edit-db fixes came from dry-run screenshots.
+- Proofs read better as stagecraft than as lane text: `d.label` the value
+  on screen, `d.badge(big, sub, {mode: 'stamp'})` for a result from SQL.
+
+### The voice
+
+MiniMax `speech-2.8-hd`, voice `English_captivating_female1`, `speed` 1.15,
+`pitch` -1, `timbre` -10. Pauses are written inline (`<#0.15#>`). Say
+"BifrostQL" as written; it comes out "BY-frost-Q-L". Run `voice` first to see
+each line's length. The key stays local:
+
+```bash
+beaglectl secret run MINIMAX_AUTH_TOKEN -- node site/videos/agnt-engine.mjs voice <name>
+```
+
+The wrapper maps `MINIMAX_AUTH_TOKEN` to the engine's `MINIMAX_API_KEY`.
+Renders on a runner use the voice cache only, so the key never goes there.
+
+### Render
+
+Recording needs Playwright's Chromium, which the hub does not have. Render on
+build3, one at a time (`remote.sh` takes a lock and books 8 cores / 6 GB):
+
+```bash
+beaglectl secret run MINIMAX_AUTH_TOKEN -- site/videos/remote.sh render <name>
+site/videos/remote.sh render <name> --assemble-only     # re-cut without re-recording
+node site/videos/agnt-engine.mjs publish <name>         # → site/public/videos/<name>.webm + poster
+```
+
+`remote.sh render` voices locally, syncs the checkout (git's file list) and
+the engine, runs the take there, and copies `out/` back. Check
+`out/.work/timing.txt`, the lint report and a contact sheet before publishing.
+
+### The summit loop
+
+Each film is judged by three models (Astra, Neon, Fable) with the `summit`
+skill (dev-fleet plugin), against the same rubric every round so scores
+compare. The rubric and packet tools come with the video brief (`kit/`):
+
+1. Render, then `mkpacket.sh <demo-dir> r<N>` (contact sheets every 2 s,
+   frames every 4 s, the spec, the take's code and the captions). It reads
+   `renders/<name>.webm`: copy the new render there first, or it packs the
+   previous round.
+2. Score with the skill's panel, one call:
+   `JUDGES="astra neon fable" bash <summit-dir>/summit.sh kit/rubric-summit.md
+   kit/results-r<N> <packet>/packet.md <packet>/sheet-*.png <every other frame>`,
+   then `python3 <summit-dir>/agg.py kit/results-r<N>` for the judge ×
+   attribute table and medians. Astra runs on `openai/gpt-6.2-astra`, Neon on
+   `agy --model gemini-4-neon-high` (if agy asks to sign in, the user has to;
+   until then `kit/judge-agy.sh` runs it on build3), Fable on Claude Fable.
+3. Triage: adopt what two or more judges raise; check each claim against the
+   take and the product before acting on it; fix a product gap in the product
+   (its own commit, with a test) rather than narrating around it; record what
+   you reject and why. Target: median `overall` 9 with every attribute 8+,
+   or stop after the round limit and name the attribute that held it back.
+
+What moved the pilot's scores: one item followed from the schema to the
+soft delete (not a feature tour), proofs on screen as labels and stamps
+rather than lane text, no blank frames (`showMain`'s cover, `preloadSide`),
+and no housekeeping on camera. What did not: more beats.

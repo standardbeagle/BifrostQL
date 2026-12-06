@@ -1,0 +1,97 @@
+// Helpers for a demo's browser segment (the agnt engine driver `d`) on the
+// Bifrost stage's frame page.
+//
+//   import {stageClient, sideFrame, Lane} from '../../../stage/take.mjs';
+//   const stage = stageClient(d);              // the upstream's control channel
+//   const r = await stage.act('start-ui');     // POST /__stage/start-ui
+//   const s = await stage.state();             // GET /__stage/state
+//   await showMain(d, url, ready)              // point the content frame at an app
+//   await split(d, url, 0.5) / unsplit(d)      // second app on the right
+//   const side = sideFrame(d)                  // that app's Playwright Frame
+//
+// The lane log (Lane) is the coding assistant's session: every line it shows
+// must be a real step the take performed (a stage action, a file written, a
+// command's real output). Its title says it is scripted.
+
+export const stageClient = (d) => {
+  const base = new URL(d.page.url()).origin;
+  return {
+    base,
+    async act(name, body = {}) {
+      const r = await fetch(`${base}/__stage/${name}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      const json = await r.json();
+      if (!r.ok || json.error) throw new Error(`stage action ${name} failed: ${json.error || r.status}`);
+      return json;
+    },
+    async state() { return (await fetch(`${base}/__stage/state`)).json(); },
+    async log(id, n = 5) { return (await fetch(`${base}/__stage/log?id=${encodeURIComponent(id)}&n=${n}`)).json(); },
+  };
+};
+
+// Point the content frame (the engine's __devtool_content_frame) at a URL and
+// wait for `ready` (a function evaluated in that frame) to hold.
+// {cover: true} (default) holds a still of the current frame over the apps
+// until `ready` holds, so the load never shows a blank frame on camera.
+export async function showMain(d, url, ready, {timeout = 30000, cover = true} = {}) {
+  if (cover) {
+    const still = await d.snapshot();
+    await d.page.evaluate((s) => window.__stage.cover(s), still);
+  }
+  try {
+    await navigateMain(d, url, ready, timeout);
+  } finally {
+    if (cover) { await d.page.evaluate(() => window.__stage.uncover()); await d.page.waitForTimeout(280); }
+  }
+}
+
+async function navigateMain(d, url, ready, timeout) {
+  await d.page.evaluate((u) => window.__stage.show(u), url);
+  await d.page.waitForTimeout(300);
+  await d.page.waitForFunction((u) => {
+    const f = document.getElementById('main');
+    return f && f.contentWindow && f.getAttribute('src') === u;
+  }, url);
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    try {
+      const f = d.cf();
+      if (f.url().startsWith(url.replace(/\/$/, '')) && (!ready || await f.evaluate(ready).catch(() => false))) break;
+    } catch { /* frame swapping */ }
+    if (Date.now() > deadline) {
+      let seen = '';
+      try { seen = `${d.cf().url()} :: ${(await d.cf().locator('body').innerText()).slice(0, 300).replace(/\s+/g, ' ')}`; } catch { /* no frame */ }
+      throw new Error(`showMain: ${url} not ready within ${timeout} ms (frame: ${seen})`);
+    }
+    await d.page.waitForTimeout(150);
+  }
+  await d.stage(); // re-apply zoom and the stage overlays after navigation
+}
+
+// preloadSide: load the side app off screen (drive it with raw Playwright,
+// not d.click: it is off camera); split() then reveals it ready.
+export async function preloadSide(d, url, frac = 0.5) { await d.page.evaluate(([u, f]) => window.__stage.preload(u, f), [url, frac]); }
+export async function split(d, url, frac = 0.5) { await d.page.evaluate(([u, f]) => window.__stage.split(u, f), [url, frac]); }
+export async function unsplit(d) { await d.page.evaluate(() => window.__stage.unsplit()); }
+export const sideFrame = (d) => d.page.frames().find((f) => f.name() === '__stage_side');
+
+// The assistant's session log in the engine's lane. Lines stack; the lane
+// keeps the newest `maxLines`.
+export class Lane {
+  constructor(d, {title = 'Claude · coding assistant · scripted take, real files and commands', maxLines = 22} = {}) {
+    this.d = d; this.lines = []; this.opts = {pos: 'lane', title, maxLines};
+  }
+  // open(w) narrows the app and redraws the log; close() hides the log and
+  // gives the app the full frame (d.lane(0) alone leaves the log drawn).
+  async open(w = 640) { this.w = w; await this.d.lane(w); if (this.lines.length) await this.d.hud(this.lines, this.opts); }
+  async close() { await this.d.unhud(); await this.d.lane(0); this.w = 0; }
+  async show(...ls) { this.lines.push(...ls); await this.d.hud(this.lines, this.opts); }
+  user(s) { return this.show({t: 'user', s}); }
+  call(s) { return this.show({t: 'call', s}); }
+  out(s) { return this.show({t: 'out', s}); }
+  ok(s) { return this.show({t: 'ok', s}); }
+  gap() { return this.show({t: 'note', s: ''}); }
+  async clear() { this.lines = []; }
+}
+
+// Format milliseconds the way the narration says them: 2.4 s.
+export const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;

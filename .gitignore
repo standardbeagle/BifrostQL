@@ -422,6 +422,8 @@ src/BifrostQL.UI/wwwroot/index.html
 
 # Demo-video harness working files (seeded db, tts wavs, raw recordings, logs)
 site/videos/.work/
+# agnt-engine demos: takes, voice cache, stage logs and renders
+site/videos/demos/*/out/
 
 # Local secrets for demo capture (never committed)
 .env.local

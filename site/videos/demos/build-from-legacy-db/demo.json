@@ -1,0 +1,124 @@
+{
+  "name": "build-from-legacy-db",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "uiZoom": 1.5,
+  "fps": 30,
+  "captionBand": 100,
+  "lint": {
+    "strict": true,
+    "maxOutro": 5
+  },
+  "cardBrand": {
+    "name": "BifrostQL",
+    "sub": "standardbeagle"
+  },
+  "posterAt": 70,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5321/"
+  },
+  "brand": {
+    "image": "../../assets/sb-logo-light.png",
+    "position": "band",
+    "width": 150,
+    "opacity": 0.6
+  },
+  "segments": [
+    {
+      "id": "cold",
+      "type": "coldopen",
+      "from": "film",
+      "at": "mark:rules-1.6",
+      "dur": 4,
+      "push": 1.05
+    },
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "url": "http://127.0.0.1:5321/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "type": "card",
+      "dur": 5,
+      "kicker": "BifrostQL · from a legacy database",
+      "title": "Keep the database.",
+      "sub": "Replace the app: a GraphQL API, a desktop editor and React hooks, from your schema and metadata.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Server",
+        "url": "github.com/standardbeagle/bifrostql"
+      }
+    }
+  ],
+  "narration": {
+    "provider": "minimax",
+    "voice": "English_captivating_female1",
+    "minimax": {
+      "model": "speech-2.8-hd",
+      "speed": 1.15,
+      "pitch": -1,
+      "timbre": -10
+    },
+    "segments": [
+      {
+        "id": "n0",
+        "at": "cold+0.2",
+        "text": "No API code. Rules in metadata, enforced by the server."
+      },
+      {
+        "id": "n1",
+        "text": "Hartwell is a sample SQL Server database, built like the real thing: fifteen years of orders behind a desktop app nobody wants to touch."
+      },
+      {
+        "id": "n2",
+        "text": "Point BifrostQL at it: an open-source .NET library that serves your database as a GraphQL API. No schema changes. No API code."
+      },
+      {
+        "id": "n3",
+        "text": "Its desktop UI is already a working editor: every table is a grid, with filters. Here is one item, in two warehouses."
+      },
+      {
+        "id": "n4",
+        "text": "The edit form caps the bin at eight characters, because the column does."
+      },
+      {
+        "id": "n4b",
+        "text": "Foreign keys are links: one click from the stock row to the item's record."
+      },
+      {
+        "id": "n5",
+        "text": "The same tables answer GraphQL, with no API code. This React screen, written with Claude Code, runs on BifrostQL's hooks, keyed by the schema."
+      },
+      {
+        "id": "n6",
+        "text": "The old app hard-coded its rules. Here they are metadata: friendly labels, a read-only column, and soft delete."
+      },
+      {
+        "id": "n7",
+        "text": "Restart the host. New headings, no code change, and the server itself refuses writes to the reorder point."
+      },
+      {
+        "id": "n8",
+        "text": "Web screen and desktop editor share one database. Change the count here, reload the desktop app, and all three agree."
+      },
+      {
+        "id": "n9",
+        "text": "Remove a row and it leaves the screen. SQL shows it is still there, with its delete time stamped."
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Keep the database. Replace the app.",
+        "minimax": {
+          "vol": 1.4
+        }
+      }
+    ]
+  }
+}

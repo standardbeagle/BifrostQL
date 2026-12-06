@@ -563,6 +563,24 @@ grpcurl -plaintext -H 'authorization: Bearer <token>' \
 # → { "affectedRows": "1" }
 ```
 
+### Retrying a write with an operation id
+
+On a table that opts in to [operation ids](/BifrostQL/guides/mutations/#operation-ids), send the
+id as `idempotency-key` request metadata (the HTTP `Idempotency-Key` header under gRPC's
+lowercase key rule). A retry of the same write with the same id returns the recorded response and
+writes nothing; the same id on a different write answers `ALREADY_EXISTS`. Sending the key twice on
+one call is `INVALID_ARGUMENT`, and so is a blank id or one longer than 200 characters.
+
+```bash
+grpcurl -plaintext -H 'authorization: Bearer <token>' \
+  -H 'idempotency-key: 7b0c1f0e-checkout-1' \
+  -d '{"customer_id": 42, "status": "open", "total": "49.95"}' \
+  localhost:5090 bifrostql.BifrostQuery/Insertorders
+```
+
+The record belongs to the gRPC write, so the same id sent first through GraphQL answers
+`ALREADY_EXISTS` here. Metadata on a table without `operation-id` is ignored.
+
 ## Status-code matrix
 
 All RPC handlers map faults through `GrpcStatusMapper`, so the same underlying
@@ -578,7 +596,9 @@ condition produces the same gRPC status on every RPC.
 | Write refused by `policy-self-deny` or `policy-write-scope` | `PERMISSION_DENIED` | `The caller may not change these fields on their own row.` or `The write is outside the caller's write scope.`, the same fixed text GraphQL returns. They are judged only on a row inside the scope the write already runs under (tenant, row policy, soft delete), so a row outside it is a zero-row write, not a refusal. |
 | Write conflict (unique-key collision or concurrent operation in flight) | `ABORTED` | `The write conflicts with the current state of the row; reload and retry.` Reload and retry. |
 | `Update` that sets no non-key column | `INVALID_ARGUMENT` | `An update must set at least one non-key column.` |
-| Write to an `operation-id: required` table (gRPC writes cannot carry an [operation id](/BifrostQL/guides/mutations/#operation-ids)) | `FAILED_PRECONDITION` | `OPERATION_ID_REQUIRED: this write requires an operation id.` `OPERATION_ID_UNSUPPORTED` and `OPERATION_ID_ANONYMOUS` map the same way, and `OPERATION_ID_REUSED` maps to `ALREADY_EXISTS`, each with a fixed `<code>: ...` message. |
+| Write to an `operation-id: required` table without `idempotency-key` metadata ([operation ids](#retrying-a-write-with-an-operation-id)) | `FAILED_PRECONDITION` | `OPERATION_ID_REQUIRED: this write requires an operation id.` `OPERATION_ID_ANONYMOUS` (an id from a caller without a user id) maps the same way, and `OPERATION_ID_REUSED` maps to `ALREADY_EXISTS`, each with a fixed `<code>: ...` message. |
+| A blank or over-long `idempotency-key`, or a value the column cannot hold (`INVALID_VALUE`) | `INVALID_ARGUMENT` | `A value in the request is not valid.` Earlier releases answered `INTERNAL`. |
+| `idempotency-key` metadata sent more than once | `INVALID_ARGUMENT` | `The idempotency-key metadata must carry exactly one value.` |
 | Client cancel | `CANCELLED` | `The call was cancelled.` |
 | Client deadline elapsed | `DEADLINE_EXCEEDED` | `The deadline was exceeded.` |
 | Read overtaken by a [schema reload](/BifrostQL/concepts/schema-generation/) (`SCHEMA_RELOADED`) | `UNAVAILABLE` | `The schema was reloaded while this request ran; send the request again.` Nothing ran; retry the call. `UNAVAILABLE` is the status gRPC retry policies retry; `ABORTED` stays reserved for write conflicts. |

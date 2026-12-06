@@ -40,7 +40,7 @@ clients most often get wrong:
 | Relationships | `orders.customers` (parent, named after the referenced table) and `customers.orders` (paged child collection with its own `filter` / `limit` / `offset` / `sort`) |
 | Writes | One form per call (`insert`, `update`, `upsert`, `delete`, or `sync` / `save` / `delta`). The return depends on the form: `insert` gives the new key, `delete` and `delta` give the affected row count, `update` gives the key (single-column key, `0` if nothing changed) or the count (composite key). Read the row back if you need more |
 | Batch | `<table>_batch(actions: [...])` runs in one transaction and returns total rows affected. Each action names exactly one of `insert`, `update`, `delete`, `upsert`, or the batch is refused (`INVALID_BATCH_ACTION`) |
-| Idempotency | Tables with `operation-id` metadata take `_operationId` (or an `Idempotency-Key` header); a retry returns the first result |
+| Idempotency | Tables with `operation-id` metadata take `_operationId` (or an `Idempotency-Key` header; `@bifrostql/binary-client` puts that header in the frame, gRPC reads `idempotency-key` metadata, MCP write tools take `operation_id`); a retry returns the first result. RESP and S3 writes cannot carry one |
 
 The [Sample Generated Schema](https://dev.standardbeagle.com/BifrostQL/reference/graphql-sample-schema/)
 shows the complete SDL for a two-table database, with exact input and type names.

@@ -535,6 +535,25 @@ such fields records both under one id, and a retry of the document replays each.
 name is part of the record's identity: a retry must keep the fields' aliases. A field whose
 `_operationId` differs from the header is refused with `INVALID_VALUE`.
 
+### Operation ids on other front doors
+
+Every front door that can carry an id feeds it to the same record, so a retry replays and a
+refusal reads the same wherever the write came from. A record is bound to its wire: an id first
+used through GraphQL text and then through gRPC or MCP (or the reverse) answers
+`OPERATION_ID_REUSED`, because the two describe the write differently. Binary and
+`UseBifrostGraphQL` share GraphQL's records.
+
+| Front door | Where the id goes |
+|------|--------|
+| `/graphql` and `UseBifrostGraphQL` mounts | `_operationId` argument or `Idempotency-Key` header |
+| [Binary WebSocket](/BifrostQL/guides/binary-transport/#retrying-a-write-with-an-operation-id) | Frame field `operation_id`; `@bifrostql/binary-client` maps `Idempotency-Key` onto it |
+| [gRPC](/BifrostQL/guides/grpc/) | `idempotency-key` request metadata on `Insert`/`Update`/`Delete` |
+| [MCP](/BifrostQL/guides/mcp-server/) | `operation_id` argument of `bifrost_insert`/`bifrost_update`/`bifrost_delete` |
+| [RESP](/BifrostQL/guides/resp/) | None: the command grammar has no slot. A `required` table refuses RESP writes |
+| [S3](/BifrostQL/guides/s3/) | None: the S3 API has no such header. A `PUT` updates the file column of a row its key already names, so a retry stores the same object again rather than adding a row. A `required` table refuses S3 writes |
+| pgwire, OData, LDAP | Read-only |
+| Batch intents (`IMutationIntentExecutor.ExecuteBatchAsync`, RESP `MSET`) | None: use GraphQL `_batch` with `_operationId` |
+
 ### Operation id error reference
 
 | Case | Answer |

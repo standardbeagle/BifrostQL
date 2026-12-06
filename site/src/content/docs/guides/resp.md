@@ -445,7 +445,8 @@ across tables whose second table was read after the reload swapped models) is an
 ran; sending the command again runs it on the new model.
 
 A write to an `operation-id: required` table is refused, because a RESP write cannot carry an
-[operation id](/BifrostQL/guides/mutations/#operation-ids). The reply names the condition with
+[operation id](/BifrostQL/guides/mutations/#operation-ids): the command grammar has no slot for
+one. Write such a table through GraphQL, the binary transport, gRPC or MCP, which can. The reply names the condition with
 its code as the error kind, `-OPERATION_ID_REQUIRED this write requires an operation id.`, so a
 client does not retry it as an internal fault. The other `OPERATION_ID_*` refusals are named the
 same way.
@@ -466,6 +467,7 @@ same way.
 | `-NOPERM this user has no permissions to access the requested resource` | Authorization policy denied the command (`ACCESS_DENIED`). |
 | `-OPERATION_ID_REQUIRED this write requires an operation id.` | Write targeted a table declaring `operation-id: required` (other `OPERATION_ID_*` refusals follow the same `<CODE> <description>` format). |
 | `-ERR too many keys for one table: <n> requested, at most <ceiling> per command` | Distinct keys for one table in `MGET` or `EXISTS` exceeded `max-query-rows`. |
+| `-ERR a value in the command is not valid for its column` | A value the column cannot hold (text into a number column, a malformed date). Earlier releases answered `-ERR internal error`. |
 | `-ERR internal error` | Unexpected server-side execution fault; details are logged server-side. |
 
 ## Security guarantees

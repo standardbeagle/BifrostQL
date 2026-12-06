@@ -502,6 +502,13 @@ primary-key value: a scalar, an array in key-column order, or a `"v1|v2"`
 delimited string for composite keys — never just the first key column. Arity and
 column coercion are enforced downstream by the pipeline (composite-key safe).
 
+Each write tool also takes an optional `operation_id` (`string`, at most 200
+characters). On a table that records [operation ids](/BifrostQL/guides/mutations/#operation-ids),
+calling the tool again with the same `operation_id` and the same arguments returns the
+recorded result and writes nothing, so an agent whose call timed out can resend it safely.
+The same id with different arguments is refused with `OPERATION_ID_REUSED`; use a new id for
+each new write. Ignored on a table that does not opt in.
+
 The key's arity decides how `|` is read, on every tool alike. Only a composite
 key treats it as a separator; on a single-column key it is an ordinary character
 of the value, so a row keyed `"a|b"` addresses that one row rather than splitting
@@ -556,7 +563,8 @@ server-side only:
 |---|---|---|
 | A table the caller may not READ, named to any read tool | none — the `Unknown table '<name>'` prompt | Pick a table from the list the prompt gives; a denied table and a name that does not exist are deliberately indistinguishable. |
 | Authorization refusal reaching the pipeline — a tenant-less identity, a policy-denied column, a denied write | `access_denied` | Try a table it is permitted to read, or ask the user to supply the missing context. |
-| A write to an `operation-id: required` table (an MCP write cannot carry an [operation id](/BifrostQL/guides/mutations/#operation-ids)) | `OPERATION_ID_REQUIRED` | Not retryable; the table accepts writes only through GraphQL with an id. The other `OPERATION_ID_*` refusals are named the same way. |
+| A write to an `operation-id: required` table without an `operation_id` argument ([operation ids](/BifrostQL/guides/mutations/#operation-ids)) | `OPERATION_ID_REQUIRED` | Not retryable as sent; call again with an `operation_id`. The other `OPERATION_ID_*` refusals are named the same way. |
+| A blank or over-long `operation_id`, or a value a column cannot hold | `invalid_value` | Correct the argument and call again. Earlier releases answered `execution_error`. |
 | A read a [schema reload](/BifrostQL/concepts/schema-generation/) overtook | `schema_reloaded` | Send the identical call again: nothing ran, and it runs on the new model. The full text is `schema_reloaded: The schema was reloaded while this request ran; send the request again.` |
 | Any other server-side execution failure | `execution_error` | Not retryable as-is; the identical call will fail the same way. |
 | Unmapped OIDC issuer | generic authentication error | Re-authenticate; the issuer name is never on the wire. |

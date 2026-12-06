@@ -189,7 +189,43 @@ if (i >= 0) {
 }
 ```
 
-On the wire, the codes travel in the envelope's `error_codes` field (protobuf field 14, a repeated string aligned with `errors`, field 6). The server writes the field only when at least one error has a code, so a frame from a server older than field 14 decodes with every code `""`. When a result has data and errors, the payload's own `errors` carry `extensions.code` as well.
+On the wire, the codes travel in the envelope's `error_codes` field (protobuf field 14, a repeated string aligned with `errors`, field 6). The server writes the field only when at least one error has a code, so a frame from a server older than field 14 decodes with every code `""`. When a result has data and errors, the payload's own `errors` carry `extensions.code` and `path` as well, as the HTTP endpoint's errors do.
+
+### Retrying a write with an operation id
+
+A binary request has no HTTP headers of its own: the WebSocket upgrade's headers belong to the connection, not to any one message. So a write's [operation id](/BifrostQL/guides/mutations/#operation-ids) travels in the frame, and the server feeds it to the same code path the HTTP `Idempotency-Key` header reaches. A retry with the same id gets the recorded result and writes nothing, and every refusal (`OPERATION_ID_REQUIRED`, `OPERATION_ID_REUSED`, `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS`, `INVALID_VALUE` for a blank or over-long id) reads exactly as it does over HTTP:
+
+```ts
+const operationId = crypto.randomUUID();
+const send = () => client.mutate(
+  `mutation ($input: Insert_orders!) { orders(insert: $input) }`,
+  { input: { total: 42 } },
+  { operationId },               // or: { headers: { "Idempotency-Key": operationId } }
+);
+
+let result;
+try {
+  result = await send();
+} catch {
+  result = await send();         // the answer never arrived: the retry replays, it does not insert twice
+}
+```
+
+The third argument of `query()` and `mutate()` is either an `AbortSignal` (as before) or an options object `{ signal, operationId, operationName, headers }`; `stream()` and `streamMutation()` take the same object without `signal`. `headers` exists so code written for an HTTP fetcher keeps working: `Idempotency-Key` (any case) becomes `operationId`, `Content-Type` and `Accept` (which describe an HTTP body) are ignored, and any other header is refused with a `TypeError` before anything is sent, because the transport could not deliver it. A header and an `operationId` that disagree are refused the same way. The BifrostQL desktop UI's binary transport sends a write's `Idempotency-Key` as the operation id and leaves out the other headers `@bifrostql/react` hands it, since identity and profile already ride the connection.
+
+On the wire, the id is the envelope's `operation_id` field (protobuf field 15, a string) and the GraphQL operation name is `operation_name` (field 16, a string), which picks one operation from a document holding several, like `operationName` in an HTTP body. The server never takes the id from the upgrade request's headers, so one id cannot cover every write on a connection. An empty `operation_id` is sent and refused as blank; leave the field out to send none.
+
+Some parts of an HTTP request have no per-message slot on this transport:
+
+| HTTP request feature | Binary transport |
+|---|---|
+| `query`, `variables`, `operationName` | Per message (fields 3, 4, 16) |
+| `Idempotency-Key` header | Per message (field 15) |
+| `Authorization`, cookies, `X-BifrostQL-Profile` header, `?profile=` | Per connection: read from the upgrade request, so they apply to every message. Reconnect to change them. |
+| `Accept` | Not used: results are protobuf frames |
+| GraphQL `extensions`, persisted `documentId` | Not supported (the HTTP endpoint does not honour them either) |
+
+`BinaryTransportParityGuardTests` pins this table: a request header or query-string key the HTTP endpoint starts reading fails that test until it is carried on the frame or listed as per-connection.
 
 ### Cancellation and timeouts
 

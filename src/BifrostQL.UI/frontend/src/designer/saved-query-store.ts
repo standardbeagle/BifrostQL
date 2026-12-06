@@ -9,8 +9,8 @@ import {
   type SavedObject,
   type SavedObjectsClient,
 } from "@standardbeagle/edit-db";
-import { newSavedObjectId } from "../lib/saved-object-id";
 import { SAVED_QUERY_KIND } from "./saved-query";
+import { randomUuid } from "@bifrostql/react";
 
 export const SAVED_QUERY_TYPE = "query" as const;
 
@@ -18,7 +18,7 @@ export const savedQueryStore: SavedObjectsClient = createSavedObjectsClient();
 
 /** A fresh saved-query id. */
 export function newQueryId(): string {
-  return newSavedObjectId("query");
+  return randomUuid();
 }
 
 /** True for the rejection a caller gets when it aborts its own request. */

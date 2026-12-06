@@ -4,6 +4,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart,
 import { buildChartAggregateQuery, drillFilter, mapChartData, measureKey, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
+import { randomUuid } from "@bifrostql/react";
 
 const palette = ["var(--accent-action)", "var(--accent-success)", "var(--accent-warning)", "var(--text-secondary)"];
 const emptyDefinition = (table: string): ChartDefinition => ({ kind: "bifrost.chart", version: 1, source: { kind: "table", table }, dimensions: [], measures: [{ op: "count" }], chartType: "bar", limit: 100 });
@@ -47,7 +48,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   const addMeasure = () => update({ measures: [...definition.measures, { op: "count" }] });
   const save = async () => {
     try {
-      const object = await saveChart(store, { id: activeChart?.id ?? crypto.randomUUID?.() ?? `chart-${Date.now()}`, name: chartName || "Untitled chart", definition, version: activeChart?.version ?? 0 });
+      const object = await saveChart(store, { id: activeChart?.id ?? randomUuid(), name: chartName || "Untitled chart", definition, version: activeChart?.version ?? 0 });
       setActiveChart(object);
       setSavedCharts((current) => [...current.filter((item) => item.id !== object.id), object]);
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }

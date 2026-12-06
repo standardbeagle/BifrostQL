@@ -5,6 +5,7 @@ import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource, type NamedTable } from "../lib/visual-filter";
 import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
+import { randomUuid } from "@bifrostql/react";
 
 type Table = NamedTable;
 const empty = (table = ""): PivotDefinition => ({ kind: "bifrost.pivot", version: 1, source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "", aggregate: "count" });
@@ -89,7 +90,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
     if (!active) throw new Error(resolved.error ?? "Choose a saved query source.");
     return { ...definition, source: { kind: "saved-query", table: active.source.table, savedQueryRef: definition.source.savedQueryRef } };
   };
-  const save = async () => { try { const object = await savePivot(store, { id: activePivot?.id ?? crypto.randomUUID?.() ?? `pivot-${Date.now()}`, name: name || "Untitled pivot", definition: persistable(), version: activePivot?.version ?? 0 }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
+  const save = async () => { try { const object = await savePivot(store, { id: activePivot?.id ?? randomUuid(), name: name || "Untitled pivot", definition: persistable(), version: activePivot?.version ?? 0 }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const load = (id: string) => { const object = saved.find((item) => item.id === id); const parsed = object && openPivot(object); if (parsed) { setDefinition(parsed); setName(object.name); setActivePivot(object); } };
   const exportMatrix = async () => { if (!result) return; try { downloadTextFile(await buildPivotCsv(result), filenameFor("pivot", "csv"), mimeFor("csv")); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const sourceKind = definition.source.kind;

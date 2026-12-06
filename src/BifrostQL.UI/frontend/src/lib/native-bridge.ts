@@ -40,6 +40,7 @@
  *   kill the entire webview-to-host channel.
  */
 
+import { randomUuid } from "@bifrostql/react";
 export interface BridgeRequestOptions {
   /**
    * Hard deadline in milliseconds after which the request rejects with a
@@ -337,18 +338,12 @@ function extractErrorMessage(payload: unknown): string {
 }
 
 /**
- * Generates a short-lived correlation id. Prefers `crypto.randomUUID` when
- * it's available (standard in modern browsers and Node 19+); falls back to
- * a random+timestamp composite that's unique enough for the per-session
- * scale we operate at. Deliberately not a cryptographic guarantee — these
- * ids only need to collide-avoid within a single webview instance.
+ * A short-lived correlation id: `@bifrostql/react`'s `randomUuid`, which
+ * works without `crypto.randomUUID` (a plain-HTTP LAN origin is not a secure
+ * context) and never repeats within the webview.
  */
 function generateRequestId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (c && typeof c.randomUUID === "function") {
-    return c.randomUUID();
-  }
-  return `${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
+  return randomUuid();
 }
 
 /**

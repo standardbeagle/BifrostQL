@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { newSavedObjectId } from "../lib/saved-object-id";
 import {
   FormRunnerHost,
   parseFormDefinition,
@@ -33,6 +32,7 @@ import {
   type SavedForm,
 } from "./forms-storage";
 import { usePanelSize } from "../hooks/usePanelSize";
+import { randomUuid } from "@bifrostql/react";
 
 const CONTROL_OPTIONS: { value: FormControlType; label: string }[] = [
   { value: "text", label: "Text" },
@@ -108,7 +108,7 @@ export function FormBuilderPane({
 
   const onSave = useCallback(() => {
     if (!def) return;
-    const id = activeId ?? newSavedObjectId("form");
+    const id = activeId ?? randomUuid();
     let next;
     try {
       next = upsertForm(forms, { id, name: def.title, definition: def }, new Date().toISOString());

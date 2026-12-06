@@ -9,6 +9,7 @@ import { assertDashboardName, blankDashboard, type CountTileConfig, type Dashboa
 import { openChart } from "../charts/chart-store";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
 import "./dashboard.css";
+import { randomUuid } from "@bifrostql/react";
 
 type ResolvedTile = { kind: "chart"; config: ChartDefinition } | { kind: "count"; config: CountTileConfig } | { kind: "table"; config: TableTileConfig } | { error: string } | { pending: string };
 type SchemaTable = NamedTable;
@@ -91,7 +92,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   };
   const save = async () => {
     try {
-      const object = await saveDashboard(store, { id: active?.id ?? crypto.randomUUID?.() ?? `dashboard-${Date.now()}`, name: name || "Untitled dashboard", definition, version: active?.version ?? 0 });
+      const object = await saveDashboard(store, { id: active?.id ?? randomUuid(), name: name || "Untitled dashboard", definition, version: active?.version ?? 0 });
       setActive(object); setName(object.name); await reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
@@ -112,7 +113,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
     const table = schema?.[0];
     if (!table) return current;
     const fields = table.columns.map((column) => column.graphQlName);
-    const tile: DashboardTile = { id: crypto.randomUUID?.() ?? `tile-${Date.now()}-${ordinal}`, kind, title: `${kind[0].toUpperCase()}${kind.slice(1)} tile`, layout: { x: (ordinal * 3) % current.grid.cols, y: Math.floor(ordinal / 4) * 4, w: kind === "table" ? 6 : 3, h: kind === "chart" ? 6 : 4 }, config: kind === "chart" ? { kind: "bifrost.chart", version: 1, source: { kind: "table", table: table.graphQlName }, dimensions: fields.slice(0, 1), measures: [{ op: "count" }], chartType: "bar" } : { table: table.graphQlName, ...(kind === "table" ? { columns: fields.slice(0, 4), limit: 10 } : {}) } };
+    const tile: DashboardTile = { id: randomUuid(), kind, title: `${kind[0].toUpperCase()}${kind.slice(1)} tile`, layout: { x: (ordinal * 3) % current.grid.cols, y: Math.floor(ordinal / 4) * 4, w: kind === "table" ? 6 : 3, h: kind === "chart" ? 6 : 4 }, config: kind === "chart" ? { kind: "bifrost.chart", version: 1, source: { kind: "table", table: table.graphQlName }, dimensions: fields.slice(0, 1), measures: [{ op: "count" }], chartType: "bar" } : { table: table.graphQlName, ...(kind === "table" ? { columns: fields.slice(0, 4), limit: 10 } : {}) } };
     return { ...current, tiles: [...current.tiles, tile] };
   });
   // Binding sets tile.ref (resolveTile prefers it); the tile keeps its built-in

@@ -267,4 +267,25 @@ describe("native-bridge", () => {
     await expect(first).resolves.toBe(100);
     await expect(second).resolves.toBe(200);
   });
+
+  // A plain-HTTP LAN origin (bifrostui --expose) is not a secure context, so
+  // crypto.randomUUID is absent there. The correlation id is react's
+  // randomUuid: still a v4 UUID, never a hand-made Math.random composite.
+  it("mints a v4 UUID correlation id without crypto.randomUUID", async () => {
+    const fake = installFakeExternal();
+    vi.stubGlobal("crypto", undefined);
+    try {
+      const { sendBridgeRequest } = await loadBridge();
+      void sendBridgeRequest("ping", {}).catch(() => undefined);
+      void sendBridgeRequest("ping", {}).catch(() => undefined);
+      const ids = fake.sendMessage.mock.calls.map(([raw]) => JSON.parse(raw as string).id as string);
+      expect(ids).toHaveLength(2);
+      for (const id of ids) {
+        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      }
+      expect(ids[1]).not.toBe(ids[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -555,6 +555,9 @@ importers:
       '@bifrostql/binary-client':
         specifier: workspace:*
         version: link:../../../packages/bifrost-binary-client
+      '@bifrostql/react':
+        specifier: workspace:*
+        version: link:../../../packages/@bifrostql/react
       '@codemirror/autocomplete':
         specifier: ^6.20.4
         version: 6.20.4

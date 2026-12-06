@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@bifrostql/binary-client": "workspace:*",
+    "@bifrostql/react": "workspace:*",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-sql": "^6.10.0",

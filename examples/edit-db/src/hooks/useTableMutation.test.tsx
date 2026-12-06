@@ -354,7 +354,7 @@ describe('useTableMutation', () => {
                 { wrapper },
             );
 
-            await expect(result.current.insert({ qty: '7abc' })).rejects.toThrow(/qty must be a number/);
+            await expect(result.current.insert({ qty: '7abc' })).rejects.toThrow(/qty must be a whole number/);
             await expect(result.current.insert({ qty: '7.5' })).rejects.toThrow(/qty must be a whole number/);
             expect(query).not.toHaveBeenCalled();
         });

@@ -312,6 +312,82 @@ public sealed class JwtSettingsBearerTests
         (await schemes.GetDefaultAuthenticateSchemeAsync())!.Name.Should().Be(JwtBearerSettings.SelectorScheme);
     }
 
+    /// <summary>
+    /// A bearer-only section: <c>JwtSettings:Bearer</c> with no OIDC login (no Authority, ClientId,
+    /// ClientSecret or Mapper). Before, AddBifrostQL registered the OIDC scheme anyway, and
+    /// AuthenticationMiddleware validates every remote scheme's options on each request, so the
+    /// missing ClientId answered every request, bearer or not, with 500.
+    /// </summary>
+    private static Dictionary<string, string?> BearerOnly(Dictionary<string, string?>? extra = null)
+    {
+        var values = Bearer();
+        values["Authority"] = null;
+        values["ClientId"] = null;
+        values["ClientSecret"] = null;
+        values["Mapper"] = null;
+        foreach (var (key, value) in extra ?? new())
+            values[key] = value;
+        return values;
+    }
+
+    [Fact]
+    public async Task BearerOnlyHost_AcceptsAValidBearerToken()
+    {
+        await using var host = await OidcTestHost.StartAsync(new OidcTestProvider(), BearerOnly());
+        var browser = host.Browser();
+
+        var response = await browser.SendAsync(GraphQl(Token()));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        (await response.Content.ReadAsStringAsync()).Should().Contain("n1");
+    }
+
+    [Fact]
+    public async Task BearerOnlyHost_RegistersNoOidcScheme_AndAnswersABrowserWith401()
+    {
+        await using var host = await OidcTestHost.StartAsync(new OidcTestProvider(), BearerOnly());
+        var schemes = host.App.Services.GetRequiredService<IAuthenticationSchemeProvider>();
+        (await schemes.GetSchemeAsync("oauth2")).Should().BeNull();
+
+        // A browser navigation has no login to be sent to: it gets 401, not a 500 from challenging
+        // a scheme that does not exist.
+        var request = new HttpRequestMessage(HttpMethod.Get, "/graphiql");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+        var response = await host.Browser().SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task OidcHost_StillSendsABrowserToTheLogin()
+    {
+        // Control for the fact above: with an OIDC login configured the scheme is registered and an
+        // anonymous browser navigation is challenged (a redirect to the provider), not refused.
+        await using var host = await OidcTestHost.StartAsync(new OidcTestProvider(), Bearer());
+        var schemes = host.App.Services.GetRequiredService<IAuthenticationSchemeProvider>();
+        (await schemes.GetSchemeAsync("oauth2")).Should().NotBeNull();
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/graphiql");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+        var response = await host.Browser().SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.Location!.ToString().Should().StartWith(OidcTestProvider.Issuer);
+    }
+
+    [Fact]
+    public async Task BearerOnlyHost_WithSignOutOfProvider_FailsStartup()
+    {
+        var start = async () =>
+        {
+            await using var host = await OidcTestHost.StartAsync(new OidcTestProvider(),
+                BearerOnly(new() { ["SignOutOfProvider"] = "true" }));
+        };
+
+        await start.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("JwtSettings:SignOutOfProvider is true, but no OIDC login is configured*");
+    }
+
     private static WebApplication Build(Dictionary<string, string?> jwt, bool disableAuth)
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));

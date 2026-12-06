@@ -26,13 +26,16 @@ namespace BifrostQL.Server
                     // to a login page they cannot follow. Only browser-style requests get the
                     // OIDC challenge. This keeps `Authorization: Bearer` and JSON API callers
                     // on a proper 401 while the interactive UI still redirects to login.
-                    if (IsApiClient(context.Request))
+                    // A bearer-only host (JwtSettings:Bearer, no ClientId) registers no OIDC login,
+                    // so a browser has nowhere to be sent: 401, not a 500 from challenging a scheme
+                    // that does not exist.
+                    if (IsApiClient(context.Request) || !await HasOidcLoginAsync(context))
                     {
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                         return;
                     }
 
-                    await context.ChallengeAsync("oauth2", new AuthenticationProperties()
+                    await context.ChallengeAsync(OidcSignOutEndpoint.OidcScheme, new AuthenticationProperties()
                     {
                         RedirectUri = "/"
                     });
@@ -66,6 +69,11 @@ namespace BifrostQL.Server
 
             return false;
         }
+
+        /// <summary>Whether the host registered the OIDC login scheme (it does only when <c>JwtSettings:ClientId</c> is set).</summary>
+        private static async Task<bool> HasOidcLoginAsync(HttpContext context)
+            => await context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
+                .GetSchemeAsync(OidcSignOutEndpoint.OidcScheme) is not null;
 
         /// <summary>
         /// When the authenticated principal came from an OIDC provider, projects its raw

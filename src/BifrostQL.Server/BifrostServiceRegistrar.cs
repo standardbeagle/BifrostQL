@@ -678,6 +678,18 @@ namespace BifrostQL.Server
                 });
                 AddCookieScheme(services);
                 bearer?.Register(services);
+                // The OIDC login exists only when JwtSettings names a client. A bearer-only section
+                // registers no OIDC scheme: AuthenticationMiddleware validates every remote scheme's
+                // options on each request, so an OIDC scheme with no ClientId answered every
+                // request, bearer ones included, with 500. UseUiAuth answers 401 when it is absent.
+                if (string.IsNullOrWhiteSpace(jwtConfig["ClientId"]))
+                {
+                    if (signOut!.SignOutOfProvider)
+                        throw new InvalidOperationException(
+                            "JwtSettings:SignOutOfProvider is true, but no OIDC login is configured " +
+                            "(JwtSettings:ClientId is empty), so there is no provider to sign out of.");
+                    return;
+                }
                 services
                     .AddAuthentication()
                     .AddOpenIdConnect("oauth2", options =>

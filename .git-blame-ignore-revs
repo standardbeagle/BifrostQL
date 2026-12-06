@@ -1,0 +1,6 @@
+# Bulk formatting commits that `git blame` should skip:
+#   git blame --ignore-revs-file .git-blame-ignore-revs <file>
+#   (or once: git config blame.ignoreRevsFile .git-blame-ignore-revs)
+
+# Repo-wide LF normalization (#93)
+bf6f0961ca2e99c640cb32d2a67d2253d8a9141b

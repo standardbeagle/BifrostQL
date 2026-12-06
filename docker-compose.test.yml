@@ -10,8 +10,14 @@
 #   docker compose -f docker-compose.test.yml up -d --wait   # scripts/test-epic.sh does this
 #   docker compose -f docker-compose.test.yml down
 #
-# restart: unless-stopped keeps them up across reboots, so a bare `dotnet test`
-# (worktrack command steps, an IDE) finds them without going through a script.
+# They start on demand and stop when idle: a bare `dotnet test` (worktrack command
+# steps, fleet-run, an IDE) of a project registering OutcomeTrackingTestFramework
+# starts the engines its BIFROST_TEST_* strings name that do not answer
+# (tests/BifrostQL.TestDb/LocalTestServices.cs; BIFROST_TEST_SERVICES=off skips it),
+# and the fleet's runners `docker stop` a database no connection or run has used
+# for a while. restart: "no" so a reboot does not start them for nobody, and so an
+# idle stop is not undone (operator decision 2026-12-06: everything shuts down when
+# active work is done).
 #
 # Scratch databases. Tests never create databases ad hoc: they call
 # TestDatabases.CreateAsync (tests/BifrostQL.TestDb), which
@@ -58,7 +64,7 @@ services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: bifrost-mssql
-    restart: unless-stopped
+    restart: "no"
     # No server flags: SQL Server's durability knobs are per database
     # (RECOVERY SIMPLE, DELAYED_DURABILITY = FORCED), applied by TestDatabases at
     # create. Its data stays on disk for the same memory reason as Postgres.
@@ -80,7 +86,7 @@ services:
   postgres:
     image: postgres:16
     container_name: bifrost-pg
-    restart: unless-stopped
+    restart: "no"
     # max_connections: the release tier runs the net9/net10/net11 test hosts in
     # parallel, which exhausts Postgres's default 100 ("sorry, too many clients already").
     # fsync=off: never wait for the disk; a container crash can corrupt the cluster,
@@ -108,7 +114,7 @@ services:
   mysql:
     image: mysql:8.4
     container_name: bifrost-mysql
-    restart: unless-stopped
+    restart: "no"
     # CI raises max_connections to 500 before the release tier (dotnet.yml); the
     # net9/net10/net11 test hosts run in parallel and exhaust the default 151.
     # local_infile lets the MySQL bulk batch stream its staging load (MySqlBulkCopy);

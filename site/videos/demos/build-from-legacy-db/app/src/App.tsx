@@ -1,4 +1,5 @@
-// The empty app shell the coding assistant starts from.
+import { InventoryScreen } from './InventoryScreen';
+
 export function App() {
   return (
     <div className="shell">
@@ -6,7 +7,7 @@ export function App() {
         <span className="logo">Hartwell</span>
         <span className="crumb">Inventory</span>
       </header>
-      <main className="empty">No screens yet.</main>
+      <InventoryScreen />
     </div>
   );
 }

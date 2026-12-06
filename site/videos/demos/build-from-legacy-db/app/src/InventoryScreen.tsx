@@ -65,9 +65,6 @@ export function InventoryScreen() {
             </button>
           ))}
         </div>
-        <span className="key" data-testid="row-key">
-          key from schema: {([] as string[]).concat(table.rowKey).join(' + ')}
-        </span>
         <span className="count" data-testid="row-count">{table.totalRows ?? '…'} rows</span>
       </div>
       <table className="grid">

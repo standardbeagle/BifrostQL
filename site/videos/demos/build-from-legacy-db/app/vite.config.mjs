@@ -3,7 +3,7 @@
 // packages/@bifrostql/react (devDependencies), and imports @bifrostql/react
 // from its source, the same code the npm package is built from.
 // The stage copies this directory to the take's work dir and serves the copy,
-// so the scripted assistant's edits never touch the committed files.
+// so Vite's cache never lands in the committed tree.
 // BIFROST_REPO: the repo root; BIFROST_HOST: the BifrostQL host /graphql proxies to.
 import path from 'node:path';
 import {createRequire} from 'node:module';

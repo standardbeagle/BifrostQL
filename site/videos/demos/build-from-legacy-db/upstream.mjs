@@ -5,13 +5,16 @@
 // Server database on the shared test container, seeds the Hartwell legacy
 // schema, copies the demo web app to the take's work dir and starts its Vite
 // dev server. Everything the film shows starting (the desktop UI, the
-// BifrostQL host, the host restart after the metadata edit) starts ON camera
-// through the actions below, so the timings on screen are real.
+// BifrostQL host with its metadata) starts ON camera through the actions
+// below, so the timings on screen are real. The console page sends its
+// requests through the actions too: GraphQL to the UI or the host, SQL to the
+// database.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {REPO, runUpstream} from '../../stage/stage.mjs';
 import {schemaPage, sqlServerSchema} from '../../stage/schema-page.mjs';
+import {consolePage, settingsPage, sourcePage} from '../../stage/console-page.mjs';
 import {seedSql} from './db/seed.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -29,8 +32,12 @@ export const METADATA = [
   'dbo.tblStock.LastCountDt { label: Last count }',
   // A table with any policy key lists its actions: without policy-actions the
   // write-deny alone would leave tblStock with no allowed action (hidden).
-  'dbo.tblStock { policy-actions: read,create,update,delete; policy-write-deny: ReorderPt; soft-delete: DeletedDt }',
+  'dbo.tblStock { policy-actions: read,create,update,delete }',
+  'dbo.tblStock { policy-write-deny: ReorderPt }',
+  'dbo.tblStock { soft-delete: DeletedDt }',
 ];
+// The lines the film points at on the settings page.
+export const MARKED = [METADATA[3], METADATA[7], METADATA[8]];
 
 await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   stage.build({projects: ['src/BifrostQL.Host', 'src/BifrostQL.UI'], spa: true});
@@ -46,45 +53,52 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
     order: ['tblCustomer', 'tblOrderHdr', 'tblOrderLine', 'tblItem', 'tblStock', 'tblWarehouse'],
   })});
 
-  // The web app's working copy: the shell only; the assistant's files land in it during the take.
+  // The web app's working copy (Vite writes its cache next to it).
   fs.rmSync(APP, {recursive: true, force: true});
-  fs.cpSync(path.join(here, 'app'), APP, {recursive: true, filter: (p) => !p.includes(`${path.sep}assistant`)});
+  fs.cpSync(path.join(here, 'app'), APP, {recursive: true});
+  stage.routes['/console'] = async () => ({body: consolePage({title: 'GraphQL'})});
   await stage.startVite('app', {config: path.join(APP, 'vite.config.mjs'), port: PORTS.app,
     env: {BIFROST_REPO: REPO, BIFROST_HOST: `http://127.0.0.1:${PORTS.host}`}});
 
-  // The operator's first run: save the server in the UI's vault, start the UI,
-  // connect from its welcome screen (the take clicks that).
+  // One command: the desktop UI on the connection string (it opens on that
+  // database). The lane shows the string cut after the database name, which
+  // is a long test-sweep name, elided; the rest holds the password.
   stage.actions['start-ui'] = async () => {
-    const saved = stage.vaultAdd('ui', {db, name: 'HartwellOps'});
-    const ui = await stage.startUi('ui', {db, port: PORTS.ui, connect: false});
-    return {url: ui.url, readyMs: ui.readyMs, vaultMs: saved.ms,
-      // The take's database name is a long test-sweep name; the lane shows it elided.
-      vaultCommand: saved.command.replace(db.name, `bft_…_hartwellops`), command: `bifrostui --headless --port ${PORTS.ui}`};
+    const ui = await stage.startUi('ui', {db, port: PORTS.ui, connect: true});
+    const shown = db.conn.split(';').slice(0, 2).join(';').replace(db.name, 'bft_…_hartwellops');
+    return {url: ui.url, readyMs: ui.readyMs, command: `bifrostui "${shown};…" --headless --port ${PORTS.ui}`};
   };
+  // The deployable host, started once with the metadata the film points at.
+  let hostFile = null;
+  let hostLine = '';
   stage.actions['start-host'] = async () => {
-    const h = await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: []});
-    return {url: h.url, readyMs: h.readyMs, command: h.command, appsettings: fs.readFileSync(h.appsettings, 'utf8')};
+    const h = await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: METADATA});
+    hostFile = h.appsettings;
+    // The command as run (the content root is the take's work dir), and its ready time.
+    hostLine = `$ dotnet BifrostQL.Host.dll --urls ${h.url}  ✓ ready in ${(h.readyMs / 1000).toFixed(1)} s`;
+    return {url: h.url, readyMs: h.readyMs, command: h.command};
   };
-  stage.actions['metadata'] = async () => {
-    const h = await stage.restartHost('host', {metadata: METADATA});
-    return {readyMs: h.readyMs, appsettings: fs.readFileSync(h.appsettings, 'utf8')};
-  };
-  // The assistant's files, written into the running app (Vite hot-reloads them).
-  stage.actions['write-screen'] = async () => {
-    const out = [];
-    for (const f of ['InventoryScreen.tsx', 'App.tsx']) {
-      const text = fs.readFileSync(path.join(here, 'app', 'assistant', f), 'utf8');
-      fs.writeFileSync(path.join(APP, 'src', f), text);
-      out.push({file: `src/${f}`, lines: text.split('\n').length});
-    }
-    return {files: out};
-  };
+  // The metadata in the host's appsettings.json, as it is on disk (the
+  // connection string and the host's other settings sit around it in the file).
+  stage.routes['/settings'] = async () => ({body: settingsPage('appsettings.json', 'BifrostQL:Metadata',
+    {Metadata: JSON.parse(fs.readFileSync(hostFile, 'utf8')).BifrostQL.Metadata}, {mark: MARKED, footer: hostLine, size: 15})});
+  // The web screen's data layer: the hook calls in its source, line numbers real.
+  stage.routes['/source'] = async () => ({body: sourcePage('InventoryScreen.tsx', 'the web screen · @bifrostql/react',
+    fs.readFileSync(path.join(APP, 'src', 'InventoryScreen.tsx'), 'utf8'), [[15, 16], [25, 27], [35, 38], [45, 46]],
+    {mark: ["m.key === 'label'", 'c.writable']})});
   stage.actions['sql'] = async ({sql}) => ({out: db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`)});
-  stage.actions['graphql-ui'] = async ({query}) => {
-    const r = await fetch(`http://127.0.0.1:${PORTS.ui}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({query})});
-    return r.json();
+  // A SELECT for the console: rows keyed by the select list's column names.
+  stage.actions['sql-rows'] = async ({sql}) => {
+    const columns = sql.replace(/^SELECT\s+/i, '').split(/\s+FROM\s+/i)[0].split(',').map((c) => c.trim().split(/\s+AS\s+/i).pop());
+    const out = db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`);
+    const rows = out.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim())
+      .map((l) => Object.fromEntries(l.split('\t').map((v, i) => [columns[i], v.trim()])));
+    return {columns, rows};
   };
+  const graphql = (port) => async ({query}) => (await fetch(`http://127.0.0.1:${port}/graphql`, {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({query})})).json();
+  stage.actions['graphql-ui'] = graphql(PORTS.ui);
+  stage.actions['graphql-host'] = graphql(PORTS.host);
 
   stage.serveFrame(PORTS.frame, {main: '/legacy', title: 'HartwellOps'});
 });

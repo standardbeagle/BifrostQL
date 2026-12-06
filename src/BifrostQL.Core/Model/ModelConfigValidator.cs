@@ -2674,6 +2674,54 @@ namespace BifrostQL.Core.Model
             catch (InvalidOperationException) { return null; }
         }
 
+        /// <summary>
+        /// Configurations that load and are enforced as documented, but whose effect is easy
+        /// to misread: today, a table that carries policy keys but no <c>policy-actions</c>.
+        /// Its allow-list is empty, so every non-admin caller is denied every action and the
+        /// table drops out of their schema. That is the documented semantics (a column-deny
+        /// table with no actions is deny-all) and is never relaxed here; the advisory only
+        /// says why the table vanished. A table whose only policy is <c>policy-default:
+        /// deny</c> is deliberate and gets none. Logged at Warning by
+        /// <c>DbModelLoader.BuildModel</c>.
+        /// </summary>
+        internal static IReadOnlyList<string> PolicyAdvisories(IDbModel model)
+        {
+            var advisories = new List<string>();
+            foreach (var table in model.Tables)
+            {
+                Auth.TablePolicy policy;
+                try
+                {
+                    policy = Auth.PolicyConfigCollector.FromTable(table);
+                }
+                catch (Exception)
+                {
+                    continue; // Validate reports a policy that does not parse.
+                }
+                if (policy.AllowedActions.Count > 0)
+                    continue;
+
+                var keys = new List<string>();
+                if (policy.ReadDenyColumns.Count > 0) keys.Add(MetadataKeys.Policy.ReadDeny);
+                if (policy.WriteDenyColumns.Count > 0) keys.Add(MetadataKeys.Policy.WriteDeny);
+                if (policy.RowScopeExpression is not null) keys.Add(MetadataKeys.Policy.RowScope);
+                if (policy.SelfDenyColumns.Count > 0) keys.Add(MetadataKeys.Policy.SelfDeny);
+                if (policy.WriteRequires.Count > 0) keys.Add(MetadataKeys.Policy.WriteRequires);
+                if (policy.WritableValues.Count > 0) keys.Add(MetadataKeys.Policy.WritableValues);
+                if (policy.ReadRequires.Count > 0) keys.Add(MetadataKeys.Policy.ReadRequires);
+                if (keys.Count == 0)
+                    continue;
+
+                var name = $"{table.TableSchema}.{table.DbName}";
+                advisories.Add(
+                    $"{name} sets {string.Join(", ", keys)} but no {MetadataKeys.Policy.Actions}, " +
+                    "so its action allow-list is empty: every non-admin caller is denied every action and the table is " +
+                    "hidden from their schema. To keep access, list the actions, e.g. " +
+                    $"'{name} {{ {MetadataKeys.Policy.Actions}: read,create,update,delete }}'.");
+            }
+            return advisories;
+        }
+
         private static string Problem(IDbTable table, string metadataKey, string? value, string reason)
             => $"  {table.TableSchema}.{table.DbName} [{metadataKey}]: '{value}' - {reason}";
     }

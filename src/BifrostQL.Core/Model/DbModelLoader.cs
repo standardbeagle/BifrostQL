@@ -1,5 +1,6 @@
 ﻿using BifrostQL.Core.Model;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Pluralize.NET.Core;
 using System;
 using System.Collections.Generic;
@@ -91,6 +92,10 @@ namespace BifrostQL.Model
             // structural problem into one descriptive exception instead of letting a typo
             // surface only as a runtime BifrostExecutionError on the first query.
             ModelConfigValidator.Validate(model);
+            // Valid but easy to misread (a policy table with no policy-actions is hidden
+            // from every non-admin caller): say why at load, on the error sink's logger.
+            foreach (var advisory in ModelConfigValidator.PolicyAdvisories(model))
+                BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning("BifrostQL metadata: {Advisory}", advisory);
             return model;
         }
 

@@ -105,6 +105,12 @@ main.projects { policy-actions: read, create, update[projects.manage], delete[pr
 `policy-actions` is an allow-list. Because `main.documents` above declares column denials
 with no `policy-actions`, every non-admin read of it is denied.
 
+That holds for any policy key: `main.stock { policy-write-deny: reorder_pt }` on its own
+denies every non-admin action and drops the table from their schema (in the desktop UI it
+leaves the table list). The model load logs a warning for each such table, naming the keys
+and the fix, but enforces the rule as written. To protect a column and keep the table, list
+the actions too: `main.stock { policy-actions: read,create,update,delete; policy-write-deny: reorder_pt }`.
+
 An unknown token or a malformed bracket fails model load with the valid action names in
 the message. Dropping a typo silently would leave an empty allow-list, which reads as
 "no policy" and grants everything.

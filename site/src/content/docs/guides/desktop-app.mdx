@@ -3,7 +3,23 @@ title: "BifrostQL Desktop App: Local SQL & GraphQL Explorer"
 description: "Run the BifrostQL Photino desktop app against SQL Server, PostgreSQL, MySQL, or SQLite with a built-in GraphQL playground, encrypted vault, and CRUD editor."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 BifrostQL ships a desktop database explorer app built on [Photino.NET](https://www.tryphotino.io/) — a lightweight native window that wraps a web view. Give it a connection string for SQL Server, PostgreSQL, MySQL, or SQLite to open a local GraphQL playground, schema browser, and table editor.
+
+The recording below is one take on a SQL Server database: two `label` metadata rules
+and one `bifrostui` command open it as an editor (the app runs headless in the
+recording, served to a browser tab). It follows one order through the editor:
+customer names and formatted money in the grid, an edit saved and read back with
+SQL, another app's change picked up by Refresh, a drill from the customer to the
+order's lines, the query builder's inferred join, and the form builder's form for
+the same table, run on that order.
+
+<DemoVideo
+  scene="desktop-ui"
+  title="Your database, ready to edit"
+  description="The BifrostQL desktop app opens a SQL Server database as an editor: labelled columns, customer names and money in the grid, an in-place edit read back from SQL, Refresh after another app's write, drill-down with a breadcrumb, the query builder's inferred join, and a generated form."
+/>
 
 ## Install
 

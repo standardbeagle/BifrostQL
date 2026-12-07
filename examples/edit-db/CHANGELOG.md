@@ -46,11 +46,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **The start page has no "(Select)" bar.** Before any table was chosen, the editor's top bar read "(Select)" beside a disabled back button, under the page's own "Select a Table" heading. It now shows nothing until there is a table, or history to go back to.
 - **Record dialogs no longer treat a plural table label as one row.** The add dialog read "New Customers" and the edit dialog "Customers : Søren Perlman"; they now read "New row in Customers" and "Customers: Søren Perlman". The not-found message ("No row in Customers matches the key 7") and the form runner's delete confirmations ("Delete this row from Customers?") are worded the same way.
 - **A grouped grid's totals over money read as the column does.** The Group by summary showed a sum over a `money` or `decimal` column with the bare number rule ("2,755.8"); it now uses the column's scale ("2,755.80"), through `@bifrostql/react`'s `formatMeasureForDisplay`.
+- **The form runner's navigation says what it does.** The record buttons read « First, ‹ Previous, Next ›, Last », Refresh and Close (their accessible names are unchanged) instead of glyphs that render as emoji. The position reads "Record 3 of 60" while browsing and "Record with key 62" for a record opened by key (composite keys as "10, 3"); it used to switch between "3 of 60" and the raw route "key 10::3", and an empty table now reads "No records" (was "0 of 0").
+- **A subform grid names its actions column** ("Actions", visually hidden), and its Edit and Delete buttons no longer run together.
+- **An export capped at the row limit asks in an in-app dialog** ("Export the first rows only?") instead of the browser's `confirm`.
 
 ### Changed
 - Boolean cells (grid, FK previews, many-to-many panels) render a check or a cross with the value as hover and screen-reader text, instead of the words `true`/`false`. A non-boolean value in a Boolean column still shows raw
 
 ### Added
+- `PromptDialog` (a one-field text dialog: title, label, initial value, `onSubmit` with the trimmed text) and `ConfirmDialog` are exported, so a host can replace `window.prompt` / `window.confirm` with the editor's own dialogs.
 - `defaultSort` editor prop: the sort each grid opens with, per table or `"*"` for all (e.g. newest-first); an entry naming a missing or non-orderable column falls back to the built-in default
 - `defaultSearchColumns` editor prop: the column the header quick-search starts on, per table, for tables people navigate by a business key
 - Comprehensive JSDoc comments for all public components and hooks ([DART-Y619slzDqm04])

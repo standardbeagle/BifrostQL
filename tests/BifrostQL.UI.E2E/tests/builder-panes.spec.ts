@@ -19,6 +19,9 @@ import { runQuickstart } from './helpers';
  *  - Column projection is plain `input[type=checkbox]` inside the table card.
  *  - The form builder picks its table with a native <select> of qualified names.
  *
+ * Every pane shown stays mounted (hidden) behind the active one, so text
+ * assertions are scoped to their pane (`.sql-console`, `.qbe`).
+ *
  * The panes only exist once a database is bound in this client session, so every
  * test runs Quick Start first.
  */
@@ -67,12 +70,13 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
 
     // The status line proves the statement executed, rather than the editor
     // merely having accepted the text.
-    await expect(page.getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
+    const sqlPane = page.locator('.sql-console');
+    await expect(sqlPane.getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
 
     // Headers come from the query's own projection, so they also show the result
     // travelled back through the bridge intact.
-    await expect(page.getByText('name', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('price', { exact: true }).first()).toBeVisible();
+    await expect(sqlPane.getByText('name', { exact: true }).first()).toBeVisible();
+    await expect(sqlPane.getByText('price', { exact: true }).first()).toBeVisible();
   });
 
   test('SQL console surfaces a bad statement as an error, not a blank grid', async ({ page }) => {
@@ -84,7 +88,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await page.getByRole('button', { name: /^Run/ }).click();
 
     // A swallowed error would leave the pane looking like an empty result set.
-    await expect(page.getByText(/no such table|no_such_table_here|error/i).first())
+    await expect(page.locator('.sql-console').getByText(/no such table|no_such_table_here|error/i).first())
       .toBeVisible({ timeout: 20_000 });
   });
 
@@ -112,8 +116,11 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await page.getByRole('button', { name: 'View SQL' }).click();
 
     // build-sql returns a real SELECT for the active dialect.
-    await expect(page.getByText(/select\b/i).first()).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/\bfrom\b/i).first()).toBeVisible();
+    // Scoped to the builder: the grid pane stays mounted (hidden) behind it, and
+    // its "(Select)" heading also matches /select/.
+    const builder = page.locator('.qbe');
+    await expect(builder.getByText(/select\b/i).first()).toBeVisible({ timeout: 20_000 });
+    await expect(builder.getByText(/\bfrom\b/i).first()).toBeVisible();
   });
 
   test('query builder runs the designed query and returns rows', async ({ page }) => {

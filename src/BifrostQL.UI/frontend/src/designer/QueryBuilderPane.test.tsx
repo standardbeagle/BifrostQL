@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { SavedObject } from "@standardbeagle/edit-db";
 import type { BuilderSchema } from "../lib/builder-bridge";
 import {
@@ -42,6 +42,28 @@ vi.mock("./saved-query-store", () => ({
 
 // Imported after the mocks so the pane picks them up.
 const { QueryBuilderPane } = await import("./QueryBuilderPane");
+
+/**
+ * UI-040: save/rename/delete/discard asked through window.prompt and
+ * window.confirm. They ask through in-app dialogs now; these helpers answer
+ * them, and every test that answers one also asserts the browser's own dialog
+ * was never called.
+ */
+async function answerPrompt(title: string, value: string, submit: string) {
+  const dialog = await screen.findByRole("dialog", { name: title });
+  fireEvent.change(within(dialog).getByLabelText("Query name"), { target: { value } });
+  fireEvent.click(within(dialog).getByRole("button", { name: submit }));
+}
+async function answerConfirm(title: string, choice: string) {
+  const dialog = await screen.findByRole("dialog", { name: title });
+  fireEvent.click(within(dialog).getByRole("button", { name: choice }));
+}
+function forbidNativeDialogs() {
+  const native = { prompt: vi.fn(() => null), confirm: vi.fn(() => true) };
+  vi.stubGlobal("prompt", native.prompt);
+  vi.stubGlobal("confirm", native.confirm);
+  return native;
+}
 
 /** Two tables; `orders.total` is the column the drift cases drop. */
 function schema(): BuilderSchema {
@@ -147,9 +169,10 @@ describe("rename", () => {
   it("keeps the id and stores the definition unchanged", async () => {
     const query = savedQuery();
     await openPane(query);
-    vi.stubGlobal("prompt", vi.fn(() => "Renamed query"));
+    const native = forbidNativeDialogs();
 
     fireEvent.click(button(/rename/i));
+    await answerPrompt("Rename query", "Renamed query", "Rename");
 
     await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
     const written = store.put.mock.calls[0][0] as SavedObject;
@@ -157,6 +180,7 @@ describe("rename", () => {
     expect(written.name).toBe("Renamed query");
     expect(written.version).toBe(3); // optimistic-concurrency echo
     expect(written.definition).toEqual(query.definition); // definition untouched
+    expect(native.prompt).not.toHaveBeenCalled();
   });
 
   it("does not write a drifted definition back repaired or rewritten", async () => {
@@ -166,9 +190,10 @@ describe("rename", () => {
     const query = savedQuery();
     const before = JSON.stringify(query.definition);
     await openPane(query, withoutOrdersTotal());
-    vi.stubGlobal("prompt", vi.fn(() => "Still broken"));
+    forbidNativeDialogs();
 
     fireEvent.click(button(/rename/i));
+    await answerPrompt("Rename query", "Still broken", "Rename");
 
     await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
     const written = store.put.mock.calls[0][0] as SavedObject;
@@ -179,21 +204,25 @@ describe("rename", () => {
 describe("delete", () => {
   it("removes the saved query only when the confirmation is accepted", async () => {
     await openPane(savedQuery());
-    vi.stubGlobal("confirm", vi.fn(() => true));
+    const native = forbidNativeDialogs();
 
     fireEvent.click(button(/delete/i));
+    await answerConfirm("Delete saved query?", "Delete");
 
     await waitFor(() => expect(store.remove).toHaveBeenCalledWith("query", "q-1"));
+    expect(native.confirm).not.toHaveBeenCalled();
   });
 
   it("never removes anything when the confirmation is declined", async () => {
     await openPane(savedQuery());
-    vi.stubGlobal("confirm", vi.fn(() => false));
+    const native = forbidNativeDialogs();
 
     fireEvent.click(button(/delete/i));
+    await answerConfirm("Delete saved query?", "Cancel");
 
-    await waitFor(() => expect(window.confirm).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(store.remove).not.toHaveBeenCalled();
+    expect(native.confirm).not.toHaveBeenCalled();
   });
 });
 
@@ -254,12 +283,14 @@ describe("open request", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add dbo.customers" }));
     await screen.findByLabelText(/unsaved changes/i);
 
-    vi.stubGlobal("confirm", vi.fn(() => false));
+    const native = forbidNativeDialogs();
     rerender(<QueryBuilderPane openRequest={savedQuery()} />);
 
-    await waitFor(() => expect(window.confirm).toHaveBeenCalled());
+    await answerConfirm("Discard unsaved changes?", "Cancel");
     // Declined: the canvas keeps the unsaved design, and no query is now open.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByText("Untitled query")).toBeTruthy();
+    expect(native.confirm).not.toHaveBeenCalled();
   });
 });
 
@@ -293,6 +324,7 @@ describe("edit-as-query seed", () => {
     rerender(<QueryBuilderPane seedTable="dbo.customers" onSeedHandled={() => {}} />);
     await waitFor(() => expect(screen.getAllByText(/customers/i).length).toBeGreaterThan(1));
     expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
     vi.unstubAllGlobals();
   });
 

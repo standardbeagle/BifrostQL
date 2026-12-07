@@ -50,6 +50,7 @@ import {
   type SchemaDrift,
 } from "./saved-query";
 import { savedQueryStore, SAVED_QUERY_TYPE, newQueryId } from "./saved-query-store";
+import { useDialogs } from "../lib/dialogs";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -119,6 +120,8 @@ export function QueryBuilderPane({
   const [status, setStatus] = useState<string | null>(null);
 
   const available = isBuilderBridgeAvailable();
+  // In-app confirm/prompt (UI-040): these were window.confirm/window.prompt.
+  const { confirm, prompt, dialogs } = useDialogs();
 
   useEffect(() => {
     if (!available) return;
@@ -157,28 +160,31 @@ export function QueryBuilderPane({
   // pane switch cannot replay it. Never rewrites the definition to "fix" it.
   useEffect(() => {
     if (!openRequest || !schema) return;
-    const definition = parseQueryDefinition(openRequest.definition);
-    if (!definition) {
-      setError(`"${openRequest.name}" is not a saved visual query this version can open.`);
-      onOpenHandled?.();
-      return;
-    }
-    if (dirty && !window.confirm(`Discard unsaved changes and open "${openRequest.name}"?`)) {
-      onOpenHandled?.();
-      return;
-    }
-    setState(definition.state);
-    setSavedDefinition(definition);
-    setSavedSnapshot(JSON.stringify(definition.state));
-    setActive({ id: openRequest.id, name: openRequest.name, version: openRequest.version });
-    setAmbiguous([]);
-    setM2mPlans([]);
-    setSqlPreview(null);
-    setResult(null);
-    setError(null);
-    setStatus(null);
-    onActiveChange?.(openRequest.id);
+    // Consumed at once, before any question: the shell clears the request, so
+    // this effect cannot re-fire (and re-ask) while the dialog is open.
+    const request = openRequest;
     onOpenHandled?.();
+    const definition = parseQueryDefinition(request.definition);
+    if (!definition) {
+      setError(`"${request.name}" is not a saved visual query this version can open.`);
+      return;
+    }
+    const open = () => {
+      setState(definition.state);
+      setSavedDefinition(definition);
+      setSavedSnapshot(JSON.stringify(definition.state));
+      setActive({ id: request.id, name: request.name, version: request.version });
+      setAmbiguous([]);
+      setM2mPlans([]);
+      setSqlPreview(null);
+      setResult(null);
+      setError(null);
+      setStatus(null);
+      onActiveChange?.(request.id);
+    };
+    if (!dirty) { open(); return; }
+    void confirm({ title: "Discard unsaved changes?", description: `The design on the canvas has unsaved changes. Discard them and open "${request.name}"?`, confirmLabel: "Discard and open", destructive: true })
+      .then((ok) => { if (ok) open(); });
     // `dirty` is read to guard the discard; the request is consumed on the first
     // run, so this cannot re-fire for the same request when dirty later changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -198,30 +204,30 @@ export function QueryBuilderPane({
     const match =
       schema.tables.find((t) => t.graphQlName === seedTable) ??
       findBuilderTable(schema.tables, seedTable);
+    onSeedHandled?.();
     if (!match) {
       setError(`Table '${seedTable}' was not found in the query builder schema.`);
-      onSeedHandled?.();
       return;
     }
-    if (dirty && !window.confirm(`Discard unsaved changes and start a query on "${match.qualified}"?`)) {
-      onSeedHandled?.();
-      return;
-    }
-    const seeded = addTable(emptyDesignerState, match.qualified);
-    setState(seeded);
-    setSavedDefinition(null);
-    // The seeded design is the baseline: until the user changes it there is
-    // nothing to discard (a null snapshot counted any table as unsaved work).
-    setSavedSnapshot(JSON.stringify(seeded));
-    setActive(null);
-    setAmbiguous([]);
-    setM2mPlans([]);
-    setSqlPreview(null);
-    setResult(null);
-    setError(null);
-    setStatus(null);
-    onActiveChange?.(null);
-    onSeedHandled?.();
+    const seed = () => {
+      const seeded = addTable(emptyDesignerState, match.qualified);
+      setState(seeded);
+      setSavedDefinition(null);
+      // The seeded design is the baseline: until the user changes it there is
+      // nothing to discard (a null snapshot counted any table as unsaved work).
+      setSavedSnapshot(JSON.stringify(seeded));
+      setActive(null);
+      setAmbiguous([]);
+      setM2mPlans([]);
+      setSqlPreview(null);
+      setResult(null);
+      setError(null);
+      setStatus(null);
+      onActiveChange?.(null);
+    };
+    if (!dirty) { seed(); return; }
+    void confirm({ title: "Discard unsaved changes?", description: `The design on the canvas has unsaved changes. Discard them and start a query on "${match.qualified}"?`, confirmLabel: "Discard and start", destructive: true })
+      .then((ok) => { if (ok) seed(); });
     // `dirty` guards the discard only; the seed is consumed on first run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seedTable, schema, onActiveChange, onSeedHandled]);
@@ -259,11 +265,11 @@ export function QueryBuilderPane({
   );
 
   const onSaveAs = useCallback(async () => {
-    const name = window.prompt("Save query as", active ? `${active.name} copy` : "Untitled query");
+    const name = await prompt({ title: "Save query as", label: "Query name", initialValue: active ? `${active.name} copy` : "Untitled query", confirmLabel: "Save" });
     if (name === null || name.trim() === "") return;
     // A new object: fresh id, version 0 (the store assigns the stored version).
     await persist(newQueryId(), name.trim(), 0, serializeQuery(state));
-  }, [active, state, persist]);
+  }, [active, state, persist, prompt]);
 
   const onSave = useCallback(async () => {
     if (!active) {
@@ -277,14 +283,14 @@ export function QueryBuilderPane({
   // smuggle in unsaved design edits (or auto-repair a drifted definition).
   const onRename = useCallback(async () => {
     if (!active || !savedDefinition) return;
-    const name = window.prompt("Rename query", active.name);
+    const name = await prompt({ title: "Rename query", label: "Query name", initialValue: active.name, confirmLabel: "Rename" });
     if (name === null || name.trim() === "" || name.trim() === active.name) return;
     await persist(active.id, name.trim(), active.version, savedDefinition);
-  }, [active, savedDefinition, persist]);
+  }, [active, savedDefinition, persist, prompt]);
 
   const onDelete = useCallback(async () => {
     if (!active) return;
-    if (!window.confirm(`Delete the saved query "${active.name}"? This cannot be undone.`)) return;
+    if (!(await confirm({ title: "Delete saved query?", description: `Delete the saved query "${active.name}"? This cannot be undone.`, confirmLabel: "Delete", destructive: true }))) return;
     try {
       await savedQueryStore.remove(SAVED_QUERY_TYPE, active.id);
     } catch (e) {
@@ -300,7 +306,7 @@ export function QueryBuilderPane({
     setStatus(`Deleted "${active.name}". The design is still open, unsaved.`);
     onActiveChange?.(null);
     onStoreChanged?.();
-  }, [active, onActiveChange, onStoreChanged]);
+  }, [active, onActiveChange, onStoreChanged, confirm]);
 
   const onAddTable = useCallback(
     (qualified: string) => {
@@ -373,6 +379,7 @@ export function QueryBuilderPane({
 
   return (
     <div className="qbe" style={styles.root}>
+      {dialogs}
       {degraded && drift && (
         <div role="alert" style={styles.drift}>
           <strong>This saved query no longer matches the database.</strong>

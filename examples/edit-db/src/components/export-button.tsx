@@ -9,6 +9,7 @@ import {
 import { ChevronDown, Download, X } from 'lucide-react';
 import { useToast } from '../hooks/useToast';
 import { useSaveFile } from '../hooks/useSaveFile';
+import { ConfirmDialog } from './confirm-dialog';
 import {
     filenameFor,
     mimeFor,
@@ -45,6 +46,8 @@ export function ExportButton({
     const [running, setRunning] = useState(false);
     const [fetched, setFetched] = useState(0);
     const abortRef = useRef<AbortController | null>(null);
+    // The format waiting on the above-cap confirmation, or null when none is.
+    const [confirmFormat, setConfirmFormat] = useState<ExportFormat | null>(null);
 
     // Abort any in-flight export when the component goes away. Only the user's
     // Cancel click used to abort, so navigating away mid-export left the paging
@@ -52,21 +55,9 @@ export function ExportButton({
     // fetched, accumulated, and reported to setState on an unmounted tree.
     useEffect(() => () => abortRef.current?.abort(), []);
 
-    const start = useCallback(
+    const run = useCallback(
         async (format: ExportFormat) => {
             if (running) return;
-            // Confirm before draining a very large result set out of the database.
-            if (
-                total > rowCap &&
-                typeof window !== 'undefined' &&
-                !window.confirm(
-                    `This export has ${total.toLocaleString()} rows, over the ` +
-                        `${rowCap.toLocaleString()} row limit. Only the first ` +
-                        `${rowCap.toLocaleString()} rows will be exported. Continue?`,
-                )
-            ) {
-                return;
-            }
             const controller = new AbortController();
             abortRef.current = controller;
             setRunning(true);
@@ -102,7 +93,17 @@ export function ExportButton({
                 abortRef.current = null;
             }
         },
-        [running, total, rowCap, exportRows, tableName, toast, saveFile],
+        [running, rowCap, exportRows, tableName, toast, saveFile],
+    );
+
+    // Confirm before draining a very large result set out of the database, in
+    // an in-app dialog (it was window.confirm: unstyled, page-blocking).
+    const start = useCallback(
+        (format: ExportFormat) => {
+            if (total > rowCap) setConfirmFormat(format);
+            else void run(format);
+        },
+        [total, rowCap, run],
     );
 
     const cancel = useCallback(() => abortRef.current?.abort(), []);
@@ -122,6 +123,23 @@ export function ExportButton({
     }
 
     return (
+        <>
+        <ConfirmDialog
+            open={confirmFormat !== null}
+            onOpenChange={(open) => { if (!open) setConfirmFormat(null); }}
+            title="Export the first rows only?"
+            description={
+                `This export has ${total.toLocaleString()} rows, over the ` +
+                `${rowCap.toLocaleString()} row limit. Only the first ` +
+                `${rowCap.toLocaleString()} rows will be exported.`
+            }
+            confirmLabel={`Export ${rowCap.toLocaleString()} rows`}
+            onConfirm={() => {
+                const format = confirmFormat;
+                setConfirmFormat(null);
+                if (format) void run(format);
+            }}
+        />
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm">
@@ -131,13 +149,14 @@ export function ExportButton({
                 </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => void start('csv')}>
+                <DropdownMenuItem onClick={() => start('csv')}>
                     CSV
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void start('json')}>
+                <DropdownMenuItem onClick={() => start('json')}>
                     JSON
                 </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>
+        </>
     );
 }

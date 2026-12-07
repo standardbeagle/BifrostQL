@@ -61,18 +61,36 @@ describe('ExportButton', () => {
         );
     });
 
-    it('prompts for confirmation above the row cap and aborts on decline', async () => {
+    // UI-040: the above-cap confirmation was window.confirm. It is an in-app
+    // dialog now, and the browser's confirm is never called.
+    it('confirms above the row cap in an in-app dialog and aborts on decline', async () => {
         const exportRows = vi.fn(async () => null);
-        const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
         renderButton({ exportRows, total: 5, tableName: 'big', rowCap: 2 });
 
         fireEvent.click(screen.getByRole('button', { name: /export/i }));
         fireEvent.click(await screen.findByText('CSV'));
 
-        await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
-        // Declining the confirm must not start the export or download anything.
+        const dialog = await screen.findByRole('dialog', { name: 'Export the first rows only?' });
+        expect(dialog.textContent).toContain('This export has 5 rows, over the 2 row limit.');
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        // Declining must not start the export or download anything.
         expect(exportRows).not.toHaveBeenCalled();
         expect(exportLib.downloadTextFile).not.toHaveBeenCalled();
+        expect(confirmSpy).not.toHaveBeenCalled();
+    });
+
+    it('runs the capped export once the dialog is confirmed', async () => {
+        const exportRows = vi.fn(async () => ({ content: 'a', rowCount: 2, total: 5, truncated: true }));
+        renderButton({ exportRows, total: 5, tableName: 'big', rowCap: 2 });
+
+        fireEvent.click(screen.getByRole('button', { name: /export/i }));
+        fireEvent.click(await screen.findByText('JSON'));
+        fireEvent.click(await screen.findByRole('button', { name: 'Export 2 rows' }));
+
+        await waitFor(() => expect(exportRows).toHaveBeenCalledWith(expect.objectContaining({ format: 'json', rowCap: 2 })));
     });
 
     it('cancels a running export and downloads no file', async () => {

@@ -1,21 +1,21 @@
 // desktop-ui: one continuous take on the stage's frame page, following one
 // order (order 1, Ashgrove School's) through the desktop app.
 //
-//   1. Cold open: a terminal sets two column labels as metadata and runs
-//      bifrostui on the Larkspur database (started in this take; its ready
-//      time is measured). Cut to the editor: the headings are those labels,
-//      money has two decimals and separators, each order shows its customer
-//      by name.
+//   1. Cold open on the editor: bifrostui was started on the Larkspur
+//      database before the frame page was served (off camera; its ready
+//      time is measured and shown). The headings are the metadata's labels,
+//      money has two decimals and separators, each order its customer by name.
 //   2. Order 1's status is edited in place and saved; a SQL console joins
 //      beside the grid and reads it back from SQL Server.
 //   3. Another app (the console) changes the same order; the grid's Refresh
 //      reads it again (no reload).
 //   4. Drill: Ashgrove School, its orders, order 1's lines. The breadcrumb
-//      holds the path; one click on it goes back.
+//      holds the path, naming Ashgrove School by name; one click goes back.
 //   5. The query builder: two tables, the join inferred from the foreign
 //      key, four columns ticked, Run: every order, with its customer.
 //   6. The form builder turns the orders table into a form with the same
-//      labels; Run form opens order 1 in it, with its lines below.
+//      labels; Run form opens order 1 in it: its customer by name, its total
+//      as money, its lines below.
 //
 // Everything on screen is real: the desktop UI (bifrostui --headless) runs on
 // the Larkspur database; every save, refresh and Run is a real request; the
@@ -41,7 +41,6 @@ export default async function run(d) {
   };
   const rows = async (sql) => (await stage.act('sql-rows', {sql})).rows;
   const set = (c) => cf().evaluate((x) => window.consoleSet(x), c);
-  const term = (lines) => cf().evaluate((l) => window.termSet(l), lines);
   const runOnce = async () => {
     const n = await cf().evaluate(() => window.consoleRuns);
     await d.click(cf().getByRole('button', {name: /^Run/}), {after: 150});
@@ -52,36 +51,16 @@ export default async function run(d) {
   const [o] = await rows(`SELECT o.Status AS s, o.Total AS t, c.Name AS n, c.CustomerId AS c FROM dbo.SalesOrder o JOIN dbo.Customer c ON c.CustomerId = o.CustomerId WHERE o.OrderId = ${ORDER}`);
   must(o.s !== EDIT_TO && o.s !== OTHER_TO, `order ${ORDER} starts as neither ${EDIT_TO} nor ${OTHER_TO} (${o.s})`);
   const [{k: lineCount}] = await rows(`SELECT COUNT(*) AS k FROM dbo.OrderLine WHERE OrderId = ${ORDER}`);
-  // The terminal shows the two label rules the film is about, each exactly as handed to the UI.
+  // The two label rules the opening frames, each exactly as handed to the UI.
   const shown = st.db.labels.filter((l) => /^dbo\.SalesOrder\.(OrderDate|CustomerId) /.test(l));
   must(shown.length === 2, `the two order labels are in the metadata (${shown.join(' / ')})`);
 
-  // --- 1. Cold open: two labels, one command -----------------------------------------
-  await cf().waitForFunction(() => typeof window.termSet === 'function', null, {timeout: 20000});
-  await d.stage();
-  await d.hideCursor();
-  const envLines = shown.map((l, i) => ({t: 'cmd', s: `export BifrostQL__Metadata__${i}='${l}'`}));
-  const more = {t: 'out', s: `# and ${st.db.labels.length - shown.length} more labels`};
-  const n1 = d.say('n1', {wait: false});
-  const pushed = d.push(await cf().locator('main').boundingBox(), {scale: 1.03, ms: 5200});
-  for (let i = 0; i < envLines.length; i++) {
-    const full = envLines[i].s;
-    for (let k = 8; k <= full.length; k += 6) { await term([...envLines.slice(0, i), {t: 'cmd', s: full.slice(0, k)}]); await d.sleep(18); }
-    await term(envLines.slice(0, i + 1));
-  }
-  await term([...envLines, more]);
-  await d.sleep(250);
-  const cmd = st.db.command;
-  for (let k = 6; k <= cmd.length; k += 6) { await term([...envLines, more, {t: 'cmd', s: cmd.slice(0, k)}]); await d.sleep(18); }
-  await term([...envLines, more, {t: 'cmd', s: cmd}]);
-  const ui = await stage.act('start-ui');
-  must(ui.command === cmd && ui.url === UI, 'the terminal shows the command that ran');
-  must(ui.readyMs < 15000, `desktop UI ready in ${ui.readyMs} ms`);
-  await term([...envLines, more, {t: 'cmd', s: cmd}, {t: 'ok', s: `Larkspur open in the editor · ready in ${secs(ui.readyMs)}`}]);
-  console.log(`[take] ui ready ${ui.readyMs} ms`);
-  await pushed;
-  // Off camera: the editor loads beside the terminal, then takes the frame.
-  await d.page.evaluate((u) => window.__stage.preload(u, 0), `${UI}/salesOrder`);
+  // --- 1. Cold open: the editor, open on Larkspur ------------------------------------
+  // bifrostui was started on Larkspur before the frame page was served (its
+  // ready time measured then); the take opens on its editor, full frame.
+  const readyMs = st.db.readyMs;
+  must(readyMs < 15000, `desktop UI ready in ${readyMs} ms`);
+  console.log(`[take] ui ready ${readyMs} ms`);
   const side = await waitSide(d, (f) => f.url().startsWith(UI));
   await side.waitForSelector('td[data-col-id="total"]', {timeout: 30000});
   const grid = () => side.locator('table:has(td[data-col-id])').last();
@@ -94,11 +73,25 @@ export default async function run(d) {
   must((await cell(ORDER, 'total').innerText()).trim() === money(o.t), `order ${ORDER}'s total reads as money (${o.t})`);
   const big = grid().locator('td[data-col-id="total"]', {hasText: ','}).first();
   must(await big.count() === 1, 'a total over 1,000 shows its thousands separator');
+
+  // Open on motion: the camera starts moving in on the first rows with the
+  // first frame, before anything else is asked of the page.
+  // (A push on a box measured beforehand: d.frame on the side frame measures
+  // first, which left the opening second still.)
+  const gridBox = await d.box(grid());
+  await d.stage();
+  const pushed = d.push(gridBox, {scale: 1.12, ms: 3000});
+  const stamped = d.badge(`ready in ${secs(readyMs)}`, 'Larkspur on SQL Server, open in the desktop app', {tone: 'info', mode: 'stamp', at: 'bottom', holdMs: 2200, sfx: false});
+  await d.hideCursor();
+  const n1 = d.say('n1', {wait: false});
+  await stamped;
+  await pushed;
   await n1;
-  await cut(async () => { await d.page.evaluate(() => window.__stage.solo()); await d.sleep(300); });
+  await d.unbadge();
   const n1b = d.say('n1b', {wait: false});
   await d.frame([side.locator('thead th', {hasText: 'Customer'}), side.locator('thead th', {hasText: 'Ordered'})], {pad: 50, ms: 900, max: 1.8});
-  await d.sleep(900);
+  await d.badge('metadata', shown.map((l) => l.replace(/^dbo\./, '')).join('   ·   '), {tone: 'info', mode: 'stamp', at: 'bottom', holdMs: 1400, sfx: false});
+  await d.unbadge();
   await d.frame([cell(ORDER, 'customerId'), rowBy('orderId', 4).locator('td[data-col-id="customerId"]')], {pad: 40, ms: 800, max: 1.8});
   await d.sleep(1300);
   await d.frame([side.locator('thead th', {hasText: 'Total'}), big], {pad: 40, ms: 800, max: 1.8});
@@ -183,6 +176,8 @@ export default async function run(d) {
   must(linesShown === Number(lineCount), `order ${ORDER}'s ${lineCount} lines show (${linesShown})`);
   const path = (await crumbs().allInnerTexts()).map((c) => c.replace(/\s+/g, ' ').trim());
   must(path.length === 3 && /^Customer/.test(path[0]) && /^Sales Order/.test(path[1]) && /^Order Line/.test(path[2]), `breadcrumb is customer > orders > lines (${path.join(' | ')})`);
+  // The customer's crumb names the row by its label column; the order (labelled by its key) keeps #1.
+  must(path[1].includes(o.n) && !path[1].includes(`#${o.c}`) && path[2].includes(`#${ORDER}`), `the breadcrumb names ${o.n} (${path.join(' | ')})`);
   await n4;
   const n4b = d.say('n4b', {wait: false});
   await d.frame([crumbNav(), grid().locator('tbody tr').last()], {pad: 30, ms: 700, max: 1.5});
@@ -250,10 +245,18 @@ export default async function run(d) {
   const status = side.getByRole('textbox', {name: 'Status', exact: true});
   await side.waitForFunction((v) => [...document.querySelectorAll('input')].some((i) => i.value === v), OTHER_TO, {timeout: 15000});
   must(await status.inputValue() === OTHER_TO, `the form opens order ${ORDER} as ${OTHER_TO}`);
+  // The foreign key reads as the customer's name, the money as the grid shows it.
+  const customerField = side.getByRole('combobox', {name: 'Customer', exact: true});
+  await side.waitForFunction((n) => [...document.querySelectorAll('select')].some((s) => s.selectedOptions[0]?.textContent === n), o.n, {timeout: 15000});
+  must((await customerField.locator('option:checked').innerText()).trim() === o.n, `the form names order ${ORDER}'s customer ${o.n}`);
+  const totalField = side.getByRole('textbox', {name: 'Total', exact: true});
+  must(await totalField.inputValue() === money(o.t), `the form shows the total as money (${await totalField.inputValue()})`);
   const lineRows = side.getByRole('region', {name: 'Order Line'}).locator('tbody tr');
   await lineRows.first().waitFor({timeout: 15000});
   must(await lineRows.count() === Number(lineCount), `the form lists order ${ORDER}'s ${lineCount} lines (${await lineRows.count()})`);
-  await d.frame([status, side.getByRole('region', {name: 'Order Line'})], {pad: 40, ms: 900, max: 1.4});
+  await d.frame([customerField, status, totalField], {pad: 40, ms: 900, max: 1.5});
+  await d.sleep(1400);
+  await d.frame([totalField, side.getByRole('region', {name: 'Order Line'})], {pad: 40, ms: 900, max: 1.4});
   await n6b;
   await d.hold('payoff: order one, as a form', 900);
   d.mark('tagline');

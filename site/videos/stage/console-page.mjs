@@ -474,12 +474,12 @@ export function beforeAfterPage({before, after}) {
 }
 
 // A terminal in large type. The take prints what it really ran and what came
-// back: window.termSet([{t: 'cmd'|'ok'|'out', s}]). `title` is the window's; `size` the type size (px).
-export function terminalPage(title = 'Terminal', {size = 34} = {}) {
+// back: window.termSet([{t: 'cmd'|'ok'|'out', s}]). `title` is the window's.
+export function terminalPage(title = 'Terminal') {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
   html,body{margin:0;height:100%;background:#010409;color:#e6edf3;overflow:hidden}
   header{padding:10px 18px;background:#161b22;border-bottom:1px solid #2a313c;color:#8b949e;font:600 15px Inter,'Segoe UI',system-ui,sans-serif}
-  main{padding:56px 56px;font:${size}px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+  main{padding:56px 56px;font:34px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
   .cmd::before{content:'$ ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}
   .caret{display:inline-block;width:.6em;height:1.1em;background:#e6edf3;vertical-align:text-bottom;animation:b 1s steps(1) infinite}@keyframes b{50%{opacity:0}}
 </style></head><body><header>${title}</header><main id="m"><div class="cmd"><span class="caret"></span></div></main>

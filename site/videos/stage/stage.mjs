@@ -438,8 +438,9 @@ export class Stage {
   }
 
   // --- frame page + control channel -------------------------------------------------
-  serveFrame(port, {main, side = '', title = 'BifrostQL'} = {}) {
-    const page = FRAME_HTML(main, side, title);
+  // `solo`: the take opens on the side app alone, full frame (as __stage.solo()).
+  serveFrame(port, {main, side = '', title = 'BifrostQL', solo = false} = {}) {
+    const page = FRAME_HTML(main, side, title, solo);
     const server = http.createServer(async (req, res) => {
       try {
         const u = new URL(req.url, 'http://x');
@@ -554,7 +555,7 @@ export async function runUpstream(name, workDir, up) {
 // The page the engine records. #main is the content frame the engine's
 // stagecraft targets; #side is a second app for split screens. window.__stage
 // switches layouts from a segment (d.page.evaluate).
-const FRAME_HTML = (main, side, title) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>
+const FRAME_HTML = (main, side, title, solo = false) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>
 <style>
   html,body{margin:0;height:100%;background:#0b0e14;overflow:hidden}
   iframe{position:fixed;top:0;border:0;background:#fff;height:100%}
@@ -567,7 +568,7 @@ const FRAME_HTML = (main, side, title) => `<!DOCTYPE html><html><head><meta char
   body.solo-side #main{display:none} body.solo-side #side{display:block;width:100%;left:0}
   body.preload #side{display:block;left:100%;right:auto;width:calc(100% - var(--split,50%) - 3px)}
   #cover{position:fixed;left:0;top:0;width:100%;height:100%;z-index:4;pointer-events:none;display:none;transition:opacity .12s}
-</style></head><body>
+</style></head><body${solo ? ' class="solo-side"' : ''}>
 <iframe id="main" name="app" src="${main}"></iframe>
 <div id="rule"></div>
 <iframe id="side" name="__stage_side" src="${side || 'about:blank'}"></iframe>

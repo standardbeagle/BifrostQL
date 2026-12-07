@@ -63,11 +63,11 @@
     "segments": [
       {
         "id": "n1",
-        "text": "Two lines of metadata name the columns, and one command opens a SQL Server database in the BifrostQL desktop app."
+        "text": "This is a SQL Server database, open in the BifrostQL desktop app and ready to edit."
       },
       {
         "id": "n1b",
-        "text": "The headings are those labels. Every order shows its customer by name, and money reads with two decimals and thousands separators."
+        "text": "Two lines of metadata name the columns. Every order shows its customer by name, and money reads with two decimals and thousands separators."
       },
       {
         "id": "n2",
@@ -83,7 +83,7 @@
       },
       {
         "id": "n4b",
-        "text": "The breadcrumb keeps the path, and one click goes back."
+        "text": "The breadcrumb names each step, Ashgrove School included, and one click goes back."
       },
       {
         "id": "n5",
@@ -99,7 +99,7 @@
       },
       {
         "id": "n6b",
-        "text": "Run it, and order one opens as a form: Delivered, with its lines below."
+        "text": "Run it, and order one opens as a form: Ashgrove School's order, now Delivered, its total as money, and its lines below."
       },
       {
         "id": "n7",

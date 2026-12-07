@@ -89,6 +89,8 @@ async function openEditor() {
   await screen.findByRole('button', { name: 'Stage grid edit' });
 }
 
+const transportToggle = () => screen.getByRole('button', { name: /^(HTTP|Binary)$/ });
+
 describe('staged grid edits and the shell (UI-003 / UI-051)', () => {
   it('(a) Disconnect asks while the editor reports staged grid edits', async () => {
     await openEditor();
@@ -99,5 +101,40 @@ describe('staged grid edits and the shell (UI-003 / UI-051)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(flows.handleDisconnect).not.toHaveBeenCalled();
+  });
+
+  it('(b) the transport toggle asks first, and Cancel keeps the mode and the editor', async () => {
+    await openEditor();
+    expect(flows.mounts).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Stage grid edit' }));
+    fireEvent.click(transportToggle());
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('staged grid edits');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(transportToggle().textContent).toBe('HTTP');
+    expect(flows.mounts).toBe(1);
+  });
+
+  it('(b) switches once the discard is confirmed, and the remounted editor starts clean', async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Stage grid edit' }));
+    fireEvent.click(transportToggle());
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard and switch transport' }));
+    await waitFor(() => expect(transportToggle().textContent).toBe('Binary'));
+    await waitFor(() => expect(flows.mounts).toBe(2));
+    // The unmounted grid withdrew its report: the next toggle is one click.
+    fireEvent.click(transportToggle());
+    await waitFor(() => expect(transportToggle().textContent).toBe('HTTP'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('(b) toggles in one click with nothing staged', async () => {
+    await openEditor();
+    fireEvent.click(transportToggle());
+    await waitFor(() => expect(transportToggle().textContent).toBe('Binary'));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

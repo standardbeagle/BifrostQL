@@ -5,9 +5,11 @@ import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource, type NamedTable } from "../lib/visual-filter";
 import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
-import { randomUuid, humanizeTableName, formatCellForDisplay, formatNumberForDisplay } from "@bifrostql/react";
+import { randomUuid, humanizeTableName, formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react";
 
-type Table = NamedTable;
+/** A pivot's measured column type: a sum over money reads as its cells do (`2,755.80`). */
+type MeasureColumn = { dbType?: string | null; scale?: number | null };
+type Table = NamedTable & { columns: ReadonlyArray<NamedTable["columns"][number] & MeasureColumn> };
 const empty = (table = ""): PivotDefinition => ({ kind: "bifrost.pivot", version: 1, source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "", aggregate: "count" });
 
 /** Resolve a saved visual query into the exact table/filter context accepted by
@@ -60,7 +62,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   const fields = selected?.columns ?? [];
   const ready = !!active && active.rowKeys.length > 0 && !!active.pivotColumn && !!active.valueColumn;
 
-  useEffect(() => { void fetcher.query<{ _dbSchema: Table[] }>("query PivotSchema { _dbSchema { schema dbName graphQlName columns { dbName graphQlName } } }").then((data) => setTables(data._dbSchema ?? [])).catch((reason) => setError(String(reason))); }, [fetcher]);
+  useEffect(() => { void fetcher.query<{ _dbSchema: Table[] }>("query PivotSchema { _dbSchema { schema dbName graphQlName columns { dbName graphQlName dbType scale } } }").then((data) => setTables(data._dbSchema ?? [])).catch((reason) => setError(String(reason))); }, [fetcher]);
   useEffect(() => { void store.list(PIVOT_SAVED_OBJECT_TYPE).then(setSaved).catch((reason) => setError(String(reason))); }, [store]);
   useEffect(() => { if (initialDefinition) { setDefinition(initialDefinition); setActivePivot(null); } }, [initialDefinition]);
   useEffect(() => {
@@ -107,7 +109,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
     <div className="bifrost-pivot-save"><label>Pivot name <input aria-label="Pivot name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save pivot</button><label>Open saved pivot <select aria-label="Open saved pivot" defaultValue="" onChange={(event) => load(event.target.value)}><option value="">Open a saved pivot</option>{saved.filter((item) => openPivot(item) !== null).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{result && <button type="button" onClick={() => void exportMatrix()}>Export CSV</button>}</div>
     {visibleError && <p role="alert">{visibleError.includes("distinct values") ? `${visibleError} Add a filter or choose a lower-cardinality column.` : visibleError}</p>}
     {!visibleError && !ready && <p>Choose rows, a pivot column, and a value to preview a server pivot.</p>}
-    {result && <PivotGrid result={result} />}
+    {result && <PivotGrid result={result} measure={definition.aggregate === "count" ? null : fields.find((field) => field.graphQlName === definition.valueColumn) ?? null} />}
   </section>;
 }
 
@@ -123,6 +125,6 @@ function ValueWell({ fields, value, aggregate, onColumn, onAggregate }: { fields
   return <label onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onColumn(event.dataTransfer.getData("text/plain")); }}>Values <select aria-label="Pivot value column" value={value} onChange={(event) => onColumn(event.target.value)}><option value="">Choose a column</option>{fields.map((field) => <option key={field.graphQlName} value={field.graphQlName}>{field.graphQlName}</option>)}</select><select aria-label="Pivot aggregate" value={aggregate} onChange={(event) => onAggregate(event.target.value as PivotAggregate)}>{["count", "sum", "avg", "min", "max"].map((op) => <option key={op} value={op}>{op}</option>)}</select></label>;
 }
 
-export function PivotGrid({ result }: { result: PivotPayload }) {
-  return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{result.pivotColumn}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{key}</th>)}{result.columns.map((column) => <th key={column}>{displayPivotColumn(column)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key}>{formatCellForDisplay(row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : formatNumberForDisplay(row.cells[column]) ?? String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
+export function PivotGrid({ result, measure = null }: { result: PivotPayload; measure?: MeasureColumn | null }) {
+  return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{result.pivotColumn}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{key}</th>)}{result.columns.map((column) => <th key={column}>{displayPivotColumn(column)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key}>{formatCellForDisplay(row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : formatMeasureForDisplay(row.cells[column], measure) ?? String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
 }

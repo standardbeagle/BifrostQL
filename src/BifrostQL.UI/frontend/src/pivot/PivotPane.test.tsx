@@ -142,4 +142,16 @@ describe("PivotPane", () => {
     await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
     expect(store.put.mock.calls[0][0]).toMatchObject({ id: "pivot-1", version: 4 });
   });
+
+  it("shows a sum over a money column as the grid shows money", async () => {
+    // Pivot cells used the bare number rule: a money sum read "2,755.8" beside grid cells reading "575.00".
+    const moneySchema = { _dbSchema: [{ ...schema._dbSchema[0], columns: [{ dbName: "region", graphQlName: "region" }, { dbName: "quarter", graphQlName: "quarter" }, { dbName: "amount", graphQlName: "amount", dbType: "money", scale: null }] }] };
+    const moneyPayload = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1"], rows: [{ region: "north", cells: { Q1: 2755.8 } }] } };
+    const live = { query: vi.fn((query: string) => Promise.resolve(query.includes("PivotSchema") ? moneySchema : moneyPayload)) };
+    render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+
+    const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(2755.8);
+    expect(await screen.findByText(money)).toBeTruthy();
+    expect(live.query.mock.calls.some(([query]) => /columns \{[^}]*dbType scale/.test(String(query)))).toBe(true);
+  });
 });

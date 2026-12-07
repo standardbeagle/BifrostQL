@@ -649,6 +649,7 @@ export function DataTable<TData extends RowData>({
                     loading={grouping.loading}
                     error={grouping.error}
                     sumLabel={grouping.sumColumn?.label}
+                    sumColumn={grouping.sumColumn}
                     pageSize={pageSize}
                     sort={grouping.sort}
                     onSortChange={grouping.onSortChange}

@@ -141,6 +141,12 @@ the call-site update it requires.
 
 ### Added
 
+- **`formatMeasureForDisplay(value, column)` formats an aggregate as its column's cells.**
+  A `sum`, `avg`, `min` or `max` over a `money` or `decimal` column arrives as a JSON
+  number (`2755.8`); with the column's `dbType`/`scale` it reads `2,755.80`, as the
+  column's cells do. With no column (a `count`) or an inexact one it is
+  `formatNumberForDisplay(value)`.
+
 - **`columnLabel(column)` names a column for display.** It returns the column's `label`
   metadata pair from `_dbSchema` when it has a non-blank one, else `humanizeName(dbName)`.
   edit-db's grid, filter and forms use it, so `{ label: Ordered }` heads the column "Ordered".

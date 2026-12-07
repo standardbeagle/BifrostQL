@@ -191,6 +191,7 @@ export {
   formatNumberForDisplay,
   formatCellForDisplay,
   exactNumericScale,
+  formatMeasureForDisplay,
   bifrostCacheScope,
   bifrostQueryKey,
   invalidateBifrostQueries,

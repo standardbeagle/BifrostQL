@@ -110,6 +110,7 @@ export {
   formatNumberForDisplay,
   formatCellForDisplay,
   exactNumericScale,
+  formatMeasureForDisplay,
 } from './number-display';
 export type { NumberDisplayOptions } from './number-display';
 export {

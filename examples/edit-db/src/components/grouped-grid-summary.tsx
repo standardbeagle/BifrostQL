@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { formatCellForDisplay, formatNumberForDisplay } from '@bifrostql/react';
+import { formatCellForDisplay, formatMeasureForDisplay } from '@bifrostql/react';
 import { useFetcher } from '@/common/fetcher';
 import { useEditorQueryKey } from '@/lib/query-keys';
 import type { GridGroupMemberRequest, GroupingRow, GroupingSort } from '@/lib/grid-grouping';
@@ -13,6 +13,8 @@ interface GroupedGridSummaryProps {
     loading?: boolean;
     error?: Error | null;
     sumLabel?: string;
+    /** The summed column, so a total over money reads as its cells do (`2,755.80`). */
+    sumColumn?: { dbType?: string | null; scale?: number | null } | null;
     /** Uses the active grid page-size preference, not an unrelated constant. */
     pageSize: number;
     /** Aggregate bucket order; member rows retain the active flat-grid order. */
@@ -22,7 +24,7 @@ interface GroupedGridSummaryProps {
 }
 
 /** Server aggregate groups with local group paging and one expandable, server-filtered member bucket. */
-export function GroupedGridSummary({ label, rows, truncated, loading, error, sumLabel, pageSize, sort, onSortChange, memberRequest }: GroupedGridSummaryProps) {
+export function GroupedGridSummary({ label, rows, truncated, loading, error, sumLabel, sumColumn, pageSize, sort, onSortChange, memberRequest }: GroupedGridSummaryProps) {
     const fetcher = useFetcher();
     const editorKey = useEditorQueryKey();
     const [page, setPage] = useState(0);
@@ -78,7 +80,7 @@ export function GroupedGridSummary({ label, rows, truncated, loading, error, sum
             {visible.map((row, index) => <div key={`${String(row.value)}-${index}`} className="contents">
                 <button type="button" className="text-left underline-offset-2 hover:underline" aria-expanded={expanded === row} onClick={() => setExpanded(expanded === row ? null : row)}>{row.value === null || row.value === undefined ? '(null)' : formatCellForDisplay(row.value)}</button>
                 <span className="tabular-nums text-muted-foreground">{row.count}</span>
-                <span className="tabular-nums text-muted-foreground">{sumLabel ? (formatNumberForDisplay(row.sum) ?? String(row.sum ?? '—')) : ''}</span>
+                <span className="tabular-nums text-muted-foreground">{sumLabel ? (formatMeasureForDisplay(row.sum, sumColumn) ?? String(row.sum ?? '—')) : ''}</span>
             </div>)}
             {rows.length === 0 && <span className="text-muted-foreground">No grouped results.</span>}
         </div>

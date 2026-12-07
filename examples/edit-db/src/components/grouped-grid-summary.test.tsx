@@ -81,4 +81,28 @@ describe('GroupedGridSummary', () => {
         fireEvent.change(screen.getByLabelText('Group order'), { target: { value: 'count:desc' } });
         expect(onSortChange).toHaveBeenCalledWith({ field: 'count', desc: true });
     });
+
+    it('shows a total over a money column as the column cells read it', () => {
+        // A sum arrives as a JSON number; over money it read "2,755.8" beside "575.00" cells.
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const twoDecimals = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(2755.8);
+        render(
+            <QueryClientProvider client={client}>
+                <FetcherProvider value={{ query: vi.fn() }}>
+                    <GroupedGridSummary
+                        label="Status"
+                        rows={[{ value: 'paid', count: 3, sum: 2755.8 }]}
+                        sumLabel="Total"
+                        sumColumn={{ dbType: 'money', scale: null }}
+                        pageSize={20}
+                        sort={{ field: 'key', desc: false }}
+                        onSortChange={() => { /* test default */ }}
+                        memberRequest={() => ({ query: '', variables: {}, responseKey: 'orders' })}
+                    />
+                </FetcherProvider>
+            </QueryClientProvider>,
+        );
+
+        expect(screen.getByText(twoDecimals)).toBeInTheDocument();
+    });
 });

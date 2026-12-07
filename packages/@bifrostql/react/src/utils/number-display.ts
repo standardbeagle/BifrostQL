@@ -134,6 +134,21 @@ export function formatNumberForDisplay(
 }
 
 /**
+ * Display text for an aggregate (`sum`, `avg`, `min`, `max`) over `column`:
+ * over an exact numeric column (`money`, `decimal`) it reads as the column's
+ * cells do (`2,755.80`, never `2,755.8`); over anything else, or with no
+ * column (a `count`), as {@link formatNumberForDisplay}. Returns `null` when
+ * `value` is not a number.
+ */
+export function formatMeasureForDisplay(
+  value: unknown,
+  column?: { dbType?: string | null; scale?: number | null } | null,
+): string | null {
+  const scale = column ? exactNumericScale(column.dbType, column.scale) : null;
+  return formatNumberForDisplay(value, scale === null ? {} : { scale });
+}
+
+/**
  * A cell value whose column type is not known: decimal text with a fraction
  * (how the server sends `money` and `decimal`, padded to the scale) is
  * formatted as {@link formatNumberForDisplay} would; anything else, integers

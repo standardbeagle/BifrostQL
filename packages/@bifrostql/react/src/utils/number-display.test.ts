@@ -3,6 +3,7 @@ import {
   formatNumberForDisplay,
   formatCellForDisplay,
   exactNumericScale,
+  formatMeasureForDisplay,
 } from './number-display';
 import * as publicApi from '../index';
 
@@ -109,5 +110,22 @@ describe('exactNumericScale on a long type text', () => {
     expect(exactNumericScale('DECIMAL(10,2)', 2)).toBe(2);
     expect(exactNumericScale('money')).toBe(4);
     expect(exactNumericScale('varchar(10)')).toBeNull();
+  });
+});
+
+describe('formatMeasureForDisplay', () => {
+  // A sum over money arrives as a JSON number (2755.8); the pivot and the grid's
+  // group totals showed "2,755.8" beside cells that read "575.00".
+  it('reads a sum over an exact numeric column to its cells', () => {
+    expect(formatMeasureForDisplay(2755.8, { dbType: 'money' })).toBe(fmt(2755.8, 2, 4));
+    expect(formatMeasureForDisplay(12.5, { dbType: 'decimal', scale: 2 })).toBe(fmt(12.5, 2, 2));
+    expect(publicApi.formatMeasureForDisplay(2755.8, { dbType: 'money' })).toBe(fmt(2755.8, 2, 4));
+  });
+
+  it('leaves counts and inexact columns to the plain number rule', () => {
+    expect(formatMeasureForDisplay(2755.8)).toBe(formatNumberForDisplay(2755.8));
+    expect(formatMeasureForDisplay(7, null)).toBe(formatNumberForDisplay(7));
+    expect(formatMeasureForDisplay(47.1, { dbType: 'real' })).toBe(formatNumberForDisplay(47.1));
+    expect(formatMeasureForDisplay('n/a', { dbType: 'money' })).toBeNull();
   });
 });

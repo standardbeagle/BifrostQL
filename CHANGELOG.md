@@ -76,6 +76,7 @@ On `main` after v0.4.43; not yet on NuGet.
 - **A Quick Start database is named by its template.** The desktop UI's header and recent-connections list read "QuickStart - ecommerce" and "QuickStart - sqlite-advanced" (the IoT Sensors template); they now read "E-commerce (Quick Start)" and "IoT Sensors (Quick Start)".
 - **The desktop UI's editor start page has no "(Select)" bar.** Before a table was chosen the top bar read "(Select)" beside a disabled back button; it now stays empty until there is a table or history to go back to.
 - **Record dialogs read "New row in Customers" and "Customers: Søren Perlman".** The desktop UI's add dialog used the plural table label as if it named one row ("New Customers") and the edit dialog put a space before its colon. The record-not-found message and the form runner's delete confirmations had the same plural wording and are fixed too.
+- **Totals over money read like the money they add up.** The desktop UI's pivot cells and the editor grid's Group by totals showed a sum over a `money` or `decimal` column as "2,755.8" beside cells reading "575.00"; they now keep the column's two decimals ("2,755.80"). `@bifrostql/react` exports the rule as `formatMeasureForDisplay(value, column)`.
 
 ## 0.4.43 — 2026-12-06 (read-only column refusal, binary idempotency, reload and shutdown fixes)
 

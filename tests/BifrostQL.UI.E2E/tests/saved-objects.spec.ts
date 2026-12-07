@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { runQuickstart } from './helpers';
+import { openTable, runQuickstart } from './helpers';
 
 /**
  * Saved objects made from the secondary panes, against the real server and its
@@ -9,6 +9,9 @@ import { runQuickstart } from './helpers';
  *    the whole shell around a one-screen clipped report;
  *  - UI-032: every dashboard Table tile failed "Cannot query field ... on type
  *    '<table>_paged'" (columns selected outside `data { }`).
+ *  - Visualize (not covered by the review): the grid's Visualize hands its
+ *    table to the Charts pane, which says what the chart still needs and
+ *    draws it once a dimension is chosen.
  */
 async function openPane(page: Page, name: string): Promise<void> {
   const button = page.getByRole('button', { name, exact: true });
@@ -53,5 +56,19 @@ test.describe('Saved objects (E-commerce)', () => {
     const tile = page.getByRole('article', { name: 'Table tile tile' });
     await expect(tile.locator('.bifrost-dashboard-table tbody tr').first()).toBeVisible({ timeout: 20_000 });
     await expect(tile.getByText(/Table failed/)).toHaveCount(0);
+  });
+
+  test('Visualize from the grid opens a chart of that table', async ({ page }) => {
+    await openTable(page, 'orders');
+    await page.getByRole('button', { name: 'Visualize', exact: true }).click();
+
+    await expect(page.getByRole('button', { name: 'Charts', pressed: true })).toBeVisible();
+    const chart = page.getByRole('region', { name: 'Chart panel' });
+    await expect(chart.getByLabel('Chart table')).toHaveValue('orders');
+    await expect(chart.getByRole('status').filter({ hasText: 'Choose a dimension.' })).toBeVisible();
+
+    await chart.getByLabel('Chart dimension').selectOption('status');
+    await expect(chart.locator('.bifrost-chart-preview')).toBeVisible({ timeout: 20_000 });
+    await expect(chart.getByRole('alert')).toHaveCount(0);
   });
 });

@@ -6,10 +6,16 @@ import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+// Non-modal by default. A modal Radix menu sets aria-hidden on #root while
+// the editor's buttons and links inside it stay focusable (axe
+// aria-hidden-focus, serious, on every screen with an open menu). A menu needs
+// no modality: it closes on outside click, Escape and selection, and returns
+// focus to its trigger either way.
 function DropdownMenu({
+  modal = false,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={modal} {...props} />
 }
 
 function DropdownMenuPortal({

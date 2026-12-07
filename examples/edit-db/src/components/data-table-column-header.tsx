@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Column, RowData, Table } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown, EyeOff, Filter, RotateCcw, Key, Link2, Hash, Type, Calendar, ToggleLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -229,6 +230,12 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     title,
 }: DataTableColumnHeaderProps<TData, TValue>) {
     const onResetColumnWidths = (tableInstance.options.meta as { onResetColumnWidths?: () => void } | undefined)?.onResetColumnWidths;
+    // The hover card stays shut while the menu is open. The menu is non-modal
+    // (it no longer hides the page from assistive tech), so the pointer still
+    // over the header opened the card on top of it, and Escape closed the card
+    // (the topmost layer) instead of the menu.
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [hoverOpen, setHoverOpen] = useState(false);
     if (!column.getCanSort()) {
         return <span>{title}</span>;
     }
@@ -274,7 +281,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     );
 
     return (
-        <HoverCard openDelay={400} closeDelay={200}>
+        <HoverCard openDelay={400} closeDelay={200} open={hoverOpen && !menuOpen} onOpenChange={setHoverOpen}>
             {/* Each Radix trigger needs its OWN DOM node. Composing both onto the
                 button (DropdownMenuTrigger asChild > HoverCardTrigger asChild > Button)
                 collapses two Popper.Anchors onto one element: the outer trigger's ref
@@ -285,7 +292,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                 wrapping span and leave the button to the DropdownMenu. */}
             <HoverCardTrigger asChild>
                 <span className="inline-flex">
-                    <DropdownMenu>
+                    <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); if (open) setHoverOpen(false); }}>
                         <DropdownMenuTrigger asChild>
                             {headerButton}
                         </DropdownMenuTrigger>

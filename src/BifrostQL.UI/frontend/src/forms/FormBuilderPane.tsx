@@ -29,6 +29,7 @@ import {
 import { parseFormDefinition as parseStoredForm } from "./forms-storage";
 import { createSavedObjectsClient, type SavedObject, type SavedObjectsClient } from "@standardbeagle/edit-db";
 import { usePanelSize } from "../hooks/usePanelSize";
+import { useReportUnsavedWork } from "../lib/unsaved-work";
 import { randomUuid, humanizeTableName } from "@bifrostql/react";
 
 /** A table option: its shared display label, with the schema added only when two tables would read the same. */
@@ -104,6 +105,11 @@ export function FormBuilderPane({
   // The form currently open in the live runtime overlay, or null when designing.
   const [runningDef, setRunningDef] = useState<FormDefinition | null>(null);
   const [runningMetadata, setRunningMetadata] = useState<Record<string, FieldWidgetHint> | undefined>(undefined);
+
+  // Unsaved: a design not yet saved, or one that differs from its saved copy.
+  const savedDef = activeId === null ? null : forms.find((f) => f.object.id === activeId)?.definition ?? null;
+  const formDirty = def !== null && (savedDef === null || (def !== savedDef && JSON.stringify(def) !== JSON.stringify(savedDef)));
+  useReportUnsavedWork("form builder design", formDirty);
 
   const available = isBuilderBridgeAvailable();
 

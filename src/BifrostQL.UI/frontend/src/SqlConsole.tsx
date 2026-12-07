@@ -16,6 +16,7 @@ import { splitSqlStatements } from './lib/sql-statements';
 import { errorBufferLocation, runSqlStatements, type StatementOutcome } from './lib/sql-runner';
 import { loadSqlHistory, recordSqlStatement, type SqlHistoryEntry } from './lib/sql-history';
 import { ResultGrid } from './ResultGrid';
+import { useReportUnsavedWork } from './lib/unsaved-work';
 import type { Provider } from './connection/types';
 
 /**
@@ -110,6 +111,8 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
 
   const cmRef = useRef<ReactCodeMirrorRef>(null);
   const [value, setValue] = useState('');
+  // The console has no Save: text in the editor is the work a Disconnect drops.
+  useReportUnsavedWork('SQL console text', value.trim().length > 0);
   const [schema, setSchema] = useState<BuilderSchema | null>(null);
   const [outcomes, setOutcomes] = useState<StatementOutcome[]>([]);
   // The buffer the outcomes ran from, so an error's offset reads as a line and column.

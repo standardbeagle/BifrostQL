@@ -122,6 +122,27 @@ describe("FormBuilderPane saved forms", () => {
   });
 });
 
+// UI-051: Disconnect asks before it drops a form design that is not saved.
+describe("FormBuilderPane unsaved work", () => {
+  it("reports an unsaved design, clears on Save, and reports again on an edit", async () => {
+    const { createUnsavedWorkStore, UnsavedWorkProvider } = await import("../lib/unsaved-work");
+    const unsaved = createUnsavedWorkStore();
+    const store = memoryStore();
+    render(<UnsavedWorkProvider store={unsaved}><FormBuilderPane store={store} /></UnsavedWorkProvider>);
+    const picker = await screen.findByRole("combobox");
+    expect(unsaved.pending()).toEqual([]);
+
+    fireEvent.change(picker, { target: { value: "dbo.orders" } });
+    await waitFor(() => expect(unsaved.pending()).toEqual(["form builder design"]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(unsaved.pending()).toEqual([]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Move notes up" }));
+    await waitFor(() => expect(unsaved.pending()).toEqual(["form builder design"]));
+  });
+});
+
 describe("loadFormFieldMetadata", () => {
   const respond = (status: number, body: unknown) => vi.fn(async () => ({ ok: status < 400, status, json: async () => body }) as Response);
 

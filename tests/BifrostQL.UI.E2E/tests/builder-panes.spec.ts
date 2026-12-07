@@ -207,4 +207,35 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await expect(page.getByText(/Choose a table to start a form/i))
       .toHaveCount(0, { timeout: 20_000 });
   });
+
+  test('Disconnect asks before dropping unsaved SQL, and is one click when nothing is unsaved (UI-051)', async ({ page }) => {
+    const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
+
+    await openPane(page, 'SQL');
+    const editor = page.locator('.cm-content').first();
+    await expect(editor).toBeVisible({ timeout: 10_000 });
+    await editor.click();
+    await page.keyboard.type('SELECT 1');
+
+    await disconnect.click();
+    const dialog = page.getByRole('dialog', { name: 'Discard unsaved work?' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('SQL console text');
+
+    // Cancel: still connected, the text still there.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(editor).toHaveText('SELECT 1');
+
+    // Clear the text: nothing unsaved, so Disconnect goes straight to Welcome.
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Delete');
+    // An empty CodeMirror reports its placeholder as text; Run disabling is
+    // the console's own "nothing typed" signal.
+    await expect(page.locator('.sql-console').getByRole('button', { name: /^Run/ })).toBeDisabled();
+    await disconnect.click();
+    await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
 });

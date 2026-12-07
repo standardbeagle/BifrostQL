@@ -51,6 +51,7 @@ import {
 } from "./saved-query";
 import { savedQueryStore, SAVED_QUERY_TYPE, newQueryId } from "./saved-query-store";
 import { useDialogs } from "../lib/dialogs";
+import { useReportUnsavedWork } from "../lib/unsaved-work";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -138,6 +139,7 @@ export function QueryBuilderPane({
     if (savedSnapshot === null) return state.tables.length > 0;
     return JSON.stringify(state) !== savedSnapshot;
   }, [state, savedSnapshot]);
+  useReportUnsavedWork("query builder design", dirty);
 
   // Degraded mode: the design on the canvas references something the database no
   // longer has. Derived from the state itself — never from a stored fingerprint,

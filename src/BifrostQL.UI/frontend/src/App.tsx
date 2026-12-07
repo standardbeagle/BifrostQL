@@ -38,6 +38,8 @@ import { EDITOR_PANES } from './lib/editor-panes';
 import { focusScreen } from './lib/focus-screen';
 import { installFocusRescue } from './lib/focus-rescue';
 import { documentTitle } from './lib/document-title';
+import { useDialogs } from './lib/dialogs';
+import { createUnsavedWorkStore, describeUnsavedWork, UnsavedWorkProvider } from './lib/unsaved-work';
 import { useHealthCheck } from './hooks/useHealthCheck';
 import { installNavigationGuard } from './lib/navigation-guard';
 import { useTransport } from './hooks/useTransport';
@@ -369,10 +371,22 @@ export default function App() {
     setCurrentView('connect');
   }, [setSelectedProvider]);
 
-  const handleShowAbout = useCallback(() => {
+  // UI-051: leaving the editor unmounts every pane, so the work they report
+  // unsaved (SQL text, a builder design) is asked about first. Nothing unsaved
+  // means no dialog: Disconnect stays one click.
+  const [unsavedWork] = useState(createUnsavedWorkStore);
+  const { confirm, dialogs } = useDialogs();
+  const confirmLeaveEditor = useCallback(async (confirmLabel: string): Promise<boolean> => {
+    const pending = unsavedWork.pending();
+    if (pending.length === 0) return true;
+    return confirm({ title: 'Discard unsaved work?', description: describeUnsavedWork(pending), confirmLabel, destructive: true });
+  }, [unsavedWork, confirm]);
+
+  const handleShowAbout = useCallback(async () => {
+    if (currentView === 'editor' && !(await confirmLeaveEditor('Discard and open About'))) return;
     setAboutReturnView(currentView);
     setCurrentView('about');
-  }, [currentView]);
+  }, [currentView, confirmLeaveEditor]);
 
   const handleBack = useCallback(() => {
     setErrorMessage(null);
@@ -414,6 +428,11 @@ export default function App() {
     const paneLabel = editorPane === 'graphql' ? null : EDITOR_PANES.find(([pane]) => pane === editorPane)?.[1] ?? null;
     document.title = documentTitle({ screen: currentView, connectionName: connectionInfo?.name, paneLabel, editorPath });
   }, [currentView, connectionInfo?.name, editorPane, editorPath]);
+
+  const handleDisconnectClick = useCallback(async () => {
+    if (!(await confirmLeaveEditor('Disconnect'))) return;
+    handleBack();
+  }, [confirmLeaveEditor, handleBack]);
 
   const errorBanner = errorMessage && (
     <div className="bifrost-error-banner" role="alert">
@@ -584,7 +603,7 @@ export default function App() {
           editorPane={editorPane}
           onSelectPane={setEditorPane}
           onShowAbout={handleShowAbout}
-          onDisconnect={handleBack}
+          onDisconnect={handleDisconnectClick}
         />
         {/*
           The Editor from @standardbeagle/edit-db accepts a `fetcher` prop
@@ -607,8 +626,11 @@ export default function App() {
           // Every pane stays mounted once shown (see PaneDeck): a switch hides
           // the others instead of unmounting them, so their work survives.
           // Keyed by the connection: a new database starts every pane fresh.
-          <PaneDeck key={editorKey} active={editorPane} render={renderPane} />
+          <UnsavedWorkProvider store={unsavedWork}>
+            <PaneDeck key={editorKey} active={editorPane} render={renderPane} />
+          </UnsavedWorkProvider>
         )}
+        {dialogs}
         {shellNotice && (
           <div
             role="status"

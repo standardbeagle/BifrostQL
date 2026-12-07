@@ -294,6 +294,23 @@ describe("open request", () => {
   });
 });
 
+// UI-051: Disconnect asks before it drops a design with unsaved changes; the
+// pane reports its own dirty flag into the shell's unsaved-work seam.
+describe("unsaved work", () => {
+  it("reports the design while it has unsaved changes", async () => {
+    const { createUnsavedWorkStore, UnsavedWorkProvider } = await import("../lib/unsaved-work");
+    const unsaved = createUnsavedWorkStore();
+    bridge.getBuilderSchema.mockResolvedValue(schema());
+    render(<UnsavedWorkProvider store={unsaved}><QueryBuilderPane /></UnsavedWorkProvider>);
+    const add = await screen.findByRole("button", { name: "Add Customers" });
+    expect(unsaved.pending()).toEqual([]);
+
+    fireEvent.click(add);
+    await screen.findByLabelText(/unsaved changes/i);
+    expect(unsaved.pending()).toEqual(["query builder design"]);
+  });
+});
+
 describe("edit-as-query seed", () => {
   beforeEach(() => {
     vi.clearAllMocks();

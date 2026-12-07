@@ -33,6 +33,7 @@ import {
 } from './profiles/api-profiles';
 import type { ApiProfile } from './profiles/types';
 import { EditorHeader, type EditorPane } from './EditorHeader';
+import { PaneDeck } from './PaneDeck';
 import { useHealthCheck } from './hooks/useHealthCheck';
 import { installNavigationGuard } from './lib/navigation-guard';
 import { useTransport } from './hooks/useTransport';
@@ -454,6 +455,78 @@ export default function App() {
     );
   }
 
+  const connectingPlaceholder = (
+    <div className="bifrost-editor-loading" style={{ padding: 24, opacity: 0.7 }}>
+      Connecting…
+    </div>
+  );
+  const renderPane = (pane: EditorPane) => {
+    switch (pane) {
+      case 'sql':
+        return <SqlConsole provider={connectionInfo?.provider} />;
+      case 'builder':
+        return (
+          <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+            <SavedQueryList
+              activeId={activeSavedQueryId}
+              reloadToken={savedQueryListToken}
+              onOpen={handleOpenSavedQuery}
+            />
+            <QueryBuilderPane
+              openRequest={savedQueryToOpen}
+              onOpenHandled={handleSavedQueryOpenHandled}
+              onActiveChange={setActiveSavedQueryId}
+              onStoreChanged={handleSavedQueryStoreChanged}
+              seedTable={builderSeedTable}
+              onSeedHandled={() => setBuilderSeedTable(null)}
+            />
+          </div>
+        );
+      case 'forms':
+        return <FormBuilderPane fetcher={editorFetcher ?? undefined} />;
+      case 'reports':
+        return editorFetcher ? <ReportsPane fetcher={editorFetcher} /> : connectingPlaceholder;
+      case 'charts':
+        return editorFetcher
+          ? <ChartPane fetcher={editorFetcher} initialDefinition={chartToOpen} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
+          : connectingPlaceholder;
+      case 'pivot':
+        return editorFetcher ? <PivotPane fetcher={editorFetcher} /> : connectingPlaceholder;
+      case 'dashboards':
+        return editorFetcher ? <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} /> : connectingPlaceholder;
+      case 'erd':
+        return editorFetcher
+          ? <ErdPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} initialFilter={erdFocusTable} onInitialFilterConsumed={() => setErdFocusTable(null)} />
+          : connectingPlaceholder;
+      case 'graphql':
+      default:
+        // `editorFetcher` is null unless the published transport was built
+        // from the current mode AND the current profile's paths, so a mode
+        // toggle or a profile switch unmounts the editor for the render in
+        // between and remounts it on the new transport. That is what keeps
+        // its once-per-mount schema query off the superseded endpoint — and
+        // off the old, now-closed transport ("BinaryTransport is closed").
+        return editorFetcher && profilesResolved ? (
+          <Editor
+            key={`${editorKey}-${transportMode}-${editorRouteToken}`}
+            uiPath={editorPath}
+            fetcher={editorFetcher}
+            showStats
+            tableActions={editorTableActions}
+            saveFile={editorSaveFile}
+            onLocate={(location) => {
+              window.history.pushState(null, '', location);
+              // Every remount (a transport toggle, a profile switch, a route
+              // request) re-seeds the editor from editorPath: keep it on the
+              // route the user is on, or the remount reopens the window's
+              // first URL and onLocate writes that stale route back.
+              setEditorPath(location);
+            }}
+          />
+        ) : connectingPlaceholder;
+    }
+  };
+
   if (currentView === 'editor') {
     return (
       <div className="app-container">
@@ -487,63 +560,11 @@ export default function App() {
           <div className="bifrost-editor-loading" role="status" style={{ padding: 24, opacity: 0.7 }}>
             Reconnecting to {connectionInfo?.name ?? 'the saved connection'}…
           </div>
-        ) : editorPane === 'sql' ? (
-          <SqlConsole provider={connectionInfo?.provider} />
-        ) : editorPane === 'builder' ? (
-          <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-            <SavedQueryList
-              activeId={activeSavedQueryId}
-              reloadToken={savedQueryListToken}
-              onOpen={handleOpenSavedQuery}
-            />
-            <QueryBuilderPane
-              openRequest={savedQueryToOpen}
-              onOpenHandled={handleSavedQueryOpenHandled}
-              onActiveChange={setActiveSavedQueryId}
-              onStoreChanged={handleSavedQueryStoreChanged}
-              seedTable={builderSeedTable}
-              onSeedHandled={() => setBuilderSeedTable(null)}
-            />
-          </div>
-        ) : editorPane === 'forms' ? (
-          <FormBuilderPane fetcher={editorFetcher ?? undefined} />
-        ) : editorPane === 'reports' && editorFetcher ? (
-          <ReportsPane fetcher={editorFetcher} />
-        ) : editorPane === 'charts' && editorFetcher ? (
-          <ChartPane fetcher={editorFetcher} initialDefinition={chartToOpen} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
-        ) : editorPane === 'pivot' && editorFetcher ? (
-          <PivotPane fetcher={editorFetcher} />
-        ) : editorPane === 'dashboards' && editorFetcher ? (
-          <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} />
-        ) : editorPane === 'erd' && editorFetcher ? (
-          <ErdPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} initialFilter={erdFocusTable} onInitialFilterConsumed={() => setErdFocusTable(null)} />
-        ) : editorFetcher && profilesResolved ? (
-          // `editorFetcher` is null unless the published transport was built
-          // from the current mode AND the current profile's paths, so a mode
-          // toggle or a profile switch unmounts the editor for the render in
-          // between and remounts it on the new transport. That is what keeps
-          // its once-per-mount schema query off the superseded endpoint — and
-          // off the old, now-closed transport ("BinaryTransport is closed").
-          <Editor
-            key={`${editorKey}-${transportMode}-${editorRouteToken}`}
-            uiPath={editorPath}
-            fetcher={editorFetcher}
-            showStats
-            tableActions={editorTableActions}
-            saveFile={editorSaveFile}
-            onLocate={(location) => {
-              window.history.pushState(null, '', location);
-              // Every remount (a pane switch, a transport toggle, a profile
-              // switch) re-seeds the editor from editorPath: keep it on the
-              // route the user is on, or the remount reopens the window's
-              // first URL and onLocate writes that stale route back.
-              setEditorPath(location);
-            }}
-          />
         ) : (
-          <div className="bifrost-editor-loading" style={{ padding: 24, opacity: 0.7 }}>
-            Connecting…
-          </div>
+          // Every pane stays mounted once shown (see PaneDeck): a switch hides
+          // the others instead of unmounting them, so their work survives.
+          // Keyed by the connection: a new database starts every pane fresh.
+          <PaneDeck key={editorKey} active={editorPane} render={renderPane} />
         )}
         {shellNotice && (
           <div

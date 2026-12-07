@@ -217,3 +217,29 @@ describe('App profile switching', () => {
     expect(graphqlUrls).not.toContain(rawGraphqlUrl());
   });
 });
+
+/**
+ * UI-033/034: the shell rendered only the active pane, so every pane switch
+ * unmounted the others: the SQL console's text and results, the builder's
+ * design, a chart being edited, and the grid itself (remounted on return).
+ * Panes now stay mounted once shown (PaneDeck).
+ */
+describe('App pane switching', () => {
+  it('keeps a pane\'s work and does not remount the grid across a switch', async () => {
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch();
+    render(<App />);
+    await waitFor(() => expect(editorMounts.uiPaths.length).toBe(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Charts' }));
+    fireEvent.change(await screen.findByLabelText('Chart name'), { target: { value: 'Orders by status' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pivot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Charts' }));
+
+    expect(screen.getByLabelText<HTMLInputElement>('Chart name').value).toBe('Orders by status');
+
+    fireEvent.click(screen.getByRole('button', { name: /^(GraphQL|Data)$/ }));
+    await act(async () => { await Promise.resolve(); });
+    expect(editorMounts.uiPaths.length).toBe(1);
+  });
+});

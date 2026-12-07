@@ -144,6 +144,18 @@
     flex-direction: column;
   }
 
+  /* One card of the editor's pane deck (PaneDeck.tsx). It fills the space under
+     the header the way the bare pane did; the [hidden] rule restates display:none
+     because the display:flex above would otherwise beat the UA's [hidden] style. */
+  .bifrost-pane-slot {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+  }
+  .bifrost-pane-slot[hidden] { display: none; }
+
   /* BifrostQL header when connected */
   /* Wraps rather than clipping: brand, profile, transport, nine pane buttons and
      About/Disconnect are wider than a 1280px window. min-height (not height) lets

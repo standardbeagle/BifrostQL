@@ -9,6 +9,7 @@ import { assertDashboardName, blankDashboard, type CountTileConfig, type Dashboa
 import { openChart } from "../charts/chart-store";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
 import "./dashboard.css";
+import { usePaneReturn } from "../PaneDeck";
 import { randomUuid, humanizeTableName, formatCellForDisplay, formatNumberForDisplay } from "@bifrostql/react";
 
 type ResolvedTile = { kind: "chart"; config: ChartDefinition } | { kind: "count"; config: CountTileConfig } | { kind: "table"; config: TableTileConfig } | { error: string } | { pending: string };
@@ -77,6 +78,8 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   useEffect(() => { void reload(); }, [store]);
+  // Kept mounted across pane switches: pick up charts and queries saved elsewhere meanwhile.
+  usePaneReturn(() => { void reload(); });
   useEffect(() => {
     let live = true;
     setSchema(null); setSchemaError(null);

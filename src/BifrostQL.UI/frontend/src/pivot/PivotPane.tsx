@@ -6,6 +6,7 @@ import { resolveDesignerSource, type NamedTable } from "../lib/visual-filter";
 import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
 import { randomUuid, humanizeTableName, formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react";
+import { usePaneReturn } from "../PaneDeck";
 
 /** A pivot's measured column type: a sum over money reads as its cells do (`2,755.80`). */
 type MeasureColumn = { dbType?: string | null; scale?: number | null };
@@ -63,7 +64,10 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   const ready = !!active && active.rowKeys.length > 0 && !!active.pivotColumn && !!active.valueColumn;
 
   useEffect(() => { void fetcher.query<{ _dbSchema: Table[] }>("query PivotSchema { _dbSchema { schema dbName graphQlName columns { dbName graphQlName dbType scale } } }").then((data) => setTables(data._dbSchema ?? [])).catch((reason) => setError(String(reason))); }, [fetcher]);
-  useEffect(() => { void store.list(PIVOT_SAVED_OBJECT_TYPE).then(setSaved).catch((reason) => setError(String(reason))); }, [store]);
+  const listSaved = () => { void store.list(PIVOT_SAVED_OBJECT_TYPE).then(setSaved).catch((reason) => setError(String(reason))); };
+  useEffect(listSaved, [store]);
+  // Kept mounted across pane switches: pick up queries the builder saved meanwhile.
+  usePaneReturn(listSaved);
   useEffect(() => { if (initialDefinition) { setDefinition(initialDefinition); setActivePivot(null); } }, [initialDefinition]);
   useEffect(() => {
     if (!ready || !active) return;

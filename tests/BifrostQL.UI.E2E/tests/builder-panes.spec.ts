@@ -126,7 +126,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     // build-and-exec goes all the way to the database and back, so a result grid
     // appears and the "must show at least one column" validation does not.
     await expect(page.getByText(/must show at least one column/i)).toHaveCount(0);
-    await expect(page.locator('table').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.qbe table').first()).toBeVisible({ timeout: 20_000 });
   });
 
   test('query builder reports an unrelated pair rather than inventing a join', async ({ page }) => {
@@ -141,6 +141,29 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await expect(
       page.getByText('main.products.(customer_id) = main.customers.(customer_id)')
     ).toHaveCount(0);
+  });
+
+  // UI-033/034: a pane switch unmounted the SQL console and the query builder,
+  // so the typed SQL, its result, and the design on the canvas were gone when
+  // the user came back.
+  test('SQL text, its result and a builder design survive a pane switch', async ({ page }) => {
+    await openPane(page, 'SQL');
+    const editor = page.locator('.sql-console .cm-content');
+    await editor.click();
+    await page.keyboard.type('SELECT name FROM products ORDER BY name LIMIT 2');
+    await page.getByRole('button', { name: /^Run/ }).click();
+    const summary = page.locator('.sql-console').getByText(/2 row\(s\)/);
+    await expect(summary).toBeVisible({ timeout: 20_000 });
+
+    await openPane(page, 'Query builder');
+    await addTable(page, 'main.products');
+    await openPane(page, 'SQL');
+
+    await expect(editor).toHaveText('SELECT name FROM products ORDER BY name LIMIT 2');
+    await expect(summary).toBeVisible();
+
+    await openPane(page, 'Query builder');
+    await expect(page.getByRole('button', { name: 'Remove main.products' })).toBeVisible();
   });
 
   test('form builder lists the model tables and opens one', async ({ page }) => {

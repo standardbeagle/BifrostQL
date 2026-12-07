@@ -5,6 +5,7 @@ import { buildChartAggregateQuery, drillFilter, mapChartData, measureKey, type C
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { randomUuid, humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
+import { usePaneReturn } from "../PaneDeck";
 
 /** Axis ticks and tooltips show measures through the shared number formatter. */
 const showNumber = (value: unknown): string => formatNumberForDisplay(value) ?? String(value);
@@ -30,7 +31,11 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // surface. Labels are a client projection and are deliberately not queried.
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
   useEffect(() => { void fetcher.query<{ _dbSchema: typeof tables }>("query ChartSchema { _dbSchema { graphQlName columns { graphQlName } } }").then((value) => setTables(value._dbSchema ?? [])).catch(fail); }, [fetcher]);
-  useEffect(() => { void store.list(CHART_SAVED_OBJECT_TYPE).then((objects) => setSavedCharts(objects.filter((object) => openChart(object) !== null))).catch(fail); }, [store]);
+  const listCharts = () => { void store.list(CHART_SAVED_OBJECT_TYPE).then((objects) => setSavedCharts(objects.filter((object) => openChart(object) !== null))).catch(fail); };
+  useEffect(listCharts, [store]);
+  // The pane stays mounted across switches; a chart saved from a dashboard or
+  // another window shows up when the user comes back.
+  usePaneReturn(listCharts);
   // Consuming the seed lets the shell clear it (mirrors the query builder's
   // onOpenHandled) — otherwise a later visit to the Charts pane re-seeds the
   // stale definition from the last Visualize.

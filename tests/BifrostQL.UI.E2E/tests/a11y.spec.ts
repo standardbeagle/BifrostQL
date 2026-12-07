@@ -1,0 +1,156 @@
+import { test, expect, Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { runQuickstart, openTable, dataRows, openEditRow, gridSettled } from './helpers';
+
+/**
+ * WCAG 2.2 AA guard: axe-core scans each key screen of the desktop UI and the
+ * run fails on any serious or critical violation (unnamed controls, missing
+ * required ARIA attributes, prohibited ARIA, contrast, aria-hidden over focusable
+ * content). Moderate findings (landmark/region advice) are not gated here.
+ *
+ * Every screen is scanned whole, so a new control rendered through a shared
+ * component (Button, Select, Dialog, the grid header) is held to the same bar
+ * without a per-component test.
+ */
+const GATED = new Set(['serious', 'critical']);
+
+/**
+ * Let entrance transitions finish first: axe samples colours, and a card caught
+ * mid-fade reports its half-transparent text as a contrast failure. Infinite
+ * animations (spinners, the fetch bar) never finish and are skipped.
+ */
+async function settleAnimations(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const finite = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
+  });
+}
+
+async function expectNoSeriousViolations(page: Page, screen: string): Promise<void> {
+  await settleAnimations(page);
+  const result = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
+    .analyze();
+  const gated = result.violations.filter((v) => GATED.has(v.impact ?? ''));
+  const lines = gated.flatMap((v) =>
+    v.nodes.slice(0, 8).map((n) => `${screen}: ${v.id} [${v.impact}] ${n.target.join(' ')} :: ${n.failureSummary?.split('\n').slice(1, 2).join('').trim() ?? ''}`),
+  );
+  expect.soft(lines, `${screen}: serious/critical axe violations`).toEqual([]);
+}
+
+type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder' | 'Reports' | 'Charts' | 'Pivot' | 'Dashboards' | 'ER diagram';
+
+async function openPane(page: Page, name: PaneName): Promise<void> {
+  const button = page.getByRole('button', { name, exact: true });
+  await expect(button).toBeVisible({ timeout: 20_000 });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+}
+
+test.describe('Accessibility (axe, serious and critical)', () => {
+  test('welcome and quick start', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
+    await expectNoSeriousViolations(page, 'welcome');
+
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Select Database Provider' })).toBeVisible();
+    await expectNoSeriousViolations(page, 'provider select');
+    await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
+    await expect(page.getByRole('form')).toBeVisible();
+    await expectNoSeriousViolations(page, 'connection form');
+
+    await page.goto('/');
+    await page.getByText('Try it now').click();
+    await expect(page.getByRole('button', { name: /launch|create|start/i }).first()).toBeVisible();
+    await expectNoSeriousViolations(page, 'quick start');
+  });
+
+  test.describe('editor', () => {
+    test.beforeEach(async ({ page }) => {
+      await runQuickstart(page, 'Blog');
+    });
+
+    test('grid, header menu, edit dialog and delete confirm', async ({ page }) => {
+      await openTable(page, 'posts');
+      await expectNoSeriousViolations(page, 'grid');
+
+      await page.getByRole('button', { name: /column actions|title/i }).first().click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await expectNoSeriousViolations(page, 'column header menu');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+
+      const dialog = await openEditRow(page, 0);
+      await expectNoSeriousViolations(page, 'edit dialog');
+      await page.keyboard.press('Escape');
+      await expect(dialog).not.toBeVisible();
+
+      await dataRows(page).first().hover();
+      await page.locator('button[aria-label="Delete row"]').first().click();
+      const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog')).first();
+      await expect(confirm).toBeVisible();
+      await expectNoSeriousViolations(page, 'delete confirm');
+      await page.keyboard.press('Escape');
+    });
+
+    test('detail panel', async ({ page }) => {
+      await openTable(page, 'authors');
+      await dataRows(page).first().click();
+      await gridSettled(page);
+      await expectNoSeriousViolations(page, 'detail panel');
+    });
+
+    test('bridge and builder panes', async ({ page }) => {
+      await openPane(page, 'SQL');
+      const editor = page.locator('.cm-content').first();
+      await editor.click();
+      await page.keyboard.type('SELECT title FROM posts LIMIT 3');
+      await page.getByRole('button', { name: /^Run/ }).click();
+      await expect(page.getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
+      await expectNoSeriousViolations(page, 'sql console');
+
+      for (const pane of ['Query builder', 'Form builder', 'Reports', 'Charts', 'Pivot', 'Dashboards', 'ER diagram'] as const) {
+        await openPane(page, pane);
+        await expectNoSeriousViolations(page, pane);
+      }
+    });
+
+    test('shell confirm dialog: scanned, and focus comes back', async ({ page }) => {
+      // The panes' confirm/prompt (src/lib/dialogs.tsx) render edit-db's
+      // ConfirmDialog/PromptDialog, so they share its focus trap and return.
+      await openPane(page, 'Reports');
+      await page.getByRole('button', { name: 'New report' }).click();
+      const editor = page.getByRole('form', { name: 'Report editor' });
+      await editor.getByLabel('Report name').fill('A11y check');
+      await editor.getByLabel('Report table').selectOption({ label: 'Posts' });
+      await editor.getByRole('checkbox', { name: 'title', exact: true }).check();
+      await editor.getByRole('button', { name: 'Save report' }).click();
+
+      const remove = page.getByRole('button', { name: 'Delete report' });
+      await remove.focus();
+      await page.keyboard.press('Enter');
+      const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog')).first();
+      await expect(confirm).toBeVisible();
+      await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"],[role="alertdialog"]'))).toBe(true);
+      await expectNoSeriousViolations(page, 'shell confirm dialog');
+
+      // Cancelled: back on the button that opened it.
+      await page.keyboard.press('Escape');
+      await expect(confirm).not.toBeVisible();
+      await expect(remove).toBeFocused();
+
+      // Confirmed: the button is gone with the report; focus goes to the pane's
+      // main region, never <body> or a hidden pane's region.
+      await page.keyboard.press('Enter');
+      await expect(confirm).toBeVisible();
+      await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+      await expect(confirm).not.toBeVisible();
+      await expect(remove).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => {
+        const a = document.activeElement;
+        return a ? `${a.tagName}${a.closest('[hidden]') ? ' hidden' : ''}` : 'none';
+      })).toBe('MAIN');
+    });
+  });
+});

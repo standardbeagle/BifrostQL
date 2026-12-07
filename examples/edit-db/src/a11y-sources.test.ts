@@ -45,18 +45,33 @@ function stripComments(text: string): string {
 const code = Object.fromEntries(Object.entries(raw).map(([f, t]) => [f, stripComments(t)]));
 
 describe("edit-db accessibility source facts", () => {
-  it("every resize separator comes from usePanelSize's separatorProps", () => {
-    // A hand-written role="separator" that is focusable needs aria-valuenow,
-    // valuemin and valuemax (axe aria-required-attr, critical); the hook's
-    // separatorProps carry them, so handles must spread it instead.
+  it("every resize separator spreads usePanelSize's separatorProps or carries its value", () => {
+    // A focusable role="separator" needs aria-valuenow (axe aria-required-attr,
+    // critical). Panel handles spread the hook's separatorProps; a hand-written
+    // one (the grid's column handles, sized by the table library) states its
+    // value, takes focus and handles keys itself.
     const offenders: string[] = [];
     let spreads = 0;
+    let handWritten = 0;
     for (const [file, text] of Object.entries(code)) {
-      if (/role\s*=\s*\{?\s*["']separator["']/.test(text)) offenders.push(file);
       spreads += (text.match(/\.separatorProps\}/g) ?? []).length;
+      const separators = (text.match(/\brole\s*=\s*\{?\s*["']separator["']/g) ?? []).length;
+      let checked = 0;
+      for (const t of openTags(text, "div")) {
+        if (!/\brole\s*=\s*\{?\s*["']separator["']/.test(t.attrs)) continue;
+        checked++;
+        if (!/\baria-valuenow\s*=/.test(t.attrs) || !/\baria-valuemin\s*=/.test(t.attrs)
+          || !/\btabIndex\s*=/.test(t.attrs) || !/\bonKeyDown\s*=/.test(t.attrs)) {
+          offenders.push(file);
+        }
+      }
+      // A separator role on anything but a <div> is not checked above: flag it.
+      if (checked !== separators) offenders.push(`${file}: role="separator" outside a <div>`);
+      handWritten += checked;
     }
     expect(offenders).toEqual([]);
     expect(spreads).toBeGreaterThan(0);
+    expect(handWritten).toBeGreaterThan(0);
   });
 });
 

@@ -360,6 +360,20 @@ describe('DataTable column-sizing persistence', () => {
         setItemSpy.mockRestore();
     });
 
+    // UI-057: the resize handle was mouse-only (no role, no focus, no keys).
+    it('resizes a column from the keyboard', () => {
+        renderWithTableName();
+        const [handle] = screen.getAllByRole('separator', { name: /^Resize column / });
+        expect(handle).toHaveAttribute('tabindex', '0');
+        const before = Number(handle.getAttribute('aria-valuenow'));
+        fireEvent.keyDown(handle, { key: 'ArrowRight' });
+        expect(Number(screen.getAllByRole('separator', { name: /^Resize column / })[0].getAttribute('aria-valuenow'))).toBe(before + 10);
+        fireEvent.keyDown(screen.getAllByRole('separator', { name: /^Resize column / })[0], { key: 'ArrowLeft', shiftKey: true });
+        expect(Number(screen.getAllByRole('separator', { name: /^Resize column / })[0].getAttribute('aria-valuenow'))).toBe(Math.max(60, before - 40));
+        fireEvent.keyDown(screen.getAllByRole('separator', { name: /^Resize column / })[0], { key: 'Home' });
+        expect(screen.getAllByRole('separator', { name: /^Resize column / })[0]).toHaveAttribute('aria-valuenow', '60');
+    });
+
     it('persists a resize after the debounce window', () => {
         const { container } = renderWithTableName();
 

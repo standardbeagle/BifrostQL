@@ -283,6 +283,19 @@ export function DataTable<TData extends RowData>({
         setColumnSizing((prev) => ({ ...prev, [columnId]: clamped }));
     }, [setColumnSizing]);
 
+    // The keyboard path for column resize (the drag handle was mouse-only). UI-057.
+    const handleColumnResizeKey = useCallback((columnId: string, current: number, e: React.KeyboardEvent) => {
+        const step = e.shiftKey ? 50 : 10;
+        let next: number | null = null;
+        if (e.key === 'ArrowRight') next = current + step;
+        else if (e.key === 'ArrowLeft') next = current - step;
+        else if (e.key === 'Home') next = COL_MIN_WIDTH;
+        else if (e.key === 'Enter') { e.preventDefault(); handleAutoSizeColumn(columnId); return; }
+        if (next == null) return;
+        e.preventDefault();
+        setColumnSizing((prev) => ({ ...prev, [columnId]: Math.max(COL_MIN_WIDTH, next) }));
+    }, [setColumnSizing, handleAutoSizeColumn]);
+
     const handleResetColumnWidths = useCallback(() => {
         setColumnSizing({});
     }, [setColumnSizing]);
@@ -717,10 +730,17 @@ export function DataTable<TData extends RowData>({
                                             : flexRender(header.column.columnDef.header, header.getContext())}
                                         {header.column.getCanResize() && (
                                             <div
+                                                role="separator"
+                                                aria-orientation="vertical"
+                                                aria-label={`Resize column ${header.column.id}`}
+                                                aria-valuenow={Math.round(header.getSize())}
+                                                aria-valuemin={COL_MIN_WIDTH}
+                                                tabIndex={0}
+                                                onKeyDown={(e) => handleColumnResizeKey(header.column.id, header.getSize(), e)}
                                                 onMouseDown={header.getResizeHandler()}
                                                 onTouchStart={header.getResizeHandler()}
                                                 onDoubleClick={() => handleAutoSizeColumn(header.column.id)}
-                                                className={`absolute top-0 right-0 w-1 h-full cursor-col-resize select-none touch-none opacity-0 hover:opacity-100 transition-opacity ${
+                                                className={`absolute top-0 right-0 w-1 h-full cursor-col-resize select-none touch-none opacity-0 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary transition-opacity ${
                                                     header.column.getIsResizing()
                                                         ? 'bg-primary opacity-100'
                                                         : 'bg-border hover:bg-muted-foreground'

@@ -3,6 +3,8 @@ title: "Batch Mutation Performance and Bulk Fast Path"
 description: "Benchmarks for BifrostQL batch mutations on SQL Server, PostgreSQL and MySQL: per-row vs set-based fast path vs native bulk load, plus when it applies."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 BifrostQL batch mutations (`<table>_batch`, `delta`, and `IMutationIntentExecutor.ExecuteBatchAsync` used by the protocol adapters) take a set-based fast path on SQL Server, PostgreSQL, and MySQL: every row runs the full mutation transformer chain, the transformed rows are staged into a temp table (streamed where the engine allows — see [Streaming staging loads](#streaming-staging-loads)), and the whole batch applies as set-based INSERT/UPDATE/DELETE statements inside one SQL-level transaction.
 
 Native bulk loaders (`SqlBulkCopy`, `COPY`, `LOAD DATA`) only insert, and they skip every policy. BifrostQL's batch path takes mixed insert, update, and delete actions in one transaction — the shape of a grid edit saving fifty touched rows, or an hourly sync reconciling two systems — at bulk-load-class throughput, with tenancy, policy, soft-delete, audit, and optimistic-concurrency semantics applied per row.
@@ -12,6 +14,14 @@ Native bulk loaders (`SqlBulkCopy`, `COPY`, `LOAD DATA`) only insert, and they s
 - **When it runs and expected gain:** Batches with at least `bulk-batch-threshold` actions (default 50) on SQL Server, PostgreSQL, and MySQL take the set-based path when the eligibility rules below hold, gaining 18–30x for 1,000-row inserts on SQL Server and MySQL and 10–30x for updates and deletes across all three engines.
 - **How to tell which path ran:** Responses do not report which execution path ran; inspect the `BifrostQL.BulkBatch` log category (see [Streaming staging loads](#streaming-staging-loads)).
 - **The one semantic caveat:** Constraints are checked per statement rather than per row inside an adjacent run of the same verb and column set (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
+
+The recording below loads meter readings into SQL Server as one caller with a tenant claim. It sends 500 single-row insert requests, then 5,000 rows as one `reading_batch`, and the browser times each run in the take. The host's log shows the batch took the set-based path. Every row is still stamped with the caller's utility (`tenant-filter`) and a server load time (`populate: created-on`). A batch with one unknown meter id is refused whole: the error carries its `actionIndex`, and the SQL count does not move. Its rates are one loopback run, so treat them like the [measured results](#measured-results) below: relative, not absolute.
+
+<DemoVideo
+  scene="bulk-insert"
+  title="5,000 rows in one request, every row through the rules"
+  description="Row-at-a-time inserts against one reading_batch request on SQL Server, timed in the take; the host log names the set-based path, a bad row refuses the whole batch, and SQL shows every row stamped with the token's tenant and a server load time."
+/>
 
 ## Batch examples
 

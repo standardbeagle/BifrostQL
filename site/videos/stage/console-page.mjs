@@ -29,6 +29,7 @@
 // value, bad}` keeps an earlier outcome in the footer beside this one.
 // `window.consoleLast` is the last parsed answer, for the take to assert on.
 
+import {escapeHtml} from './html.mjs';
 export function consolePage({title = 'Console'} = {}) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
   :root{--bg:#0d1117;--panel:#161b22;--line:#2a313c;--ink:#e6edf3;--mut:#8b949e;--key:#79c0ff;--str:#a5d6ff;--num:#ffa657;--ok:#3fb950;--bad:#ff7b72}
@@ -82,7 +83,7 @@ export function consolePage({title = 'Console'} = {}) {
   let cfg = null;
   window.consoleRuns = 0;
   const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const at = (o, p) => p.split('.').reduce((v, k) => (v == null ? v : v[k]), o);
   // c.caller = {name, role, claims}: a chip naming who the request runs as;
   // claims (the bearer token's decoded payload, as sent) show under the header
@@ -198,7 +199,7 @@ export function consolePage({title = 'Console'} = {}) {
 // The run line is one line (never wraps), so filling the slot moves nothing.
 export function codePage(title, file, lines, {mark = [], color = (h) => h, footer = '', size = 19, fresh = '', runSlot = false} = {}) {
   const gutter = lines.some((l) => l.n != null);
-  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const esc = escapeHtml;
   const body = lines.map((l) => {
     if (l.gap) return `<div class="l gap"><i></i><span style="padding-left:${l.indent || 0}ch">⋯</span></div>`;
     const i = mark.findIndex((m) => l.text.includes(m));
@@ -268,7 +269,7 @@ export function sourcePage(title, file, text, ranges, {mark = [], footer = '', s
 // window.clipTime() is the playhead in seconds. `chip` is one line of small
 // type over the clip's top-right corner (say what the clip is).
 export function clipPage(src, {chip = ''} = {}) {
-  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const esc = escapeHtml;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>clip</title><style>
   html,body{margin:0;height:100%;background:#000;overflow:hidden}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
@@ -296,7 +297,7 @@ export function clipPage(src, {chip = ''} = {}) {
 // reveals the picture in steps: 1 the database, 2 the desktop UI, 3 the host,
 // 4 the web screen on the host.
 export function diagramPage(state, dbName) {
-  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const esc = escapeHtml;
   const ms = (x) => (x && x.readyMs ? `ready in ${(x.readyMs / 1000).toFixed(1)} s` : '');
   const db = state.db || {};
   const rows = db.rows ? `${db.tables} tables · ${Number(db.rows).toLocaleString('en-US')} rows` : '';
@@ -335,7 +336,7 @@ export function diagramPage(state, dbName) {
 // shape (e.g. a metadata rule that replaces code). The line is read by the
 // caller from the real file.
 export function rulePage(file, sub, line) {
-  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const esc = escapeHtml;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(file)}</title><style>
   html,body{margin:0;height:100%;background:#0d1117;color:#e6edf3;font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif}
   header{display:flex;gap:12px;align-items:baseline;padding:12px 18px;background:#161b22;border-bottom:1px solid #2a313c}
@@ -353,7 +354,7 @@ export function rulePage(file, sub, line) {
 // first and then what replaced it, both legible together for as long as the
 // take holds.
 export function beforeAfterPage({before, after}) {
-  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const esc = escapeHtml;
   const mono = `'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace`;
   const lines = before.lines.map((l) => `<div class="l"><span class="n">${l.n}</span><span class="t">${esc(l.text)}</span></div>`).join('');
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>before / after</title><style>
@@ -387,7 +388,7 @@ export function terminalPage(title = 'Terminal') {
   .caret{display:inline-block;width:.6em;height:1.1em;background:#e6edf3;vertical-align:text-bottom;animation:b 1s steps(1) infinite}@keyframes b{50%{opacity:0}}
 </style></head><body><header>${title}</header><main id="m"><div class="cmd"><span class="caret"></span></div></main>
 <script>
-  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   window.termSet = (lines) => {
     document.getElementById('m').innerHTML = lines.map((l) => '<div class="' + l.t + '">' + esc(l.s) + '</div>').join('');
   };

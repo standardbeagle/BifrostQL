@@ -5,7 +5,8 @@
 //   const report = sqlServerSchema(db);            // reads INFORMATION_SCHEMA + sys.foreign_keys
 //   stage.routes['/schema'] = async () => ({body: schemaPage(report, {title, kicker})});
 
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+import {escapeHtml} from './html.mjs';
+const esc = escapeHtml;
 
 export function sqlServerSchema(db) {
   const rows = (sql) => db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim()).map((l) => l.split('\t'));

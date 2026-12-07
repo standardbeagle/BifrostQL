@@ -76,6 +76,8 @@ describe('TableView delete confirm names what else the delete reaches', () => {
         expect(dependents).toHaveTextContent(/ON DELETE CASCADE/);
         // A table with no linked rows is not listed.
         expect(dependents).not.toHaveTextContent('banners');
+        // The counts arrive after the confirm opened: a live region reads them.
+        expect(dependents.closest('[role="status"]')).toHaveAttribute('aria-live', 'polite');
 
         const [query, variables] = fetcherQuery.mock.calls.find(([q]) => String(q).includes('GetRowsByPk'))!;
         expect(query).toContain('link0: products(limit: 1) { total }');

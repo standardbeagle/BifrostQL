@@ -640,26 +640,30 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                                 )}
                             </ul>
                         )}
-                        {dependentRequest && dependents.isLoading && (
-                            <p className="mb-2 text-sm text-muted-foreground">Checking related rows…</p>
-                        )}
-                        {dependentCounts.length > 0 && (
-                            <div className="mb-2 text-sm" data-testid="delete-dependents">
-                                <p className="font-medium">Other rows link to {deleteCount === 1 ? 'this row' : 'these rows'}:</p>
-                                <ul className="list-disc pl-5">
-                                    {dependentCounts.map((d) => (
-                                        <li key={d.label}>{d.count} {d.label}</li>
-                                    ))}
-                                </ul>
-                                <p className="text-muted-foreground">
-                                    The database&apos;s foreign keys decide what happens to them: they are deleted too
-                                    (ON DELETE CASCADE), unlinked (SET NULL), or the delete is refused.
-                                </p>
-                            </div>
-                        )}
-                        {dependents.isError && (
-                            <p className="mb-2 text-sm text-destructive">Could not check for rows that link to {deleteCount === 1 ? 'this row' : 'these rows'}.</p>
-                        )}
+                        {/* The related-row counts arrive after the confirm opens; a polite live
+                            region reads them (and a failed check) to a screen reader. */}
+                        <div role="status" aria-live="polite">
+                            {dependentRequest && dependents.isLoading && (
+                                <p className="mb-2 text-sm text-muted-foreground">Checking related rows…</p>
+                            )}
+                            {dependentCounts.length > 0 && (
+                                <div className="mb-2 text-sm" data-testid="delete-dependents">
+                                    <p className="font-medium">Other rows link to {deleteCount === 1 ? 'this row' : 'these rows'}:</p>
+                                    <ul className="list-disc pl-5">
+                                        {dependentCounts.map((d) => (
+                                            <li key={d.label}>{d.count} {d.label}</li>
+                                        ))}
+                                    </ul>
+                                    <p className="text-muted-foreground">
+                                        The database&apos;s foreign keys decide what happens to them: they are deleted too
+                                        (ON DELETE CASCADE), unlinked (SET NULL), or the delete is refused.
+                                    </p>
+                                </div>
+                            )}
+                            {dependents.isError && (
+                                <p className="mb-2 text-sm text-destructive">Could not check for rows that link to {deleteCount === 1 ? 'this row' : 'these rows'}.</p>
+                            )}
+                        </div>
                         <p>This action cannot be undone.</p>
                         {deleteMutation.error && (
                             <p role="alert" className="mt-2 text-sm text-destructive">{deleteMutation.error.message}</p>

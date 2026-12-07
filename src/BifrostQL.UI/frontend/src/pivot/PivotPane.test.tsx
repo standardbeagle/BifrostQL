@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { buildPivotCsv, PivotPane } from "./PivotPane";
 import type { PivotDefinition } from "./pivot-model";
 
@@ -57,13 +57,16 @@ describe("PivotPane", () => {
 
   it("keeps the last successful grid visible and gives later cardinality errors actionable guidance", async () => {
     let pivots = 0;
-    const live = { query: vi.fn((query: string) => query.includes("PivotSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has 101 distinct values in scope"))) };
+    const live = { query: vi.fn((query: string) => query.includes("PivotSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column."))) };
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
     await screen.findByText("12");
     fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });
     await screen.findByRole("alert");
     expect(screen.getByRole("alert").textContent).toContain("quarter");
     expect(screen.getByRole("alert").textContent).toContain("filter");
+    // The server message (SqlExecutionManager) already carries the advice; the
+    // pane appended it again (UI-043).
+    expect(screen.getByRole("alert").textContent?.match(/lower-cardinality/g)).toHaveLength(1);
     expect(screen.getByText("12")).toBeTruthy();
   });
 
@@ -153,5 +156,23 @@ describe("PivotPane", () => {
     const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(2755.8);
     expect(await screen.findByText(money)).toBeTruthy();
     expect(live.query.mock.calls.some(([query]) => /columns \{[^}]*dbType scale/.test(String(query)))).toBe(true);
+  });
+
+  it("deletes a saved pivot after an in-app confirm (UI-035)", async () => {
+    const objects: any[] = [{ id: "pivot-1", type: "query", name: "Quarterly", version: 4, definition }];
+    const store = { list: vi.fn().mockResolvedValue(objects), remove: vi.fn().mockResolvedValue(undefined) };
+    render(<PivotPane fetcher={fetcher() as never} store={store as never} />);
+    await screen.findByRole("option", { name: "Quarterly" });
+    fireEvent.change(screen.getByLabelText("Open saved pivot"), { target: { value: "pivot-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete pivot" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Delete pivot?" })).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(store.remove).toHaveBeenCalledWith("query", "pivot-1"));
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Quarterly" })).toBeNull());
+  });
+
+  it("does not tell the user to drag when the wells are lists (UI-043)", async () => {
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    const fields = screen.getByLabelText("Pivot fields");
+    expect(fields.textContent).toMatch(/^Choose fields in Rows, Columns and Values below/);
   });
 });

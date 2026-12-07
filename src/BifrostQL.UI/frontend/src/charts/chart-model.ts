@@ -95,6 +95,27 @@ export function buildChartAggregateQuery(definition: ChartDefinition): { query: 
   };
 }
 
+const MEASURE_LABEL: Record<MeasureOp, string> = { count: "Count", sum: "Sum", avg: "Average", min: "Min", max: "Max" };
+
+/**
+ * What the chart still needs before it can be drawn or saved, as one sentence
+ * for the user, or null when it is complete. The pane used to skip the preview
+ * silently on an incomplete chart (leaving the previous chart on screen) and
+ * Save said only "Invalid chart definition." (UI-035).
+ */
+export function chartDefinitionProblem(definition: ChartDefinition): string | null {
+  if (!definition.source.table) return "Choose a table.";
+  if (!definition.dimensions[0]) return "Choose a dimension.";
+  if (definition.chartType === "sankey") {
+    if (!definition.dimensions[1]) return "Choose a Flow to column: a sankey draws flows from one column to another.";
+    if (definition.dimensions[0] === definition.dimensions[1]) return "Choose two different columns for a sankey.";
+  }
+  const incomplete = definition.measures.find((measure) => measure.op !== "count" && !measure.column);
+  if (incomplete) return `Choose a column for the ${MEASURE_LABEL[incomplete.op]} measure.`;
+  if (definition.measures.length === 0) return "Add a measure.";
+  return null;
+}
+
 export function measureKey(measure: ChartMeasure): string { return measure.op === "count" ? "count" : `${measure.op}:${measure.column}`; }
 
 function measureValue(row: Record<string, unknown>, measure: ChartMeasure): number | null {

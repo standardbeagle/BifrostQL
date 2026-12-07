@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from "recharts";
-import { buildChartAggregateQuery, drillFilter, mapChartData, measureKey, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
+import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { randomUuid, humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
+import { useDialogs } from "../lib/dialogs";
 
 /** Axis ticks and tooltips show measures through the shared number formatter. */
 const showNumber = (value: unknown): string => formatNumberForDisplay(value) ?? String(value);
@@ -25,6 +26,10 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   const [error, setError] = useState<string | null>(null);
   // Bumped by Refresh: the chart re-runs its aggregate over data changed elsewhere.
   const [reloadToken, setReloadToken] = useState(0);
+  const [status, setStatus] = useState<string | null>(null);
+  const { confirm, dialogs } = useDialogs();
+  // What the chart still needs; while it needs anything there is no preview.
+  const problem = chartDefinitionProblem(definition);
   const columns = useMemo(() => definition.dimensions, [definition.dimensions]);
   const selectedTable = tables.find((table) => table.graphQlName === definition.source.table);
   // These are the field names declared by MetadataSchemaGenerator's _dbSchema
@@ -41,11 +46,14 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // stale definition from the last Visualize.
   useEffect(() => { if (initialDefinition) { setDefinition(initialDefinition); setActiveChart(null); onInitialDefinitionConsumed?.(); } }, [initialDefinition]);
   useEffect(() => {
-    if (!definition.source.table || !definition.dimensions.length) return;
-    if (definition.chartType === "sankey" && definition.dimensions.length < 2) return;
+    // An incomplete chart clears the preview. Returning early with the old data
+    // left the previous chart on screen under the new settings: a sankey with
+    // no Flow to column drew the last area chart, and a Sum with no column drew
+    // a "sum:undefined" series.
+    if (chartDefinitionProblem(definition)) { setData(null); setError(null); return; }
     let built;
     try { built = buildChartAggregateQuery(definition); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return; }
+    catch (reason) { setData(null); setError(reason instanceof Error ? reason.message : String(reason)); return; }
     const { query, variables } = built;
     let live = true;
     setData(null); setError(null);
@@ -57,28 +65,46 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   const update = (patch: Partial<ChartDefinition>) => setDefinition((value) => ({ ...value, ...patch }));
   const addMeasure = () => update({ measures: [...definition.measures, { op: "count" }] });
   const save = async () => {
+    setStatus(null);
+    if (problem) { setError(`The chart can't be saved yet. ${problem}`); return; }
     try {
       const object = await saveChart(store, { id: activeChart?.id ?? randomUuid(), name: chartName || "Untitled chart", definition, version: activeChart?.version ?? 0 });
       setActiveChart(object);
       setSavedCharts((current) => [...current.filter((item) => item.id !== object.id), object]);
+      setError(null);
+      setStatus(`Saved "${object.name}".`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  };
+  // Saved charts had no delete (UI-035).
+  const remove = async () => {
+    if (!activeChart) return;
+    if (!(await confirm({ title: "Delete chart?", description: `Delete the saved chart "${activeChart.name}"? Dashboard tiles bound to it will show it as missing. This cannot be undone.`, confirmLabel: "Delete", destructive: true }))) return;
+    try {
+      await store.remove(CHART_SAVED_OBJECT_TYPE, activeChart.id);
+      setSavedCharts((current) => current.filter((item) => item.id !== activeChart.id));
+      setStatus(`Deleted "${activeChart.name}".`);
+      setActiveChart(null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const load = (id: string) => {
     const chart = savedCharts.find((object) => object.id === id);
     const parsed = chart && openChart(chart);
-    if (parsed) { setDefinition(parsed); setChartName(chart.name); setActiveChart(chart); }
+    if (parsed) { setDefinition(parsed); setChartName(chart.name); setActiveChart(chart); setStatus(null); }
   };
   return <section className="bifrost-chart-pane" aria-label="Chart panel">
+    {dialogs}
     <header><h2>Chart</h2><label>Table <select aria-label="Chart table" value={definition.source.table} onChange={(e) => update({ source: { kind: "table", table: e.target.value }, dimensions: [], measures: [{ op: "count" }] })}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{humanizeTableName(table.graphQlName)}</option>)}</select></label>
       <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [e.target.value, ...columns.slice(1)] : [] })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select></label>
       {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={columns[1] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [columns[0] ?? "", e.target.value] : columns.slice(0, 1) })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select></label>}
       <label>Type <select aria-label="Chart type" value={definition.chartType} onChange={(e) => update({ chartType: e.target.value as ChartType })}><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option><option value="area">Area</option><option value="sankey">Sankey</option></select></label>
       <button type="button" onClick={addMeasure}>Add measure</button>
       <button type="button" aria-label="Refresh chart data" title="Re-run the aggregate over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button></header>
-    <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => { setDefinition(emptyDefinition("")); setChartName("Untitled chart"); setActiveChart(null); }}>New chart</button><label>Open saved chart <select aria-label="Open saved chart" defaultValue="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
-    <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} measure={measure} columns={selectedTable?.columns ?? []} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} />)}</div>
+    <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => { setDefinition(emptyDefinition("")); setChartName("Untitled chart"); setActiveChart(null); setStatus(null); }}>New chart</button>{activeChart && <button type="button" onClick={() => void remove()}>Delete chart</button>}<label>Open saved chart <select aria-label="Open saved chart" value="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
+    <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} index={index} measure={measure} columns={selectedTable?.columns ?? []} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} onRemove={definition.measures.length > 1 ? () => update({ measures: definition.measures.filter((_, i) => i !== index) }) : undefined} />)}</div>
+    {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
-    {!error && data === null && <p>Choose a table and dimension to preview a server aggregate.</p>}
+    {!error && problem && <p role="status" className="bifrost-pane-hint">{problem}</p>}
+    {!error && !problem && data === null && <p role="status" className="bifrost-pane-hint">Loading the chart…</p>}
     {!error && data && isEmptyChartData(data) && <p role="status">No data matches this chart.</p>}
     {data && !isEmptyChartData(data) && <ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={definition.dimensions}
       onDrill={onDrill && definition.source.table ? (filters) => onDrill(definition.source.table, filters) : undefined} />}
@@ -89,8 +115,8 @@ function isEmptyChartData(data: ChartData): boolean {
   return data.kind === "sankey" ? data.links.length === 0 : data.points.length === 0;
 }
 
-function MeasureEditor({ measure, columns, onChange }: { measure: ChartMeasure; columns: Array<{ graphQlName: string }>; onChange: (next: ChartMeasure) => void }) {
-  return <label>Measure <select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select>}</label>;
+function MeasureEditor({ index, measure, columns, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: Array<{ graphQlName: string }>; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
+  return <label>Measure {index + 1} <select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</label>;
 }
 
 // Recharts draws sankey node RECTANGLES only; the label is the custom shape's

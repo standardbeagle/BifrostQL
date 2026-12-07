@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { ChartPane } from "./ChartPane";
@@ -130,6 +130,48 @@ describe("ChartPane", () => {
     const call = (live.query.mock.calls as unknown as Array<[string, Record<string, unknown>?]>).find(([q]) => String(q).includes("customersAggregate"))!;
     expect(call[0]).not.toContain("TableFilterordersInput");
     expect(call[1]?.filter).toBeUndefined();
+  });
+
+  // UI-035: an incomplete chart left the previous chart on screen, a Sum with
+  // no column drew a "sum:undefined" series, and Save said only "Invalid chart
+  // definition.".
+  it("clears the previous chart and says what is missing when the chart becomes incomplete", async () => {
+    const { container } = render(<ChartPane fetcher={fetcher() as never} initialDefinition={initial} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await waitFor(() => expect(container.querySelector(".bifrost-chart-preview")).not.toBeNull());
+
+    fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "sankey" } });
+
+    expect((await screen.findByText(/Choose a Flow to column/)).getAttribute("role")).toBe("status");
+    expect(container.querySelector(".bifrost-chart-preview")).toBeNull();
+  });
+
+  it("refuses to save an incomplete measure and names the missing column", async () => {
+    const store = { list: vi.fn().mockResolvedValue([]), put: vi.fn() };
+    const { container } = render(<ChartPane fetcher={fetcher() as never} initialDefinition={initial} store={store as never} />);
+    await waitFor(() => expect(container.querySelector(".bifrost-chart-preview")).not.toBeNull());
+
+    fireEvent.change(screen.getByLabelText("Measure operation"), { target: { value: "sum" } });
+    expect(await screen.findByText("Choose a column for the Sum measure.")).toBeTruthy();
+    expect(container.querySelector(".bifrost-chart-preview")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save chart" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The chart can't be saved yet. Choose a column for the Sum measure.");
+    expect(store.put).not.toHaveBeenCalled();
+  });
+
+  it("deletes a saved chart after an in-app confirm", async () => {
+    const saved: any[] = [{ id: "chart-1", type: "query", name: "Regional", version: 3, definition: initial }];
+    const store = { list: vi.fn().mockImplementation(async () => saved), remove: vi.fn().mockResolvedValue(undefined) };
+    render(<ChartPane fetcher={fetcher() as never} store={store as never} />);
+    await screen.findByRole("option", { name: "Regional" });
+    fireEvent.change(screen.getByLabelText("Open saved chart"), { target: { value: "chart-1" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete chart" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete chart?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(store.remove).toHaveBeenCalledWith("query", "chart-1"));
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Regional" })).toBeNull());
   });
 
   it("shows a schema load failure instead of empty pickers", async () => {

@@ -7,6 +7,7 @@ import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggre
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
 import { randomUuid, humanizeTableName, formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
+import { useDialogs } from "../lib/dialogs";
 
 /** A pivot's measured column type: a sum over money reads as its cells do (`2,755.80`). */
 type MeasureColumn = { dbType?: string | null; scale?: number | null };
@@ -45,6 +46,8 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   const [error, setError] = useState<string | null>(null);
   // Bumped by Refresh: the pivot re-runs over data changed elsewhere.
   const [reloadToken, setReloadToken] = useState(0);
+  const [status, setStatus] = useState<string | null>(null);
+  const { confirm, dialogs } = useDialogs();
   const savedQueries = useMemo(() => saved.flatMap((object) => {
     const parsed = parseQueryDefinition(object.definition);
     return object.type === PIVOT_SAVED_OBJECT_TYPE && parsed ? [{ object, definition: parsed }] : [];
@@ -98,20 +101,36 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
     if (!active) throw new Error(resolved.error ?? "Choose a saved query source.");
     return { ...definition, source: { kind: "saved-query", table: active.source.table, savedQueryRef: definition.source.savedQueryRef } };
   };
-  const save = async () => { try { const object = await savePivot(store, { id: activePivot?.id ?? randomUuid(), name: name || "Untitled pivot", definition: persistable(), version: activePivot?.version ?? 0 }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
-  const load = (id: string) => { const object = saved.find((item) => item.id === id); const parsed = object && openPivot(object); if (parsed) { setDefinition(parsed); setName(object.name); setActivePivot(object); } };
+  const save = async () => { setStatus(null); try { const object = await savePivot(store, { id: activePivot?.id ?? randomUuid(), name: name || "Untitled pivot", definition: persistable(), version: activePivot?.version ?? 0 }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); setStatus(`Saved "${object.name}".`); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
+  // Saved pivots had no delete (UI-035).
+  const remove = async () => {
+    if (!activePivot) return;
+    if (!(await confirm({ title: "Delete pivot?", description: `Delete the saved pivot "${activePivot.name}"? This cannot be undone.`, confirmLabel: "Delete", destructive: true }))) return;
+    try {
+      await store.remove(PIVOT_SAVED_OBJECT_TYPE, activePivot.id);
+      setSaved((items) => items.filter((item) => item.id !== activePivot.id));
+      setStatus(`Deleted "${activePivot.name}".`);
+      setActivePivot(null);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  };
+  const load = (id: string) => { const object = saved.find((item) => item.id === id); const parsed = object && openPivot(object); if (parsed) { setDefinition(parsed); setName(object.name); setActivePivot(object); setStatus(null); } };
   const exportMatrix = async () => { if (!result) return; try { downloadTextFile(await buildPivotCsv(result), filenameFor("pivot", "csv"), mimeFor("csv")); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const sourceKind = definition.source.kind;
   const visibleError = error ?? resolved.error;
   return <section className="bifrost-pivot-pane" aria-label="Pivot panel">
+    {dialogs}
     <header><h2>Pivot</h2><label>Table <select aria-label="Pivot table" value={active?.source.table ?? definition.source.table} onChange={(event) => chooseTable(event.target.value)}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{humanizeTableName(table.graphQlName)}</option>)}</select></label>
       <label>Source <select aria-label="Pivot source kind" value={sourceKind} onChange={(event) => update({ source: { ...definition.source, kind: event.target.value as "table" | "saved-query" } })}><option value="table">Table</option><option value="saved-query">Saved query</option></select></label>
       {sourceKind === "saved-query" && <label>Saved query <select aria-label="Pivot saved query" value={definition.source.savedQueryRef ?? ""} onChange={(event) => update({ source: { ...definition.source, savedQueryRef: event.target.value } })}><option value="">Choose a saved query</option>{savedQueries.map(({ object }) => <option value={object.id} key={object.id}>{object.name}</option>)}</select></label>}
       <button type="button" aria-label="Refresh pivot data" title="Re-run the pivot over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button></header>
-    <p className="bifrost-pivot-field-list" aria-label="Pivot fields">Drag a schema field into a well: {fields.map((field) => <button key={field.graphQlName} type="button" draggable onDragStart={(event) => event.dataTransfer.setData("text/plain", field.graphQlName)}>{field.graphQlName}</button>)}</p>
+    <p className="bifrost-pivot-field-list" aria-label="Pivot fields">Choose fields in Rows, Columns and Values below, or drag one of these onto them: {fields.map((field) => <button key={field.graphQlName} type="button" draggable onDragStart={(event) => event.dataTransfer.setData("text/plain", field.graphQlName)}>{field.graphQlName}</button>)}</p>
     <div className="bifrost-pivot-wells"><RowsWell fields={fields} values={definition.rowKeys} onAdd={addRow} onRemove={removeRow} /><FieldWell label="Columns" fields={fields} value={definition.pivotColumn} onChange={(pivotColumn) => update({ pivotColumn, rowKeys: definition.rowKeys.filter((key) => key !== pivotColumn) })} /><ValueWell fields={fields} value={definition.valueColumn} aggregate={definition.aggregate} onColumn={(valueColumn) => update({ valueColumn })} onAggregate={(aggregate) => update({ aggregate })} /></div>
-    <div className="bifrost-pivot-save"><label>Pivot name <input aria-label="Pivot name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save pivot</button><label>Open saved pivot <select aria-label="Open saved pivot" defaultValue="" onChange={(event) => load(event.target.value)}><option value="">Open a saved pivot</option>{saved.filter((item) => openPivot(item) !== null).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{result && <button type="button" onClick={() => void exportMatrix()}>Export CSV</button>}</div>
-    {visibleError && <p role="alert">{visibleError.includes("distinct values") ? `${visibleError} Add a filter or choose a lower-cardinality column.` : visibleError}</p>}
+    <div className="bifrost-pivot-save"><label>Pivot name <input aria-label="Pivot name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save pivot</button>{activePivot && <button type="button" onClick={() => void remove()}>Delete pivot</button>}<label>Open saved pivot <select aria-label="Open saved pivot" value="" onChange={(event) => load(event.target.value)}><option value="">Open a saved pivot</option>{saved.filter((item) => openPivot(item) !== null).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{result && <button type="button" onClick={() => void exportMatrix()}>Export CSV</button>}</div>
+    {status && <p role="status">{status}</p>}
+    {/* Shown as the server words it: its too-many-columns message already says
+        to add a filter or pick a lower-cardinality column, and appending the
+        same advice printed it twice (UI-043). */}
+    {visibleError && <p role="alert">{visibleError}</p>}
     {!visibleError && !ready && <p>Choose rows, a pivot column, and a value to preview a server pivot.</p>}
     {result && <PivotGrid result={result} measure={definition.aggregate === "count" ? null : fields.find((field) => field.graphQlName === definition.valueColumn) ?? null} />}
   </section>;

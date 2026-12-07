@@ -72,19 +72,31 @@ export function testDbName(purpose) {
   return `bft_${t}_${host}_${process.pid}_${(seq++ & 0xffff).toString(16).padStart(4, '0')}_${p}`;
 }
 
+// The `docker` arguments that run an engine's own client inside its container.
+// Every client is told the bytes are UTF-8: node writes stdin as UTF-8, and a
+// client left to its own default reads them in that. The mysql client's latin1
+// default double-encoded every non-ASCII seed value ("Søren" stored as
+// "SÃ¸ren"); sqlcmd and psql follow the container's locale, which an image
+// need not set.
+export function sqlClientArgs(engine, {db} = {}) {
+  const e = ENGINES[engine];
+  if (engine === 'sqlserver') {
+    return ['exec', '-i', e.container, '/opt/mssql-tools18/bin/sqlcmd', '-S', 'localhost', '-U', e.user, '-P', e.password,
+      '-C', '-b', '-I', '-h', '-1', '-W', '-s', '\t', '-f', '65001', ...(db ? ['-d', db] : []), '-i', '/dev/stdin'];
+  }
+  if (engine === 'postgres') {
+    return ['exec', '-i', '-e', 'PGCLIENTENCODING=UTF8', e.container, 'psql', '-U', e.user, '-v', 'ON_ERROR_STOP=1', '-qtAX', '-F', '\t', ...(db ? ['-d', db] : [])];
+  }
+  if (engine === 'mysql') {
+    return ['exec', '-i', '-e', `MYSQL_PWD=${e.password}`, e.container, 'mysql', '--default-character-set=utf8mb4', '-u', e.user, '-N', '-B', ...(db ? [db] : [])];
+  }
+  throw new Error(`runSql: unknown engine ${engine}`);
+}
+
 // Run SQL inside the engine's container (its own client, no driver needed on
 // the host). Throws with the client's output on failure.
 export function runSql(engine, sql, {db} = {}) {
-  const e = ENGINES[engine];
-  let args;
-  if (engine === 'sqlserver') {
-    args = ['exec', '-i', e.container, '/opt/mssql-tools18/bin/sqlcmd', '-S', 'localhost', '-U', e.user, '-P', e.password,
-      '-C', '-b', '-I', '-h', '-1', '-W', '-s', '\t', ...(db ? ['-d', db] : []), '-i', '/dev/stdin'];
-  } else if (engine === 'postgres') {
-    args = ['exec', '-i', e.container, 'psql', '-U', e.user, '-v', 'ON_ERROR_STOP=1', '-qtAX', '-F', '\t', ...(db ? ['-d', db] : [])];
-  } else if (engine === 'mysql') {
-    args = ['exec', '-i', '-e', `MYSQL_PWD=${e.password}`, e.container, 'mysql', '-u', e.user, '-N', '-B', ...(db ? [db] : [])];
-  } else throw new Error(`runSql: unknown engine ${engine}`);
+  const args = sqlClientArgs(engine, {db});
   const r = spawnSync('docker', args, {input: sql, encoding: 'utf8', maxBuffer: 64 << 20});
   if (r.status !== 0) throw new Error(`${engine} SQL failed (exit ${r.status}):\n${(r.stdout || '').slice(-2000)}\n${(r.stderr || '').slice(-2000)}`);
   return r.stdout;

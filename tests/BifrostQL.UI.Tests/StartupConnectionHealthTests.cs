@@ -12,8 +12,8 @@ namespace BifrostQL.UI.Tests;
 /// <c>bifrostui "&lt;connection&gt;"</c> binds the server at startup, but a fresh window
 /// opened on the welcome screen: <c>/api/health</c> said only <c>connected</c>, which is
 /// also true after any connect a previous window made, so the SPA could not tell the
-/// command-line connection apart. Health now names it (<c>startupConnection</c>) with the
-/// database name for the header, never the string itself.
+/// command-line connection apart. Health now names it (<c>startupConnection</c>). The active
+/// connection's database name rides beside it for the header, never the string itself.
 /// </summary>
 public sealed class StartupConnectionHealthTests : IAsyncLifetime
 {
@@ -82,7 +82,29 @@ public sealed class StartupConnectionHealthTests : IAsyncLifetime
 
         health.GetProperty("connected").GetBoolean().Should().BeTrue();
         health.GetProperty("startupConnection").GetBoolean().Should().BeFalse();
-        health.GetProperty("database").ValueKind.Should().Be(JsonValueKind.Null);
+        // UI-030: the name follows the active connection, not the startup flag.
+        health.GetProperty("database").GetString().Should().Be("hartwell");
+    }
+
+    /// <summary>
+    /// UI-030: a connection made from the UI (a SQLite file, a vault server) reported
+    /// <c>"database": null</c> beside <c>connected: true</c>, because the name was filled only
+    /// for the command-line connection. It names the active database, never the string.
+    /// </summary>
+    [Theory]
+    [InlineData("Data Source=/home/u/quickstart/northwind.db;Pooling=False", BifrostDbProvider.Sqlite, "northwind.db")]
+    [InlineData("Host=h;Database=crm;Username=u;Password=s3cret-pw", BifrostDbProvider.PostgreSql, "crm")]
+    public async Task AConnectionMadeInTheUi_ReportsItsDatabaseName(string connectionString, BifrostDbProvider provider, string database)
+    {
+        var services = new ServiceCollection().BuildServiceProvider();
+        await _state.ActivateAsync(services, new ActiveConnection(connectionString, provider), profileSchema: null, CancellationToken.None);
+
+        var (health, text) = await Health();
+
+        health.GetProperty("connected").GetBoolean().Should().BeTrue();
+        health.GetProperty("startupConnection").GetBoolean().Should().BeFalse();
+        health.GetProperty("database").GetString().Should().Be(database);
+        text.Should().NotContain("s3cret-pw").And.NotContain("/home/u");
     }
 
     [Theory]

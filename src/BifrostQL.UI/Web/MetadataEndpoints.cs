@@ -76,10 +76,12 @@ namespace BifrostQL.UI.Web
                     connected = active is not null,
                     provider = active?.Provider.ToString().ToLowerInvariant(),
                     // The command-line connection: the SPA opens a fresh window on it
-                    // instead of the welcome screen. Only the database name crosses,
-                    // never the string (it can carry a password).
+                    // instead of the welcome screen.
                     startupConnection = startup,
-                    database = startup ? DatabaseNameOf(active!) : null,
+                    // The active connection's database, however it was made (a vault
+                    // server, a SQLite file, the command line). Only the name crosses,
+                    // never the string (it can carry a password).
+                    database = active is null ? null : DatabaseNameOf(active),
                     version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
                 });
             });

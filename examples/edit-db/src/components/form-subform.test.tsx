@@ -4,6 +4,11 @@ import '@testing-library/jest-dom/vitest';
 import { createElement, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
+import type { SchemaContextValue } from '../types/schema';
+
+// The editor's schema context; the default (no provider) unless a fact sets one.
+const schemaMock = vi.hoisted(() => ({ value: { loading: true, error: null, data: [], findTable: () => undefined } as unknown }));
+vi.mock('../hooks/useSchema', () => ({ useSchema: () => schemaMock.value }));
 import { FormSubformPanel } from './form-subform';
 import type { Column, Table } from '../types/schema';
 import type { FormSubform } from '../lib/form-definition';
@@ -39,6 +44,26 @@ describe('FormSubformPanel', () => {
     const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(5000);
     expect(await screen.findByText(money)).toBeInTheDocument();
     expect(screen.queryByText('5000.0000')).not.toBeInTheDocument();
+  });
+
+  // The desktop film's order form listed each line's product as its key ("9").
+  it('shows a foreign-key column by its linked row\'s label, as the grid does', async () => {
+    const products = { ...table('product', [column('product_id', { isPrimaryKey: true }), column('name', { paramType: 'String', dbType: 'nvarchar' })], ['product_id']), labelColumn: 'name' };
+    const lines = {
+      ...table('order_lines', [...child.columns, column('product_id')], child.primaryKeys),
+      singleJoins: [{ name: 'product', fieldName: 'product', sourceColumnNames: ['product_id'], destinationTable: 'product', destinationColumnNames: ['product_id'] }],
+    };
+    schemaMock.value = { loading: false, error: null, data: [products, lines], findTable: (n: string) => [products, lines].find((x) => x.name === n) } as SchemaContextValue;
+    const query = vi.fn(async () => ({ order_lines: { data: [{ tenant_id: 7, order_id: 42, line_no: 1, qty: 3, product_id: 9, product: { id: 9, label: 'Drip irrigation kit' } }] } }));
+    try {
+      render(createElement(FormSubformPanel, { parent, child: lines, subform, row: { tenant_id: 7, order_id: 42 } }), { wrapper: wrapper({ query: query as GraphQLFetcher['query'] }) });
+      expect(await screen.findByText('Drip irrigation kit')).toBeInTheDocument();
+      expect(screen.queryByText('9')).not.toBeInTheDocument();
+      // The read selects the linked row the way the grid does.
+      expect((query.mock.calls[0] as unknown[])[0]).toMatch(/product_id product \{ id: product_id label: name \}/);
+    } finally {
+      schemaMock.value = { loading: true, error: null, data: [], findTable: () => undefined };
+    }
   });
 
   it('creates and edits child rows through FormRunnerView with every composite FK prefilled and hidden', async () => {

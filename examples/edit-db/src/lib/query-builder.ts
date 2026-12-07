@@ -753,34 +753,45 @@ function buildDataColumns(table: Table, schema: SchemaContextValue, tableSchema:
         .map((x: ColumnWithJoin) => {
             if (x?.joinTable) {
                 emittedJoinSources.add(x.name);
-                const joinSchema = schema.findTable(x.joinTable.destinationTable);
-                const destPks = joinSchema?.primaryKeys?.length
-                    ? joinSchema.primaryKeys
-                    : x.joinTable.destinationColumnNames;
-                const labelCol = x.joinLabelColumn ?? 'id';
-                const labelField = labelCol && !destPks.includes(labelCol)
-                    ? ` label: ${labelCol}`
-                    : '';
-                // Select by the RELATIONSHIP field, falling back to the destination
-                // table name when the server sent no alias. A table with two foreign
-                // keys to the same target has one field per key (billing_address,
-                // shipping_address) and none named for the table, so asking by table
-                // name fails the whole grid query with "Cannot query field
-                // 'addresses' on type 'orders'". Same fallback the multi-join
-                // selection already uses.
-                const joinField = x.joinTable.fieldName ?? x.joinTable.destinationTable;
-                if (destPks.length === 1) {
-                    // Single-PK destination — keep the legacy `id: <destCol>` alias
-                    // so cell renderers can read `joined.id` without composite awareness.
-                    return `${x.name} ${joinField} { id: ${destPks[0]}${labelField} }`;
-                }
-                // Composite-PK destination — emit every PK column verbatim so callers
-                // can recompose a composite route via rowIdOf.
-                return `${x.name} ${joinField} { ${destPks.join(' ')}${labelField} }`;
+                return `${x.name} ${singleJoinSelection(x.joinTable, schema.findTable(x.joinTable.destinationTable))}`;
             }
             return x.name;
         })
         .join(' ');
+}
+
+/**
+ * The nested block that brings a foreign key's linked row into a row read, as
+ * the grid selects it and as row-label.ts's joinedRowLabel reads it: the linked
+ * key (`id: <col>` for a single-column key, every key column verbatim for a
+ * composite one) and its label column as `label` when that is not a key column.
+ * Every surface that shows a foreign key by its label (the grid, the form
+ * runner's subforms) selects through here.
+ */
+export function singleJoinSelection(join: Join, joinSchema: Table | undefined): string {
+    const destPks = joinSchema?.primaryKeys?.length
+        ? joinSchema.primaryKeys
+        : join.destinationColumnNames;
+    const labelCol = (joinSchema && labelColumnOf(joinSchema)) || 'id';
+    const labelField = labelCol && !destPks.includes(labelCol)
+        ? ` label: ${labelCol}`
+        : '';
+    // Select by the RELATIONSHIP field, falling back to the destination
+    // table name when the server sent no alias. A table with two foreign
+    // keys to the same target has one field per key (billing_address,
+    // shipping_address) and none named for the table, so asking by table
+    // name fails the whole grid query with "Cannot query field
+    // 'addresses' on type 'orders'". Same fallback the multi-join
+    // selection already uses.
+    const joinField = join.fieldName ?? join.destinationTable;
+    if (destPks.length === 1) {
+        // Single-PK destination — keep the legacy `id: <destCol>` alias
+        // so cell renderers can read `joined.id` without composite awareness.
+        return `${joinField} { id: ${destPks[0]}${labelField} }`;
+    }
+    // Composite-PK destination — emit every PK column verbatim so callers
+    // can recompose a composite route via rowIdOf.
+    return `${joinField} { ${destPks.join(' ')}${labelField} }`;
 }
 
 /**

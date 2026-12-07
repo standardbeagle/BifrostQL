@@ -6,7 +6,10 @@ import { useDeleteMutation } from '../hooks/useDeleteMutation';
 import type { Join, Table } from '../types/schema';
 import type { FormDefinition, FormSubform } from '../lib/form-definition';
 import { childFilterPlan, childPrefill } from '../lib/form-subform';
-import { assertGraphQlName } from '../lib/query-builder';
+import { assertGraphQlName, singleJoinSelection } from '../lib/query-builder';
+import { isComposite, isFkMember } from '../lib/fk';
+import { joinedRowLabel } from '../lib/row-label';
+import { useSchema } from '../hooks/useSchema';
 import { pkFilterFor, rowIdOf } from '../lib/row-id';
 import { formatColumnValue } from '../lib/format-value';
 import { FormRunnerView } from './form-runner';
@@ -42,7 +45,26 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const join = useMemo<Join>(() => ({ name: subform.relationship, fieldName: subform.relationship, sourceColumnNames: subform.parentColumns, destinationTable: child.name, destinationColumnNames: subform.childColumns }), [subform, child.name]);
   const plan = useMemo(() => childFilterPlan(parent, child, join, row), [parent, child, join, row]);
-  const fields = useMemo(() => child.columns.map((c) => { assertGraphQlName(c.name, 'form subform field'); return c.name; }), [child]);
+  const schema = useSchema();
+  // A child column that is a single-column foreign key shows its linked row's
+  // label, as the grid's FK cell does: the row read brings the linked row in
+  // through the grid's own selection (singleJoinSelection).
+  const fkByColumn = useMemo(() => new Map(child.columns.flatMap((c) => {
+    const fk = (child.singleJoins ?? []).find((j) => !isComposite(j) && isFkMember(j, c.name));
+    const linked = fk && schema.findTable(fk.destinationTable);
+    // A linked table the schema does not know has no label to select.
+    return fk && linked ? [[c.name, { join: fk, table: linked }] as const] : [];
+  })), [child, schema]);
+  const fields = useMemo(() => child.columns.map((c) => {
+    assertGraphQlName(c.name, 'form subform field');
+    const fk = fkByColumn.get(c.name);
+    return fk ? `${c.name} ${singleJoinSelection(fk.join, fk.table)}` : c.name;
+  }), [child, fkByColumn]);
+  const cellText = (r: Record<string, unknown>, c: Table['columns'][number]) => {
+    const fk = fkByColumn.get(c.name);
+    const label = fk ? joinedRowLabel(r[fk.join.fieldName ?? fk.join.destinationTable] as Record<string, unknown> | undefined, fk.table) : '';
+    return label || formatColumnValue(r[c.name], c);
+  };
   const query = useMemo(() => {
     if (!plan) return null;
     assertGraphQlName(child.name, 'form subform table');
@@ -83,6 +105,7 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
       <FormRunnerView
         key={activeForm.kind === 'create' ? 'create' : rowIdOf(activeForm.row!, child, activeForm.index ?? 0)}
         table={child}
+        schema={schema}
         definition={definition}
         hiddenFields={subform.childColumns}
         scope={plan}
@@ -92,8 +115,8 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
         onClose={() => { void closeChildForm(); }}
       />
     </div> : rows.length === 0 ? <p className={classes.notice}>No related records.</p> : subform.mode === 'grid' ? (
-      <table className={classes.table}><thead><tr>{child.columns.map((c) => <th key={c.name} className={classes.cell}>{c.label}</th>)}<th /></tr></thead><tbody>{rows.map((r, index) => <tr key={rowIdOf(r, child, index)}>{child.columns.map((c) => <td key={c.name} className={classes.cell}>{formatColumnValue(r[c.name], c)}</td>)}<td><button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></td></tr>)}</tbody></table>
-    ) : <div>{rows.map((r, index) => <article key={rowIdOf(r, child, index)} className={classes.card}>{child.columns.map((c) => <div key={c.name}><strong>{c.label}: </strong>{formatColumnValue(r[c.name], c)}</div>)}<button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></article>)}</div>}
+      <table className={classes.table}><thead><tr>{child.columns.map((c) => <th key={c.name} className={classes.cell}>{c.label}</th>)}<th /></tr></thead><tbody>{rows.map((r, index) => <tr key={rowIdOf(r, child, index)}>{child.columns.map((c) => <td key={c.name} className={classes.cell}>{cellText(r, c)}</td>)}<td><button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></td></tr>)}</tbody></table>
+    ) : <div>{rows.map((r, index) => <article key={rowIdOf(r, child, index)} className={classes.card}>{child.columns.map((c) => <div key={c.name}><strong>{c.label}: </strong>{cellText(r, c)}</div>)}<button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></article>)}</div>}
     <ConfirmDialog
       open={pendingDelete !== null}
       onOpenChange={(open) => { if (!open) setPendingDelete(null); }}

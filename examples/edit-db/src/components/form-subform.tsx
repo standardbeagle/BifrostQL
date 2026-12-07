@@ -27,7 +27,8 @@ function childFormDefinition(child: Table): FormDefinition {
       label: column.label,
       control: column.paramType.startsWith('Boolean') ? 'checkbox' : column.paramType.startsWith('Int') || column.paramType.startsWith('Float') || column.paramType.startsWith('Decimal') ? 'number' : 'text',
       readOnly: column.isReadOnly || column.isIdentity,
-      required: !column.isNullable,
+      // The runner adds the schema rule (isFieldRequired, insert vs update).
+      required: column.required === true,
       include: true,
     })),
   };

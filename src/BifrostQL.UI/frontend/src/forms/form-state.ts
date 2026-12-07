@@ -89,7 +89,8 @@ export function inferControlType(col: BuilderColumn): FormControlType {
 /**
  * Generates a form from a table's columns. Every column becomes an included
  * field in schema order; the control is inferred from the type, primary keys
- * are read-only, and NOT NULL columns are marked required.
+ * are read-only, and columns an insert must fill (NOT NULL with no DEFAULT)
+ * are marked required.
  */
 export function buildFormFromTable(schema: BuilderSchema, qualified: string): FormDefinition {
   const cols = schema.columns.filter((c) => c.table === qualified);
@@ -99,7 +100,8 @@ export function buildFormFromTable(schema: BuilderSchema, qualified: string): Fo
     label: columnLabel({ dbName: c.name, metadata: c.label ? [{ key: "label", value: c.label }] : null }),
     control: inferControlType(c),
     readOnly: c.isPrimaryKey,
-    required: !c.nullable && !c.isPrimaryKey,
+    // A NOT NULL column the database fills (DEFAULT, identity) is not required.
+    required: (c.required ?? !c.nullable) && !c.isPrimaryKey,
     include: true,
   }));
 

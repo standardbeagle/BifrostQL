@@ -36,7 +36,8 @@ public sealed class BuilderSchemaProjectionTests : IDisposable
     {
         var ddl = new[]
         {
-            "CREATE TABLE parent (tenant_id INTEGER NOT NULL, id INTEGER NOT NULL, name TEXT, PRIMARY KEY (tenant_id, id))",
+            "CREATE TABLE parent (tenant_id INTEGER NOT NULL, id INTEGER NOT NULL, name TEXT, " +
+            "status TEXT NOT NULL DEFAULT 'open', code TEXT NOT NULL, PRIMARY KEY (tenant_id, id))",
             "CREATE TABLE child (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, " +
             "FOREIGN KEY (tenant_id, parent_id) REFERENCES parent(tenant_id, id))",
         };
@@ -74,6 +75,24 @@ public sealed class BuilderSchemaProjectionTests : IDisposable
 
         // child.id is the primary key.
         dto.Columns.Should().ContainSingle(c => c.Table == childQ && c.Name == "id" && c.IsPrimaryKey);
+    }
+
+    // UI-002/UI-008 sibling: the form builder marked every NOT NULL column
+    // required, a DEFAULT included, so a generated Run form demanded a value
+    // the table supplies. Required is the editor's _dbSchema rule.
+    [Fact]
+    public async Task Project_ColumnRequired_IsFalseForANotNullColumnWithADefault()
+    {
+        var model = await SeedAndLoadAsync();
+
+        var dto = BuilderSchemaProjection.Project(model);
+
+        var parentQ = dto.Tables.Single(t => t.Name == "parent").Qualified;
+        var cols = dto.Columns.Where(c => c.Table == parentQ).ToDictionary(c => c.Name);
+        cols["status"].Nullable.Should().BeFalse();
+        cols["status"].Required.Should().BeFalse("its DEFAULT fills an insert that omits it");
+        cols["code"].Required.Should().BeTrue("NOT NULL with no DEFAULT must be given");
+        cols["name"].Required.Should().BeFalse();
     }
 
     [Fact]

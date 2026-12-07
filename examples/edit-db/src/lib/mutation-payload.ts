@@ -38,6 +38,29 @@ export interface ColumnJoin {
 }
 
 /**
+ * A NOT NULL column the database fills when an insert omits it: a DEFAULT, an
+ * identity, a computed or auto-populated value. The server says so by
+ * publishing `required: false` on a NOT NULL column. An insert form leaves
+ * such a column out until the user gives it a value, so the column's DEFAULT
+ * wins over any value the form would have to guess (an unchecked box is not
+ * the `DEFAULT TRUE` the table declares).
+ */
+export function dbSuppliesInsertValue(column: Column): boolean {
+    return !column.isNullable && column.required === false;
+}
+
+/**
+ * Whether a form must refuse to save this field blank. An insert may leave a
+ * column the database fills ({@link dbSuppliesInsertValue}) blank; an update
+ * may not blank any NOT NULL column. The `required` metadata key makes any
+ * column required. Every form (record dialog, form runner, subform) asks here.
+ */
+export function isFieldRequired(column: Column, isInsert: boolean): boolean {
+    if (column.required === true) return true;
+    return !column.isNullable && !(isInsert && dbSuppliesInsertValue(column));
+}
+
+/**
  * Coerces a form/grid detail object into a wire-ready mutation payload: numeric
  * columns become numbers, BigInt/Decimal stay strings (precision beyond 2^53),
  * booleans and JSON columns get their scalar shapes, empty values follow the
@@ -59,6 +82,12 @@ export function coerceDetail(
         // update to clear it, omit on insert so the DB default applies.
         if (coerced[col.name] === null) {
             coerced[col.name] = isInsert ? undefined : null;
+            continue;
+        }
+        // A blank field over a column the database fills: leave it out of the
+        // insert so the column's DEFAULT applies rather than ''.
+        if (isInsert && coerced[col.name] === '' && dbSuppliesInsertValue(col)) {
+            coerced[col.name] = undefined;
             continue;
         }
         if (isPlainNumeric(col.paramType)) {
@@ -83,14 +112,18 @@ export function coerceDetail(
         if (isBooleanScalar(col.paramType)) {
             const v = coerced[col.name];
             // Nullable booleans keep NULL rather than coercing an unset value to
-            // false. On insert an unset value is omitted so the DB default applies.
-            // An untouched non-nullable checkbox is false. Any other value takes
-            // the shared Boolean reading, which refuses 'no' rather than writing
-            // its truthiness (`!!'false'` is true).
-            if (col.isNullable && (v === null || v === undefined)) {
-                coerced[col.name] = isInsert ? undefined : null;
+            // false. On insert an unset value is omitted so the DB default applies,
+            // for a NOT NULL column with a DEFAULT too (writing false over
+            // `DEFAULT TRUE` was UI-002). Only a NOT NULL column with no default
+            // reads an untouched checkbox as the false it shows. Any other value
+            // takes the shared Boolean reading, which refuses 'no' rather than
+            // writing its truthiness (`!!'false'` is true).
+            if (v === null || v === undefined) {
+                coerced[col.name] = isInsert
+                    ? (col.isNullable || dbSuppliesInsertValue(col) ? undefined : false)
+                    : (col.isNullable ? null : false);
             } else {
-                coerced[col.name] = v === null || v === undefined ? false : coerceForGql(v, col.paramType);
+                coerced[col.name] = coerceForGql(v, col.paramType);
             }
         }
         if (isJsonColumn(col)) {

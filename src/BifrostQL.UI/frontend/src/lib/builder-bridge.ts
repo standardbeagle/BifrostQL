@@ -38,6 +38,11 @@ export interface BuilderColumn {
   isPrimaryKey: boolean;
   /** The column's `label` metadata, or null/absent when it has none. */
   label?: string | null;
+  /**
+   * Whether an insert must carry a value: false for a NOT NULL column the
+   * database fills (a DEFAULT, identity, computed). Absent from older hosts.
+   */
+  required?: boolean;
 }
 
 export interface BuilderRelationship {

@@ -33,6 +33,7 @@ import {
 } from '../lib/row-id';
 import { assertGraphQlName, buildSingleRowQuery } from '../lib/query-builder';
 import { validateFieldValue } from '../lib/field-validation';
+import { dbSuppliesInsertValue, isFieldRequired } from '../lib/mutation-payload';
 import { isDateColumn, toDateInputValue } from '../lib/date-input';
 import { isExactScalar, isIntegerScalar } from '../lib/scalar-types';
 import { fkDestinationColumnFor, isComposite, isFkMember } from '../lib/fk';
@@ -442,7 +443,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     const errs: Record<string, string> = {};
     for (const b of bound) {
       if (!isEditable(b)) continue;
-      const required = b.field.required || !b.column.isNullable;
+      const required = b.field.required || isFieldRequired(b.column, isNew);
       const msg = validateFieldValue(b.column, draft[b.column.name], required);
       if (msg) errs[b.column.name] = msg;
     }
@@ -552,14 +553,17 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
               const editable = isEditable(b);
               const value = draft[b.column.name];
               const err = fieldErrors[b.column.name];
-              const required = b.field.required || !b.column.isNullable;
+              const required = b.field.required || isFieldRequired(b.column, isNew);
+              // A new record leaves a column the database fills out of the
+              // insert until it is given a value, so its DEFAULT applies.
+              const dbDefault = isNew && dbSuppliesInsertValue(b.column) && (value === null || value === undefined || value === '');
               return (
                 <label key={b.column.name} className={classes.field}>
                   <span className={classes.label}>
                     {b.field.label}
                     {required && <span className={classes.req}> *</span>}
                   </span>
-                  {renderControl(b, value, editable, required, setField, schema)}
+                  {renderControl(b, value, editable, required, setField, schema, dbDefault)}
                   {err && <span role="alert" className={classes.fieldError}>{err}</span>}
                 </label>
               );
@@ -601,6 +605,7 @@ function renderControl(
   required: boolean,
   setField: (name: string, value: unknown) => void,
   schema?: SchemaContextValue,
+  dbDefault = false,
 ): React.ReactNode {
   const name = b.column.name;
   const render = controlRender(b.control);
@@ -616,6 +621,10 @@ function renderControl(
       <input
         {...common}
         type="checkbox"
+        // Untouched over a DEFAULT: neither checked nor unchecked, since the
+        // database decides. The first click gives it a value.
+        ref={(el) => { if (el) el.indeterminate = dbDefault; }}
+        title={dbDefault ? 'Database default' : undefined}
         checked={!!toInputValue('checkbox', b.column, value)}
         onChange={(e) => setField(name, e.target.checked)}
       />
@@ -659,6 +668,7 @@ function renderControl(
       {...common}
       type={render.type}
       required={required}
+      placeholder={dbDefault ? 'Database default' : undefined}
       value={String(toInputValue(b.control, b.column, value))}
       onChange={(e) => setField(name, e.target.value)}
     />

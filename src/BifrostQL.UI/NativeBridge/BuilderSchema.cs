@@ -1,4 +1,5 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Validation;
 
 namespace BifrostQL.UI.NativeBridge
 {
@@ -10,9 +11,13 @@ namespace BifrostQL.UI.NativeBridge
     /// <summary>A column available to the visual query builder; <c>GraphQlName</c> is its
     /// GraphQL field name. <c>Label</c> is the column's <c>label</c> metadata
     /// (<see cref="MetadataKeys.Ui.Label"/>), or null when it has none: the form builder
-    /// names a field by it, as the editor grid does.</summary>
+    /// names a field by it, as the editor grid does. <c>Required</c> is the editor's
+    /// <c>_dbSchema</c> <c>required</c> (<see cref="ValidationRules.Required"/>): false for a
+    /// NOT NULL column the database fills on insert (a DEFAULT, identity, computed), so a
+    /// generated form does not demand a value the table supplies.</summary>
     public sealed record BuilderColumnInfo(
-        string Table, string Name, string GraphQlName, string Type, bool Nullable, bool IsPrimaryKey, string? Label);
+        string Table, string Name, string GraphQlName, string Type, bool Nullable, bool IsPrimaryKey, string? Label,
+        bool Required = false);
 
     /// <summary>An FK relationship between two tables. Column lists are parallel
     /// (left[i] references right[i]) so composite foreign keys carry every pair.</summary>
@@ -59,7 +64,8 @@ namespace BifrostQL.UI.NativeBridge
             var columns = model.Tables
                 .SelectMany(t => t.Columns.Select(c => new BuilderColumnInfo(
                     Qualified(t), c.DbName, c.GraphQlName, c.DataType, c.IsNullable, c.IsPrimaryKey,
-                    LabelOf(c.GetMetadataValue(MetadataKeys.Ui.Label)))))
+                    LabelOf(c.GetMetadataValue(MetadataKeys.Ui.Label)),
+                    ValidationRules.ForColumn(c).Required)))
                 .ToList();
 
             // SingleLinks are the child->parent FK edges and are composite-safe via

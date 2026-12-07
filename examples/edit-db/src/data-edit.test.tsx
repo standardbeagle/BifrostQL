@@ -1092,3 +1092,68 @@ describe('DataEditDialog title', () => {
     expect(await screen.findByRole('dialog', { name: 'New row in Customers' })).toBeInTheDocument();
   });
 });
+
+describe('DataEditDialog insert leaves database defaults to the database', () => {
+  // The Radix checkbox a NOT NULL boolean renders measures itself; jsdom has no
+  // ResizeObserver.
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
+  const column = (name: string, over: Record<string, unknown> = {}) => ({
+    dbName: name, graphQlName: name, name, label: name,
+    paramType: 'String!', dbType: 'nvarchar',
+    isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {},
+    required: true,
+    ...over,
+  });
+
+  function renderAdd(columns: ReturnType<typeof column>[]) {
+    const table = {
+      name: 'customers', graphQlName: 'customers', dbName: 'customers', label: 'Customer', labelColumn: 'name',
+      primaryKeys: ['id'], singleJoins: [], multiJoins: [],
+      columns: [column('id', { paramType: 'Int!', dbType: 'int', isPrimaryKey: true, isIdentity: true, required: false }), ...columns],
+    };
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    fetcherQuery.mockReset();
+    fetcherQuery.mockResolvedValue({ customers: 1 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="customers" editId="" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+  }
+
+  async function insertDetail(): Promise<Record<string, unknown>> {
+    await waitFor(() => expect(fetcherQuery.mock.calls.some(([q]) => String(q).includes('insertSingle'))).toBe(true));
+    const call = fetcherQuery.mock.calls.find(([q]) => String(q).includes('insertSingle'))!;
+    return (call[1] as { detail: Record<string, unknown> }).detail;
+  }
+
+  // UI-002: Postgres customers.is_active BOOLEAN NOT NULL DEFAULT TRUE; an Add
+  // with only name filled stored false.
+  it('omits an untouched NOT NULL boolean with a DEFAULT from the insert', async () => {
+    renderAdd([column('name'), column('is_active', { paramType: 'Boolean!', dbType: 'boolean', required: false })]);
+    fireEvent.change(document.getElementById('name')!, { target: { value: 'Ada' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    const detail = await insertDetail();
+    expect(detail.name).toBe('Ada');
+    // What travels: JSON drops an undefined member, so the column is absent.
+    expect(JSON.parse(JSON.stringify(detail))).not.toHaveProperty('is_active');
+    // The field says what will happen instead of showing an unchecked box.
+    expect(document.getElementById('is_active')!.textContent).toMatch(/database default/i);
+  });
+
+  // UI-008: created_at TEXT NOT NULL DEFAULT (datetime('now')) was marked
+  // required, so an Add could not be saved without inventing a timestamp.
+  it('does not require a NOT NULL column with a DEFAULT and leaves it out', async () => {
+    renderAdd([column('name'), column('created_at', { required: false })]);
+    const label = screen.getAllByTestId('mock-label').find((l) => l.getAttribute('for') === 'created_at')!;
+    expect(label.textContent).toBe('created_at');
+    expect((document.getElementById('created_at') as HTMLInputElement).placeholder).toBe('Database default');
+    fireEvent.change(document.getElementById('name')!, { target: { value: 'Ada' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    const detail = await insertDetail();
+    expect(JSON.parse(JSON.stringify(detail))).not.toHaveProperty('created_at');
+  });
+});

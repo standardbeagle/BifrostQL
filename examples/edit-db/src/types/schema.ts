@@ -57,6 +57,13 @@ export interface Column {
   isIdentity: boolean;
   /** Whether this column allows NULL values */
   isNullable: boolean;
+  /**
+   * The server's insert rule: true when an insert must carry a value (NOT NULL
+   * with no DEFAULT, identity, computed or auto-populated source, or the
+   * `required` metadata key). False for a NOT NULL column the database fills
+   * when the insert omits it. Absent from servers that predate the field.
+   */
+  required?: boolean;
   /** Whether this column is read-only (e.g., computed columns) */
   isReadOnly: boolean;
   /** Custom metadata for the column */

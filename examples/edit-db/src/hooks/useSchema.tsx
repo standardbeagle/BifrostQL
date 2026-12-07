@@ -16,6 +16,7 @@ interface DbColumnItem {
     isPrimaryKey: boolean;
     isIdentity: boolean;
     isNullable: boolean;
+    required?: boolean;
     isReadOnly: boolean;
     metadata: MetadataItem[];
     isLargeValue?: boolean;

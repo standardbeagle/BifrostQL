@@ -106,6 +106,18 @@ describe("buildFormFromTable", () => {
     expect(def.fields.find((f) => f.column === "is_active")!.control).toBe("checkbox");
   });
 
+  // UI-002/UI-008 sibling: a generated form marked a NOT NULL column with a
+  // DEFAULT required, so Run form demanded created_at / is_active on New.
+  it("does not mark a NOT NULL column the database fills required", () => {
+    const withDefault: BuilderSchema = {
+      ...schema,
+      columns: schema.columns.map((c) =>
+        c.table === "dbo.users" && c.name === "full_name" ? { ...c, nullable: false, required: false } : c),
+    };
+    const def = buildFormFromTable(withDefault, "dbo.users");
+    expect(def.fields.find((f) => f.column === "full_name")!.required).toBe(false);
+  });
+
   it("returns no fields for an unknown table", () => {
     expect(buildFormFromTable(schema, "dbo.missing").fields).toEqual([]);
   });

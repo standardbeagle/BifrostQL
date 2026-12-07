@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildBulkUpdatePayloads, buildStagedUpdatePayloads, coerceDetail, coerceNumericValue, offersExplicitNull, restoreBlankNulls } from './mutation-payload';
+import { buildBulkUpdatePayloads, buildStagedUpdatePayloads, coerceDetail, coerceNumericValue, isFieldRequired, offersExplicitNull, restoreBlankNulls } from './mutation-payload';
 import type { Column } from '../types/schema';
 
 function col(name: string, paramType: string, opts: Partial<Column> = {}): Column {
@@ -138,6 +138,26 @@ describe('restoreBlankNulls', () => {
     });
 });
 
+// UI-008: the Add dialog marked created_at / is_active required because they
+// are NOT NULL, though the database fills them.
+describe('isFieldRequired', () => {
+    it('lets an insert leave a NOT NULL column with a DEFAULT blank, never an update', () => {
+        const defaulted = col('created_at', 'String!', { required: false });
+        expect(isFieldRequired(defaulted, true)).toBe(false);
+        expect(isFieldRequired(defaulted, false)).toBe(true);
+    });
+
+    it('requires a NOT NULL column with no DEFAULT, and any column the required key names', () => {
+        expect(isFieldRequired(col('name', 'String!', { required: true }), true)).toBe(true);
+        expect(isFieldRequired(col('note', 'String', { isNullable: true, required: true }), true)).toBe(true);
+        expect(isFieldRequired(col('note', 'String', { isNullable: true, required: false }), false)).toBe(false);
+    });
+
+    it('falls back to NOT NULL when the server does not publish required', () => {
+        expect(isFieldRequired(col('name', 'String!'), true)).toBe(true);
+    });
+});
+
 describe('offersExplicitNull', () => {
     it('is true only for nullable plain text', () => {
         expect(offersExplicitNull(col('notes', 'String', { isNullable: true, dbType: 'nvarchar' }))).toBe(true);
@@ -161,8 +181,28 @@ describe('coerceDetail Boolean columns', () => {
         expect(coerceDetail({ active: '1' }, [{ column: active }], [id], { id: 1 }, false).active).toBe(true);
     });
 
-    it('keeps an untouched non-nullable Boolean as false', () => {
+    it('keeps an untouched non-nullable Boolean with no DEFAULT as false', () => {
         expect(coerceDetail({}, [{ column: active }], [id], null, true).active).toBe(false);
+        expect(coerceDetail({}, [{ column: col('flag', 'Boolean!', { required: true }) }], [id], null, true).flag).toBe(false);
+    });
+
+    // UI-002: an Add with is_active untouched wrote false over the column's
+    // DEFAULT TRUE. A NOT NULL column the database fills (required: false)
+    // is left out of the insert; on update an untouched value is still false.
+    it('leaves an untouched NOT NULL Boolean with a DEFAULT out of an insert', () => {
+        const defaulted = col('is_active', 'Boolean!', { required: false });
+        const out = coerceDetail({}, [{ column: defaulted }], [id], null, true);
+        expect(out).not.toHaveProperty('is_active', false);
+        expect(out.is_active).toBeUndefined();
+        expect(coerceDetail({ is_active: false }, [{ column: defaulted }], [id], null, true).is_active).toBe(false);
+        expect(coerceDetail({}, [{ column: defaulted }], [id], { id: 1 }, false).is_active).toBe(false);
+    });
+
+    it('leaves a blank field over a column with a DEFAULT out of an insert', () => {
+        const country = col('country', 'String!', { required: false });
+        expect(coerceDetail({ country: '' }, [{ column: country }], [id], null, true).country).toBeUndefined();
+        expect(coerceDetail({ country: '' }, [{ column: country }], [id], { id: 1 }, false).country).toBe('');
+        expect(coerceDetail({ code: '' }, [{ column: col('code', 'String!', { required: true }) }], [id], null, true).code).toBe('');
     });
 
     it('refuses a Boolean value outside true/false/0/1', () => {

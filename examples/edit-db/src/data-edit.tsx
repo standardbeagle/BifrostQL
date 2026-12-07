@@ -13,7 +13,7 @@ import { parsePkRoute, buildPkEqFilter, encodeRouteParts, pkColumnsOf } from "./
 import { validateFieldValue } from "./lib/field-validation";
 import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
-import { offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
+import { dbSuppliesInsertValue, isFieldRequired, offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
 import { matchesLabel } from "./lib/label-match";
 import { usableEnumLabels } from "./lib/format-value";
 import { useExactNumberField } from "./hooks/useExactNumberField";
@@ -238,7 +238,11 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: stri
         const values: Record<string, unknown> = {};
         for (const { column: c, fkRole } of editColumns) {
             const isFkOrEnum = isFkOrEnumColumn(c, fkRole);
-            if (isDateColumn(c)) {
+            if (isInsert && dbSuppliesInsertValue(c)) {
+                // Untouched, the insert leaves the column out and its DEFAULT
+                // applies; the field shows "Database default" until edited.
+                values[c.name] = null;
+            } else if (isDateColumn(c)) {
                 values[c.name] = toDateInputValue(value[c.name] as string | undefined, isDateTimeColumn(c));
             } else if (isBooleanScalar(c.paramType)) {
                 // Preserve NULL for nullable booleans so re-saving an unrelated
@@ -268,7 +272,7 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: stri
             }
         }
         return values;
-    }, [value, editColumns]);
+    }, [value, editColumns, isInsert]);
 
     return { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound };
 }
@@ -459,6 +463,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                                         fkRole={fkRole}
                                         form={form}
                                         schema={schema}
+                                        isInsert={isInsert}
                                     />
                                 ))}
                             </div>
@@ -469,7 +474,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                             <div className={standardFields.length > 0 ? "mt-4 pt-4 border-t border-border" : ""}>
                                 <div className="flex flex-wrap gap-x-6 gap-y-2">
                                     {booleanFields.map(({ column: ec }: ColumnJoin) => (
-                                        <BooleanField key={ec.name} column={ec} form={form} />
+                                        <BooleanField key={ec.name} column={ec} form={form} isInsert={isInsert} />
                                     ))}
                                 </div>
                             </div>
@@ -480,7 +485,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                             <div className={standardFields.length > 0 || booleanFields.length > 0 ? "mt-4 pt-4 border-t border-border" : ""}>
                                 <div className="grid gap-3">
                                     {contentFields.map(({ column: ec }: ColumnJoin) => (
-                                        <ContentField key={ec.name} column={ec} form={form} />
+                                        <ContentField key={ec.name} column={ec} form={form} isInsert={isInsert} />
                                     ))}
                                 </div>
                             </div>
@@ -593,6 +598,8 @@ interface EditFieldProps {
     fkRole?: FkRole;
     form: AnyReactFormApi;
     schema?: SchemaContextValue;
+    /** An insert: a column the database fills may stay blank (its DEFAULT applies). */
+    isInsert?: boolean;
 }
 
 /** Exported for its test. */
@@ -648,9 +655,10 @@ function RangeHint({ min, max, step }: { min?: number | string | null; max?: num
     );
 }
 
-function EditField({ column, join, fkRole, form, schema }: EditFieldProps) {
+function EditField({ column, join, fkRole, form, schema, isInsert = false }: EditFieldProps) {
     const name = column.name;
-    const isRequired = !column.isNullable;
+    const isRequired = isFieldRequired(column, isInsert);
+    const dbDefault = isInsert && dbSuppliesInsertValue(column);
 
     // Composite-FK member columns are driven by the anchor's CompositeParentField — hide the input.
     if (fkRole === 'member-composite') return null;
@@ -707,7 +715,9 @@ function EditField({ column, join, fkRole, form, schema }: EditFieldProps) {
                         type={inputType}
                         inputMode={inputMode}
                         value={field.state.value}
-                        placeholder={explicitNull && field.state.value === null ? 'NULL' : undefined}
+                        placeholder={dbDefault && (field.state.value === null || field.state.value === '')
+                            ? 'Database default'
+                            : explicitNull && field.state.value === null ? 'NULL' : undefined}
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
                         required={isRequired}
@@ -807,12 +817,15 @@ function EnumField({ column, form, isRequired }: EnumFieldProps) {
 const BOOL_TRUE = "true";
 const BOOL_FALSE = "false";
 
-function BooleanField({ column, form }: { column: Column; form: AnyReactFormApi }) {
+function BooleanField({ column, form, isInsert = false }: { column: Column; form: AnyReactFormApi; isInsert?: boolean }) {
     const name = column.name;
+    const dbDefault = isInsert && dbSuppliesInsertValue(column);
 
     // Nullable booleans get a tri-state control (Unset / Yes / No) so an unset
-    // value stays NULL instead of collapsing to false on the next save.
-    if (column.isNullable) {
+    // value stays NULL instead of collapsing to false on the next save. On an
+    // insert, a NOT NULL boolean with a DEFAULT gets it too: its unset state is
+    // "Database default", left out of the insert so the DEFAULT applies.
+    if (column.isNullable || dbDefault) {
         return (
             <form.Field
                 name={name}
@@ -834,7 +847,9 @@ function BooleanField({ column, form }: { column: Column; form: AnyReactFormApi 
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value={NONE_VALUE} className="text-muted-foreground">(unset)</SelectItem>
+                                    <SelectItem value={NONE_VALUE} className="text-muted-foreground">
+                                        {dbDefault ? '(database default)' : '(unset)'}
+                                    </SelectItem>
                                     <SelectItem value={BOOL_TRUE}>Yes</SelectItem>
                                     <SelectItem value={BOOL_FALSE}>No</SelectItem>
                                 </SelectContent>
@@ -898,9 +913,9 @@ function FieldLabelRow({ column, isRequired, field }: { column: Column; isRequir
     );
 }
 
-function ContentField({ column, form }: { column: Column; form: AnyReactFormApi }) {
+function ContentField({ column, form, isInsert = false }: { column: Column; form: AnyReactFormApi; isInsert?: boolean }) {
     const name = column.name;
-    const isRequired = !column.isNullable;
+    const isRequired = isFieldRequired(column, isInsert);
     const errorId = `${name}-error`;
     return (
         <form.Field

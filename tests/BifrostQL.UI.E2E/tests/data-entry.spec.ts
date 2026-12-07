@@ -1,5 +1,31 @@
 import { test, expect } from '@playwright/test';
-import { runQuickstart, openTable, openEditRow, sqlRows } from './helpers';
+import { runQuickstart, openTable, openEditRow, openAddRow, sqlRows } from './helpers';
+
+// UI-002 / UI-008: an Add left untouched columns to guesses (false over a
+// DEFAULT TRUE) and marked DEFAULT columns required. The insert now leaves a
+// column the database fills out until the user gives it a value.
+test.describe('Add leaves column defaults to the database (E-commerce)', () => {
+  test.beforeEach(async ({ page }) => {
+    await runQuickstart(page, 'E-commerce');
+  });
+
+  test('an Add with the defaulted columns untouched stores their DEFAULTs', async ({ page }) => {
+    await openTable(page, 'addresses');
+    const dialog = await openAddRow(page);
+    const stamp = `e2e-${Date.now()}`;
+    await dialog.locator('#street').fill(stamp);
+    await dialog.locator('#city').fill('Springfield');
+    await dialog.locator('#zip').fill('12345');
+    // country (DEFAULT 'US') and type (DEFAULT 'shipping') are not required.
+    await expect(dialog.locator('label[for="country"]')).not.toContainText('*');
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    await expect(dialog).not.toBeVisible({ timeout: 10_000 });
+
+    await expect
+      .poll(async () => sqlRows(page, `SELECT country, type, is_default FROM addresses WHERE street = '${stamp}'`))
+      .toEqual([{ country: 'US', type: 'shipping', is_default: 0 }]);
+  });
+});
 
 /**
  * Data-entry correctness: what the editor stores, checked in SQL rather than in

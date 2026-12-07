@@ -209,7 +209,7 @@ public sealed class UserContextCopySourceScanTests
     };
 
     /// <summary>The top-level arguments after an opening parenthesis, whitespace collapsed; null when unclosed.</summary>
-    private static List<string>? Arguments(string text, int start)
+    internal static List<string>? Arguments(string text, int start)
     {
         var arguments = new List<string>();
         var current = new StringBuilder();
@@ -261,7 +261,7 @@ public sealed class UserContextCopySourceScanTests
     /// numbers hold), while keeping interpolation holes as code. Handles regular, verbatim, raw
     /// and interpolated strings, so neither a "//" nor a copy inside a literal changes the scan.
     /// </summary>
-    private static string StripComments(string source)
+    internal static string StripComments(string source)
     {
         var output = new StringBuilder(source.Length);
         var i = 0;

@@ -78,7 +78,7 @@ public sealed class HttpBridgeSqlErrorTests
         // "nope_table" starts at character 15 (1-based) of the statement.
         var (status, body) = await ExecSql(Bound(db.ConnectionString, BifrostDbProvider.PostgreSql), "SELECT * FROM nope_table");
 
-        status.Should().Be(HttpStatusCode.BadRequest);
+        status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
         body.GetProperty("message").GetString().Should().Contain("nope_table");
         body.GetProperty("position").GetInt32().Should().Be(15);
         body.TryGetProperty("line", out _).Should().BeFalse();
@@ -92,7 +92,7 @@ public sealed class HttpBridgeSqlErrorTests
 
         var (status, body) = await ExecSql(Bound(db.ConnectionString, BifrostDbProvider.SqlServer), "SELECT 1 AS a,\n  FROM");
 
-        status.Should().Be(HttpStatusCode.BadRequest);
+        status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
         body.GetProperty("line").GetInt32().Should().Be(2);
         body.TryGetProperty("position", out _).Should().BeFalse();
     }
@@ -105,7 +105,7 @@ public sealed class HttpBridgeSqlErrorTests
 
         var (status, body) = await ExecSql(Bound(db.ConnectionString, BifrostDbProvider.MySql), "SELEC 1");
 
-        status.Should().Be(HttpStatusCode.BadRequest);
+        status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
         body.GetProperty("message").GetString().Should().Contain("SQL syntax");
     }
 
@@ -117,7 +117,7 @@ public sealed class HttpBridgeSqlErrorTests
         {
             var (status, body) = await ExecSql(Bound($"Data Source={path};Pooling=False", BifrostDbProvider.Sqlite), "SELECT * FROM nope_table");
 
-            status.Should().Be(HttpStatusCode.BadRequest);
+            status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
             body.GetProperty("message").GetString().Should().Contain("no such table");
         }
         finally
@@ -135,7 +135,7 @@ public sealed class HttpBridgeSqlErrorTests
 
         var (status, body) = await ExecSql(state, "SELECT 1");
 
-        status.Should().Be(HttpStatusCode.InternalServerError);
+        status.Should().Be(HttpStatusCode.InternalServerError, "the bridge answered {0}", body);
         body.TryGetProperty("position", out _).Should().BeFalse();
     }
 

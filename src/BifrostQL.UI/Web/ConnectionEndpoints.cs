@@ -17,6 +17,15 @@ namespace BifrostQL.UI.Web
                 statusCode: StatusCodes.Status403Forbidden);
 
         public static void MapConnectionEndpoints(this WebApplication app, ConnectionState state)
+            => app.MapConnectionEndpoints(state, (cs, provider) => DbConnFactoryResolver.Create(cs, provider));
+
+        /// <summary>
+        /// The same endpoints with the provider factory taken from <c>createFactory</c>. A test
+        /// passes its fake here instead of replacing the provider in the process-wide
+        /// <see cref="DbConnFactoryResolver"/>, which every other test in the process reads.
+        /// </summary>
+        internal static void MapConnectionEndpoints(
+            this WebApplication app, ConnectionState state, Func<string, BifrostDbProvider, IDbConnFactory> createFactory)
         {
             // POST /api/databases - Lists available databases on the server.
             // Loopback callers only: it opens a connection to any server a caller names
@@ -45,7 +54,7 @@ namespace BifrostQL.UI.Web
                         return Results.Ok(new { databases });
                     }
 
-                    var factory = DbConnFactoryResolver.Create(request.ConnectionString, provider);
+                    var factory = createFactory(request.ConnectionString, provider);
                     var databases2 = await factory.ListDatabasesAsync(ct);
                     return Results.Ok(new { databases = databases2 });
                 }
@@ -112,7 +121,7 @@ namespace BifrostQL.UI.Web
 
                     yield return SseWriter.Event("Creating database", 10, $"Creating SQLite database: {fileName}");
 
-                    var factory = DbConnFactoryResolver.Create(sqliteConnectionString, BifrostDbProvider.Sqlite);
+                    var factory = createFactory(sqliteConnectionString, BifrostDbProvider.Sqlite);
 
                     yield return SseWriter.Event("Loading schema", 20, $"Reading {request.Schema} schema definition");
 

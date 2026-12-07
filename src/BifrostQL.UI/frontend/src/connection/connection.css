@@ -402,6 +402,22 @@ input[type="checkbox"]:focus-visible {
   align-self: flex-start;
 }
 
+/* The card's one real button (the card itself is not a control): native
+   button chrome reset; its focus ring is drawn around the whole card. */
+.welcome-card__action {
+  border: none;
+  cursor: pointer;
+}
+
+.welcome-card__action:focus-visible {
+  outline: none;
+}
+
+.welcome-card:has(.welcome-card__action:focus-visible) {
+  outline: 2px solid var(--accent-action);
+  outline-offset: 2px;
+}
+
 .welcome-card__button--primary {
   background: var(--accent-action-fill);
   color: white;

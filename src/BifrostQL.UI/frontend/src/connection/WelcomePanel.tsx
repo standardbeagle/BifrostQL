@@ -109,8 +109,12 @@ export const WelcomePanel: React.FC<WelcomePanelProps> = ({
         </div>
 
         <div className="welcome-cards">
-          <button
-            type="button"
+          {/* A card is a heading and ONE named button, not a button wrapping a
+              heading and paragraphs (a ~200-character accessible name, and
+              headings inside a button drop out of the outline). The card keeps
+              the click handler so a click anywhere still activates; the
+              button's own click (mouse, Enter, Space) bubbles to it. */}
+          <div
             className={`welcome-card welcome-card--hero${hoveredId === 'try-it' ? ' welcome-card--hover' : ''}`}
             onClick={onQuickStart}
             onMouseEnter={() => setHoveredId('try-it')}
@@ -135,30 +139,41 @@ export const WelcomePanel: React.FC<WelcomePanelProps> = ({
               </svg>
             </div>
             <div className="welcome-card__body">
-              <h3 className="welcome-card__title">Try It Now</h3>
-              <p className="welcome-card__subtitle">Explore a ready-made database with GraphQL in seconds</p>
+              <h2 className="welcome-card__title">Try It Now</h2>
+              <p className="welcome-card__subtitle" id="welcome-try-subtitle">Explore a ready-made database with GraphQL in seconds</p>
               <p className="welcome-card__description">
                 {quickStartSummary()} No setup required.
               </p>
-              <span className="welcome-card__button welcome-card__button--primary">Get Started</span>
+              <button
+                type="button"
+                className="welcome-card__button welcome-card__button--primary welcome-card__action"
+                aria-describedby="welcome-try-subtitle"
+              >
+                Get Started
+              </button>
             </div>
-          </button>
+          </div>
 
-          <button
-            type="button"
+          <div
             className={`welcome-card welcome-card--secondary${hoveredId === 'connect' ? ' welcome-card--hover' : ''}`}
             onClick={onConnectClick}
             onMouseEnter={() => setHoveredId('connect')}
             onMouseLeave={() => setHoveredId(null)}
             data-testid="connect-card"
           >
-            <div className="welcome-card__icon">&#9881;</div>
+            <div className="welcome-card__icon" aria-hidden="true">&#9881;</div>
             <div className="welcome-card__body">
-              <h3 className="welcome-card__title">Connect to Database</h3>
-              <p className="welcome-card__subtitle">SQL Server, PostgreSQL, MySQL, or SQLite</p>
-              <span className="welcome-card__button">Connect</span>
+              <h2 className="welcome-card__title">Connect to Database</h2>
+              <p className="welcome-card__subtitle" id="welcome-connect-subtitle">SQL Server, PostgreSQL, MySQL, or SQLite</p>
+              <button
+                type="button"
+                className="welcome-card__button welcome-card__action"
+                aria-describedby="welcome-connect-subtitle"
+              >
+                Connect
+              </button>
             </div>
-          </button>
+          </div>
         </div>
 
         {vaultServers && vaultServers.length > 0 && (

@@ -15,6 +15,10 @@ import { QUICKSTART_SCHEMAS } from './QuickStart';
 import { loadRecentConnections, saveRecentConnections } from './recent-connections';
 import type { ConnectionInfo } from './types';
 
+// Every describe renders the panel; without a file-wide cleanup one test's
+// cards stay in the DOM and the next test finds two "Get Started" buttons.
+afterEach(() => cleanup());
+
 const conn = (id: string, name: string): ConnectionInfo => ({
   id,
   name,
@@ -79,17 +83,45 @@ describe('WelcomePanel recent connections', () => {
 
 describe('WelcomePanel Try It Now card', () => {
   beforeEach(() => vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false } as Response))));
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-  });
 
   it('counts the Quick Start templates it promises from the template list', () => {
     render(<WelcomePanel onConnectClick={() => {}} onQuickStart={() => {}} />);
 
-    const card = screen.getByRole('button', { name: /Try It Now/ });
+    const card = screen.getByTestId('try-it-card');
     // The line used to say "Choose from 5 example databases" beside a picker of 8.
     expect(card.textContent).toContain(`Choose from ${QUICKSTART_SCHEMAS.length} example databases`);
     expect(QUICKSTART_SCHEMAS.length).toBeGreaterThan(5);
+  });
+});
+
+describe('WelcomePanel cards', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false } as Response)));
+  });
+
+  it('each card is a level-2 heading and one short, described button', () => {
+    // The cards were whole <button>s wrapping an h3 and paragraphs: a
+    // ~200-character accessible name, headings hidden from the outline, and a
+    // "Get Started" that only looked like a button.
+    const onQuickStart = vi.fn();
+    const onConnectClick = vi.fn();
+    render(<WelcomePanel onQuickStart={onQuickStart} onConnectClick={onConnectClick} />);
+
+    expect(screen.getByRole('heading', { level: 2, name: 'Try It Now' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Connect to Database' })).toBeTruthy();
+
+    const start = screen.getByRole('button', { name: 'Get Started' });
+    expect(start.getAttribute('aria-describedby')).toBe('welcome-try-subtitle');
+    const connect = screen.getByRole('button', { name: 'Connect' });
+    expect(connect.getAttribute('aria-describedby')).toBe('welcome-connect-subtitle');
+    expect(screen.queryByRole('button', { name: /Try It Now/ })).toBeNull();
+
+    fireEvent.click(start);
+    expect(onQuickStart).toHaveBeenCalledTimes(1);
+    fireEvent.click(connect);
+    expect(onConnectClick).toHaveBeenCalledTimes(1);
+    // A click elsewhere on the card still activates it.
+    fireEvent.click(screen.getByText('SQL Server, PostgreSQL, MySQL, or SQLite'));
+    expect(onConnectClick).toHaveBeenCalledTimes(2);
   });
 });

@@ -72,6 +72,44 @@ export function resolveDefinitionTable(schema: SchemaContextValue, tableId: stri
   );
 }
 
+/**
+ * Binds a saved definition to the schema's field names. The desktop form builder
+ * saves DATABASE column names (`OrderId`, from the bridge's builder schema), while
+ * the runner reads and writes GraphQL field names (`orderId`); on a database whose
+ * names differ (any PascalCase SQL Server schema) no field matched and the runner
+ * showed "no fields". A field, a subform's parent/child columns and a widget hint
+ * may name a column either way; each is rewritten to the column's GraphQL name.
+ * A name the table does not have is kept, so it is dropped downstream as before.
+ * Exported for tests.
+ */
+export function bindDefinitionToSchema(
+  definition: FormDefinition,
+  table: Table,
+  schema?: SchemaContextValue,
+  fieldMetadata?: Record<string, FieldWidgetHint>,
+): { definition: FormDefinition; fieldMetadata?: Record<string, FieldWidgetHint> } {
+  const nameIn = (t: Table, id: string) =>
+    t.columns.find((c) => c.name === id)?.name ?? t.columns.find((c) => c.dbName === id)?.name ?? id;
+  const subforms = definition.subforms?.map((sub) => {
+    const child = schema ? resolveDefinitionTable(schema, sub.childTable) : undefined;
+    return {
+      ...sub,
+      parentColumns: sub.parentColumns.map((c) => nameIn(table, c)),
+      childColumns: child ? sub.childColumns.map((c) => nameIn(child, c)) : sub.childColumns,
+    };
+  });
+  return {
+    definition: {
+      ...definition,
+      fields: definition.fields.map((f) => ({ ...f, column: nameIn(table, f.column) })),
+      ...(subforms ? { subforms } : {}),
+    },
+    fieldMetadata: fieldMetadata
+      ? Object.fromEntries(Object.entries(fieldMetadata).map(([k, v]) => [nameIn(table, k), v]))
+      : undefined,
+  };
+}
+
 /** A definition field paired with its resolved schema column and effective widget. */
 interface BoundField {
   field: FormField;
@@ -190,7 +228,11 @@ interface FormRunnerViewProps {
  * The bound runtime for a resolved table. Split from {@link FormRunner} so it can
  * be exercised directly with a `Table` and a fetcher, without a schema fetch.
  */
-export function FormRunnerView({ table, definition, fieldMetadata, onClose, schema, initialValues = EMPTY_VALUES, hiddenFields = [], startInNewMode = false, initialPkRoute, scope }: FormRunnerViewProps) {
+export function FormRunnerView({ table, definition: savedDefinition, fieldMetadata: savedMetadata, onClose, schema, initialValues = EMPTY_VALUES, hiddenFields = [], startInNewMode = false, initialPkRoute, scope }: FormRunnerViewProps) {
+  const { definition, fieldMetadata } = useMemo(
+    () => bindDefinitionToSchema(savedDefinition, table, schema, savedMetadata),
+    [savedDefinition, table, schema, savedMetadata],
+  );
   const fetcher = useFetcher();
   const editorKey = useEditorQueryKey();
   const cacheScope = useEditorCacheScope();

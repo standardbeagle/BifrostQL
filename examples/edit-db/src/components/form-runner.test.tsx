@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { FormRunnerView, resolveDefinitionTable } from './form-runner';
+import { FormRunnerView, resolveDefinitionTable, bindDefinitionToSchema } from './form-runner';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
 import type { Column, SchemaContextValue, Table } from '../types/schema';
 import type { FormDefinition } from '../lib/form-definition';
@@ -411,6 +411,80 @@ describe('FormRunnerView — pinned key navigation', () => {
     fireEvent.click(screen.getByLabelText('First record'));
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada'));
     expect(screen.getByLabelText('Record position')).toHaveTextContent('1 of 3');
+  });
+});
+
+// ---- a SQL Server-shaped table: database names differ from GraphQL names ----
+
+// The desktop form builder saves database column names (OrderId); the schema's
+// fields are GraphQL names (orderId).
+const ordersTable: Table = {
+  ...tbl('salesOrder', ['orderId'], [
+    col('orderId', 'Int!', { dbName: 'OrderId', isPrimaryKey: true, isIdentity: true, isNullable: false }),
+    col('status', 'String', { dbName: 'Status', isNullable: false }),
+    col('total', 'Decimal', { dbName: 'Total' }),
+  ]),
+  dbName: 'SalesOrder',
+};
+
+const ordersDef: FormDefinition = {
+  table: 'dbo.SalesOrder',
+  title: 'Sales Order',
+  columns: 1,
+  fields: [
+    { column: 'OrderId', label: 'Order Id', control: 'number', readOnly: true, required: false, include: true },
+    { column: 'Status', label: 'Status', control: 'text', readOnly: false, required: true, include: true },
+    { column: 'Total', label: 'Total', control: 'number', readOnly: false, required: false, include: true },
+  ],
+};
+
+describe('FormRunnerView — a definition saved with database column names', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('binds each field to its GraphQL column, reads the row and saves an edit', async () => {
+    const db = makeDb(ordersTable, [{ orderId: 1, status: 'Packed', total: 575 }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: ordersTable, definition: ordersDef }), { wrapper });
+
+    await waitFor(() => expect(screen.getByLabelText(/^Status/)).toHaveValue('Packed'));
+    expect(screen.queryByText(/no fields that match/)).toBeNull();
+    // The read selects GraphQL names, never the database names.
+    const browse = db.query.mock.calls.map((c) => c[0] as string).find((t) => t.includes('FormBrowse_'))!;
+    expect(browse).toMatch(/\{ orderId status total \}/);
+    expect(browse).not.toMatch(/\bStatus\b/);
+
+    fireEvent.change(screen.getByLabelText(/^Status/), { target: { value: 'Shipped' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(db.getRows()[0].status).toBe('Shipped'));
+  });
+
+  it('applies a widget hint keyed by the database name', async () => {
+    const db = makeDb(ordersTable, [{ orderId: 1, status: 'Packed', total: 575 }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: ordersTable, definition: ordersDef, fieldMetadata: { Total: { visible: false } } }), { wrapper });
+
+    await waitFor(() => expect(screen.getByLabelText(/^Status/)).toHaveValue('Packed'));
+    expect(screen.queryByLabelText(/^Total/)).toBeNull();
+  });
+});
+
+describe('bindDefinitionToSchema', () => {
+  it('rewrites subform parent and child columns to each table\'s GraphQL names', () => {
+    const lines = { ...tbl('orderLine', ['orderLineId'], [
+      col('orderLineId', 'Int!', { dbName: 'OrderLineId', isPrimaryKey: true }),
+      col('orderId', 'Int', { dbName: 'OrderId' }),
+    ]), dbName: 'OrderLine' };
+    const schema = { data: [ordersTable, lines], findTable: (n: string) => [ordersTable, lines].find((t) => t.name === n) } as unknown as SchemaContextValue;
+    const def: FormDefinition = { ...ordersDef, subforms: [{ relationship: 'dbo.OrderLine:OrderId', childTable: 'dbo.OrderLine', parentColumns: ['OrderId'], childColumns: ['OrderId'], label: 'Order Line', mode: 'grid' }] };
+    const bound = bindDefinitionToSchema(def, ordersTable, schema).definition;
+    expect(bound.fields.map((f) => f.column)).toEqual(['orderId', 'status', 'total']);
+    expect(bound.subforms![0].parentColumns).toEqual(['orderId']);
+    expect(bound.subforms![0].childColumns).toEqual(['orderId']);
+  });
+
+  it('keeps a name the table does not have, so it is dropped downstream as before', () => {
+    const def: FormDefinition = { ...ordersDef, fields: [{ ...ordersDef.fields[1], column: 'Gone' }] };
+    expect(bindDefinitionToSchema(def, ordersTable).definition.fields[0].column).toBe('Gone');
   });
 });
 

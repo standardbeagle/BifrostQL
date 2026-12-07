@@ -47,6 +47,7 @@ vi.mock('./hooks/useDataTable', () => ({
 
 import { TableView } from './table-view';
 import { Link, PathProvider, usePath } from './hooks/usePath';
+import { UnsavedEditsProvider } from './hooks/useUnsavedEdits';
 
 const column = (over: Partial<Column>): Column => ({
     dbName: 'c', graphQlName: 'c', name: 'c', label: 'C', paramType: 'String!', dbType: 'nvarchar',
@@ -68,17 +69,19 @@ function Where() {
     return <span data-testid="path">{usePath()}</span>;
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, onUnsavedChange?: (dirty: boolean) => void) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
             <FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
-                <PathProvider path={path}>
-                    <Link to="/customers">Customers</Link>
-                    <Link to="/docs?sort=name">Sort docs</Link>
-                    <Where />
-                    <TableView table={docs} />
-                </PathProvider>
+                <UnsavedEditsProvider onChange={onUnsavedChange}>
+                    <PathProvider path={path}>
+                        <Link to="/customers">Customers</Link>
+                        <Link to="/docs?sort=name">Sort docs</Link>
+                        <Where />
+                        <TableView table={docs} />
+                    </PathProvider>
+                </UnsavedEditsProvider>
             </FetcherProvider>
         </QueryClientProvider>,
     );
@@ -146,5 +149,28 @@ describe('TableView staged edits and navigation', () => {
         fireEvent.click(screen.getByRole('link', { name: 'Sort docs' }));
         expect(screen.getByTestId('path')).toHaveTextContent('/docs?sort=name');
         expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument();
+    });
+});
+
+// UI-003/UI-051 leftover: the desktop shell's Disconnect, About and transport
+// toggle drop the whole editor, so the grid tells the host (Editor's
+// onUnsavedChange) while it holds staged edits.
+describe('TableView reports staged edits to the host', () => {
+    it('reports dirty once, on the first staged edit', () => {
+        const onUnsavedChange = vi.fn();
+        renderAt('/docs', onUnsavedChange);
+        expect(onUnsavedChange).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'stage edit' }));
+        expect(onUnsavedChange).toHaveBeenLastCalledWith(true);
+        fireEvent.click(screen.getByRole('button', { name: 'clear price' }));
+        expect(onUnsavedChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('withdraws the report when the grid unmounts', () => {
+        const onUnsavedChange = vi.fn();
+        const { unmount } = renderAt('/docs', onUnsavedChange);
+        fireEvent.click(screen.getByRole('button', { name: 'stage edit' }));
+        unmount();
+        expect(onUnsavedChange.mock.calls).toEqual([[true], [false]]);
     });
 });

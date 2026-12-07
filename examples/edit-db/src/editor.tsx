@@ -7,6 +7,7 @@ import { type GraphQLFetcher, EditorDataProvider } from './common/fetcher';
 import { EditorConfigProvider, type DefaultSort } from './hooks/useEditorConfig';
 import type { TableAction } from './lib/table-action';
 import { ToastProvider } from './hooks/useToast';
+import { UnsavedEditsProvider } from './hooks/useUnsavedEdits';
 import './globals.css';
 
 /**
@@ -67,6 +68,14 @@ interface EditorProps {
      * and downloads use the browser anchor mechanism.
      */
     saveFile?: (file: { filename: string; content: string; mime: string }) => Promise<void>;
+    /**
+     * Called with `true` when the editor starts holding staged (unsaved) grid
+     * edits and `false` when they are saved, discarded or unmounted. A host
+     * that unmounts or remounts the editor (disconnect, a transport or profile
+     * switch) asks the user first while it last heard `true`; moves inside the
+     * editor are guarded by the editor itself.
+     */
+    onUnsavedChange?: (dirty: boolean) => void;
 }
 
 /**
@@ -106,6 +115,7 @@ export function Editor({
     defaultSearchColumns,
     tableActions,
     saveFile,
+    onUnsavedChange,
 }: EditorProps) {
     // Memoized: the config context feeds the schema filter and every grid, so a
     // fresh object each render would re-run those consumers for nothing.
@@ -134,11 +144,13 @@ export function Editor({
             <EditorDataProvider {...(fetcher ? { fetcher } : { uri: uri as string })}>
                 <EditorConfigProvider config={config}>
                     <ToastProvider>
-                        <PathProvider path={uiPath || "/"}>
-                            <SchemaProvider>
-                                <MainFrame onLocate={onLocate} />
-                            </SchemaProvider>
-                        </PathProvider>
+                        <UnsavedEditsProvider onChange={onUnsavedChange}>
+                            <PathProvider path={uiPath || "/"}>
+                                <SchemaProvider>
+                                    <MainFrame onLocate={onLocate} />
+                                </SchemaProvider>
+                            </PathProvider>
+                        </UnsavedEditsProvider>
                     </ToastProvider>
                 </EditorConfigProvider>
             </EditorDataProvider>

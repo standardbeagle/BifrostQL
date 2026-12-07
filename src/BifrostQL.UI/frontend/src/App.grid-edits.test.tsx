@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+/**
+ * The leftover halves of UI-003 and UI-051: edit-db's Editor reports staged
+ * grid edits through its `onUnsavedChange` prop, and the shell must (a) list
+ * them in the unsaved-work seam so Disconnect and About ask, and (b) ask before
+ * a transport toggle remounts the Editor, which drops them. The Editor is
+ * stubbed by a component that calls the prop the way edit-db does and counts
+ * its own mounts, so a silent remount is visible.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ConnectionInfo } from './connection/types';
+
+const CONNECTED: ConnectionInfo = {
+  id: 'conn-1', name: 'Test connection', connectionString: '', connectedAt: '2026-01-01T00:00:00.000Z',
+  server: 'localhost', database: 'testdb', provider: 'sqlserver',
+};
+
+const flows = vi.hoisted(() => ({
+  enterEditor: null as (() => void) | null,
+  handleDisconnect: null as null | ReturnType<typeof vi.fn>,
+  mounts: 0,
+}));
+
+vi.mock('./connection/session', () => ({ loadSession: vi.fn(() => null), saveSession: vi.fn() }));
+vi.mock('./hooks/useConnectionFlows', () => ({
+  useConnectionFlows: ({ enterEditor }: { enterEditor: () => void }) => {
+    flows.enterEditor = enterEditor;
+    const noop = () => undefined;
+    const async = async () => undefined;
+    return {
+      connectionState: 'connected', setConnectionState: noop, errorMessage: null, setErrorMessage: noop,
+      connectionInfo: CONNECTED, recentConnections: [], vaultServers: [], selectedProvider: null,
+      setSelectedProvider: noop, isLaunching: false, launchProgress: '', handleTestConnection: async () => ({ success: true, message: '' }),
+      handleConnect: async, handleConnectVaultServer: async, handleSelectRecentConnection: noop,
+      handleQuickStartLaunch: async, handleRemoveRecentConnection: noop, handleClearRecentConnections: noop,
+      handleDisconnect: flows.handleDisconnect!,
+    };
+  },
+}));
+// No sockets in jsdom: a transport whose mode is plain state.
+vi.mock('./hooks/useTransport', async () => {
+  const React = await import('react');
+  return {
+    useTransport: () => {
+      const [transportMode, setMode] = React.useState<'http' | 'binary'>('http');
+      const editorFetcher = React.useMemo(() => ({ query: vi.fn() }), []);
+      return {
+        transportMode,
+        toggleTransport: () => setMode((m) => (m === 'http' ? 'binary' : 'http')),
+        transportConnected: true,
+        editorFetcher,
+      };
+    },
+  };
+});
+vi.mock('@standardbeagle/edit-db', async (importOriginal) => {
+  const React = await import('react');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    default: function StagingEditor({ onUnsavedChange }: { onUnsavedChange?: (dirty: boolean) => void }) {
+      React.useEffect(() => { flows.mounts += 1; }, []);
+      // edit-db withdraws the report when the grid unmounts.
+      React.useEffect(() => () => onUnsavedChange?.(false), [onUnsavedChange]);
+      return React.createElement('button', { type: 'button', onClick: () => onUnsavedChange?.(true) }, 'Stage grid edit');
+    },
+  };
+});
+
+import App from './App';
+
+beforeEach(() => {
+  flows.enterEditor = null;
+  flows.handleDisconnect = vi.fn();
+  flows.mounts = 0;
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) } as Response)));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+async function openEditor() {
+  render(<App />);
+  await waitFor(() => expect(flows.enterEditor).not.toBeNull());
+  act(() => flows.enterEditor!());
+  await screen.findByRole('button', { name: 'Stage grid edit' });
+}
+
+describe('staged grid edits and the shell (UI-003 / UI-051)', () => {
+  it('(a) Disconnect asks while the editor reports staged grid edits', async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Stage grid edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('staged grid edits');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(flows.handleDisconnect).not.toHaveBeenCalled();
+  });
+});

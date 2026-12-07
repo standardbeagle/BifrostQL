@@ -70,6 +70,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Boolean cells (grid, FK previews, many-to-many panels) render a check or a cross with the value as hover and screen-reader text, instead of the words `true`/`false`. A non-boolean value in a Boolean column still shows raw
 
 ### Added
+- `onUnsavedChange` editor prop: called with `true` when the editor starts holding staged (unsaved) inline grid edits, in any grid, and `false` when they are saved, discarded or unmounted. A host that unmounts or remounts the editor (disconnect, a transport or profile switch) can ask the user first; moves inside the editor were already guarded.
 - `PromptDialog` (a one-field text dialog: title, label, initial value, `onSubmit` with the trimmed text) and `ConfirmDialog` are exported, so a host can replace `window.prompt` / `window.confirm` with the editor's own dialogs.
 - `defaultSort` editor prop: the sort each grid opens with, per table or `"*"` for all (e.g. newest-first); an entry naming a missing or non-orderable column falls back to the built-in default
 - `defaultSearchColumns` editor prop: the column the header quick-search starts on, per table, for tables people navigate by a business key

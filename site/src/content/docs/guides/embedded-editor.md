@@ -69,6 +69,7 @@ If both are provided, `fetcher` takes precedence.
 | `defaultSearchColumns` | `Record<string, string>` | No | First searchable column | Initial column selected in the header quick-search per table. Ignored if the column is not string or numeric. |
 | `tableActions` | `TableAction[]` | No | — | Extra menu items appended to each table's sidebar kebab menu after the built-in Download CSV/JSON actions. |
 | `saveFile` | `(file: { filename: string; content: string; mime: string }) => Promise<void>` | No | Browser download | Custom file saver for grid and table CSV/JSON exports (for example a native save dialog). |
+| `onUnsavedChange` | `(dirty: boolean) => void` | No | — | Called with `true` when any grid starts holding staged (unsaved) inline edits and `false` when they are saved, discarded or unmounted. Ask the user before you unmount or remount the editor while it last reported `true`; navigation inside the editor already asks. |
 
 `TableAction` has the shape `{ id: string; label: string; icon?: ComponentType<{ className?: string }>; enabled?: (table: Table) => boolean; onSelect: (table: Table) => void | Promise<void> }`.
 

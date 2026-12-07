@@ -39,7 +39,7 @@ import { focusScreen } from './lib/focus-screen';
 import { installFocusRescue } from './lib/focus-rescue';
 import { documentTitle } from './lib/document-title';
 import { useDialogs } from './lib/dialogs';
-import { createUnsavedWorkStore, describeUnsavedWork, UnsavedWorkProvider } from './lib/unsaved-work';
+import { createUnsavedWorkStore, describeUnsavedWork, UnsavedWorkProvider, useReportUnsavedWork } from './lib/unsaved-work';
 import { useHealthCheck } from './hooks/useHealthCheck';
 import { installNavigationGuard } from './lib/navigation-guard';
 import { useTransport } from './hooks/useTransport';
@@ -50,6 +50,13 @@ import './app.css';
 type AppView = 'welcome' | 'quickstart' | 'provider-select' | 'connect' | 'editor' | 'about';
 
 /** The editor route the window was opened on: the address bar's path and query. */
+/** Reports the embedded editor's staged grid edits into the shell's unsaved-work seam. */
+function GridEditsReport({ dirty }: { dirty: boolean }) {
+  useReportUnsavedWork(GRID_EDITS_LABEL, dirty);
+  return null;
+}
+const GRID_EDITS_LABEL = 'staged grid edits';
+
 function initialEditorPath(): string {
   const { pathname, search } = window.location;
   return `${pathname || '/'}${search}`;
@@ -66,6 +73,16 @@ export default function App() {
   // View to return to when leaving the About page (opened from welcome or editor).
   const [aboutReturnView, setAboutReturnView] = useState<AppView>('welcome');
   const [editorKey, setEditorKey] = useState(0);
+
+  // UI-051: leaving the editor unmounts every pane, so the work they report
+  // unsaved (SQL text, a builder design, staged grid edits) is asked about
+  // first. Nothing unsaved means no dialog: Disconnect stays one click.
+  const [unsavedWork] = useState(createUnsavedWorkStore);
+  const { confirm, dialogs } = useDialogs();
+  // edit-db's Editor says when it holds staged grid edits (onUnsavedChange);
+  // GridEditsReport lists them in the seam above.
+  const [gridEditsDirty, setGridEditsDirty] = useState(false);
+  const handleEditorUnsavedChange = useCallback((dirty: boolean) => setGridEditsDirty(dirty), []);
   // Editor pane toggle: GraphQL editor (default) vs raw SQL console. The SQL
   // console rides the Photino bridge, so it's only offered inside the desktop app.
   const [editorPane, setEditorPane] = useState<EditorPane>('graphql');
@@ -371,11 +388,6 @@ export default function App() {
     setCurrentView('connect');
   }, [setSelectedProvider]);
 
-  // UI-051: leaving the editor unmounts every pane, so the work they report
-  // unsaved (SQL text, a builder design) is asked about first. Nothing unsaved
-  // means no dialog: Disconnect stays one click.
-  const [unsavedWork] = useState(createUnsavedWorkStore);
-  const { confirm, dialogs } = useDialogs();
   const confirmLeaveEditor = useCallback(async (confirmLabel: string): Promise<boolean> => {
     const pending = unsavedWork.pending();
     if (pending.length === 0) return true;
@@ -574,6 +586,7 @@ export default function App() {
             showStats
             tableActions={editorTableActions}
             saveFile={editorSaveFile}
+            onUnsavedChange={handleEditorUnsavedChange}
             onLocate={(location) => {
               window.history.pushState(null, '', location);
               // Every remount (a transport toggle, a profile switch, a route
@@ -627,6 +640,7 @@ export default function App() {
           // the others instead of unmounting them, so their work survives.
           // Keyed by the connection: a new database starts every pane fresh.
           <UnsavedWorkProvider store={unsavedWork}>
+            <GridEditsReport dirty={gridEditsDirty} />
             <PaneDeck key={editorKey} active={editorPane} render={renderPane} />
           </UnsavedWorkProvider>
         )}

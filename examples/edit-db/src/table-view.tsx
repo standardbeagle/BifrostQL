@@ -5,6 +5,7 @@ import { useDeltaMutation } from './hooks/useDeltaMutation';
 import { useTableMutation } from './hooks/useTableMutation';
 import { useToast } from './hooks/useToast';
 import { tableSegmentOf, useNavigationBlocker, useSearchParams } from './hooks/usePath';
+import { useReportUnsavedEdits } from './hooks/useUnsavedEdits';
 import { DataEditDialog } from './data-edit';
 import { DataTable } from './components/data-table';
 import { ConfirmDialog } from './components/confirm-dialog';
@@ -521,6 +522,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         return `${count} ${count === 1 ? 'row has' : 'rows have'} unsaved cell edits in ${table.label ?? table.name}. Leaving discards them.`;
     }, [table]);
     useNavigationBlocker(blockLeavingWithEdits);
+    // The host's moves (disconnect, a transport switch) drop the whole editor.
+    useReportUnsavedEdits(stagedCount > 0);
     useEffect(() => {
         if (stagedCount === 0) return;
         // Closing or reloading the window loses them too.

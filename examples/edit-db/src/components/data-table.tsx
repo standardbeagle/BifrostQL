@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useMemo, useRef } from 'react';
+import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
     flexRender,
     useTable,
@@ -683,7 +683,12 @@ export function DataTable<TData extends RowData>({
                 </div>
             )}
             <div ref={scrollRef} className="relative flex-1 overflow-auto min-h-0" aria-busy={fetching || loading}>
-                <Table style={{ tableLayout: 'fixed', width: table.getTotalSize() }}>
+                {/* aria-rowcount/aria-rowindex: a screen reader reports "row 52 of
+                    1,251" on a paged grid, not "row 2 of 51". UI-053. */}
+                <Table
+                    style={{ tableLayout: 'fixed', width: table.getTotalSize() }}
+                    aria-rowcount={totalRows != null ? totalRows + 1 : undefined}
+                >
                     {/* Column widths live on <colgroup> under table-layout:fixed so
                         body cells don't each carry a width style — that keeps the
                         memoized rows independent of column sizing, and a resize only
@@ -695,7 +700,7 @@ export function DataTable<TData extends RowData>({
                     </colgroup>
                     <TableHeader>
                         {table.getHeaderGroups().map((headerGroup) => (
-                            <TableRow key={headerGroup.id}>
+                            <TableRow key={headerGroup.id} aria-rowindex={totalRows != null ? 1 : undefined}>
                                 {headerGroup.headers.map((header) => (
                                     <TableHead
                                         key={header.id}
@@ -741,10 +746,11 @@ export function DataTable<TData extends RowData>({
                                 </TableCell>
                             </TableRow>
                         ) : (
-                            table.getRowModel().rows.map((row) => (
+                            table.getRowModel().rows.map((row, i) => (
                                 <DataTableRow
                                     key={row.id}
                                     row={row}
+                                    rowIndex={totalRows != null ? pageIndex * pageSize + i + 2 : undefined}
                                     isSelected={selectedRowId != null && row.id === selectedRowId}
                                     checked={row.getIsSelected()}
                                     visibleKey={visibleColumnKey}
@@ -862,6 +868,8 @@ export function DataTable<TData extends RowData>({
 
 interface DataTableRowProps<TData extends RowData> {
     row: Row<DataTableFeatures, TData>;
+    /** 1-based aria-rowindex across all pages (the header row is 1). */
+    rowIndex?: number;
     isSelected: boolean;
     /** Checkbox selection state, passed explicitly so the memoized row re-renders
      *  when it toggles (row.getIsSelected() alone wouldn't invalidate the memo). */
@@ -900,6 +908,7 @@ interface DataTableRowProps<TData extends RowData> {
  */
 function DataTableRowInner<TData extends RowData>({
     row,
+    rowIndex,
     isSelected,
     checked,
     pending,
@@ -920,9 +929,29 @@ function DataTableRowInner<TData extends RowData>({
     onPressMove,
     cancelPress,
 }: DataTableRowProps<TData>) {
-    const actionable = !!(onRowSelect || onEditRow || onDeleteRow);
+    const firstEditableColumn = onStartEditCell && inlineEditableColumns
+        ? row.getVisibleCells().map((c) => c.column.id).find((id) => inlineEditableColumns.has(id))
+        : undefined;
+    const actionable = !!(onRowSelect || onEditRow || onDeleteRow || firstEditableColumn);
+    // When an inline edit ends (Enter, Escape, blur-commit) the editor input
+    // unmounts and focus fell to <body>; put it back on the row. UI-054.
+    const rowRef = useRef<HTMLTableRowElement>(null);
+    const wasEditing = useRef(false);
+    useEffect(() => {
+        if (editingColumnId) { wasEditing.current = true; return; }
+        if (!wasEditing.current) return;
+        wasEditing.current = false;
+        const active = document.activeElement;
+        if (!active || active === document.body) rowRef.current?.focus({ preventScroll: true });
+    }, [editingColumnId]);
     return (
         <TableRow
+            ref={rowRef}
+            aria-rowindex={rowIndex}
+            aria-selected={onRowSelect ? isSelected || checked : undefined}
+            // The row's keyboard actions, announced with the row (they were
+            // undiscoverable). UI-053.
+            aria-keyshortcuts={actionable ? rowShortcuts(!!onRowSelect, !!onEditRow, !!onDeleteRow, !!firstEditableColumn) : undefined}
             data-state={isSelected || checked ? 'selected' : undefined}
             className={onRowSelect ? 'cursor-pointer group/row focus-visible:outline-2 focus-visible:outline-primary' : 'group/row focus-visible:outline-2 focus-visible:outline-primary'}
             tabIndex={actionable ? 0 : undefined}
@@ -948,6 +977,10 @@ function DataTableRowInner<TData extends RowData>({
                 } else if ((e.key === 'Delete' || e.key === 'Backspace') && onDeleteRow) {
                     e.preventDefault();
                     onDeleteRow(row.id);
+                } else if (e.key === 'F2' && firstEditableColumn) {
+                    // The keyboard path to inline edit (double-click is mouse-only).
+                    e.preventDefault();
+                    onStartEditCell!(row.id, firstEditableColumn);
                 }
             } : undefined}
             onFocus={(e) => { if (e.target === e.currentTarget) hoverRow(row.id, e.currentTarget); }}
@@ -970,7 +1003,7 @@ function DataTableRowInner<TData extends RowData>({
                         data-col-id={columnId}
                         data-dirty={hasPending ? 'true' : undefined}
                         className={hasPending ? 'bg-amber-500/10 border-l-2 border-l-amber-500' : undefined}
-                        title={editable && !isEditing ? 'Double-click to edit' : undefined}
+                        title={editable && !isEditing ? 'Double-click or press F2 on the row to edit' : undefined}
                         onDoubleClick={editable && !isEditing ? () => onStartEditCell!(row.id, columnId) : undefined}
                     >
                         {isEditing && onCommitCell && onCancelEditCell ? (
@@ -994,6 +1027,11 @@ function DataTableRowInner<TData extends RowData>({
 }
 
 const DataTableRow = memo(DataTableRowInner) as typeof DataTableRowInner;
+
+/** The aria-keyshortcuts value for a data row: only the keys it handles. */
+export function rowShortcuts(select: boolean, edit: boolean, del: boolean, inlineEdit: boolean): string {
+    return [select && 'Enter Space', edit && 'E', del && 'Delete', inlineEdit && 'F2'].filter(Boolean).join(' ');
+}
 
 interface InlineCellEditorProps {
     initialValue: unknown;

@@ -149,6 +149,16 @@ function Layout() {
                 className={`grid h-full flex-1 min-h-0 grid-rows-[auto_1fr] ${sidebarGridColumns(sidebarOpen)}`}
                 style={{ '--sidebar-width': `${sidebar.size}px` } as CSSProperties}
             >
+                {/* Skip link (WCAG 2.4.1): the toolbar and the table list are ~30 Tab
+                    stops before the grid. A click handler, not a #fragment, so the
+                    host's router never sees the hash. UI-053. */}
+                <a
+                    href="#edit-db-main"
+                    onClick={(e) => { e.preventDefault(); document.getElementById('edit-db-main')?.focus(); }}
+                    className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-[60] focus:rounded focus:bg-background focus:px-3 focus:py-1.5 focus:text-sm focus:ring-2 focus:ring-ring"
+                >
+                    Skip to table data
+                </a>
                 <div className="col-span-full sticky top-0 z-50 bg-background border-b border-border flex items-center">
                     <Button
                         variant="ghost"
@@ -183,7 +193,7 @@ function Layout() {
                 </nav>
                 {/* tabIndex -1 + data-dialog-focus-fallback: where focus lands when a
                     dialog closes and the element that opened it is gone (ui/dialog.tsx). */}
-                <main tabIndex={-1} data-dialog-focus-fallback className="flex flex-col overflow-hidden min-h-0 px-1 py-0.5 outline-none">
+                <main id="edit-db-main" tabIndex={-1} data-dialog-focus-fallback className="flex flex-col overflow-hidden min-h-0 px-1 py-0.5 outline-none">
                     <ErrorBoundary section="Data Panel">
                         <Routes>
                             <Route path='/:table/from/:filterTable/:id/edit/:editId' element={<DataPanel />} />

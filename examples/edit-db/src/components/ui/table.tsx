@@ -58,9 +58,12 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   )
 }
 
-function TableRow({ className, style, ...props }: React.ComponentProps<"tr">) {
+// forwardRef: React 18 drops a ref passed to a function component, and the
+// data grid refocuses its row after an inline edit (data-table.tsx).
+const TableRow = React.forwardRef<HTMLTableRowElement, React.ComponentProps<"tr">>(function TableRow({ className, style, ...props }, ref) {
   return (
     <tr
+      ref={ref}
       data-slot="table-row"
       className={cn(
         "border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted",
@@ -70,7 +73,7 @@ function TableRow({ className, style, ...props }: React.ComponentProps<"tr">) {
       {...props}
     />
   )
-}
+})
 
 function TableHead({ className, style, ...props }: React.ComponentProps<"th">) {
   return (

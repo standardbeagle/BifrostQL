@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { ColumnDef } from '@tanstack/react-table';
-import { DataTable } from './data-table';
+import { DataTable, rowShortcuts } from './data-table';
 import type { DataTableFeatures } from '@/lib/table-features';
 import type { PkFilter } from '@/lib/row-id';
 
@@ -532,6 +532,37 @@ describe('DataTable inline cell editing', () => {
         expect(screen.queryByLabelText('Edit cell value')).toBeNull();
     });
 
+    // UI-054: inline edit was double-click only, and closing the editor dropped
+    // focus to <body>.
+    it('F2 on a focused row opens the editor on its first editable cell; Escape returns focus to the row', () => {
+        const onCellCommit = vi.fn();
+        renderEditable({ onCellCommit });
+        const row = screen.getByTestId('grade-1-cs-202').closest('tr')!;
+        expect(row.tabIndex).toBe(0);
+        row.focus();
+        fireEvent.keyDown(row, { key: 'F2' });
+        const editor = screen.getByLabelText('Edit cell value') as HTMLInputElement;
+        expect(row.contains(editor)).toBe(true);
+        expect(document.activeElement).toBe(editor);
+        fireEvent.keyDown(editor, { key: 'Escape' });
+        expect(screen.queryByLabelText('Edit cell value')).toBeNull();
+        expect(document.activeElement).toBe(row);
+        expect(onCellCommit).not.toHaveBeenCalled();
+    });
+
+    it('Enter in the F2 editor commits and returns focus to the row', () => {
+        const onCellCommit = vi.fn();
+        renderEditable({ onCellCommit });
+        const row = screen.getByTestId('grade-1-cs-101').closest('tr')!;
+        row.focus();
+        fireEvent.keyDown(row, { key: 'F2' });
+        const editor = screen.getByLabelText('Edit cell value');
+        fireEvent.change(editor, { target: { value: 'B+' } });
+        fireEvent.keyDown(editor, { key: 'Enter' });
+        expect(onCellCommit).toHaveBeenCalledWith('1::cs-101', 'grade', 'B+');
+        expect(document.activeElement).toBe(row);
+    });
+
     it('a non-editable cell never opens an editor', () => {
         renderEditable();
         // course_id is not in inlineEditableColumns.
@@ -633,5 +664,54 @@ describe('DataTable toolbars wrap instead of clipping controls', () => {
         expect(classesOf(row)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'justify-between']));
         expect(classesOf(leftGroup)).toContain('flex-wrap');
         expect(classesOf(rightGroup)).toEqual(expect.arrayContaining(['flex-wrap', 'ml-auto', 'justify-end']));
+    });
+});
+
+// UI-053: a paged grid read "row 2 of 4" on page 3, the selected row was only
+// a colour, and the row shortcuts (Enter, E, Delete) were undiscoverable.
+describe('DataTable grid semantics', () => {
+    function renderPage(onRowSelect?: (id: string | null) => void, selectedRowId?: string) {
+        return render(
+            <DataTable<EnrollmentRow>
+                columns={makeColumns()}
+                data={enrollmentRows}
+                pageCount={34}
+                pageIndex={2}
+                pageSize={50}
+                totalRows={1660}
+                sorting={[]}
+                columnFilters={[]}
+                primaryKeys={['student_id', 'course_id']}
+                onSortingChange={() => { /* noop */ }}
+                onColumnFiltersChange={() => { /* noop */ }}
+                onPageIndexChange={() => { /* noop */ }}
+                onPageSizeChange={() => { /* noop */ }}
+                onRowSelect={onRowSelect}
+                selectedRowId={selectedRowId}
+                onEditRow={() => { /* noop */ }}
+                onDeleteRow={() => { /* noop */ }}
+            />,
+        );
+    }
+
+    it('counts rows across pages', () => {
+        renderPage();
+        expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '1661');
+        const row = screen.getByTestId('grade-1-cs-202').closest('tr')!;
+        // Page 3 (index 2) of 50, second row; the header row is 1.
+        expect(row).toHaveAttribute('aria-rowindex', String(2 * 50 + 1 + 2));
+    });
+
+    it('marks the selected row and names the row keys', () => {
+        renderPage(() => { /* noop */ }, '1::cs-202');
+        const selected = screen.getByTestId('grade-1-cs-202').closest('tr')!;
+        const other = screen.getByTestId('grade-1-cs-101').closest('tr')!;
+        expect(selected).toHaveAttribute('aria-selected', 'true');
+        expect(other).toHaveAttribute('aria-selected', 'false');
+        expect(selected).toHaveAttribute('aria-keyshortcuts', 'Enter Space E Delete');
+    });
+
+    it('lists only the shortcuts the row handles', () => {
+        expect(rowShortcuts(false, false, true, true)).toBe('Delete F2');
     });
 });

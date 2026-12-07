@@ -58,11 +58,33 @@ export interface BridgeRequestOptions {
 export class BridgeError extends Error {
   constructor(
     public readonly kind: string,
-    message: string
+    message: string,
+    /** Where the database said the statement went wrong, when it said. */
+    public readonly location?: BridgeErrorLocation
   ) {
     super(message);
     this.name = "BridgeError";
   }
+}
+
+/**
+ * Where in the statement the host's database reported an error: `position` is
+ * PostgreSQL's 1-based character index into the statement, `line` SQL Server's
+ * 1-based line. Each is present only when the engine reported it.
+ */
+export interface BridgeErrorLocation {
+  position?: number;
+  line?: number;
+}
+
+/** The `position` / `line` of an error payload, or undefined when it has neither. */
+function extractErrorLocation(payload: unknown): BridgeErrorLocation | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const { position, line } = payload as { position?: unknown; line?: unknown };
+  const location: BridgeErrorLocation = {};
+  if (typeof position === "number" && position > 0) location.position = position;
+  if (typeof line === "number" && line > 0) location.line = line;
+  return location.position === undefined && location.line === undefined ? undefined : location;
 }
 
 // Default request timeout. Chosen to be comfortably longer than any
@@ -296,7 +318,7 @@ function dispatchInbound(raw: string): void {
       request.resolve(envelope.payload);
     } else {
       const message = extractErrorMessage(envelope.payload);
-      request.reject(new BridgeError("error", message));
+      request.reject(new BridgeError("error", message, extractErrorLocation(envelope.payload)));
     }
     return;
   }
@@ -411,7 +433,11 @@ async function sendHttpBridgeRequest<T>(
       | { result?: unknown; message?: string }
       | null;
     if (!response.ok) {
-      throw new BridgeError("error", body?.message ?? `Bridge request "${kind}" failed`);
+      throw new BridgeError(
+        "error",
+        body?.message ?? `Bridge request "${kind}" failed`,
+        extractErrorLocation(body),
+      );
     }
     return body?.result as T;
   } catch (error) {

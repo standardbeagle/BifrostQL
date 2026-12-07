@@ -126,6 +126,26 @@ describe("native-bridge", () => {
       kind: "error",
       message: "kaboom",
     });
+    await pending.catch((err: { location?: unknown }) => expect(err.location).toBeUndefined());
+  });
+
+  // UI-027: the host reports where the database put a statement's error, and the
+  // console needs it to point at the line instead of "offset 0".
+  it("carries the error envelope's position and line onto the BridgeError", async () => {
+    const fake = installFakeExternal();
+    const { sendBridgeRequest } = await loadBridge();
+
+    const pending = sendBridgeRequest("exec-sql", { sql: "SELECT * FROM nope" });
+    const envelope = lastSentEnvelope(fake);
+    fake.dispatch!(
+      JSON.stringify({
+        id: envelope.id,
+        kind: "error",
+        payload: { message: 'relation "nope" does not exist', position: 15, line: 2 },
+      })
+    );
+
+    await expect(pending).rejects.toMatchObject({ location: { position: 15, line: 2 } });
   });
 
   it("rejects sendBridgeRequest with a timeout BridgeError when no response arrives", async () => {

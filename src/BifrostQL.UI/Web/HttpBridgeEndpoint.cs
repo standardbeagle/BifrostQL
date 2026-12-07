@@ -71,10 +71,14 @@ namespace BifrostQL.UI.Web
                 if (!found)
                     return Results.NotFound(new { message = $"No handler registered for kind '{kind}'." });
                 // The message is already scrubbed by the dispatcher — a driver exception
-                // can carry the connection string, and this transport is over a socket.
-                return error is not null
-                    ? Results.Json(new { message = error }, statusCode: StatusCodes.Status500InternalServerError)
-                    : Results.Json(new { result });
+                // can carry the connection string, and this transport is over a socket. A
+                // statement the database refused is the caller's error (400), with where it
+                // went wrong; only a fault on this side is a 500.
+                if (error is null)
+                    return Results.Json(new { result });
+                return Results.Json(error.ToPayload(), statusCode: error.ClientCaused
+                    ? StatusCodes.Status400BadRequest
+                    : StatusCodes.Status500InternalServerError);
             });
         }
     }

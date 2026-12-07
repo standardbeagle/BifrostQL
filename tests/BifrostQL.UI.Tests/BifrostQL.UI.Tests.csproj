@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Local runs point the facts that need a real engine at the docker-compose.test.yml
+         containers (the one copy of the BIFROST_TEST_* strings); where unset they skip. -->
+    <RunSettingsFilePath Condition="'$(CI)' != 'true'">$(MSBuildThisFileDirectory)..\BifrostQL.Integration.Test\local-databases.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +24,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="FluentAssertions" Version="8.11.0" />
+    <PackageReference Include="Xunit.SkippableFact" Version="1.5.85" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +34,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/BifrostQL.UI/BifrostQL.UI.csproj" />
+    <ProjectReference Include="../BifrostQL.TestDb/BifrostQL.TestDb.csproj" />
   </ItemGroup>
 
 </Project>

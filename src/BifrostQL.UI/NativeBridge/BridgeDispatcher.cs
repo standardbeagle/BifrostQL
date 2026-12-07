@@ -180,11 +180,9 @@ namespace BifrostQL.UI.NativeBridge
             catch (Exception ex) when (requestId is not null)
             {
                 // Scrub so a connection-string parse error can't leak a password.
-                var scrubbed = BuildScrubbedMessage(ex);
-                // No exception object: the default formatter would call ex.ToString(),
-                // bypassing the scrubber and leaking driver text into the log.
-                _logger?.LogError("NativeBridge: handler for request {Id} threw {Type}: {Message}", BifrostQL.Server.Logging.LogText.Escape(requestId), ex.GetType().Name, scrubbed);
-                try { SendError(requestId, scrubbed); }
+                var failure = BridgeFailure.From(ex);
+                LogFailure(BifrostQL.Server.Logging.LogText.Escape(requestId), ex, failure);
+                try { SendError(requestId, failure.ToPayload()); }
                 catch (Exception sendEx) { _logger?.LogError(sendEx, "NativeBridge: failed to send error envelope"); }
             }
             catch (Exception ex)
@@ -201,7 +199,7 @@ namespace BifrostQL.UI.NativeBridge
         /// exception can embed the connection string, and that must not reach a client
         /// whichever transport asked.
         /// </summary>
-        public async Task<(bool Found, object? Result, string? Error)> InvokeAsync(
+        public async Task<(bool Found, object? Result, BridgeFailure? Error)> InvokeAsync(
             string kind, JsonElement payload, CancellationToken cancellationToken)
         {
             if (!_handlers.TryGetValue(kind, out var handler))
@@ -214,10 +212,26 @@ namespace BifrostQL.UI.NativeBridge
             }
             catch (Exception ex)
             {
-                var scrubbed = BuildScrubbedMessage(ex);
-                _logger?.LogError("NativeBridge: handler for kind {Kind} threw {Type}: {Message}", kind, ex.GetType().Name, scrubbed);
-                return (true, null, scrubbed);
+                var failure = BridgeFailure.From(ex);
+                LogFailure(BifrostQL.Server.Logging.LogText.Escape(kind), ex, failure);
+                return (true, null, failure);
             }
+        }
+
+        /// <summary>
+        /// One log line per failed handler. A statement the database refused is the console
+        /// user's own error, logged at Debug so typing bad SQL does not fill the log with
+        /// <c>fail</c> lines; anything else is a server fault, at Error. No exception object:
+        /// the default formatter would call ex.ToString(), bypassing the scrubber and leaking
+        /// driver text into the log. The message can quote the caller's SQL, so it is escaped.
+        /// </summary>
+        private void LogFailure(string request, Exception ex, BridgeFailure failure)
+        {
+            var message = BifrostQL.Server.Logging.LogText.Escape(failure.Message);
+            if (failure.ClientCaused)
+                _logger?.LogDebug("NativeBridge: handler for {Request} refused the request ({Type}): {Message}", request, ex.GetType().Name, message);
+            else
+                _logger?.LogError("NativeBridge: handler for {Request} threw {Type}: {Message}", request, ex.GetType().Name, message);
         }
 
         private void CancelRequest(JsonElement root)
@@ -247,25 +261,10 @@ namespace BifrostQL.UI.NativeBridge
         private void SendError(string id, string message)
             => Emit(new Envelope { Id = id, Kind = "error", Payload = new { message } });
 
-        private void Emit(Envelope envelope) => _send(JsonSerializer.Serialize(envelope, _json));
+        private void SendError(string id, object payload)
+            => Emit(new Envelope { Id = id, Kind = "error", Payload = payload });
 
-        /// <summary>
-        /// Joins the exception chain's messages and runs the whole thing through
-        /// <see cref="SecretScrubber"/> so inner messages stay debuggable without
-        /// leaking secrets (the scrubber runs last).
-        /// </summary>
-        private static string BuildScrubbedMessage(Exception ex)
-        {
-            var parts = new List<string>();
-            var current = ex;
-            while (current is not null)
-            {
-                if (!string.IsNullOrEmpty(current.Message))
-                    parts.Add(current.Message);
-                current = current.InnerException;
-            }
-            return SecretScrubber.Scrub(string.Join(" -> ", parts)) ?? string.Empty;
-        }
+        private void Emit(Envelope envelope) => _send(JsonSerializer.Serialize(envelope, _json));
 
         private sealed class Envelope
         {

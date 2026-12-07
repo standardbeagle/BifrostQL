@@ -38,8 +38,8 @@ and autocomplete fed from the active connection's introspected schema.
   `exec-sql` call on a fresh connection with no wrapping transaction
   (autocommit per the database provider). The batch stops at the first error:
   earlier statements stay committed, the failing block shows the error with the
-  statement's character offset in the buffer, and remaining statements are
-  reported as not run.
+  line it is on (and the column, where the database reports a position, as
+  PostgreSQL does), and remaining statements are reported as not run.
 - **Recent history.** Each executed statement is recorded in the browser's
   `localStorage` (`bifrostql_sql_history`, newest-first, up to 50 entries,
   de-duplicating consecutive repeats of the head entry). There is no history
@@ -80,7 +80,7 @@ Statement 4 is skipped:
 Statement 1 · -1 row(s) affected · 12 ms
 Statement 2 · 42 row(s) · 6 ms
 (result grid with Export CSV and Export JSON)
-Statement 3 · error at offset 202 · 4 ms
+Statement 3 · error at line 6 · 4 ms
 Invalid object name 'dbo.MissingTable'.
 Stopped at the error: 1 later statement(s) were not run.
 ```

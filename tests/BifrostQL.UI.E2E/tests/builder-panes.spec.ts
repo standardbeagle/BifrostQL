@@ -85,12 +85,22 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
 
     const editor = page.locator('.cm-content').first();
     await editor.click();
+    // On the buffer's second line, so the error's location has to be read, not assumed.
+    await page.keyboard.type('SELECT 1;');
+    await page.keyboard.press('Enter');
     await page.keyboard.type('SELECT * FROM no_such_table_here');
+    const failed = page.waitForResponse(
+      (r) => r.url().endsWith('/_bridge/exec-sql') && r.request().postData()?.includes('no_such_table_here') === true,
+    );
     await page.getByRole('button', { name: /^Run/ }).click();
 
+    // UI-027: the database refusing the caller's SQL is the caller's error, never a 500.
+    expect((await failed).status()).toBe(400);
     // A swallowed error would leave the pane looking like an empty result set.
     await expect(page.locator('.sql-console').getByText(/no such table|no_such_table_here|error/i).first())
       .toBeVisible({ timeout: 20_000 });
+    // UI-027: the head named "offset 9" (a buffer index); it names the line.
+    await expect(page.locator('.sql-console').getByText(/Statement 2 · error at line 2\b/)).toBeVisible();
   });
 
   test('query builder derives the join between two related tables', async ({ page }) => {

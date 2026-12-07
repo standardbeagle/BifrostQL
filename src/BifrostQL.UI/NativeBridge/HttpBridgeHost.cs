@@ -45,7 +45,7 @@ namespace BifrostQL.UI.NativeBridge
         /// handler is registered, which the endpoint maps to 404 — an unregistered kind
         /// is a caller error, not a server fault.
         /// </summary>
-        public Task<(bool Found, object? Result, string? Error)> InvokeAsync(
+        public Task<(bool Found, object? Result, BridgeFailure? Error)> InvokeAsync(
             string kind, JsonElement payload, CancellationToken cancellationToken)
             => _dispatcher.InvokeAsync(kind, payload, cancellationToken);
     }

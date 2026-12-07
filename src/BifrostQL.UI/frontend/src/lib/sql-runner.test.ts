@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { runSqlStatements } from './sql-runner';
+import { errorBufferLocation, runSqlStatements } from './sql-runner';
+import { BridgeError } from './native-bridge';
 import type { SqlResult } from './sql-bridge';
 import type { SqlStatement } from './sql-statements';
 
@@ -43,5 +44,36 @@ describe('runSqlStatements', () => {
     expect(outcomes[1].error).toMatch(/BOOM/);
     expect(outcomes[1].statement.from).toBe(9);
     expect(skipped).toEqual([tail]);
+  });
+});
+
+// UI-027: every error read "error at offset 0" (the statement's start), though
+// PostgreSQL reports POSITION and SQL Server a line. The location the host sends
+// rides on the outcome and becomes a line and column in the editor buffer.
+describe('error location', () => {
+  it('keeps the BridgeError location on the failed outcome', async () => {
+    const exec = vi.fn(async (): Promise<SqlResult> => {
+      throw new BridgeError('error', 'relation "nope" does not exist', { position: 15 });
+    });
+    const { outcomes } = await runSqlStatements([stmt('SELECT * FROM nope')], exec);
+    expect(outcomes[0].errorLocation).toEqual({ position: 15 });
+  });
+
+  it('maps a PostgreSQL position to the line and column in the buffer', () => {
+    // The second statement starts on line 3; "nope" is its 15th character.
+    const source = 'SELECT 1;\n\nSELECT * FROM nope;';
+    const second = stmt('SELECT * FROM nope', source.indexOf('SELECT *'));
+    expect(errorBufferLocation(source, second, { position: 15 })).toEqual({ line: 3, column: 15 });
+  });
+
+  it('maps a SQL Server line onto the statement start line', () => {
+    const source = 'SELECT 1;\nSELECT 2 AS a,\n  FROM';
+    const second = stmt('SELECT 2 AS a,\n  FROM', source.indexOf('SELECT 2'));
+    expect(errorBufferLocation(source, second, { line: 2 })).toEqual({ line: 3 });
+  });
+
+  it('falls back to the line the statement starts on', () => {
+    const source = '\n\n  SELEC 1';
+    expect(errorBufferLocation(source, stmt('SELEC 1', 4))).toEqual({ line: 3 });
   });
 });

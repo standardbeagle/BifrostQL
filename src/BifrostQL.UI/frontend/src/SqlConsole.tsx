@@ -13,7 +13,7 @@ import { getBuilderSchema, type BuilderSchema } from './lib/builder-bridge';
 import { createSqlLanguageSupport } from './lib/sql-completion';
 import { dialectForProvider } from './lib/sql-dialect';
 import { splitSqlStatements } from './lib/sql-statements';
-import { runSqlStatements, type StatementOutcome } from './lib/sql-runner';
+import { errorBufferLocation, runSqlStatements, type StatementOutcome } from './lib/sql-runner';
 import { loadSqlHistory, recordSqlStatement, type SqlHistoryEntry } from './lib/sql-history';
 import { ResultGrid } from './ResultGrid';
 import type { Provider } from './connection/types';
@@ -112,6 +112,8 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   const [value, setValue] = useState('');
   const [schema, setSchema] = useState<BuilderSchema | null>(null);
   const [outcomes, setOutcomes] = useState<StatementOutcome[]>([]);
+  // The buffer the outcomes ran from, so an error's offset reads as a line and column.
+  const [ranSource, setRanSource] = useState('');
   const [skippedCount, setSkippedCount] = useState(0);
   const [runError, setRunError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -160,6 +162,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
     setRunError(null);
     try {
       const batch = await runSqlStatements(statements, (s) => execSql(s));
+      setRanSource(view.state.doc.toString());
       setOutcomes(batch.outcomes);
       setSkippedCount(batch.skipped.length);
       let recorded = history;
@@ -276,7 +279,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
 
       <div className="sql-console__results">
         {outcomes.map((outcome, i) => (
-          <StatementResult key={i} index={i} outcome={outcome} />
+          <StatementResult key={i} index={i} outcome={outcome} source={ranSource} />
         ))}
         {skippedCount > 0 && (
           <div className="sql-console__statement sql-console__statement--skipped" role="status">
@@ -289,15 +292,17 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
 }
 
 /** One result block per executed statement: a grid, an affected-row count, or an error. */
-function StatementResult({ index, outcome }: { index: number; outcome: StatementOutcome }) {
+function StatementResult({ index, outcome, source }: { index: number; outcome: StatementOutcome; source: string }) {
   const label = `Statement ${index + 1}`;
   const time = ` · ${outcome.elapsedMs} ms`;
 
   if (outcome.error) {
+    const at = errorBufferLocation(source, outcome.statement, outcome.errorLocation);
     return (
       <div className="sql-console__statement sql-console__statement--error">
         <div className="sql-console__statement-head">
-          {label} · error at offset {outcome.statement.from}
+          {label} · error at line {at.line}
+          {at.column !== undefined && `, column ${at.column}`}
           {time}
         </div>
         <div className="sql-console__error" role="alert">

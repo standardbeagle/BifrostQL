@@ -13,6 +13,7 @@
  * the bridge transport; the console remains the only place that talks to the host.
  */
 
+import { BridgeError, type BridgeErrorLocation } from './native-bridge';
 import type { SqlResult } from './sql-bridge';
 import type { SqlStatement } from './sql-statements';
 
@@ -22,7 +23,40 @@ export interface StatementOutcome {
   result?: SqlResult;
   /** Present when the statement failed; the message to surface at its offset. */
   error?: string;
+  /** Where in the statement the database put the error, when it said. */
+  errorLocation?: BridgeErrorLocation;
   elapsedMs: number;
+}
+
+/** A 1-based line and, when known, column in the editor buffer. */
+export interface BufferLocation {
+  line: number;
+  column?: number;
+}
+
+/**
+ * Where a failed statement's error sits in the editor buffer `source`. A
+ * `position` (PostgreSQL: 1-based character index into the statement text,
+ * which starts at `statement.from`) gives line and column; a `line` (SQL Server:
+ * 1-based line of the statement) gives the buffer line; neither gives the line
+ * the statement starts on.
+ */
+export function errorBufferLocation(
+  source: string,
+  statement: SqlStatement,
+  location?: BridgeErrorLocation,
+): BufferLocation {
+  const lineAndColumn = (offset: number): { line: number; column: number } => {
+    const before = source.slice(0, Math.max(0, Math.min(offset, source.length)));
+    const lastBreak = before.lastIndexOf('\n');
+    return { line: before.split('\n').length, column: offset - lastBreak };
+  };
+  if (location?.position !== undefined) {
+    return lineAndColumn(statement.from + location.position - 1);
+  }
+  const start = lineAndColumn(statement.from).line;
+  if (location?.line !== undefined) return { line: start + location.line - 1 };
+  return { line: start };
 }
 
 export interface SqlBatchResult {
@@ -48,6 +82,7 @@ export async function runSqlStatements(
       outcomes.push({
         statement,
         error: err instanceof Error ? err.message : String(err),
+        errorLocation: err instanceof BridgeError ? err.location : undefined,
         elapsedMs: Math.round(clock() - started),
       });
       return { outcomes, skipped: statements.slice(i + 1) };

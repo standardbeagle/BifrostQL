@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+/**
+ * UI-034 / UI-036 / UI-037, the SQL console:
+ *  - executed statements were recorded to history with no way to get them back;
+ *  - token colours were CodeMirror's light-page defaults on the dark editor
+ *    (keywords 1.49:1), and the editor had no accessible name;
+ *  - a capped result said only "(truncated)".
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
+import { tags } from '@lezer/highlight';
+
+vi.mock('./lib/sql-bridge', () => ({
+  isSqlBridgeAvailable: () => true,
+  execSql: vi.fn(),
+}));
+vi.mock('./lib/builder-bridge', () => ({
+  getBuilderSchema: () => Promise.reject(new Error('no schema in this test')),
+}));
+
+import { SqlConsole, sqlHighlightStyle, summarize } from './SqlConsole';
+import { SQL_HISTORY_KEY } from './lib/sql-history';
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
+
+const editorView = () => EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!;
+
+function seedHistory(...statements: string[]) {
+  window.localStorage.setItem(SQL_HISTORY_KEY, JSON.stringify(statements.map((sql, i) => ({ sql, executedAt: 1000 - i }))));
+}
+
+describe('SqlConsole', () => {
+  it('puts a statement from History back in the editor', async () => {
+    seedHistory('SELECT 2 FROM orders', 'SELECT 1');
+    render(<SqlConsole provider="postgres" />);
+
+    const picker = screen.getByRole('combobox', { name: /previous statement/i });
+    fireEvent.change(picker, { target: { value: '1' } });
+
+    await waitFor(() => expect(editorView().state.doc.toString()).toBe('SELECT 1'));
+  });
+
+  it('colours SQL keywords with the dark-editor style', async () => {
+    seedHistory('SELECT 1');
+    render(<SqlConsole provider="postgres" />);
+    fireEvent.change(screen.getByRole('combobox', { name: /previous statement/i }), { target: { value: '0' } });
+
+    const keywordClass = sqlHighlightStyle.style([tags.keyword])!;
+    expect(keywordClass).toBeTruthy();
+    await waitFor(() => {
+      const keyword = [...document.querySelectorAll('.cm-content span')].find((span) => span.textContent === 'SELECT');
+      expect(keyword?.className.split(/\s+/)).toContain(keywordClass);
+    });
+  });
+
+  it('names the editor for assistive technology', () => {
+    render(<SqlConsole provider="sqlite" />);
+    expect(document.querySelector('.cm-content')?.getAttribute('aria-label')).toBe('SQL editor');
+  });
+});
+
+/** WCAG relative luminance contrast of a #rrggbb colour against another. */
+function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+describe('sqlHighlightStyle', () => {
+  it('keeps every token colour at 4.5:1 or better on the editor surface', () => {
+    // The rules are read back from the style module CodeMirror mounts.
+    const css = sqlHighlightStyle.module?.getRules() ?? '';
+    const colours = [...css.matchAll(/color:\s*(#[0-9a-f]{6})/gi)].map((m) => m[1]);
+    expect(colours.length).toBeGreaterThanOrEqual(5);
+    for (const colour of colours) expect(contrast(colour, '#1e293b'), colour).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('summarize', () => {
+  it('says a capped result shows only its first rows and how to narrow it', () => {
+    const text = summarize({ columns: [{ name: 'id', type: 'int' }], rows: Array.from({ length: 1000 }, (_, i) => [i]), rowsAffected: -1, truncated: true } as never);
+    expect(text).toMatch(/^1000 row\(s\): the first 1000 only, the result has more/);
+    expect(text).toMatch(/WHERE or LIMIT/);
+  });
+});

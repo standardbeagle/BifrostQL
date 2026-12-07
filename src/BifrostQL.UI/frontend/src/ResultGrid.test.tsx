@@ -102,3 +102,22 @@ describe('ResultGrid cells', () => {
         expect(cells).toEqual(['1', '575.00', 'Ashgrove School', '8', '1,341.00', '1341']);
     });
 });
+
+// UI-036/037: the scroller was unreachable from the keyboard, and a long text
+// cell ran its row past every other column.
+describe('ResultGrid reading', () => {
+    it('is a named, focusable region so the keyboard can scroll it', () => {
+        render(<ResultGrid columns={columns} rows={rows} />);
+        const region = screen.getByRole('region', { name: 'Query results, 2 rows' });
+        expect(region.tabIndex).toBe(0);
+    });
+
+    it('clips a long cell and keeps its full text in the tooltip', () => {
+        const long = 'x'.repeat(300);
+        render(<ResultGrid columns={columns} rows={[[1, long]]} />);
+        const cell = screen.getByText(long);
+        expect(cell.getAttribute('title')).toBe(long);
+        expect(cell.style.textOverflow).toBe('ellipsis');
+        expect(screen.getByText('1').getAttribute('title')).toBeNull();
+    });
+});

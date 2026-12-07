@@ -3,6 +3,9 @@ import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { EditorView, keymap } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
 import { sql } from '@codemirror/lang-sql';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { closeCompletion } from '@codemirror/autocomplete';
+import { tags } from '@lezer/highlight';
 import { BridgeError } from './lib/native-bridge';
 import { execSql, isSqlBridgeAvailable, type SqlResult } from './lib/sql-bridge';
 import { usePanelSize } from './hooks/usePanelSize';
@@ -11,7 +14,7 @@ import { createSqlLanguageSupport } from './lib/sql-completion';
 import { dialectForProvider } from './lib/sql-dialect';
 import { splitSqlStatements } from './lib/sql-statements';
 import { runSqlStatements, type StatementOutcome } from './lib/sql-runner';
-import { recordSqlStatement } from './lib/sql-history';
+import { loadSqlHistory, recordSqlStatement, type SqlHistoryEntry } from './lib/sql-history';
 import { ResultGrid } from './ResultGrid';
 import type { Provider } from './connection/types';
 
@@ -78,6 +81,27 @@ const sqlEditorTheme = EditorView.theme(
   { dark: true },
 );
 
+/**
+ * Token colours for the dark editor. Without one, basicSetup falls back to
+ * CodeMirror's default style, drawn for a light page: keywords 1.49:1, numbers
+ * 2.10:1, comments 2.22:1 on the editor surface (UI-036). Each colour here is
+ * at least 4.5:1 on --void-surface (#1e293b). `tags` must be the same
+ * @lezer/highlight instance lang-sql tags its tokens with (the lockfile pins
+ * both to one version), or no rule matches.
+ */
+export const sqlHighlightStyle = HighlightStyle.define([
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#c4b5fd' },
+  { tag: [tags.string, tags.special(tags.string)], color: '#86efac' },
+  { tag: [tags.number, tags.bool, tags.null], color: '#fcd34d' },
+  { tag: [tags.lineComment, tags.blockComment, tags.comment], color: '#a3b1c6', fontStyle: 'italic' },
+  { tag: [tags.typeName, tags.standard(tags.name)], color: '#67e8f9' },
+  { tag: [tags.operator, tags.punctuation, tags.bracket], color: '#cbd5e1' },
+  { tag: [tags.special(tags.name), tags.quote], color: '#fda4af' },
+]);
+
+/** The editor's accessible name: CodeMirror's content element has none of its own. */
+const sqlEditorLabel = EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' });
+
 export function SqlConsole({ provider }: SqlConsoleProps) {
   // SQLite is the neutral parsing default until the connection provider is known.
   const activeProvider: Provider = provider ?? 'sqlite';
@@ -91,6 +115,9 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   const [skippedCount, setSkippedCount] = useState(0);
   const [runError, setRunError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  // Statements already run (lib/sql-history, newest first), offered back by the
+  // History picker. Re-read after each run.
+  const [history, setHistory] = useState<SqlHistoryEntry[]>(() => loadSqlHistory());
 
   // Fetch the active connection's schema once for completion. A failure here only
   // disables autocomplete — the console still runs SQL — so it is not surfaced as an
@@ -116,6 +143,9 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   const run = useCallback(async () => {
     const view = cmRef.current?.view;
     if (!view || running) return;
+    // Ctrl+Enter from inside an open completion list ran the query and left
+    // the list floating over the results.
+    closeCompletion(view);
     // Selection-execute: run only the selection when there is one, else the whole buffer.
     const sel = view.state.selection.main;
     const source = sel.empty
@@ -132,7 +162,9 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
       const batch = await runSqlStatements(statements, (s) => execSql(s));
       setOutcomes(batch.outcomes);
       setSkippedCount(batch.skipped.length);
-      for (const outcome of batch.outcomes) recordSqlStatement(outcome.statement.text);
+      let recorded = history;
+      for (const outcome of batch.outcomes) recorded = recordSqlStatement(outcome.statement.text);
+      setHistory(recorded);
     } catch (err) {
       // A throw here is a bridge-level failure (transport/timeout), not a per-statement
       // SQL error — those are captured inside runSqlStatements as outcomes.
@@ -142,7 +174,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
     } finally {
       setRunning(false);
     }
-  }, [running, activeProvider]);
+  }, [running, activeProvider, history]);
   // Committed in an effect rather than assigned during render: a render can be
   // thrown away or replayed under concurrent rendering, and mutating a ref on
   // the way through makes that a side effect on state nobody rolled back.
@@ -166,7 +198,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         },
       ]),
     );
-    return [language, sqlEditorTheme, runKeymap, EditorView.lineWrapping];
+    return [language, sqlEditorTheme, syntaxHighlighting(sqlHighlightStyle), sqlEditorLabel, runKeymap, EditorView.lineWrapping];
   }, [activeProvider, schema]);
 
   if (!bridgeAvailable) {
@@ -215,6 +247,25 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         <span className="sql-console__hint">
           Runs the selection if any, otherwise the whole buffer.
         </span>
+        <label className="sql-console__history">
+          History
+          <select
+            aria-label="Run a previous statement again: put it in the editor"
+            value=""
+            disabled={history.length === 0}
+            onChange={(e) => {
+              const entry = history[Number(e.target.value)];
+              if (entry) setValue(entry.sql);
+            }}
+          >
+            <option value="">{history.length === 0 ? 'No statements run yet' : 'Recent statements…'}</option>
+            {history.map((entry, i) => (
+              <option key={`${entry.executedAt}-${i}`} value={i} title={entry.sql}>
+                {entry.sql.length > 80 ? `${entry.sql.slice(0, 79)}…` : entry.sql}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {runError && (
@@ -269,8 +320,13 @@ function StatementResult({ index, outcome }: { index: number; outcome: Statement
   );
 }
 
-function summarize(result: SqlResult): string {
+export function summarize(result: SqlResult): string {
   if (result.columns.length === 0) return `${result.rowsAffected} row(s) affected`;
-  const truncated = result.truncated ? ' (truncated)' : '';
-  return `${result.rows.length} row(s)${truncated}`;
+  // The bridge stops reading at its row cap and says so, but it cannot know the
+  // full count without running the query again. Say what was cut and how to
+  // see the rest, instead of a bare "(truncated)" (UI-037).
+  if (result.truncated) {
+    return `${result.rows.length} row(s): the first ${result.rows.length} only, the result has more. Add WHERE or LIMIT/TOP to narrow it`;
+  }
+  return `${result.rows.length} row(s)`;
 }

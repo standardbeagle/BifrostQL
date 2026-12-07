@@ -38,6 +38,8 @@ const ROW_HEIGHT_PX = 25;
 // Extra rows rendered above/below the visible window so fast scrolling
 // doesn't flash empty space before the next paint catches up.
 const OVERSCAN_ROWS = 10;
+// Cells longer than this get their full text as a tooltip (the cell clips it).
+const LONG_CELL_CHARS = 40;
 
 export function ResultGrid({
   columns,
@@ -126,6 +128,11 @@ export function ResultGrid({
       </div>
       <div
         className="result-grid"
+        // A scroller with no focusable content inside is unreachable from the
+        // keyboard: focusable, it scrolls with the arrow and page keys (UI-036).
+        tabIndex={0}
+        role="region"
+        aria-label={`Query results, ${rowCount} row${rowCount === 1 ? "" : "s"}`}
         style={styles.gridWrap}
         ref={scrollRef}
         onScroll={handleScroll}
@@ -150,11 +157,16 @@ export function ResultGrid({
             const r = firstVisible + i;
             return (
               <tr key={r}>
-                {row.map((cell, c) => (
-                  <td key={c} style={styles.td}>
-                    {renderCell(cell, columns[c]?.type)}
-                  </td>
-                ))}
+                {row.map((cell, c) => {
+                  const text = renderCell(cell, columns[c]?.type);
+                  // Long text is clipped to the cell with its full value in the
+                  // tooltip; unclipped it ran the row past every other column.
+                  return (
+                    <td key={c} style={styles.td} title={text.length > LONG_CELL_CHARS ? text : undefined}>
+                      {text}
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}
@@ -210,6 +222,9 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "4px 10px",
     borderBottom: "1px solid var(--ui-border)",
     whiteSpace: "nowrap",
+    maxWidth: "32rem",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
     fontFamily: "var(--font-mono, monospace)",
   },
   spacer: {

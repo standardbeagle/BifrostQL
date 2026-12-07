@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { runQuickstart, openTable, openEditRow, dataRows, gridSettled } from './helpers';
+import { runQuickstart, openTable, openEditRow, dataGrid, dataRows, gridSettled } from './helpers';
 
 /**
  * Focus never falls to <body> on the editor's main paths (UI-053, UI-055): a
@@ -37,7 +37,48 @@ test.describe('Keyboard focus', () => {
     const dialog = await openEditRow(page, 0);
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
-    await expect.poll(() => activeSummary(page)).toBe('tr[]');
+    // The grid's focus is a cell (one Tab stop, UI-053): the row's cell.
+    await expect.poll(() => activeSummary(page)).toBe('td[]');
+    await expect.poll(() => page.evaluate(() => (document.activeElement?.parentElement as HTMLTableRowElement | null)?.rowIndex)).toBe(1);
+  });
+
+  // UI-053: every row and every link or button in a cell was its own Tab stop,
+  // so leaving the grid from its first row took a Tab per row and control.
+  test('the grid is one Tab stop; arrows move between cells, Enter goes in, Escape comes out', async ({ page }) => {
+    await openTable(page, 'posts');
+    const grid = dataGrid(page);
+    // The grid's own entry point: the first Tab stop in its first data row.
+    await page.evaluate(() => {
+      const row = document.querySelector('table:has(td[data-col-id]) tbody tr')!;
+      const stop = row.getAttribute('tabindex') === '0' ? row : row.querySelector<HTMLElement>('[tabindex="0"], a[href], button, input');
+      (stop as HTMLElement).focus();
+    });
+    const inGrid = () => grid.evaluate((t) => t.contains(document.activeElement));
+    expect(await inGrid()).toBe(true);
+    let tabs = 0;
+    while (await inGrid() && tabs < 50) { await page.keyboard.press('Tab'); tabs++; }
+    expect(tabs).toBe(1);
+
+    await page.keyboard.press('Shift+Tab');
+    const at = () => page.evaluate(() => {
+      const el = document.activeElement as HTMLTableCellElement;
+      return `${el.tagName.toLowerCase()} ${(el.parentElement as HTMLTableRowElement).rowIndex},${el.cellIndex}`;
+    });
+    await expect.poll(at).toBe('td 1,0');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(at).toBe('td 1,1');
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(at).toBe('td 2,1');
+    await page.keyboard.press('Control+Home');
+    await expect.poll(at).toBe('th 0,0');
+    // The header cell holds the column's controls (sort, resize): Enter goes in.
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(() => {
+      const el = document.activeElement!;
+      return el.tagName !== 'TH' && el.closest('th') === document.querySelector('table:has(td[data-col-id]) th');
+    })).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(at).toBe('th 0,0');
   });
 
   test('Enter in quick search keeps focus in the search box', async ({ page }) => {
@@ -58,6 +99,6 @@ test.describe('Keyboard focus', () => {
     await openTable(page, 'posts');
     const row = dataRows(page).first();
     await expect(row).toHaveAttribute('aria-rowindex', '2');
-    await expect(row).toHaveAttribute('aria-keyshortcuts', /E Delete/);
+    await expect(row.locator('td').first()).toHaveAttribute('aria-keyshortcuts', /E Delete/);
   });
 });

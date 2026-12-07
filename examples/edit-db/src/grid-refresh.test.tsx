@@ -68,7 +68,7 @@ describe('grid Refresh control', () => {
         });
 
         render(<Editor fetcher={{ query } as unknown as GraphQLFetcher} uiPath="/tblWarehouse" />);
-        const grid = await screen.findByRole('table');
+        const grid = await screen.findByRole('grid');
         await within(grid).findByText('Cleveland Main');
         // The grid re-reads once it has measured its fit-to-height page size;
         // let the mount's reads settle before the other client writes.
@@ -83,7 +83,7 @@ describe('grid Refresh control', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Refresh rows' }));
 
-        await waitFor(() => expect(within(screen.getByRole('table')).getByText('Cleveland External')).toBeInTheDocument());
+        await waitFor(() => expect(within(screen.getByRole('grid')).getByText('Cleveland External')).toBeInTheDocument());
         expect(tableReads.length).toBeGreaterThan(readsBefore);
     });
 });

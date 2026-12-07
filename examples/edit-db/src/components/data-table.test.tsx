@@ -295,7 +295,7 @@ describe('DataTable server grouping mode', () => {
         expect(screen.getByTestId('grouped-grid')).toHaveTextContent('Grouped by Grade');
         expect(screen.queryByText('Rows per page')).not.toBeInTheDocument();
         expect(screen.queryByText('cs-101')).not.toBeInTheDocument();
-        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        expect(screen.queryByRole('grid')).not.toBeInTheDocument();
         expect(screen.getByRole('note')).toHaveTextContent('Inline editing is disabled');
     });
 });
@@ -380,7 +380,8 @@ describe('DataTable column-sizing persistence', () => {
     it('resizes a column from the keyboard', () => {
         renderWithTableName();
         const [handle] = screen.getAllByRole('separator', { name: /^Resize column / });
-        expect(handle).toHaveAttribute('tabindex', '0');
+        // Reached through its header cell (Enter), not as a Tab stop of its own (UI-053).
+        expect(handle).toHaveAttribute('tabindex', '-1');
         const before = Number(handle.getAttribute('aria-valuenow'));
         fireEvent.keyDown(handle, { key: 'ArrowRight' });
         expect(Number(screen.getAllByRole('separator', { name: /^Resize column / })[0].getAttribute('aria-valuenow'))).toBe(before + 10);
@@ -617,33 +618,34 @@ describe('DataTable inline cell editing', () => {
 
     // UI-054: inline edit was double-click only, and closing the editor dropped
     // focus to <body>.
-    it('F2 on a focused row opens the editor on its first editable cell; Escape returns focus to the row', () => {
+    it('F2 on a focused cell opens the row\'s first editable cell; Escape returns focus to that cell', () => {
         const onCellCommit = vi.fn();
         renderEditable({ onCellCommit });
         const row = screen.getByTestId('grade-1-cs-202').closest('tr')!;
-        expect(row.tabIndex).toBe(0);
-        row.focus();
-        fireEvent.keyDown(row, { key: 'F2' });
+        const first = row.cells[0];
+        first.focus();
+        fireEvent.keyDown(first, { key: 'F2' });
         const editor = screen.getByLabelText('Edit cell value') as HTMLInputElement;
+        const editedCell = editor.closest('td')!;
         expect(row.contains(editor)).toBe(true);
         expect(document.activeElement).toBe(editor);
         fireEvent.keyDown(editor, { key: 'Escape' });
         expect(screen.queryByLabelText('Edit cell value')).toBeNull();
-        expect(document.activeElement).toBe(row);
+        expect(document.activeElement).toBe(editedCell);
         expect(onCellCommit).not.toHaveBeenCalled();
     });
 
-    it('Enter in the F2 editor commits and returns focus to the row', () => {
+    it('Enter in the F2 editor commits and returns focus to the cell', () => {
         const onCellCommit = vi.fn();
         renderEditable({ onCellCommit });
-        const row = screen.getByTestId('grade-1-cs-101').closest('tr')!;
-        row.focus();
-        fireEvent.keyDown(row, { key: 'F2' });
+        const cell = screen.getByTestId('grade-1-cs-101').closest('td')!;
+        cell.focus();
+        fireEvent.keyDown(cell, { key: 'F2' });
         const editor = screen.getByLabelText('Edit cell value');
         fireEvent.change(editor, { target: { value: 'B+' } });
         fireEvent.keyDown(editor, { key: 'Enter' });
         expect(onCellCommit).toHaveBeenCalledWith('1::cs-101', 'grade', 'B+');
-        expect(document.activeElement).toBe(row);
+        expect(document.activeElement).toBe(cell);
     });
 
     it('a non-editable cell never opens an editor', () => {
@@ -779,7 +781,7 @@ describe('DataTable grid semantics', () => {
 
     it('counts rows across pages', () => {
         renderPage();
-        expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '1661');
+        expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '1661');
         const row = screen.getByTestId('grade-1-cs-202').closest('tr')!;
         // Page 3 (index 2) of 50, second row; the header row is 1.
         expect(row).toHaveAttribute('aria-rowindex', String(2 * 50 + 1 + 2));
@@ -791,7 +793,8 @@ describe('DataTable grid semantics', () => {
         const other = screen.getByTestId('grade-1-cs-101').closest('tr')!;
         expect(selected).toHaveAttribute('aria-selected', 'true');
         expect(other).toHaveAttribute('aria-selected', 'false');
-        expect(selected).toHaveAttribute('aria-keyshortcuts', 'Enter Space E Delete');
+        // The cell holds focus in the grid, so the row's keys are announced with it.
+        expect(selected.cells[0]).toHaveAttribute('aria-keyshortcuts', 'Enter Space E Delete');
     });
 
     it('lists only the shortcuts the row handles', () => {

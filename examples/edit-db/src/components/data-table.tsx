@@ -64,6 +64,7 @@ import {
     visibilityFromDefaults,
 } from '@/hooks/useColumnVisibilityPersistence';
 import { useRowHoverActions } from '@/hooks/useRowHoverActions';
+import { useGridKeyboard } from '@/hooks/useGridKeyboard';
 import { useFitMode, FIT_SENTINEL } from '@/hooks/useFitMode';
 import { useEditorConfig } from '@/hooks/useEditorConfig';
 import { orderColumns } from '@/lib/column-order';
@@ -276,6 +277,8 @@ export function DataTable<TData extends RowData>({
     const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null);
     const { columnSizing, setColumnSizing } = useColumnSizingPersistence(tableName);
     const scrollRef = useRef<HTMLDivElement>(null);
+    // One Tab stop for the whole grid; arrows move between cells. UI-053.
+    const grid = useGridKeyboard(scrollRef);
     const { fitMode, setFitMode, computeFitSize } = useFitMode(scrollRef, onPageSizeChange);
 
     const handleAutoSizeColumn = useCallback((columnId: string) => {
@@ -491,15 +494,15 @@ export function DataTable<TData extends RowData>({
     // (or to the editor's main region if the row is deleted). UI-055.
     const handleHoverEdit = useCallback(() => {
         if (!hoveredRow) return;
-        hoveredRow.el.focus({ preventScroll: true });
+        grid.focusRow(hoveredRow.el as HTMLTableRowElement);
         editRowById(hoveredRow.rowId);
-    }, [hoveredRow, editRowById]);
+    }, [hoveredRow, editRowById, grid]);
 
     const handleHoverDelete = useCallback(() => {
         if (!hoveredRow) return;
-        hoveredRow.el.focus({ preventScroll: true });
+        grid.focusRow(hoveredRow.el as HTMLTableRowElement);
         deleteRowById(hoveredRow.rowId);
-    }, [hoveredRow, deleteRowById]);
+    }, [hoveredRow, deleteRowById, grid]);
 
     return (
         <div className="flex flex-col w-full min-h-0 flex-1">
@@ -709,6 +712,7 @@ export function DataTable<TData extends RowData>({
                 {/* aria-rowcount/aria-rowindex: a screen reader reports "row 52 of
                     1,251" on a paged grid, not "row 2 of 51". UI-053. */}
                 <Table
+                    {...grid.gridProps}
                     style={{ tableLayout: 'fixed', width: table.getTotalSize() }}
                     aria-rowcount={totalRows != null ? totalRows + 1 : undefined}
                 >
@@ -971,27 +975,30 @@ function DataTableRowInner<TData extends RowData>({
         : undefined;
     const actionable = !!(onRowSelect || onEditRow || onDeleteRow || firstEditableColumn);
     // When an inline edit ends (Enter, Escape, blur-commit) the editor input
-    // unmounts and focus fell to <body>; put it back on the row. UI-054.
+    // unmounts and focus fell to <body>; put it back on the edited cell. UI-054.
     const rowRef = useRef<HTMLTableRowElement>(null);
-    const wasEditing = useRef(false);
+    const editedColumn = useRef<string | null>(null);
     useEffect(() => {
-        if (editingColumnId) { wasEditing.current = true; return; }
-        if (!wasEditing.current) return;
-        wasEditing.current = false;
+        if (editingColumnId) { editedColumn.current = editingColumnId; return; }
+        const column = editedColumn.current;
+        if (column == null) return;
+        editedColumn.current = null;
         const active = document.activeElement;
-        if (!active || active === document.body) rowRef.current?.focus({ preventScroll: true });
+        if (active && active !== document.body) return;
+        const cells = rowRef.current ? [...rowRef.current.cells] : [];
+        (cells.find((c) => c.dataset.colId === column) ?? cells[0])?.focus({ preventScroll: true });
     }, [editingColumnId]);
+    // The grid's focus is on a cell (useGridKeyboard); row keys come from this row's own cells.
+    const shortcuts = actionable ? rowShortcuts(!!onRowSelect, !!onEditRow, !!onDeleteRow, !!firstEditableColumn) : undefined;
+    const ownCell = (e: React.SyntheticEvent<HTMLTableRowElement>) =>
+        e.target instanceof HTMLTableCellElement && e.target.parentElement === e.currentTarget;
     return (
         <TableRow
             ref={rowRef}
             aria-rowindex={rowIndex}
             aria-selected={onRowSelect ? isSelected || checked : undefined}
-            // The row's keyboard actions, announced with the row (they were
-            // undiscoverable). UI-053.
-            aria-keyshortcuts={actionable ? rowShortcuts(!!onRowSelect, !!onEditRow, !!onDeleteRow, !!firstEditableColumn) : undefined}
             data-state={isSelected || checked ? 'selected' : undefined}
-            className={onRowSelect ? 'cursor-pointer group/row focus-visible:outline-2 focus-visible:outline-primary' : 'group/row focus-visible:outline-2 focus-visible:outline-primary'}
-            tabIndex={actionable ? 0 : undefined}
+            className={onRowSelect ? 'cursor-pointer group/row' : 'group/row'}
             onClick={onRowSelect ? () => {
                 // A long-press just opened the actions overlay — swallow the
                 // click that follows the finger lift so it doesn't also select.
@@ -1004,7 +1011,7 @@ function DataTableRowInner<TData extends RowData>({
             onKeyDown={actionable ? (e) => {
                 // Ignore keys originating from an interactive child (link, button,
                 // checkbox) so their own handling isn't hijacked.
-                if (e.target !== e.currentTarget) return;
+                if (!ownCell(e)) return;
                 if ((e.key === 'Enter' || e.key === ' ') && onRowSelect) {
                     e.preventDefault();
                     onRowSelect(isSelected ? null : row.id);
@@ -1015,12 +1022,14 @@ function DataTableRowInner<TData extends RowData>({
                     e.preventDefault();
                     onDeleteRow(row.id);
                 } else if (e.key === 'F2' && firstEditableColumn) {
-                    // The keyboard path to inline edit (double-click is mouse-only).
+                    // The keyboard path to inline edit (double-click is mouse-only):
+                    // the focused cell when it is editable, else the row's first.
                     e.preventDefault();
-                    onStartEditCell!(row.id, firstEditableColumn);
+                    const focused = (e.target as HTMLElement).dataset.colId;
+                    onStartEditCell!(row.id, focused && inlineEditableColumns?.has(focused) ? focused : firstEditableColumn);
                 }
             } : undefined}
-            onFocus={(e) => { if (e.target === e.currentTarget) hoverRow(row.id, e.currentTarget); }}
+            onFocus={(e) => { if (ownCell(e)) hoverRow(row.id, e.currentTarget); }}
             onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) scheduleDismiss(); }}
             onPointerEnter={(e) => { if (e.pointerType === 'mouse') hoverRow(row.id, e.currentTarget); }}
             onPointerLeave={(e) => { if (e.pointerType === 'mouse') scheduleDismiss(); }}
@@ -1039,8 +1048,12 @@ function DataTableRowInner<TData extends RowData>({
                         key={cell.id}
                         data-col-id={columnId}
                         data-dirty={hasPending ? 'true' : undefined}
+                        data-inline-edit={editable ? 'true' : undefined}
+                        // The row's keyboard actions, announced with each cell (the
+                        // cell holds focus). UI-053.
+                        aria-keyshortcuts={shortcuts}
                         className={hasPending ? 'bg-amber-500/10 border-l-2 border-l-amber-500' : undefined}
-                        title={editable && !isEditing ? 'Double-click or press F2 on the row to edit' : undefined}
+                        title={editable && !isEditing ? 'Double-click or press F2 to edit' : undefined}
                         onDoubleClick={editable && !isEditing ? () => onStartEditCell!(row.id, columnId) : undefined}
                     >
                         {isEditing && onCommitCell && onCancelEditCell ? (

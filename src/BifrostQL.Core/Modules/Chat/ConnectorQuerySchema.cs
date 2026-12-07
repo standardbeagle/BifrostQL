@@ -72,7 +72,7 @@ namespace BifrostQL.Core.Modules.Chat
         internal static ColumnFamily Classify(ColumnDto column)
         {
             var type = StringNormalizer.NormalizeType(column.DataType);
-            if (ChatConfig.StringColumnTypes.Contains(type)) return ColumnFamily.Text;
+            if (DeclaredTypeFacts.IsCharacterType(type)) return ColumnFamily.Text;
             if (NumericColumnTypes.Contains(type)) return ColumnFamily.Numeric;
             if (ChatConfig.DateTimeColumnTypes.Contains(type)) return ColumnFamily.Temporal;
             return ColumnFamily.Other;

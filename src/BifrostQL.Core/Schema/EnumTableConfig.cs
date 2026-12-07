@@ -77,14 +77,9 @@ public sealed class EnumTableConfig
         }
 
         // Auto-detect: first non-PK string-typed column
-        var stringTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "varchar", "nvarchar", "char", "nchar", "text", "ntext"
-        };
-
         var candidate = table.Columns
             .Where(c => !c.IsPrimaryKey)
-            .FirstOrDefault(c => stringTypes.Contains(c.DataType));
+            .FirstOrDefault(c => DeclaredTypeFacts.IsCharacterType(c.DataType));
 
         return candidate?.ColumnName;
     }

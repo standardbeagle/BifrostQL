@@ -17,13 +17,10 @@ public static class LookupTableDetector
 
     private static readonly HashSet<string> ComplexDataTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "varbinary", "binary", "image", "blob",
-        "xml", "json", "geography", "geometry",
-    };
-
-    private static readonly HashSet<string> StringDataTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "varchar", "nvarchar", "char", "nchar", "text", "ntext",
+        "varbinary", "binary", "image", "blob", "bytea",
+        "tinyblob", "mediumblob", "longblob",
+        "xml", "json", "jsonb", "geography", "geometry",
+        "hierarchyid", "sql_variant",
     };
 
     /// <summary>
@@ -136,7 +133,7 @@ public static class LookupTableDetector
     {
         foreach (var column in table.Columns)
         {
-            if (ComplexDataTypes.Contains(column.DataType))
+            if (ComplexDataTypes.Contains(DeclaredTypeFacts.BaseTypeName(column.DataType)))
                 return false;
         }
         return true;
@@ -158,7 +155,7 @@ public static class LookupTableDetector
         return false;
     }
 
-    private static bool IsStringType(string dataType) => StringDataTypes.Contains(dataType);
+    private static bool IsStringType(string dataType) => DeclaredTypeFacts.IsCharacterType(dataType);
 
     private static bool IsValueColumn(string name, string dataType) =>
         (name is "code" or "slug" or "key" or "value") && IsStringType(dataType);

@@ -55,13 +55,7 @@ namespace BifrostQL.Core.Modules.Fts
         /// full-text match over a numeric/date column is meaningless. Mirrors
         /// <c>ChatConfig.StringColumnTypes</c>.
         /// </summary>
-        public static readonly IReadOnlySet<string> StringColumnTypes =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "varchar", "nvarchar", "char", "nchar", "text", "ntext",
-                "tinytext", "mediumtext", "longtext", "clob", "citext",
-                "character", "character varying",
-            };
+        public static readonly IReadOnlySet<string> StringColumnTypes = DeclaredTypeFacts.CharacterTypeNames;
 
         // Cached per table instance for the same reason as HistoryConfig: schema generation
         // and ModelConfigValidator both ask for it, and the model is immutable after load.
@@ -104,7 +98,7 @@ namespace BifrostQL.Core.Modules.Fts
                         $"'{MetadataKeys.Fts.Search}' on '{table.TableSchema}.{table.DbName}' names column " +
                         $"'{name}' which does not exist on the table; a search over a missing column matches nothing.");
 
-                if (!StringColumnTypes.Contains(StringNormalizer.NormalizeType(column.DataType)))
+                if (!DeclaredTypeFacts.IsCharacterType(column.DataType))
                     throw new InvalidOperationException(
                         $"'{MetadataKeys.Fts.Search}' on '{table.TableSchema}.{table.DbName}' names column " +
                         $"'{column.ColumnName}' of type '{column.DataType}', but a searchable column must be a " +

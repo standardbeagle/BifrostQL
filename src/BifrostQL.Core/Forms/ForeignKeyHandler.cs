@@ -142,11 +142,7 @@ namespace BifrostQL.Core.Forms
             return sb.ToString();
         }
 
-        private static bool IsTextColumn(string dataType)
-        {
-            var normalized = StringNormalizer.NormalizeType(dataType);
-            return normalized is "varchar" or "nvarchar" or "char" or "nchar";
-        }
+        private static bool IsTextColumn(string dataType) => DeclaredTypeFacts.IsCharacterType(dataType);
 
         private static string Encode(string value) => WebUtility.HtmlEncode(value);
     }

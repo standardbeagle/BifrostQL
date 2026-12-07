@@ -1796,7 +1796,12 @@ namespace BifrostQL.Core.Model
                 return;
             }
 
-            if (!allowedTypes.Contains(Utils.StringNormalizer.NormalizeType(column.DataType)))
+            // The string family goes through the shared helper, so declared lengths
+            // (SQLite "VARCHAR(100)") and every engine's spelling match.
+            var allowed = ReferenceEquals(allowedTypes, DeclaredTypeFacts.CharacterTypeNames)
+                ? DeclaredTypeFacts.IsCharacterType(column.DataType)
+                : allowedTypes.Contains(Utils.StringNormalizer.NormalizeType(column.DataType));
+            if (!allowed)
                 errors.Add(Problem(table, key, columnName,
                     $"column '{column.ColumnName}' has type '{column.DataType}'; the {key} column must be {typeRequirement}."));
         }
@@ -2018,7 +2023,7 @@ namespace BifrostQL.Core.Model
             if (!table.ColumnLookup.TryGetValue(caption, out var captionColumn))
                 errors.Add(Problem(table, MetadataKeys.ChatConnector.MediaCaption, caption,
                     "column does not exist on the connector table"));
-            else if (!ChatConfig.StringColumnTypes.Contains(Utils.StringNormalizer.NormalizeType(captionColumn.DataType)))
+            else if (!DeclaredTypeFacts.IsCharacterType(captionColumn.DataType))
                 errors.Add(Problem(table, MetadataKeys.ChatConnector.MediaCaption, caption,
                     $"column '{captionColumn.ColumnName}' has type '{captionColumn.DataType}'; the " +
                     $"{MetadataKeys.ChatConnector.MediaCaption} column must be string-typed."));

@@ -256,7 +256,7 @@ namespace BifrostQL.Core.Modules.Chat
             var type = StringNormalizer.NormalizeType(column.DataType);
             ChatMediaMode? mode =
                 BinaryColumnTypes.Contains(type) ? ChatMediaMode.Binary
-                : ChatConfig.StringColumnTypes.Contains(type) ? ChatMediaMode.Url
+                : DeclaredTypeFacts.IsCharacterType(type) ? ChatMediaMode.Url
                 : null;
             return (column.ColumnName, mode);
         }

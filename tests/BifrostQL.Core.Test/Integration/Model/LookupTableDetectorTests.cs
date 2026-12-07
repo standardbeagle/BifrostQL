@@ -925,4 +925,102 @@ public class LookupFormIntegrationTests
     }
 
     #endregion
+    #region Engine type names (UI-005)
+
+    // Each engine's text spelling, as its schema reader reports it. A per-call-site list
+    // without "character varying" labelled Postgres records by their notes column.
+    [Theory]
+    [InlineData("character varying")]   // PostgreSQL VARCHAR
+    [InlineData("character")]           // PostgreSQL CHAR
+    [InlineData("bpchar")]
+    [InlineData("citext")]
+    [InlineData("tinytext")]            // MySQL
+    [InlineData("mediumtext")]
+    [InlineData("longtext")]
+    [InlineData("VARCHAR(100)")]        // SQLite declared text
+    [InlineData("nvarchar(max)")]
+    [InlineData("sysname")]             // SQL Server
+    public void DetectColumnRoles_FallbackLabel_RecognisesEveryEngineTextSpelling(string labelType)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("people", t => t
+                .WithColumn("id", "int", isPrimaryKey: true)
+                .WithColumn("score", "int")
+                .WithColumn("full_name", labelType))
+            .Build();
+
+        LookupTableDetector.DetectColumnRoles(model.GetTableFromDbName("people"))
+            .LabelColumn.Should().Be("full_name");
+    }
+
+    [Theory]
+    [InlineData("text[]")]
+    [InlineData("integer")]
+    [InlineData("timestamp")]
+    [InlineData("string")]   // SQLite NUMERIC affinity, not text
+    public void DetectColumnRoles_FallbackLabel_SkipsNonTextTypes(string type)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("people", t => t
+                .WithColumn("id", "int", isPrimaryKey: true)
+                .WithColumn("other", type)
+                .WithColumn("full_name", "character varying"))
+            .Build();
+
+        LookupTableDetector.DetectColumnRoles(model.GetTableFromDbName("people"))
+            .LabelColumn.Should().Be("full_name");
+    }
+
+    [Theory]
+    [InlineData("bytea")]
+    [InlineData("jsonb")]
+    [InlineData("longblob")]
+    [InlineData("varbinary(16)")]
+    [InlineData("BLOB")]
+    public void IsLookupTable_EngineComplexType_ReturnsFalse(string type)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("statuses", t => t
+                .WithColumn("id", "int", isPrimaryKey: true)
+                .WithColumn("name", "character varying")
+                .WithColumn("payload", type))
+            .Build();
+
+        LookupTableDetector.IsLookupTable(model.GetTableFromDbName("statuses")).Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Every Core "is this a text column" consumer answers the same for each engine's spelling:
+    /// the record label, the form select's display column, an enum table's value column, an FTS
+    /// search column and a chat-connector filter column. They each kept their own list before.
+    /// </summary>
+    [Theory]
+    [InlineData("character varying")]
+    [InlineData("character")]
+    [InlineData("citext")]
+    [InlineData("tinytext")]
+    [InlineData("longtext")]
+    [InlineData("VARCHAR(100)")]
+    [InlineData("nvarchar")]
+    public void EveryTextConsumer_AgreesOnEngineSpelling(string labelType)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("people", t => t
+                .WithColumn("id", "int", isPrimaryKey: true)
+                .WithColumn("score", "int")
+                .WithColumn("full_name", labelType)
+                .WithMetadata(MetadataKeys.Fts.Search, "full_name"))
+            .Build();
+        var table = model.GetTableFromDbName("people");
+
+        LookupTableDetector.DetectColumnRoles(table).LabelColumn.Should().Be("full_name");
+        ForeignKeyHandler.GetDisplayColumn(table).Should().Be("full_name");
+        new BifrostQL.Core.Schema.EnumTableConfig { TableName = "people" }.ResolveValueColumn(table)
+            .Should().Be("full_name");
+        BifrostQL.Core.Modules.Fts.FtsConfig.FromTable(table).SearchColumns.Should().Equal("full_name");
+        BifrostQL.Core.Modules.Chat.ConnectorQuerySchema.Classify(table.ColumnLookup["full_name"])
+            .Should().Be(BifrostQL.Core.Modules.Chat.ConnectorQuerySchema.ColumnFamily.Text);
+    }
+
+    #endregion
 }

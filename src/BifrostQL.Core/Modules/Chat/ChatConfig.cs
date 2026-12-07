@@ -49,13 +49,7 @@ namespace BifrostQL.Core.Modules.Chat
         /// Database types accepted for the string-typed chat columns
         /// (<c>chat-role</c>, <c>chat-content</c>) across the supported dialects.
         /// </summary>
-        public static readonly IReadOnlySet<string> StringColumnTypes =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "varchar", "nvarchar", "char", "nchar", "text", "ntext",
-                "tinytext", "mediumtext", "longtext", "clob", "citext",
-                "character", "character varying",
-            };
+        public static readonly IReadOnlySet<string> StringColumnTypes = DeclaredTypeFacts.CharacterTypeNames;
 
         /// <summary>
         /// Database types accepted for the chat tables' primary-key columns across

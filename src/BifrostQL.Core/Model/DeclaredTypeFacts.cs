@@ -19,6 +19,48 @@ public static class DeclaredTypeFacts
         { "varbinary", "binary", "blob" };
 
     /// <summary>
+    /// Character (string) type names across every supported engine, as their schema
+    /// readers report them: SQL Server (<c>nvarchar</c>, <c>sysname</c>), PostgreSQL
+    /// (<c>character varying</c>, <c>character</c>, <c>bpchar</c>, <c>citext</c>), MySQL
+    /// (<c>tinytext</c> to <c>longtext</c>) and SQLite's declared text types.
+    /// <para>The one list every "is this a text column" decision reads, through
+    /// <see cref="IsCharacterType"/>. A per-call-site copy is how PostgreSQL's
+    /// <c>character varying</c> went missing from the label heuristic.</para>
+    /// </summary>
+    public static readonly IReadOnlySet<string> CharacterTypeNames =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "varchar", "nvarchar", "char", "nchar", "text", "ntext", "sysname",
+            "character", "character varying", "bpchar", "citext",
+            "national character", "national character varying", "national char",
+            "national char varying", "nchar varying", "varying character", "native character",
+            "tinytext", "mediumtext", "longtext",
+            "clob", "nclob",
+        };
+
+    /// <summary>
+    /// True when <paramref name="dataType"/> names a character type on any supported
+    /// engine. Length arguments, case and spacing are ignored, so <c>VARCHAR(100)</c>
+    /// (SQLite's declared text), <c>nvarchar(max)</c> and <c>character varying</c> all
+    /// match; arrays (<c>text[]</c>) do not.
+    /// </summary>
+    public static bool IsCharacterType(string? dataType)
+        => CharacterTypeNames.Contains(BaseTypeName(dataType));
+
+    /// <summary>
+    /// The type name without its length/precision arguments, lower-cased with inner
+    /// whitespace collapsed: <c>"Character  Varying(255)"</c> becomes <c>"character varying"</c>.
+    /// </summary>
+    public static string BaseTypeName(string? dataType)
+    {
+        var normalized = StringNormalizer.NormalizeType(dataType);
+        var paren = normalized.IndexOf('(');
+        if (paren >= 0)
+            normalized = normalized[..paren];
+        return string.Join(' ', normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// <summary>
     /// The declared length of a character or binary type, or null when the type
     /// carries none (unbounded, MAX, or not a length-bearing type). DECIMAL(10,2)
     /// must not surface "10" as a length.

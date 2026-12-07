@@ -519,15 +519,21 @@ export class Stage {
   }
 }
 
+// The films' shared BifrostQL host project (hosts/BifrostHost: the
+// template's Program.cs, the whole app) and that file, for a page to show.
+export const HOST_PROJECT = 'site/videos/hosts/BifrostHost';
+export const hostProgram = () => fs.readFileSync(path.join(REPO, HOST_PROJECT, 'Program.cs'), 'utf8').replace(/\r/g, '');
+
 // An HS256 JWT for a host whose JwtSettings:Bearer holds a development
 // SigningKey (with its Issuer and Audience): `sub` and `role` claims, which
 // the host maps to the caller's id and roles (a role is also a grant, so a
 // column's write-requires accepts it). For takes only: the key is made per
 // take and never leaves it.
-export function devToken({sub, roles = [], issuer, audience, key, ttlSec = 3600, name}) {
+// `claims`: extra claims (a tenant, a display name) signed into the token.
+export function devToken({sub, roles = [], issuer, audience, key, ttlSec = 3600, name, claims = {}}) {
   const b64 = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
-  const body = `${b64({alg: 'HS256', typ: 'JWT'})}.${b64({sub, ...(name ? {name} : {}), role: roles, iss: issuer, aud: audience, iat: now, nbf: now, exp: now + ttlSec})}`;
+  const body = `${b64({alg: 'HS256', typ: 'JWT'})}.${b64({sub, ...(name ? {name} : {}), ...claims, role: roles, iss: issuer, aud: audience, iat: now, nbf: now, exp: now + ttlSec})}`;
   return `${body}.${crypto.createHmac('sha256', key).update(body).digest('base64url')}`;
 }
 

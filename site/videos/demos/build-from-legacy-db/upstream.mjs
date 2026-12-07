@@ -1,7 +1,7 @@
 // Upstream for build-from-legacy-db: the engine spawns this, waits for the
 // frame page on PORT, records, then SIGTERMs it.
 //
-// Off camera it builds the film's host (HartwellHost/: the `dotnet new
+// Off camera it builds the films' host (hosts/BifrostHost: the `dotnet new
 // bifrost` template's Program.cs, built against this repo), installs the
 // workspace for the demo web app, creates a SQL Server database on the shared
 // test container, seeds the Hartwell legacy schema, copies the web app to the
@@ -19,15 +19,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {REPO, runUpstream, devToken} from '../../stage/stage.mjs';
+import {REPO, runUpstream, devToken, HOST_PROJECT, hostProgram} from '../../stage/stage.mjs';
 import {schemaPage, sqlServerSchema} from '../../stage/schema-page.mjs';
 import {consolePage, settingsPage, sourcePage, clipPage, beforeAfterPage} from '../../stage/console-page.mjs';
 import {seedSql} from './db/seed.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PORTS = {frame: Number(process.env.PORT || 5321), host: 5323, app: 5324};
-// The film's host project (its Program.cs is shown as the whole host).
-const HOST_PROJECT = path.relative(REPO, path.join(here, 'HartwellHost'));
 export const WORK = path.join(here, 'out', '.work', 'stage');
 const APP = path.join(WORK, 'app');
 
@@ -98,7 +96,7 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   const hostUp = (h, verb) => {
     hostFile = h.appsettings;
     // The command as run (the content root is the take's work dir), and its ready time.
-    hostLine = `$ dotnet HartwellHost.dll  ✓ ${verb} in ${(h.readyMs / 1000).toFixed(1)} s`;
+    hostLine = `$ dotnet BifrostHost.dll  ✓ ${verb} in ${(h.readyMs / 1000).toFixed(1)} s`;
     return {url: h.url, readyMs: h.readyMs, command: h.command, line: hostLine};
   };
   stage.actions['start-host'] = async () =>
@@ -126,7 +124,7 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   };
   // The whole host: its Program.cs as on disk, and the run line (the command
   // that started it, with its measured ready time).
-  const programSrc = fs.readFileSync(path.join(here, 'HartwellHost', 'Program.cs'), 'utf8').replace(/\r/g, '');
+  const programSrc = hostProgram();
   stage.routes['/program'] = async () => ({body: sourcePage('Program.cs', 'the whole host · dotnet add package BifrostQL.Server',
     programSrc, [[1, programSrc.trimEnd().split('\n').length]], {footer: hostLine, size: 17, mark: ['AddBifrostQL', 'UseBifrostQL']})});
   // The host's appsettings.json as it is on disk, with the database password

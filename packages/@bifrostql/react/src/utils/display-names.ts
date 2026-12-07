@@ -69,6 +69,8 @@ export function columnLabel(column: {
   dbName: string;
   metadata?: ReadonlyArray<{ key: string; value: string }> | null;
 }): string {
-  const label = column.metadata?.find((m) => m.key === LABEL_KEY)?.value?.trim();
+  const label = column.metadata
+    ?.find((m) => m.key === LABEL_KEY)
+    ?.value?.trim();
   return label ? label : humanizeName(column.dbName);
 }

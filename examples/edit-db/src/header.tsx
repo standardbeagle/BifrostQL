@@ -93,6 +93,10 @@ export function Header() {
             <AlertDescription>Error: {error.message}</AlertDescription>
         </Alert>
     );
+    // The start page has no table: main-frame's "Select a Table" is its heading, so
+    // the bar has nothing to show until there is history to go back to (it used to
+    // read "(Select)" beside a disabled back chevron).
+    if (!tableName && !hasOpenColumns && !hasBack) return null;
     return (
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 min-h-[2.5rem]">
             <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1">
@@ -151,11 +155,11 @@ export function Header() {
                             );
                         })}
                     </div>
-                ) : (
+                ) : tableName ? (
                     <h2 className="text-sm font-semibold whitespace-nowrap">
-                        {tableSchema?.label ?? (tableData?.table ? humanizeTableName(tableData.table) : "(Select)")}
+                        {tableSchema?.label ?? humanizeTableName(tableName)}
                     </h2>
-                )}
+                ) : null}
             </div>
             {options && options.length > 0 && (
                 <div className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-[12rem]">

@@ -97,3 +97,31 @@ describe('useDataTable grouping identity', () => {
         expect(result.current.grouping?.memberRequest).toBe(first?.memberRequest);
     });
 });
+
+describe('useDataTable page sizing (UI-028)', () => {
+    it('with waitForPageSize, sends no read until the grid reports its size, then one read at that size', async () => {
+        currentQuery = '';
+        const { result } = renderHook(
+            () => useDataTable(orders, undefined, undefined, undefined, undefined, undefined, { waitForPageSize: true }),
+            { wrapper });
+
+        // Waiting for the size counts as loading, and nothing goes out at the 50-row default.
+        expect(result.current.loading).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(query).not.toHaveBeenCalled();
+
+        act(() => result.current.onPageSizeChange(12));
+
+        await waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+        expect(query.mock.calls[0][1]).toMatchObject({ limit: 12, offset: 0 });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(query).toHaveBeenCalledTimes(1);
+    });
+
+    it('without it, reads at once at the default size', async () => {
+        currentQuery = '';
+        renderHook(() => useDataTable(orders), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+        expect(query.mock.calls[0][1]).toMatchObject({ limit: 50 });
+    });
+});

@@ -1,10 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ConnectionState } from '../connection';
-
-/** Shape of the fields `/api/health` reports that this hook acts on. */
-interface HealthResponse {
-  connected?: boolean;
-}
+import { fetchHealth } from '../lib/health';
 
 /**
  * Periodic backend health check — detects backend restarts and auto-recovers.
@@ -43,9 +39,8 @@ export function useHealthCheck(
     let failCount = 0;
     let unboundCount = 0;
     const check = () => {
-      fetch('/api/health')
-        .then(async (r) => {
-          if (!r.ok) throw new Error(`Server returned ${r.status}`);
+      fetchHealth()
+        .then((health) => {
           if (failCount > 0) {
             // Backend came back — clear the error banner. The editor is left
             // mounted; it re-fetches naturally as queries are retried.
@@ -53,8 +48,7 @@ export function useHealthCheck(
           }
           failCount = 0;
 
-          const health = (await r.json().catch(() => null)) as HealthResponse | null;
-          if (health?.connected === false) {
+          if (health.connected === false) {
             // Require two consecutive unbound reports: a restored vault session
             // rebinds the server asynchronously on mount, and the first check
             // fires immediately, so acting on a single report would eject the

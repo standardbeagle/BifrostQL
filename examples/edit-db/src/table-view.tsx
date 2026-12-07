@@ -76,6 +76,9 @@ interface PanelState {
     tableName: string;
 }
 
+/** TableView's grid fits its page size to its height before the first read (UI-028). */
+const WAIT_FOR_PAGE_SIZE = { waitForPageSize: true } as const;
+
 export function TableView({ table, id, filterTable, filterColumn, selectedRowId, onRowSelect, onOpenColumn, stackingEnabled, onToggleStacking }: TableViewParams): JSX.Element {
     const deleteMutation = useDeleteMutation(table);
 
@@ -152,7 +155,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         onPageSizeChange,
         onGroupingChange,
         onGroupingSumChange,
-    } = useDataTable(table, id, filterTable, filterColumn, handleExpandContent, onOpenColumn);
+    } = useDataTable(table, id, filterTable, filterColumn, handleExpandContent, onOpenColumn, WAIT_FOR_PAGE_SIZE);
 
     const handleConfirmDelete = useCallback(async () => {
         if (!deleteTarget) return;

@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Grid cells format through one compiled formatter per column (`columnFormatter`): no `Intl.NumberFormat` built per number/percent cell, no `toLocaleString` per `DateTime` cell. Number cells go from ~273 to ~7 µs each.
 
 ### Fixed
+- Opening a table sends its grid read once. `TableView` waits for the grid's fitted page size before the first read (`useDataTable`'s new `waitForPageSize` option); the first read used to go out at the 50-row default and be aborted a frame later by the fitted size.
 - A relationship to a view (or any table) with no primary key selects the relationship's own columns, never a guessed `id`; the grid of a table joined to a PK-less view used to fail with "Cannot query field 'id'". One pair of helpers (`joinKeyColumns`, `joinLabelColumn`) replaces the four `?? 'id'` fallbacks.
 - The schema error screen offers Retry, which re-reads the schema, and no longer blames the connection string.
 - The edit dialog shows a server refusal under the field it names (`extensions.columns`), as well as in the banner, which is now announced (`role="alert"`). Editing the field clears it.

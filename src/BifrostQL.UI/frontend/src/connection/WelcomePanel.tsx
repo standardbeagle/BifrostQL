@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ConnectionInfo, PROVIDERS, VaultServer } from './types';
 import { saveRecentConnections, loadRecentConnections } from './recent-connections';
+import { fetchHealth } from '../lib/health';
 import { quickStartSummary } from './QuickStart';
 
 const formatDate = (dateString: string): string => {
@@ -63,10 +64,9 @@ export const WelcomePanel: React.FC<WelcomePanelProps> = ({
   // stale hardcoded number.
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/health')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.version) setVersion(data.version as string);
+    fetchHealth()
+      .then((health) => {
+        if (!cancelled && health.version) setVersion(health.version);
       })
       .catch(() => { /* footer falls back to no version */ });
     return () => { cancelled = true; };

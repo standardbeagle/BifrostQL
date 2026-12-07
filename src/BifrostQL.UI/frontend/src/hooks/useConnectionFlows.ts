@@ -27,6 +27,7 @@ import {
 } from '../lib/credential-prompt';
 import { toUserFacingError } from '../lib/user-error';
 import { parseQuickStartStream } from '../lib/quickstart-stream';
+import { fetchHealth } from '../lib/health';
 
 // API endpoints
 const API_QUICKSTART = '/api/database/create-quickstart';
@@ -131,14 +132,7 @@ const PROVIDER_OF_SERVER_NAME: Readonly<Record<string, Provider>> = {
  */
 async function fetchStartupConnection(): Promise<ConnectionInfo | null> {
   try {
-    const response = await fetch('/api/health');
-    if (!response.ok) return null;
-    const health = (await response.json()) as {
-      connected?: boolean;
-      startupConnection?: boolean;
-      provider?: string | null;
-      database?: string | null;
-    };
+    const health = await fetchHealth();
     if (!health.connected || !health.startupConnection) return null;
     const provider = PROVIDER_OF_SERVER_NAME[health.provider ?? ''] ?? 'sqlserver';
     const database = health.database || 'Command-line connection';

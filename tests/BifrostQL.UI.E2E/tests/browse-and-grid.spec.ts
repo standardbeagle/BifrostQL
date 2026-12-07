@@ -23,6 +23,27 @@ test.describe('Browse & grid (Blog)', () => {
     expect(await dataRows(page).count()).toBeGreaterThan(0);
   });
 
+  // UI-028: every table open sent its grid read twice and aborted one
+  // (net::ERR_ABORTED in every session). One open, one read.
+  test('opening a table sends its grid read once', async ({ page }) => {
+    const reads: { body: string; failed?: string }[] = [];
+    page.on('request', (r) => {
+      const body = r.postData() ?? '';
+      if (r.url().endsWith('/graphql') && /\bposts\s*\(/.test(body) && /\blimit\b/.test(body)) reads.push({ body });
+    });
+    page.on('requestfailed', (r) => {
+      const hit = reads.find((x) => x.body === (r.postData() ?? '') && !x.failed);
+      if (hit) hit.failed = r.failure()?.errorText ?? 'failed';
+    });
+
+    await openTable(page, 'posts');
+    await expect(dataRows(page).first()).toBeVisible({ timeout: 10_000 });
+    await gridSettled(page);
+
+    const grid = reads.filter((r) => /query Getposts/.test(r.body));
+    expect(grid.map((r) => `${r.failed ?? 'ok'} ${r.body.slice(-400)}`)).toHaveLength(1);
+  });
+
   test('grid shows column headers', async ({ page }) => {
     await openTable(page, 'posts');
     const heads = dataGrid(page).locator('thead th');

@@ -554,7 +554,19 @@ export function resolveConfiguredSort(
     return [{ id: column.name, desc: entry.desc === true }];
 }
 
-export function useDataTable(table: Table | null, id?: string, filterTable?: string, filterColumn?: string, onExpandContent?: (rowIndex: number, columnName: string) => void, onOpenColumn?: (panel: DrillFrame) => void): UseDataTableResult {
+/** How a {@link useDataTable} caller sizes its pages. */
+export interface UseDataTableOptions {
+    /**
+     * The grid reports its page size (the rows that fit, `DataTable`'s default
+     * "Fit" mode) through `onPageSizeChange` once it has measured itself, so no
+     * read goes out until then. Without this, the first read used the 50-row
+     * default and the fitted size replaced it a frame later: every table open
+     * sent its read twice and aborted the first (UI-028).
+     */
+    waitForPageSize?: boolean;
+}
+
+export function useDataTable(table: Table | null, id?: string, filterTable?: string, filterColumn?: string, onExpandContent?: (rowIndex: number, columnName: string) => void, onOpenColumn?: (panel: DrillFrame) => void, options?: UseDataTableOptions): UseDataTableResult {
     const { search } = useSearchParams();
     const navigate = useNavigate();
     // A grid scoped by `id` (a drill child grid, or a by-key lookup) shows a
@@ -581,6 +593,9 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>(() => deserializeColumnFilters(cfParam));
     const [pageIndex, setPageIndex] = useState(0);
     const [pageSize, setPageSize] = useState(50);
+    // False until the grid reports its page size, when the caller asked to wait.
+    // Not reset on a table switch: the grid stays mounted and keeps its size.
+    const [pageSizeKnown, setPageSizeKnown] = useState(!options?.waitForPageSize);
 
     // Reset sort and pagination when the table changes. Column filters are NOT
     // reset here — they are owned by the URL `cf` param (see the effect below),
@@ -712,11 +727,12 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         ...request?.variables,
     }), [appliedSort, pageSize, offset, request]);
 
+    const readable = !!query && !!table && appliedSort.length > 0;
     const { isLoading, isFetching, error, data } = useQuery({
         queryKey: editorKey('tableData', query, queryVariables),
         meta: { table: table?.name },
         queryFn: ({ signal }) => fetcher.query<QueryData>(query!, queryVariables, { signal }),
-        enabled: !!query && !!table && appliedSort.length > 0,
+        enabled: readable && pageSizeKnown,
         // Keep the previous rows on screen while the next page/sort/filter loads
         // (no blank "Loading..." flash) — but only within the SAME table. On a
         // table switch, drop the placeholder so the new table's columns don't
@@ -817,6 +833,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
 
     const onPageSizeChange = useCallback((newPageSize: number) => {
         setPageSize(newPageSize);
+        setPageSizeKnown(true);
         setPageIndex(0);
     }, []);
 
@@ -917,7 +934,8 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         totalRows,
         grouping,
         exportRows,
-        loading: isLoading,
+        // Waiting for the grid's size counts as loading: a read is coming.
+        loading: isLoading || (readable && !pageSizeKnown),
         // In flight while previous rows are shown as placeholder (page turn,
         // sort, filter). Distinct from `loading`, which blanks the grid.
         fetching: isFetching && !isLoading,

@@ -82,16 +82,18 @@ export default function App() {
   // edit-db's Editor says when it holds staged grid edits (onUnsavedChange).
   // A transport toggle, a profile switch or a drill from a chart remounts the
   // Editor alone, which drops exactly those edits, so those moves ask about
-  // them (and only them) first. The ref is read at click time.
+  // them (and only them) first. The ref is read at click time, and a move
+  // with nothing staged runs synchronously, exactly as it did before.
   const [gridEditsDirty, setGridEditsDirty] = useState(false);
   const gridEditsDirtyRef = useRef(false);
   const handleEditorUnsavedChange = useCallback((dirty: boolean) => {
     gridEditsDirtyRef.current = dirty;
     setGridEditsDirty(dirty);
   }, []);
-  const confirmEditorRemount = useCallback(async (confirmLabel: string): Promise<boolean> => {
-    if (!gridEditsDirtyRef.current) return true;
-    return confirm({ title: 'Discard unsaved work?', description: describeUnsavedWork([GRID_EDITS_LABEL]), confirmLabel, destructive: true });
+  const guardEditorRemount = useCallback((confirmLabel: string, move: () => void): void => {
+    if (!gridEditsDirtyRef.current) { move(); return; }
+    void confirm({ title: 'Discard unsaved work?', description: describeUnsavedWork([GRID_EDITS_LABEL]), confirmLabel, destructive: true })
+      .then((discard) => { if (discard) move(); });
   }, [confirm]);
   // Editor pane toggle: GraphQL editor (default) vs raw SQL console. The SQL
   // console rides the Photino bridge, so it's only offered inside the desktop app.
@@ -197,8 +199,7 @@ export default function App() {
   const [editorPath, setEditorPath] = useState(initialEditorPath);
   const [editorRouteToken, setEditorRouteToken] = useState(0);
 
-  const handleOpenTableView = useCallback(async (tableName: string, filters?: ChartDrillFilter[]) => {
-    if (!(await confirmEditorRemount('Discard and open table'))) return;
+  const handleOpenTableView = useCallback((tableName: string, filters?: ChartDrillFilter[]) => guardEditorRemount('Discard and open table', () => {
     setEditorPane('graphql');
     // The `cf` query param is the grid's source of truth for column filters
     // (useDataTable reconciles from it), so a chart drill-through and a
@@ -214,8 +215,8 @@ export default function App() {
     // Bump unconditionally: re-opening the same table must re-seed the route
     // even when the path string is unchanged.
     setEditorRouteToken((token) => token + 1);
-  }, [confirmEditorRemount]);
-  const handleOpenDiagramTable = useCallback((tableName: string) => { void handleOpenTableView(tableName); }, [handleOpenTableView]);
+  }), [guardEditorRemount]);
+  const handleOpenDiagramTable = useCallback((tableName: string) => handleOpenTableView(tableName), [handleOpenTableView]);
 
   // The shell's contribution to edit-db's navigation kebab: "Edit as query"
   // opens the visual query builder seeded with the table. The builder rides the
@@ -369,11 +370,10 @@ export default function App() {
     return () => { cancelled = true; };
   }, [connectionKey]);
 
-  const handleSelectProfile = useCallback(async (id: string) => {
-    if (!(await confirmEditorRemount('Discard and switch profile'))) return;
+  const handleSelectProfile = useCallback((id: string) => guardEditorRemount('Discard and switch profile', () => {
     saveActiveProfileId(id);
     setActiveProfileId(id);
-  }, [confirmEditorRemount]);
+  }), [guardEditorRemount]);
 
   const activeProfile = apiProfiles.find((p) => p.id === activeProfileId) ?? apiProfiles[0];
   // The server serves each module profile's schema behind a `?profile=` query
@@ -390,10 +390,10 @@ export default function App() {
 
   const { transportMode, toggleTransport, transportConnected, editorFetcher } =
     useTransport(graphqlPath, binaryPath);
-  const handleToggleTransport = useCallback(async () => {
-    if (!(await confirmEditorRemount('Discard and switch transport'))) return;
-    toggleTransport();
-  }, [confirmEditorRemount, toggleTransport]);
+  const handleToggleTransport = useCallback(
+    () => guardEditorRemount('Discard and switch transport', toggleTransport),
+    [guardEditorRemount, toggleTransport],
+  );
 
   const handleTryItNow = useCallback(() => {
     setCurrentView('quickstart');

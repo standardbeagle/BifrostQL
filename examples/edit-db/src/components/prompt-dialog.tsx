@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import {
     Dialog,
     DialogContent,
@@ -43,9 +43,15 @@ export function PromptDialog({
 }: PromptDialogProps) {
     const [value, setValue] = useState(initialValue);
     const inputId = useId();
-    useEffect(() => {
-        if (open) setValue(initialValue);
-    }, [open, initialValue]);
+    // Each opening starts from initialValue. Adjusted during render (React's
+    // "storing information from previous renders"), not in an effect, so the
+    // first open frame already shows it.
+    const [openedWith, setOpenedWith] = useState<string | null>(open ? initialValue : null);
+    const openKey = open ? initialValue : null;
+    if (openKey !== openedWith) {
+        setOpenedWith(openKey);
+        if (openKey !== null) setValue(openKey);
+    }
     const trimmed = value.trim();
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>

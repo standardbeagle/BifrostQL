@@ -1,0 +1,95 @@
+{
+  "name": "tenant-app",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "uiZoom": 1.5,
+  "fps": 30,
+  "captionBand": 100,
+  "lint": {
+    "strict": true,
+    "maxOutro": 5
+  },
+  "cardBrand": {
+    "name": "BifrostQL",
+    "sub": "standardbeagle"
+  },
+  "posterAt": 20,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5321/",
+    "upstreamReadyMs": 180000
+  },
+  "brand": {
+    "image": "../../assets/sb-logo-light.png",
+    "position": "band",
+    "width": 150,
+    "opacity": 0.6
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5321/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "type": "card",
+      "dur": 5,
+      "kicker": "BifrostQL · open source · .NET",
+      "title": "One database, every tenant.",
+      "sub": "Set the tenant rule once on the server. Your app never adds a company filter to a request.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Server",
+        "url": "github.com/standardbeagle/bifrostql",
+        "typed": false
+      },
+      "footer": "tenant-filter · tenant-context-key · BifrostQL:Metadata"
+    }
+  ],
+  "narration": {
+    "provider": "minimax",
+    "voice": "English_captivating_female1",
+    "minimax": {
+      "model": "speech-2.8-hd",
+      "speed": 1.15,
+      "pitch": -1,
+      "timbre": -10
+    },
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Oakridge's job report. Two of these rows belong to a competitor: the query forgot its tenant clause."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL builds a GraphQL API from this database. One metadata line filters every table with a TenantId, by the tenant in the caller's token."
+      },
+      {
+        "id": "n3",
+        "text": "One React screen, with no tenant filter in its code, signed in twice. Ana sees Oakridge's jobs. Ben sees Bluepine's, including that customer from the leak."
+      },
+      {
+        "id": "n4",
+        "text": "Ben tries to cancel Oakridge's job one. He gets zero rows back, and in SQL the job is still scheduled."
+      },
+      {
+        "id": "n5",
+        "text": "His new job even claims Oakridge's tenant id. The server overwrites it from his token, and SQL stores it under Bluepine."
+      },
+      {
+        "id": "n6",
+        "at": "card-outro+0.35",
+        "text": "No tenant clause to forget. <#0.25#> In any query, from any client.",
+        "minimax": {
+          "vol": 1.3
+        }
+      }
+    ]
+  }
+}

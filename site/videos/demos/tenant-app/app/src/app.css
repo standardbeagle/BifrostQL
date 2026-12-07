@@ -1,0 +1,23 @@
+:root { --ink: #e6edf3; --mut: #8b949e; --line: #2a313c; --accent: #2f81f7; --bg: #0d1117; --panel: #161b22; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.4 Inter, 'Segoe UI', system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+.bar { display: flex; align-items: center; gap: 14px; height: 50px; padding: 0 18px; background: #010409; border-bottom: 1px solid var(--line); }
+.logo { font-weight: 800; letter-spacing: -.01em; font-size: 17px; }
+.who { margin-left: auto; padding: 5px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--mut); font-weight: 600; font-size: 15px; white-space: nowrap; }
+.who b { color: var(--ink); }
+.who[data-tenant="1"] { border: 2px solid #e3b341; color: #e3b341; }
+.who[data-tenant="2"] { border: 2px solid #39c5cf; color: #39c5cf; }
+.empty { display: grid; place-items: center; height: calc(100vh - 50px); color: var(--mut); font-size: 18px; }
+.screen { padding: 14px 16px; }
+.toolbar { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.toolbar h1 { margin: 0; font-size: 21px; letter-spacing: -.01em; }
+.count { margin-left: auto; color: #e3b341; font-weight: 800; font-size: 18px; white-space: nowrap; }
+.grid { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.grid th { text-align: left; font-size: 14px; color: var(--mut); background: #1c2129; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.grid td { padding: 7px 10px; border-bottom: 1px solid #21262d; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.grid .num { text-align: right; }
+.hook { margin-left: 18px; padding: 3px 10px; border-radius: 6px; background: #161b22; border: 1px solid var(--line); color: #d2a8ff; font: 600 13px 'JetBrains Mono', 'DejaVu Sans Mono', monospace; white-space: nowrap; }
+.shell[data-tenant="1"] .count { color: #e3b341; }
+.shell[data-tenant="2"] .count { color: #39c5cf; }
+tr.carried td { color: #39c5cf; font-weight: 700; }
+tr.carried td:first-child { box-shadow: inset 3px 0 0 #39c5cf; }

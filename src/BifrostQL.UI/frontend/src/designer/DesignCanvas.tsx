@@ -1,6 +1,6 @@
-import { humanizeTableName } from "@bifrostql/react";
 import type { BuilderSchema } from "../lib/builder-bridge";
 import { type DesignerState, type PlacedTable, tableRef, isColumnShown } from "./designer-state";
+import { tableLabel } from "./table-label";
 
 /**
  * The design surface: one box per placed table showing its columns with
@@ -57,14 +57,15 @@ function TableBox({
 }) {
   const ref = tableRef(placed);
   const columns = schema.columns.filter((c) => c.table === placed.table);
+  const label = tableLabel(placed.table, schema.tables);
 
   return (
     <div className="qbe-table-box" style={styles.box}>
       <div style={styles.boxHeader}>
         <span style={styles.boxTitle} title={placed.table}>
-          {placed.alias ? `${placed.alias} (${humanizeTableName(placed.table)})` : humanizeTableName(placed.table)}
+          {placed.alias ? `${placed.alias} (${label})` : label}
         </span>
-        <button type="button" style={styles.remove} onClick={() => onRemoveTable(ref)} aria-label={`Remove ${ref}`}>
+        <button type="button" style={styles.remove} onClick={() => onRemoveTable(ref)} aria-label={`Remove ${placed.alias ?? label}`}>
           ×
         </button>
       </div>
@@ -89,7 +90,10 @@ function TableBox({
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  canvas: { flex: 1, display: "flex", flexWrap: "wrap", alignContent: "flex-start", gap: 12, padding: 12, overflow: "auto" },
+  // flex-shrink 0: in the builder's column the canvas gave way to the joins and
+  // criteria grid below it and collapsed to one row, clipping every table's
+  // column list (UI-039). It keeps its height and the column scrolls instead.
+  canvas: { flex: "1 0 auto", minHeight: 160, display: "flex", flexWrap: "wrap", alignContent: "flex-start", gap: 12, padding: 12, overflow: "auto" },
   empty: { flex: 1, padding: 24, color: "var(--ui-muted-foreground)" },
   box: { border: "1px solid var(--ui-border)", borderRadius: 8, width: 240, alignSelf: "flex-start", background: "var(--ui-card)", color: "var(--ui-card-foreground)" },
   boxHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--ui-border)", background: "var(--ui-secondary)", borderRadius: "8px 8px 0 0" },
@@ -98,6 +102,8 @@ const styles: Record<string, React.CSSProperties> = {
   cols: { listStyle: "none", margin: 0, padding: 0, maxHeight: 240, overflow: "auto" },
   colRow: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "2px 10px", fontSize: 12 },
   colLabel: { display: "flex", alignItems: "center", gap: 6, cursor: "pointer" },
-  pk: { fontSize: 9, color: "var(--status-warning-text)", border: "1px solid var(--status-warning-border)", borderRadius: 3, padding: "0 3px" },
+  // 9px read as a speck (and measured 2.91:1 before the theme tokens); 11px
+  // semibold, coloured by the theme's warning token (UI-039).
+  pk: { fontSize: 11, fontWeight: 600, color: "var(--status-warning-text)", border: "1px solid var(--status-warning-border)", borderRadius: 3, padding: "0 4px" },
   type: { color: "var(--ui-muted-foreground)", fontSize: 11 },
 };

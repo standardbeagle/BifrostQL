@@ -280,7 +280,7 @@ describe("open request", () => {
     bridge.getBuilderSchema.mockResolvedValue(schema());
     const { rerender } = render(<QueryBuilderPane />);
     // Unsaved work on the canvas: add a table from the palette.
-    fireEvent.click(await screen.findByRole("button", { name: "Add dbo.customers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Customers" }));
     await screen.findByLabelText(/unsaved changes/i);
 
     const native = forbidNativeDialogs();
@@ -345,8 +345,8 @@ describe("edit-as-query seed", () => {
     const onSeedHandled = vi.fn();
     render(<QueryBuilderPane seedTable="sales_orders" onSeedHandled={onSeedHandled} />);
     await waitFor(() => expect(onSeedHandled).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("button", { name: "Remove sales.orders" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove dbo.orders" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove Orders (sales)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove Orders (dbo)" })).toBeNull();
   });
 
   it("refuses a bare DB name that exists in two schemas", async () => {
@@ -355,7 +355,7 @@ describe("edit-as-query seed", () => {
     render(<QueryBuilderPane seedTable="orders" onSeedHandled={onSeedHandled} />);
     await waitFor(() => expect(onSeedHandled).toHaveBeenCalledTimes(1));
     expect(screen.getByText(/'orders' was not found in the query builder schema/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove dbo.orders" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Orders (dbo)" })).toBeNull();
   });
 
   it("refuses a bare name two schemas share, like an unknown table, and seeds the qualified one", async () => {
@@ -403,5 +403,46 @@ describe("row limit", () => {
     fireEvent.click(button("Run"));
     await waitFor(() => expect(bridge.buildAndExec).toHaveBeenCalledTimes(2));
     expect(bridge.buildAndExec.mock.calls[1][0].rowLimit).toBeNull();
+  });
+});
+
+// UI-039: the builder named its controls with database tokens and let the
+// canvas collapse under the grid.
+describe("query builder labels and canvas", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    bridge.isBuilderBridgeAvailable.mockReturnValue(true);
+  });
+  afterEach(cleanup);
+
+  it("names the palette's Add buttons by table name, adding the schema only when two schemas share it", async () => {
+    bridge.getBuilderSchema.mockResolvedValue({
+      ...schema(),
+      tables: [...schema().tables, { schema: "sales", name: "orders", qualified: "sales.orders", graphQlName: "sales_orders" }],
+    });
+    render(<QueryBuilderPane />);
+    expect(await screen.findByRole("button", { name: "Add Customers" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add Orders (dbo)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add Orders (sales)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Add dbo\./ })).toBeNull();
+  });
+
+  it("shows criteria operators as words, keeping the filter token as the value", async () => {
+    await openPane(savedQuery());
+    const picker = screen.getAllByRole("combobox").find((el) => /operator/.test(el.getAttribute("aria-label") ?? "")) as HTMLSelectElement;
+    const options = [...picker.options];
+    expect(options.map((o) => o.value)).toContain("_eq");
+    expect(options.find((o) => o.value === "_eq")?.textContent).toBe("= equals");
+    expect(options.find((o) => o.value === "_neq")?.textContent).toBe("≠ not equal");
+    expect(options.some((o) => /^_/.test(o.textContent ?? ""))).toBe(false);
+  });
+
+  it("keeps the canvas from shrinking under the joins and criteria grid, and draws a readable PK badge", async () => {
+    await openPane(savedQuery());
+    const canvas = document.querySelector<HTMLElement>(".qbe-canvas")!;
+    expect(canvas.style.flexShrink).toBe("0");
+    const badge = [...canvas.querySelectorAll<HTMLElement>("span")].find((el) => el.textContent === "PK")!;
+    expect(parseFloat(badge.style.fontSize)).toBeGreaterThanOrEqual(11);
+    expect(badge.style.color).toBe("var(--status-warning-text)");
   });
 });

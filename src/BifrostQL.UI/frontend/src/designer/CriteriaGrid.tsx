@@ -10,6 +10,20 @@ const OPERATORS: VisualFilterOperator[] = [
   "_eq", "_neq", "_lt", "_lte", "_gt", "_gte", "_contains", "_in", "_between", "_null",
 ];
 
+/** Operator names a user reads; the option value stays the filter token (UI-039). */
+export const OPERATOR_LABELS: Record<VisualFilterOperator, string> = {
+  _eq: "= equals",
+  _neq: "≠ not equal",
+  _lt: "< less than",
+  _lte: "≤ at most",
+  _gt: "> greater than",
+  _gte: "≥ at least",
+  _contains: "contains",
+  _in: "is one of",
+  _between: "between",
+  _null: "is null",
+};
+
 /**
  * The Access-style bottom grid, transposed: one column per selected field, rows
  * for Field, Table, Sort, Show, then a Criteria row and N Or rows. Editing a
@@ -117,7 +131,7 @@ function CriterionCell({
           }}
           aria-label={`${column.column} operator ${orIndex}`}
         >
-          {OPERATORS.map((op) => <option key={op} value={op}>{op}</option>)}
+          {OPERATORS.map((op) => <option key={op} value={op}>{OPERATOR_LABELS[op]}</option>)}
         </select>
         <input
           style={styles.value}

@@ -15,7 +15,8 @@ import { runQuickstart } from './helpers';
  *  - Pane switching is a toolbar button per pane, exact-named.
  *  - The SQL console is a CodeMirror editor (`.cm-content`) plus a Run button.
  *  - The query-builder palette adds tables via buttons labelled
- *    `Add <schema>.<table>`, and removes them via `Remove <schema>.<table>`.
+ *    `Add <Table name>`, and removes them via `Remove <Table name>` (the
+ *    schema is added in parentheses only when two schemas share the name).
  *  - Column projection is plain `input[type=checkbox]` inside the table card.
  *  - The form builder picks its table with a native <select> of qualified names.
  *
@@ -35,12 +36,12 @@ async function openPane(page: Page, name: PaneName): Promise<void> {
 }
 
 /** Adds a table to the design canvas from the palette. */
-async function addTable(page: Page, qualified: string): Promise<void> {
-  const add = page.getByRole('button', { name: `Add ${qualified}` });
+async function addTable(page: Page, table: string): Promise<void> {
+  const add = page.getByRole('button', { name: `Add ${table}` });
   await expect(add).toBeVisible({ timeout: 20_000 });
   await add.click();
   // The card carries the matching Remove control once it is on the canvas.
-  await expect(page.getByRole('button', { name: `Remove ${qualified}` }))
+  await expect(page.getByRole('button', { name: `Remove ${table}` }))
     .toBeVisible({ timeout: 10_000 });
 }
 
@@ -96,18 +97,26 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await openPane(page, 'Query builder');
 
     // The palette is populated from the loaded model via get-builder-schema.
-    await addTable(page, 'main.orders');
-    await addTable(page, 'main.customers');
+    await addTable(page, 'Orders');
+    await addTable(page, 'Customers');
 
     // The builder's headline behaviour: the FK is inferred, never typed.
     await expect(
       page.getByText('main.orders.(customer_id) = main.customers.(customer_id)')
     ).toBeVisible({ timeout: 20_000 });
+
+    // UI-039: with a join and the criteria grid below it, the canvas collapsed
+    // to one row and clipped each card's column list. The whole card fits.
+    const canvas = page.locator('.qbe-canvas');
+    const card = canvas.locator('.qbe-table-box').first();
+    const [canvasBox, cardBox] = [await canvas.boundingBox(), await card.boundingBox()];
+    expect(cardBox!.height).toBeGreaterThan(60);
+    expect(canvasBox!.y + canvasBox!.height).toBeGreaterThanOrEqual(cardBox!.y + cardBox!.height);
   });
 
   test('query builder generates SQL for the designed query', async ({ page }) => {
     await openPane(page, 'Query builder');
-    await addTable(page, 'main.products');
+    await addTable(page, 'Products');
 
     // Project a column: the builder refuses to build a query that selects
     // nothing, so skipping this only ever exercises the validation path.
@@ -125,7 +134,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
 
   test('query builder runs the designed query and returns rows', async ({ page }) => {
     await openPane(page, 'Query builder');
-    await addTable(page, 'main.products');
+    await addTable(page, 'Products');
     await page.locator('input[type=checkbox]').first().check();
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
@@ -142,8 +151,8 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     // products and customers have no direct FK between them. The builder must
     // not fabricate one — a silently-invented join would produce a wrong result
     // set that looks perfectly plausible.
-    await addTable(page, 'main.products');
-    await addTable(page, 'main.customers');
+    await addTable(page, 'Products');
+    await addTable(page, 'Customers');
 
     await expect(
       page.getByText('main.products.(customer_id) = main.customers.(customer_id)')
@@ -163,14 +172,14 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await expect(summary).toBeVisible({ timeout: 20_000 });
 
     await openPane(page, 'Query builder');
-    await addTable(page, 'main.products');
+    await addTable(page, 'Products');
     await openPane(page, 'SQL');
 
     await expect(editor).toHaveText('SELECT name FROM products ORDER BY name LIMIT 2');
     await expect(summary).toBeVisible();
 
     await openPane(page, 'Query builder');
-    await expect(page.getByRole('button', { name: 'Remove main.products' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove Products' })).toBeVisible();
   });
 
   test('form builder lists the model tables and opens one', async ({ page }) => {
@@ -182,7 +191,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     const picker = page.locator('select:has(option[value="main.products"])').first();
     await expect(picker).toBeVisible({ timeout: 20_000 });
 
-    await picker.selectOption('main.products');
+    await picker.selectOption('Products');
 
     // Choosing a table replaces the empty state with the form surface.
     await expect(page.getByText(/Choose a table to start a form/i))

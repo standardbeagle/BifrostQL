@@ -1,5 +1,5 @@
-import { humanizeTableName } from "@bifrostql/react";
 import type { BuilderSchema } from "../lib/builder-bridge";
+import { tableLabel } from "./table-label";
 
 /**
  * Left-hand palette listing every table in the active connection's schema. The
@@ -17,21 +17,25 @@ export function TablePalette({
     <div className="qbe-palette" style={styles.palette}>
       <div style={styles.header}>Tables</div>
       <ul style={styles.list}>
-        {schema.tables.map((t) => (
+        {schema.tables.map((t) => {
+          const label = tableLabel(t.qualified, schema.tables);
+          return (
           <li key={t.qualified} style={styles.row}>
             <span style={styles.name} title={t.qualified}>
-              {humanizeTableName(t.name)}
+              {label}
             </span>
             <button
               type="button"
               style={styles.add}
               onClick={() => onAddTable(t.qualified)}
-              aria-label={`Add ${t.qualified}`}
+              aria-label={`Add ${label}`}
+              title={`Add ${t.qualified} to the query`}
             >
               +
             </button>
           </li>
-        ))}
+          );
+        })}
         {schema.tables.length === 0 && <li style={styles.empty}>No tables</li>}
       </ul>
     </div>

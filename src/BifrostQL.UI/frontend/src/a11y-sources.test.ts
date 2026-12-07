@@ -134,3 +134,45 @@ describe("desktop UI palette contrast", () => {
     expect(fills).toBeGreaterThan(0);
   });
 });
+
+/** Every opening tag `<name ...>` in a file, attributes included (JSX-aware). */
+function openTags(text: string, name: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(new RegExp(`<${name}(?=[\\s/>])`, "g"))) {
+    let i = (m.index ?? 0) + m[0].length;
+    let depth = 0;
+    let quote: string | null = null;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (quote) { if (c === quote) quote = null; continue; }
+      if (c === '"' || c === "'" || c === "`") { quote = c; continue; }
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (c === ">" && depth === 0) break;
+    }
+    out.push(text.slice((m.index ?? 0) + m[0].length, i));
+  }
+  return out;
+}
+
+describe("desktop UI ARIA source facts", () => {
+  it("aria-label sits only on elements with a role that takes a name", () => {
+    // A span/div/p has no role, so ARIA prohibits naming it (axe
+    // aria-prohibited-attr, serious, on 15 screens: the "HTTP transport" dot,
+    // the dashboard grid). Give it a role (img, group, region, status) or drop
+    // the label.
+    const offenders: string[] = [];
+    let labelled = 0;
+    for (const [file, text] of Object.entries(code)) {
+      for (const tag of ["span", "div", "p"]) {
+        for (const attrs of openTags(text, tag)) {
+          if (!/\baria-label\s*=/.test(attrs)) continue;
+          labelled++;
+          if (!/\brole\s*=|\.separatorProps\}/.test(attrs)) offenders.push(`${file}: <${tag}${attrs.replace(/\s+/g, " ").slice(0, 70)}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(labelled).toBeGreaterThan(0);
+  });
+});

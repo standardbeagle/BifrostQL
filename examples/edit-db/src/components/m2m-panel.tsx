@@ -408,7 +408,7 @@ function TargetPicker({ target, junction, m2m, parentRowId, linkedIds, onClose, 
                 </DialogHeader>
                 <div className="flex items-center gap-2">
                     <Search className="size-4 text-muted-foreground" />
-                    <Input autoFocus placeholder={`Search ${target.label}…`} value={search} onChange={(e) => setSearch(e.target.value)} />
+                    <Input autoFocus aria-label={`Search ${target.label}`} placeholder={`Search ${target.label}…`} value={search} onChange={(e) => setSearch(e.target.value)} />
                 </div>
                 {attachPlanError && <p className="text-sm text-destructive">{attachPlanError.message}</p>}
                 {attach.error && <p className="text-sm text-destructive">{attach.error.message}</p>}

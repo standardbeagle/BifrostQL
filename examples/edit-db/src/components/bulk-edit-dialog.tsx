@@ -149,6 +149,7 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
                                     </Label>
                                     {isBoolean ? (
                                         <select
+                                            aria-label={`New value for ${column.label ?? column.name}`}
                                             className="h-8 rounded-md border bg-transparent px-2 text-sm flex-1"
                                             disabled={!state.enabled || state.setNull}
                                             value={state.value === 'true' ? 'true' : 'false'}
@@ -159,6 +160,7 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
                                         </select>
                                     ) : (
                                         <Input
+                                            aria-label={`New value for ${column.label ?? column.name}`}
                                             className="h-8 flex-1"
                                             disabled={!state.enabled || state.setNull}
                                             value={state.value}

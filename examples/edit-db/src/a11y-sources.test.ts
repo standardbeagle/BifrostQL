@@ -92,3 +92,97 @@ describe("edit-db contrast source facts", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+/** Every opening tag `<name ...>` in a file, attributes included (JSX-aware). */
+function openTags(text: string, name: string): { attrs: string; end: number; selfClosing: boolean }[] {
+  const out: { attrs: string; end: number; selfClosing: boolean }[] = [];
+  const re = new RegExp(`<${name}(?=[\\s/>])`, "g");
+  for (const m of text.matchAll(re)) {
+    let i = (m.index ?? 0) + m[0].length;
+    let depth = 0;
+    let quote: string | null = null;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (quote) { if (c === quote) quote = null; continue; }
+      if (c === '"' || c === "'" || c === "`") { quote = c; continue; }
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (c === ">" && depth === 0) break;
+    }
+    const attrs = text.slice((m.index ?? 0) + m[0].length, i);
+    out.push({ attrs, end: i + 1, selfClosing: attrs.trimEnd().endsWith("/") });
+  }
+  return out;
+}
+
+const NAMED = /\baria-label(ledby)?\s*=|\btitle\s*=/;
+
+describe("edit-db accessible-name source facts", () => {
+  it("every select trigger and text input has an accessible name", () => {
+    // axe button-name (critical) flagged the quick-search column picker; the
+    // filter submenus' operator pickers and value inputs were named only by a
+    // placeholder. A control needs aria-label, aria-labelledby, or an id a
+    // <Label htmlFor> points at.
+    const offenders: string[] = [];
+    let checked = 0;
+    for (const [file, text] of Object.entries(code)) {
+      for (const tag of ["SelectTrigger", "Input", "Textarea", "input", "textarea", "select"]) {
+        for (const t of openTags(text, tag)) {
+          if (/\btype\s*=\s*["'](checkbox|radio|hidden|file)["']/.test(t.attrs)) continue;
+          checked++;
+          // A spread ({...props}) forwards a name from the caller.
+          const named = NAMED.test(t.attrs) || /\{\.\.\.\w+\}/.test(t.attrs) || /\bid\s*=/.test(t.attrs);
+          if (!named) offenders.push(`${file}: <${tag}${t.attrs.replace(/\s+/g, " ").slice(0, 70)}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(checked).toBeGreaterThan(10);
+  });
+
+  it("every icon-only button has an accessible name", () => {
+    // A button whose only child is an icon reads as "button" to a screen
+    // reader (axe button-name, critical).
+    const offenders: string[] = [];
+    let iconOnly = 0;
+    for (const [file, text] of Object.entries(code)) {
+      for (const tag of ["Button", "button"]) {
+        for (const t of openTags(text, tag)) {
+          if (t.selfClosing) continue;
+          const close = text.indexOf(`</${tag}>`, t.end);
+          if (close < 0) continue;
+          const inner = text.slice(t.end, close)
+            .replace(/<[A-Z][\w.]*\b[^>]*\/>/g, "") // self-closing components (icons)
+            .trim();
+          if (inner !== "") continue;
+          iconOnly++;
+          if (!NAMED.test(t.attrs) && !/\{\.\.\.\w*\}/.test(t.attrs)) {
+            offenders.push(`${file}: <${tag}${t.attrs.replace(/\s+/g, " ").slice(0, 70)}`);
+          }
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(iconOnly).toBeGreaterThan(0);
+  });
+});
+
+describe("edit-db ARIA source facts", () => {
+  it("aria-label sits only on elements with a role that takes a name", () => {
+    // A span/div/p has no role, so ARIA prohibits naming it (axe
+    // aria-prohibited-attr, serious). Give it a role or drop the label.
+    const offenders: string[] = [];
+    let labelled = 0;
+    for (const [file, text] of Object.entries(code)) {
+      for (const tag of ["span", "div", "p"]) {
+        for (const t of openTags(text, tag)) {
+          if (!/\baria-label\s*=/.test(t.attrs)) continue;
+          labelled++;
+          if (!/\brole\s*=|\.separatorProps\}/.test(t.attrs)) offenders.push(`${file}: <${tag}${t.attrs.replace(/\s+/g, " ").slice(0, 70)}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(labelled).toBeGreaterThan(0);
+  });
+});

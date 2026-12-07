@@ -455,7 +455,7 @@ export function QueryBuilderPane({
         <span style={styles.name}>
           {active ? active.name : "Untitled query"}
           {dirty && (
-            <span style={styles.dirty} title="Unsaved changes" aria-label="Unsaved changes">
+            <span style={styles.dirty} title="Unsaved changes" role="img" aria-label="Unsaved changes">
               •
             </span>
           )}

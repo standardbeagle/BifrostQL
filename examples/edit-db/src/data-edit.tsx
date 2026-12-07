@@ -1002,6 +1002,7 @@ function FkSelectShell({
                         into the list) still pass through. */}
                     <div className="px-1 pb-1 sticky top-0 bg-popover z-10">
                         <Input
+                            aria-label={`Search ${column.label}`}
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             onKeyDown={(e) => {

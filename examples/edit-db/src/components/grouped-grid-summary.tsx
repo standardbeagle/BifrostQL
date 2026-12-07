@@ -54,7 +54,7 @@ export function GroupedGridSummary({ label, rows, truncated, loading, error, sum
     const pageCount = Math.max(1, Math.ceil(rows.length / safePageSize));
     const visible = rows.slice(Math.min(page, pageCount - 1) * safePageSize, (Math.min(page, pageCount - 1) + 1) * safePageSize);
     const memberPage = request ? members.data?.[request.responseKey] : undefined;
-    return <div className="border-b px-2 py-2" aria-label={`Grouped by ${label}`}>
+    return <div className="border-b px-2 py-2" role="group" aria-label={`Grouped by ${label}`}>
         <div className="mb-1 flex items-center justify-between gap-2 text-sm font-medium">
             <span>Grouped by {label}</span>
             <label className="text-xs font-normal text-muted-foreground">Group order

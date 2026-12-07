@@ -126,7 +126,7 @@ export function DateFilter<TData extends RowData, TValue>({ column }: DateFilter
     return (
         <div className="flex flex-col gap-2 p-2 min-w-[220px]">
             <Select value={operator} onValueChange={handleOperatorChange}>
-                <SelectTrigger size="sm" className="w-full text-xs">
+                <SelectTrigger size="sm" className="w-full text-xs" aria-label="Filter operator">
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -140,6 +140,7 @@ export function DateFilter<TData extends RowData, TValue>({ column }: DateFilter
             {!isNull && !isBetween && (
                 <Input
                     type="date"
+                    aria-label="Filter date"
                     value={inputValue}
                     onChange={(e) => handleInputChange(e.target.value)}
                     className="h-8 text-xs"
@@ -149,12 +150,14 @@ export function DateFilter<TData extends RowData, TValue>({ column }: DateFilter
                 <div className="flex gap-2">
                     <Input
                         type="date"
+                        aria-label="From date"
                         value={fromValue}
                         onChange={(e) => handleFromChange(e.target.value)}
                         className="h-8 text-xs"
                     />
                     <Input
                         type="date"
+                        aria-label="To date"
                         value={toValue}
                         onChange={(e) => handleToChange(e.target.value)}
                         className="h-8 text-xs"

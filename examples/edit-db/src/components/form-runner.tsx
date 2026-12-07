@@ -521,7 +521,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
       <div className={classes.toolbar} role="toolbar" aria-label="Record navigation">
         <button type="button" className={classes.btn} onClick={() => navigate('first')} disabled={isNew || !canNavigate(navPosition, total, 'first')} aria-label="First record">« First</button>
         <button type="button" className={classes.btn} onClick={() => navigate('prev')} disabled={isNew || !canNavigate(navPosition, total, 'prev')} aria-label="Previous record">‹ Previous</button>
-        <span className={classes.position} aria-label="Record position">{isNew ? 'New record' : positionText}</span>
+        <span className={classes.position} role="status" aria-label="Record position">{isNew ? 'New record' : positionText}</span>
         <button type="button" className={classes.btn} onClick={() => navigate('next')} disabled={isNew || !canNavigate(navPosition, total, 'next')} aria-label="Next record">Next ›</button>
         <button type="button" className={classes.btn} onClick={() => navigate('last')} disabled={isNew || !canNavigate(navPosition, total, 'last')} aria-label="Last record">Last »</button>
         {/* Re-reads the record and its subforms after a change made elsewhere;

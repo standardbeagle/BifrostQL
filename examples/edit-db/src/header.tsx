@@ -146,7 +146,7 @@ export function Header() {
                                     <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); closeColumn(i + 1); }}
-                                        className="rounded-sm hover:bg-background/50 p-px"
+                                        className="inline-flex items-center justify-center size-6 -my-1 rounded-sm hover:bg-background/50"
                                         aria-label={`Close ${colLabel}`}
                                     >
                                         <X className="size-3" />
@@ -164,7 +164,7 @@ export function Header() {
             {options && options.length > 0 && (
                 <div className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-[12rem]">
                     <Select value={column} onValueChange={setColumn}>
-                        <SelectTrigger size="sm" className="w-auto min-w-[120px] shrink-0 border-0 rounded-none border-r border-border h-8 text-xs">
+                        <SelectTrigger size="sm" aria-label="Search column" className="w-auto min-w-[120px] shrink-0 border-0 rounded-none border-r border-border h-8 text-xs">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -177,6 +177,7 @@ export function Header() {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
                         <Input
                             type="search"
+                            aria-label="Search value"
                             value={searchVal}
                             onChange={(event) => setSearchVal(event.target.value)}
                             onKeyDown={(e) => e.key === 'Enter' && filter()}

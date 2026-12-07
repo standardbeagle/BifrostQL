@@ -327,6 +327,7 @@ export function ContentPanel({
                 <div className="flex flex-col gap-2 h-full">
                     <textarea
                         ref={textareaRef}
+                        aria-label={`Edit ${target?.columnName ?? 'content'}`}
                         value={editValue}
                         onChange={(e) => setEditValue(e.target.value)}
                         className={cn(

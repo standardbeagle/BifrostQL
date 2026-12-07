@@ -170,7 +170,7 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
     return (
         <div className="flex flex-col gap-2 p-2 min-w-[220px]">
             <Select value={operator} onValueChange={handleOperatorChange}>
-                <SelectTrigger size="sm" className="w-full text-xs">
+                <SelectTrigger size="sm" className="w-full text-xs" aria-label="Filter operator">
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -185,6 +185,7 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
                 <Input
                     type={inputType}
                     inputMode={inputMode}
+                    aria-label="Filter value"
                     placeholder="Filter value..."
                     value={inputValue}
                     onChange={(e) => handleInputChange(e.target.value)}
@@ -197,6 +198,7 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
                     <Input
                         type={inputType}
                         inputMode={inputMode}
+                        aria-label="Minimum"
                         placeholder="Min"
                         value={minValue}
                         onChange={(e) => handleMinChange(e.target.value)}
@@ -206,6 +208,7 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
                     <Input
                         type={inputType}
                         inputMode={inputMode}
+                        aria-label="Maximum"
                         placeholder="Max"
                         value={maxValue}
                         onChange={(e) => handleMaxChange(e.target.value)}

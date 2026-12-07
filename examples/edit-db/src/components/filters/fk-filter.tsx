@@ -101,7 +101,7 @@ export function FkFilter<TData extends RowData, TValue>({ column, joinTable, joi
     return (
         <div className="flex flex-col gap-2 p-2 min-w-[220px]">
             <Select value={selectedValue} onValueChange={handleChange}>
-                <SelectTrigger size="sm" className="w-full text-xs">
+                <SelectTrigger size="sm" className="w-full text-xs" aria-label={`Filter by ${joinTable}`}>
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

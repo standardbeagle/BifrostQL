@@ -66,7 +66,7 @@ export function BooleanFilter<TData extends RowData, TValue>({ column }: Boolean
     return (
         <div className="flex flex-col gap-2 p-2 min-w-[220px]">
             <Select value={selected} onValueChange={handleChange}>
-                <SelectTrigger size="sm" className="w-full text-xs">
+                <SelectTrigger size="sm" className="w-full text-xs" aria-label="Filter value">
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

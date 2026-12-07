@@ -1,14 +1,14 @@
 // build-from-legacy-db: one continuous take on the stage's frame page.
 //
-//   1. The hook: Hartwell's desktop app (a sample WinForms app, legacy-app/,
-//      recorded running on Windows) refuses a reorder-point change.
-//   2. BifrostQL itself, defined by 5 s: a live, filtered, sorted, paged query
-//      on the same database through the host (Dana's token claims shown, the
-//      clip's row and its reorder point marked); then the refusal's rule, an
-//      `if` in a button handler.
-//   3. The adopt path: the whole host (HartwellHost/Program.cs, the `dotnet
+//   1. BifrostQL itself: a live, filtered, sorted, paged query on Hartwell's
+//      database through the host (Dana's token claims shown), defined in the
+//      first seconds.
+//   2. The hook: Hartwell's desktop app (a sample WinForms app, legacy-app/,
+//      recorded running on Windows) refuses a reorder-point change, and the
+//      rule is an `if` in a button handler.
+//   3. The adopt path: the whole host (hosts/BifrostHost/Program.cs, the `dotnet
 //      new bifrost` template's shape) and its appsettings.json.
-//   4. The rule as metadata: the React screen's hook calls beside it, then the
+//   4. The rule as metadata: beside a React screen on the host's hooks, the
 //      dialog's rule goes into the settings as one line (write-requires:
 //      purchasing); the host restarts, no build, and the screen locks the
 //      column for Dana (her click says read-only).
@@ -29,7 +29,7 @@ const APP = 'http://127.0.0.1:5324';
 const CLIP_FROM = 2.6;
 const CLIP_REFUSED = 5.3; // the stop box is up (clip time)
 // The dialog and stop box in the clip, as fractions of its frame.
-const CLIP_DIALOG = {x: 0.32, y: 0.30, w: 0.37, h: 0.62};
+const CLIP_DIALOG = {x: 0.28, y: 0.36, w: 0.44, h: 0.60};
 
 // The reorder point the old app refused (100 -> 50); both callers send it.
 const REO = 50;
@@ -53,15 +53,50 @@ export default async function run(d) {
   const runs = async (n) => cf().waitForFunction((k) => window.consoleRuns === k, n, {timeout: 15000});
   const consoleSet = (c) => cf().evaluate((x) => window.consoleSet(x), c);
 
-  // --- 1. The hook: the legacy app refuses ---------------------------------------------
-  // The film opens on motion at once: a push in on the edit dialog as the clip
-  // plays to the stop box (recording starts before this script does). The host
-  // starts and the take's checks run behind the line.
+  // The film opens on motion at once: the console is set and its request
+  // writes itself in while the host starts and the take's checks run behind
+  // the first line (recording starts before this script does).
   const hostP = stage.act('start-host'); // its measured ready time is shown with its code
-  await cf().waitForFunction(() => window.clipReady === true, null, {timeout: 20000});
-  await cf().evaluate((t) => window.clipSeek(t), CLIP_FROM);
+  const {dana, sam} = await stage.act('claims');
+  const q = `{\n  tblStock(filter: { whseCode: { _eq: "CLE" } },\n           sort: [itemNo_asc], limit: 3) {\n    total\n    data { itemNo qtyOnHand reorderPt }\n  }\n}`;
+  await cf().waitForFunction(() => typeof window.consoleSet === 'function', null, {timeout: 20000});
   await d.stage();
+  // Set and reveal in one step, so the request is never shown whole first.
+  await cf().evaluate((x) => { window.consoleSet(x); window.consoleReveal(); },
+    {title: 'GraphQL', endpoint: 'POST localhost:5323/graphql', caller: {name: 'Dana', role: 'warehouse', claims: dana},
+      action: 'graphql-host', request: q, rows: {path: 'data.tblStock.data', total: 'data.tblStock.total'}});
+  const n1 = d.say('n1', {wait: false});
+  // A push in on the request as it writes itself in (the frame-diff check
+  // that the film opens on motion needs a camera move, not thin text), then
+  // back out before Run, which sits at the frame's right edge.
+  const opened = d.push(cf().locator("#req"), {scale: 1.15, ms: 1500});
+
+  // --- 1. BifrostQL itself: a live query on Hartwell's database -----------------------
+  // The row the whole film follows: the first Cleveland stock row, the one
+  // the legacy clip opens.
+  const [{i: item, q: qty0, r: reorder0}] = await sqlRows(stage, "SELECT TOP 1 ItemNo AS i, QtyOnHand AS q, ReorderPt AS r FROM dbo.tblStock WHERE WhseCode='CLE' AND DeletedDt IS NULL ORDER BY ItemNo");
+  must(item === 'AB-15329' && Number(qty0) === 41 && Number(reorder0) === 100, `the film's row is CLE/AB-15329, 41 on hand, reorder 100 (got ${item} ${qty0} ${reorder0})`);
+  must(st.db.name === 'Hartwell' && st.db.tables === 6 && st.db.rows > 10000, `seeded Hartwell (${st.db.name}, ${st.db.tables} tables, ${st.db.rows} rows)`);
+  must(dana.role?.includes('warehouse') && !dana.role?.includes('purchasing') && sam.role?.includes('purchasing'), `token roles (${JSON.stringify([dana.role, sam.role])})`);
+  const host = await hostP;
+  must(host.readyMs < 15000, `host ready in ${host.readyMs} ms`);
+  await opened;
+  await d.unfocus({ms: 600});
+  await d.click(runBtn(), {after: 150});
+  await runs(1);
+  const listed = await cf().evaluate(() => window.consoleLast);
+  const [{n: cleRows}] = await sqlRows(stage, "SELECT COUNT(*) AS n FROM dbo.tblStock WHERE WhseCode='CLE' AND DeletedDt IS NULL");
+  must(!listed.errors && listed.data?.tblStock?.data?.length === 3 && listed.data.tblStock.data[0].itemNo === item
+    && Number(listed.data.tblStock.total) === Number(cleRows), `the generated query pages the Cleveland rows (${JSON.stringify(listed).slice(0, 240)}; SQL ${cleRows})`);
   await d.hideCursor();
+  await d.badge('BifrostQL', 'open source · .NET · your database as a GraphQL API', {tone: 'info', mode: 'stamp', at: 'bottom', holdMs: 2600, sfx: false});
+  await n1;
+
+  // --- 2. The hook: the legacy app refuses, and why ------------------------------------
+  await cut(async () => {
+    await showMain(d, `${stage.base}/legacy-app`, () => window.clipReady === true, {cover: false});
+    await cf().evaluate((t) => window.clipSeek(t), CLIP_FROM);
+  });
   const clipRect = async () => {
     const bx = await cf().locator('#v').boundingBox();
     // object-fit: contain inside the element
@@ -69,42 +104,13 @@ export default async function run(d) {
     const x = bx.x + (bx.width - w) / 2, y = bx.y + (bx.height - h) / 2;
     return {x: x + CLIP_DIALOG.x * w, y: y + CLIP_DIALOG.y * h, width: CLIP_DIALOG.w * w, height: CLIP_DIALOG.h * h};
   };
-  const pushed = d.push(await clipRect(), {scale: 1.35, ms: 2400});
+  const pushed = d.push(await clipRect(), {scale: 1.5, ms: 1800});
   await cf().evaluate(() => window.clipPlay());
-  const n1 = d.say('n1', {wait: false});
-  const {dana, sam} = await stage.act('claims');
-  // The row the whole film follows: the first Cleveland stock row, the one
-  // the legacy clip opens.
-  const [{i: item, q: qty0, r: reorder0}] = await sqlRows(stage, "SELECT TOP 1 ItemNo AS i, QtyOnHand AS q, ReorderPt AS r FROM dbo.tblStock WHERE WhseCode='CLE' AND DeletedDt IS NULL ORDER BY ItemNo");
-  must(item === 'AB-15329' && Number(qty0) === 41 && Number(reorder0) === 100, `the film's row is CLE/AB-15329, 41 on hand, reorder 100 (got ${item} ${qty0} ${reorder0})`);
-  must(st.db.name === 'Hartwell' && st.db.tables === 6 && st.db.rows > 10000, `seeded Hartwell (${st.db.name}, ${st.db.tables} tables, ${st.db.rows} rows)`);
-  must(dana.role?.includes('warehouse') && !dana.role?.includes('purchasing') && sam.role?.includes('purchasing'), `token roles (${JSON.stringify([dana.role, sam.role])})`);
+  const n2 = d.say('n2', {wait: false});
   await d.waitFor((t) => window.clipTime() >= t, CLIP_REFUSED, {timeout: 10000});
   await pushed;
-  await n1;
-  const host = await hostP;
-  must(host.readyMs < 15000, `host ready in ${host.readyMs} ms`);
-
-  // --- 2. BifrostQL itself: the same database, live -------------------------------------
-  const q = `{\n  tblStock(filter: { whseCode: { _eq: "CLE" } },\n           sort: [itemNo_asc], limit: 3) {\n    total\n    data { itemNo qtyOnHand reorderPt }\n  }\n}`;
-  await cut(async () => {
-    await showMain(d, CONSOLE, () => typeof window.consoleSet === 'function', {cover: false});
-    await consoleSet({title: 'GraphQL', endpoint: 'POST localhost:5323/graphql', caller: {name: 'Dana', role: 'warehouse', claims: dana},
-      action: 'graphql-host', request: q, rows: {path: 'data.tblStock.data', total: 'data.tblStock.total', hit: 'reorderPt'}});
-  });
-  const n2 = d.say('n2', {wait: false});
-  await d.badge('BifrostQL', 'open source · .NET · your database as a GraphQL API', {tone: 'info', mode: 'stamp', at: 'bottom', holdMs: 2400, sfx: false});
-  await d.click(runBtn(), {after: 150});
-  await runs(1);
-  const listed = await cf().evaluate(() => window.consoleLast);
-  const [{n: cleRows}] = await sqlRows(stage, "SELECT COUNT(*) AS n FROM dbo.tblStock WHERE WhseCode='CLE' AND DeletedDt IS NULL");
-  must(!listed.errors && listed.data?.tblStock?.data?.length === 3 && listed.data.tblStock.data[0].itemNo === item
-    && Number(listed.data.tblStock.data[0].reorderPt) === Number(reorder0)
-    && Number(listed.data.tblStock.total) === Number(cleRows), `the generated query pages the Cleveland rows (${JSON.stringify(listed).slice(0, 240)}; SQL ${cleRows})`);
-  await d.hideCursor();
   await n2;
-
-  // The rule behind the refusal, in the app's source.
+  await d.hold('payoff: the legacy app refuses', 500);
   await cut(async () => {
     await showMain(d, `${stage.base}/legacy-source`, () => !!document.querySelector('[data-mark="0"]'), {cover: false});
   });
@@ -121,9 +127,9 @@ export default async function run(d) {
   const side = await waitSide(d, (f) => f.url().includes('/appsettings'));
   await side.waitForSelector('[data-mark="0"]', {timeout: 10000});
   const n4 = d.say('n4', {wait: false});
-  await mark(0); await d.sleep(1300);
-  await mark(1); await d.sleep(1200);
-  await side.evaluate(() => window.mark(0)); await d.sleep(1400);
+  await mark(0); await d.sleep(1500);
+  await mark(1); await d.sleep(1400);
+  await side.evaluate(() => window.mark(0)); await d.sleep(1500);
   await side.evaluate(() => window.mark(1));
   await n4;
   // The web screen again, off camera at its split width (the settings page took the side frame).
@@ -132,7 +138,7 @@ export default async function run(d) {
   // --- 4. The rule as one line, beside the screen it locks ----------------------------
   const SETTINGS = `${stage.base}/settings`;
   await cut(async () => {
-    await showMain(d, `${stage.base}/source`, () => !!document.querySelector('[data-mark="1"]'), {cover: false});
+    await showMain(d, SETTINGS, () => !!document.querySelector('main .l'), {cover: false});
     await split(d, `${APP}/`, 0.55);
   });
   const app = await waitSide(d, (f) => f.url().startsWith(APP));
@@ -144,12 +150,8 @@ export default async function run(d) {
   const signedIn = app.getByTestId('signed-in');
   must(/Dana/.test(await signedIn.innerText()) && /warehouse/.test(await signedIn.innerText()), `the screen is signed in as Dana, warehouse (${await signedIn.innerText()})`);
   const n6a = d.say('n6a', {wait: false});
-  await mark(0); await d.sleep(1700);
-  await mark(1);
+  await d.badge('React · @bifrostql/react', 'useDbSchema() · useBifrostTable()', {tone: 'info', mode: 'stamp', at: 'bottom', holdMs: 2600, sfx: false});
   await n6a;
-  await cut(async () => {
-    await showMain(d, SETTINGS, () => !!document.querySelector('main .l'), {cover: false});
-  });
   const n6 = d.say('n6', {wait: false});
   await d.sleep(300);
   const restarted = await stage.act('add-rule');
@@ -208,10 +210,10 @@ export default async function run(d) {
   const danaSql = await cf().evaluate(() => window.consoleCheck);
   await d.unfocus({ms: 300});
   await consoleSet({title: 'GraphQL', endpoint: 'POST localhost:5323/graphql', caller: {name: 'Sam', role: 'purchasing', claims: sam},
-    action: 'graphql-host-purchasing', request: mq, hero: {path: 'data.tblStock', label: 'Sam · purchasing', text: '1 row updated'}, check,
+    action: 'graphql-host-purchasing', request: mq, hero: {path: 'data.tblStock', label: 'Sam · purchasing · rows updated'}, check,
     prior: {label: `Dana · warehouse · SQL ${danaSql}`, value: 'refused', bad: true}});
   const n9 = d.say('n9', {wait: false});
-  await d.sleep(2000);
+  await d.sleep(2600);
   await d.click(runBtn(), {after: 150});
   await runs(2);
   const ok2 = await cf().evaluate(() => window.consoleLast);
@@ -219,17 +221,17 @@ export default async function run(d) {
   must(Number(await cf().evaluate(() => window.consoleCheck)) === REO, `SQL has ${REO} after Sam's write`);
   await d.hideCursor();
   await n9;
-  await d.hold('payoff: the right person, the same write', 1000);
+  await d.hold('payoff: the right person, the same write', 1400);
 
   // Before / after: the `if` from the dialog's source, then the host's line.
   await cut(async () => {
     await showMain(d, `${stage.base}/rule`, () => typeof window.reveal === 'function', {cover: false});
   });
   const n10 = d.say('n10', {wait: false});
-  await d.sleep(900);
+  await d.sleep(1100);
   await cf().evaluate(() => window.reveal());
   await n10;
-  await d.hold('payoff: the rule moved to the server', 700);
+  await d.hold('payoff: the rule moved to the server', 1400);
   d.mark('tagline');
 }
 

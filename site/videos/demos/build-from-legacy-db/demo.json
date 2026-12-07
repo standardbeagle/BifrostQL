@@ -64,27 +64,27 @@
     "segments": [
       {
         "id": "n1",
-        "text": "Hartwell's inventory app won't let anyone change a reorder point: contact IT."
+        "text": "BifrostQL serves the database you already have as a GraphQL API. This is Hartwell's, live."
       },
       {
         "id": "n2",
-        "text": "BifrostQL serves that same database as a GraphQL API. Here's the same stock item, reorder point one hundred, live."
+        "text": "Hartwell's inventory app refuses every reorder change: contact IT."
       },
       {
         "id": "n3",
-        "text": "Behind the refusal is an if in one button handler. Changing it means reinstalling every desk."
+        "text": "The rule is an if in one button handler. Changing it means reinstalling every desk."
       },
       {
         "id": "n4",
-        "text": "One NuGet package, and this is the whole host: the same Hartwell database, and who issues the tokens. No resolvers to write."
+        "text": "BifrostQL is one NuGet package, and this is the whole host. Its settings name the same Hartwell database, and who issues the tokens. No resolvers to write."
       },
       {
         "id": "n6a",
-        "text": "A new React screen takes its labels and its locks from the host's schema, through BifrostQL's hooks."
+        "text": "A new React screen gets its labels and locks from the same host, through BifrostQL's hooks."
       },
       {
         "id": "n6",
-        "text": "Now Purchasing owns the reorder point: one line of metadata. A restart. No rebuild."
+        "text": "Now the rule, as one line of metadata: only the purchasing role may write the reorder point. A restart. No rebuild."
       },
       {
         "id": "n7",
@@ -96,11 +96,11 @@
       },
       {
         "id": "n9",
-        "text": "Same request, only the token changed: Sam's carries the purchasing role. SQL has fifty."
+        "text": "Sam's token carries the purchasing role. Same request, and SQL has fifty."
       },
       {
         "id": "n10",
-        "text": "Six lines on every desk became one line on the server."
+        "text": "Purchasing can change it, the warehouse can read it, and the rule is one line on the server."
       },
       {
         "id": "n12",

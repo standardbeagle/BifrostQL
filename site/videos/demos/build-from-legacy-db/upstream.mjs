@@ -113,15 +113,6 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   stage.routes['/settings'] = async (u) => ({body: settingsPage('appsettings.json', 'BifrostQL:Metadata',
     {Metadata: JSON.parse(fs.readFileSync(hostFile, 'utf8')).BifrostQL.Metadata},
     {mark: MARKED, fresh: RULE, footer: u.searchParams.get('run') === '0' ? '' : hostLine, runSlot: true, size: 17})});
-  // The web screen's data layer: its hook calls as on disk (line numbers
-  // real), found by their text so an edit to the screen cannot misplace them.
-  stage.routes['/source'] = async () => {
-    const src = fs.readFileSync(path.join(APP, 'src', 'InventoryScreen.tsx'), 'utf8').replace(/\r/g, '');
-    const at = (needle) => { const n = src.split('\n').findIndex((l) => l.includes(needle)) + 1; if (!n) throw new Error(`InventoryScreen.tsx has no ${needle}`); return n; };
-    return {body: sourcePage('InventoryScreen.tsx', 'the React screen · @bifrostql/react', src,
-      [[at('useDbSchema()'), at('findTable(')], [at("m.key === 'label'"), at('c.writable')], [at('useBifrostTable({'), at('useBifrostTable({') + 1]],
-      {mark: ["m.key === 'label'", 'c.writable'], size: 17})};
-  };
   // The whole host: its Program.cs as on disk, and the run line (the command
   // that started it, with its measured ready time).
   const programSrc = hostProgram();
@@ -182,5 +173,5 @@ await runUpstream('build-from-legacy-db', WORK, async (stage) => {
   stage.actions['graphql-host'] = graphql(PORTS.host, danaHeaders);
   stage.actions['graphql-host-purchasing'] = graphql(PORTS.host, samHeaders);
 
-  stage.serveFrame(PORTS.frame, {main: '/legacy-app', title: 'Hartwell'});
+  stage.serveFrame(PORTS.frame, {main: '/console', title: 'Hartwell'});
 });

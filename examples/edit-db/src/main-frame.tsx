@@ -27,8 +27,8 @@ function StartPage() {
 
     if (error) {
         return (
-            <div className="flex flex-col items-center justify-center h-full gap-4 max-w-md mx-auto text-center">
-                <Database className="size-12 text-destructive" />
+            <div role="alert" className="flex flex-col items-center justify-center h-full gap-4 max-w-md mx-auto text-center">
+                <Database className="size-12 text-destructive" aria-hidden="true" />
                 <div>
                     <h2 className="text-lg font-semibold text-foreground">Connection Error</h2>
                     <p className="mt-1 text-sm text-muted-foreground">{error.message}</p>

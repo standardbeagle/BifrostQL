@@ -751,7 +751,7 @@ interface FormRunnerProps {
 export function FormRunner({ definition, fieldMetadata, onClose }: FormRunnerProps) {
   const schema = useSchema();
   if (schema.loading) return <div className={classes.notice}>Loading schema…</div>;
-  if (schema.error) return <div className={classes.notice}>Could not load schema: {schema.error.message}</div>;
+  if (schema.error) return <div role="alert" className={classes.notice}>Could not load schema: {schema.error.message}</div>;
   const table = resolveDefinitionTable(schema, definition.table);
   if (!table) {
     return <div className={classes.notice}>Table “{definition.table}” is not in the current schema.</div>;

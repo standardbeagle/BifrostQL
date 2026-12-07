@@ -567,7 +567,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                         )}
                         <p>This action cannot be undone.</p>
                         {deleteMutation.error && (
-                            <p className="mt-2 text-sm text-destructive">{deleteMutation.error.message}</p>
+                            <p role="alert" className="mt-2 text-sm text-destructive">{deleteMutation.error.message}</p>
                         )}
                     </>
                 }

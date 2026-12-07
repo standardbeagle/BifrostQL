@@ -128,7 +128,7 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
     }, [junction, detach, invalidate]);
 
     if (planError) {
-        return <div className="p-4 text-sm text-destructive">Relationship misconfigured: {planError.message}</div>;
+        return <div role="alert" className="p-4 text-sm text-destructive">Relationship misconfigured: {planError.message}</div>;
     }
 
     const rows = data?.[junction.name]?.data ?? [];
@@ -170,7 +170,7 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
             </div>
 
             <div className="flex-1 min-h-0 overflow-auto">
-                {error && <div className="p-3 text-sm text-destructive">Error: {(error as Error).message}</div>}
+                {error && <div role="alert" className="p-3 text-sm text-destructive">Error: {(error as Error).message}</div>}
                 {isLoading && (
                     <div className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
                         <Loader2 className="size-4 animate-spin" /> Loading…
@@ -394,7 +394,7 @@ function TargetPicker({ target, junction, m2m, parentRowId, linkedIds, onClose, 
                     <DialogHeader>
                         <DialogTitle>Add {target.label} link</DialogTitle>
                     </DialogHeader>
-                    <p className="text-sm text-destructive">Relationship misconfigured: {planError.message}</p>
+                    <p role="alert" className="text-sm text-destructive">Relationship misconfigured: {planError.message}</p>
                 </DialogContent>
             </Dialog>
         );
@@ -410,8 +410,8 @@ function TargetPicker({ target, junction, m2m, parentRowId, linkedIds, onClose, 
                     <Search className="size-4 text-muted-foreground" />
                     <Input autoFocus aria-label={`Search ${target.label}`} placeholder={`Search ${target.label}…`} value={search} onChange={(e) => setSearch(e.target.value)} />
                 </div>
-                {attachPlanError && <p className="text-sm text-destructive">{attachPlanError.message}</p>}
-                {attach.error && <p className="text-sm text-destructive">{attach.error.message}</p>}
+                {attachPlanError && <p role="alert" className="text-sm text-destructive">{attachPlanError.message}</p>}
+                {attach.error && <p role="alert" className="text-sm text-destructive">{attach.error.message}</p>}
                 <div className="max-h-72 overflow-auto border border-border rounded-md">
                     {isLoading && (
                         <div className="flex items-center gap-2 p-3 text-sm text-muted-foreground">

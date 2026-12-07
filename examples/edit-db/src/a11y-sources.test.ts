@@ -204,3 +204,25 @@ describe("reduced motion", () => {
     expect(block![1]).toMatch(/transition-duration:\s*0\.01ms\s*!important/);
   });
 });
+
+describe("edit-db error announcement source facts", () => {
+  it("an error message shown in the page sits in an alert", () => {
+    // UI-061: a refused save (a constraint, a duplicate key) painted a red
+    // banner that screen readers never heard. Every {<x>error.message} the
+    // editor renders sits in role="alert" (or the Alert component, which has it).
+    const offenders: string[] = [];
+    let shown = 0;
+    for (const [file, text] of Object.entries(code)) {
+      for (const m of text.matchAll(/(?<!\$)\{\(?\w*[eE]rror(?: as Error\))?\??\.message\}/g)) {
+        shown++;
+        const window = text.slice(Math.max(0, m.index! - 600), m.index!);
+        const start = Math.max(window.lastIndexOf("&&"), window.lastIndexOf("return"), window.lastIndexOf("? ("));
+        if (!/role="alert"|<Alert\b/.test(window.slice(start))) {
+          offenders.push(`${file}: ${text.slice(m.index!, m.index! + 40)}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(shown).toBeGreaterThan(10);
+  });
+});

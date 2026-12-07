@@ -423,10 +423,13 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                 </div>
 
                 {/* Error banner */}
+                {/* role=alert: a refused save (a constraint, a duplicate key) is
+                    announced, not just painted; the full reason wraps instead of
+                    being truncated. UI-061. */}
                 {mutation.error && (
-                    <div role="alert" className="flex items-center gap-2 px-5 py-2 bg-destructive/10 border-b border-destructive/20 text-destructive text-sm shrink-0">
-                        <AlertCircle className="size-3.5 shrink-0" />
-                        <span className="truncate">{mutation.error.message}</span>
+                    <div role="alert" className="flex items-start gap-2 px-5 py-2 bg-destructive/10 border-b border-destructive/20 text-destructive text-sm shrink-0">
+                        <AlertCircle className="size-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span className="min-w-0 break-words">{mutation.error.message}</span>
                     </div>
                 )}
 
@@ -556,7 +559,7 @@ export function DataEditDialog({ table, editId, onClose }: { table: string; edit
 
     if (!table) return <div>Table missing</div>;
     if (schema.loading) return <div>Loading...</div>;
-    if (schema.error) return <div>Error: {schema.error.message}</div>;
+    if (schema.error) return <div role="alert">Error: {schema.error.message}</div>;
     // A stale drill link or a bad :table route resolves to a table that is not
     // in the schema. Report it here — before mounting DataEditDetail, whose
     // useTable non-null-asserts the lookup and would otherwise throw a
@@ -592,24 +595,31 @@ interface EditFieldProps {
     schema?: SchemaContextValue;
 }
 
-function CharacterCounter({ current, max }: { current: number; max: number }) {
+/** Exported for its test. */
+export function CharacterCounter({ current, max }: { current: number; max: number }) {
     const remaining = max - current;
     const isNearLimit = remaining <= 10 && remaining > 0;
     const isAtLimit = remaining <= 0;
     
+    // The count itself is not live: announcing "12/50" on every keystroke
+    // talked over the typing. Only crossing into the last 10 characters, and
+    // reaching the limit, is announced. UI-061.
+    const announcement = isAtLimit ? 'Character limit reached' : isNearLimit ? `${remaining} characters left` : '';
     return (
-        <div className="text-xs text-right mt-0.5" aria-live="polite">
-            <span 
+        <div className="text-xs text-right mt-0.5">
+            <span
+                aria-hidden="true"
                 className={
-                    isAtLimit 
-                        ? "text-destructive font-medium" 
-                        : isNearLimit 
-                            ? "text-amber-500" 
+                    isAtLimit
+                        ? "text-destructive font-medium"
+                        : isNearLimit
+                            ? "text-amber-500"
                             : "text-muted-foreground"
                 }
             >
                 {current}/{max}
             </span>
+            <span className="sr-only" aria-live="polite" data-testid="char-counter-status">{announcement}</span>
         </div>
     );
 }
@@ -631,7 +641,8 @@ function RangeHint({ min, max, step }: { min?: number | string | null; max?: num
     }
     
     return (
-        <div className="text-xs text-muted-foreground mt-0.5" aria-live="polite">
+        // Static text: a live region here announced nothing useful. UI-061.
+        <div className="text-xs text-muted-foreground mt-0.5">
             {hint}
         </div>
     );

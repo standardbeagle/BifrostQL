@@ -36,8 +36,8 @@ export function consolePage({title = 'Console'} = {}) {
   *{box-sizing:border-box}
   body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif}
   header{display:flex;align-items:center;gap:12px;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
-  header b{font-weight:800;font-size:17px;letter-spacing:-.01em}
-  header code{font:600 14px 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  header b{flex:none;white-space:nowrap;font-weight:800;font-size:17px;letter-spacing:-.01em}
+  header code{min-width:0;font:600 14px 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   header button{margin-left:auto;flex:none;border:0;border-radius:8px;background:#238636;color:#fff;font:700 15px inherit;padding:8px 16px;cursor:pointer}
   header button:disabled{opacity:.6}
   pre{margin:0;font:19px/1.45 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
@@ -66,10 +66,11 @@ export function consolePage({title = 'Console'} = {}) {
   .hero.flash strong{animation:f .9s ease-out}@keyframes f{from{background:rgba(63,185,80,.35)}to{background:transparent}}
   .hero.bad.flash strong{animation-name:fb}@keyframes fb{from{background:rgba(255,123,114,.3)}to{background:transparent}}
   .idle{color:var(--mut)}
+  .res pre.running{font-size:72px;font-weight:700;text-align:center;padding-top:12%}.res pre.running span{color:var(--ink)}
   .who{display:none;flex:none;align-items:center;gap:10px;padding:6px 16px;border-radius:999px;border:2px solid var(--line);font:700 22px Inter,'Segoe UI',system-ui,sans-serif}
   .who.on{display:flex}.who i{font-style:normal;font-weight:600;color:var(--mut)}
-  .foot{display:flex;align-items:stretch;border-top:1px solid var(--line);background:var(--panel)}
-  .foot .hero{flex:1;border-top:0}
+  .foot{display:flex;flex-wrap:wrap;align-items:stretch;border-top:1px solid var(--line);background:var(--panel)}
+  .foot .hero{flex:1 1 auto;border-top:0}
   .check{display:none;flex:none;flex-direction:column;justify-content:center;gap:4px;padding:12px 28px;border-left:1px solid var(--line)}
   .check.on{display:flex}
   .check span{font:600 16px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);white-space:nowrap}
@@ -86,7 +87,7 @@ export function consolePage({title = 'Console'} = {}) {
 <header><b id="title">${title}</b><code id="endpoint"></code><span class="who" id="who" data-testid="who"></span><button id="run" type="button">Run ▶</button></header>
 <div class="claims" id="claims" data-testid="claims"></div>
 <pre class="req" id="req"></pre>
-<div class="res" id="res"><pre class="idle">Press Run.</pre></div>
+<div class="res" id="res"><pre class="idle"></pre></div>
 <div class="note" id="note" data-testid="note"><span id="noteLabel"></span><code id="noteText"></code></div>
 <div class="foot"><div class="prior" id="prior" data-testid="prior"><span id="priorLabel"></span><strong id="priorValue"></strong></div><div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong><em id="heroX"></em></div>
 <div class="check" id="check" data-testid="check"><span id="checkLabel"></span><strong id="checkValue"></strong></div></div>
@@ -138,7 +139,7 @@ export function consolePage({title = 'Console'} = {}) {
   window.consoleSet = async (c) => {
     cfg = c;
     $('title').textContent = c.title; $('endpoint').textContent = c.endpoint; $('req').innerHTML = '<span id="reqText">' + esc(c.request) + '</span>';
-    $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; fit(); $('hero').className = 'hero'; $('heroX').className = ''; $('note').className = 'note';
+    $('res').innerHTML = '<pre class="idle"></pre>'; fit(); $('hero').className = 'hero'; $('heroX').className = ''; $('note').className = 'note';
     const pr = $('prior');
     if (c.prior) { $('priorLabel').textContent = c.prior.label; $('priorValue').textContent = c.prior.value; pr.className = 'prior on' + (c.prior.bad ? ' bad' : ''); }
     else pr.className = 'prior';
@@ -195,12 +196,24 @@ export function consolePage({title = 'Console'} = {}) {
   async function run() {
     if (!cfg) return;
     $('run').disabled = true;
+    // A run that takes a while shows its clock ticking, so a slow action (a
+    // bench, a loop of single inserts) reads as work in progress, not a frozen
+    // pane. Fast runs finish before it appears; every result path below
+    // replaces #res, and finally stops the clock.
+    let tick = null;
+    const t0 = performance.now();
+    const shown = setTimeout(() => {
+      $('res').classList.remove('over');
+      $('res').innerHTML = '<pre class="idle running">running · <span id="elapsed"></span> s</pre>';
+      const up = () => { const e = $('elapsed'); if (e) e.textContent = ((performance.now() - t0) / 1000).toFixed(1); };
+      up(); tick = setInterval(up, 100);
+    }, 400);
     try {
       const body = cfg.action.startsWith('sql') ? {sql: cfg.request} : {query: cfg.request};
-      const t0 = performance.now();
       const r = await fetch('/__stage/' + cfg.action, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
       const a = await r.json();
       const ms = performance.now() - t0;
+      clearTimeout(shown); clearInterval(tick);
       const read = cfg.check ? await readCheck(a) : undefined;
       window.consoleLast = a;
       const hero = $('hero'); let value = null; let bad = false;
@@ -254,7 +267,7 @@ export function consolePage({title = 'Console'} = {}) {
       }
       if (cfg.check) await check(true, read);
       window.consoleRuns++;
-    } finally { $('run').disabled = false; }
+    } finally { clearTimeout(shown); clearInterval(tick); $('run').disabled = false; }
   }
   $('run').addEventListener('click', run);
 </script></body></html>`;
@@ -286,7 +299,7 @@ export function codePage(title, file, lines, {mark = [], color = (h) => h, foote
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
   body{margin:0;background:#0d1117;color:#e6edf3;font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif}
   header{display:flex;gap:12px;align-items:baseline;padding:12px 18px;background:#161b22;border-bottom:1px solid #2a313c}
-  header b{font-weight:800;font-size:17px}header span{color:#8b949e;font:600 14px 'JetBrains Mono','DejaVu Sans Mono',monospace}
+  header b{flex:none;white-space:nowrap;font-weight:800;font-size:17px}header span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#8b949e;font:600 14px 'JetBrains Mono','DejaVu Sans Mono',monospace}
   main{padding:14px 18px;font:${size}px/1.55 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap}
   .l{display:flex}.l span{flex:1;white-space:pre-wrap;word-break:break-word}
   .l.fresh span{clip-path:inset(0 100% 0 0);animation:type 1.1s steps(40,end) .35s forwards}@keyframes type{to{clip-path:inset(0 0 0 0)}}
@@ -408,17 +421,26 @@ export function diagramPage(state, dbName) {
 
 // One line of a settings file alone, in display type, inside its file's
 // shape (e.g. a metadata rule that replaces code). The line is read by the
-// caller from the real file.
+// caller from the real file. The line never wraps; on a narrow page (a split)
+// its type steps down until it fits, so it is never cut at the edge.
 export function rulePage(file, sub, line) {
   const esc = escapeHtml;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(file)}</title><style>
   html,body{margin:0;height:100%;background:#0d1117;color:#e6edf3;font:15px/1.4 Inter,'Segoe UI',system-ui,sans-serif}
   header{display:flex;gap:12px;align-items:baseline;padding:12px 18px;background:#161b22;border-bottom:1px solid #2a313c}
-  header b{font-weight:800;font-size:17px}header span{color:#8b949e;font:600 14px 'JetBrains Mono','DejaVu Sans Mono',monospace}
+  header b{flex:none;white-space:nowrap;font-weight:800;font-size:17px}header span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#8b949e;font:600 14px 'JetBrains Mono','DejaVu Sans Mono',monospace}
   main{display:flex;flex-direction:column;justify-content:center;height:calc(100% - 50px);padding:0 50px;font:26px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;color:#8b949e}
   .on{color:#a5d6ff;background:rgba(63,185,80,.16);border-left:6px solid #3fb950;padding:6px 16px;margin:6px 0 6px 32px;font-size:29px;white-space:nowrap}
 </style></head><body><header><b>${esc(file)}</b><span>${esc(sub)}</span></header>
-<main><div>"BifrostQL": { "Metadata": [</div><div class="on" data-testid="rule">${esc(JSON.stringify(line))}</div><div>] }</div></main></body></html>`;
+<main><div>"BifrostQL": { "Metadata": [</div><div class="on" data-testid="rule">${esc(JSON.stringify(line))}</div><div>] }</div></main>
+<script>
+  const rule = document.querySelector('.on');
+  const fit = () => {
+    rule.style.fontSize = '';
+    for (let px = 29; rule.scrollWidth > rule.clientWidth && px > 12; px--) rule.style.fontSize = px + 'px';
+  };
+  fit(); new ResizeObserver(fit).observe(document.body);
+</script></body></html>`;
 }
 
 // Before / after in large type, stacked so each side gets the full width: the

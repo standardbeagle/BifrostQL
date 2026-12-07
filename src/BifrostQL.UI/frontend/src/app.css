@@ -102,9 +102,56 @@
 
 /* Photino app-shell chrome — the desktop app's own UI, isolated from edit-db. */
 @layer app-shell {
-  .bifrost-reports-pane { display: flex; flex: 1; min-height: 0; overflow: auto; }
-  .bifrost-reports-pane nav { width: 12rem; padding: .75rem; border-right: 1px solid var(--void-border); display: flex; flex-direction: column; gap: .4rem; }
-  .bifrost-reports-pane main { flex: 1; padding: 1rem; overflow: auto; }
+  /* Shared pane controls: one button, toolbar, sidebar and message set for every
+     secondary pane (reports, charts, pivot, dashboards, ERD, form builder), so
+     they read as one app with the grid instead of bare native controls (UI-074). */
+  .bifrost-btn {
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.2;
+    color: var(--text-primary);
+    background: var(--void-surface);
+    border: 1px solid var(--void-border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .bifrost-btn:hover:not(:disabled) { border-color: var(--void-border-hover); background: var(--void-elevated); }
+  .bifrost-btn:disabled { opacity: .5; cursor: default; }
+  .bifrost-btn:focus-visible, .bifrost-pane-sidebar__item:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
+  /* #2563eb, not --accent-action: white text on it is 5.2:1 (on #3b82f6, 3.7:1). */
+  .bifrost-btn--primary { background: var(--accent-action-hover); border-color: var(--accent-action-hover); color: #fff; }
+  .bifrost-btn--primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+  .bifrost-btn--danger { color: #fca5a5; border-color: color-mix(in srgb, var(--accent-danger) 60%, var(--void-border)); }
+  .bifrost-pane-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem .75rem; margin-bottom: .75rem; }
+  .bifrost-pane-toolbar label { display: grid; gap: .25rem; font-size: 12px; color: var(--text-secondary); }
+  .bifrost-pane-toolbar input:not([type=checkbox]), .bifrost-pane-toolbar select,
+  .bifrost-pane-form input:not([type=checkbox]), .bifrost-pane-form select {
+    font: inherit;
+    font-size: 13px;
+    color: var(--text-primary);
+    background: var(--void-surface);
+    border: 1px solid var(--void-border);
+    border-radius: 6px;
+    padding: 5px 8px;
+    min-height: 2rem;
+  }
+  .bifrost-pane-toolbar label.bifrost-check, .bifrost-check { display: inline-flex; align-items: center; gap: .35rem; font-size: 13px; color: var(--text-primary); }
+  .bifrost-pane-sidebar { width: 13rem; flex: 0 0 auto; padding: .75rem; border-right: 1px solid var(--void-border); display: flex; flex-direction: column; gap: .25rem; overflow: auto; }
+  .bifrost-pane-sidebar h2 { margin: 0 0 .5rem; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
+  .bifrost-pane-sidebar > .bifrost-btn { margin-bottom: .5rem; }
+  .bifrost-pane-sidebar__item { font: inherit; font-size: 13px; text-align: left; color: var(--text-primary); background: transparent; border: 0; border-radius: 4px; padding: 6px 8px; cursor: pointer; }
+  .bifrost-pane-sidebar__item:hover { background: var(--void-surface); }
+  .bifrost-pane-sidebar__item[aria-pressed="true"] { background: var(--void-elevated); color: var(--text-bright); font-weight: 600; }
+  .bifrost-pane-empty, .bifrost-pane-hint { margin: .25rem 0; font-size: 13px; color: var(--text-muted); }
+  .bifrost-pane-error { margin: 0 0 .75rem; padding: .5rem .75rem; font-size: 13px; color: var(--text-bright); background: color-mix(in srgb, var(--accent-danger) 18%, var(--void-surface)); border: 1px solid var(--accent-danger); border-radius: 6px; }
+  .bifrost-pane-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text-bright); }
+
+  .bifrost-reports-pane { display: flex; flex: 1; min-height: 0; overflow: hidden; color: var(--text-primary); }
+  .bifrost-reports-pane__main { flex: 1; min-width: 0; padding: 1rem; overflow: auto; }
+  .bifrost-report-editor__columns { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 0 0 .75rem; padding: .5rem .75rem .75rem; border: 1px solid var(--void-border); border-radius: 6px; }
+  .bifrost-report-editor__columns legend { padding: 0 .25rem; font-size: 12px; color: var(--text-secondary); }
   .bifrost-report table { width: 100%; border-collapse: collapse; }
   .bifrost-report th, .bifrost-report td { padding: .45rem; text-align: left; border-bottom: 1px solid var(--void-border); }
   .bifrost-report header { display: flex; justify-content: space-between; align-items: center; }

@@ -53,6 +53,11 @@ export function consolePage({title = 'Console'} = {}) {
   .hero.on{display:flex}
   .hero span{font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .hero strong{font:800 72px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ok);font-variant-numeric:tabular-nums}
+  .hero.slow strong{color:#e3b341}
+  .hero strong{white-space:nowrap}
+  .hero strong em{font-style:normal;font-size:30px;margin-left:18px;padding:4px 12px;border-radius:999px;background:rgba(63,185,80,.16);border:2px solid var(--ok);vertical-align:middle}
+  .note{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-top:1px solid var(--line);background:#11161d;font:600 17px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
+  .note.on{display:flex}.note code{color:var(--ink)}
   .hero.small strong{font-size:34px;color:var(--ink)}
   .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2}
   .hero.flash strong{animation:f .9s ease-out}@keyframes f{from{background:rgba(63,185,80,.35)}to{background:transparent}}
@@ -79,6 +84,7 @@ export function consolePage({title = 'Console'} = {}) {
 <div class="claims" id="claims" data-testid="claims"></div>
 <pre class="req" id="req"></pre>
 <div class="res" id="res"><pre class="idle">Press Run.</pre></div>
+<div class="note" id="note" data-testid="note"><span id="noteLabel"></span><code id="noteText"></code></div>
 <div class="foot"><div class="prior" id="prior" data-testid="prior"><span id="priorLabel"></span><strong id="priorValue"></strong></div><div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong></div>
 <div class="check" id="check" data-testid="check"><span id="checkLabel"></span><strong id="checkValue"></strong></div></div>
 <script>
@@ -101,13 +107,21 @@ export function consolePage({title = 'Console'} = {}) {
   // check.after: no read until the first Run (the strip shows a dash), and
   // {{path}} in check.sql is replaced by that path's value in the Run's answer
   // (a number only), so the strip reads the row the request just wrote.
-  // c.hero.small draws the readout at secondary size.
+  // c.compact prints the answer on one line (a short answer under a long
+  // request). A hero path into errors (errors.0.extensions.actionIndex)
+  // shows that field of an error answer instead of its message.
+  // c.hero.small draws the readout at secondary size. measure.slow draws the
+  // rate in amber; measure.vs (another rate) adds "N× faster" beside it,
+  // computed from the two measured rates.
+  // window.consoleNote(label, text) shows a slim strip under the answer (a
+  // host log line, as written); consoleSet clears it. An error answer shows
+  // each error's message with its extensions code and actionIndex.
   // c.tint = {column, colors: {value: css colour}}: a table column's cells drawn
   // as pills in their value's colour. c.caller.color outlines the caller chip.
   window.consoleSet = async (c) => {
     cfg = c;
     $('title').textContent = c.title; $('endpoint').textContent = c.endpoint; $('req').innerHTML = '<span id="reqText">' + esc(c.request) + '</span>';
-    $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; $('hero').className = 'hero';
+    $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; $('hero').className = 'hero'; $('note').className = 'note';
     const pr = $('prior');
     if (c.prior) { $('priorLabel').textContent = c.prior.label; $('priorValue').textContent = c.prior.value; pr.className = 'prior on' + (c.prior.bad ? ' bad' : ''); }
     else pr.className = 'prior';
@@ -129,6 +143,7 @@ export function consolePage({title = 'Console'} = {}) {
   // re-read in the same frame: never a result beside a stale SQL value.
   // The request writes itself in, top to bottom (a take that opens on the
   // console needs motion from its first frame).
+  window.consoleNote = (label, text) => { $('noteLabel').textContent = label; $('noteText').textContent = text; $('note').className = 'note on'; };
   window.consoleReveal = () => { const r = $('req'); r.classList.remove('reveal'); void r.offsetWidth; r.classList.add('reveal'); };
   async function readCheck(answer) {
     const k = cfg.check;
@@ -184,9 +199,10 @@ export function consolePage({title = 'Console'} = {}) {
           + '</table>' + '<pre class="idle">(' + a.rows.length + ' row' + (a.rows.length === 1 ? '' : 's') + ')</pre>';
         if (hc && a.rows[0]) value = a.rows[0][hc];
       } else if (a.errors && a.errors.length) {
-        $('res').innerHTML = '<pre>' + json({errors: a.errors.map((e) => ({message: e.message}))}, '') + '</pre>';
+        $('res').innerHTML = '<pre>' + json({errors: a.errors.map((e) => ({...(e.extensions && e.extensions.actionIndex != null ? {actionIndex: e.extensions.actionIndex} : {}),
+          ...(e.extensions && e.extensions.code ? {code: e.extensions.code} : {}), message: e.message}))}, '') + '</pre>';
         $('res').querySelectorAll('.s').forEach((s) => s.classList.add('e'));
-        value = a.errors[0].message; bad = true;
+        value = cfg.hero && cfg.hero.path && cfg.hero.path.startsWith('errors.') ? at(a, cfg.hero.path) : a.errors[0].message; bad = true;
       } else {
         const hp = cfg.hero && cfg.hero.path;
         const list = cfg.rows && at(a, cfg.rows.path);
@@ -196,7 +212,8 @@ export function consolePage({title = 'Console'} = {}) {
           $('res').innerHTML = (total != null ? '<p class="total">total <b>' + esc(total) + '</b> matched · ' + list.length + ' returned</p>' : '')
             + '<table><tr>' + cols.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
             + list.map((row, i) => '<tr>' + cols.map((c) => '<td class="' + (i === 0 && c === cfg.rows.hit ? 'hit' : '') + '">' + esc(row[c] ?? 'null') + '</td>').join('') + '</tr>').join('') + '</table>';
-        } else $('res').innerHTML = '<pre>' + json(a, hp) + '</pre>';
+        } else if (cfg.compact) $('res').innerHTML = '<pre>' + esc(JSON.stringify(a)) + '</pre>';
+        else $('res').innerHTML = '<pre>' + json(a, hp) + '</pre>';
         if (hp) value = at(a, hp);
       }
       if (cfg.measure && !bad) {
@@ -205,7 +222,8 @@ export function consolePage({title = 'Console'} = {}) {
         window.consoleMeasured = {rows, ms: Math.round(ms), rate};
         $('heroLabel').textContent = (cfg.measure.label || 'rows/s') + ' · ' + rows.toLocaleString('en-US') + ' rows in ' + (ms / 1000).toFixed(2) + ' s';
         $('heroValue').textContent = rate.toLocaleString('en-US') + ' rows/s';
-        hero.className = 'hero on';
+        if (cfg.measure.vs) { const x = document.createElement('em'); x.textContent = Math.round(rate / cfg.measure.vs) + '× faster'; $('heroValue').appendChild(x); }
+        hero.className = 'hero on' + (cfg.measure.slow ? ' slow' : '');
         void hero.offsetWidth; hero.classList.add('flash');
       } else if (cfg.hero && value != null) {
         $('heroLabel').textContent = bad ? (cfg.hero.label || 'error') : (cfg.hero.label || cfg.hero.column || '');

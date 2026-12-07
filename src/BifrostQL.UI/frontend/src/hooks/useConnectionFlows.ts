@@ -13,6 +13,7 @@ import {
   testSqliteFile,
   connectSqliteFile,
   sqliteTargetOf,
+  quickStartLabel,
   type ConnectionRequest,
 } from '../connection';
 import type { TestConnectionResult, VaultServer } from '../connection/types';
@@ -433,11 +434,11 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
         if (connectionString) {
           activateSqliteConnection({
             id: Date.now().toString(),
-            name: `QuickStart - ${schema}`,
+            name: `${quickStartLabel(schema)} (Quick Start)`,
             connectionString,
             connectedAt: new Date().toISOString(),
             server: 'localhost',
-            database: schema,
+            database: quickStartLabel(schema),
             provider: 'sqlite',
           });
         } else {
@@ -447,11 +448,11 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
         const result = await response.json();
         activateSqliteConnection({
           id: Date.now().toString(),
-          name: `QuickStart - ${schema}`,
+          name: `${quickStartLabel(schema)} (Quick Start)`,
           connectionString: result.connectionString,
           connectedAt: new Date().toISOString(),
           server: 'localhost',
-          database: schema,
+          database: quickStartLabel(schema),
           provider: 'sqlite',
         });
       }

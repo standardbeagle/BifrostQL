@@ -83,6 +83,11 @@ const SCHEMAS: SchemaInfo[] = [
 
 export { SCHEMAS as QUICKSTART_SCHEMAS };
 
+/** A template's display name ("IoT Sensors"), not its resource slug ("sqlite-advanced"). */
+export function quickStartLabel(schema: QuickStartSchema): string {
+  return SCHEMAS.find((s) => s.id === schema)?.name ?? schema;
+}
+
 /** The welcome card's line about the templates, counted from the list above so it cannot go stale. */
 export function quickStartSummary(): string {
   const names = SCHEMAS.slice(0, 3).map((s) => s.name).join(', ');

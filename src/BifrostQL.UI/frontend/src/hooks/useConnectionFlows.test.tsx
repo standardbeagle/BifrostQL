@@ -331,3 +331,27 @@ describe('useConnectionFlows test connection', () => {
     expect(result.current.errorMessage).toBeNull();
   });
 });
+
+describe('useConnectionFlows quick start naming', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it("names a launched template by its display name, not its resource slug", async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) =>
+      Promise.resolve(String(input).includes('create-quickstart')
+        ? new Response(JSON.stringify({ connectionString: 'Data Source=/tmp/q.db' }), {
+            status: 200, headers: { 'Content-Type': 'application/json' } })
+        : new Response(JSON.stringify({ servers: [] }), { status: 200 }))));
+    const { result } = renderHook(() =>
+      useConnectionFlows({ restored: null, enterEditor: () => {}, onRestoreFailed: () => {} }));
+
+    await act(async () => { await result.current.handleQuickStartLaunch('sqlite-advanced', 'sample'); });
+
+    // The header pill read "QuickStart - sqlite-advanced" for the IoT Sensors template.
+    expect(result.current.connectionInfo?.name).toBe('IoT Sensors (Quick Start)');
+    expect(result.current.connectionInfo?.database).toBe('IoT Sensors');
+  });
+});

@@ -10,7 +10,7 @@
 
 export { ConnectionForm } from './ConnectionForm';
 export { ProviderSelect } from './ProviderSelect';
-export { QuickStart } from './QuickStart';
+export { QuickStart, quickStartLabel } from './QuickStart';
 export { WelcomePanel } from './WelcomePanel';
 export * from './types';
 

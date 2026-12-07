@@ -11,6 +11,7 @@
  * hand-rolled fixed-row-height window rather than e.g. @tanstack/react-virtual.
  */
 import { useRef, useState, useCallback, useLayoutEffect } from "react";
+import { exactNumericScale, formatNumberForDisplay } from "@bifrostql/react";
 import {
   buildCsv,
   buildJson,
@@ -151,7 +152,7 @@ export function ResultGrid({
               <tr key={r}>
                 {row.map((cell, c) => (
                   <td key={c} style={styles.td}>
-                    {renderCell(cell)}
+                    {renderCell(cell, columns[c]?.type)}
                   </td>
                 ))}
               </tr>
@@ -169,9 +170,16 @@ export function ResultGrid({
   );
 }
 
-export function renderCell(value: unknown): string {
+/**
+ * A result cell's text. A `money` / `decimal` column (by the driver's type name)
+ * reads as the editor grid shows it, through @bifrostql/react's one number
+ * formatter (`575.00`, `1,341.00`); exports stay raw (they read `rows`).
+ */
+export function renderCell(value: unknown, type?: string): string {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "object") return JSON.stringify(value);
+  const scale = exactNumericScale(type);
+  if (scale !== null) return formatNumberForDisplay(value, { scale }) ?? String(value);
   return String(value);
 }
 

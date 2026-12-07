@@ -87,3 +87,18 @@ describe('ResultGrid export', () => {
         expect(btn.disabled).toBe(true);
     });
 });
+
+describe('ResultGrid cells', () => {
+    // The desktop film's query builder listed totals as 575 and 1341 beside an
+    // editor grid that reads 575.00 and 1,341.00.
+    it('shows money columns as the editor grid does, and other columns as they are', () => {
+        render(
+            <ResultGrid
+                columns={[{ name: 'OrderId', type: 'int' }, { name: 'Total', type: 'money' }, { name: 'Name', type: 'nvarchar' }]}
+                rows={[[1, 575, 'Ashgrove School'], [8, 1341, '1341']]}
+            />,
+        );
+        const cells = screen.getAllByRole('cell').map((c) => c.textContent);
+        expect(cells).toEqual(['1', '575.00', 'Ashgrove School', '8', '1,341.00', '1341']);
+    });
+});

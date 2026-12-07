@@ -502,3 +502,95 @@ describe('resolveDefinitionTable', () => {
     expect(resolveDefinitionTable(schema, 'dbo.missing')).toBeUndefined();
   });
 });
+
+// ---- a foreign key and a money column, as the desktop film's order form ----
+
+const customerTable: Table = {
+  ...tbl('customer', ['customerId'], [
+    col('customerId', 'Int!', { isPrimaryKey: true, isIdentity: true, isNullable: false }),
+    col('name', 'String', { isNullable: false }),
+  ]),
+  labelColumn: 'name',
+};
+
+const orderWithFk: Table = {
+  ...tbl('salesOrder', ['orderId'], [
+    col('orderId', 'Int!', { isPrimaryKey: true, isIdentity: true, isNullable: false }),
+    col('customerId', 'Int!', { isNullable: false }),
+    col('total', 'Decimal', { dbType: 'money' }),
+  ]),
+  labelColumn: 'orderId',
+  singleJoins: [{ name: 'customer', fieldName: 'customer', sourceColumnNames: ['customerId'], destinationTable: 'customer', destinationColumnNames: ['customerId'] }],
+};
+
+const orderFkDef: FormDefinition = {
+  table: 'dbo.salesOrder',
+  title: 'Sales Order',
+  columns: 1,
+  fields: [
+    { column: 'customerId', label: 'Customer', control: 'number', readOnly: false, required: true, include: true },
+    { column: 'total', label: 'Total', control: 'number', readOnly: false, required: false, include: true },
+  ],
+};
+
+const fkSchema: SchemaContextValue = {
+  loading: false,
+  error: null,
+  data: [orderWithFk, customerTable],
+  findTable: (n) => [orderWithFk, customerTable].find((t) => t.name === n),
+};
+
+function orderFkDb(total: unknown) {
+  const db = makeDb(orderWithFk, [{ orderId: 1, customerId: 8, total }]);
+  const customers = [{ key: 3, label: 'Brackenridge Nursery' }, { key: 8, label: 'Ashgrove School' }];
+  const query = vi.fn(async (text: string, vars?: Record<string, unknown>) => {
+    if (text.includes('_RefValue(')) {
+      return { values: { data: customers.filter((c) => String(c.key) === String(vars?.key)) } };
+    }
+    if (text.includes('_Ref(')) return { values: { data: customers } };
+    return db.query(text, vars);
+  });
+  return { ...db, query };
+}
+
+describe('FormRunnerView — foreign key and money fields', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('names the linked row by its label, not its key, and saves the key picked', async () => {
+    const db = orderFkDb('575.0000');
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: orderWithFk, definition: orderFkDef, schema: fkSchema }), { wrapper });
+
+    const customer = await screen.findByLabelText(/^Customer/);
+    await waitFor(() => expect(customer).toHaveDisplayValue('Ashgrove School'));
+    // The lookup reads the customer's label column, the one the grid's FK cell shows.
+    const lookup = db.query.mock.calls.map((c) => c[0] as string).find((t) => t.includes('_RefValue('))!;
+    expect(lookup).toMatch(/label: name\b/);
+
+    fireEvent.focus(customer);
+    await waitFor(() => expect(within(customer).getByRole('option', { name: 'Brackenridge Nursery' })).toBeInTheDocument());
+    fireEvent.change(customer, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(String(db.getRows()[0].customerId)).toBe('3'));
+  });
+
+  it('shows money as the grid does at rest and the stored value while editing', async () => {
+    const db = orderFkDb('1341.0000');
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: orderWithFk, definition: orderFkDef, schema: fkSchema }), { wrapper });
+
+    const total = await screen.findByLabelText(/^Total/);
+    await waitFor(() => expect(total).toHaveValue('1,341.00'));
+    // A text input: type="number" reads money through a double and refuses grouping.
+    expect(total).toHaveAttribute('type', 'text');
+
+    fireEvent.focus(total);
+    expect(total).toHaveValue('1341.0000');
+    fireEvent.change(total, { target: { value: '1400.5' } });
+    fireEvent.blur(total);
+    expect(total).toHaveValue('1,400.50');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // What the reader typed is saved, never the display text.
+    await waitFor(() => expect(db.getRows()[0].total).toBe('1400.5'));
+  });
+});

@@ -21,7 +21,7 @@ import { invalidateAfterTableWrite, refreshTableData } from '../lib/invalidate';
 import { useSchema } from '../hooks/useSchema';
 import { useTableMutation } from '../hooks/useTableMutation';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
-import type { Column, SchemaContextValue, Table } from '../types/schema';
+import type { Column, Join, SchemaContextValue, Table } from '../types/schema';
 import {
   rowIdOf,
   pkFilterFor,
@@ -34,6 +34,10 @@ import {
 import { assertGraphQlName, buildSingleRowQuery } from '../lib/query-builder';
 import { validateFieldValue } from '../lib/field-validation';
 import { isDateColumn, toDateInputValue } from '../lib/date-input';
+import { isExactScalar, isIntegerScalar } from '../lib/scalar-types';
+import { fkDestinationColumnFor, isComposite, isFkMember } from '../lib/fk';
+import { useTableRef, useTableRefValue, type TableRefValue } from '../hooks/useTableRef';
+import { useExactNumberField } from '../hooks/useExactNumberField';
 import {
   visibleFields,
   type FormDefinition,
@@ -116,6 +120,21 @@ interface BoundField {
   column: Column;
   control: ReturnType<typeof resolveWidget>['control'];
   readOnly: boolean;
+  /**
+   * The single-column foreign key this field holds, with the linked table's
+   * column it points at. The field shows the linked row's label, as the grid's
+   * FK cell does. A composite FK member stays a plain input (its tuple has no
+   * one column to pick by).
+   */
+  fk?: { join: Join; destinationColumn: string } | undefined;
+}
+
+/** The single-column foreign key `column` is the source of, if any. */
+function singleFkOf(table: Table, column: Column): BoundField['fk'] {
+  const join = (table.singleJoins ?? []).find((j) => !isComposite(j) && isFkMember(j, column.name));
+  if (!join) return undefined;
+  const destinationColumn = fkDestinationColumnFor(join, column.name);
+  return destinationColumn ? { join, destinationColumn } : undefined;
 }
 
 /**
@@ -258,15 +277,15 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
 
   const bound = useMemo<BoundField[]>(() => {
     return visibleFields(definition)
-      .map((field) => {
+      .map((field): BoundField | null => {
         const column = columnByName.get(field.column);
         if (!column) return null;
         const w = resolveWidget(field, fieldMetadata?.[field.column]);
         if (!w.visible) return null;
-        return { field, column, control: w.control, readOnly: w.readOnly };
+        return { field, column, control: w.control, readOnly: w.readOnly, fk: singleFkOf(table, column) };
       })
       .filter((b): b is BoundField => b !== null);
-  }, [definition, columnByName, fieldMetadata]);
+  }, [definition, columnByName, fieldMetadata, table]);
 
   // Whether a field is editable in the current mode. Identity/computed columns
   // are never editable; a PK is locked while browsing (its value is the WHERE
@@ -540,7 +559,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
                     {b.field.label}
                     {required && <span className={classes.req}> *</span>}
                   </span>
-                  {renderControl(b, value, editable, required, setField)}
+                  {renderControl(b, value, editable, required, setField, schema)}
                   {err && <span role="alert" className={classes.fieldError}>{err}</span>}
                 </label>
               );
@@ -581,6 +600,7 @@ function renderControl(
   editable: boolean,
   required: boolean,
   setField: (name: string, value: unknown) => void,
+  schema?: SchemaContextValue,
 ): React.ReactNode {
   const name = b.column.name;
   const render = controlRender(b.control);
@@ -612,6 +632,9 @@ function renderControl(
       />
     );
   }
+  if (b.fk && schema && !b.column.enumValues?.length) {
+    return <FkSelectControl common={common} fk={b.fk} schema={schema} value={value} required={required} onChange={(v) => setField(name, v)} />;
+  }
   if (render.kind === 'select') {
     const options = b.column.enumValues ?? [];
     const labels = b.column.enumLabels && b.column.enumLabels.length === options.length ? b.column.enumLabels : options;
@@ -628,6 +651,9 @@ function renderControl(
       </select>
     );
   }
+  if (isExactScalar(b.column.paramType) && (render.type === 'number' || render.type === 'text')) {
+    return <ExactNumberControl common={common} column={b.column} value={value} required={required} onChange={(v) => setField(name, v)} />;
+  }
   return (
     <input
       {...common}
@@ -635,6 +661,78 @@ function renderControl(
       required={required}
       value={String(toInputValue(b.control, b.column, value))}
       onChange={(e) => setField(name, e.target.value)}
+    />
+  );
+}
+
+/**
+ * A single-column foreign-key field: a dropdown that names each linked row by
+ * its label, through the same reference queries (useTableRef, table-ref.ts's
+ * refLabelColumn → row-label.ts) the record dialog uses and the same label
+ * column the grid's FK cell shows, so `CustomerId 8` reads `Ashgrove School`.
+ * The stored row's label is looked up on its own; the option list loads when
+ * the reader focuses the field. A key with no row shows as itself.
+ */
+function FkSelectControl({ common, fk, schema, value, required, onChange }: {
+  common: { id: string; 'aria-label': string; disabled: boolean; className: string };
+  fk: NonNullable<BoundField['fk']>;
+  schema: SchemaContextValue;
+  value: unknown;
+  required: boolean;
+  onChange: (value: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const table = fk.join.destinationTable;
+  const options = useTableRef(schema, table, fk.destinationColumn, '', open);
+  const empty = value === null || value === undefined || value === '';
+  const current = empty ? '' : String(value);
+  const inList = !empty && options.data.some((r) => String(r.key) === current);
+  const lookup = useTableRefValue(schema, table, fk.destinationColumn, empty || inList ? null : value);
+  const labelOf = (r: TableRefValue) => (r.label === null || r.label === undefined || String(r.label) === '' ? String(r.key) : String(r.label));
+  const selected = empty
+    ? null
+    : options.data.find((r) => String(r.key) === current) ?? lookup.value ?? { key: current, label: current };
+  return (
+    <select
+      {...common}
+      required={required}
+      value={current}
+      onFocus={() => setOpen(true)}
+      onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
+    >
+      {(!required || empty) && <option value="">{required ? '' : '(none)'}</option>}
+      {selected && !inList && <option value={current}>{labelOf(selected)}</option>}
+      {options.data.map((r) => (
+        <option key={String(r.key)} value={String(r.key)}>{labelOf(r)}</option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * A `money` / `decimal` / BigInt field. A TEXT input, like the record dialog's:
+ * `type="number"` reads the value through a double (the rounding exact types
+ * exist to avoid) and refuses grouped text. At rest it shows the grid's text
+ * (`575.00`); focused, the stored value, which is what editing starts from.
+ */
+function ExactNumberControl({ common, column, value, required, onChange }: {
+  common: { id: string; 'aria-label': string; disabled: boolean; className: string };
+  column: Column;
+  value: unknown;
+  required: boolean;
+  onChange: (value: string) => void;
+}) {
+  const field = useExactNumberField(value, column);
+  return (
+    <input
+      {...common}
+      type="text"
+      inputMode={isIntegerScalar(column.paramType) ? 'numeric' : 'decimal'}
+      required={required}
+      value={field.text}
+      onFocus={field.onFocus}
+      onBlur={field.onBlur}
+      onChange={(e) => onChange(e.target.value)}
     />
   );
 }

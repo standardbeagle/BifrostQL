@@ -935,3 +935,40 @@ describe('DataEditDialog explicit NULL for nullable text', () => {
     expect(screen.queryByRole('button', { name: 'Set title to NULL' })).toBeNull();
   });
 });
+
+describe('DataEditDialog money field', () => {
+  const column = (name: string, over: Record<string, unknown> = {}) => ({
+    dbName: name, graphQlName: name, name, label: name,
+    paramType: 'String', dbType: 'nvarchar',
+    isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {},
+    ...over,
+  });
+
+  it('shows money as the grid does at rest and the stored value while editing', async () => {
+    const table = {
+      name: 'orders', graphQlName: 'orders', label: 'Order', labelColumn: 'order_id',
+      primaryKeys: ['order_id'], singleJoins: [], multiJoins: [],
+      columns: [column('order_id', { isPrimaryKey: true }), column('total', { paramType: 'Decimal', dbType: 'money' })],
+    };
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    fetcherQuery.mockResolvedValue({ value: { data: [{ order_id: '1', total: '1341.0000' }] } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="orders" editId="1" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+    const total = await waitFor(() => {
+      const input = screen.getAllByTestId('mock-input').find((i) => i.id === 'total');
+      if (!input) throw new Error('total input not rendered');
+      return input as HTMLInputElement;
+    });
+    await waitFor(() => expect(total.value).toBe('1,341.00'));
+    fireEvent.focus(total);
+    expect(total.value).toBe('1341.0000');
+    fireEvent.change(total, { target: { value: '1400.5' } });
+    fireEvent.blur(total);
+    expect(total.value).toBe('1,400.50');
+  });
+});

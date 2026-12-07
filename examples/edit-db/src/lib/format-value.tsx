@@ -182,6 +182,21 @@ export type CellFormatter = (value: unknown) => ReactNode;
  * The exact value is the hover text. `display-format: raw` shows the stored
  * text instead.
  */
+/**
+ * The text an exact numeric field (`money`, `decimal`) shows when the reader is
+ * not typing in it: the grid's text for the same value (`575.0000` reads
+ * `575.00`), so a form and the grid agree. `null` when the column is not exact
+ * numeric, has its own `display-format`, or the value is not a number, so the
+ * caller shows the stored value. Editing never sees this text: a focused field
+ * shows the stored value, and only what the reader types is saved.
+ */
+export function exactNumericFieldText(value: unknown, column: Column): string | null {
+    if (value === null || value === undefined || value === '') return null;
+    if (resolveDisplayFormat(column) !== null) return null;
+    const scale = exactNumericScale(baseType(column).db, column.scale);
+    return scale === null ? null : formatNumberForDisplay(value, { scale });
+}
+
 function exactNumericFormatter(scale: number): (value: unknown) => ReactNode {
     return (value) => {
         const text = formatNumberForDisplay(value, { scale });

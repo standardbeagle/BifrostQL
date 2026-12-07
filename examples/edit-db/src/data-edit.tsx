@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ReactElement, ReactNode, useEffect, useMemo, useState } from "react";
+import { ComponentProps, ReactElement, ReactNode, useEffect, useMemo, useState } from "react";
 import { useForm, useStore, AnyFieldApi, ReactFormExtendedApi } from "@tanstack/react-form";
 import { useSchema } from "./hooks/useSchema";
 import { useParams, useNavigate } from "./hooks/usePath";
@@ -16,6 +16,7 @@ import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDate
 import { offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
 import { matchesLabel } from "./lib/label-match";
 import { usableEnumLabels } from "./lib/format-value";
+import { useExactNumberField } from "./hooks/useExactNumberField";
 import {
     Dialog,
     DialogContent,
@@ -653,11 +654,12 @@ function EditField({ column, join, fkRole, form, schema }: EditFieldProps) {
                 return (
                 <div className="grid gap-1">
                     <FieldLabelRow column={column} isRequired={isRequired} field={explicitNull ? field : undefined} />
-                    <Input
+                    <RecordInput
+                        column={column}
                         id={name}
                         type={inputType}
                         inputMode={inputMode}
-                        value={(field.state.value as string | number) ?? ''}
+                        value={field.state.value}
                         placeholder={explicitNull && field.state.value === null ? 'NULL' : undefined}
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
@@ -687,6 +689,20 @@ function EditField({ column, join, fkRole, form, schema }: EditFieldProps) {
             }}
         />
     );
+}
+
+/**
+ * The dialog's text input. A `money` / `decimal` value shows the grid's text at
+ * rest and the stored value while focused (useExactNumberField); any other
+ * column shows its value as it is.
+ */
+function RecordInput({ column, value, onBlur, ...rest }: Omit<ComponentProps<typeof Input>, 'value' | 'onBlur'> & {
+    column: Column;
+    value: unknown;
+    onBlur?: () => void;
+}) {
+    const field = useExactNumberField(value, column, { onBlur: onBlur ? () => onBlur() : undefined });
+    return <Input {...rest} value={field.text} onFocus={field.onFocus} onBlur={field.onBlur} />;
 }
 
 interface EnumFieldProps {

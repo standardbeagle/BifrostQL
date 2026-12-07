@@ -208,6 +208,25 @@ namespace BifrostQL.Core.Resolvers
             return found;
         }
 
+        /// <summary>
+        /// The one foreign-key link a violation of <paramref name="constraintName"/> is about, or
+        /// null when the model has none or cannot tell several apart: a link of that name touching
+        /// the table the driver reported, else the only key of that name in the model. Scoped like
+        /// <see cref="Find"/>, so a name on two schemas' keys never picks one at random.
+        /// </summary>
+        public static TableLinkDto? ForeignKeyLink(IDbModel model, DatabaseConstraintViolation violation, string constraintName)
+        {
+            var links = ForeignKeyLinks(model, constraintName)
+                .DistinctBy(link => $"{link.ChildTable.TableSchema}.{link.ChildTable.DbName} {link.ParentTable.TableSchema}.{link.ParentTable.DbName}",
+                    StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var reported = ReportedTable(model, violation.TableSchema, violation.TableName)
+                           ?? ReportedTable(model, violation.ReferencedTableSchema, violation.ReferencedTableName);
+            if (reported is not null)
+                links = links.Where(link => SameTable(link.ChildTable, reported) || SameTable(link.ParentTable, reported)).ToList();
+            return links.Count == 1 ? links[0] : null;
+        }
+
         /// <summary>The model's foreign-key links named <paramref name="constraintName"/>, from the child side.</summary>
         private static IEnumerable<TableLinkDto> ForeignKeyLinks(IDbModel model, string constraintName)
             => model.Tables

@@ -19,10 +19,12 @@ namespace BifrostQL.Core.Resolvers
     /// <summary>
     /// A constraint violation as an <see cref="IDatabaseErrorMapper"/> sees it: the kind, and the
     /// constraint's and table's names where the driver reports them. PostgreSQL reports every kind
-    /// with both names. SQL Server reports a check with both, a foreign key with the constraint's
-    /// name and one table (see <see cref="ReferencedTableName"/>), and a unique violation with no
-    /// names. MySQL and SQLite report a unique violation with no names and a check violation with
-    /// the constraint's name only. Never the statement or the refused values.
+    /// with both names. SQL Server reports a check and a unique violation with both, and a foreign
+    /// key with the constraint's name and one table (see <see cref="ReferencedTableName"/>). MySQL
+    /// reports a unique violation with the key's and table's names (8.0.19 and later) and a check
+    /// violation with the constraint's name only. SQLite reports a unique violation with the table
+    /// and its columns (<see cref="ColumnNames"/>) and a check violation with the constraint's
+    /// name only. Never the statement or the refused values.
     /// </summary>
     public sealed record DatabaseConstraintViolation(
         DatabaseConstraintKind Kind,
@@ -41,6 +43,13 @@ namespace BifrostQL.Core.Resolvers
         /// only the parent, so <see cref="TableName"/> is null there. Null otherwise.
         /// </summary>
         public string? ReferencedTableName { get; init; }
+
+        /// <summary>
+        /// The constrained columns' database names, where the driver names the columns instead of
+        /// the constraint: SQLite's unique violation (<c>UNIQUE constraint failed: t.a, t.b</c>).
+        /// Null otherwise.
+        /// </summary>
+        public IReadOnlyList<string>? ColumnNames { get; init; }
     }
 
     /// <summary>

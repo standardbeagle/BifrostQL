@@ -355,11 +355,12 @@ Example error response for a PostgreSQL foreign-key violation:
   "data": { "orders": null },
   "errors": [
     {
-      "message": "The change refers to a record that does not exist, or removes one that is still referenced.",
+      "message": "This change breaks the link between orders and customers: each orders record's customer_id must match an existing customers record.",
       "path": ["orders"],
       "extensions": {
         "code": "FOREIGN_KEY_VIOLATION",
-        "constraint": "orders_customer_id_fkey"
+        "constraint": "orders_customer_id_fkey",
+        "columns": ["customer_id"]
       }
     }
   ]

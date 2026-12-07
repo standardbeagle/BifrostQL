@@ -83,6 +83,23 @@ function fieldValidators(column: Column, isRequired: boolean) {
     return { onSubmit: validate, onBlur: validate };
 }
 
+/**
+ * The server's refusals tied to fields (`extensions.columns`, read by
+ * `@bifrostql/react` into `BifrostGraphQLError.fieldErrors`), one message per
+ * field the form shows: a duplicate email or a broken relationship lands under
+ * its field, which then reads aria-invalid like a client-side refusal.
+ */
+export function serverFieldMessages(error: unknown, fields: ReadonlySet<string>): Map<string, string> {
+    const messages = new Map<string, string>();
+    const fieldErrors = (error as { fieldErrors?: unknown } | null)?.fieldErrors;
+    if (!Array.isArray(fieldErrors)) return messages;
+    for (const entry of fieldErrors as { field?: unknown; message?: unknown }[]) {
+        if (typeof entry?.field !== 'string' || typeof entry.message !== 'string') continue;
+        if (fields.has(entry.field) && !messages.has(entry.field)) messages.set(entry.field, entry.message);
+    }
+    return messages;
+}
+
 /** Shared error/aria wiring for a form field's control. */
 function fieldA11y(field: AnyFieldApi, errorId: string) {
     const hasError = field.state.meta.errors.length > 0;
@@ -277,8 +294,27 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
             const columns = editColumns.map(({ column: c }) => c);
             const detail = restoreBlankNulls(preserveUntouchedDateValues(formValues, value, columns), value, columns);
             const mutate = isInsert ? mutation.insert : mutation.update;
-            await mutate(detail);
+            try {
+                await mutate(detail);
+            } catch (error) {
+                // Shown under its field as the field's own error (the server
+                // slot, so the next client validation does not wipe it), and
+                // still in the banner via mutation.error.
+                const fields = new Set(columns.map((c) => c.name));
+                for (const [field, message] of serverFieldMessages(error, fields)) {
+                    form.setFieldMeta(field, (meta) => ({ ...meta, errorMap: { ...meta.errorMap, onServer: message } }));
+                }
+                throw error;
+            }
             onClose();
+        },
+        listeners: {
+            // A server refusal is about the value it was given: editing the
+            // field clears it.
+            onChange: ({ fieldApi }) => {
+                if (fieldApi.state.meta.errorMap.onServer === undefined) return;
+                fieldApi.setMeta((meta) => ({ ...meta, errorMap: { ...meta.errorMap, onServer: undefined } }));
+            },
         },
     });
 
@@ -388,7 +424,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
 
                 {/* Error banner */}
                 {mutation.error && (
-                    <div className="flex items-center gap-2 px-5 py-2 bg-destructive/10 border-b border-destructive/20 text-destructive text-sm shrink-0">
+                    <div role="alert" className="flex items-center gap-2 px-5 py-2 bg-destructive/10 border-b border-destructive/20 text-destructive text-sm shrink-0">
                         <AlertCircle className="size-3.5 shrink-0" />
                         <span className="truncate">{mutation.error.message}</span>
                     </div>

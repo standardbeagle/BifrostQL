@@ -92,7 +92,7 @@ public sealed class GraphQlErrorCodeWireTests : IAsyncLifetime
     [InlineData("mutation { hooked_batch(actions: [{ insert: { body: \"x\" } }]) }", RefusingHook.Code, RefusingHook.Message)]
     [InlineData("mutation { versioned(update: { id: 1, body: \"y\", row_version: 1 }) }", "CONFLICT",
         "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.")]
-    [InlineData("mutation { tags(insert: { name: \"taken\" }) }", "CONFLICT", "A conflicting record already exists.")]
+    [InlineData("mutation { tags(insert: { name: \"taken\" }) }", "CONFLICT", "A record with this name already exists.")]
     public async Task HostRefusalHookThrowAndUniqueViolation_CarryTheirCode_WithTheSanitizedMessage(
         string mutation, string expectedCode, string expectedMessage)
     {

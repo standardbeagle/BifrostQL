@@ -73,7 +73,9 @@ namespace BifrostQL.Core.Resolvers
         /// The GraphQL field names a refusal is about, for a screen to show it under those
         /// fields. It reaches the client as <c>extensions.columns</c>. BifrostQL sets it when a
         /// table's <c>constraint-messages</c> lists columns for the constraint that refused the
-        /// write; null otherwise.
+        /// write, and otherwise for a unique violation (the key's columns) or a foreign-key
+        /// violation (the child's key columns) whose table and columns the caller may read;
+        /// null otherwise.
         /// </summary>
         public IReadOnlyList<string>? Columns { get; init; }
 
@@ -240,14 +242,16 @@ namespace BifrostQL.Core.Resolvers
         public const string ExposeDbErrorsEnvVar = "BIFROST_EXPOSE_DB_ERRORS";
 
         /// <summary>Safe, client-facing message for a unique/duplicate-key
-        /// violation. Carries no schema detail yet still conveys the actionable
-        /// cause; downstream classification keys off <see cref="ErrorCode"/>.</summary>
+        /// violation whose columns cannot be named: the key is not in the model, or
+        /// the caller may not read its table or columns. A nameable key answers
+        /// "A record with this &lt;fields&gt; already exists." instead.</summary>
         public const string ConflictMessage = "A conflicting record already exists.";
 
         /// <summary>The safe message for <see cref="ExclusionViolationCode"/>.</summary>
         public const string ExclusionViolationMessage = "The change conflicts with an existing record.";
 
-        /// <summary>The safe message for <see cref="ForeignKeyViolationCode"/>.</summary>
+        /// <summary>The safe message for <see cref="ForeignKeyViolationCode"/> when the
+        /// relationship cannot be named (not in the model, or not readable by the caller).</summary>
         public const string ForeignKeyViolationMessage =
             "The change refers to a record that does not exist, or removes one that is still referenced.";
 
@@ -533,12 +537,15 @@ namespace BifrostQL.Core.Resolvers
                 };
 
             if (IsUniqueViolation(ex))
+            {
+                var unique = DialectUniqueViolation(ex);
                 return new BifrostExecutionError(ConflictMessage, ex)
                 {
                     ErrorCode = ConflictCode,
-                    // SQL Server, MySQL and SQLite name neither the constraint nor the table.
-                    ConstraintViolation = new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, null, null, null),
+                    ConstraintName = unique.ConstraintName,
+                    ConstraintViolation = unique,
                 };
+            }
 
             if (IsInvalidValue(ex))
                 return new BifrostExecutionError(InvalidValueMessage, ex) { ErrorCode = InvalidValueCode };
@@ -681,6 +688,77 @@ namespace BifrostQL.Core.Resolvers
             var match = SqlServerConflictTableName.Match(message);
             return match.Success ? (match.Groups["schema"].Value, match.Groups["table"].Value) : (null, null);
         }
+
+        /// <summary>
+        /// The names a SQL Server, MySQL or SQLite unique violation carries, parsed from the engine's
+        /// message once its code said it is one (<see cref="IsUniqueViolationCode"/>). Only the
+        /// identifier parts are kept; the duplicate value each message also quotes never is.
+        /// <list type="bullet">
+        /// <item>SQL Server 2627: <c>Violation of UNIQUE KEY constraint 'name'. Cannot insert duplicate
+        /// key in object 'schema.table'. …</c>; 2601: <c>Cannot insert duplicate key row in object
+        /// 'schema.table' with unique index 'name'. …</c></item>
+        /// <item>MySQL 1062: <c>Duplicate entry '…' for key 'table.name'</c> (8.0.19 and later; earlier
+        /// servers give the key name alone), read from the end so a value cannot forge it.</item>
+        /// <item>SQLite 2067/1555: <c>UNIQUE constraint failed: table.a, table.b</c>, which names the
+        /// columns, not the constraint.</item>
+        /// </list>
+        /// A message in another language, or a shape not listed, leaves the names null.
+        /// </summary>
+        private static DatabaseConstraintViolation DialectUniqueViolation(Exception ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is not DbException db || !IsUniqueViolationCode(db))
+                    continue;
+                if (db.Data[SqlServerErrorNumberKey] is SqlServerUniqueConstraintNumber or SqlServerUniqueIndexNumber)
+                {
+                    var match = SqlServerUniqueConstraint.Match(db.Message);
+                    if (!match.Success)
+                        match = SqlServerUniqueIndex.Match(db.Message);
+                    if (match.Success)
+                        return new DatabaseConstraintViolation(DatabaseConstraintKind.Unique,
+                            match.Groups["name"].Value, match.Groups["schema"].Value, match.Groups["table"].Value);
+                }
+                else if (db.Data[MySqlServerErrorCodeKey] is MySqlDuplicateKeyErrorCode
+                         && MySqlDuplicateKey.Match(db.Message) is { Success: true } key)
+                {
+                    var qualified = key.Groups["key"].Value;
+                    var dot = qualified.LastIndexOf('.');
+                    return dot > 0
+                        ? new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, qualified[(dot + 1)..], null, qualified[..dot])
+                        : new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, qualified, null, null);
+                }
+                else if (SqliteExtendedErrorCode(db) is SqliteUniqueExtendedCode or SqlitePrimaryKeyExtendedCode
+                         && SqliteUniqueColumns.Match(SqliteMessageText(db.Message)) is { Success: true } failed)
+                {
+                    string? table = null;
+                    var columns = new List<string>();
+                    foreach (var part in failed.Groups["columns"].Value.Split(", "))
+                    {
+                        var dot = part.IndexOf('.');
+                        if (dot <= 0)
+                            return new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, null, null, null);
+                        table ??= part[..dot];
+                        columns.Add(part[(dot + 1)..]);
+                    }
+                    return new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, null, null, table) { ColumnNames = columns };
+                }
+                break;
+            }
+            return new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, null, null, null);
+        }
+
+        private static readonly Regex SqlServerUniqueConstraint =
+            new(@"^Violation of (?:UNIQUE KEY|PRIMARY KEY) constraint '(?<name>[^']+)'\. Cannot insert duplicate key in object '(?<schema>[^'.]+)\.(?<table>[^']+)'\.", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        private static readonly Regex SqlServerUniqueIndex =
+            new(@"^Cannot insert duplicate key row in object '(?<schema>[^'.]+)\.(?<table>[^']+)' with unique index '(?<name>[^']+)'\.", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        private static readonly Regex MySqlDuplicateKey =
+            new(@" for key '(?<key>[^']+)'$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
+
+        private static readonly Regex SqliteUniqueColumns =
+            new(@"^UNIQUE constraint failed: (?<columns>[^']+)$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
 
         /// <summary>MySQL 1451 <c>ER_ROW_IS_REFERENCED_2</c>: a delete or update of a referenced row.</summary>
         private const int MySqlRowIsReferencedErrorCode = 1451;

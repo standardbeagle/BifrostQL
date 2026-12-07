@@ -180,9 +180,9 @@ An error raised while one action runs carries `extensions.actionIndex`: that act
 ```json
 {
   "errors": [{
-    "message": "A conflicting record already exists.",
+    "message": "A record with this sku already exists.",
     "path": ["products_batch"],
-    "extensions": { "code": "CONFLICT", "constraint": "products_sku_unique", "actionIndex": 2 }
+    "extensions": { "code": "CONFLICT", "constraint": "products_sku_unique", "columns": ["sku"], "actionIndex": 2 }
   }],
   "data": { "products_batch": null }
 }
@@ -639,9 +639,9 @@ constraint's name in `extensions.constraint`, so a client can tell which rule th
 
 | SQLSTATE | Constraint | `extensions.code` | Message |
 |----------|------------|-------------------|---------|
-| `23505` | unique or primary key | `CONFLICT` | A conflicting record already exists. |
+| `23505` | unique or primary key | `CONFLICT` | A record with this *fields* already exists. |
 | `23P01` | exclusion (`EXCLUDE`) | `EXCLUSION_VIOLATION` | The change conflicts with an existing record. |
-| `23503` | foreign key | `FOREIGN_KEY_VIOLATION` | The change refers to a record that does not exist, or removes one that is still referenced. |
+| `23503` | foreign key | `FOREIGN_KEY_VIOLATION` | This change breaks the link between *child* and *parent*: each *child* record's *columns* must match an existing *parent* record. |
 | `23514` | `CHECK` | `CHECK_VIOLATION` | The change does not satisfy a rule the database checks. |
 
 ```json
@@ -649,12 +649,25 @@ constraint's name in `extensions.constraint`, so a client can tell which rule th
   "extensions": { "code": "EXCLUSION_VIOLATION", "constraint": "bookings_no_overlap" } }
 ```
 
+A unique or foreign-key refusal that no `constraint-messages` entry words names its fields, and
+carries their GraphQL names in `extensions.columns` so a form can show it under them
+(`@bifrostql/react`'s `fieldErrors`): a unique key names its columns ("A record with this email
+already exists.", "A record with this region and code already exists."), a foreign key its two
+tables and the child's key columns. BifrostQL finds the key in the model by the constraint or index
+name the database reports (SQLite reports the columns instead). The names appear only when the
+caller may read that table and those columns; otherwise, or when the key is not in the model, the
+answer is the generic sentence ("A conflicting record already exists.", "The change refers to a
+record that does not exist, or removes one that is still referenced."). SQLite does not name a
+foreign key, so its foreign-key refusals stay generic.
+
 Name constraints for the rule they hold: the name is the one schema detail that reaches the client.
 The statement and the refused values never do.
 
 The SQLSTATE column is PostgreSQL's. SQL Server and SQLite give no SQLSTATE, and MySQL gives
 `23000` for every integrity violation, so on those dialects each kind is recognized by the driver's
-own error code. A unique violation is `CONFLICT` with no `constraint`. An exclusion constraint
+own error code. A unique violation is `CONFLICT`, with `extensions.constraint` naming the
+constraint (SQL Server error 2627) or unique index (2601, MySQL 1062; MySQL calls a primary key
+`PRIMARY`). SQLite names the columns, not a constraint, so its `CONFLICT` has no `constraint`. An exclusion constraint
 exists only on PostgreSQL. Any other integrity violation (a `NOT NULL`) is `DATABASE_ERROR` on
 every dialect.
 

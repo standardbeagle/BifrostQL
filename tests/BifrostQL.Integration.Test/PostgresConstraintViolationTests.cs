@@ -19,7 +19,8 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
     // The wire contract, spelled out rather than read from the constants that produce it.
     private const string ExclusionMessage = "The change conflicts with an existing record.";
     private const string CheckMessage = "The change does not satisfy a rule the database checks.";
-    private const string ForeignKeyMessage = "The change refers to a record that does not exist, or removes one that is still referenced.";
+    private const string UniqueMessage = "A record with this name already exists.";
+    private const string ForeignKeyMessage = "This change breaks the link between bookings and rooms: each bookings record's room_id must match an existing rooms record.";
 
     private const string Ddl =
         $"""
@@ -56,7 +57,7 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
 
         var reply = await _host!.PostAsync($$"""mutation { rooms(insert: { name: "{{RoomName}}" }) }""");
 
-        AssertConstraintError(reply, "CONFLICT", "A conflicting record already exists.", "rooms_name_unique");
+        AssertConstraintError(reply, "CONFLICT", UniqueMessage, "rooms_name_unique");
         (await _host.CountAsync("SELECT count(*) FROM rooms")).Should().Be(1);
     }
 

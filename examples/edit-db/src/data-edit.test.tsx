@@ -681,6 +681,43 @@ describe('DataEditDialog unresolvable-record guards', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  // UI-026: a duplicate came back as a banner nobody announced, and the field it
+  // was about looked valid. The server ties it to the field (extensions.columns):
+  // the banner is an alert, and the field is aria-invalid, described by the
+  // message, until the user edits it.
+  it('shows a server refusal under its field and in an alert', async () => {
+    const sentence = 'A record with this note already exists.';
+    const note = await openLoaded(() => {});
+    fetcherQuery.mockImplementation((query: string) =>
+      query.trimStart().startsWith('mutation')
+        ? Promise.reject({ errors: [{ message: sentence, extensions: { code: 'CONFLICT', columns: ['note'] } }] })
+        : Promise.resolve({ value: { data: [{ order_id: '7', line_id: '3', note: 'hello' }] } }));
+    fireEvent.change(note, { target: { value: 'taken' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    await waitFor(() => expect(note).toHaveAttribute('aria-invalid', 'true'));
+    expect(screen.getAllByRole('alert').some((a) => a.textContent?.includes(sentence) && !a.id)).toBe(true);
+    const describedBy = note.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toHaveTextContent(sentence);
+
+    fireEvent.change(note, { target: { value: 'free' } });
+    await waitFor(() => expect(note).toHaveAttribute('aria-invalid', 'false'));
+  });
+
+  it('marks no field for a refusal that names none', async () => {
+    const note = await openLoaded(() => {});
+    fetcherQuery.mockImplementation((query: string) =>
+      query.trimStart().startsWith('mutation')
+        ? Promise.reject({ errors: [{ message: 'A conflicting record already exists.', extensions: { code: 'CONFLICT' } }] })
+        : Promise.resolve({ value: { data: [{ order_id: '7', line_id: '3', note: 'hello' }] } }));
+    fireEvent.change(note, { target: { value: 'taken' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    await waitFor(() => expect(screen.getAllByRole('alert').some((a) => a.textContent?.includes('A conflicting record already exists.'))).toBe(true));
+    expect(note).toHaveAttribute('aria-invalid', 'false');
+  });
+
   it('closes without asking when an edit is put back to the loaded value', async () => {
     // isDirty stays true once a field changed; a form whose values all equal
     // the loaded record has nothing to lose.

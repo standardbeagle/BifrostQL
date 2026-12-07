@@ -20,6 +20,18 @@ public static class VaultCommands
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    /// <summary>
+    /// The <c>--vault</c> path option. It is declared on the root command and is
+    /// <see cref="Option.Recursive"/>, so every subcommand accepts it in any position:
+    /// <c>bifrostui vault add x --vault p</c> parses the same as
+    /// <c>bifrostui --vault p vault add x</c>.
+    /// </summary>
+    public static Option<string?> CreateVaultPathOption() => new("--vault", "-V")
+    {
+        Description = "Path to encrypted vault file (default: ~/.config/bifrost/vault.json.enc)",
+        Recursive = true,
+    };
+
     public static Command CreateVaultCommand(Option<string?> vaultPathOption)
     {
         var vaultCommand = new Command("vault", "Manage saved database server credentials");

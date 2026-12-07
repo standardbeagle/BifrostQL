@@ -41,10 +41,9 @@ var headlessOption = new Option<bool>("--headless", "-H")
     Description = "Run in headless mode (server only, no UI window)"
 };
 
-var vaultPathOption = new Option<string?>("--vault", "-V")
-{
-    Description = "Path to encrypted vault file (default: ~/.config/bifrost/vault.json.enc)"
-};
+// Recursive: `bifrostui vault add x --vault <path>` and `bifrostui --vault <path> vault add x`
+// both reach the vault subcommands, so option order never matters.
+var vaultPathOption = VaultCommands.CreateVaultPathOption();
 
 var exposeOption = new Option<bool>("--expose")
 {

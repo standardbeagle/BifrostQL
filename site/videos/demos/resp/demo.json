@@ -1,0 +1,94 @@
+{
+  "name": "resp",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "uiZoom": 1.5,
+  "fps": 30,
+  "captionBand": 100,
+  "lint": {
+    "strict": true,
+    "maxOutro": 5
+  },
+  "cardBrand": {
+    "name": "BifrostQL",
+    "sub": "standardbeagle"
+  },
+  "posterAt": 40,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5341/",
+    "upstreamReadyMs": 180000
+  },
+  "brand": {
+    "image": "../../assets/sb-logo-light.png",
+    "position": "band",
+    "width": 150,
+    "opacity": 0.6
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5341/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "type": "card",
+      "dur": 5,
+      "kicker": "BifrostQL · open source · .NET",
+      "title": "Your SQL tables, over Redis.",
+      "sub": "No cache to keep in sync: BifrostQL answers Redis clients from your tables, through the same tenant and policy rules as GraphQL.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Server",
+        "url": "github.com/standardbeagle/bifrostql",
+        "typed": false
+      }
+    }
+  ],
+  "narration": {
+    "provider": "minimax",
+    "voice": "English_captivating_female1",
+    "minimax": {
+      "model": "speech-2.8-hd",
+      "speed": 1.15,
+      "pitch": -1,
+      "timbre": -10
+    },
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This Redis client is reading SQL Server through BifrostQL, which turns your database into an API. There's no Redis anywhere."
+      },
+      {
+        "id": "n2",
+        "text": "Change the price in SQL, and the very next read has it. There's no cache to invalidate."
+      },
+      {
+        "id": "n3",
+        "text": "One call adds the Redis protocol to the host: TLS, a login per storefront, and loopback unless you say otherwise."
+      },
+      {
+        "id": "n4",
+        "text": "Twenty thousand pipelined reads over four connections, timed in this take. Every one is a live row from SQL, with nothing to warm up."
+      },
+      {
+        "id": "n5",
+        "text": "Another storefront asks for the same key, and gets nil. One line of metadata scopes every read to the caller's shop: the same rule GraphQL enforces."
+      },
+      {
+        "id": "n6",
+        "at": "card-outro+0.35",
+        "text": "Point your Redis clients at SQL Server. <#0.25#> Nothing to keep in sync.",
+        "minimax": {
+          "vol": 1.3
+        }
+      }
+    ]
+  }
+}

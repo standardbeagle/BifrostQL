@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The RESP film's host: BifrostHost's shape (the template's Program.cs
+       shown on camera as is) plus AddBifrostResp, a TLS certificate and a
+       credential store, built against this repo's projects. The stage writes
+       appsettings.json per take; the certificate, its password and the
+       logins' secrets are made per take and reach the host only through that
+       file's certificate path and environment variables. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <ProjectReference Include="../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>

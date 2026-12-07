@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Table } from '../types/schema';
 import { useSchema } from '../hooks/useSchema';
 import { useRowLabel } from '../hooks/useRowLabel';
@@ -57,6 +57,11 @@ export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn,
     // School` rather than `#8`); undefined keeps the key.
     const selectedRowLabel = useRowLabel(schema, parentTable, selectedRowId);
 
+    // ids are per panel instance: detail panels nest, one per drill level.
+    const idBase = useId();
+    const tabId = (key: string) => `${idBase}-tab-${key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+    const panelId = `${idBase}-panel`;
+
     if (tabs.length === 0 || !schema.data) return null;
 
     // Child-collection tabs can recurse; m2m tabs render the junction-skipping panel.
@@ -84,49 +89,72 @@ export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn,
                     {collapsed ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                 </Button>
                 <span className="text-xs text-muted-foreground mr-1">Detail:</span>
-                <div className="flex items-center gap-0.5 overflow-x-auto">
+                {/* A tablist (WCAG 4.1.2): arrows move between tabs, Tab moves on
+                    to the panel. Each tab's side-column button stays a separate stop. UI-060. */}
+                <div
+                    role="tablist"
+                    aria-label="Related records"
+                    className="flex items-center gap-0.5 overflow-x-auto"
+                    onKeyDown={(e) => {
+                        const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
+                        if (!keys.includes(e.key) || (e.target as HTMLElement).getAttribute('role') !== 'tab') return;
+                        e.preventDefault();
+                        const i = tabs.findIndex((t) => t.key === activeTab.key);
+                        const next = e.key === 'Home' ? 0
+                            : e.key === 'End' ? tabs.length - 1
+                            : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+                        setActiveKey(tabs[next].key);
+                        document.getElementById(tabId(tabs[next].key))?.focus();
+                    }}
+                >
                     {tabs.map((tab) => {
                         const table = schema.findTable(tabTargetTable(tab));
                         const label = table?.label ?? tabTargetTable(tab);
                         const isActive = tab.key === activeTab.key;
                         return (
-                            <span key={tab.key} className="group/tab inline-flex items-center">
-                                <Button
-                                    variant={isActive ? 'secondary' : 'ghost'}
-                                    size="sm"
-                                    className={cn('text-xs h-7 px-2.5', isActive && 'font-semibold')}
-                                    onClick={() => setActiveKey(tab.key)}
-                                >
-                                    {label}
-                                </Button>
-                                {onOpenColumn && tab.kind === 'child' && (
-                                    <Button
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        className="opacity-0 group-hover/tab:opacity-100 size-5 shrink-0"
-                                        onClick={() => onOpenColumn({
-                                            tableName: tab.join.destinationTable,
-                                            filterTable: parentTable.name,
-                                            filterId: selectedRowId,
-                                            filterLabel: selectedRowLabel,
-                                            // filterColumn (the child destination column) only
-                                            // disambiguates when the parent has multiple
-                                            // multi-joins to the same child; the MODEL B
-                                            // traversal scopes by the parent PK regardless.
-                                            ...(isComposite(tab.join)
-                                                ? {}
-                                                : { filterColumn: tab.join.destinationColumnNames[0] }),
-                                        })}
-                                        aria-label="Open in side column"
-                                        title="Open in side column"
-                                    >
-                                        <PanelRight className="size-3" />
-                                    </Button>
-                                )}
-                            </span>
+                            <Button
+                                key={tab.key}
+                                role="tab"
+                                id={tabId(tab.key)}
+                                aria-selected={isActive}
+                                aria-controls={isActive ? panelId : undefined}
+                                tabIndex={isActive ? 0 : -1}
+                                variant={isActive ? 'secondary' : 'ghost'}
+                                size="sm"
+                                className={cn('text-xs h-7 px-2.5', isActive && 'font-semibold')}
+                                onClick={() => setActiveKey(tab.key)}
+                            >
+                                {label}
+                            </Button>
                         );
                     })}
                 </div>
+                {/* Outside the tablist (a tablist holds only tabs), for the active
+                    tab, and always visible: it was a hover-only button per tab. */}
+                {onOpenColumn && activeTab.kind === 'child' && (
+                    <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="shrink-0"
+                        onClick={() => onOpenColumn({
+                            tableName: activeTab.join.destinationTable,
+                            filterTable: parentTable.name,
+                            filterId: selectedRowId,
+                            filterLabel: selectedRowLabel,
+                            // filterColumn (the child destination column) only
+                            // disambiguates when the parent has multiple
+                            // multi-joins to the same child; the MODEL B
+                            // traversal scopes by the parent PK regardless.
+                            ...(isComposite(activeTab.join)
+                                ? {}
+                                : { filterColumn: activeTab.join.destinationColumnNames[0] }),
+                        })}
+                        aria-label="Open in side column"
+                        title="Open in side column"
+                    >
+                        <PanelRight className="size-3" />
+                    </Button>
+                )}
                 {onClose && (
                     <Button
                         variant="ghost"
@@ -141,7 +169,7 @@ export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn,
                 )}
             </div>
             {!collapsed && (
-                <div className="flex-1 flex flex-col">
+                <div id={panelId} role="tabpanel" aria-labelledby={tabId(activeTab.key)} className="flex-1 flex flex-col">
                     {activeTab.kind === 'child' && !childTable ? (
                         // The child's destination table isn't in the published schema
                         // (e.g. hidden by visibility metadata) — show a notice instead

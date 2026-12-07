@@ -65,3 +65,51 @@ describe('DetailPanel drill into a child list', () => {
         expect(query).not.toHaveBeenCalled();
     });
 });
+
+// UI-060: the related-table switcher was a row of plain buttons, one Tab stop
+// each, with nothing saying which one is showing.
+describe('DetailPanel related-table tabs', () => {
+    const toInvoices = { ...toOrders, name: 'invoice', fieldName: 'invoice', destinationTable: 'invoice' } as unknown as Join;
+    const invoices: Table = { ...orders, dbName: 'invoice', graphQlName: 'invoice', name: 'invoice', label: 'Invoice' };
+
+    function renderTwoTabs() {
+        const parent: Table = { ...customers('customerId'), multiJoins: [toOrders, toInvoices] };
+        const tables = [parent, orders, invoices];
+        schemaMock.value = { loading: false, error: null, data: tables, findTable: (n: string) => tables.find((t) => t.name === n) } as SchemaContextValue;
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <QueryClientProvider client={client}><FetcherProvider value={{ query: vi.fn() } as unknown as GraphQLFetcher}>
+                <DetailPanel parentTable={parent} selectedRowId="8" />
+            </FetcherProvider></QueryClientProvider>,
+        );
+    }
+
+    it('is a tablist with one selected tab, one Tab stop, and a labelled panel', () => {
+        renderTwoTabs();
+        const tablist = screen.getByRole('tablist', { name: 'Related records' });
+        // A tablist owns only tabs (axe aria-required-children): the side-column
+        // button sits outside it.
+        expect(tablist.querySelectorAll(':scope > :not([role="tab"])')).toHaveLength(0);
+        expect(tablist.querySelectorAll(':scope > [role="tab"]')).toHaveLength(2);
+        const [first, second] = screen.getAllByRole('tab');
+        expect(first).toHaveAccessibleName('Sales Order');
+        expect(first).toHaveAttribute('aria-selected', 'true');
+        expect(second).toHaveAttribute('aria-selected', 'false');
+        expect(first).toHaveAttribute('tabindex', '0');
+        expect(second).toHaveAttribute('tabindex', '-1');
+        expect(screen.getByRole('tabpanel', { name: 'Sales Order' })).toBeInTheDocument();
+    });
+
+    it('moves between tabs with the arrow keys', () => {
+        renderTwoTabs();
+        const first = screen.getByRole('tab', { name: 'Sales Order' });
+        first.focus();
+        fireEvent.keyDown(first, { key: 'ArrowRight' });
+        const second = screen.getByRole('tab', { name: 'Invoice' });
+        expect(second).toHaveAttribute('aria-selected', 'true');
+        expect(document.activeElement).toBe(second);
+        expect(screen.getByRole('tabpanel', { name: 'Invoice' })).toBeInTheDocument();
+        fireEvent.keyDown(second, { key: 'ArrowRight' });
+        expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Sales Order' }));
+    });
+});

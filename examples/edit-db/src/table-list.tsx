@@ -76,6 +76,13 @@ function safeDecodePathSegment(segment: string): string {
   }
 }
 
+/** The sidebar stats as one sentence for assistive tech: "8 columns, 252 rows, 2 foreign keys". */
+export function statsSentence(columnCount: number, rows: string, fkCount: number): string {
+  const parts = [`${columnCount} ${columnCount === 1 ? 'column' : 'columns'}`, rows];
+  if (fkCount > 0) parts.push(`${fkCount} ${fkCount === 1 ? 'foreign key' : 'foreign keys'}`);
+  return parts.join(', ');
+}
+
 /**
  * Renders a compact sparkline visualization for table statistics.
  *
@@ -111,12 +118,21 @@ function TableStatsSparkline({ stats, maxRowCount }: TableStatsSparklineProps) {
     );
   }
 
+  // The glyphs ("8c", a bar, "252", "2 FK") are for the eye; a screen reader
+  // gets one sentence instead of "8c 252 rows 252" (the bar's label repeated
+  // the count beside it).
+  const rows = `${stats.rowCount?.toLocaleString() ?? 'unknown'} rows`;
   return (
     <div className={base}>
-      <span className="tabular-nums shrink-0 text-muted-foreground">{stats.columnCount}c</span>
-      <StatBar percent={percent} label={`${stats.rowCount?.toLocaleString() ?? 'unknown'} rows`} />
-      <span className="tabular-nums shrink-0 text-right text-muted-foreground">{abbreviateNumber(stats.rowCount)}</span>
-      <FkBadge count={stats.fkCount} />
+      <span className="sr-only">{statsSentence(stats.columnCount, rows, stats.fkCount)}</span>
+      <span className="tabular-nums shrink-0 text-muted-foreground" aria-hidden="true" title={`${stats.columnCount} columns`}>{stats.columnCount}c</span>
+      <span className="contents" aria-hidden="true">
+        <StatBar percent={percent} label={rows} />
+      </span>
+      <span className="tabular-nums shrink-0 text-right text-muted-foreground" aria-hidden="true" title={rows}>{abbreviateNumber(stats.rowCount)}</span>
+      <span className="contents" aria-hidden="true">
+        <FkBadge count={stats.fkCount} />
+      </span>
     </div>
   );
 }
@@ -179,7 +195,7 @@ function TableNameCell({ table, stats, maxRowCount, showStats, active, actions }
             <button
               type="button"
               aria-label={`Actions for ${table.label}`}
-              className="shrink-0 px-1 opacity-0 group-hover/tablerow:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 text-muted-foreground hover:text-foreground"
+              className="shrink-0 inline-flex items-center justify-center min-w-6 px-1 opacity-0 group-hover/tablerow:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 text-muted-foreground hover:text-foreground"
             >
               <MoreVertical className="size-3.5" />
             </button>

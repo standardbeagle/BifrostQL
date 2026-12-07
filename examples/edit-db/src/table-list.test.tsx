@@ -199,10 +199,14 @@ describe('TableList', () => {
       error: null,
     });
 
-    render(<TableList />);
+    render(<EditorConfigProvider config={{ showStats: true }}><TableList /></EditorConfigProvider>);
     
     expect(screen.getByText('Customers')).toBeInTheDocument();
     expect(screen.getByText('Orders')).toBeInTheDocument();
+    // A screen reader hears the stats once, in words: not "3c 1.3K rows 1.3K 1 FK"
+    // (the abbreviated glyphs plus the bar's label repeating the count).
+    expect(screen.getByRole('link', { name: 'Customers 3 columns, 1,250 rows, 1 foreign key' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Orders 3 columns, 45,000 rows' })).toBeInTheDocument();
   });
 
   it('shows loading indicator for row counts when stats are loading', () => {

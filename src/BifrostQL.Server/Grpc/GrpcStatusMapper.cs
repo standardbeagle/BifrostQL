@@ -108,6 +108,12 @@ namespace BifrostQL.Server.Grpc
                     // Fixed text, since the exception's may name the table or constraint (invariant 3).
                     return new Status(StatusCode.Aborted, ConflictMessage);
 
+                case BifrostExecutionError denied when denied.ErrorCode == BifrostExecutionError.PermissionDeniedCode:
+                    // The database login lacks the privilege (a read-only login writing). Terminal,
+                    // so PERMISSION_DENIED, never INTERNAL (which a client retries). Fixed text: the
+                    // database's names the object (invariant 3).
+                    return new Status(StatusCode.PermissionDenied, BifrostExecutionError.PermissionDeniedMessage);
+
                 case BifrostExecutionError timeout when timeout.ErrorCode == BifrostExecutionError.StatementTimeoutCode:
                     // The database ended the statement at its own time limit and its transaction
                     // rolled back: the caller may retry, which is DEADLINE_EXCEEDED's contract.

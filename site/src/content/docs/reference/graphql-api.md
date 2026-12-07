@@ -394,6 +394,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `OPERATION_ID_UNSUPPORTED` | An operation id on a mutation that cannot record one (a sync, delta or filtered update, or a save whose tree reaches a table that requires approval): refused rather than run without the record the caller asked for. |
 | `PARTIAL_PRIMARY_KEY` | A write whose primary key is incomplete. |
 | `PENDING_APPROVAL` | A write to a table that requires approval: the target table is unchanged and one pending change was recorded, which runs only when an approver approves it. Transport gates map it by this code. |
+| `PERMISSION_DENIED` | A statement the database refused because the login the connection uses lacks the privilege: PostgreSQL SQLSTATE `42501`, SQL Server errors 229, 230 and 262, MySQL errors 1142, 1143 and 1044, and SQLite's `SQLITE_READONLY` and `SQLITE_AUTH`. A read-only login trying to write gets this instead of `DATABASE_ERROR`. The message is `Permission denied: the database login this connection uses is not allowed to do this.`; the database's own text, which names the object, is not forwarded. |
 | `QUERY_ERROR` | Set by `BifrostExecutionError.QueryError`: the query failed validation. |
 | `ROW_LOCK_UNSUPPORTED` | `BifrostOperationContext.LockRowAsync` raises on a dialect with no row locks. |
 | `SCHEMA_ERROR` | Set by `BifrostExecutionError.SchemaError`: the schema could not be loaded or read. |

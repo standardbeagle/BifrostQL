@@ -165,6 +165,20 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         public const string DatabaseErrorCode = "DATABASE_ERROR";
 
+        /// <summary>
+        /// <see cref="ErrorCode"/> for a statement the database refused because the login the
+        /// connection uses lacks the privilege: PostgreSQL SQLSTATE <c>42501</c>, SQL Server errors
+        /// 229, 230 and 262, MySQL errors 1142, 1143 and 1044, and SQLite's <c>SQLITE_READONLY</c>
+        /// and <c>SQLITE_AUTH</c>. A read-only login trying to write gets this instead of
+        /// <c>DATABASE_ERROR</c>. The message is <see cref="PermissionDeniedMessage"/>; the
+        /// database's own text, which names the object, is not forwarded.
+        /// </summary>
+        public const string PermissionDeniedCode = "PERMISSION_DENIED";
+
+        /// <summary>The safe message for <see cref="PermissionDeniedCode"/>.</summary>
+        public const string PermissionDeniedMessage =
+            "Permission denied: the database login this connection uses is not allowed to do this.";
+
         /// <summary><see cref="ErrorCode"/> set by <see cref="ConnectionFailed"/>: the database could not be reached.</summary>
         public const string ConnectionFailedCode = "CONNECTION_FAILED";
 
@@ -373,6 +387,52 @@ namespace BifrostQL.Core.Resolvers
             return false;
         }
 
+        /// <summary>
+        /// True when the exception chain holds a driver error whose code says the database login
+        /// lacks the privilege for the statement (<see cref="PermissionDeniedCode"/>). Read from the
+        /// code, never the text: PostgreSQL SQLSTATE <c>42501</c>; SQL Server errors 229 (object),
+        /// 230 (column) and 262 (database) in <c>Data["HelpLink.EvtID"]</c>; MySQL server errors
+        /// 1142 (table), 1143 (column) and 1044 (database), whose SQLSTATE <c>42000</c> is shared
+        /// with syntax errors; SQLite primary codes 8 <c>SQLITE_READONLY</c> and 23
+        /// <c>SQLITE_AUTH</c>. Pinned against the real engines by
+        /// <c>PermissionDeniedClassificationTests</c>.
+        /// </summary>
+        public static bool IsPermissionDenied(Exception? ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is not DbException db)
+                    continue;
+                if (db.SqlState == InsufficientPrivilegeSqlState)
+                    return true;
+                if (db.Data[SqlServerErrorNumberKey] is "229" or "230" or "262")
+                    return true;
+                if (db.Data[MySqlServerErrorCodeKey] is 1142 or 1143 or 1044)
+                    return true;
+                if (SqlitePrimaryErrorCode(db) is SqliteReadOnlyCode or SqliteAuthCode)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>PostgreSQL <c>insufficient_privilege</c>.</summary>
+        private const string InsufficientPrivilegeSqlState = "42501";
+
+        /// <summary>SQLite <c>SQLITE_READONLY</c>: a write to a database opened, or mounted, read-only.</summary>
+        private const int SqliteReadOnlyCode = 8;
+
+        /// <summary>SQLite <c>SQLITE_AUTH</c>: an authorizer refused the statement.</summary>
+        private const int SqliteAuthCode = 23;
+
+        /// <summary>The SQLite primary result code of a <c>SqliteException</c>, or null for any other error.</summary>
+        private static int? SqlitePrimaryErrorCode(DbException db)
+        {
+            var type = db.GetType();
+            if (type.FullName != SqliteExceptionTypeName)
+                return null;
+            return type.GetProperty("SqliteErrorCode")?.GetValue(db) as int?;
+        }
+
         /// <summary>MySQL error 1265 <c>WARN_DATA_TRUNCATED</c>, an error under strict mode: a value
         /// the column cannot hold, such as a label its <c>ENUM</c> does not list.</summary>
         private const int MySqlDataTruncatedErrorCode = 1265;
@@ -482,6 +542,9 @@ namespace BifrostQL.Core.Resolvers
 
             if (IsInvalidValue(ex))
                 return new BifrostExecutionError(InvalidValueMessage, ex) { ErrorCode = InvalidValueCode };
+
+            if (IsPermissionDenied(ex))
+                return new BifrostExecutionError(PermissionDeniedMessage, ex) { ErrorCode = PermissionDeniedCode };
 
             if (IsStatementTimeout(ex))
                 return new BifrostExecutionError(StatementTimeoutMessage, ex) { ErrorCode = StatementTimeoutCode };

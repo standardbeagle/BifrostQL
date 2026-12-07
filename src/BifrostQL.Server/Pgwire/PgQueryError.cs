@@ -33,6 +33,12 @@ namespace BifrostQL.Server.Pgwire
             BifrostQL.Core.Resolvers.BifrostExecutionError b
                 when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.AccessDeniedCode
                 => (PgWireProtocol.SqlStateInsufficientPrivilege, PgWireProtocol.AccessDeniedErrorMessage),
+            // The backing database refused the statement for the login's own privileges (a
+            // read-only login writing). Terminal like a policy denial, so the same 42501 and the
+            // same identifier-free text: the database's message names the object (invariant 3).
+            BifrostQL.Core.Resolvers.BifrostExecutionError b
+                when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.PermissionDeniedCode
+                => (PgWireProtocol.SqlStateInsufficientPrivilege, PgWireProtocol.AccessDeniedErrorMessage),
             // A statement a schema reload overtook did not run and runs on the new model when sent
             // again: the retryable 40001 with the core's fixed, identifier-free text. Untagged, it
             // fell to XX000, which reads as a server fault (invariant 10).

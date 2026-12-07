@@ -872,6 +872,7 @@ Common `errors[].extensions.code` values returned by mutations (see the full gen
 | `INVALID_VALUE` | Value cannot be converted to its column type, or invalid `_operationId` / header mismatch |
 | `PENDING_APPROVAL` | Write diverted to the approval queue on an approval-gated table |
 | `OPERATION_ID_*` | `OPERATION_ID_REQUIRED`, `OPERATION_ID_REUSED`, `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS` |
+| `PERMISSION_DENIED` | The database login the connection uses lacks the privilege, such as a read-only login writing |
 | `DATABASE_ERROR` | Any other database error |
 | `STATEMENT_TIMEOUT` | Statement cancelled at database time limit (non-HTTP-GraphQL front doors) |
 

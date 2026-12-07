@@ -236,6 +236,7 @@ Route every execution exception through one central error funnel on your adapter
 | `FOREIGN_KEY_VIOLATION` | `BifrostExecutionError.ForeignKeyViolationCode` | Referenced row missing or still referenced. |
 | `INVALID_VALUE` | `BifrostExecutionError.InvalidValueCode` | Caller value could not be read as its column type. |
 | `STATEMENT_TIMEOUT` | `BifrostExecutionError.StatementTimeoutCode` | Database or driver cancelled the statement at its time limit (retryable). |
+| `PERMISSION_DENIED` | `BifrostExecutionError.PermissionDeniedCode` | The database login lacks the privilege, such as a read-only login writing. Terminal, never retried (pgwire `42501`, gRPC `PERMISSION_DENIED`). |
 | `NO_UPDATE_COLUMNS` | `MutationArgumentBinder.NoUpdateColumnsCode` | Update supplied no non-key column to set. |
 | `PARTIAL_PRIMARY_KEY` | `MutationArgumentBinder.PartialPrimaryKeyCode` | Composite primary key supplied only a subset of key columns. |
 | `OPERATION_ID_REQUIRED`, `OPERATION_ID_REUSED`, `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS` | *(string codes)* | Operation-id refusals; surface the code in fixed wire text with no table name so clients do not retry as a server fault. |

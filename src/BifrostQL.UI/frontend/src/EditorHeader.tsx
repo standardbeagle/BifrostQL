@@ -43,128 +43,88 @@ export function EditorHeader({
   onShowAbout,
   onDisconnect,
 }: EditorHeaderProps) {
+  const transportState = transportMode === 'http' ? 'http' : transportConnected ? 'connected' : 'disconnected';
+  // Two rows by design: identity and session actions on top, the pane switch
+  // below. One row held nine pane buttons beside them, so at 1440px it wrapped
+  // wherever it overflowed and left Disconnect alone under the logo.
   return (
     <div className="bifrost-header">
-      <div className="bifrost-header__brand">
-        <div className="bifrost-header__logo">B</div>
-        <h1>BifrostQL</h1>
-      </div>
-      {connectionInfo && <>
-        <div className="bifrost-header__separator" />
-        <span className="bifrost-database-info">{connectionInfo.name}</span>
-      </>}
-      <div className="bifrost-header__spacer" />
-      <ProfileDropdown
-        profiles={apiProfiles}
-        activeId={activeProfileId}
-        onSelect={onSelectProfile}
-        unavailableReason={profilesUnavailable}
-      />
-      <div
-        className="bifrost-transport-toggle"
-        role="group"
-        aria-label="GraphQL transport"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          marginRight: 12,
-          fontSize: 12,
-        }}
-      >
-        <span
-          aria-label={
-            transportMode === 'binary'
-              ? transportConnected
-                ? 'Binary transport connected'
-                : 'Binary transport disconnected'
-              : 'HTTP transport'
-          }
-          title={
-            transportMode === 'binary'
-              ? transportConnected
-                ? 'Editor queries route over the binary WebSocket transport (connected)'
-                : 'Binary WebSocket transport disconnected; reconnecting'
-              : 'Editor queries route over the HTTP/JSON transport'
-          }
-          style={{
-            width: 8,
-            height: 8,
-            borderRadius: '50%',
-            background:
-              transportMode === 'http'
-                ? '#9ca3af'
-                : transportConnected
-                  ? '#22c55e'
-                  : '#ef4444',
-            display: 'inline-block',
-          }}
+      <div className="bifrost-header__bar">
+        <div className="bifrost-header__brand">
+          <div className="bifrost-header__logo">B</div>
+          <h1>BifrostQL</h1>
+        </div>
+        {connectionInfo && <>
+          <div className="bifrost-header__separator" />
+          <span className="bifrost-database-info">{connectionInfo.name}</span>
+        </>}
+        <div className="bifrost-header__spacer" />
+        <ProfileDropdown
+          profiles={apiProfiles}
+          activeId={activeProfileId}
+          onSelect={onSelectProfile}
+          unavailableReason={profilesUnavailable}
         />
-        <button
-          type="button"
-          onClick={onToggleTransport}
-          aria-pressed={transportMode === 'binary'}
-          title="Route editor queries over the HTTP/JSON or WebSocket binary transport."
-          style={{
-            background: 'transparent',
-            border: '1px solid currentColor',
-            borderRadius: 4,
-            padding: '2px 8px',
-            cursor: 'pointer',
-            font: 'inherit',
-            color: 'inherit',
-          }}
-        >
-          {transportMode === 'binary' ? 'Binary' : 'HTTP'}
+        <div className="bifrost-transport-toggle" role="group" aria-label="GraphQL transport">
+          <span
+            className="bifrost-transport-toggle__dot"
+            role="img"
+            data-state={transportState}
+            aria-label={
+              transportState === 'http'
+                ? 'HTTP transport'
+                : transportState === 'connected'
+                  ? 'Binary transport connected'
+                  : 'Binary transport disconnected'
+            }
+            title={
+              transportState === 'http'
+                ? 'Editor queries route over the HTTP/JSON transport'
+                : transportState === 'connected'
+                  ? 'Editor queries route over the binary WebSocket transport (connected)'
+                  : 'Binary WebSocket transport disconnected; reconnecting'
+            }
+          />
+          <button
+            type="button"
+            className="bifrost-header__toggle"
+            onClick={onToggleTransport}
+            aria-pressed={transportMode === 'binary'}
+            title="Route editor queries over the HTTP/JSON or WebSocket binary transport."
+          >
+            {transportMode === 'binary' ? 'Binary' : 'HTTP'}
+          </button>
+        </div>
+        <button className="bifrost-disconnect-button" onClick={onShowAbout}>
+          About
+        </button>
+        <button className="bifrost-disconnect-button" onClick={onDisconnect}>
+          Disconnect
         </button>
       </div>
-      {(
-        <div role="group" aria-label="Editor pane" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginRight: 12 }}>
-          {([
-            ['graphql', 'GraphQL'],
-            ['sql', 'SQL'],
-            ['builder', 'Query builder'],
-            ['forms', 'Form builder'],
-            ['reports', 'Reports'],
-            ['charts', 'Charts'],
-            ['pivot', 'Pivot'],
-            ['dashboards', 'Dashboards'],
-            ['erd', 'ER diagram'],
-          ] as const).filter(([pane]) => sqlBridgeAvailable || pane !== 'sql').map(([pane, label]) => (
-            <button
-              key={pane}
-              type="button"
-              onClick={() => onSelectPane(pane)}
-              aria-pressed={editorPane === pane}
-              style={{
-                background: editorPane === pane ? '#2563eb' : 'transparent',
-                color: editorPane === pane ? '#fff' : 'inherit',
-                border: '1px solid currentColor',
-                borderRadius: 4,
-                padding: '2px 8px',
-                cursor: 'pointer',
-                font: 'inherit',
-                fontSize: 12,
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      <button
-        className="bifrost-disconnect-button"
-        onClick={onShowAbout}
-        style={{ marginRight: 8 }}
-      >
-        About
-      </button>
-      <button
-        className="bifrost-disconnect-button"
-        onClick={onDisconnect}
-      >
-        Disconnect
-      </button>
+      <div role="group" aria-label="Editor pane" className="bifrost-header__panes">
+        {([
+          ['graphql', 'GraphQL'],
+          ['sql', 'SQL'],
+          ['builder', 'Query builder'],
+          ['forms', 'Form builder'],
+          ['reports', 'Reports'],
+          ['charts', 'Charts'],
+          ['pivot', 'Pivot'],
+          ['dashboards', 'Dashboards'],
+          ['erd', 'ER diagram'],
+        ] as const).filter(([pane]) => sqlBridgeAvailable || pane !== 'sql').map(([pane, label]) => (
+          <button
+            key={pane}
+            type="button"
+            className="bifrost-pane-button"
+            onClick={() => onSelectPane(pane)}
+            aria-pressed={editorPane === pane}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

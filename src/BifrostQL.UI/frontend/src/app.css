@@ -45,6 +45,25 @@
   --accent-danger-hover: #dc2626;
   --accent-warning: #f59e0b;
   --accent-success: #22c55e;
+  /* Fill under white text: white on #3b82f6 is 3.5:1, on #2563eb 4.9:1. */
+  --accent-action-fill: #2563eb;
+
+  /* Status surfaces and text for the dark palette. Panes paint notices with
+     these instead of light-theme literals (#fffbeb, #fef2f2, #b91c1c), which
+     showed a white box or dark red text on the dark page. */
+  --status-warning-surface: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(245, 158, 11, 0.45);
+  --status-warning-text: #fcd34d;
+  --status-danger-surface: rgba(239, 68, 68, 0.12);
+  --status-danger-border: rgba(239, 68, 68, 0.45);
+  --status-danger-text: #fca5a5;
+  --status-success-text: #4ade80;
+  --status-selected-surface: rgba(59, 130, 246, 0.2);
+  --status-selected-text: #bfdbfe;
+  --status-idle: #94a3b8;
+  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --bifrost-gradient-start: #3b82f6;
+  --bifrost-gradient-end: #8b5cf6;
 
   --bifrost-gradient: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
 
@@ -129,18 +148,69 @@
   /* Wraps rather than clipping: brand, profile, transport, nine pane buttons and
      About/Disconnect are wider than a 1280px window. min-height (not height) lets
      a wrapped header grow instead of overlapping the editor below it. */
+  /* Two rows: .bifrost-header__bar (brand, connection, profile, transport,
+     About, Disconnect) and .bifrost-header__panes (the pane switch). Each row
+     still wraps in a narrow window rather than clipping its controls. */
   .bifrost-header {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    background: var(--void);
+    border-bottom: 1px solid var(--void-border);
+    flex-shrink: 0;
+  }
+
+  .bifrost-header__bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.375rem 0.75rem;
     padding: 0.25rem 0.75rem;
     min-height: 2.75rem;
-    background: var(--void);
-    border-bottom: 1px solid var(--void-border);
-    flex-shrink: 0;
   }
+
+  .bifrost-header__panes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0 0.75rem 0.375rem;
+  }
+
+  .bifrost-pane-button,
+  .bifrost-header__toggle {
+    padding: 0.125rem 0.5rem;
+    background: transparent;
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+
+  .bifrost-pane-button[aria-pressed='true'] {
+    background: var(--accent-action-fill);
+    border-color: var(--accent-action-fill);
+    color: var(--text-bright);
+  }
+
+  .bifrost-transport-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+  }
+
+  .bifrost-transport-toggle__dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--status-idle);
+  }
+
+  .bifrost-transport-toggle__dot[data-state='connected'] { background: var(--accent-success); }
+  .bifrost-transport-toggle__dot[data-state='disconnected'] { background: var(--accent-danger); }
 
   /* Prismatic accent line under header */
   .bifrost-header::after {

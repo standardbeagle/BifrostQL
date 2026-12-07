@@ -72,7 +72,7 @@ export function ProfileDropdown({
           data-testid="profiles-unavailable"
           role="status"
           title={unavailableReason}
-          style={{ color: '#dc2626', fontSize: 11, whiteSpace: 'nowrap' }}
+          style={{ color: 'var(--status-danger-text)', fontSize: 11, whiteSpace: 'nowrap' }}
         >
           {'⚠'} profiles unavailable
         </span>

@@ -98,6 +98,6 @@ const styles: Record<string, React.CSSProperties> = {
   cols: { listStyle: "none", margin: 0, padding: 0, maxHeight: 240, overflow: "auto" },
   colRow: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "2px 10px", fontSize: 12 },
   colLabel: { display: "flex", alignItems: "center", gap: 6, cursor: "pointer" },
-  pk: { fontSize: 9, color: "#b45309", border: "1px solid #fcd34d", borderRadius: 3, padding: "0 3px" },
+  pk: { fontSize: 9, color: "var(--status-warning-text)", border: "1px solid var(--status-warning-border)", borderRadius: 3, padding: "0 3px" },
   type: { color: "var(--ui-muted-foreground)", fontSize: 11 },
 };

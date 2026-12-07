@@ -30,6 +30,38 @@ const EXTERNAL = new Set([
 // on white nodes), so their surfaces are exempt from the light-surface fact.
 const LIGHT_BY_DESIGN = /^\.\/erd\//;
 
+// A hex colour (#rgb, #rrggbb, #rrggbbaa) or an rgb()/rgba()/hsl() call.
+// Not an HTML entity (&#9881;) and not a short number ("Customer #8").
+const COLOUR_LITERAL = /(?<![&\w])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})\b|\b(?:rgba?|hsla?)\(/gi;
+
+// A background declaration in CSS or a React style object, and its value.
+const BACKGROUND = /background(?:-color|Color)?\s*:\s*["']?([^;"'}\n]+)/gi;
+
+/** True when a background value starts with an opaque-ish light colour. */
+function isLightSurface(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  if (/^white\b/.test(v)) return true;
+  let rgb: number[] | null = null;
+  let alpha = 1;
+  const hex = /^#([0-9a-f]{3,8})\b/.exec(v);
+  if (hex) {
+    const h = hex[1].length <= 4 ? [...hex[1]].map((c) => c + c).join("") : hex[1];
+    rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    if (h.length === 8) alpha = parseInt(h.slice(6, 8), 16) / 255;
+  }
+  const fn = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?/.exec(v);
+  if (fn) {
+    rgb = [fn[1], fn[2], fn[3]].map(Number);
+    if (fn[4]) alpha = fn[4].endsWith("%") ? parseFloat(fn[4]) / 100 : Number(fn[4]);
+  }
+  if (!rgb || alpha < 0.5) return false;
+  const [r, g, b] = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4;
+}
+
 function defined(): Set<string> {
   const out = new Set<string>();
   for (const text of Object.values(code)) {
@@ -51,11 +83,27 @@ describe("desktop UI theme tokens", () => {
   });
 
   it("paints no light surface under the dark palette", () => {
-    const light = /background(?:-color|Color)?\s*:\s*["']?(?:#fff\b|#ffffff\b|#f3f4f6|#f8fafc|#f9fafb|#f1f5f9|white\b)/gi;
+    // By luminance, not a list of known light hexes: the list missed #fffbeb,
+    // #fef2f2, #eff6ff and #fef3c7, so the query builder's notices, its saved-query
+    // highlight and About's version warning painted near-white boxes.
     const hits: string[] = [];
     for (const [file, text] of Object.entries(code)) {
       if (LIGHT_BY_DESIGN.test(file)) continue;
-      for (const m of text.matchAll(light)) hits.push(`${file}: ${m[0]}`);
+      for (const m of text.matchAll(BACKGROUND)) {
+        if (isLightSurface(m[1])) hits.push(`${file}: ${m[0]}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("takes colours from tokens in component code", () => {
+    // A literal in a style object cannot follow the palette (or a future theme):
+    // #b91c1c error text was dark red on the dark page. Stylesheets define the
+    // tokens; components read them with var(--token).
+    const hits: string[] = [];
+    for (const [file, text] of Object.entries(code)) {
+      if (!/\.tsx?$/.test(file) || LIGHT_BY_DESIGN.test(file)) continue;
+      for (const m of text.matchAll(COLOUR_LITERAL)) hits.push(`${file}: ${m[0]}`);
     }
     expect(hits).toEqual([]);
   });
@@ -66,11 +114,23 @@ describe("desktop UI theme tokens", () => {
     // allowlist can go stale into a blanket pass.
     const all = Object.values(code).join("\n");
     for (const name of EXTERNAL) expect(all, name).toContain(`var(${name}`);
-    const light = /background(?:-color|Color)?\s*:\s*["']?(?:#fff\b|#ffffff\b)/gi;
     const erdHits = Object.entries(code)
       .filter(([file]) => LIGHT_BY_DESIGN.test(file))
-      .reduce((n, [, text]) => n + [...text.matchAll(light)].length, 0);
+      .reduce((n, [, text]) => n + [...text.matchAll(BACKGROUND)].filter((m) => isLightSurface(m[1])).length, 0);
     expect(erdHits).toBeGreaterThan(0);
+  });
+
+  it("tells light surfaces and colour literals from dark ones and from prose", () => {
+    // Controls for both detectors, so an empty hit list is not a blind one.
+    for (const light of ["#fff", "#fffbeb", "#fef2f2", "#eff6ff", "#fef3c7", "white", "rgba(255, 255, 255, 0.9)", "#ffffffcc"]) {
+      expect(isLightSurface(light), light).toBe(true);
+    }
+    for (const dark of ["#0f172a", "var(--ui-card)", "rgba(255, 255, 255, 0.02)", "rgba(239, 68, 68, 0.12)", "transparent", "#1e293b"]) {
+      expect(isLightSurface(dark), dark).toBe(false);
+    }
+    const literals = (s: string) => [...s.matchAll(COLOUR_LITERAL)].map((m) => m[0]);
+    expect(literals(`{ color: "#b91c1c", border: "1px solid #fde68a", boxShadow: "0 0 4px rgba(0,0,0,.3)" }`)).toEqual(["#b91c1c", "#fde68a", "rgba("]);
+    expect(literals(`<div>&#9881;</div> {"Customer #8"} `)).toEqual([]);
   });
 
   it("scans the panes the facts are about", () => {

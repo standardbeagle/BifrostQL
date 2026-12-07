@@ -548,7 +548,7 @@ export default function App() {
         {shellNotice && (
           <div
             role="status"
-            style={{ position: 'fixed', right: 16, bottom: 16, zIndex: 50, background: 'var(--ui-card)', color: 'var(--ui-card-foreground)', border: '1px solid var(--ui-border)', borderRadius: 8, padding: '8px 12px', fontSize: 13, boxShadow: '0 4px 16px rgba(0,0,0,0.35)' }}
+            style={{ position: 'fixed', right: 16, bottom: 16, zIndex: 50, background: 'var(--ui-card)', color: 'var(--ui-card-foreground)', border: '1px solid var(--ui-border)', borderRadius: 8, padding: '8px 12px', fontSize: 13, boxShadow: 'var(--shadow-popover)' }}
           >
             {shellNotice}
           </div>

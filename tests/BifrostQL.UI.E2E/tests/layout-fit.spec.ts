@@ -100,4 +100,35 @@ test.describe('Editor layout fits the window (Blog posts)', () => {
     expect(outside([m.shell!], m.window)).toEqual([]);
     expect(outside(m.controls, m.window)).toEqual([]);
   });
+
+  test('a 1440px window keeps About and Disconnect on the brand row, above the pane switch', async ({ page }) => {
+    // With nine pane buttons in the same row the header overflowed at 1440px and
+    // wrapped Disconnect alone onto a second line under the logo.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openWidePosts(page);
+    const rows = await page.evaluate(() => {
+      const mid = (el: Element | null) => {
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return { top: b.top, bottom: b.bottom, center: (b.top + b.bottom) / 2 };
+      };
+      const button = (name: string) =>
+        [...document.querySelectorAll('.bifrost-header button')].find((el) => el.textContent?.trim() === name) ?? null;
+      const panes = document.querySelector('[role="group"][aria-label="Editor pane"]');
+      return {
+        logo: mid(document.querySelector('.bifrost-header__logo')),
+        about: mid(button('About')),
+        disconnect: mid(button('Disconnect')),
+        panes: mid(panes),
+        paneButtons: panes?.querySelectorAll('button').length ?? 0,
+      };
+    });
+
+    // Control: the pane switch is the full nine-button row (the bridge is on).
+    expect(rows.paneButtons).toBe(9);
+    expect(rows.logo).not.toBeNull();
+    expect(Math.abs(rows.disconnect!.center - rows.logo!.center)).toBeLessThan(8);
+    expect(Math.abs(rows.about!.center - rows.logo!.center)).toBeLessThan(8);
+    expect(rows.panes!.top).toBeGreaterThanOrEqual(rows.disconnect!.bottom - 1);
+  });
 });

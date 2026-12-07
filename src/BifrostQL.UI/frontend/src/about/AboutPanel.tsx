@@ -78,9 +78,9 @@ export const AboutPanel: React.FC<AboutPanelProps> = ({ onBack }) => {
           <div
             role="alert"
             style={{
-              background: '#fef3c7',
-              border: '1px solid #f59e0b',
-              color: '#92400e',
+              background: 'var(--status-warning-surface)',
+              border: '1px solid var(--status-warning-border)',
+              color: 'var(--status-warning-text)',
               borderRadius: 6,
               padding: '10px 14px',
               marginBottom: 16,
@@ -99,7 +99,7 @@ export const AboutPanel: React.FC<AboutPanelProps> = ({ onBack }) => {
           {versions.map(([name, v]) => (
             <div style={row} key={name}>
               <span style={label}>{name}</span>
-              <span style={{ ...value, color: !v ? '#ef4444' : mismatch ? '#f59e0b' : 'var(--text-bright)' }}>
+              <span style={{ ...value, color: !v ? 'var(--status-danger-text)' : mismatch ? 'var(--status-warning-text)' : 'var(--text-bright)' }}>
                 {v ? `v${v}` : 'unknown'}
               </span>
             </div>
@@ -111,7 +111,7 @@ export const AboutPanel: React.FC<AboutPanelProps> = ({ onBack }) => {
             Diagnostics
           </h2>
           {error && (
-            <div style={{ ...row, color: '#ef4444' }}>
+            <div style={{ ...row, color: 'var(--status-danger-text)' }}>
               <span style={label}>Diagnostics</span>
               <span style={value}>unavailable: {error}</span>
             </div>

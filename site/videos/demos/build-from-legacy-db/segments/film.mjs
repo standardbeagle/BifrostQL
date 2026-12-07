@@ -81,8 +81,12 @@ export default async function run(d) {
   const host = await hostP;
   must(host.readyMs < 15000, `host ready in ${host.readyMs} ms`);
   await opened;
-  await d.unfocus({ms: 600});
-  await d.click(runBtn(), {after: 150});
+  // Run is pressed as the camera pulls back (no cursor trip), so the answer
+  // lands during the move: a cursor crossing a still frame reads as a still
+  // picture to the cold-open check, and the take passed or failed on noise.
+  const back = d.unfocus({ms: 900});
+  await cf().evaluate(() => document.getElementById('run').click());
+  await back;
   await runs(1);
   const listed = await cf().evaluate(() => window.consoleLast);
   const [{n: cleRows}] = await sqlRows(stage, "SELECT COUNT(*) AS n FROM dbo.tblStock WHERE WhseCode='CLE' AND DeletedDt IS NULL");

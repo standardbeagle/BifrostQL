@@ -257,7 +257,7 @@ namespace BifrostQL.Server.Resp
                         // adapter's own curated RespProtocolException text is client-safe; any BCL
                         // parse fault sanitizes to a generic string (never forward internal detail).
                         var detail = ex is RespProtocolException ? ex.Message : "invalid input.";
-                        _logger.LogDebug(ex, "resp protocol error; closing connection: {Detail}", detail);
+                        _logger.LogDebug(ex, "resp protocol error; closing connection: {Detail}", BifrostQL.Server.Logging.LogText.Escape(detail));
                         await RespWriter.WriteAsync(stream, RespValue.Err(RespProtocol.ProtocolErrorPrefix + detail), ct);
                         return; // Redis closes the connection after a protocol error.
                     }

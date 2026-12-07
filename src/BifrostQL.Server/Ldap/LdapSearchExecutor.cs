@@ -162,7 +162,7 @@ namespace BifrostQL.Server.Ldap
             // operation unserviceable. Ignoring it would answer a question the client did not ask.
             if (LdapPagedResultsControl.FirstUnsupportedCritical(controls) is { } criticalOid)
             {
-                _logger.LogDebug("ldap search refused: unsupported critical control {Oid}.", criticalOid);
+                _logger.LogDebug("ldap search refused: unsupported critical control {Oid}.", BifrostQL.Server.Logging.LogText.Escape(criticalOid));
                 return LdapSearchOutcome.Refused(LdapResultCode.UnavailableCriticalExtension);
             }
 

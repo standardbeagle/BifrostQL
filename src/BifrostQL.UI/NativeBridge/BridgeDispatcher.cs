@@ -183,7 +183,7 @@ namespace BifrostQL.UI.NativeBridge
                 var scrubbed = BuildScrubbedMessage(ex);
                 // No exception object: the default formatter would call ex.ToString(),
                 // bypassing the scrubber and leaking driver text into the log.
-                _logger?.LogError("NativeBridge: handler for request {Id} threw {Type}: {Message}", requestId, ex.GetType().Name, scrubbed);
+                _logger?.LogError("NativeBridge: handler for request {Id} threw {Type}: {Message}", BifrostQL.Server.Logging.LogText.Escape(requestId), ex.GetType().Name, scrubbed);
                 try { SendError(requestId, scrubbed); }
                 catch (Exception sendEx) { _logger?.LogError(sendEx, "NativeBridge: failed to send error envelope"); }
             }

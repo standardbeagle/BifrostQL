@@ -777,7 +777,7 @@ namespace BifrostQL.Server.Pgwire
         private async Task FailFromExceptionAsync(Exception ex, CancellationToken ct)
         {
             var (sqlState, message) = PgQueryError.Map(ex);
-            _logger.LogWarning(ex, "pgwire extended query failed ({SqlState}): {Message}", sqlState, ex.Message);
+            _logger.LogWarning(ex, "pgwire extended query failed ({SqlState}): {Message}", sqlState, BifrostQL.Server.Logging.LogText.Escape(ex.Message));
             await FailAsync(sqlState, message, ct);
         }
 

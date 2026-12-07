@@ -196,4 +196,23 @@ public sealed class BridgeDispatcherTests
         entry.Message.Should().NotContain("hunter2");
         entry.Message.Should().Contain("Password=****");
     }
+
+    /// <summary>
+    /// The request id is the caller's text, logged when its handler throws. Raw, an id
+    /// holding CR/LF ended the log line and started a forged one (CodeQL cs/log-forging
+    /// sibling of the vault-connect name). It goes through LogText.Escape.
+    /// </summary>
+    [Fact]
+    public async Task HandlerThrows_RequestIdWithCrLf_IsLoggedEscaped()
+    {
+        var logger = new FakeLogger<BridgeDispatcher>();
+        var d = new BridgeDispatcher(_sent.Add, jsonOptions: null, logger: logger);
+        d.Register("boom", (_, _) => throw new InvalidOperationException("boom"));
+
+        await d.DispatchAsync("""{"id":"r1\r\nERROR forged entry","kind":"boom"}""");
+
+        var entry = logger.Collector.GetSnapshot().Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
+        entry.Message.Should().NotContain("\r").And.NotContain("\n");
+        entry.Message.Should().Contain("r1\\u000d\\u000aERROR forged entry");
+    }
 }

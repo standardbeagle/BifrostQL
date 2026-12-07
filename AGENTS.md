@@ -55,6 +55,7 @@ Only table root fields enter the `GqlObjectQuery` tree. Other root fields (intro
 - **Config validators** call the runtime parse function (`BatchMutationPipeline.GetMaxBatchSize`, `HistoryConfig.FromTable`, …), never a second parser.
 - **Hook state:** `MutationState` is per action, `TransactionState` is per transaction. Per-action state left in the transaction bag leaks into the next row.
 - **`BifrostErrorSink`** is the one sanitize-the-wire/log-the-detail seam. Attach a logger with `BifrostErrorSink.Attach`, never `??=`. Server-caused faults (database down, plugin unregistered) go through `ServerFault` (Error, exception attached); client-caused refusals through `LookupMiss` / `Sanitized` (Debug).
+- **Client text in a log message** (header, body field, protocol token, an exception message quoting the caller's bytes) goes through `BifrostQL.Server.Logging.LogText.Escape`, never a local escape. Pinned by `LogTextTests`.
 
 ## Protocol adapters
 

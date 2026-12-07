@@ -252,14 +252,14 @@ namespace BifrostQL.Server.Pgwire
                 // server does, then close. PgProtocolException text is built only from the
                 // adapter's own wording and the caller's own bytes (invariant 3). During
                 // negotiation the stream may be a half-built SslStream, so that phase stays silent.
-                _logger.LogDebug(ex, "pgwire connection ended on a protocol violation: {Reason}", ex.Message);
+                _logger.LogDebug(ex, "pgwire connection ended on a protocol violation: {Reason}", BifrostQL.Server.Logging.LogText.Escape(ex.Message));
                 await TrySendFatalAsync(sessionStream, PgWireProtocol.SqlStateProtocolViolation, ex.Message, ct);
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or PgProtocolException or AuthenticationException)
             {
                 // Expected connection-lifecycle faults: peer disconnect, cancellation,
                 // wire-framing violations, TLS handshake failure. Nothing to send.
-                _logger.LogDebug(ex, "pgwire connection ended: {Reason}", ex.Message);
+                _logger.LogDebug(ex, "pgwire connection ended: {Reason}", BifrostQL.Server.Logging.LogText.Escape(ex.Message));
             }
             finally
             {
@@ -631,7 +631,7 @@ namespace BifrostQL.Server.Pgwire
             catch (Exception ex) when (ex is not (IOException or OperationCanceledException or EndOfStreamException or PgProtocolException))
             {
                 var (sqlState, clientMessage) = PgQueryError.Map(ex);
-                _logger.LogWarning(ex, "pgwire query failed ({SqlState}): {Message}", sqlState, ex.Message);
+                _logger.LogWarning(ex, "pgwire query failed ({SqlState}): {Message}", sqlState, BifrostQL.Server.Logging.LogText.Escape(ex.Message));
                 await PgProtocolIO.WriteMessageAsync(stream, PgWireProtocol.ErrorResponse,
                     PgBackend.ErrorResponse(sqlState, clientMessage, PgWireProtocol.SeverityError), ct);
             }
@@ -692,7 +692,8 @@ namespace BifrostQL.Server.Pgwire
 
         private async Task RejectAsync(Stream stream, string sqlState, string message, CancellationToken ct)
         {
-            _logger.LogWarning("pgwire handshake rejected ({SqlState}): {Message}", sqlState, message);
+            // The message can quote the caller's bytes (a SASL mechanism name, a message type byte).
+            _logger.LogWarning("pgwire handshake rejected ({SqlState}): {Message}", sqlState, BifrostQL.Server.Logging.LogText.Escape(message));
             await PgProtocolIO.WriteMessageAsync(stream, PgWireProtocol.ErrorResponse,
                 PgBackend.ErrorResponse(sqlState, message), ct);
         }

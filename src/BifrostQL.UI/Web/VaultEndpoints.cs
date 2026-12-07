@@ -226,7 +226,9 @@ namespace BifrostQL.UI.Web
                     // Instead log the exception type + scrubbed detail as positional args.
                     logger.LogError(
                         "Vault connect failed for '{ServerName}' [{CorrelationId}] ({ExceptionType}): {ScrubbedDetails}",
-                        request.Name,
+                        // The name is the caller's text: it is logged before any vault entry
+                        // matched it (a vault that fails to load), so it is escaped.
+                        BifrostQL.Server.Logging.LogText.Escape(request.Name),
                         correlationId,
                         ex.GetType().FullName,
                         scrubbedDetailsBuilder.ToString());

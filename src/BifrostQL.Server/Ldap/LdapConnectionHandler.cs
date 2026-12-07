@@ -183,7 +183,7 @@ namespace BifrostQL.Server.Ldap
                         // to a generic string (never forward internal detail). Answer a Notice of
                         // Disconnection, then close — the client learns the reason instead of only an EOF.
                         var detail = ex is LdapProtocolException ? ex.Message : "malformed BER";
-                        _logger.LogDebug(ex, "ldap protocol error; closing connection: {Detail}", detail);
+                        _logger.LogDebug(ex, "ldap protocol error; closing connection: {Detail}", BifrostQL.Server.Logging.LogText.Escape(detail));
                         await TrySendAsync(wire, LdapMessageWriter.NoticeOfDisconnection(
                             LdapResultCode.ProtocolError, detail), ct);
                         return;
@@ -346,7 +346,7 @@ namespace BifrostQL.Server.Ldap
                 // this search produces. Only the adapter's OWN curated protocol text reaches the
                 // wire; a BCL parse fault sanitizes to a generic string (invariant 3).
                 var detail = ex is LdapProtocolException ? ex.Message : "malformed request control";
-                _logger.LogDebug(ex, "ldap search refused: {Detail}", detail);
+                _logger.LogDebug(ex, "ldap search refused: {Detail}", BifrostQL.Server.Logging.LogText.Escape(detail));
                 await SendAsync(stream, LdapMessageWriter.SearchResultDone(
                     request.MessageId, LdapResultCode.ProtocolError, detail), ct);
                 return;

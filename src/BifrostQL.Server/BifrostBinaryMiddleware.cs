@@ -222,7 +222,7 @@ namespace BifrostQL.Server
             {
                 _logger.LogWarning(
                     "Rejected cross-origin WebSocket handshake from Origin '{Origin}'",
-                    context.Request.Headers.Origin.ToString());
+                    Logging.LogText.Escape(context.Request.Headers.Origin.ToString()));
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }

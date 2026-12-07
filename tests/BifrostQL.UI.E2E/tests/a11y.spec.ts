@@ -47,23 +47,36 @@ async function openPane(page: Page, name: PaneName): Promise<void> {
   await expect(button).toHaveAttribute('aria-pressed', 'true');
 }
 
+// One screen per test. A full-page axe scan is CPU-bound (the 50-row grid's
+// colour-contrast pass is most of it), so each test's 60 s budget pays for one
+// or two scans, never a batch: four scans in one test passed in 30 s alone and
+// timed out at 66 s under a loaded runner (`pnpm -r test` runs this suite beside
+// the vitest packages). Splitting also names the screen that failed.
 test.describe('Accessibility (axe, serious and critical)', () => {
-  test('welcome and quick start', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
-    await expectNoSeriousViolations(page, 'welcome');
+  test.describe('before connecting', () => {
+    test('welcome', async ({ page }) => {
+      await page.goto('/');
+      await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
+      await expectNoSeriousViolations(page, 'welcome');
+    });
 
-    await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Select Database Provider' })).toBeVisible();
-    await expectNoSeriousViolations(page, 'provider select');
-    await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
-    await expect(page.getByRole('form')).toBeVisible();
-    await expectNoSeriousViolations(page, 'connection form');
+    test('provider select and connection form', async ({ page }) => {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Connect', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Select Database Provider' })).toBeVisible();
+      await expectNoSeriousViolations(page, 'provider select');
+      await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
+      await expect(page.getByRole('form')).toBeVisible();
+      await expectNoSeriousViolations(page, 'connection form');
+    });
 
-    await page.goto('/');
-    await page.getByText('Try it now').click();
-    await expect(page.getByRole('button', { name: /launch|create|start/i }).first()).toBeVisible();
-    await expectNoSeriousViolations(page, 'quick start');
+    test('quick start', async ({ page }) => {
+      await page.goto('/');
+      await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
+      await page.getByText('Try it now').click();
+      await expect(page.getByRole('button', { name: /launch|create|start/i }).first()).toBeVisible();
+      await expectNoSeriousViolations(page, 'quick start');
+    });
   });
 
   test.describe('editor', () => {
@@ -71,21 +84,30 @@ test.describe('Accessibility (axe, serious and critical)', () => {
       await runQuickstart(page, 'Blog');
     });
 
-    test('grid, header menu, edit dialog and delete confirm', async ({ page }) => {
+    test('grid', async ({ page }) => {
       await openTable(page, 'posts');
       await expectNoSeriousViolations(page, 'grid');
+    });
 
+    test('column header menu', async ({ page }) => {
+      await openTable(page, 'posts');
       await page.getByRole('button', { name: /column actions|title/i }).first().click();
       await expect(page.getByRole('menu')).toBeVisible();
       await expectNoSeriousViolations(page, 'column header menu');
       await page.keyboard.press('Escape');
       await expect(page.getByRole('menu')).toHaveCount(0);
+    });
 
+    test('edit dialog', async ({ page }) => {
+      await openTable(page, 'posts');
       const dialog = await openEditRow(page, 0);
       await expectNoSeriousViolations(page, 'edit dialog');
       await page.keyboard.press('Escape');
       await expect(dialog).not.toBeVisible();
+    });
 
+    test('delete confirm', async ({ page }) => {
+      await openTable(page, 'posts');
       await dataRows(page).first().hover();
       await page.locator('button[aria-label="Delete row"]').first().click();
       const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog')).first();
@@ -101,7 +123,7 @@ test.describe('Accessibility (axe, serious and critical)', () => {
       await expectNoSeriousViolations(page, 'detail panel');
     });
 
-    test('bridge and builder panes', async ({ page }) => {
+    test('sql console', async ({ page }) => {
       await openPane(page, 'SQL');
       const editor = page.locator('.cm-content').first();
       await editor.click();
@@ -109,12 +131,14 @@ test.describe('Accessibility (axe, serious and critical)', () => {
       await page.getByRole('button', { name: /^Run/ }).click();
       await expect(page.getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
       await expectNoSeriousViolations(page, 'sql console');
+    });
 
-      for (const pane of ['Query builder', 'Form builder', 'Reports', 'Charts', 'Pivot', 'Dashboards', 'ER diagram'] as const) {
+    for (const pane of ['Query builder', 'Form builder', 'Reports', 'Charts', 'Pivot', 'Dashboards', 'ER diagram'] as const) {
+      test(`${pane} pane`, async ({ page }) => {
         await openPane(page, pane);
         await expectNoSeriousViolations(page, pane);
-      }
-    });
+      });
+    }
 
     test('shell confirm dialog: scanned, and focus comes back', async ({ page }) => {
       // The panes' confirm/prompt (src/lib/dialogs.tsx) render edit-db's

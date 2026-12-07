@@ -82,6 +82,20 @@ export function isStringScalar(paramType: string | undefined): boolean {
 }
 
 /**
+ * Decimal literal text: optional sign, digits with an optional fraction (or a
+ * bare fraction), optional exponent. `\d+(?:\.\d*)?` and not `\d+\.?\d*`: the
+ * latter can split a digit run between its two `\d` at every position, so a
+ * long run of digits followed by a bad character backtracked quadratically
+ * (CodeQL js/polynomial-redos) and froze the tab on a pasted value.
+ */
+const DECIMAL_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** Whether `text` is a decimal literal (see `DECIMAL_LITERAL`). */
+export function isDecimalLiteral(text: string): boolean {
+    return DECIMAL_LITERAL.test(text);
+}
+
+/**
  * Validates numeric text and returns the value to send: the digits unchanged for
  * an exact column, otherwise a number. Null means "not (yet) a complete numeric
  * literal", which callers read as "no value", never as zero.
@@ -91,7 +105,7 @@ export function parseScalarNumber(raw: string, paramType: string | undefined): n
     if (text === '' || text === '-' || text === '+') return null;
     const valid = isIntegerScalar(paramType)
         ? /^[+-]?\d+$/.test(text)
-        : /^[+-]?(?:(?:\d+\.?\d*)|(?:\.\d+))(?:[eE][+-]?\d+)?$/.test(text);
+        : isDecimalLiteral(text);
     if (!valid) return null;
     if (isExactScalar(paramType)) return text;
     const n = Number(text);

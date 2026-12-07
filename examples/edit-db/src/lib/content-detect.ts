@@ -5,14 +5,26 @@ const binaryDbTypes = new Set(['binary', 'varbinary', 'image', 'blob', 'tinyblob
 const longTextDbTypes = new Set(['text', 'ntext', 'xml']);
 const jsonDbTypes = new Set(['json', 'jsonb']);
 
+/**
+ * The dbType without its first `(` through its last `)`: `varchar(max)` is
+ * `varchar`. Index arithmetic, not `/\(.*\)/`, which rescanned the rest of
+ * the string from every `(` and went quadratic on a type with many `(` and no
+ * `)` (CodeQL js/polynomial-redos).
+ */
+function stripTypeArguments(dbType: string): string {
+    const open = dbType.indexOf('(');
+    const close = dbType.lastIndexOf(')');
+    return open >= 0 && close > open ? dbType.slice(0, open) + dbType.slice(close + 1) : dbType;
+}
+
 /** Check if a dbType is a binary/blob type */
 export function isBinaryDbType(dbType: string): boolean {
-    return binaryDbTypes.has(dbType.toLowerCase().replace(/\(.*\)/, ''));
+    return binaryDbTypes.has(stripTypeArguments(dbType.toLowerCase()));
 }
 
 /** Check if a dbType is a native JSON type (json, jsonb). */
 export function isJsonDbType(dbType: string): boolean {
-    return jsonDbTypes.has(dbType.toLowerCase().replace(/\(.*\)/, ''));
+    return jsonDbTypes.has(stripTypeArguments(dbType.toLowerCase()));
 }
 
 /** Column-level JSON check: native JSON dbType or the JSON GraphQL scalar. */
@@ -23,7 +35,7 @@ export function isJsonColumn(col: { dbType: string; paramType?: string }): boole
 /** Check if a dbType is a long text type (text, ntext, varchar(max), xml) */
 export function isLongTextDbType(dbType: string): boolean {
     const normalized = dbType.toLowerCase();
-    const base = normalized.replace(/\(.*\)/, '');
+    const base = stripTypeArguments(normalized);
     if (longTextDbTypes.has(base)) return true;
     if (normalized.includes('(max)')) return true;
     return false;

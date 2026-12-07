@@ -91,3 +91,23 @@ describe('exactNumericScale', () => {
     expect(publicApi.exactNumericScale('money')).toBe(4);
   });
 });
+
+// CodeQL js/polynomial-redos: each input below backtracked quadratically
+// through the old regex (seconds to minutes at this length); the fixed code
+// is linear and answers in well under a millisecond. The budget is wide so
+// only the quadratic shape can miss it.
+
+describe('exactNumericScale on a long type text', () => {
+  it('answers for many ( each followed by a line break in linear time', () => {
+    const dbType = '(\n'.repeat(5_000) + '('.repeat(100_000) + '\n';
+    const started = performance.now();
+    expect(exactNumericScale(dbType)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('still reads the base type before the first (', () => {
+    expect(exactNumericScale('DECIMAL(10,2)', 2)).toBe(2);
+    expect(exactNumericScale('money')).toBe(4);
+    expect(exactNumericScale('varchar(10)')).toBeNull();
+  });
+});

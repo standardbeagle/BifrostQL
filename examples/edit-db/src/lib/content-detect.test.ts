@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectContentKind, isJsonDbType } from './content-detect';
+import { detectContentKind, isBinaryDbType, isJsonDbType, isLongTextDbType } from './content-detect';
 
 describe('isJsonDbType', () => {
     it('recognizes native JSON dbTypes case-insensitively', () => {
@@ -28,5 +28,28 @@ describe('detectContentKind JSON handling', () => {
 
     it('does not treat plain text in a non-JSON column as JSON', () => {
         expect(detectContentKind('hello world', 'nvarchar')).toBe('text');
+    });
+});
+
+// CodeQL js/polynomial-redos: each input below backtracked quadratically
+// through the old regex (seconds to minutes at this length); the fixed code
+// is linear and answers in well under a millisecond. The budget is wide so
+// only the quadratic shape can miss it.
+
+describe('dbType argument stripping', () => {
+    it('answers for a type of many ( and no ) in linear time', () => {
+        const dbType = 'varbinary' + '('.repeat(100_000);
+        const started = performance.now();
+        expect(isBinaryDbType(dbType)).toBe(false);
+        expect(isJsonDbType(dbType)).toBe(false);
+        expect(isLongTextDbType(dbType)).toBe(false);
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
+    it('still strips the first ( through the last )', () => {
+        expect(isBinaryDbType('VARBINARY(MAX)')).toBe(true);
+        expect(isLongTextDbType('nvarchar(max)')).toBe(true);
+        expect(isLongTextDbType('text')).toBe(true);
+        expect(isBinaryDbType('varchar(10)')).toBe(false);
     });
 });

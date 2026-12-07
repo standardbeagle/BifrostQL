@@ -140,3 +140,24 @@ describe('parseScalarNumber', () => {
         expect(parseScalarNumber('1.5', 'Int')).toBeNull();
     });
 });
+
+// CodeQL js/polynomial-redos: each input below backtracked quadratically
+// through the old regex (seconds to minutes at this length); the fixed code
+// is linear and answers in well under a millisecond. The budget is wide so
+// only the quadratic shape can miss it.
+
+describe('parseScalarNumber on a long digit run', () => {
+    it('refuses digits ending in a letter in linear time', () => {
+        const text = '1'.repeat(100_000) + 'x';
+        const started = performance.now();
+        expect(parseScalarNumber(text, 'Float')).toBeNull();
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
+    it('still accepts the decimal literal forms', () => {
+        expect(parseScalarNumber('12.', 'Float')).toBe(12);
+        expect(parseScalarNumber('.5', 'Float')).toBe(0.5);
+        expect(parseScalarNumber('-1.25e3', 'Float')).toBe(-1250);
+        expect(parseScalarNumber('1.2.3', 'Float')).toBeNull();
+    });
+});

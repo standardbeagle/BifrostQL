@@ -116,3 +116,24 @@ describe('nested fields in exports', () => {
     ]);
   });
 });
+
+// CodeQL js/polynomial-redos: each input below backtracked quadratically
+// through the old regex (seconds to minutes at this length); the fixed code
+// is linear and answers in well under a millisecond. The budget is wide so
+// only the quadratic shape can miss it.
+
+describe('neutralizeFormula on a long digit run', () => {
+  it('neutralizes a sign, digits and a letter in linear time', () => {
+    const text = '-' + '1'.repeat(100_000) + 'x';
+    const started = performance.now();
+    expect(neutralizeFormula(text)).toBe(`'${text}`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('still leaves plain numbers alone', () => {
+    expect(neutralizeFormula('-5')).toBe('-5');
+    expect(neutralizeFormula('+12.')).toBe('+12.');
+    expect(neutralizeFormula('-.5e3')).toBe('-.5e3');
+    expect(neutralizeFormula('=1+1')).toBe("'=1+1");
+  });
+});

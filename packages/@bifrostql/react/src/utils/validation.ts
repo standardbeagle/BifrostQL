@@ -283,7 +283,11 @@ function canonicalNumber(text: string): string | undefined {
   const significant = all.replace(/^0+/, '');
   const point =
     whole.length + Number(exponent ?? 0) - (all.length - significant.length);
-  const digits = significant.replace(/0+$/, '');
+  // Trailing zeros by index: an unanchored `/0+$/` rescans every run of
+  // zeros to its end, quadratic on `1000…01` (CodeQL js/polynomial-redos).
+  let end = significant.length;
+  while (end > 0 && significant.charCodeAt(end - 1) === 48) end--;
+  const digits = significant.slice(0, end);
   if (digits === '') return '0';
   return `${sign === '-' ? '-' : ''}${digits}e${point}`;
 }

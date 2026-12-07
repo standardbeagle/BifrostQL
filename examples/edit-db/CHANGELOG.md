@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Grid cells format through one compiled formatter per column (`columnFormatter`): no `Intl.NumberFormat` built per number/percent cell, no `toLocaleString` per `DateTime` cell. Number cells go from ~273 to ~7 µs each.
 
 ### Fixed
+- **Pasting a very long number no longer freezes the editor.** Numeric cell parsing (`parseScalarNumber`, the write payload's numeric coercion) and dbType classification (`isBinaryDbType`, `isJsonDbType`, `isLongTextDbType`) used regular expressions that backtracked quadratically on long digit runs or many `(`; they now run in linear time with the same answers.
 - Nullable `DateTime` grid columns render like every other date column: `display-format` (`relative`, `date`, `time`, …) applies, the exact instant shows on hover, and the column sorts and filters on the stored value instead of localized text. Before, only NOT NULL and `DateTimeOffset` columns got this; nullable ones fell to a separate `toLocaleString` path
 - A placeholder instant (Unix epoch, year 0001) in a date column shows a muted `unset` with the stored value on hover. Nullable columns used to blank it to an empty-looking cell and NOT NULL ones printed it (`Dec 31, 1, …`); an unparseable date now shows its raw text instead of a blank
 - The form runner and its subforms (`FormRunner`, `FormRunnerView`, `FormSubformPanel`) style with the theme tokens instead of hard-coded light colors, so they follow dark mode and host themes like the rest of the editor

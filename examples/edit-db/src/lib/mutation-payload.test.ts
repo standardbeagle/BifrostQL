@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildBulkUpdatePayloads, buildStagedUpdatePayloads, coerceDetail, offersExplicitNull, restoreBlankNulls } from './mutation-payload';
+import { buildBulkUpdatePayloads, buildStagedUpdatePayloads, coerceDetail, coerceNumericValue, offersExplicitNull, restoreBlankNulls } from './mutation-payload';
 import type { Column } from '../types/schema';
 
 function col(name: string, paramType: string, opts: Partial<Column> = {}): Column {
@@ -167,5 +167,25 @@ describe('coerceDetail Boolean columns', () => {
 
     it('refuses a Boolean value outside true/false/0/1', () => {
         expect(() => coerceDetail({ active: 'no' }, [{ column: active }], [id], { id: 1 }, false)).toThrow(/not a Boolean/);
+    });
+});
+
+// CodeQL js/polynomial-redos: each input below backtracked quadratically
+// through the old regex (seconds to minutes at this length); the fixed code
+// is linear and answers in well under a millisecond. The budget is wide so
+// only the quadratic shape can miss it.
+
+describe('coerceNumericValue on a long digit run', () => {
+    it('refuses digits ending in a letter in linear time', () => {
+        const text = '1'.repeat(100_000) + 'x';
+        const started = performance.now();
+        expect(() => coerceNumericValue(text, 'Float', 'price')).toThrow("Invalid Float value for column 'price'.");
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
+    it('still coerces the decimal literal forms', () => {
+        expect(coerceNumericValue('12.', 'Float', 'price')).toBe(12);
+        expect(coerceNumericValue('.5', 'Float', 'price')).toBe(0.5);
+        expect(coerceNumericValue('-1.25e3', 'Float', 'price')).toBe(-1250);
     });
 });

@@ -4,7 +4,7 @@ import { coerceForGql } from "./fk";
 import { validateRowValues } from "./field-validation";
 import { isBinaryDbType, isJsonColumn } from "./content-detect";
 import { isDateColumn } from "./date-input";
-import { baseParamType, isBooleanScalar, isExactScalar, isIntegerScalar, isNumericScalar } from "./scalar-types";
+import { baseParamType, isBooleanScalar, isDecimalLiteral, isExactScalar, isIntegerScalar, isNumericScalar } from "./scalar-types";
 
 // BigInt/Decimal exceed what a JS number holds exactly: coercing through +val /
 // Number() silently rounds a large key and drops decimal precision. The read path
@@ -26,7 +26,7 @@ export function coerceNumericValue(value: unknown, paramType: string, columnName
     const text = String(value).trim();
     const valid = wholeNumber
         ? /^[+-]?\d+$/.test(text)
-        : /^[+-]?(?:(?:\d+\.?\d*)|(?:\.\d+))(?:[eE][+-]?\d+)?$/.test(text);
+        : isDecimalLiteral(text);
     if (!valid) throw new Error(`Invalid ${baseType} value for column '${columnName}'.`);
     const parsed = Number(text);
     if (!Number.isFinite(parsed)) throw new Error(`Invalid ${baseType} value for column '${columnName}'.`);

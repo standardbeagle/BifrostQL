@@ -376,3 +376,33 @@ describe('BifrostValidationError: the server error shape', () => {
     );
   });
 });
+
+// CodeQL js/polynomial-redos: each input below backtracked quadratically
+// through the old regex (seconds to minutes at this length); the fixed code
+// is linear and answers in well under a millisecond. The budget is wide so
+// only the quadratic shape can miss it.
+
+describe('numeric enum check on a long zero run', () => {
+  it('compares 1000…01 against the list in linear time', () => {
+    const level = {
+      graphQlName: 'level',
+      paramType: 'Decimal',
+      enumValues: ['1', '2'],
+    };
+    const text = '1' + '0'.repeat(100_000) + '1';
+    const started = performance.now();
+    expect(validateField(level, text)[0]?.message).toBe(
+      'level must be one of: 1, 2.',
+    );
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('still treats trailing zeros as the same number', () => {
+    const level = {
+      graphQlName: 'level',
+      paramType: 'Decimal',
+      enumValues: ['1.50'],
+    };
+    expect(validateField(level, '1.5000')).toEqual([]);
+  });
+});

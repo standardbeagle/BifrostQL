@@ -61,10 +61,12 @@ export function exactNumericScale(
   dbType: string | null | undefined,
   declaredScale?: number | null,
 ): number | null {
-  const base = String(dbType ?? '')
-    .toLowerCase()
-    .replace(/\(.*$/, '')
-    .trim();
+  // Everything before the first `(`, by index: `/\(.*$/` retried from every
+  // `(` when a line break followed, quadratic in the text (CodeQL
+  // js/polynomial-redos).
+  const lowered = String(dbType ?? '').toLowerCase();
+  const open = lowered.indexOf('(');
+  const base = (open < 0 ? lowered : lowered.slice(0, open)).trim();
   if (base === 'money' || base === 'smallmoney') return 4;
   if (base === 'decimal' || base === 'numeric' || base === 'dec')
     return typeof declaredScale === 'number' && declaredScale >= 0

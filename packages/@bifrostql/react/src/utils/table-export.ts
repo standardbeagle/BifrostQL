@@ -2,7 +2,10 @@ import type { ExportFormatter } from '../hooks/use-bifrost-table.types';
 import { readField } from './field-path';
 
 const FORMULA_START = /^[=+\-@\t\r]/;
-const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+// `\d+(?:\.\d*)?`, not `\d+\.?\d*`: the latter splits a digit run between its
+// two `\d` at every position, so an exported cell of `-` and many digits
+// ending in a letter backtracked quadratically (CodeQL js/polynomial-redos).
+const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /**
  * Neutralise a cell a spreadsheet would run as a formula (CSV injection):

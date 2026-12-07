@@ -423,6 +423,12 @@ the call-site update it requires.
 
 ### Fixed
 
+- **Long numeric text no longer stalls validation, export or number
+  display.** `validateField` / `validateRow` on a numeric enum column,
+  `neutralizeFormula` (CSV export) and `exactNumericScale` used regular
+  expressions that backtracked quadratically: a value such as `1` followed by
+  100,000 zeros and a `1`, or `-` and 100,000 digits ending in a letter, took
+  seconds. Each now runs in linear time with the same answers.
 - **Writes work on a non-secure origin.** `useBifrostMutation` built its
   `Idempotency-Key` with `crypto.randomUUID()`, which exists only in secure
   contexts, so every write threw on a LAN IP over plain HTTP (`bifrostui --expose`). Keys now come from `randomUuid()` (see Added).

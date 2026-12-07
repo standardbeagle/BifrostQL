@@ -52,6 +52,53 @@ describe("FormBuilderPane run form", () => {
   });
 });
 
+// UI-041: the builder stayed in the accessibility tree and tab order behind
+// the runner overlay; its "Related records" heading skipped a level; the
+// field order buttons were named only by their arrow glyphs.
+describe("FormBuilderPane accessibility", () => {
+  it("makes the builder inert while the runner covers it, and live again on close", async () => {
+    render(<FormBuilderPane fetcher={{ query: vi.fn() } as never} loadFieldMetadata={vi.fn(async () => undefined)} store={memoryStore()} />);
+    const table = await screen.findByRole("combobox");
+    fireEvent.change(table, { target: { value: "dbo.orders" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run form" }));
+    await screen.findByTestId("runner");
+    const layer = table.closest("[inert]");
+    expect(layer).not.toBeNull();
+    expect(layer?.getAttribute("aria-hidden")).toBe("true");
+    expect(layer?.contains(screen.getByTestId("runner"))).toBe(false);
+
+    (runnerProps[runnerProps.length - 1]?.onClose as () => void)();
+    await waitFor(() => expect(screen.queryByTestId("runner")).toBeNull());
+    expect(table.closest("[inert]")).toBeNull();
+  });
+
+  it("names the field order buttons by column", async () => {
+    render(<FormBuilderPane fetcher={{ query: vi.fn() } as never} store={memoryStore()} />);
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "dbo.orders" } });
+    expect(screen.getByRole("button", { name: "Move notes up" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Move notes down" })).toBeTruthy();
+  });
+
+  it("puts Related records at heading level 2", async () => {
+    const bridge = await import("../lib/builder-bridge");
+    vi.mocked(bridge.getBuilderSchema).mockResolvedValueOnce({
+      tables: [
+        { schema: "dbo", name: "orders", qualified: "dbo.orders", graphQlName: "orders" },
+        { schema: "dbo", name: "lines", qualified: "dbo.lines", graphQlName: "lines" },
+      ],
+      columns: [
+        { table: "dbo.orders", name: "id", graphQlName: "id", type: "int", nullable: false, isPrimaryKey: true },
+        { table: "dbo.lines", name: "id", graphQlName: "id", type: "int", nullable: false, isPrimaryKey: true },
+        { table: "dbo.lines", name: "order_id", graphQlName: "order_id", type: "int", nullable: false, isPrimaryKey: false },
+      ],
+      relationships: [{ leftTable: "dbo.lines", leftColumns: ["order_id"], rightTable: "dbo.orders", rightColumns: ["id"] }],
+    });
+    render(<FormBuilderPane fetcher={{ query: vi.fn() } as never} store={memoryStore()} />);
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "dbo.orders" } });
+    expect((await screen.findByRole("heading", { name: "Related records" })).tagName).toBe("H2");
+  });
+});
+
 // e87bc1ad's sibling: bifrostui --vault moves saved objects to the vault
 // folder, but forms were written to this WebView's localStorage, outside it
 // and invisible to the form runner's saved-object list.

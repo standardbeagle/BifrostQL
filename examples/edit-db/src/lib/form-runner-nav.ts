@@ -7,6 +7,9 @@
  * without a fetcher or DOM, and keeps the component thin.
  */
 
+import { parsePkRoute } from './row-id';
+import type { Table } from '../types/schema';
+
 export type NavDirection = 'first' | 'prev' | 'next' | 'last';
 
 /**
@@ -39,8 +42,22 @@ export function canNavigate(current: number | null, total: number, direction: Na
   return nextIndex(current, total, direction) !== current;
 }
 
-/** Human 1-based position label, e.g. "3 of 12". Empty table reads "0 of 0". */
+/** Human 1-based position label, e.g. "Record 3 of 12". Empty table reads "No records". */
 export function positionLabel(index: number, total: number): string {
-  if (total <= 0) return '0 of 0';
-  return `${index + 1} of ${total}`;
+  if (total <= 0) return 'No records';
+  return `Record ${index + 1} of ${total}`;
+}
+
+/**
+ * The label for a record opened by key (Jump to key, or the record just
+ * created): "Record with key 62", composite parts joined ("Record with key
+ * 10, 3"). It used to read "key 62" — or the raw route "key 10::3" — next to
+ * the browse label "1 of 60", so the same counter switched vocabularies
+ * (UI-041).
+ */
+export function keyPositionLabel(route: string, table: Pick<Table, 'primaryKeys'>): string {
+  const filter = parsePkRoute(route, table);
+  const keys = table.primaryKeys ?? [];
+  const shown = filter ? keys.map((key) => String(filter[key])).join(', ') : route;
+  return `Record with key ${shown}`;
 }

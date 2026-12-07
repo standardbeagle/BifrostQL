@@ -66,6 +66,21 @@ describe('FormSubformPanel', () => {
     }
   });
 
+  // UI-041: the grid's action column had an empty <th>, so a screen reader
+  // announced the Edit/Delete cells under no header.
+  it('names every grid column header, including the actions column', async () => {
+    const query = vi.fn(async () => ({ order_lines: { data: [{ tenant_id: 7, order_id: 42, line_no: 1, qty: 3 }] } }));
+    render(createElement(FormSubformPanel, { parent, child, subform, row: { tenant_id: 7, order_id: 42 } }), { wrapper: wrapper({ query: query as GraphQLFetcher['query'] }) });
+    await screen.findByText('3');
+    const headers = screen.getAllByRole('columnheader');
+    expect(headers.length).toBe(child.columns.length - subform.childColumns.length + 1);
+    expect(headers.map((h) => h.textContent?.trim())).not.toContain('');
+    expect(headers[headers.length - 1].textContent).toBe('Actions');
+    // UI-041: the join columns (the parent's key) are not repeated per row;
+    // shown as an FK label they printed the parent's label column.
+    expect(headers.map((h) => h.textContent)).toEqual(['line_no', 'qty', 'Actions']);
+  });
+
   it('creates and edits child rows through FormRunnerView with every composite FK prefilled and hidden', async () => {
     const inserted: Record<string, unknown>[] = [];
     const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {

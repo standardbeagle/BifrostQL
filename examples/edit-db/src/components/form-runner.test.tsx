@@ -128,6 +128,21 @@ const usersDef: FormDefinition = {
 describe('FormRunnerView — single PK', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  // UI-041: the navigation buttons showed only glyphs (⏮ ◀ ▶ ⏭ ⟳ ✕) that
+  // render as emoji; they say what they do, inside their accessible names.
+  it('labels the record navigation buttons with words', async () => {
+    const db = makeDb(usersTable, [{ id: 1, name: 'Ada', active: true }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: usersTable, definition: usersDef, onClose: () => {} }), { wrapper });
+    const toolbar = await screen.findByRole('toolbar', { name: 'Record navigation' });
+    const texts = within(toolbar).getAllByRole('button').map((b) => [b.textContent ?? '', b.getAttribute('aria-label') ?? '']);
+    for (const [text, name] of texts) {
+      expect(text).toMatch(/[A-Za-z]/);
+      expect(name.toLowerCase()).toContain(text.replace(/[«»‹›]/g, '').trim().toLowerCase());
+    }
+    expect(texts.map(([text]) => text).join(' ')).not.toMatch(/[⏮◀▶⏭⟳✕]/u);
+  });
+
   it('navigates records and edits + saves a value that persists on re-query', async () => {
     const db = makeDb(usersTable, [
       { id: 1, name: 'Ada', active: true },
@@ -138,12 +153,12 @@ describe('FormRunnerView — single PK', () => {
 
     // First record loads.
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada'));
-    expect(screen.getByLabelText('Record position')).toHaveTextContent('1 of 2');
+    expect(screen.getByLabelText('Record position')).toHaveTextContent('Record 1 of 2');
 
     // Navigate to the second record.
     fireEvent.click(screen.getByLabelText('Next record'));
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Grace'));
-    expect(screen.getByLabelText('Record position')).toHaveTextContent('2 of 2');
+    expect(screen.getByLabelText('Record position')).toHaveTextContent('Record 2 of 2');
 
     // Edit and save.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Grace Hopper' } });
@@ -171,7 +186,7 @@ describe('FormRunnerView — single PK', () => {
 
     // Inserted (identity assigned) and landed on the created row (key 2).
     await waitFor(() => expect(db.getRows().some((r) => r.name === 'Katherine')).toBe(true));
-    await waitFor(() => expect(screen.getByLabelText('Record position')).toHaveTextContent('key 2'));
+    await waitFor(() => expect(screen.getByLabelText('Record position')).toHaveTextContent('Record with key 2'));
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Katherine'));
   });
 
@@ -213,7 +228,7 @@ describe('FormRunnerView — single PK', () => {
       await queryClient.invalidateQueries({ predicate: (q) => q.queryKey[4] === 'formRunner' });
     });
     await waitFor(() =>
-      expect(screen.getByLabelText('Record position')).toHaveTextContent('1 of 2'),
+      expect(screen.getByLabelText('Record position')).toHaveTextContent('Record 1 of 2'),
     );
 
     expect(screen.getByLabelText('Name')).toHaveValue('Ada Lovelace');
@@ -360,7 +375,7 @@ describe('FormRunnerView — composite (2-column) PK', () => {
       expect(db.getRows().some((r) => r.order_id === 10 && r.line_no === 3 && r.qty === 9)).toBe(true),
     );
     // Landed on the created composite row via its route key.
-    await waitFor(() => expect(screen.getByLabelText('Record position')).toHaveTextContent('key 10::3'));
+    await waitFor(() => expect(screen.getByLabelText('Record position')).toHaveTextContent('Record with key 10, 3'));
     await waitFor(() => expect(screen.getByLabelText('Qty')).toHaveValue(9));
   });
 
@@ -410,7 +425,7 @@ describe('FormRunnerView — pinned key navigation', () => {
 
     fireEvent.click(screen.getByLabelText('First record'));
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada'));
-    expect(screen.getByLabelText('Record position')).toHaveTextContent('1 of 3');
+    expect(screen.getByLabelText('Record position')).toHaveTextContent('Record 1 of 3');
   });
 });
 

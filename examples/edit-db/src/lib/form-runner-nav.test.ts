@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { nextIndex, canNavigate, positionLabel } from './form-runner-nav';
+import { nextIndex, canNavigate, positionLabel, keyPositionLabel } from './form-runner-nav';
 
 describe('nextIndex', () => {
   it('moves within bounds and clamps at the ends', () => {
@@ -41,8 +41,17 @@ describe('canNavigate from a pinned key', () => {
 
 describe('positionLabel', () => {
   it('renders a 1-based position and the empty case', () => {
-    expect(positionLabel(0, 12)).toBe('1 of 12');
-    expect(positionLabel(2, 12)).toBe('3 of 12');
-    expect(positionLabel(0, 0)).toBe('0 of 0');
+    expect(positionLabel(0, 12)).toBe('Record 1 of 12');
+    expect(positionLabel(2, 12)).toBe('Record 3 of 12');
+    expect(positionLabel(0, 0)).toBe('No records');
+  });
+});
+
+// UI-041: a record opened by key read "key 62" (or the raw route "key 10::3")
+// beside the browse label, switching vocabularies on the same counter.
+describe('keyPositionLabel', () => {
+  it('names the key values, joining composite parts', () => {
+    expect(keyPositionLabel('62', { primaryKeys: ['id'] })).toBe('Record with key 62');
+    expect(keyPositionLabel('10::3', { primaryKeys: ['tenant_id', 'id'] })).toBe('Record with key 10, 3');
   });
 });

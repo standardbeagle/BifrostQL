@@ -211,8 +211,13 @@ export function FormBuilderPane({
     return <div style={styles.unavailable}>Loading schema…</div>;
   }
 
+  // While the runner covers the builder, the builder is inert: it stayed in the
+  // accessibility tree and the tab order behind the overlay, so a screen
+  // reader read both forms and Tab walked into hidden controls (UI-041).
+  const behindRunner = runningDef && fetcher ? { inert: "", "aria-hidden": true } : {};
   return (
     <div style={styles.root}>
+      <div style={styles.builderLayer} {...behindRunner}>
       <div style={styles.toolbar}>
         <label style={styles.toolLabel}>
           Table
@@ -277,6 +282,7 @@ export function FormBuilderPane({
           <FormPreview def={def} />
         </div>
       )}
+      </div>
 
       {runningDef && fetcher && (
         <div style={styles.runnerOverlay}>
@@ -372,8 +378,8 @@ function FieldEditor({
                 />
               </td>
               <td style={styles.td}>
-                <button type="button" style={styles.iconBtn} title="Move up" onClick={() => setDef((d) => (d ? moveField(d, f.column, -1) : d))}>↑</button>
-                <button type="button" style={styles.iconBtn} title="Move down" onClick={() => setDef((d) => (d ? moveField(d, f.column, 1) : d))}>↓</button>
+                <button type="button" style={styles.iconBtn} title="Move up" aria-label={`Move ${f.column} up`} onClick={() => setDef((d) => (d ? moveField(d, f.column, -1) : d))}>↑</button>
+                <button type="button" style={styles.iconBtn} title="Move down" aria-label={`Move ${f.column} down`} onClick={() => setDef((d) => (d ? moveField(d, f.column, 1) : d))}>↓</button>
               </td>
             </tr>
           ))}
@@ -381,7 +387,9 @@ function FieldEditor({
       </table>
       {(def.subforms?.length ?? 0) > 0 && (
         <section style={styles.subforms} aria-label="Related records">
-          <h3 style={styles.subformTitle}>Related records</h3>
+          {/* h2: the pane's headings start at 2 under the app's h1; an h3 here
+              skipped a level (UI-041). */}
+          <h2 style={styles.subformTitle}>Related records</h2>
           {def.subforms!.map((subform) => (
             <label key={subform.relationship} style={styles.subformRow}>
               <span>{subform.label}</span>
@@ -450,6 +458,7 @@ const styles: Record<string, React.CSSProperties> = {
   toolbar: { display: "flex", alignItems: "flex-end", gap: 12, padding: "8px 12px", borderBottom: "1px solid var(--ui-border)", flexWrap: "wrap" },
   toolLabel: { display: "flex", flexDirection: "column", gap: 2, fontSize: 12, color: "var(--ui-muted-foreground)" },
   spacer: { flex: 1 },
+  builderLayer: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 },
   split: { display: "flex", flex: 1, minHeight: 0 },
   editor: { flex: 1, minWidth: 0, overflow: "auto", borderRight: "1px solid var(--ui-border)", padding: 12 },
   editorHeader: { display: "flex", gap: 16, marginBottom: 12, flexWrap: "wrap" },

@@ -48,7 +48,7 @@ import {
   controlRender,
   type FieldWidgetHint,
 } from '../lib/form-widget';
-import { nextIndex, canNavigate, positionLabel, type NavDirection } from '../lib/form-runner-nav';
+import { nextIndex, canNavigate, positionLabel, keyPositionLabel, type NavDirection } from '../lib/form-runner-nav';
 import { FormSubformPanel } from './form-subform';
 import { ConfirmDialog } from './confirm-dialog';
 import type { ChildFilterPlan } from '../lib/form-subform';
@@ -513,20 +513,20 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   }
 
   const positionText =
-    location.kind === 'pk' ? `key ${location.route}` : positionLabel(currentIndex, total);
+    location.kind === 'pk' ? keyPositionLabel(location.route, table) : positionLabel(currentIndex, total);
   const noRecords = !isNew && location.kind === 'offset' && total === 0 && !isLoading;
 
   return (
     <div className={classes.root}>
       <div className={classes.toolbar} role="toolbar" aria-label="Record navigation">
-        <button type="button" className={classes.btn} onClick={() => navigate('first')} disabled={isNew || !canNavigate(navPosition, total, 'first')} aria-label="First record">⏮</button>
-        <button type="button" className={classes.btn} onClick={() => navigate('prev')} disabled={isNew || !canNavigate(navPosition, total, 'prev')} aria-label="Previous record">◀</button>
+        <button type="button" className={classes.btn} onClick={() => navigate('first')} disabled={isNew || !canNavigate(navPosition, total, 'first')} aria-label="First record">« First</button>
+        <button type="button" className={classes.btn} onClick={() => navigate('prev')} disabled={isNew || !canNavigate(navPosition, total, 'prev')} aria-label="Previous record">‹ Previous</button>
         <span className={classes.position} aria-label="Record position">{isNew ? 'New record' : positionText}</span>
-        <button type="button" className={classes.btn} onClick={() => navigate('next')} disabled={isNew || !canNavigate(navPosition, total, 'next')} aria-label="Next record">▶</button>
-        <button type="button" className={classes.btn} onClick={() => navigate('last')} disabled={isNew || !canNavigate(navPosition, total, 'last')} aria-label="Last record">⏭</button>
+        <button type="button" className={classes.btn} onClick={() => navigate('next')} disabled={isNew || !canNavigate(navPosition, total, 'next')} aria-label="Next record">Next ›</button>
+        <button type="button" className={classes.btn} onClick={() => navigate('last')} disabled={isNew || !canNavigate(navPosition, total, 'last')} aria-label="Last record">Last »</button>
         {/* Re-reads the record and its subforms after a change made elsewhere;
             unsaved edits in the draft are kept (the dirty guard). */}
-        <button type="button" className={classes.btn} onClick={() => refreshTableData(queryClient, cacheScope, table.name)} disabled={isNew} aria-label="Refresh record" title="Refresh record">⟳</button>
+        <button type="button" className={classes.btn} onClick={() => refreshTableData(queryClient, cacheScope, table.name)} disabled={isNew} aria-label="Refresh record" title="Re-read this record and its related records">Refresh</button>
         <span className={classes.spacer} />
         <input
           className={classes.jump}
@@ -537,7 +537,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
         />
         <button type="button" className={classes.btn} onClick={doJump} aria-label="Go to key">Go</button>
         <button type="button" className={classes.btn} onClick={startNew} aria-label="New record">New</button>
-        {onClose && <button type="button" className={classes.btn} onClick={onClose} aria-label="Close form">✕</button>}
+        {onClose && <button type="button" className={classes.btn} onClick={onClose} aria-label="Close form">Close</button>}
       </div>
 
       <div className={classes.body}>

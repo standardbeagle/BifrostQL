@@ -191,9 +191,19 @@ function CountTile({ fetcher, config, refreshSeconds }: { fetcher: GraphQLFetche
   return <div className="bifrost-dashboard-count-card"><p className="bifrost-dashboard-count" aria-label={config.label ?? humanizeTableName(config.table)}>{value == null ? "…" : formatNumberForDisplay(value)}</p>{config.label && <p className="bifrost-dashboard-count__label">{config.label}</p>}</div>;
 }
 
+/**
+ * A table root field is paged: `<table>(limit, offset) { total data { ... } }`.
+ * Selecting the columns straight under it asked the paged type for fields it
+ * does not have, so every Table tile failed with "Cannot query field 'x' on
+ * type '<table>_paged'" (UI-032).
+ */
+export function buildTableTileQuery(table: string, columns: readonly string[], declaration = "", argument = ""): string {
+  return `query DashboardTable($limit: Int!, $offset: Int!${declaration}) { ${table}(limit: $limit, offset: $offset${argument}) { data { ${columns.join(" ")} } } }`;
+}
+
 function TableTile({ fetcher, config, refreshSeconds, onOpenTable }: { fetcher: GraphQLFetcher; config: TableTileConfig; refreshSeconds?: number; onOpenTable?: (table: string) => void }) {
   const columns = config.columns;
-  const request = useMemo(() => () => { if (columns.length === 0) throw new Error("Table tile has no columns to show."); assertDashboardName(config.table, "table"); columns.forEach((column) => assertDashboardName(column, "table field")); if (config.filter && !config.filterType) throw new Error("Table filter is missing its schema-derived type."); if (config.filterType) assertDashboardName(config.filterType, "filter type"); const declaration = config.filter ? `, $filter: ${config.filterType}` : ""; const argument = config.filter ? ", filter: $filter" : ""; return fetcher.query<Record<string, Record<string, unknown>[]>>(`query DashboardTable($limit: Int!, $offset: Int!${declaration}) { ${config.table}(limit: $limit, offset: $offset${argument}) { ${columns.join(" ")} } }`, { limit: Math.min(Math.max(config.limit ?? 10, 1), 100), offset: 0, ...(config.filter ? { filter: config.filter } : {}) }).then((data) => data[config.table] ?? []); }, [fetcher, config, columns]);
+  const request = useMemo(() => () => { if (columns.length === 0) throw new Error("Table tile has no columns to show."); assertDashboardName(config.table, "table"); columns.forEach((column) => assertDashboardName(column, "table field")); if (config.filter && !config.filterType) throw new Error("Table filter is missing its schema-derived type."); if (config.filterType) assertDashboardName(config.filterType, "filter type"); const declaration = config.filter ? `, $filter: ${config.filterType}` : ""; const argument = config.filter ? ", filter: $filter" : ""; return fetcher.query<Record<string, { data?: Record<string, unknown>[] }>>(buildTableTileQuery(config.table, columns, declaration, argument), { limit: Math.min(Math.max(config.limit ?? 10, 1), 100), offset: 0, ...(config.filter ? { filter: config.filter } : {}) }).then((data) => data[config.table]?.data ?? []); }, [fetcher, config, columns]);
   const { value, error } = useTileRequest<Record<string, unknown>[]>(request, refreshSeconds);
   if (error) return <p className="bifrost-dashboard-error" role="alert">Table failed: {error}</p>;
   if (!value) return <p>Loading table…</p>;

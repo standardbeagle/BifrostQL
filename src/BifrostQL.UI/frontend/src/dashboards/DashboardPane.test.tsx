@@ -4,6 +4,38 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { DashboardPane } from "./DashboardPane";
 import { openDashboard, saveDashboard } from "./dashboard-store";
 import type { DashboardDefinition } from "./dashboard-model";
+import { buildSchema, parse, validate } from "graphql";
+
+/**
+ * The slice of a BifrostQL schema the dashboard queries, in the server's own
+ * shapes: a table root field is PAGED (`orders_paged { total data }`), and
+ * `<table>Aggregate` is a flat list grouped by column enums. The fixture
+ * fetchers below refuse any document this schema rejects. Before, they matched
+ * on the operation name and answered in whatever shape the tile expected, so a
+ * Table tile selecting columns straight under the paged root (UI-032: "Cannot
+ * query field 'x' on type 'audit_log_paged'" on every real server) passed here.
+ */
+const serverSchema = buildSchema(`
+  scalar JSON
+  input TableFilterordersInput { region: JSON id: JSON }
+  enum ordersColumns { id region }
+  enum customersColumns { id }
+  type orders { id: Int region: String }
+  type orders_paged { total: Int offset: Int limit: Int data: [orders] }
+  type ordersNumbers { id: Float }
+  type ordersAggregateRow { id: Int region: String _count: Int _sum: ordersNumbers _avg: ordersNumbers _min: ordersNumbers _max: ordersNumbers }
+  type customersAggregateRow { id: Int _count: Int }
+  type Query {
+    orders(limit: Int, offset: Int, filter: TableFilterordersInput): orders_paged
+    ordersAggregate(limit: Int, filter: TableFilterordersInput, groupBy: [ordersColumns!]): [ordersAggregateRow]
+    customersAggregate(limit: Int, groupBy: [customersColumns!]): [customersAggregateRow]
+  }
+`);
+function assertServerAccepts(query: string): void {
+  if (query.includes("DashboardSchema")) return;
+  const errors = validate(serverSchema, parse(query));
+  if (errors.length) throw new Error(errors.map((error) => error.message).join("; "));
+}
 
 const dashboardSources = import.meta.glob("./*.{ts,tsx}", { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
 
@@ -43,10 +75,11 @@ const dbSchema = [
 ];
 function fetcher({ failOrders = false } = {}) {
   return { query: vi.fn((query: string) => {
+    try { assertServerAccepts(query); } catch (reason) { return Promise.reject(reason); }
     if (query.includes("DashboardSchema")) return Promise.resolve({ _dbSchema: dbSchema });
     if (query.includes("ordersAggregate")) return failOrders ? Promise.reject(new Error("orders unavailable")) : Promise.resolve({ ordersAggregate: query.includes("groupBy") ? [{ region: "north", _count: 7 }] : [{ _count: 7 }] });
     if (query.includes("customersAggregate")) return Promise.resolve({ customersAggregate: [{ _count: 3 }] });
-    if (query.includes("DashboardTable")) return Promise.resolve({ orders: [{ id: 101, region: "north" }, { id: 102, region: "south" }] });
+    if (query.includes("DashboardTable")) return Promise.resolve({ orders: { data: [{ id: 101, region: "north" }, { id: 102, region: "south" }] } });
     return Promise.resolve({});
   }) };
 }
@@ -65,6 +98,7 @@ type DashboardServerFixture = { orders: ServerOrder[]; customers: Array<{ id: nu
 function serverContractFetcher(data: DashboardServerFixture) {
   return {
     query: async (query: string) => {
+      assertServerAccepts(query);
       if (query.includes("DashboardSchema")) return { _dbSchema: [] };
       if (query.includes("ordersAggregate") && query.includes("groupBy")) {
         const groups = new Map<string, number>();
@@ -73,7 +107,7 @@ function serverContractFetcher(data: DashboardServerFixture) {
       }
       if (query.includes("ordersAggregate")) return { ordersAggregate: [{ _count: data.orders.length }] };
       if (query.includes("customersAggregate")) return { customersAggregate: [{ _count: data.customers.length }] };
-      if (query.includes("DashboardTable")) return { orders: data.orders.slice(0, 3) };
+      if (query.includes("DashboardTable")) return { orders: { data: data.orders.slice(0, 3) } };
       throw new Error(`Unhandled dashboard server operation: ${query}`);
     },
   };
@@ -310,11 +344,11 @@ describe("DashboardPane", () => {
     const visualQuery = { id: "items", type: "query", name: "Items", version: 1, definition: { kind: "bifrost.visual-query", version: 1, state: { tables: [{ table: "dbo.order items", alias: null }], columns: [{ tableRef: "dbo.order items", column: "unit-price", show: true, sort: "none", sortOrder: null, alias: null, criteria: [] }], joins: [], filter: { op: "leaf", children: null, criterion: { table: "dbo.order items", column: "unit-price", operator: "_gt", value: 5 } }, rowLimit: 5 } } };
     const bound: DashboardDefinition = { ...definition, tiles: [{ id: "items", kind: "table", title: "Items", ref: "items", layout: { x: 0, y: 0, w: 6, h: 4 } }] };
     const live = fetcher();
-    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("DashboardSchema") ? { _dbSchema: dbSchema } : query.includes("DashboardTable") ? { order_items: [{ unit_price: 9.5 }] } : {}));
+    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("DashboardSchema") ? { _dbSchema: dbSchema } : query.includes("DashboardTable") ? { order_items: { data: [{ unit_price: 9.5 }] } } : {}));
     await openDashboardPane(memoryStore([dashboard(bound), visualQuery] as any[]), live);
     expect(await screen.findByText("9.5")).toBeTruthy();
     const call = (live.query.mock.calls as Array<[string, Record<string, unknown>?]>).find(([query]) => String(query).includes("DashboardTable"));
-    expect(call?.[0]).toContain("order_items(limit: $limit, offset: $offset, filter: $filter) { unit_price }");
+    expect(call?.[0]).toContain("order_items(limit: $limit, offset: $offset, filter: $filter) { data { unit_price } }");
     expect(call?.[0]).toContain("$filter: TableFilterorder_itemsInput");
     expect(call?.[1]).toMatchObject({ filter: { unit_price: { _gt: 5 } } });
   });

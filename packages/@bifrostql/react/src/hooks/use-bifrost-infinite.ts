@@ -65,15 +65,15 @@ export interface UseBifrostInfiniteOptions<TData, TPageParam> {
  * @example
  * ```tsx
  * const { data, fetchNextPage, hasNextPage } = useBifrostInfinite<
- *   { users: User[] },
+ *   { users: { data: User[] } },
  *   number
  * >(
- *   '{ users(limit: $limit, offset: $offset) { id name } }',
+ *   'query($limit: Int, $offset: Int) { users(limit: $limit, offset: $offset) { data { id name } } }',
  *   (pageParam) => ({ limit: 20, offset: pageParam }),
  *   {
  *     initialPageParam: 0,
  *     getNextPageParam: (lastPage, allPages) =>
- *       lastPage.users.length < 20 ? undefined : allPages.length * 20,
+ *       lastPage.users.data.length < 20 ? undefined : allPages.length * 20,
  *   },
  * );
  * ```

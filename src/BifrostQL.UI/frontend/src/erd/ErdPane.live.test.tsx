@@ -79,6 +79,15 @@ describe('ER diagram, wired to the real renderer and the real editor', () => {
     expect(tooltip.style.zIndex).toBe('10');
   });
 
+  // UI-038: React Flow's own chrome (canvas, minimap, zoom controls) was its
+  // light default on the dark app.
+  it('renders the diagram in React Flow\'s dark color mode', async () => {
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    await screen.findByTitle('Open orderItems in editor');
+    const flow = document.querySelector('.react-flow');
+    expect(flow?.classList.contains('dark')).toBe(true);
+  });
+
   it('routes a self-referencing relationship outside its own node box', async () => {
     // Both endpoints share one node, so a plain bezier lies inside that node's
     // box; React Flow paints node divs over the edge layer with pointer-events

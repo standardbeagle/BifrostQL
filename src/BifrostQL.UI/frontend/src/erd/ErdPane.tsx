@@ -25,7 +25,10 @@ function TableNode({ data }: NodeProps) {
   // them no relationship line can attach, so the diagram degrades silently to a
   // set of unconnected boxes. The ELK layout runs left-to-right, so the parent
   // side is the left handle and the child side the right one.
-  return <div className="erd-table-node"><Handle type="target" position={Position.Left} isConnectable={false} /><Handle type="source" position={Position.Right} isConnectable={false} /><button type="button" onClick={() => onOpenTable(table.name)} title={`Open ${table.name} in editor`}><strong>{table.label || table.name}</strong><span className="erd-pk">PK {table.primaryKeys.join(', ') || '—'}</span></button><button type="button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>Columns</button>{expanded && <ul>{table.columns.map((column) => <li key={column.name}>{column.name}</li>)}</ul>}</div>;
+  // "PK —" read as a key column named "—". A table with no key (a view, or a
+  // heap table) says so, and that its rows cannot be edited.
+  const key = table.primaryKeys.length ? `PK ${table.primaryKeys.join(', ')}` : 'No primary key (read-only)';
+  return <div className="erd-table-node"><Handle type="target" position={Position.Left} isConnectable={false} /><Handle type="source" position={Position.Right} isConnectable={false} /><button type="button" className="erd-table-node__open" onClick={() => onOpenTable(table.name)} title={`Open ${table.name} in editor`}><strong>{table.label || table.name}</strong><span className="erd-pk">{key}</span></button><button type="button" className="erd-table-node__columns" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>{expanded ? 'Hide columns' : `Columns (${table.columns.length})`}</button>{expanded && <ul>{table.columns.map((column) => <li key={column.name}>{column.name}</li>)}</ul>}</div>;
 }
 
 /**
@@ -59,7 +62,7 @@ function RelationshipEdge({ data, source, target, sourceX, sourceY, sourcePositi
     {/* The edge's own label (M2M junction, polymorphic discriminator) is drawn
         by BaseEdge only when it is handed over: a custom edge type receives it
         as a prop and React Flow does not render it for us. */}
-    <BaseEdge path={path} markerEnd={markerEnd} style={style} label={label} labelX={labelX} labelY={labelY} />
+    <BaseEdge path={path} markerEnd={markerEnd} style={style} />
     <path d={path} fill="none" stroke="transparent" strokeWidth={20} tabIndex={0} role="img" aria-label={`Relationship join columns: ${columns}`} onMouseEnter={() => setShowColumns(true)} onMouseLeave={() => setShowColumns(false)} onFocus={() => setShowColumns(true)} onBlur={() => setShowColumns(false)} />
     {/*
       z-index is inline and load-bearing, not decoration: the edge-label layer
@@ -68,6 +71,12 @@ function RelationshipEdge({ data, source, target, sourceX, sourceY, sourcePositi
       the tooltip renders but is painted over by the node boxes it sits between,
       which is how the join columns stayed invisible in the running app.
     */}
+    {/* The label (M2M junction, polymorphic discriminator) is an HTML label in
+        the edge-label layer, above the nodes (z-index, see the tooltip below).
+        Drawn by BaseEdge it was SVG text under the node boxes, and a label
+        longer than the gap between two nodes was clipped by them ("/2M via
+        Product Tag", UI-038). */}
+    {label ? <EdgeLabelRenderer><div className="erd-edge-label" style={{ zIndex: 5, transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}>{label}</div></EdgeLabelRenderer> : null}
     {showColumns && <EdgeLabelRenderer><div className="erd-edge-tooltip" role="tooltip" style={{ zIndex: 10, transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}>Join columns: {columns}</div></EdgeLabelRenderer>}
   </>;
 }
@@ -138,5 +147,5 @@ export function ErdPane({ fetcher, onOpenTable, initialFilter, onInitialFilterCo
   const edges = useMemo(() => display.edges.map((edge) => ({ ...edge, type: 'relationship' })), [display.edges]);
   const exportPng = async () => { const edgePaths = [...document.querySelectorAll('.erd-canvas .react-flow__edge-path')].map((path) => path.getAttribute('d') ?? '').filter(Boolean); const blob = new Blob([buildErdExportSvg(display.nodes, edgePaths)], { type: 'image/svg+xml' }); const image = new Image(); image.onload = () => { const canvas = document.createElement('canvas'); canvas.width = image.width || 1200; canvas.height = image.height || 800; canvas.getContext('2d')?.drawImage(image, 0, 0); const link = document.createElement('a'); link.download = 'bifrostql-erd.png'; link.href = canvas.toDataURL('image/png'); link.click(); }; image.src = URL.createObjectURL(blob); };
   if (error) return <div role="alert">Could not load diagram: {error}</div>;
-  return <section className="erd-pane"><div className="erd-toolbar"><label>Table <select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All tables</option>{graph.nodes.map((node) => <option key={node.id} value={node.id}>{node.data.label || node.id}</option>)}</select></label><label>N-hop <input aria-label="N-hop neighbors" type="number" min="1" max="10" value={hops} onChange={(event) => setHops(Number(event.target.value))} /></label>{graph.nodes.length > 100 && <label>Schema cluster <select value={cluster} onChange={(event) => setCluster(event.target.value)}><option value="">All schemas</option>{schemaNames.map((name) => <option key={name}>{name}</option>)}</select></label>}<button type="button" onClick={() => void exportPng()}>Export PNG</button></div><div className="erd-canvas"><ReactFlow nodes={nodes} edges={edges} nodeTypes={{ table: TableNode }} edgeTypes={edgeTypes} fitView><MiniMap /><Controls /><Background /></ReactFlow></div></section>;
+  return <section className="erd-pane"><div className="erd-toolbar"><label>Table <select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All tables</option>{graph.nodes.map((node) => <option key={node.id} value={node.id}>{node.data.label || node.id}</option>)}</select></label><label>N-hop <input aria-label="N-hop neighbors" type="number" min="1" max="10" value={hops} onChange={(event) => setHops(Number(event.target.value))} /></label>{graph.nodes.length > 100 && <label>Schema cluster <select value={cluster} onChange={(event) => setCluster(event.target.value)}><option value="">All schemas</option>{schemaNames.map((name) => <option key={name}>{name}</option>)}</select></label>}<button type="button" onClick={() => void exportPng()}>Export PNG</button></div><div className="erd-canvas"><ReactFlow nodes={nodes} edges={edges} nodeTypes={{ table: TableNode }} edgeTypes={edgeTypes} forceColorMode="dark" fitView><MiniMap /><Controls /><Background /></ReactFlow></div></section>;
 }

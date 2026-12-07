@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ErdPane, GET_ERD_SCHEMA, normalizeErdSchema } from './ErdPane';
 import { layoutErd, mapSchemaToErd, schemaName } from './model';
 import type { ErdSchemaTable } from './types';
+import erdCss from './erd.css?raw';
 vi.mock('@xyflow/react', async () => {
   return {
     ReactFlow: ({ nodes, edges, nodeTypes, edgeTypes }: { nodes: Array<{ id: string; type: string; data: unknown }>; edges: Array<{ id: string; type?: string; data: unknown; label?: unknown }>; nodeTypes: Record<string, ComponentType<{ data: unknown }> >; edgeTypes: Record<string, ComponentType<{ data: unknown; label?: unknown; sourceX?: number; sourceY?: number; targetX?: number; targetY?: number }>> }) => <div>{nodes.map((node) => {
@@ -73,6 +74,23 @@ describe('ErdPane', () => {
     expect(screen.getAllByTestId('handle-target')).toHaveLength(liveSchemaFixture.length);
   });
 
+  // UI-038: a keyless table (a view) read "PK —", as if its key were named "—".
+  it('says a table has no primary key instead of "PK —"', async () => {
+    const keyless = [{ ...liveSchemaFixture[1], graphQlName: 'v_totals', dbName: 'dbo.v_totals', primaryKeys: [] }];
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: [liveSchemaFixture[0], ...keyless] }) };
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    const node = await screen.findByTitle('Open v_totals in editor');
+    expect(node.textContent).toContain('No primary key (read-only)');
+    expect(node.textContent).not.toContain('PK —');
+    expect(screen.getByTitle('Open orderItems in editor').textContent).toContain('PK id');
+  });
+
+  it('draws table nodes in the dark theme, not as white cards', () => {
+    const node = /\.erd-table-node\s*\{([^}]*)\}/.exec(erdCss)?.[1] ?? '';
+    expect(node).toMatch(/background:\s*var\(--void-surface/);
+    expect(node).not.toMatch(/#fff\b/);
+  });
+
   it('opens the editor grid and selected table route from a fetched table node', async () => {
     const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: liveSchemaFixture }) };
     function Shell() {
@@ -131,7 +149,11 @@ describe('ErdPane relationships and export', () => {
     expect(poly.map((edge) => [edge.source, edge.target])).toEqual([['comments', 'posts']]);
     expect(poly[0].data?.columns).toBe('commentable_id → id');
     // The label reaches the rendered edge, not just the edge object.
-    expect(screen.getAllByTestId('edge-label').map((el) => el.textContent)).toEqual(['polymorphic: commentable_type = post']);
+    // UI-038: drawn as an HTML label above the nodes, not SVG text under them.
+    const labels = [...document.querySelectorAll<HTMLElement>('.erd-edge-label')];
+    expect(labels.map((el) => el.textContent)).toEqual(['polymorphic: commentable_type = post']);
+    expect(labels[0].style.zIndex).toBe('5');
+    expect(screen.queryAllByTestId('edge-label')).toHaveLength(0);
   });
 
   it('clusters by the schema _dbSchema reports, not a dbName prefix', () => {

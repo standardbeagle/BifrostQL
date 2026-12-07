@@ -187,6 +187,7 @@ export {
   randomUuid,
   humanizeName,
   humanizeTableName,
+  columnLabel,
   formatNumberForDisplay,
   formatCellForDisplay,
   exactNumericScale,

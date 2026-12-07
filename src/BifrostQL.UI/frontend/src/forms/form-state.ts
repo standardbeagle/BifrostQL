@@ -12,7 +12,7 @@
  * later slice; the definition shape is already what that runtime will bind to.
  */
 
-import { humanizeName, humanizeTableName } from "@bifrostql/react";
+import { columnLabel, humanizeTableName } from "@bifrostql/react";
 import type { BuilderSchema, BuilderColumn } from "../lib/builder-bridge";
 
 export interface FormSubform {
@@ -95,7 +95,8 @@ export function buildFormFromTable(schema: BuilderSchema, qualified: string): Fo
   const cols = schema.columns.filter((c) => c.table === qualified);
   const fields: FormField[] = cols.map((c) => ({
     column: c.name,
-    label: humanizeName(c.name),
+    // The column's label metadata when it has one, as in the editor grid.
+    label: columnLabel({ dbName: c.name, metadata: c.label ? [{ key: "label", value: c.label }] : null }),
     control: inferControlType(c),
     readOnly: c.isPrimaryKey,
     required: !c.nullable && !c.isPrimaryKey,

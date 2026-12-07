@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, ReactNode } from "react";
-import { useDbSchema, humanizeName, humanizeTableName } from "@bifrostql/react";
+import { useDbSchema, columnLabel, humanizeTableName } from "@bifrostql/react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
 import { useEditorConfig } from "./useEditorConfig";
 
@@ -125,7 +125,9 @@ function useSchemaLoader(): SchemaContextValue {
             columns: s.columns.map((c: DbColumnItem): Column => ({
                 ...c,
                 name: c.graphQlName,
-                label: humanizeName(c.dbName),
+                // The column's `label` metadata when it has one (`_dbSchema` publishes it
+                // to every caller), else its humanized name.
+                label: columnLabel(c),
                 metadata: parseMetadata(c.metadata),
                 inputType: parseInputType(c.inputType),
             }))

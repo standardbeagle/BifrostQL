@@ -100,6 +100,34 @@ public sealed class BuilderSchemaProjectionTests : IDisposable
         column.GraphQlName.Should().Be(table.ColumnLookup["unit-price"].GraphQlName).And.NotBe("unit-price");
     }
 
+    [Fact]
+    public async Task Project_CarriesAColumnsLabelMetadata_AndNullWithoutOne()
+    {
+        // The form builder names a field by this; before, it only had the column
+        // name and showed "Order Dt" for a column labelled "Ordered".
+        await using (var conn = _factory.GetConnection())
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE orders (id INTEGER PRIMARY KEY, order_dt TEXT, qty INTEGER, note TEXT)";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        var model = await new DbModelLoader(_factory, new MetadataLoader(new[]
+        {
+            "main.orders.order_dt { label: Ordered }",
+            "main.orders.qty { label:   }",
+        })).LoadAsync();
+
+        var dto = BuilderSchemaProjection.Project(model);
+
+        var q = dto.Tables.Single(t => t.Name == "orders").Qualified;
+        var labels = dto.Columns.Where(c => c.Table == q).ToDictionary(c => c.Name, c => c.Label);
+        labels["order_dt"].Should().Be("Ordered");
+        labels["qty"].Should().BeNull("a blank label is no label");
+        labels["note"].Should().BeNull();
+        labels["id"].Should().BeNull();
+    }
+
     private async Task<IDbModel> SeedJunctionAsync()
     {
         var ddl = new[]

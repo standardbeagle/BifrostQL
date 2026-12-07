@@ -141,6 +141,24 @@ describe('useSchema over react useDbSchema', () => {
         expect(result.current.findTable('tblStock')!.columns[0].label).toBe('Tbl Ref');
     });
 
+    it("labels a column by its label metadata, the rest by their humanized names", async () => {
+        const labelled = {
+            _maxQueryRows: 5000,
+            _dbSchema: [
+                { ...answer._dbSchema[1], dbName: 'SalesOrder', graphQlName: 'salesOrder', columns: [
+                    { ...answer._dbSchema[0].columns[0], dbName: 'OrderDate', graphQlName: 'orderDate',
+                        metadata: [{ key: 'display-format', value: 'date' }, { key: 'label', value: 'Ordered' }] },
+                    { ...answer._dbSchema[0].columns[0], dbName: 'CustomerId', graphQlName: 'customerId', metadata: [] },
+                ] },
+            ],
+        } as unknown as typeof answer;
+        const { wrapper } = harness(undefined, labelled);
+        const { result } = renderHook(() => useSchema(), { wrapper });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        expect(result.current.findTable('salesOrder')!.columns.map((c) => c.label)).toEqual(['Ordered', 'Customer Id']);
+    });
+
     it("keeps only the host's allow-listed tables", async () => {
         const { wrapper } = harness(['AUDIT_LOG']);
         const { result } = renderHook(() => useSchema(), { wrapper });

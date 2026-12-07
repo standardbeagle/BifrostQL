@@ -54,3 +54,21 @@ export function humanizeTableName(name: string): string {
   const stripped = bare.replace(LEGACY_TABLE_PREFIX, '');
   return humanizeName(stripped.length > 0 ? stripped : bare);
 }
+
+/** The `label` metadata pair a column may carry in `_dbSchema` (MetadataKeys.Ui.Label). */
+const LABEL_KEY = 'label';
+
+/**
+ * A column's display label: its `label` metadata when it has one
+ * (`dbo.orders.order_dt { label: Ordered }` reads "Ordered"), else
+ * {@link humanizeName} of its database name. `_dbSchema` publishes a column's
+ * `label` pair to every caller, so a header, form field or filter that shows
+ * a column calls this, never `humanizeName` alone.
+ */
+export function columnLabel(column: {
+  dbName: string;
+  metadata?: ReadonlyArray<{ key: string; value: string }> | null;
+}): string {
+  const label = column.metadata?.find((m) => m.key === LABEL_KEY)?.value?.trim();
+  return label ? label : humanizeName(column.dbName);
+}

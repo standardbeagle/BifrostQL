@@ -8,9 +8,11 @@ namespace BifrostQL.UI.NativeBridge
     public sealed record BuilderTableInfo(string Schema, string Name, string Qualified, string GraphQlName);
 
     /// <summary>A column available to the visual query builder; <c>GraphQlName</c> is its
-    /// GraphQL field name.</summary>
+    /// GraphQL field name. <c>Label</c> is the column's <c>label</c> metadata
+    /// (<see cref="MetadataKeys.Ui.Label"/>), or null when it has none: the form builder
+    /// names a field by it, as the editor grid does.</summary>
     public sealed record BuilderColumnInfo(
-        string Table, string Name, string GraphQlName, string Type, bool Nullable, bool IsPrimaryKey);
+        string Table, string Name, string GraphQlName, string Type, bool Nullable, bool IsPrimaryKey, string? Label);
 
     /// <summary>An FK relationship between two tables. Column lists are parallel
     /// (left[i] references right[i]) so composite foreign keys carry every pair.</summary>
@@ -43,6 +45,9 @@ namespace BifrostQL.UI.NativeBridge
     /// </summary>
     public static class BuilderSchemaProjection
     {
+        // A blank label is no label: the client falls back to the humanized name.
+        private static string? LabelOf(string? label) => string.IsNullOrWhiteSpace(label) ? null : label.Trim();
+
         public static BuilderSchemaDto Project(IDbModel model)
         {
             ArgumentNullException.ThrowIfNull(model);
@@ -53,7 +58,8 @@ namespace BifrostQL.UI.NativeBridge
 
             var columns = model.Tables
                 .SelectMany(t => t.Columns.Select(c => new BuilderColumnInfo(
-                    Qualified(t), c.DbName, c.GraphQlName, c.DataType, c.IsNullable, c.IsPrimaryKey)))
+                    Qualified(t), c.DbName, c.GraphQlName, c.DataType, c.IsNullable, c.IsPrimaryKey,
+                    LabelOf(c.GetMetadataValue(MetadataKeys.Ui.Label)))))
                 .ToList();
 
             // SingleLinks are the child->parent FK edges and are composite-safe via

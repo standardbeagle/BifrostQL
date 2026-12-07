@@ -36,6 +36,8 @@ export interface BuilderColumn {
   type: string;
   nullable: boolean;
   isPrimaryKey: boolean;
+  /** The column's `label` metadata, or null/absent when it has none. */
+  label?: string | null;
 }
 
 export interface BuilderRelationship {

@@ -141,6 +141,10 @@ the call-site update it requires.
 
 ### Added
 
+- **`columnLabel(column)` names a column for display.** It returns the column's `label`
+  metadata pair from `_dbSchema` when it has a non-blank one, else `humanizeName(dbName)`.
+  edit-db's grid, filter and forms use it, so `{ label: Ordered }` heads the column "Ordered".
+
 - **A `defaultSort` entry may name a dotted sort member no column shows.**
   `{ field: 'pins.exists', direction: 'desc' }` is sent as the server's
   `pins__exists_desc` (rows with a related `pins` row the caller can read

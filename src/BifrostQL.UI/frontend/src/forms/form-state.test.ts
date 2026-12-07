@@ -80,6 +80,12 @@ describe("buildFormFromTable", () => {
     expect(def.fields.every((f) => f.include)).toBe(true);
   });
 
+  it("names a field by its column's label, the others by their humanized names", () => {
+    const labelled: BuilderSchema = { ...schema, columns: [col("born_on", "date", { label: "Birthday" }), col("full_name", "varchar(100)", { label: null })] };
+    const def = buildFormFromTable(labelled, "dbo.users");
+    expect(def.fields.map((f) => f.label)).toEqual(["Birthday", "Full Name"]);
+  });
+
   it("derives child subforms from incoming relationships without dropping composite FK columns", () => {
     const ordersSchema: BuilderSchema = { ...schema, tables: [...schema.tables, { schema: 'sales', name: 'orders', qualified: 'sales.orders', graphQlName: 'orders' }, { schema: 'sales', name: 'order_lines', qualified: 'sales.order_lines', graphQlName: 'order_lines' }], relationships: [{ leftTable: 'sales.order_lines', leftColumns: ['tenant_id', 'order_id'], rightTable: 'sales.orders', rightColumns: ['tenant_id', 'order_id'] }] };
     const def = buildFormFromTable(ordersSchema, 'sales.orders');

@@ -21,6 +21,7 @@ vi.mock('./lib/builder-bridge', () => ({
 
 import { SqlConsole, sqlHighlightStyle, summarize } from './SqlConsole';
 import { SQL_HISTORY_KEY } from './lib/sql-history';
+import appCss from './app.css?raw';
 
 afterEach(() => {
   cleanup();
@@ -77,10 +78,18 @@ function contrast(a: string, b: string): number {
 describe('sqlHighlightStyle', () => {
   it('keeps every token colour at 4.5:1 or better on the editor surface', () => {
     // The rules are read back from the style module CodeMirror mounts.
+    // Each names a palette token; its value comes from app.css.
+    const token = (name: string) => new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, 'i').exec(appCss)?.[1];
     const css = sqlHighlightStyle.module?.getRules() ?? '';
-    const colours = [...css.matchAll(/color:\s*(#[0-9a-f]{6})/gi)].map((m) => m[1]);
-    expect(colours.length).toBeGreaterThanOrEqual(5);
-    for (const colour of colours) expect(contrast(colour, '#1e293b'), colour).toBeGreaterThanOrEqual(4.5);
+    const names = [...css.matchAll(/color:\s*var\((--[\w-]+)\)/g)].map((m) => m[1]);
+    expect(names.length).toBeGreaterThanOrEqual(5);
+    const surface = token('--void-surface')!;
+    expect(surface).toMatch(/^#/);
+    for (const name of names) {
+      const colour = token(name);
+      expect(colour, name).toMatch(/^#/);
+      expect(contrast(colour!, surface), name).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 

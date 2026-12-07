@@ -48,6 +48,16 @@
   /* Fill under white text: white on #3b82f6 is 3.5:1, on #2563eb 4.9:1. */
   --accent-action-fill: #2563eb;
 
+  /* SQL editor token colours (SqlConsole's sqlHighlightStyle), each at least
+     4.5:1 on --void-surface; CodeMirror's defaults were drawn for a light page. */
+  --syntax-keyword: #c4b5fd;
+  --syntax-string: #86efac;
+  --syntax-number: #fcd34d;
+  --syntax-comment: #a3b1c6;
+  --syntax-type: #67e8f9;
+  --syntax-punctuation: #cbd5e1;
+  --syntax-special: #fda4af;
+
   /* Status surfaces and text for the dark palette. Panes paint notices with
      these instead of light-theme literals (#fffbeb, #fef2f2, #b91c1c), which
      showed a white box or dark red text on the dark page. */

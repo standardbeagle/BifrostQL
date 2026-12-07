@@ -84,19 +84,19 @@ const sqlEditorTheme = EditorView.theme(
 /**
  * Token colours for the dark editor. Without one, basicSetup falls back to
  * CodeMirror's default style, drawn for a light page: keywords 1.49:1, numbers
- * 2.10:1, comments 2.22:1 on the editor surface (UI-036). Each colour here is
- * at least 4.5:1 on --void-surface (#1e293b). `tags` must be the same
+ * 2.10:1, comments 2.22:1 on the editor surface (UI-036). Each --syntax-*
+ * token (app.css) is at least 4.5:1 on --void-surface. `tags` must be the same
  * @lezer/highlight instance lang-sql tags its tokens with (the lockfile pins
  * both to one version), or no rule matches.
  */
 export const sqlHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: '#c4b5fd' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#86efac' },
-  { tag: [tags.number, tags.bool, tags.null], color: '#fcd34d' },
-  { tag: [tags.lineComment, tags.blockComment, tags.comment], color: '#a3b1c6', fontStyle: 'italic' },
-  { tag: [tags.typeName, tags.standard(tags.name)], color: '#67e8f9' },
-  { tag: [tags.operator, tags.punctuation, tags.bracket], color: '#cbd5e1' },
-  { tag: [tags.special(tags.name), tags.quote], color: '#fda4af' },
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: 'var(--syntax-keyword)' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--syntax-string)' },
+  { tag: [tags.number, tags.bool, tags.null], color: 'var(--syntax-number)' },
+  { tag: [tags.lineComment, tags.blockComment, tags.comment], color: 'var(--syntax-comment)', fontStyle: 'italic' },
+  { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--syntax-type)' },
+  { tag: [tags.operator, tags.punctuation, tags.bracket], color: 'var(--syntax-punctuation)' },
+  { tag: [tags.special(tags.name), tags.quote], color: 'var(--syntax-special)' },
 ]);
 
 /** The editor's accessible name: CodeMirror's content element has none of its own. */

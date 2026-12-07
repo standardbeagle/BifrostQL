@@ -26,9 +26,30 @@ const EXTERNAL = new Set([
   "--prismatic-cyan",
 ]);
 
-// The ERD canvas and its SVG export are a deliberately light drawing (dark text
-// on white nodes), so their surfaces are exempt from the light-surface fact.
-const LIGHT_BY_DESIGN = /^\.\/erd\//;
+// The ERD's SVG export is a deliberately light drawing (dark text on white
+// nodes, for pasting into documents), so its file may carry colour literals.
+// The ERD canvas itself follows the dark palette (UI-038).
+const LIGHT_BY_DESIGN = /^\.\/erd\/ErdPane\.tsx$/;
+
+/** `@media print { ... }` blocks: a printed report is on white paper by design. */
+function printBlocks(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/@media\s+print\s*\{/g)) {
+    let depth = 1;
+    let end = m.index! + m[0].length;
+    for (; end < text.length && depth > 0; end++) {
+      if (text[end] === "{") depth++;
+      else if (text[end] === "}") depth--;
+    }
+    out.push(text.slice(m.index!, end));
+  }
+  return out;
+}
+
+/** The text with its print blocks removed. */
+function screenOnly(text: string): string {
+  return printBlocks(text).reduce((t, block) => t.replace(block, ""), text);
+}
 
 // A hex colour (#rgb, #rrggbb, #rrggbbaa) or an rgb()/rgba()/hsl() call.
 // Not an HTML entity (&#9881;) and not a short number ("Customer #8").
@@ -88,8 +109,7 @@ describe("desktop UI theme tokens", () => {
     // highlight and About's version warning painted near-white boxes.
     const hits: string[] = [];
     for (const [file, text] of Object.entries(code)) {
-      if (LIGHT_BY_DESIGN.test(file)) continue;
-      for (const m of text.matchAll(BACKGROUND)) {
+      for (const m of screenOnly(text).matchAll(BACKGROUND)) {
         if (isLightSurface(m[1])) hits.push(`${file}: ${m[0]}`);
       }
     }
@@ -109,15 +129,24 @@ describe("desktop UI theme tokens", () => {
   });
 
   it("exempts only names and files that still carry what the exemption is for", () => {
-    // Controls: each allowlisted custom property is still read somewhere, and the
-    // light-surface pattern still matches inside the exempt ERD files, so neither
-    // allowlist can go stale into a blanket pass.
+    // Controls: each allowlisted custom property is still read somewhere, the
+    // exempt ERD export still carries colour literals, and the exempt print
+    // blocks still paint a light surface, so no allowlist can go stale into a
+    // blanket pass.
     const all = Object.values(code).join("\n");
     for (const name of EXTERNAL) expect(all, name).toContain(`var(${name}`);
-    const erdHits = Object.entries(code)
+    const erdLiterals = Object.entries(code)
       .filter(([file]) => LIGHT_BY_DESIGN.test(file))
-      .reduce((n, [, text]) => n + [...text.matchAll(BACKGROUND)].filter((m) => isLightSurface(m[1])).length, 0);
-    expect(erdHits).toBeGreaterThan(0);
+      .reduce((n, [, text]) => n + [...text.matchAll(COLOUR_LITERAL)].length, 0);
+    expect(erdLiterals).toBeGreaterThan(0);
+    const printLight = Object.values(code)
+      .flatMap(printBlocks)
+      .flatMap((block) => [...block.matchAll(BACKGROUND)])
+      .filter((m) => isLightSurface(m[1]));
+    expect(printLight.length).toBeGreaterThan(0);
+    // printBlocks spans nested braces, so a rule after the block is still screened.
+    expect(screenOnly("@media print { a { background: #fff; } } b { background: #fff; }")).toContain("b { background: #fff; }");
+    expect(screenOnly("@media print { a { background: #fff; } } b { color: red; }")).not.toContain("#fff");
   });
 
   it("tells light surfaces and colour literals from dark ones and from prose", () => {

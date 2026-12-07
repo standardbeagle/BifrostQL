@@ -14,15 +14,38 @@
 // command's real output). Its title names what it is (Terminal by default),
 // without harness words such as "scripted" or "test".
 
+// A film starts work it awaits later (narration with {wait: false}, a camera
+// move, a stage action) and goes on. When the film throws in between, the
+// engine closes the browser, the pending work rejects ("Target page ... has
+// been closed") with nothing awaiting it yet, and Node's unhandled-rejection
+// crash ends the process before the film's own error is printed: the take
+// reports the symptom, never the cause. Every such promise gets a no-op
+// handler here, so it still rejects for whoever awaits it, and the film's
+// first error is the one the engine reports.
+const quiet = (p) => { if (p && typeof p.catch === 'function') p.catch(() => {}); return p; };
+const settled = new WeakSet();
+function guardDriver(d) {
+  if (settled.has(d)) return;
+  settled.add(d);
+  for (const k of ['say', 'push', 'frame', 'badge', 'click', 'unfocus', 'hold']) {
+    if (typeof d[k] !== 'function') continue;
+    const f = d[k].bind(d);
+    d[k] = (...a) => quiet(f(...a));
+  }
+}
+
 export const stageClient = (d) => {
+  guardDriver(d);
   const base = new URL(d.page.url()).origin;
   return {
     base,
-    async act(name, body = {}) {
-      const r = await fetch(`${base}/__stage/${name}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-      const json = await r.json();
-      if (!r.ok || json.error) throw new Error(`stage action ${name} failed: ${json.error || r.status}`);
-      return json;
+    act(name, body = {}) {
+      return quiet((async () => {
+        const r = await fetch(`${base}/__stage/${name}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+        const json = await r.json();
+        if (!r.ok || json.error) throw new Error(`stage action ${name} failed: ${json.error || r.status}`);
+        return json;
+      })());
     },
     async state() { return (await fetch(`${base}/__stage/state`)).json(); },
     async log(id, n = 5) { return (await fetch(`${base}/__stage/log?id=${encodeURIComponent(id)}&n=${n}`)).json(); },

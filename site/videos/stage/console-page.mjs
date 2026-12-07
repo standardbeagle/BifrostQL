@@ -44,18 +44,21 @@ export function consolePage({title = 'Console'} = {}) {
   .req{padding:14px 18px;border-bottom:1px solid var(--line);color:#d2a8ff}
   .req.reveal{animation:rv 1.2s steps(24,end)}@keyframes rv{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0 0)}}
   .res{flex:1;overflow:hidden;padding:14px 18px}
+  .res.over{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fade,36px)),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fade,36px)),transparent)}
+  .res pre.term{color:var(--ink)}.res pre.term b{color:var(--mut);font-weight:600}
   .res .k{color:var(--key)}.res .s{color:var(--str)}.res .n{color:var(--num)}.res .e{color:var(--bad)}
   .res .hit{background:rgba(63,185,80,.18);outline:2px solid var(--ok);border-radius:4px}
   table{border-collapse:collapse;font:18px 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace}
   th{color:var(--mut);text-align:left;font-weight:600;padding:4px 18px 4px 0;border-bottom:1px solid var(--line)}
   td{padding:6px 18px 6px 0}td.hit{color:var(--ok);font-weight:700}
-  .hero{display:none;align-items:baseline;gap:16px;padding:16px 18px 20px;border-top:1px solid var(--line);background:var(--panel)}
+  .hero{display:none;flex-wrap:wrap;min-width:0;align-items:baseline;gap:4px 16px;padding:16px 18px 20px;border-top:1px solid var(--line);background:var(--panel)}
   .hero.on{display:flex}
-  .hero span{font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
+  .hero span{white-space:nowrap;font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .hero strong{font:800 72px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ok);font-variant-numeric:tabular-nums}
   .hero.slow strong{color:#e3b341}
   .hero strong{white-space:nowrap}
-  .hero strong em{font-style:normal;font-size:30px;margin-left:18px;padding:4px 12px;border-radius:999px;background:rgba(63,185,80,.16);border:2px solid var(--ok);vertical-align:middle}
+  .hero em{display:none;align-self:center;font:800 30px 'JetBrains Mono','DejaVu Sans Mono',monospace;font-style:normal;color:var(--ok);white-space:nowrap;padding:4px 12px;border-radius:999px;background:rgba(63,185,80,.16);border:2px solid var(--ok)}
+  .hero em.on{display:inline-block}
   .note{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-top:1px solid var(--line);background:#11161d;font:600 17px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .note.on{display:flex}.note code{color:var(--ink)}
   .hero.small strong{font-size:34px;color:var(--ink)}
@@ -85,12 +88,23 @@ export function consolePage({title = 'Console'} = {}) {
 <pre class="req" id="req"></pre>
 <div class="res" id="res"><pre class="idle">Press Run.</pre></div>
 <div class="note" id="note" data-testid="note"><span id="noteLabel"></span><code id="noteText"></code></div>
-<div class="foot"><div class="prior" id="prior" data-testid="prior"><span id="priorLabel"></span><strong id="priorValue"></strong></div><div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong></div>
+<div class="foot"><div class="prior" id="prior" data-testid="prior"><span id="priorLabel"></span><strong id="priorValue"></strong></div><div class="hero" id="hero" data-testid="hero"><span id="heroLabel"></span><strong id="heroValue"></strong><em id="heroX"></em></div>
 <div class="check" id="check" data-testid="check"><span id="checkLabel"></span><strong id="checkValue"></strong></div></div>
 <script>
   let cfg = null;
   window.consoleRuns = 0;
   const $ = (id) => document.getElementById(id);
+  // Overflow is rendered content (text and boxes, not margins or padding) more than a line's leading past the
+  // pane's bottom edge. The fade is at most 36px and at most a quarter of the pane, so a short pane's one
+  // line is never faded away.
+  const fit = () => {
+    const r = $('res'), range = document.createRange();
+    range.selectNodeContents(r);
+    const box = r.getBoundingClientRect();
+    r.style.setProperty('--fade', Math.round(Math.min(36, box.height / 4)) + 'px');
+    r.classList.toggle('over', range.getBoundingClientRect().bottom > box.bottom + 4);
+  };
+  new ResizeObserver(fit).observe($('res'));
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const at = (o, p) => p.split('.').reduce((v, k) => (v == null ? v : v[k]), o);
   // c.caller = {name, role, claims, keys, key}: a chip naming who the request
@@ -100,7 +114,10 @@ export function consolePage({title = 'Console'} = {}) {
   // c.measure = {rows, label}: the page times the Run (request sent to answer
   // read, wall clock in this browser) and the readout shows rows per second;
   // rows is a count or a path into the answer. window.consoleMeasured holds
-  // {rows, ms, rate}.
+  // {rows, ms, rate}. measure.unit names what is counted (default rows):
+  // 'GETs' reads "N GETs in 1.20 s" and "R GETs/s".
+  // c.text: the answer's text field is shown as terminal output (a
+  // prompt line, then its reply), not as JSON; the prompt is dimmed.
   // c.check = {sql, column, label}: a real SQL read shown beside the result, run
   // when the console is set and again after every Run; window.consoleCheck holds
   // the value it shows, and consoleSet resolves once the first read is on screen.
@@ -121,7 +138,7 @@ export function consolePage({title = 'Console'} = {}) {
   window.consoleSet = async (c) => {
     cfg = c;
     $('title').textContent = c.title; $('endpoint').textContent = c.endpoint; $('req').innerHTML = '<span id="reqText">' + esc(c.request) + '</span>';
-    $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; $('hero').className = 'hero'; $('note').className = 'note';
+    $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; fit(); $('hero').className = 'hero'; $('heroX').className = ''; $('note').className = 'note';
     const pr = $('prior');
     if (c.prior) { $('priorLabel').textContent = c.prior.label; $('priorValue').textContent = c.prior.value; pr.className = 'prior on' + (c.prior.bad ? ' bad' : ''); }
     else pr.className = 'prior';
@@ -212,17 +229,21 @@ export function consolePage({title = 'Console'} = {}) {
           $('res').innerHTML = (total != null ? '<p class="total">total <b>' + esc(total) + '</b> matched · ' + list.length + ' returned</p>' : '')
             + '<table><tr>' + cols.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
             + list.map((row, i) => '<tr>' + cols.map((c) => '<td class="' + (i === 0 && c === cfg.rows.hit ? 'hit' : '') + '">' + esc(row[c] ?? 'null') + '</td>').join('') + '</tr>').join('') + '</table>';
+        } else if (cfg.text && typeof a.text === 'string') {
+          $('res').innerHTML = '<pre class="term">' + a.text.split('\\n').map((l) => /^\\S+> /.test(l) ? '<b>' + esc(l) + '</b>' : esc(l)).join('\\n') + '</pre>';
         } else if (cfg.compact) $('res').innerHTML = '<pre>' + esc(JSON.stringify(a)) + '</pre>';
         else $('res').innerHTML = '<pre>' + json(a, hp) + '</pre>';
         if (hp) value = at(a, hp);
       }
+      fit();
       if (cfg.measure && !bad) {
         const rows = Number(typeof cfg.measure.rows === 'number' ? cfg.measure.rows : at(a, cfg.measure.rows));
         const rate = Math.round(rows / (ms / 1000));
         window.consoleMeasured = {rows, ms: Math.round(ms), rate};
-        $('heroLabel').textContent = (cfg.measure.label || 'rows/s') + ' · ' + rows.toLocaleString('en-US') + ' rows in ' + (ms / 1000).toFixed(2) + ' s';
-        $('heroValue').textContent = rate.toLocaleString('en-US') + ' rows/s';
-        if (cfg.measure.vs) { const x = document.createElement('em'); x.textContent = Math.round(rate / cfg.measure.vs) + '× faster'; $('heroValue').appendChild(x); }
+        const unit = cfg.measure.unit || 'rows';
+        $('heroLabel').textContent = (cfg.measure.label || unit + '/s') + ' · ' + rows.toLocaleString('en-US') + ' ' + unit + ' in ' + (ms / 1000).toFixed(2) + ' s';
+        $('heroValue').textContent = rate.toLocaleString('en-US') + ' ' + unit + '/s';
+        if (cfg.measure.vs) { $('heroX').textContent = Math.round(rate / cfg.measure.vs) + '× faster'; $('heroX').className = 'on'; }
         hero.className = 'hero on' + (cfg.measure.slow ? ' slow' : '');
         void hero.offsetWidth; hero.classList.add('flash');
       } else if (cfg.hero && value != null) {

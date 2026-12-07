@@ -171,8 +171,25 @@
   .bifrost-pivot-grid table { border-collapse: collapse; width: 100%; }
   .bifrost-pivot-grid th, .bifrost-pivot-grid td { padding: .45rem; text-align: left; border-bottom: 1px solid var(--ui-border); white-space: nowrap; }
 
+  /* Printing a report. Print puts the page on white paper and drops background
+     colours, so the dark theme's light text printed near-invisible, and the
+     whole shell (header, saved-report list, buttons) printed around the report
+     inside a one-screen, overflow-clipped box. The !important is load-bearing:
+     index.html's unlayered html/body/#root rules beat every layered rule. */
   @media print {
     @page { margin: 12mm; }
+    html, body, #root, .app-container, .bifrost-pane-slot, .bifrost-reports-pane, .bifrost-reports-pane__main {
+      height: auto !important;
+      overflow: visible !important;
+      display: block !important;
+      background: #fff !important;
+      color: #000 !important;
+      padding: 0 !important;
+    }
+    .bifrost-pane-slot[hidden], .bifrost-header, .bifrost-pane-sidebar, .bifrost-report-actions,
+    .bifrost-report button, .bifrost-error-banner { display: none !important; }
+    .bifrost-report, .bifrost-report * { color: #000 !important; background: transparent !important; }
+    .bifrost-report th, .bifrost-report td { border-bottom: 1px solid #999 !important; }
     .bifrost-report thead { display: table-header-group; }
     .bifrost-report tbody tr { page-break-inside: avoid; break-inside: avoid; }
     .bifrost-report footer { page-break-inside: avoid; break-inside: avoid; }

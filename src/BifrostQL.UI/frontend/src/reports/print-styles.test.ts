@@ -1,12 +1,46 @@
 import { describe, expect, it } from 'vitest';
+import appCss from '../app.css?raw';
 
-// Kept in sync with app.css so the print contract is explicit and reviewable.
-const reportPrintCss = '@media print { .bifrost-report thead { display: table-header-group; } .bifrost-report tbody tr { page-break-inside: avoid; break-inside: avoid; } }';
+/**
+ * The report's print contract, read from the shipped stylesheet. This test used
+ * to assert a string literal it declared itself ("kept in sync with app.css"),
+ * so it passed whatever app.css said, and print was broken unseen: the dark
+ * theme's light text printed near-invisible on paper and the whole shell
+ * printed around a one-screen clipped report. The browser half (what actually
+ * paints in print media) is pinned by the Desktop UI E2E saved-objects spec.
+ */
+function printBlock(css: string): string {
+  const start = css.indexOf('@media print');
+  expect(start).toBeGreaterThan(-1);
+  let depth = 0;
+  for (let i = css.indexOf('{', start); i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}' && --depth === 0) return css.slice(start, i + 1).replace(/\/\*[\s\S]*?\*\//g, '');
+  }
+  throw new Error('unterminated @media print block');
+}
+
+const print = printBlock(appCss);
+const rule = (selector: string) => {
+  const match = new RegExp(`(^|[},])\\s*[^{}]*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^{}]*\\{([^}]*)\\}`).exec(print);
+  return match?.[2] ?? '';
+};
 
 describe('report print styles', () => {
-  it('keeps headers repeating and group boundaries intact in print media', () => {
-    expect(reportPrintCss).toContain('@media print');
-    expect(reportPrintCss).toContain('thead { display: table-header-group; }');
-    expect(reportPrintCss).toContain('page-break-inside: avoid');
+  it('keeps headers repeating and group boundaries intact', () => {
+    expect(rule('.bifrost-report thead')).toContain('display: table-header-group');
+    expect(rule('.bifrost-report tbody tr')).toContain('break-inside: avoid');
+  });
+
+  it('prints the report in black on white, without the shell around it', () => {
+    expect(rule('.bifrost-report *')).toMatch(/color: #000 !important/);
+    expect(rule('.bifrost-header')).toMatch(/display: none !important/);
+    expect(rule('.bifrost-pane-sidebar')).toMatch(/display: none !important/);
+  });
+
+  it('lets a long report run onto later pages instead of one clipped screen', () => {
+    const shell = rule('.app-container');
+    expect(shell).toMatch(/height: auto !important/);
+    expect(shell).toMatch(/overflow: visible !important/);
   });
 });

@@ -127,6 +127,24 @@ export async function deleteRow(page: Page, rowIndex = 0): Promise<void> {
   await expect(confirm).not.toBeVisible({ timeout: 10_000 });
 }
 
+/**
+ * Runs SQL against the bound database through the loopback HTTP bridge
+ * (`--enable-http-bridge`, global-setup) and returns the rows keyed by column
+ * name. Specs use it to check what a UI write actually stored, independent of
+ * how the grid renders it.
+ */
+export async function sqlRows(page: Page, sql: string): Promise<Record<string, unknown>[]> {
+  const response = await page.request.post('/_bridge/exec-sql', {
+    headers: { 'X-Bifrost-Bridge': '1', 'Content-Type': 'application/json' },
+    data: { sql },
+  });
+  expect(response.ok(), `exec-sql ${sql}: ${response.status()} ${await response.text()}`).toBe(true);
+  const { result } = await response.json() as {
+    result: { columns: { name: string }[]; rows: unknown[][] };
+  };
+  return result.rows.map((row) => Object.fromEntries(result.columns.map((c, i) => [c.name, row[i]])));
+}
+
 /** Pick an option from a Radix select trigger by visible-text pattern. */
 export async function selectOption(page: Page, trigger: Locator, optionPattern: RegExp): Promise<void> {
   await trigger.click();

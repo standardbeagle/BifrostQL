@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Column } from './types/schema';
@@ -1011,6 +1011,45 @@ describe('DataEditDialog money field', () => {
     fireEvent.change(total, { target: { value: '1400.5' } });
     fireEvent.blur(total);
     expect(total.value).toBe('1,400.50');
+  });
+
+  // UI-001: Tab into the field selects its text, and swapping in the stored
+  // value collapsed that selection to a caret at the end, so typing 600 over
+  // 1,341.00 sent 1341.0000600 (SQL Server stored 1341.0001).
+  it('typing over a tabbed-into money field replaces the value', async () => {
+    const table = {
+      name: 'orders', graphQlName: 'orders', label: 'Order', labelColumn: 'order_id',
+      primaryKeys: ['order_id'], singleJoins: [], multiJoins: [],
+      columns: [column('order_id', { isPrimaryKey: true }), column('total', { paramType: 'Decimal', dbType: 'money' })],
+    };
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    fetcherQuery.mockReset();
+    fetcherQuery.mockImplementation(async (q: string) =>
+      String(q).includes('GetSingleEdit') ? { value: { data: [{ order_id: '1', total: '1341.0000' }] } } : 1);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="orders" editId="1" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+    const total = await waitFor(() => {
+      const input = screen.getAllByTestId('mock-input').find((i) => i.id === 'total');
+      if (!input) throw new Error('total input not rendered');
+      return input as HTMLInputElement;
+    });
+    await waitFor(() => expect(total.value).toBe('1,341.00'));
+    // What a browser does on Tab: select the whole text, then focus.
+    total.setSelectionRange(0, total.value.length);
+    act(() => total.focus());
+    expect(total.value).toBe('1341.0000');
+    // Typing replaces the selection (a caret at the end appends instead).
+    const typed = total.value.slice(0, total.selectionStart!) + '600' + total.value.slice(total.selectionEnd!);
+    fireEvent.change(total, { target: { value: typed } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fetcherQuery.mock.calls.some(([q]) => String(q).includes('updateSingle'))).toBe(true));
+    const call = fetcherQuery.mock.calls.find(([q]) => String(q).includes('updateSingle'))!;
+    expect((call[1] as { detail: Record<string, unknown> }).detail.total).toBe('600');
   });
 });
 

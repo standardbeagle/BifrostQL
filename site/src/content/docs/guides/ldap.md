@@ -275,7 +275,7 @@ After a successful upgrade, the session reads and writes through the confidentia
 
 ### Exposure posture
 
-Both listeners bind `BindAddress`, which defaults to `IPAddress.Loopback` (`127.0.0.1`). A BifrostQL front door is never published to every network on the host merely by being registered. Because loopback accepts only local connections, remote clients such as Grafana on another host cannot connect until you explicitly widen `BindAddress`.
+Both listeners bind `BindAddress`, which defaults to `IPAddress.Loopback` (`127.0.0.1`). A BifrostQL front door is never published to every network on the host merely by being registered. Because loopback accepts only local connections, remote clients such as Grafana on another host cannot connect until you explicitly widen `BindAddress`. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside both listeners.
 
 Bind to a specific private interface address where possible rather than `IPAddress.Any`, pair it with LDAPS or StartTLS (`TlsCertificatePath` / `ServerCertificate`), and restrict the port with host or network firewall rules:
 

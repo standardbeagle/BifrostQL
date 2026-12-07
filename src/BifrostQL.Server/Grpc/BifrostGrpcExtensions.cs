@@ -68,7 +68,7 @@ namespace BifrostQL.Server.Grpc
             services.AddTransient<IStartupFilter, GrpcListenerIsolation.StartupFilter>();
             // The code-declared gRPC listener below makes Kestrel drop the hosting URLs; carry them
             // over so adding the adapter never unbinds the host's own HTTP port.
-            services.AddTransient<IStartupFilter, GrpcHostUrlCarryOver>();
+            ProtocolHostUrlCarryOver.AddTo(services);
 
             // Adapter lifecycle via the shared adapter/hosted-service pattern.
             services.TryAddSingleton<GrpcWireAdapter>();

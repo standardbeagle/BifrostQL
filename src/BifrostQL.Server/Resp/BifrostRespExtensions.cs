@@ -89,6 +89,11 @@ namespace BifrostQL.Server.Resp
                 return new ProtocolAdapterHostedService(sp.GetRequiredService<RespWireAdapter>());
             });
 
+            // The code-declared listener below makes Kestrel drop the hosting URLs (UseUrls,
+            // ASPNETCORE_URLS, --urls); carry them over so adding the adapter never unbinds the
+            // host's own HTTP port.
+            ProtocolHostUrlCarryOver.AddTo(services);
+
             // Bind the listener; the handler speaks RESP on the (optionally TLS-terminated) socket.
             //
             // Bound to RespWireOptions.BindAddress, which DEFAULTS TO LOOPBACK. This was

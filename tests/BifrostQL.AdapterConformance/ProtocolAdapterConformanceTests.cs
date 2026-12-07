@@ -9,6 +9,9 @@ using BifrostQL.Sqlite;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -1486,6 +1489,94 @@ namespace BifrostQL.AdapterConformance
             probe.OverCapPeerCompletedTlsHandshake.Should().BeFalse(
                 "the refusal must precede the handshake: a peer that completes one has already "
                 + "spent the resource the cap exists to bound, whatever the listener answers after");
+        }
+
+        // ---- (h) the host's own URLs still bind beside the adapter's listener ----
+        //
+        // Opt-in, same shape as AdapterSupportsTlsAdmissionProbe: an adapter that declares its own
+        // Kestrel listener in code (KestrelServerOptions.Listen) sets
+        // AdapterDeclaresItsOwnListener = true and implements AddAdapterOnPort. Kestrel treats any
+        // code-declared endpoint as replacing the hosting URLs (UseUrls, ASPNETCORE_URLS, --urls:
+        // "Overriding address(es)"), so an adapter that forgets ProtocolHostUrlCarryOver unbinds
+        // the host's HTTP port, its GraphQL endpoint with it. Three of the four raw-socket adapters
+        // shipped that way. HTTP front doors riding the host's pipeline inherit the default.
+
+        /// <summary>
+        /// Whether this adapter binds a Kestrel listener of its own (declared in code). Default false.
+        /// </summary>
+        protected virtual bool AdapterDeclaresItsOwnListener => false;
+
+        /// <summary>
+        /// Registers this adapter, with everything it needs to start, listening on
+        /// <paramref name="port"/> (loopback). Required when <see cref="AdapterDeclaresItsOwnListener"/>
+        /// is true. The host it lands in binds its HTTP port through <c>UseUrls</c> and registers
+        /// nothing else.
+        /// </summary>
+        protected virtual void AddAdapterOnPort(IServiceCollection services, int port)
+            => throw new NotSupportedException(
+                $"{GetType().Name} sets {nameof(AdapterDeclaresItsOwnListener)} but does not override {nameof(AddAdapterOnPort)}.");
+
+        [Fact]
+        public async Task HostingUrls_StillBind_BesideTheAdaptersListener()
+        {
+            if (!AdapterDeclaresItsOwnListener) return;
+
+            // Real Kestrel sockets: TestServer has no hosting URLs to drop. The adapter's port is
+            // probed (a lost probe-then-bind race is retried); the host's asks for port 0 and is
+            // read back from what Kestrel bound.
+            for (var attempt = 1; ; attempt++)
+            {
+                var adapterPort = ProbeLoopbackPort();
+                var host = new HostBuilder().ConfigureWebHost(web =>
+                {
+                    web.UseKestrel();
+                    web.UseUrls("http://127.0.0.1:0");
+                    web.ConfigureServices(services => AddAdapterOnPort(services, adapterPort));
+                    // Stands in for UseBifrostQL(): the host's own HTTP pipeline.
+                    web.Configure(app => app.Run(async http =>
+                    {
+                        if (http.Request.Path == "/graphql")
+                            await http.Response.WriteAsync("graphql-served");
+                        else
+                            http.Response.StatusCode = StatusCodes.Status404NotFound;
+                    }));
+                }).Build();
+                try
+                {
+                    await host.StartAsync();
+                }
+                catch (IOException) when (attempt < 5)
+                {
+                    host.Dispose();
+                    continue;
+                }
+
+                using (host)
+                {
+                    var bound = host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
+                        .Addresses.Select(a => BindingAddress.Parse(a).Port).ToList();
+                    bound.Should().Contain(adapterPort, "the adapter's own listener binds");
+                    var hostPort = bound.Where(p => p != adapterPort).Should().ContainSingle(
+                        "the hosting URL must bind beside the adapter's code-declared listener; without "
+                        + "ProtocolHostUrlCarryOver Kestrel drops it (\"Overriding address(es)\") and the "
+                        + "host's GraphQL endpoint goes with it").Which;
+
+                    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                    var response = await http.GetAsync($"http://127.0.0.1:{hostPort}/graphql");
+                    response.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+                    (await response.Content.ReadAsStringAsync()).Should().Be("graphql-served");
+                    await host.StopAsync();
+                }
+                return;
+            }
+        }
+
+        private static int ProbeLoopbackPort()
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            try { return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port; }
+            finally { listener.Stop(); }
         }
 
         // ---- (g) continuation-token integrity (adapters with a paged read) -----

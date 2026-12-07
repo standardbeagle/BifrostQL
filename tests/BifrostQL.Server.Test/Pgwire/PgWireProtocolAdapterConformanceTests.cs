@@ -96,6 +96,21 @@ namespace BifrostQL.Server.Test.Pgwire
         // SSLRequest/GSSENCRequest ping-pong and the handshake it leads to are exactly the work an
         // unadmitted peer would otherwise force for free.
 
+        // The host's own URLs still bind beside this adapter's code-declared listener (kit fact
+        // HostingUrls_StillBind_BesideTheAdaptersListener; ProtocolHostUrlCarryOver).
+        protected override bool AdapterDeclaresItsOwnListener => true;
+
+        protected override void AddAdapterOnPort(IServiceCollection services, int port)
+        {
+            services.AddSingleton<IPgCredentialStore>(new PgConformanceCredentialStore());
+            services.AddSingleton<IBifrostAuthContextFactory>(BifrostAuthContextFactory.Instance);
+            services.AddBifrostPgwire(o =>
+            {
+                o.Port = port;
+                o.ServerCertificate = ProtocolTlsAdmissionHarness.SelfSigned();
+            });
+        }
+
         protected override bool AdapterSupportsTlsAdmissionProbe => true;
 
         protected override async Task<TlsAdmissionProbe> ProbeTlsAdmissionAsync()

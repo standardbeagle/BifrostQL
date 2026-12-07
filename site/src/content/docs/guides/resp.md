@@ -46,6 +46,8 @@ builder.Services.AddBifrostResp(o =>
 builder.Services.AddSingleton<IRespCredentialStore, MyCredentialStore>();
 ```
 
+The RESP port is a listener of its own. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside it.
+
 `RespWireOptions` (also listed in the [Host Options Reference](/BifrostQL/reference/host-options/#respwireoptions)):
 
 | Option | Default | Meaning |

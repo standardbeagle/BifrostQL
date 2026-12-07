@@ -44,7 +44,7 @@ builder.Services.AddSingleton<IPgCredentialStore, MyCredentialStore>();
 By default, `BindAddress` is `IPAddress.Loopback` (`127.0.0.1`), so only local clients
 can reach the port. Set `o.BindAddress = IPAddress.Any;` (or a specific interface
 address) to accept remote clients such as Grafana or Metabase running on another host
-or inside Docker. See [Authentication and identity mapping](#authentication-and-identity-mapping)
+or inside Docker. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside it. See [Authentication and identity mapping](#authentication-and-identity-mapping)
 for a complete `MyCredentialStore` and `LoadServerCertificate` implementation.
 
 `PgWireOptions`:

@@ -64,6 +64,11 @@ namespace BifrostQL.Server.Pgwire
                 return new ProtocolAdapterHostedService(sp.GetRequiredService<PgWireAdapter>());
             });
 
+            // The code-declared listener below makes Kestrel drop the hosting URLs (UseUrls,
+            // ASPNETCORE_URLS, --urls); carry them over so adding the adapter never unbinds the
+            // host's own HTTP port.
+            ProtocolHostUrlCarryOver.AddTo(services);
+
             // Bind a plain-TCP listener; the handler answers SSLRequest and upgrades to
             // TLS itself (STARTTLS-style), which Kestrel HTTPS cannot express.
             //

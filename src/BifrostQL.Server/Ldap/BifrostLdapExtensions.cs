@@ -112,6 +112,11 @@ namespace BifrostQL.Server.Ldap
                 return new ProtocolAdapterHostedService(sp.GetRequiredService<LdapWireAdapter>());
             });
 
+            // The code-declared listener below makes Kestrel drop the hosting URLs (UseUrls,
+            // ASPNETCORE_URLS, --urls); carry them over so adding the adapter never unbinds the
+            // host's own HTTP port.
+            ProtocolHostUrlCarryOver.AddTo(services);
+
             // Bind a plain-TCP listener; the handler speaks LDAP/BER directly on the raw socket. The
             // bind address is the declared exposure posture — loopback unless the host widened it
             // explicitly — never an ambient wildcard (AGENTS.md "Listener exposure posture").

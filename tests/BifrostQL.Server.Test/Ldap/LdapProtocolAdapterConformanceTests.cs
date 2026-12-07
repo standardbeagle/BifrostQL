@@ -469,6 +469,23 @@ namespace BifrostQL.Server.Test.Ldap
         // slot must be taken ahead of it. Both LDAP listeners share ONE counter (MaxConnections is
         // this front door's total), so a cap of one is filled by whichever port the peer reaches.
 
+        // The host's own URLs still bind beside this adapter's code-declared listener (kit fact
+        // HostingUrls_StillBind_BesideTheAdaptersListener; ProtocolHostUrlCarryOver).
+        protected override bool AdapterDeclaresItsOwnListener => true;
+
+        protected override void AddAdapterOnPort(IServiceCollection services, int port)
+        {
+            services.AddSingleton<ILdapCredentialStore, LdapTestIdentity.Store>();
+            services.AddSingleton<ILdapPasswordHasher, LdapTestIdentity.Hasher>();
+            services.AddSingleton<IBifrostAuthContextFactory, LdapTestIdentity.Factory>();
+            services.AddBifrostLdap(o =>
+            {
+                o.Port = port;
+                o.ServerCertificate = ProtocolTlsAdmissionHarness.SelfSigned();
+                o.PagedResultsCookieSecret = "conformance-host-url-secret";
+            });
+        }
+
         protected override bool AdapterSupportsTlsAdmissionProbe => true;
 
         protected override async Task<TlsAdmissionProbe> ProbeTlsAdmissionAsync()

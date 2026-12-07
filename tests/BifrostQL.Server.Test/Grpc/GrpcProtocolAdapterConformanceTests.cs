@@ -81,6 +81,23 @@ namespace BifrostQL.Server.Test.Grpc
         // gRPC has a genuine INSERT verb (unlike the key-addressed RESP wire), so the insert facts run.
         protected override bool AdapterSupportsInserts => true;
 
+        // The host's own URLs still bind beside this adapter's code-declared listener (kit fact
+        // HostingUrls_StillBind_BesideTheAdaptersListener; ProtocolHostUrlCarryOver).
+        protected override bool AdapterDeclaresItsOwnListener => true;
+
+        protected override void AddAdapterOnPort(IServiceCollection services, int port)
+        {
+            // The base fixture's real executors: the adapter builds its contract from the model at start.
+            services.AddSingleton(Host.Services.GetRequiredService<IQueryIntentExecutor>());
+            services.AddSingleton(Host.Services.GetRequiredService<IMutationIntentExecutor>());
+            services.AddSingleton<IBifrostAuthContextFactory, HeaderTestAuthContextFactory>();
+            services.AddBifrostGrpc(o =>
+            {
+                o.Port = port;
+                o.Endpoint = EndpointPath;
+            });
+        }
+
         protected override bool AdapterSupportsOperationIdRefusal => true;
 
         // The ledger needs the same grpc-write opt-in so the refusal is reached at the mutation

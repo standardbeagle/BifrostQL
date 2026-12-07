@@ -375,6 +375,21 @@ namespace BifrostQL.Server.Test.Resp
         // A REAL Kestrel listener with a real certificate: the ordering under test is the
         // connection-middleware registration order, which no in-process harness can observe.
 
+        // The host's own URLs still bind beside this adapter's code-declared listener (kit fact
+        // HostingUrls_StillBind_BesideTheAdaptersListener; ProtocolHostUrlCarryOver).
+        protected override bool AdapterDeclaresItsOwnListener => true;
+
+        protected override void AddAdapterOnPort(IServiceCollection services, int port)
+        {
+            services.AddSingleton<IRespCredentialStore>(new FakeRespCredentialStore());
+            services.AddSingleton<IBifrostAuthContextFactory>(BifrostAuthContextFactory.Instance);
+            services.AddBifrostResp(o =>
+            {
+                o.Port = port;
+                o.ServerCertificate = ProtocolTlsAdmissionHarness.SelfSigned();
+            });
+        }
+
         protected override bool AdapterSupportsTlsAdmissionProbe => true;
 
         protected override async Task<TlsAdmissionProbe> ProbeTlsAdmissionAsync()

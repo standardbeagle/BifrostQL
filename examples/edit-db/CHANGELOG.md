@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Grid cells format through one compiled formatter per column (`columnFormatter`): no `Intl.NumberFormat` built per number/percent cell, no `toLocaleString` per `DateTime` cell. Number cells go from ~273 to ~7 µs each.
 
 ### Fixed
+- A relationship to a view (or any table) with no primary key selects the relationship's own columns, never a guessed `id`; the grid of a table joined to a PK-less view used to fail with "Cannot query field 'id'". One pair of helpers (`joinKeyColumns`, `joinLabelColumn`) replaces the four `?? 'id'` fallbacks.
+- The schema error screen offers Retry, which re-reads the schema, and no longer blames the connection string.
 - The edit dialog shows a server refusal under the field it names (`extensions.columns`), as well as in the banner, which is now announced (`role="alert"`). Editing the field clears it.
 - **A column is named by its `label` metadata.** The grid header, filter picker and edit form use the column's `label` (`dbo.SalesOrder.OrderDate { label: Ordered }` heads the column "Ordered"), through `@bifrostql/react`'s `columnLabel`; a column without one keeps its humanized name.
 - **A foreign-key cell shows its row when the linked table is labelled by its own key** (`dbo.SalesOrder { label: OrderId }`): the grid selects the key once and no `label` alias, and the cell read only the alias, so it was blank.

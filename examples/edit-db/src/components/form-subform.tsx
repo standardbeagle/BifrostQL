@@ -58,7 +58,8 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
   const fields = useMemo(() => child.columns.map((c) => {
     assertGraphQlName(c.name, 'form subform field');
     const fk = fkByColumn.get(c.name);
-    return fk ? `${c.name} ${singleJoinSelection(fk.join, fk.table)}` : c.name;
+    const selection = fk ? singleJoinSelection(fk.join, fk.table) : null;
+    return selection ? `${c.name} ${selection}` : c.name;
   }), [child, fkByColumn]);
   const cellText = (r: Record<string, unknown>, c: Table['columns'][number]) => {
     const fk = fkByColumn.get(c.name);

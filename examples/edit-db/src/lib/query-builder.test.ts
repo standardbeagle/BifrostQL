@@ -1049,6 +1049,68 @@ describe('buildQuery', () => {
         expect(q).toContain('tags(limit: 11) { total data { id } }');
     });
 
+    // UI-006: IoT Sensors' sensors table links to the PK-less view
+    // sensor_reading_stats. A guessed `id` key failed the whole grid query with
+    // "Cannot query field 'id' on type 'sensor_reading_stats'".
+    it('selects a PK-less multi-join destination by its relationship columns, never a guessed id', () => {
+        const stats = makeTable({
+            name: 'sensor_reading_stats',
+            graphQlName: 'sensor_reading_stats',
+            labelColumn: 'sensor_label',
+            primaryKeys: [],
+            columns: [
+                makeColumn({ name: 'sensor_id', paramType: 'Int' }),
+                makeColumn({ name: 'sensor_label', paramType: 'String' }),
+            ],
+        });
+        const sensors = makeTable({
+            ...table,
+            name: 'sensors',
+            graphQlName: 'sensors',
+            multiJoins: [{ name: 'sensor_reading_stats', sourceColumnNames: ['sensor_id'], destinationTable: 'sensor_reading_stats', destinationColumnNames: ['sensor_id'] }],
+        });
+        const q = buildQuery(sensors, makeSchema([sensors, stats]), '', [])!;
+        expect(q).toContain('sensor_reading_stats(limit: 11) { total data { sensor_id sensor_label } }');
+        expect(q).not.toMatch(/sensor_reading_stats\([^)]*\) \{[^}]*\bid\b/);
+    });
+
+    it('selects a PK-less single-join destination by its relationship columns', () => {
+        const stats = makeTable({
+            name: 'device_stats',
+            graphQlName: 'device_stats',
+            labelColumn: 'device_label',
+            primaryKeys: [],
+            columns: [
+                makeColumn({ name: 'device_code', paramType: 'String' }),
+                makeColumn({ name: 'device_label', paramType: 'String' }),
+            ],
+        });
+        const readings = makeTable({
+            name: 'readings',
+            graphQlName: 'readings',
+            primaryKeys: ['reading_id'],
+            columns: [
+                makeColumn({ name: 'reading_id', paramType: 'Int!', isPrimaryKey: true }),
+                makeColumn({ name: 'device_code', paramType: 'String' }),
+            ],
+            singleJoins: [{ name: 'device_stats', sourceColumnNames: ['device_code'], destinationTable: 'device_stats', destinationColumnNames: ['device_code'] }],
+        });
+        const q = buildQuery(readings, makeSchema([readings, stats]), '', [])!;
+        expect(q).toContain('device_code device_stats { id: device_code label: device_label }');
+    });
+
+    it('labels a join to a table the schema does not list by its key, not a guessed id', () => {
+        const orders = makeTable({
+            name: 'orders',
+            graphQlName: 'orders',
+            primaryKeys: ['order_id'],
+            columns: [makeColumn({ name: 'order_id', paramType: 'Int!', isPrimaryKey: true })],
+            multiJoins: [{ name: 'hidden_lines', sourceColumnNames: ['order_id'], destinationTable: 'hidden_lines', destinationColumnNames: ['order_ref'] }],
+        });
+        const q = buildQuery(orders, makeSchema([orders]), '', [])!;
+        expect(q).toContain('hidden_lines(limit: 11) { total data { order_ref } }');
+    });
+
     it('handles table with no columns', () => {
         const emptyTable = makeTable({ columns: [] });
         const q = buildQuery(emptyTable, makeSchema([emptyTable]), '', []);

@@ -81,7 +81,8 @@ function getFkMeta<TData extends RowData, TValue>(column: Column<DataTableFeatur
     } | undefined;
     if (meta?.joinTable) return {
         joinTable: meta.joinTable,
-        joinLabelColumn: meta.joinLabelColumn ?? 'id',
+        // No guessed 'id': an empty name makes the FK lookups refuse to build a query.
+        joinLabelColumn: meta.joinLabelColumn ?? '',
         joinFkColumn: meta.joinFkColumn ?? null,
         isSelfReference: meta.isSelfReference === true,
         tuple: meta.fkSourceColumns && meta.fkDestinationColumns

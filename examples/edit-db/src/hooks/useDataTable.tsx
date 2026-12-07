@@ -32,9 +32,10 @@ import {
     resolveDrillDown,
     unwrapDrillDownPage,
     canFlatFilterDrill,
+    joinLabelColumn as joinLabelColumnOf,
 } from "../lib/query-builder";
 import { rowIdOf, encodeRouteParts } from "../lib/row-id";
-import { joinedRowLabel, labelColumnOf, ownRowLabel, hasOwnLabel } from "../lib/row-label";
+import { joinedRowLabel, ownRowLabel, hasOwnLabel } from "../lib/row-label";
 import { isComposite, fkDestinationColumnFor } from "../lib/fk";
 import { exportAllRows, type ExportRunner } from "../lib/export";
 import { buildGridGroupingRequest, buildGridGroupMemberRequest, DEFAULT_GROUPING_SORT, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, groupingColumnFromUrl, groupingSumColumnFromUrl, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from "../lib/grid-grouping";
@@ -158,7 +159,7 @@ function buildJoinColumn(
     onOpenColumn?: (panel: DrillFrame) => void,
 ): ColumnDef<DataTableFeatures, RowData, unknown> {
     const joinSchema = schema.findTable(anchorJoin.destinationTable);
-    const joinLabelColumn = (joinSchema && labelColumnOf(joinSchema)) || 'id';
+    const joinLabelColumn = joinLabelColumnOf(schema, anchorJoin);
     const composite = isComposite(anchorJoin);
     // The destination column this FK column points at. A composite FK has no
     // single one: a single-column dropdown would filter on that column alone,
@@ -262,8 +263,7 @@ function buildScalarColumn(
     if (memberJoin) {
         // Secondary composite-FK column — value renders as a scalar but the
         // header should advertise the FK relation so users can hover for context.
-        const joinSchema = schema.findTable(memberJoin.destinationTable);
-        const joinLabelColumn = (joinSchema && labelColumnOf(joinSchema)) || 'id';
+        const joinLabelColumn = joinLabelColumnOf(schema, memberJoin);
         const isSelfReference = memberJoin.destinationTable === table.name;
         return {
             id: c.name,
@@ -364,7 +364,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
     const multiJoinColumns: ColumnDef<DataTableFeatures, RowData, unknown>[] = table.multiJoins
         .map((j: Join): ColumnDef<DataTableFeatures, RowData, unknown> => {
             const joinTable = schema.findTable(j.destinationTable);
-            const labelCol = (joinTable && labelColumnOf(joinTable)) || 'id';
+            const labelCol = joinLabelColumnOf(schema, j);
             // Self-referential multi-join (e.g. child categories pointing back
             // at the same categories table) — prefix with "Child" so the user
             // can tell it apart from the "Parent" single-join column.
@@ -386,7 +386,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
                     if (count === 0) {
                         return <span className="text-muted-foreground">—</span>;
                     }
-                    const titles = children.slice(0, 10).map(c => String(c[labelCol] ?? '')).filter(Boolean);
+                    const titles = children.slice(0, 10).map(c => String((labelCol && c[labelCol]) ?? '')).filter(Boolean);
                     const joinLabel = joinTable?.label ?? j.destinationTable;
                     return (
                         <span className="group/fk inline-flex items-center gap-1">

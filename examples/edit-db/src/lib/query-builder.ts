@@ -681,6 +681,28 @@ export function buildRowsByPkQuery(
 }
 
 /**
+ * The columns a joined row is identified by: the destination's primary key, or
+ * for a PK-less destination (a view) the relationship's own destination columns,
+ * which exist on it by construction. Never a guessed `id`: selecting a column the
+ * destination doesn't have fails the whole grid query ("Cannot query field 'id'
+ * on type 'sensor_reading_stats'").
+ */
+export function joinKeyColumns(schema: Pick<SchemaContextValue, 'findTable'>, join: Join): string[] {
+    const pks = schema.findTable(join.destinationTable)?.primaryKeys ?? [];
+    return pks.length > 0 ? [...pks] : [...(join.destinationColumnNames ?? [])];
+}
+
+/**
+ * The column a joined row is labelled by: the destination's server-picked
+ * `labelColumn`, else its first key column ({@link joinKeyColumns}). Undefined
+ * only when neither is known, and then callers select no label at all.
+ */
+export function joinLabelColumn(schema: Pick<SchemaContextValue, 'findTable'>, join: Join): string | undefined {
+    const destination = schema.findTable(join.destinationTable);
+    return (destination && labelColumnOf(destination)) || joinKeyColumns(schema, join).at(0);
+}
+
+/**
  * Grid multi-join cells only show a count badge and a preview list of up to 10
  * labels. Capping the nested fetch at 11 rows (10 preview + 1 to prove "more")
  * and reading the real count from the paged `total` avoids pulling every child
@@ -692,16 +714,15 @@ const MULTIJOIN_PREVIEW_LIMIT = 11;
 function buildMultiJoinFields(schema: SchemaContextValue, multiJoins: Join[]): string {
     return multiJoins
         .map((j) => {
-            const joinSchema = schema.findTable(j.destinationTable);
-            const labelCol = (joinSchema && labelColumnOf(joinSchema)) || 'id';
-            const destPks = joinSchema?.primaryKeys?.length ? joinSchema.primaryKeys : ['id'];
-            const fields = [...destPks];
+            const labelCol = joinLabelColumn(schema, j);
+            const fields = joinKeyColumns(schema, j);
             if (labelCol && !fields.includes(labelCol)) fields.push(labelCol);
             // Multi-joins return a paged type (`<table>_paged`), so the row
             // selection must live under `data {}` — selecting fields directly
             // fails server validation (FIELDS_ON_CORRECT_TYPE). `total` carries
             // the true count so the badge stays correct despite the row cap.
-            return `${j.fieldName ?? j.destinationTable}(limit: ${MULTIJOIN_PREVIEW_LIMIT}) { total data { ${fields.join(' ')} } }`;
+            const rows = fields.length > 0 ? ` data { ${fields.join(' ')} }` : '';
+            return `${j.fieldName ?? j.destinationTable}(limit: ${MULTIJOIN_PREVIEW_LIMIT}) { total${rows} }`;
         })
         .join(' ');
 }
@@ -746,14 +767,14 @@ function buildDataColumns(table: Table, schema: SchemaContextValue, tableSchema:
         .map((x: Column): ColumnWithJoin => {
             const joinTable = tableSchema.singleJoins.find((j: Join) => j.sourceColumnNames?.[0] === x.name);
             if (!joinTable) return x;
-            const joinSchema = schema.findTable(joinTable.destinationTable);
-            const labelColumn = (joinSchema && labelColumnOf(joinSchema)) || "id";
-            return {...x, joinTable, joinLabelColumn: labelColumn};
+            return {...x, joinTable, joinLabelColumn: joinLabelColumn(schema, joinTable)};
         })
         .map((x: ColumnWithJoin) => {
             if (x?.joinTable) {
                 emittedJoinSources.add(x.name);
-                return `${x.name} ${singleJoinSelection(x.joinTable, schema.findTable(x.joinTable.destinationTable))}`;
+                const selection = singleJoinSelection(x.joinTable, schema.findTable(x.joinTable.destinationTable));
+                // Nothing real to select on the destination: the scalar FK value alone.
+                return selection ? `${x.name} ${selection}` : x.name;
             }
             return x.name;
         })
@@ -768,11 +789,12 @@ function buildDataColumns(table: Table, schema: SchemaContextValue, tableSchema:
  * Every surface that shows a foreign key by its label (the grid, the form
  * runner's subforms) selects through here.
  */
-export function singleJoinSelection(join: Join, joinSchema: Table | undefined): string {
-    const destPks = joinSchema?.primaryKeys?.length
-        ? joinSchema.primaryKeys
-        : join.destinationColumnNames;
-    const labelCol = (joinSchema && labelColumnOf(joinSchema)) || 'id';
+export function singleJoinSelection(join: Join, joinSchema: Table | undefined): string | null {
+    const schema = { findTable: (name: string) => (name === join.destinationTable ? joinSchema : undefined) };
+    const destPks = joinKeyColumns(schema, join);
+    // Nothing real to select on the destination: the caller selects the FK value alone.
+    if (destPks.length === 0) return null;
+    const labelCol = joinLabelColumn(schema, join);
     const labelField = labelCol && !destPks.includes(labelCol)
         ? ` label: ${labelCol}`
         : '';

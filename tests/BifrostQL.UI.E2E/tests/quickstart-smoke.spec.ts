@@ -15,6 +15,9 @@ const SCHEMAS: { displayName: string; tables: string[] }[] = [
   { displayName: 'CRM', tables: ['deal_stages', 'companies', 'contacts', 'deals', 'activities', 'notes'] },
   { displayName: 'Classroom', tables: ['instructors', 'courses', 'students', 'enrollments', 'assignments', 'submissions'] },
   { displayName: 'Project Tracker', tables: ['workspaces', 'members', 'projects', 'sections', 'tasks', 'labels', 'task_labels', 'task_assignments'] },
+  // sensors links to the PK-less view sensor_reading_stats (UI-006: a guessed
+  // `id` key failed its grid query with "Cannot query field 'id'").
+  { displayName: 'IoT Sensors', tables: ['manufacturers', 'sensor_models', 'locations', 'sensors', 'sensor_readings', 'alerts'] },
 ];
 
 // Tables whose FK label column equals the PK — these regressed when a
@@ -25,6 +28,7 @@ const JOIN_REGRESSION = [
   { schema: 'Classroom', table: 'enrollments' },
   { schema: 'Project Tracker', table: 'labels' },
   { schema: 'Project Tracker', table: 'task_labels' },
+  { schema: 'IoT Sensors', table: 'sensors' },
 ];
 
 for (const schema of SCHEMAS) {

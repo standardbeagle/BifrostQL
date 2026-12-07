@@ -196,12 +196,14 @@ Because `app-theme` is declared after `editdb-theme`, its token values override 
 | Surface | `--ui-background`, `--ui-foreground` |
 | Card | `--ui-card`, `--ui-card-foreground` |
 | Popover | `--ui-popover`, `--ui-popover-foreground` |
-| Primary | `--ui-primary`, `--ui-primary-foreground` |
+| Primary | `--ui-primary`, `--ui-primary-foreground`, `--ui-primary-fill` |
 | Secondary | `--ui-secondary`, `--ui-secondary-foreground` |
 | Muted | `--ui-muted`, `--ui-muted-foreground` |
 | Accent | `--ui-accent`, `--ui-accent-foreground` |
-| Destructive | `--ui-destructive`, `--ui-destructive-foreground` |
+| Destructive | `--ui-destructive`, `--ui-destructive-foreground`, `--ui-destructive-fill` |
 | Controls | `--ui-border`, `--ui-input`, `--ui-ring` |
+
+`--ui-primary-fill` and `--ui-destructive-fill` paint the filled buttons, checkboxes and toggles that carry `--ui-*-foreground` text. They default to `--ui-primary` and `--ui-destructive`. If your brand colour is too light for white text (`#3b82f6` gives 3.5:1, under the 4.5:1 WCAG AA needs), keep it as `--ui-primary` for links, rings and accents, and set a darker shade of the same hue as the fill, such as `--ui-primary-fill: #2563eb` (4.9:1).
 
 ### Dark mode
 

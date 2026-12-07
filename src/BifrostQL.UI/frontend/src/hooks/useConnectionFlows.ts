@@ -68,6 +68,8 @@ export interface UseConnectionFlowsResult {
   setConnectionState: (state: ConnectionState) => void;
   errorMessage: string | null;
   setErrorMessage: (message: string | null) => void;
+  /** The saved server whose failed connect produced `errorMessage`, for a Retry; else null. */
+  retryVaultServer: string | null;
   connectionInfo: ConnectionInfo | null;
   recentConnections: ConnectionInfo[];
   vaultServers: VaultServer[];
@@ -162,6 +164,13 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
     restoreBinding(restored) ? 'connecting' : restored ? 'connected' : 'idle',
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // The saved server whose connect failed, with the message it failed with. Retry is
+  // offered only while that message is the one shown: any other message, or a dismiss,
+  // drops it without every flow having to clear it.
+  const [failedVaultConnect, setFailedVaultConnect] = useState<{ server: string; message: string } | null>(null);
+  const retryVaultServer = failedVaultConnect && failedVaultConnect.message === errorMessage
+    ? failedVaultConnect.server
+    : null;
   const [connectionInfo, setConnectionInfo] = useState<ConnectionInfo | null>(restored);
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(restored?.provider ?? null);
   const [recentConnections, setRecentConnections] = useState<ConnectionInfo[]>(() => loadRecentConnections());
@@ -367,7 +376,9 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
       setConnectionState('connected');
     } catch (err) {
       setConnectionState('error');
-      setErrorMessage(toUserFacingError(err, 'Connection failed'));
+      const message = toUserFacingError(err, 'Connection failed');
+      setErrorMessage(message);
+      setFailedVaultConnect({ server: name, message });
     }
   }, [enterEditor]);
 
@@ -499,6 +510,7 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
     setConnectionState,
     errorMessage,
     setErrorMessage,
+    retryVaultServer,
     connectionInfo,
     recentConnections,
     vaultServers,

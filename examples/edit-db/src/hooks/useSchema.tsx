@@ -108,12 +108,12 @@ export function filterAllowedTables(tables: Table[], allowed?: string[]): Table[
  * types) and applies the host's table allow-list.
  */
 function useSchemaLoader(): SchemaContextValue {
-    const { tables: dbTables, maxQueryRows, isLoading, error } = useDbSchema();
+    const { tables: dbTables, maxQueryRows, isLoading, error, refresh } = useDbSchema();
     const { tables: allowedTables } = useEditorConfig();
 
     return useMemo((): SchemaContextValue => {
         if (isLoading) return { loading: true, error: null, data: [], findTable: () => undefined };
-        if (error) return { loading: false, error: { message: error.message }, data: [], findTable: () => undefined };
+        if (error) return { loading: false, error: { message: error.message }, data: [], findTable: () => undefined, retry: refresh };
 
         // The wire shape is the one the editor always read; react's type is
         // stricter about nulls than the editor's optional fields.
@@ -139,7 +139,7 @@ function useSchemaLoader(): SchemaContextValue {
             tables.find((t: Table) => t.graphQlName === tableName);
 
         return { loading: false, error: null, data: tables, findTable, maxQueryRows };
-    }, [isLoading, error, dbTables, maxQueryRows, allowedTables]);
+    }, [isLoading, error, dbTables, maxQueryRows, allowedTables, refresh]);
 }
 
 function parseMetadata(metadata: MetadataItem[]): Record<string, string | TableMetadata['type']> {

@@ -541,6 +541,23 @@
     opacity: 1;
   }
 
+  .bifrost-error-banner__retry {
+    flex-shrink: 0;
+    background: transparent;
+    border: 1px solid #fca5a5;
+    border-radius: 6px;
+    color: #fecaca;
+    font: inherit;
+    font-size: 0.875rem;
+    padding: 0.25rem 0.75rem;
+    cursor: pointer;
+  }
+
+  .bifrost-error-banner__retry:hover,
+  .bifrost-error-banner__retry:focus-visible {
+    background: rgba(252, 165, 165, 0.15);
+  }
+
   /* Raw SQL console — CodeMirror editor stacked over per-statement result blocks. */
   .sql-console {
     display: flex;

@@ -269,6 +269,7 @@ export default function App() {
     setConnectionState,
     errorMessage,
     setErrorMessage,
+    retryVaultServer,
     connectionInfo,
     recentConnections,
     vaultServers,
@@ -396,6 +397,15 @@ export default function App() {
     <div className="bifrost-error-banner" role="alert">
       <span className="bifrost-error-banner__icon">!</span>
       <span className="bifrost-error-banner__message">{errorMessage}</span>
+      {retryVaultServer && (
+        <button
+          type="button"
+          className="bifrost-error-banner__retry"
+          onClick={() => { void handleConnectVaultServer(retryVaultServer); }}
+        >
+          Retry
+        </button>
+      )}
       <button
         className="bifrost-error-banner__dismiss"
         onClick={() => { setErrorMessage(null); setConnectionState('idle'); }}

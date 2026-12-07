@@ -15,8 +15,13 @@ namespace BifrostQL.UI.Web
     /// </summary>
     public static class VaultEndpoints
     {
-        public static void MapVaultEndpoints(this WebApplication app, ConnectionState state, ISshTunnel sshTunnel)
+        /// <param name="probe">Checks the database answers before it is bound
+        /// (<see cref="ConnectionProbe.Default"/> when null). Returns null when it does, else the
+        /// user-facing reason the connect fails with.</param>
+        public static void MapVaultEndpoints(this WebApplication app, ConnectionState state, ISshTunnel sshTunnel,
+            Func<ConnectionProbeTarget, CancellationToken, Task<string?>>? probe = null)
         {
+            probe ??= ConnectionProbe.Default;
             // GET /api/vault/servers — List saved servers (metadata only, no passwords)
             app.MapGet("/api/vault/servers", async () =>
             {
@@ -68,6 +73,11 @@ namespace BifrostQL.UI.Web
                     var server = match.Server;
                     attempted = server;
                     var connStr = VaultServerProvider.BuildConnectionString(server);
+                    // The TCP endpoint the probe dials. A SQL Server named instance (host\instance)
+                    // finds its port through the Browser service, so only the driver open checks it.
+                    string? dialHost = server.Provider.Equals("sqlite", StringComparison.OrdinalIgnoreCase)
+                        || server.Host.Contains('\\') ? null : server.Host;
+                    var dialPort = server.Port;
 
                     // Connecting without validating the server certificate is a posture the
                     // operator opted into per entry; say so every time it is exercised, naming
@@ -154,12 +164,32 @@ namespace BifrostQL.UI.Web
                             Database = dbName ?? server.Database
                         };
                         connStr = VaultServerProvider.BuildConnectionString(tunneled);
+                        dialHost = tunneled.Host;
+                        dialPort = tunneled.Port;
                     }
 
                     var provider = DbConnFactoryResolver.ParseProviderName(server.Provider);
+                    var candidate = new ActiveConnection(connStr, provider);
+                    // Reach the database BEFORE binding it: an unreachable server fails here in
+                    // seconds with the real reason, and the connection that was bound stays bound.
+                    var unreachable = await probe(new ConnectionProbeTarget(candidate, dialHost, dialPort), ct);
+                    if (unreachable is not null)
+                    {
+                        if (tunnelStarted)
+                            await sshTunnel.StopAsync();
+                        app.Services.GetRequiredService<ILogger<Program>>().LogWarning(
+                            "Vault connect to '{ServerName}' refused before binding: {Reason}",
+                            server.Name, BifrostQL.Server.Logging.LogText.Escape(unreachable));
+                        return Results.BadRequest(new
+                        {
+                            success = false,
+                            error = $"Could not connect to '{server.Name}': {unreachable}",
+                            retryable = true,
+                        });
+                    }
                     // Arbitrary vault DB — no bundled profile config, so only the synthesized
                     // raw default is offered. Clear any profiles left over from a prior connect.
-                    await state.ActivateAsync(app.Services, new ActiveConnection(connStr, provider), profileSchema: null, ct);
+                    await state.ActivateAsync(app.Services, candidate, profileSchema: null, ct);
                     // A tunnel left by an earlier SSH entry served the connection just
                     // replaced; nothing uses it once a non-SSH entry is bound.
                     if (server.Ssh is null)

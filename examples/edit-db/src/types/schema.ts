@@ -230,4 +230,6 @@ export interface SchemaContextValue {
    * schema loads; grouping sizes its window from it and refuses to run without it.
    */
   maxQueryRows?: number;
+  /** Read the schema again, e.g. after a failed load once the database is back. */
+  retry?: () => void;
 }

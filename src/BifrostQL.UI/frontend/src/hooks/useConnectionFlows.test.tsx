@@ -142,6 +142,37 @@ describe('useConnectionFlows vault session restore', () => {
     await waitFor(() => expect(result.current.connectionState).toBe('connected'));
   });
 
+  // UI-024: an unreachable saved server keeps the shell on the welcome screen
+  // with the server's reason and a Retry that reconnects the same entry.
+  it('offers Retry for a failed saved-server connect, and only while its message shows', async () => {
+    let fail = true;
+    const fetchMock = stubVaultConnect(() => Promise.resolve((fail
+      ? { ok: false, json: () => Promise.resolve({ success: false, error: "Could not connect to 'Offline': the connection to 127.0.0.1:51999 was refused.", retryable: true }) }
+      : { ok: true, json: () => Promise.resolve({ success: true, name: 'Offline', provider: 'sqlserver' }) }) as Response));
+    const enterEditor = vi.fn();
+    const { result } = renderHook(() =>
+      useConnectionFlows({ restored: null, enterEditor, onRestoreFailed: () => {} }));
+
+    await act(async () => { await result.current.handleConnectVaultServer('Offline'); });
+    expect(result.current.connectionState).toBe('error');
+    expect(result.current.errorMessage).toContain('127.0.0.1:51999 was refused');
+    expect(result.current.retryVaultServer).toBe('Offline');
+    expect(enterEditor).not.toHaveBeenCalled();
+
+    act(() => result.current.setErrorMessage('something else'));
+    expect(result.current.retryVaultServer).toBeNull();
+
+    await act(async () => { await result.current.handleConnectVaultServer('Offline'); });
+    expect(result.current.retryVaultServer).toBe('Offline');
+
+    fail = false;
+    await act(async () => { await result.current.handleConnectVaultServer(result.current.retryVaultServer!); });
+    expect(enterEditor).toHaveBeenCalledTimes(1);
+    expect(result.current.errorMessage).toBeNull();
+    expect(result.current.retryVaultServer).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/vault/connect'))).toHaveLength(3);
+  });
+
   it('surfaces a failed restore, clears the session and leaves the editor', async () => {
     stubVaultConnect(() => Promise.resolve({ ok: false, json: () => Promise.resolve({ success: false, error: 'password expired' }) } as Response));
     saveSession(restoredVault);

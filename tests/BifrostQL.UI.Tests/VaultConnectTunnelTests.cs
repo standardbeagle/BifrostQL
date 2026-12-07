@@ -43,7 +43,8 @@ public sealed class VaultConnectTunnelTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         _app = builder.Build();
-        _app.MapVaultEndpoints(_state, _tunnel);
+        // The databases here do not exist: the probe is the network boundary, substituted.
+        _app.MapVaultEndpoints(_state, _tunnel, (_, _) => Task.FromResult<string?>(null));
         await _app.StartAsync();
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }

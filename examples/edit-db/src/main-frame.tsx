@@ -80,8 +80,8 @@ function StartPage() {
 // Gate that checks schema loading state before rendering children.
 // Catches connection errors once here instead of showing duplicate
 // error panels in Header, TableList, DataPanel, and DataEdit.
-function SchemaGate({ children }: { children: React.ReactNode }) {
-    const { loading, error } = useSchema();
+export function SchemaGate({ children }: { children: React.ReactNode }) {
+    const { loading, error, retry } = useSchema();
 
     if (loading) {
         return (
@@ -101,8 +101,13 @@ function SchemaGate({ children }: { children: React.ReactNode }) {
                     <AlertDescription className="mt-2">
                         <p className="text-sm">{error.message}</p>
                         <p className="text-xs text-muted-foreground mt-2">
-                            Check your connection string and ensure the database server is running.
+                            Check that the database server is running and reachable, then retry.
                         </p>
+                        {retry && (
+                            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={retry}>
+                                Retry
+                            </Button>
+                        )}
                     </AlertDescription>
                 </Alert>
             </div>

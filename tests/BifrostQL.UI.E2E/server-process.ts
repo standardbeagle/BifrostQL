@@ -25,22 +25,48 @@ export interface ProcessInfo {
   args: string;
 }
 
-/** Lists live members of a process group. Empty when the group is gone. */
+/**
+ * Lists live members of a process group. Empty only when the group is gone.
+ *
+ * Two bounded ps calls, not one `ps -eo pid=,pgid=,args=`: on a shared runner
+ * the full args listing passed 3.5 MB (single command lines reach 110 KB), which
+ * overflowed execFileSync's 1 MiB maxBuffer. The resulting ENOBUFS was caught and
+ * read as "no members", so the teardown spec failed and global teardown declared
+ * live servers dead and leaked them. The pid/pgid table stays ~20 bytes per
+ * process; args are fetched only for the group's own members. A ps that cannot
+ * answer throws: "could not look" is never "gone".
+ */
 export function listGroupMembers(pgid: number): ProcessInfo[] {
-  let output: string;
-  try {
-    output = execFileSync('ps', ['-eo', 'pid=,pgid=,args='], { encoding: 'utf-8' });
-  } catch {
-    return [];
+  const table = runPs(['-eo', 'pid=,pgid=']);
+  const pids: number[] = [];
+  for (const line of table.split('\n')) {
+    const match = line.trim().match(/^(\d+)\s+(\d+)$/);
+    if (match && Number(match[2]) === pgid) pids.push(Number(match[1]));
   }
+  if (pids.length === 0) return [];
+
+  // ps exits 1 when none of the pids is alive any more (they exited between the
+  // two calls); that is an empty answer, not a failure.
+  const detail = runPs(['-o', 'pid=,pgid=,args=', '-p', pids.join(',')], { emptyOnExit1: true });
   const members: ProcessInfo[] = [];
-  for (const line of output.split('\n')) {
-    const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);
-    if (!match) continue;
-    if (Number(match[2]) !== pgid) continue;
-    members.push({ pid: Number(match[1]), args: match[3] });
+  for (const line of detail.split('\n')) {
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s*(.*)$/);
+    // Re-check the group: a pid can be recycled between the two calls.
+    if (match && Number(match[2]) === pgid) members.push({ pid: Number(match[1]), args: match[3] });
   }
   return members;
+}
+
+const PS_MAX_BUFFER = 64 * 1024 * 1024;
+
+function runPs(args: string[], options: { emptyOnExit1?: boolean } = {}): string {
+  try {
+    return execFileSync('ps', args, { encoding: 'utf-8', maxBuffer: PS_MAX_BUFFER });
+  } catch (error) {
+    const failure = error as { status?: number | null; stdout?: string; code?: string; message?: string };
+    if (options.emptyOnExit1 && failure.status === 1 && !failure.code) return failure.stdout ?? '';
+    throw new Error(`ps ${args.join(' ')} failed (${failure.code ?? `exit ${failure.status}`}): ${failure.message ?? error}`);
+  }
 }
 
 function signalGroup(pgid: number, signal: NodeJS.Signals): void {

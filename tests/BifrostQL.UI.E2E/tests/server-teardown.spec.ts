@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { listGroupMembers, stopProcessGroup } from '../server-process';
 
 /**
@@ -64,6 +64,32 @@ test.describe('E2E server process-group teardown', () => {
 
     expect(leaked).toHaveLength(0);
     expect(listGroupMembers(group)).toHaveLength(0);
+  });
+
+  test('sees the group on a host whose full process listing passes 1 MiB', async () => {
+    // A shared runner's `ps -eo pid=,pgid=,args=` printed 3.5 MB, past
+    // execFileSync's 1 MiB default buffer; the ENOBUFS was read as "group gone",
+    // so the three facts above failed with "Received: 0" and global teardown
+    // leaked live servers. Crowd this host the same way: 10 processes with 120 KB
+    // command lines (one argument stays under Linux's 128 KiB MAX_ARG_STRLEN).
+    const pad = 'x'.repeat(120_000);
+    const crowders = Array.from({ length: 10 }, () =>
+      spawn('sh', ['-c', 'sleep 600', 'crowder', pad], { stdio: 'ignore', detached: true }).pid!);
+    const group = spawnLauncherWithChild();
+    try {
+      await settle();
+      // Control: the listing really is past the old buffer, so this host now
+      // reproduces the runner's failure.
+      const listing = execFileSync('ps', ['-eo', 'pid=,pgid=,args='], { maxBuffer: 64 * 1024 * 1024 });
+      expect(listing.length).toBeGreaterThan(1024 * 1024);
+
+      expect(listGroupMembers(group).length).toBeGreaterThanOrEqual(2);
+      expect(await stopProcessGroup(group, 'test server')).toHaveLength(0);
+      expect(listGroupMembers(group)).toHaveLength(0);
+    } finally {
+      for (const pid of crowders) await stopProcessGroup(pid, 'crowder');
+      await stopProcessGroup(group, 'test server');
+    }
   });
 
   test('stopProcessGroup on a dead group is a no-op', async () => {

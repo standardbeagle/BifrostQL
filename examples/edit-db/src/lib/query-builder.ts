@@ -1001,6 +1001,16 @@ export function exportableColumns(table: Table): Column[] {
     return table.columns.filter((c) => c.isPrimaryKey || !isBinaryDbType(c.dbType));
 }
 
+/**
+ * The header row of an export. CSV is read by people, so it carries the column
+ * labels; JSON is read by programs, so its keys are the column names a query
+ * returns (labels made "Customer Id" keys, and two columns with one label
+ * collapsed into one key, UI-020).
+ */
+export function exportHeaders(columns: readonly Column[], format: 'csv' | 'json'): string[] {
+    return columns.map((c) => (format === 'json' ? c.name : c.label ?? c.name));
+}
+
 export interface BuildQueryOptions {
     /**
      * `grid` (default): the on-screen projection — large values excluded, FK label

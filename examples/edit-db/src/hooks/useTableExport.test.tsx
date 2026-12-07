@@ -9,7 +9,7 @@ const idColumn: Column = {
     dbName: 'id',
     graphQlName: 'id',
     name: 'id',
-    label: 'id',
+    label: 'Item Id',
     paramType: 'Int',
     dbType: 'int',
     isPrimaryKey: true,
@@ -66,5 +66,25 @@ describe('useTableExport', () => {
         expect(seen[0]).toBe(controller.signal);
         expect(seen[0]?.aborted).toBe(true);
         expect(saveFile).not.toHaveBeenCalled();
+    });
+
+    // UI-020: JSON export keyed rows by display label ("Item Id"), not the
+    // column name a program reads; CSV keeps the label for people.
+    it('keys JSON by column name and heads CSV with the label', async () => {
+        const query = vi.fn(async () => ({ items: { total: 1, data: [{ id: 7 }] } }));
+        const fetcher: GraphQLFetcher = { query: query as unknown as GraphQLFetcher['query'] };
+        const saved: string[] = [];
+        const saveFile = vi.fn(async (file: { filename: string; content: string; mime: string }) => { saved.push(file.content); });
+        const wrapper = ({ children }: { children: ReactNode }) =>
+            createElement(EditorConfigProvider, {
+                config: { showStats: false, saveFile },
+                children: createElement(FetcherProvider, { value: fetcher }, children),
+            });
+        const { result } = renderHook(() => useTableExport(), { wrapper });
+
+        await result.current(items, 'json');
+        expect(JSON.parse(saved[0])).toEqual([{ id: 7 }]);
+        await result.current(items, 'csv');
+        expect(saved[1].replace(/^\uFEFF/, '').split(/\r?\n/)[0]).toBe('Item Id');
     });
 });

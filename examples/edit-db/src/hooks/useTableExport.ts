@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { useFetcher } from '../common/fetcher';
 import { useSchema } from './useSchema';
 import type { Table } from '../types/schema';
-import { buildQuery, exportableColumns } from '../lib/query-builder';
+import { buildQuery, exportableColumns, exportHeaders } from '../lib/query-builder';
 import {
     DEFAULT_ROW_CAP,
     exportAllRows,
@@ -35,7 +35,7 @@ export function useTableExport(): (table: Table, format: ExportFormat, signal?: 
 
         const result = await exportAllRows({
             format,
-            headers: columns.map((c) => c.label ?? c.name),
+            headers: exportHeaders(columns, format),
             csv: { bom: true },
             rowCap: DEFAULT_ROW_CAP,
             signal,

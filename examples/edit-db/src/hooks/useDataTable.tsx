@@ -27,6 +27,7 @@ import {
     buildQuery,
     buildQueryRequest,
     exportableColumns,
+    exportHeaders,
     getPkTypes,
     pickIndexedSortColumn,
     resolveDrillDown,
@@ -869,7 +870,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     const exportRows = useCallback<ExportRunner>(async (options) => {
         if (!exportQuery || !table) return null;
         const exportColumns = exportableColumns(table);
-        const headers = exportColumns.map((c) => c.label);
+        const headers = exportHeaders(exportColumns, options.format);
         const fields = exportColumns.map((c) => c.name);
         return exportAllRows({
             headers,

@@ -107,35 +107,64 @@ namespace BifrostQL.Core.Model
     /// either by explicit provider selection or by auto-detecting the database type
     /// from connection string patterns.
     /// </summary>
-    public static class DbConnFactoryResolver
+    /// <summary>
+    /// One set of provider factory registrations. <see cref="DbConnFactoryResolver"/> routes through
+    /// a single process-wide instance; a test builds its own instance instead of replacing a
+    /// provider in the shared one, which every other test in the process reads.
+    /// </summary>
+    internal sealed class DbConnFactoryRegistry
     {
-        private static readonly ConcurrentDictionary<BifrostDbProvider, Func<string, IDbConnFactory>> _registry = new();
+        private readonly ConcurrentDictionary<BifrostDbProvider, Func<string, IDbConnFactory>> _registry = new();
 
-        /// <summary>
-        /// Registers a factory creator for a specific database provider.
-        /// Dialect packages call this at startup to make themselves available for auto-detection.
-        /// </summary>
-        public static void Register(BifrostDbProvider provider, Func<string, IDbConnFactory> factoryCreator)
+        public void Register(BifrostDbProvider provider, Func<string, IDbConnFactory> factoryCreator)
         {
             ArgumentNullException.ThrowIfNull(factoryCreator);
             _registry[provider] = factoryCreator;
         }
 
+        public IReadOnlyCollection<BifrostDbProvider> GetRegisteredProviders() => _registry.Keys.ToArray();
+
+        public IDbConnFactory Create(string connectionString, BifrostDbProvider? provider = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+
+            var resolvedProvider = provider ?? DbConnFactoryResolver.DetectProvider(connectionString);
+
+            if (_registry.TryGetValue(resolvedProvider, out var creator))
+                return creator(connectionString);
+
+            throw new InvalidOperationException(
+                $"No factory registered for provider '{resolvedProvider}'. " +
+                $"Add a reference to the appropriate BifrostQL dialect package " +
+                $"(e.g., BifrostQL.SqlServer, BifrostQL.Ngsql, BifrostQL.MySql, BifrostQL.Sqlite).");
+        }
+    }
+
+    /// <summary>
+    /// Resolves the appropriate <see cref="IDbConnFactory"/> for a connection string,
+    /// either by explicit provider selection or by auto-detecting the database type
+    /// from connection string patterns.
+    /// </summary>
+    public static class DbConnFactoryResolver
+    {
+        private static readonly DbConnFactoryRegistry Default = new();
+
+        /// <summary>
+        /// Registers a factory creator for a specific database provider.
+        /// Dialect packages call this at startup to make themselves available for auto-detection.
+        /// </summary>
+        /// <remarks>
+        /// The registrations are process-wide. A test that needs a fake factory takes it through
+        /// the code under test's own seam, never by replacing a provider here.
+        /// </remarks>
+        public static void Register(BifrostDbProvider provider, Func<string, IDbConnFactory> factoryCreator)
+            => Default.Register(provider, factoryCreator);
+
         /// <summary>
         /// Returns the set of providers that have been explicitly registered via <see cref="Register"/>.
         /// </summary>
         public static IReadOnlyCollection<BifrostDbProvider> GetRegisteredProviders()
-        {
-            return _registry.Keys.ToArray();
-        }
-
-        /// <summary>
-        /// Clears all registered factory creators. Intended for testing only.
-        /// </summary>
-        internal static void ClearRegistrations()
-        {
-            _registry.Clear();
-        }
+            => Default.GetRegisteredProviders();
 
         /// <summary>
         /// Creates an <see cref="IDbConnFactory"/> for the given connection string.
@@ -146,19 +175,7 @@ namespace BifrostQL.Core.Model
         /// built-in provider fallback.
         /// </summary>
         public static IDbConnFactory Create(string connectionString, BifrostDbProvider? provider = null)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-
-            var resolvedProvider = provider ?? DetectProvider(connectionString);
-
-            if (_registry.TryGetValue(resolvedProvider, out var creator))
-                return creator(connectionString);
-
-            throw new InvalidOperationException(
-                $"No factory registered for provider '{resolvedProvider}'. " +
-                $"Add a reference to the appropriate BifrostQL dialect package " +
-                $"(e.g., BifrostQL.SqlServer, BifrostQL.Ngsql, BifrostQL.MySql, BifrostQL.Sqlite).");
-        }
+            => Default.Create(connectionString, provider);
 
         /// <summary>
         /// Detects the database provider from connection string patterns.

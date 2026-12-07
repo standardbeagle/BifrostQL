@@ -4,17 +4,12 @@ using FluentAssertions;
 
 namespace BifrostQL.Core.Test.Model;
 
-public class DbConnFactoryResolverTests : IDisposable
+public class DbConnFactoryResolverTests
 {
-    public DbConnFactoryResolverTests()
-    {
-        DbConnFactoryResolver.ClearRegistrations();
-    }
-
-    public void Dispose()
-    {
-        DbConnFactoryResolver.ClearRegistrations();
-    }
+    // Registration facts run against their own registry. The process-wide one behind
+    // DbConnFactoryResolver is read by every test in the assembly; clearing it or registering a
+    // fake there raced DbModelLoaderTests, which registers SQL Server and resolves through it.
+    private readonly DbConnFactoryRegistry _registry = new();
 
     #region DetectProvider - SQL Server
 
@@ -161,9 +156,9 @@ public class DbConnFactoryResolverTests : IDisposable
     [Fact]
     public void Create_NoProvider_SqlServerConnectionString_ReturnsRegisteredFactory()
     {
-        DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+        _registry.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
 
-        var factory = DbConnFactoryResolver.Create("Server=localhost;Database=mydb;User Id=sa;Password=xxx;");
+        var factory = _registry.Create("Server=localhost;Database=mydb;User Id=sa;Password=xxx;");
 
         factory.Should().BeOfType<SqlServerDbConnFactory>();
         factory.Dialect.Should().BeAssignableTo<ISqlDialect>();
@@ -172,9 +167,9 @@ public class DbConnFactoryResolverTests : IDisposable
     [Fact]
     public void Create_ExplicitSqlServer_ReturnsRegisteredFactory()
     {
-        DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+        _registry.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
 
-        var factory = DbConnFactoryResolver.Create("Server=localhost;Database=mydb;", BifrostDbProvider.SqlServer);
+        var factory = _registry.Create("Server=localhost;Database=mydb;", BifrostDbProvider.SqlServer);
 
         factory.Should().BeOfType<SqlServerDbConnFactory>();
     }
@@ -182,7 +177,7 @@ public class DbConnFactoryResolverTests : IDisposable
     [Fact]
     public void Create_UnregisteredSqlServer_ThrowsInvalidOperation()
     {
-        var act = () => DbConnFactoryResolver.Create("Server=localhost;Database=mydb;", BifrostDbProvider.SqlServer);
+        var act = () => _registry.Create("Server=localhost;Database=mydb;", BifrostDbProvider.SqlServer);
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*No factory registered*SqlServer*");
@@ -196,9 +191,9 @@ public class DbConnFactoryResolverTests : IDisposable
     public void Create_RegisteredProvider_UsesRegisteredFactory()
     {
         var mockFactory = NSubstitute.Substitute.For<IDbConnFactory>();
-        DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => mockFactory);
+        _registry.Register(BifrostDbProvider.Sqlite, cs => mockFactory);
 
-        var result = DbConnFactoryResolver.Create("Data Source=test.db", BifrostDbProvider.Sqlite);
+        var result = _registry.Create("Data Source=test.db", BifrostDbProvider.Sqlite);
 
         result.Should().BeSameAs(mockFactory);
     }
@@ -207,9 +202,9 @@ public class DbConnFactoryResolverTests : IDisposable
     public void Create_RegisteredProvider_AutoDetected_UsesRegisteredFactory()
     {
         var mockFactory = NSubstitute.Substitute.For<IDbConnFactory>();
-        DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => mockFactory);
+        _registry.Register(BifrostDbProvider.Sqlite, cs => mockFactory);
 
-        var result = DbConnFactoryResolver.Create("Data Source=test.db");
+        var result = _registry.Create("Data Source=test.db");
 
         result.Should().BeSameAs(mockFactory);
     }
@@ -217,7 +212,7 @@ public class DbConnFactoryResolverTests : IDisposable
     [Fact]
     public void Create_UnregisteredNonSqlServer_ThrowsInvalidOperation()
     {
-        var act = () => DbConnFactoryResolver.Create(
+        var act = () => _registry.Create(
             "Host=localhost;Database=mydb;Username=postgres;Password=xxx;",
             BifrostDbProvider.PostgreSql);
 
@@ -232,14 +227,14 @@ public class DbConnFactoryResolverTests : IDisposable
     [Fact]
     public void Create_EmptyConnectionString_ThrowsArgumentException()
     {
-        var act = () => DbConnFactoryResolver.Create("");
+        var act = () => _registry.Create("");
         act.Should().Throw<ArgumentException>();
     }
 
     [Fact]
     public void Create_NullConnectionString_ThrowsArgumentException()
     {
-        var act = () => DbConnFactoryResolver.Create(null!);
+        var act = () => _registry.Create(null!);
         act.Should().Throw<ArgumentException>();
     }
 
@@ -253,17 +248,17 @@ public class DbConnFactoryResolverTests : IDisposable
         var factory1 = NSubstitute.Substitute.For<IDbConnFactory>();
         var factory2 = NSubstitute.Substitute.For<IDbConnFactory>();
 
-        DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => factory1);
-        DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => factory2);
+        _registry.Register(BifrostDbProvider.MySql, cs => factory1);
+        _registry.Register(BifrostDbProvider.MySql, cs => factory2);
 
-        var result = DbConnFactoryResolver.Create("Server=localhost;Uid=root;Pwd=xxx;", BifrostDbProvider.MySql);
+        var result = _registry.Create("Server=localhost;Uid=root;Pwd=xxx;", BifrostDbProvider.MySql);
         result.Should().BeSameAs(factory2);
     }
 
     [Fact]
     public void Register_NullCreator_ThrowsArgumentNullException()
     {
-        var act = () => DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, null!);
+        var act = () => _registry.Register(BifrostDbProvider.Sqlite, null!);
         act.Should().Throw<ArgumentNullException>();
     }
 

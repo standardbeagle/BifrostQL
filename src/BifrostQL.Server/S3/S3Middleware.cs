@@ -99,7 +99,7 @@ namespace BifrostQL.Server.S3
                 // MUST precede the one below: the type derives from BifrostExecutionError.
                 _logger.LogError(
                     ex, "S3 {Method} {Path} left orphaned storage residue at key '{StorageKey}' (request {RequestId}).",
-                    context.Request.Method, context.Request.Path.Value, ex.StorageKey, requestId);
+                    context.Request.Method, LoggedPath(context.Request), ex.StorageKey, requestId);
                 var residueError = S3ProtocolException.InternalError();
                 await WriteErrorAsync(context, residueError.HttpStatus, residueError.Code, residueError.Message, requestId);
             }
@@ -130,7 +130,7 @@ namespace BifrostQL.Server.S3
                 // Detail is logged server-side only (invariant 3).
                 _logger.LogDebug(
                     ex, "S3 {Method} {Path} unaddressable, corrupt, or denied (request {RequestId}).",
-                    context.Request.Method, context.Request.Path.Value, requestId);
+                    context.Request.Method, LoggedPath(context.Request), requestId);
                 var notFound = NotFoundForRequest(context.Request);
                 await WriteErrorAsync(context, notFound.HttpStatus, notFound.Code, notFound.Message, requestId);
             }
@@ -141,7 +141,7 @@ namespace BifrostQL.Server.S3
                 // carries a fixed message; the constraint name and values stay in the log.
                 _logger.LogInformation(
                     ex, "S3 {Method} {Path} refused as a conflict (request {RequestId}).",
-                    context.Request.Method, context.Request.Path.Value, requestId);
+                    context.Request.Method, LoggedPath(context.Request), requestId);
                 var conflict = S3ProtocolException.Conflict();
                 await WriteErrorAsync(context, conflict.HttpStatus, conflict.Code, conflict.Message, requestId);
             }
@@ -152,11 +152,20 @@ namespace BifrostQL.Server.S3
                 // (invariant 3): log full detail at Error, return a generic sanitized envelope.
                 _logger.LogError(
                     ex, "S3 {Method} {Path} failed (request {RequestId}).",
-                    context.Request.Method, context.Request.Path.Value, requestId);
+                    context.Request.Method, LoggedPath(context.Request), requestId);
                 var internalError = S3ProtocolException.InternalError();
                 await WriteErrorAsync(context, internalError.HttpStatus, internalError.Code, internalError.Message, requestId);
             }
         }
+
+        /// <summary>
+        /// The request path as it may appear in a log line: the escaped URI form, never the
+        /// decoded <see cref="PathString.Value"/>. Kestrel decodes <c>%0D%0A</c> in a path to a
+        /// real CR/LF, and the error funnel logs whatever path the caller sent, so the decoded form
+        /// let a caller start a forged log line. The escaped form keeps the
+        /// object key readable and puts control characters back as <c>%0D</c>/<c>%0A</c>.
+        /// </summary>
+        private static string LoggedPath(HttpRequest request) => request.Path.ToUriComponent();
 
         /// <summary>
         /// The non-enumerating "not found" for the resource a request addresses: an object-level

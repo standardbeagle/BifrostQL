@@ -192,6 +192,38 @@ namespace BifrostQL.Server.Test.S3
             status.Should().Be(204);
         }
 
+        // ---- the funnel's log lines carry the escaped path -----------------------------------
+
+        // Kestrel decodes %0D%0A in a request path to a real CR/LF. The funnel logged the decoded
+        // PathString.Value, so a caller could end the log line and start a forged one
+        // (CodeQL cs/log-forging). Two catches see such a path: the addressing funnel (the key
+        // map refuses the CR/LF, so this is the real seam, not a stub) and the fault catch (the
+        // database is down before any addressing). The residue and conflict catches run only
+        // after the key map accepted the path, which admits no control character; they share
+        // the same LoggedPath call.
+        public static TheoryData<string, string> ForgedPathSites() => new()
+        {
+            { "addressing", "unaddressable, corrupt, or denied" },
+            { "fault", "failed (request" },
+        };
+
+        [Theory]
+        [MemberData(nameof(ForgedPathSites))]
+        public async Task A_path_carrying_CRLF_is_logged_escaped_not_as_a_new_line(string site, string catchText)
+        {
+            const string ForgedPath = "/assets/data/1\r\nINFO forged entry";
+            var log = new FakeLogger<S3Middleware>();
+            IQueryIntentExecutor reads = site == "fault" ? new ThrowingReads(Fault("database")) : _harness.Reads;
+
+            await Run(Signed("GET", ForgedPath), Build(reads, _harness.Writes, log));
+
+            var entries = log.Collector.GetSnapshot().Where(e => e.Message.StartsWith("S3 ", StringComparison.Ordinal)).ToList();
+            entries.Should().ContainSingle($"the {site} catch logs the request once");
+            entries[0].Message.Should().Contain(catchText, $"the forged path must reach the {site} catch");
+            entries[0].Message.Should().NotContain("\r").And.NotContain("\n", "a decoded CR/LF would start a forged log line");
+            entries[0].Message.Should().Contain("/assets/data/1%0D%0AINFO%20forged%20entry", "the path is logged in its escaped URI form");
+        }
+
         // ---- helpers ------------------------------------------------------------------------
 
         private static Exception Fault(string kind) => kind switch

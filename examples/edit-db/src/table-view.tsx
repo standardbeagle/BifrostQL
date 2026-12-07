@@ -20,7 +20,8 @@ import { isBinaryDbType, isJsonColumn, isLargeValueColumn } from './lib/content-
 import { Table, Column } from './types/schema';
 import type { DrillFrame } from './lib/drill-stack';
 import { encodePkRoute, parsePkRoute, pkColumnsOf, pkFilterFor, rowIdOf, buildPkEqFilter, type PkFilter } from './lib/row-id';
-import { buildSingleRowQuery, buildRowsByPkQuery } from './lib/query-builder';
+import { buildSingleRowQuery, buildRowsByPkQuery, buildDependentCountsQuery } from './lib/query-builder';
+import { useSchema } from './hooks/useSchema';
 import { describeDeleteRows } from './lib/delete-summary';
 import { gridFilterInput, tableFilterTypeName } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
@@ -193,6 +194,35 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     const { toast } = useToast();
     const fetcher = useFetcher();
     const editorKey = useEditorQueryKey();
+
+    // What else the delete reaches (UI-007): the rows in every table that links
+    // to the ones being deleted. The confirm said only "Delete 1 row" while the
+    // database cascaded order items away or unlinked products.
+    const schema = useSchema();
+    const dependentRequest = useMemo(() => {
+        if (!deleteTarget) return null;
+        const pks = deleteTarget.type === 'batch' ? deleteTarget.pks : [deleteTarget.pk];
+        return buildDependentCountsQuery(table, pks);
+    }, [deleteTarget, table]);
+    const dependents = useQuery({
+        queryKey: editorKey('deleteDependents', dependentRequest?.query ?? '', dependentRequest?.variables ?? {}),
+        queryFn: () => fetcher.query<{ value: { data: Record<string, { total?: number } | null>[] } }>(
+            dependentRequest!.query, dependentRequest!.variables),
+        enabled: dependentRequest !== null,
+        gcTime: 0,
+        staleTime: 0,
+    });
+    const dependentCounts = useMemo(() => {
+        if (!dependentRequest || !dependents.data) return [];
+        const rowsRead = dependents.data.value?.data ?? [];
+        return dependentRequest.links
+            .map((link, i) => ({
+                label: schema.findTable(link.destinationTable)?.label ?? link.destinationTable,
+                count: rowsRead.reduce((sum, r) => sum + (r?.[`link${i}`]?.total ?? 0), 0),
+            }))
+            .filter((d) => d.count > 0);
+    }, [dependentRequest, dependents.data, schema]);
+
     const isEditable = table.isEditable !== false;
 
     const panelPkRoute = useMemo(
@@ -602,6 +632,26 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                                     <li className="text-muted-foreground">and {deleteSummary.remaining} more</li>
                                 )}
                             </ul>
+                        )}
+                        {dependentRequest && dependents.isLoading && (
+                            <p className="mb-2 text-sm text-muted-foreground">Checking related rows…</p>
+                        )}
+                        {dependentCounts.length > 0 && (
+                            <div className="mb-2 text-sm" data-testid="delete-dependents">
+                                <p className="font-medium">Other rows link to {deleteCount === 1 ? 'this row' : 'these rows'}:</p>
+                                <ul className="list-disc pl-5">
+                                    {dependentCounts.map((d) => (
+                                        <li key={d.label}>{d.count} {d.label}</li>
+                                    ))}
+                                </ul>
+                                <p className="text-muted-foreground">
+                                    The database&apos;s foreign keys decide what happens to them: they are deleted too
+                                    (ON DELETE CASCADE), unlinked (SET NULL), or the delete is refused.
+                                </p>
+                            </div>
+                        )}
+                        {dependents.isError && (
+                            <p className="mb-2 text-sm text-destructive">Could not check for rows that link to {deleteCount === 1 ? 'this row' : 'these rows'}.</p>
                         )}
                         <p>This action cannot be undone.</p>
                         {deleteMutation.error && (

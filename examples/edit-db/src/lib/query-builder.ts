@@ -654,10 +654,40 @@ export function buildRowsByPkQuery(
     pks: readonly PkFilter[],
     fields: readonly string[],
 ): { query: string; variables: Record<string, unknown> } | null {
-    assertGraphQlName(table.name, 'rows-by-pk table name');
     for (const field of fields) assertGraphQlName(field, 'rows-by-pk selection field');
+    if (fields.length === 0) return null;
+    return rowsByPkRequest(table, pks, fields.join(' '));
+}
+
+/**
+ * The rows a delete would remove, each with the number of rows in every table
+ * that links to it (`<link>(limit: 1) { total }`), so a delete confirmation can
+ * say what else the delete reaches (UI-007). One `<link>` alias per multi-join.
+ * Null when the table has no key or no incoming links.
+ */
+export function buildDependentCountsQuery(
+    table: Pick<Table, 'name' | 'primaryKeys' | 'columns' | 'multiJoins'>,
+    pks: readonly PkFilter[],
+): { query: string; variables: Record<string, unknown>; links: Join[] } | null {
+    const links = table.multiJoins ?? [];
+    if (links.length === 0) return null;
+    const selections = links.map((j, i) => {
+        const field = j.fieldName ?? j.destinationTable;
+        assertGraphQlName(field, 'dependent link field');
+        return `link${i}: ${field}(limit: 1) { total }`;
+    });
+    const request = rowsByPkRequest(table, pks, selections.join(' '));
+    return request ? { ...request, links } : null;
+}
+
+function rowsByPkRequest(
+    table: Pick<Table, 'name' | 'primaryKeys' | 'columns'>,
+    pks: readonly PkFilter[],
+    selection: string,
+): { query: string; variables: Record<string, unknown> } | null {
+    assertGraphQlName(table.name, 'rows-by-pk table name');
     const keys = table.primaryKeys ?? [];
-    if (keys.length === 0 || pks.length === 0 || fields.length === 0) return null;
+    if (keys.length === 0 || pks.length === 0) return null;
     for (const key of keys) assertGraphQlName(key, 'rows-by-pk key column');
 
     const columnByName = new Map((table.columns ?? []).map((c) => [c.name, c] as const));
@@ -676,7 +706,7 @@ export function buildRowsByPkQuery(
         rowClauses.push(clauses.length === 1 ? clauses[0] : `{and: [${clauses.join(', ')}]}`);
     });
     const filterText = rowClauses.length === 1 ? rowClauses[0] : `{or: [${rowClauses.join(', ')}]}`;
-    const query = `query GetRowsByPk_${table.name}(${params.join(', ')}) { value: ${table.name}(filter: ${filterText} limit: ${pks.length}) { data { ${fields.join(' ')} } } }`;
+    const query = `query GetRowsByPk_${table.name}(${params.join(', ')}) { value: ${table.name}(filter: ${filterText} limit: ${pks.length}) { data { ${selection} } } }`;
     return { query, variables };
 }
 

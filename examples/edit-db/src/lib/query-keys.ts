@@ -33,6 +33,7 @@ export type EditorQueryFamily =
     | 'm2mRows'
     | 'm2mTargets'
     | 'tableRowCounts'
+    | 'deleteDependents'
     | 'dbSchema';
 
 /** The cache scope of a provider fed by a host fetcher (it has no endpoint URL). */

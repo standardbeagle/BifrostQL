@@ -181,7 +181,9 @@ function Layout() {
                         className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize select-none touch-none hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none"
                     />
                 </nav>
-                <main className="flex flex-col overflow-hidden min-h-0 px-1 py-0.5">
+                {/* tabIndex -1 + data-dialog-focus-fallback: where focus lands when a
+                    dialog closes and the element that opened it is gone (ui/dialog.tsx). */}
+                <main tabIndex={-1} data-dialog-focus-fallback className="flex flex-col overflow-hidden min-h-0 px-1 py-0.5 outline-none">
                     <ErrorBoundary section="Data Panel">
                         <Routes>
                             <Route path='/:table/from/:filterTable/:id/edit/:editId' element={<DataPanel />} />

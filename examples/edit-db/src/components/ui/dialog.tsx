@@ -55,18 +55,54 @@ const DialogOverlay = React.forwardRef<
 })
 DialogOverlay.displayName = "DialogOverlay"
 
+/**
+ * Focus `target` if it is still in the page and focusable; otherwise the
+ * fallback region. Exported for tests and for non-dialog overlays.
+ */
+export function restoreFocus(target: HTMLElement | null): void {
+  // Not in a hidden subtree: the desktop shell keeps every pane it has shown
+  // mounted, hidden, and each has its own fallback region.
+  const usable = (el: HTMLElement | null): el is HTMLElement =>
+    !!el && el.isConnected && !el.closest('[hidden],[inert],[aria-hidden="true"]') && !(el as HTMLButtonElement).disabled
+  if (usable(target)) {
+    target.focus({ preventScroll: true })
+    if (document.activeElement === target) return
+  }
+  const fallback = [...document.querySelectorAll<HTMLElement>('[data-dialog-focus-fallback]')].find(usable)
+  fallback?.focus({ preventScroll: true })
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     showCloseButton?: boolean
   }
->(({ className, children, showCloseButton = true, ...props }, ref) => {
+>(({ className, children, showCloseButton = true, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+  // Focus goes back where it came from when the dialog closes (WCAG 2.4.3).
+  // Radix returns it to the element focused at open, but in the editor that
+  // element is often gone by then: the row's hover Edit/Delete buttons unmount
+  // with the overlay, a deleted row leaves the grid, and route-driven dialogs
+  // have no trigger. Focus then fell to <body>, and the next Tab started from
+  // the top of the page. A gone element falls back to the page's
+  // [data-dialog-focus-fallback] (the editor's main region).
+  const returnTo = React.useRef<HTMLElement | null>(null)
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
       <DialogPrimitive.Content
         ref={ref}
         data-slot="dialog-content"
+        onOpenAutoFocus={(event) => {
+          const active = document.activeElement
+          returnTo.current = active instanceof HTMLElement && active !== document.body ? active : null
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          if (event.defaultPrevented) return
+          event.preventDefault()
+          restoreFocus(returnTo.current)
+        }}
         className={cn(
           "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
           className

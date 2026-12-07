@@ -462,12 +462,20 @@ export function DataTable<TData extends RowData>({
     }, [onDeleteRow, buildRowPkFilter]);
 
     // Hover-toolbar actions: the same operations pre-bound to the hovered row.
+    // The overlay's Edit/Delete buttons unmount once the pointer or focus
+    // leaves the row, so the dialog they open would return focus to <body>.
+    // Focus the row first: the dialog captures it and returns focus there
+    // (or to the editor's main region if the row is deleted). UI-055.
     const handleHoverEdit = useCallback(() => {
-        if (hoveredRow) editRowById(hoveredRow.rowId);
+        if (!hoveredRow) return;
+        hoveredRow.el.focus({ preventScroll: true });
+        editRowById(hoveredRow.rowId);
     }, [hoveredRow, editRowById]);
 
     const handleHoverDelete = useCallback(() => {
-        if (hoveredRow) deleteRowById(hoveredRow.rowId);
+        if (!hoveredRow) return;
+        hoveredRow.el.focus({ preventScroll: true });
+        deleteRowById(hoveredRow.rowId);
     }, [hoveredRow, deleteRowById]);
 
     return (

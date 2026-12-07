@@ -35,6 +35,8 @@ import type { ApiProfile } from './profiles/types';
 import { EditorHeader, type EditorPane } from './EditorHeader';
 import { PaneDeck } from './PaneDeck';
 import { EDITOR_PANES } from './lib/editor-panes';
+import { focusScreen } from './lib/focus-screen';
+import { installFocusRescue } from './lib/focus-rescue';
 import { documentTitle } from './lib/document-title';
 import { useHealthCheck } from './hooks/useHealthCheck';
 import { installNavigationGuard } from './lib/navigation-guard';
@@ -395,6 +397,18 @@ export default function App() {
     }
   }, [currentView, aboutReturnView, setErrorMessage, setSelectedProvider, handleDisconnect]);
 
+  // A screen change that unmounts the focused control (Connect, Quick Start,
+  // Back) leaves focus on <body>; put it on the new screen's main. UI-055.
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) { firstView.current = false; return; }
+    return focusScreen();
+  }, [currentView]);
+
+  // A control removed while focused (a deleted item's Delete button) leaves
+  // focus on <body>; put it on the visible pane's region. UI-055.
+  useEffect(() => installFocusRescue(), []);
+
   // The window title follows the screen, table and pane (WCAG 2.4.2).
   useEffect(() => {
     const paneLabel = editorPane === 'graphql' ? null : EDITOR_PANES.find(([pane]) => pane === editorPane)?.[1] ?? null;
@@ -482,7 +496,11 @@ export default function App() {
   // pane gets one here. Hidden deck cards are display:none, so each screen
   // exposes exactly one main landmark.
   const renderPane = (pane: EditorPane) =>
-    pane === 'graphql' ? paneContent(pane) : <main className="bifrost-pane">{paneContent(pane)}</main>;
+    pane === 'graphql' ? paneContent(pane) : (
+      // A closed dialog whose opener is gone (a deleted report's Delete button)
+      // returns focus here, not to <body> (edit-db's restoreFocus).
+      <main className="bifrost-pane" tabIndex={-1} data-dialog-focus-fallback>{paneContent(pane)}</main>
+    );
   const paneContent = (pane: EditorPane) => {
     switch (pane) {
       case 'sql':

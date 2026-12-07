@@ -1,0 +1,99 @@
+{
+  "name": "bulk-insert",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "uiZoom": 1.5,
+  "fps": 30,
+  "captionBand": 100,
+  "lint": {
+    "strict": true,
+    "maxOutro": 5
+  },
+  "cardBrand": {
+    "name": "BifrostQL",
+    "sub": "standardbeagle"
+  },
+  "posterAt": 29,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5331/",
+    "upstreamReadyMs": 180000
+  },
+  "brand": {
+    "image": "../../assets/sb-logo-light.png",
+    "position": "band",
+    "width": 150,
+    "opacity": 0.6
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5331/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "type": "card",
+      "dur": 5,
+      "kicker": "BifrostQL · open source · .NET",
+      "title": "5,000 rows, one request. Every row stamped.",
+      "sub": "One batch request runs every row through the server's rules, then writes them set-based in one transaction.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Server",
+        "url": "github.com/standardbeagle/bifrostql",
+        "typed": false
+      },
+      "footer": "<table>_batch · batch-max-size · tenant-filter · populate"
+    }
+  ],
+  "narration": {
+    "provider": "minimax",
+    "voice": "English_captivating_female1",
+    "minimax": {
+      "model": "speech-2.8-hd",
+      "speed": 1.15,
+      "pitch": -1,
+      "timbre": -10
+    },
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Five hundred meter readings, one GraphQL request each. Bulk copy is faster, but it skips the host's tenancy and audit stamps."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL serves this database as a GraphQL API. One metadata line takes batches of five thousand rows, and stamps each with the utility in the caller's token."
+      },
+      {
+        "id": "n2b",
+        "text": "Another sets the load time on the server."
+      },
+      {
+        "id": "n3",
+        "text": "The next five thousand readings, in one request, with no utility and no load time in it. Same host, same rules, one transaction."
+      },
+      {
+        "id": "n4",
+        "text": "One unknown meter in the next batch, and none of its five thousand rows land. The error names the action to fix."
+      },
+      {
+        "id": "n5",
+        "text": "Every row that did land carries the utility from the importer's token, and a load time set by the server."
+      },
+      {
+        "id": "n6",
+        "at": "card-outro+0.35",
+        "text": "Bulk speed. <#0.25#> Every row through the rules.",
+        "minimax": {
+          "vol": 1.3
+        }
+      }
+    ]
+  }
+}

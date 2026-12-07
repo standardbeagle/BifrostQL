@@ -583,7 +583,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
       <ConfirmDialog
         open={confirmingDelete}
         onOpenChange={setConfirmingDelete}
-        title={`Delete this ${table.label ?? table.name} record?`}
+        title={`Delete this row from ${table.label ?? table.name}?`}
         description="This can't be undone."
         confirmLabel="Delete"
         variant="destructive"

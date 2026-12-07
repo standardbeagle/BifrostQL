@@ -46,6 +46,7 @@ On `main` after v0.4.43; not yet on NuGet.
 - **Quick Start shows which template is selected.** Hovering a card lit the same gradient strip as selecting it and the keyboard focus ring used the selection's accent, so the Blog card (under the pointer) and a focused card both looked chosen when nothing was. The selected card now carries a "✓ Selected" badge, hover and focus no longer imitate selection, and the disabled Launch button says "Choose a template above to launch it."
 - **A Quick Start database is named by its template.** The desktop UI's header and recent-connections list read "QuickStart - ecommerce" and "QuickStart - sqlite-advanced" (the IoT Sensors template); they now read "E-commerce (Quick Start)" and "IoT Sensors (Quick Start)".
 - **The desktop UI's editor start page has no "(Select)" bar.** Before a table was chosen the top bar read "(Select)" beside a disabled back button; it now stays empty until there is a table or history to go back to.
+- **Record dialogs read "New row in Customers" and "Customers: Søren Perlman".** The desktop UI's add dialog used the plural table label as if it named one row ("New Customers") and the edit dialog put a space before its colon. The record-not-found message and the form runner's delete confirmations had the same plural wording and are fixed too.
 
 ## 0.4.43 — 2026-12-06 (read-only column refusal, binary idempotency, reload and shutdown fixes)
 

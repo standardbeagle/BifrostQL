@@ -972,3 +972,43 @@ describe('DataEditDialog money field', () => {
     expect(total.value).toBe('1,400.50');
   });
 });
+
+/**
+ * Table labels are plural ("Customers"), so "New Customers" misread as several
+ * rows, and the edit title put a space before its colon ("Customers : Søren").
+ */
+describe('DataEditDialog title', () => {
+  const column = (name: string, over: Record<string, unknown> = {}) => ({
+    dbName: name, graphQlName: name, name, label: name,
+    paramType: 'String', dbType: 'nvarchar',
+    isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {},
+    ...over,
+  });
+  const table = {
+    name: 'customers', graphQlName: 'customers', label: 'Customers', labelColumn: 'full_name',
+    primaryKeys: ['id'], singleJoins: [], multiJoins: [],
+    columns: [column('id', { isPrimaryKey: true, paramType: 'Int', dbType: 'int' }), column('full_name')],
+  };
+
+  function renderDialog(editId: string) {
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    fetcherQuery.mockResolvedValue({ value: { data: [{ id: 7, full_name: 'Søren Perlman' }] } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="customers" editId={editId} onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+  }
+
+  it('names an edited row as "<table>: <label>"', async () => {
+    renderDialog('7');
+    expect(await screen.findByRole('dialog', { name: 'Customers: Søren Perlman' })).toBeInTheDocument();
+  });
+
+  it('titles an insert without treating the plural label as one row', async () => {
+    renderDialog('');
+    expect(await screen.findByRole('dialog', { name: 'New row in Customers' })).toBeInTheDocument();
+  });
+});

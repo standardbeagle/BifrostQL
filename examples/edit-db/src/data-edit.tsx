@@ -337,7 +337,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                     <DialogDescription className="text-sm text-muted-foreground">
                         {pkResolveFailed
                             ? `This record can't be opened for editing: its key (${editId || 'empty'}) is missing or malformed for the ${label} table.`
-                            : `No ${label} record matches the key ${editId}. It may have been deleted or is no longer visible to you.`}
+                            : `No row in ${label} matches the key ${editId}. It may have been deleted or is no longer visible to you.`}
                         {' '}Return to the grid and try again.
                     </DialogDescription>
                     <div className="flex justify-end">
@@ -368,10 +368,10 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                 <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-muted/30 shrink-0">
                     <div className="min-w-0">
                         <DialogTitle className="text-sm font-semibold truncate">
-                            {isInsert ? `New ${label}` : `${label} : ${labelIdValue}`}
+                            {isInsert ? `New row in ${label}` : `${label}: ${labelIdValue}`}
                         </DialogTitle>
                         <DialogDescription className="sr-only">
-                            {isInsert ? "Create" : "Edit"} {label} record
+                            {isInsert ? `Create a row in ${label}` : `Edit a row in ${label}`}
                         </DialogDescription>
                     </div>
                     <Button

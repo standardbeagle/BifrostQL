@@ -120,7 +120,7 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
     <ConfirmDialog
       open={pendingDelete !== null}
       onOpenChange={(open) => { if (!open) setPendingDelete(null); }}
-      title={`Delete this ${child.label ?? child.name} record?`}
+      title={`Delete this row from ${child.label ?? child.name}?`}
       description="This can't be undone."
       confirmLabel="Delete"
       variant="destructive"

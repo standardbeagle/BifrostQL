@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { TableView } from './table-view';
 import { DetailPanel } from './components/detail-panel';
-import { useParams } from './hooks/usePath';
+import { Link, useParams } from './hooks/usePath';
 import { useSchema } from './hooks/useSchema';
 import { useColumnNavRegister } from './hooks/useColumnNav';
 import { Table } from './types/schema';
@@ -19,6 +19,7 @@ import {
 } from './lib/drill-stack';
 import { detailTabs } from './lib/m2m';
 import { usePanelSize } from './hooks/usePanelSize';
+import { decodeRouteParts } from './lib/row-id';
 
 /**
  * The detail region's flex basis: the split height when expanded, the
@@ -42,6 +43,15 @@ export interface RowSelection {
  */
 export function selectedRowIn(selection: RowSelection | null, tableName: string): string | null {
     return selection !== null && selection.table === tableName ? selection.rowId : null;
+}
+
+/** A parent's route key as a person reads it: `3`, or `7, 2` for a composite key. */
+function parentKeyText(id: string, parent: Table | undefined): string {
+    try {
+        return decodeRouteParts(id, parent?.primaryKeys?.length ?? 1).join(', ');
+    } catch {
+        return id;
+    }
 }
 
 function getTable(data: Table[], tableName: string): Table | undefined {
@@ -160,7 +170,26 @@ export function DataPanel() {
             <AlertDescription>Error: {error.message}</AlertDescription>
         </Alert>
     );
-    if (!table) return <div className="p-5 text-center text-muted-foreground">Table not found</div>;
+    // An unknown table name in the URL is a not-found state, not a humanized
+    // heading over an empty grid (UI-022).
+    if (!table) return (
+        <div role="status" className="p-5 text-center text-sm text-muted-foreground">
+            <p className="font-medium text-foreground">There is no table named &quot;{tableName}&quot; in this database.</p>
+            <Link to="/" className="text-primary underline underline-offset-2">Back to the table list</Link>
+        </div>
+    );
+
+    // A drill (a tag chip, a child-count badge) shows only the rows linked to one
+    // parent row; say so, with a way back to the whole table (UI-014).
+    const parentTable = filterTable ? getTable(data ?? [], filterTable) : undefined;
+    const drillScope = filterTable && id ? (
+        <div role="status" data-testid="drill-scope" className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+            <span>
+                {table.label} linked to {parentTable?.label ?? filterTable} #{parentKeyText(id, parentTable)}
+            </span>
+            <Link to={`/${table.name}`} className="text-primary underline underline-offset-2">Show all {table.label}</Link>
+        </div>
+    ) : null;
 
     const mainGrid = (
         <TableView
@@ -183,6 +212,7 @@ export function DataPanel() {
             <div className="flex flex-col flex-1 min-h-0">
                 <div ref={mainRef} className="flex flex-col flex-1 min-h-0 min-w-0">
                     <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                        {drillScope}
                         {mainGrid}
                     </div>
                     {detailOpen && (
@@ -250,6 +280,7 @@ export function DataPanel() {
                     onToggle={() => toggleLevel(-1)}
                     onRef={(el) => { mainRef.current = el; columnRefsMap.current.set(0, el); }}
                 >
+                    {drillScope}
                     {mainGrid}
                 </StackLevel>
                 {openColumns.map((col, index) => {

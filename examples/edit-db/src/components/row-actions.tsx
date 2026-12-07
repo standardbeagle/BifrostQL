@@ -34,8 +34,24 @@ export function RowActions({ anchorEl, onEdit, onDelete, onMouseEnter, onDismiss
         };
         update();
         el.showPopover();
-        return () => { try { el.hidePopover(); } catch { /* already hidden */ } };
+        // Follow the row when the grid scrolls or the window resizes.
+        window.addEventListener('scroll', update, true);
+        window.addEventListener('resize', update);
+        return () => {
+            window.removeEventListener('scroll', update, true);
+            window.removeEventListener('resize', update);
+            try { el.hidePopover(); } catch { /* already hidden */ }
+        };
     }, [anchorEl]);
+
+    // The row it belongs to left the page (a filter or navigation re-rendered the
+    // grid): a detached row measures 0,0, and the toolbar sat over the logo at
+    // the top-left of the page (UI-014). Runs after every render of the grid.
+    useEffect(() => {
+        if (anchorEl.isConnected) return;
+        try { ref.current?.hidePopover(); } catch { /* already hidden */ }
+        onDismiss();
+    });
 
     // Dismiss on a tap/click outside the toolbar — the touch equivalent of
     // mouse-leave, since a held-open overlay has no pointer to leave.

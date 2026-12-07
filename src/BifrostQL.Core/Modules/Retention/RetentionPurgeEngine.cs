@@ -174,6 +174,12 @@ namespace BifrostQL.Core.Modules.Retention
                 {
                     break;
                 }
+                catch (ConnectionNotConfiguredException)
+                {
+                    // A host started without a connection (the desktop UI before the user
+                    // connects): idle until one is configured, not a failed pass (UI-029).
+                    _logger?.LogDebug("Retention purge idle: no database connection configured yet.");
+                }
                 catch (Exception ex)
                 {
                     // Fail-safe: a resolution/purge error must not kill the hosted service.

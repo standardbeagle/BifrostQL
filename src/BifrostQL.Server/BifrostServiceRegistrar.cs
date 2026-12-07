@@ -853,6 +853,14 @@ namespace BifrostQL.Server
                 {
                     return;
                 }
+                catch (Core.Schema.ConnectionNotConfiguredException)
+                {
+                    // A host started without a connection (the desktop UI before the user
+                    // connects): idle, not a failure. Logging it at Error put a stack trace in
+                    // the log every 5 s before any database was chosen (UI-029).
+                    logger?.LogDebug("Deferred outbox release idle: no database connection configured yet.");
+                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                }
                 catch (Exception ex)
                 {
                     logger?.LogError(ex, "Deferred outbox release pass failed; retrying.");

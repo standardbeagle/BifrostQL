@@ -44,6 +44,43 @@ public sealed class OutboxDeferredConnectionTests
         logger.Collector.GetSnapshot().Should().NotContain(e => e.Level >= LogLevel.Warning);
     }
 
+    /// <summary>
+    /// UI-029: the retention purge loop runs on every host and resolves the endpoint each pass.
+    /// Before a connection exists it logged "Retention purge pass failed" at Error with a stack
+    /// trace on every pass. It idles at Debug instead; any other failure stays an Error.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetentionPurge_ConnectionNotConfigured_Idles_OtherFailure_StillLogsError(bool notConfigured)
+    {
+        var cts = new CancellationTokenSource();
+        var pathCache = new PathCache<Inputs>();
+        pathCache.AddLoader("/graphql", () =>
+        {
+            cts.Cancel();
+            throw notConfigured ? new ConnectionNotConfiguredException() : new InvalidOperationException("boom");
+        });
+        var logger = new FakeLogger<BifrostQL.Core.Modules.Retention.RetentionPurgeEngine>();
+        var engine = new BifrostQL.Core.Modules.Retention.RetentionPurgeEngine(
+            NSubstitute.Substitute.For<BifrostQL.Core.Resolvers.IQueryIntentExecutor>(),
+            NSubstitute.Substitute.For<BifrostQL.Core.Resolvers.IMutationIntentExecutor>(),
+            pathCache, logger: logger, pollInterval: TimeSpan.FromMilliseconds(10));
+
+        await engine.RunAsync(cts.Token);
+
+        var snapshot = logger.Collector.GetSnapshot();
+        if (notConfigured)
+        {
+            snapshot.Should().NotContain(e => e.Level >= LogLevel.Warning);
+            snapshot.Should().Contain(e => e.Level == LogLevel.Debug && e.Message.Contains("no database connection configured"));
+        }
+        else
+        {
+            snapshot.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("Retention purge pass failed"));
+        }
+    }
+
     [Fact]
     public async Task OtherLoaderFailure_StillLogsError()
     {

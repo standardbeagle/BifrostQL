@@ -1023,4 +1023,72 @@ public class LookupFormIntegrationTests
     }
 
     #endregion
+
+    #region Fallback label identifies a row (R1-02)
+
+    // Order Lines named each order by orders.status ("paid"): the fallback took the first text
+    // column of any table. A label that does not identify a row is no label; the key names it.
+    private static IDbTable Orders(Action<DbModelTestFixture.TableBuilder>? extra = null) =>
+        DbModelTestFixture.Create()
+            .WithTable("orders", t =>
+            {
+                t.WithColumn("id", "int", isPrimaryKey: true)
+                    .WithColumn("customer_id", "int")
+                    .WithColumn("status", "character varying")
+                    .WithColumn("total", "numeric");
+                extra?.Invoke(t);
+            })
+            .Build()
+            .GetTableFromDbName("orders");
+
+    [Fact]
+    public void FallbackLabel_NonIdentifyingText_IsNoLabel_SoTheKeyNamesTheRow()
+    {
+        var orders = Orders();
+
+        LookupTableDetector.DetectColumnRoles(orders).LabelColumn.Should().BeNull(
+            "orders.status repeats across rows and names no order");
+        ForeignKeyHandler.GetDisplayColumn(orders).Should().Be("id",
+            "the form select names an order the way _dbSchema does");
+    }
+
+    [Theory]
+    [InlineData("order_number")]
+    [InlineData("reference")]
+    [InlineData("email")]
+    [InlineData("sku")]
+    [InlineData("company_name")]
+    public void FallbackLabel_IdentifyingName_IsTheLabel(string column)
+    {
+        var orders = Orders(t => t.WithColumn(column, "varchar(40)"));
+
+        LookupTableDetector.DetectColumnRoles(orders).LabelColumn.Should().Be(column);
+        ForeignKeyHandler.GetDisplayColumn(orders).Should().Be(column);
+    }
+
+    [Fact]
+    public void FallbackLabel_UniqueTextColumn_IsTheLabel()
+    {
+        var orders = Orders(t => t
+            .WithColumn("tracking", "varchar(40)")
+            .WithIndex("ux_orders_tracking", isUnique: true, columns: "tracking"));
+
+        LookupTableDetector.DetectColumnRoles(orders).LabelColumn.Should().Be("tracking");
+    }
+
+    [Fact]
+    public void FallbackLabel_LookupTable_KeepsItsFirstTextColumn()
+    {
+        var statuses = DbModelTestFixture.Create()
+            .WithTable("order_statuses", t => t
+                .WithColumn("id", "int", isPrimaryKey: true)
+                .WithColumn("status", "varchar(20)"))
+            .Build()
+            .GetTableFromDbName("order_statuses");
+
+        LookupTableDetector.DetectColumnRoles(statuses).LabelColumn.Should().Be("status",
+            "a lookup table's text is its value");
+    }
+
+    #endregion
 }

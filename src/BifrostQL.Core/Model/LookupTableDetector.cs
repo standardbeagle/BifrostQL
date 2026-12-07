@@ -1,3 +1,5 @@
+using BifrostQL.Core.Utils;
+
 namespace BifrostQL.Core.Model;
 
 /// <summary>
@@ -76,9 +78,12 @@ public static class LookupTableDetector
                 continue;
             }
 
-            if (roles.LabelColumn == null && IsLabelColumn(name))
+            if (IsLabelColumn(name))
             {
-                roles.LabelColumn = column.ColumnName;
+                // By name priority, not column order: `name` before `title` wherever each sits.
+                if (roles.LabelColumn == null
+                    || LabelPriority(name) < LabelPriority(roles.LabelColumn.ToLowerInvariant()))
+                    roles.LabelColumn = column.ColumnName;
                 continue;
             }
 
@@ -107,14 +112,53 @@ public static class LookupTableDetector
             }
         }
 
-        if (roles.LabelColumn == null)
-        {
-            var firstString = table.Columns
-                .FirstOrDefault(c => !c.IsPrimaryKey && IsStringType(c.DataType));
-            roles.LabelColumn = firstString?.ColumnName;
-        }
+        roles.LabelColumn ??= FallbackLabelColumn(table)?.ColumnName;
 
         return roles;
+    }
+
+    /// <summary>
+    /// The text column that names a row of <paramref name="table"/> when no column is called
+    /// name/title/label/display_name, or null so the row is named by its key.
+    /// <para>
+    /// Only a column that identifies a row qualifies: one whose name says it identifies
+    /// (<c>full_name</c>, <c>email</c>, <c>sku</c>, <c>order_number</c>), one the database keeps
+    /// unique, or any text column of a lookup table (its text is its value). The first text
+    /// column of an ordinary table is not enough: <c>orders.status</c> made every order line read
+    /// "paid", with no way to tell one order from the next. This is the one place the label
+    /// choice is made: <c>_dbSchema.labelColumn</c> and the form select's display column
+    /// (<see cref="Forms.ForeignKeyHandler.GetDisplayColumn(IDbTable)"/>) both come from it, and
+    /// every client surface reads that label (edit-db <c>lib/row-label.ts</c>).
+    /// </para>
+    /// </summary>
+    private static ColumnDto? FallbackLabelColumn(IDbTable table)
+    {
+        var text = table.Columns.Where(c => !c.IsPrimaryKey && IsStringType(c.DataType)).ToList();
+        return text.FirstOrDefault(c => HasIdentifyingName(c.ColumnName))
+            ?? text.FirstOrDefault(c => IsUniqueColumn(table, c))
+            ?? (IsLookupTable(table) ? text.FirstOrDefault() : null);
+    }
+
+    private static bool IsUniqueColumn(IDbTable table, ColumnDto column) =>
+        column.IsUnique
+        || table.Indexes.Any(i => i.IsUnique && i.ColumnNames.Count == 1
+            && string.Equals(i.ColumnNames[0], column.ColumnName, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly HashSet<string> IdentifyingNames = new(StringComparer.Ordinal)
+    {
+        "name", "title", "label", "email", "code", "sku", "slug", "username", "handle", "reference",
+    };
+
+    private static readonly string[] IdentifyingSuffixes =
+    {
+        "name", "_title", "_label", "email", "_sku", "_slug", "number", "_no", "_ref", "_reference",
+    };
+
+    private static bool HasIdentifyingName(string columnName)
+    {
+        var name = StringNormalizer.NormalizeName(columnName);
+        return IdentifyingNames.Contains(name)
+            || IdentifyingSuffixes.Any(s => name.EndsWith(s, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -160,8 +204,11 @@ public static class LookupTableDetector
     private static bool IsValueColumn(string name, string dataType) =>
         (name is "code" or "slug" or "key" or "value") && IsStringType(dataType);
 
-    private static bool IsLabelColumn(string name) =>
-        name is "name" or "title" or "label" or "display_name";
+    private static readonly string[] LabelNames = { "name", "display_name", "title", "label" };
+
+    private static bool IsLabelColumn(string name) => LabelPriority(name) >= 0;
+
+    private static int LabelPriority(string name) => Array.IndexOf(LabelNames, name);
 
     private static bool IsSortColumn(string name) =>
         name.EndsWith("_order", StringComparison.Ordinal) ||

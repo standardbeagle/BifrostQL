@@ -12,7 +12,6 @@ namespace BifrostQL.Core.Forms
     /// </summary>
     public sealed class ForeignKeyHandler
     {
-        private static readonly string[] DisplayColumnPriority = { "name", "title", "description" };
 
         /// <summary>
         /// Returns true when the column participates in a single-link relationship
@@ -57,31 +56,24 @@ namespace BifrostQL.Core.Forms
         }
 
         /// <summary>
-        /// Selects the best column to use as the display label in a select dropdown.
-        /// Priority: columns named "name", "title", "description", then the first
-        /// varchar/nvarchar column, and finally the primary key column.
+        /// Selects the column a select dropdown shows for each row of the referenced table:
+        /// the same record label <c>_dbSchema.labelColumn</c> publishes (a column named
+        /// name/title/label, else a text column that identifies a row), and otherwise the
+        /// primary key column.
+        /// <para>
+        /// The choice is made only in <see cref="LookupTableDetector.DetectColumnRoles"/>. This
+        /// method kept its own list once ("description", then any text column), so a form named an
+        /// order by its status while the grid named it by its key.
+        /// </para>
         /// </summary>
         public static string GetDisplayColumn(IDbTable referencedTable)
         {
             var columns = referencedTable.Columns.ToList();
-
-            // Priority 1: well-known display column names
-            foreach (var preferred in DisplayColumnPriority)
-            {
-                var match = columns.FirstOrDefault(c =>
-                    string.Equals(c.ColumnName, preferred, StringComparison.OrdinalIgnoreCase));
-                if (match != null)
-                    return match.ColumnName;
-            }
-
-            // Priority 2: first varchar/nvarchar column that isn't a primary key
-            var firstVarchar = columns.FirstOrDefault(c =>
-                !c.IsPrimaryKey &&
-                IsTextColumn(c.DataType));
-            if (firstVarchar != null)
-                return firstVarchar.ColumnName;
-
-            // Priority 3: primary key column
+            var label = referencedTable.KeyColumns.Any()
+                ? LookupTableDetector.DetectColumnRoles(referencedTable).LabelColumn
+                : null;
+            if (label != null)
+                return label;
             var pk = columns.FirstOrDefault(c => c.IsPrimaryKey);
             return pk?.ColumnName ?? columns.First().ColumnName;
         }
@@ -141,8 +133,6 @@ namespace BifrostQL.Core.Forms
             sb.Append("</select>");
             return sb.ToString();
         }
-
-        private static bool IsTextColumn(string dataType) => DeclaredTypeFacts.IsCharacterType(dataType);
 
         private static string Encode(string value) => WebUtility.HtmlEncode(value);
     }

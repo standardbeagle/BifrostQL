@@ -87,9 +87,10 @@ namespace BifrostQL.Core.Resolvers
                             labelColumn = t.Columns.FirstOrDefault(c => Equal(c.ColumnName, detected));
                         }
                         // No label column, one the caller may not read, or one marked hidden
-                        // must not be named back to them: fall back to the first listed column.
+                        // must not be named back to them: fall back to the first listed key
+                        // column (a row is then named by its key), else the first listed column.
                         if (labelColumn == null || !listed.Any(c => c.DbName == labelColumn.DbName))
-                            labelColumn = listed[0];
+                            labelColumn = listed.FirstOrDefault(c => c.IsPrimaryKey) ?? listed[0];
                         return new
                         {
                             Schema = t.TableSchema,

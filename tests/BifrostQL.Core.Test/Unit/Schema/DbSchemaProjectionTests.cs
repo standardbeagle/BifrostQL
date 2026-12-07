@@ -269,6 +269,45 @@ public sealed class DbSchemaProjectionTests
     }
 
     [Fact]
+    public async Task Wire_dbSchema_labelColumn_is_the_key_when_no_column_identifies_a_row()
+    {
+        // R1-02: Order Lines named every order "paid". The label fell to orders.status, the
+        // first text column; with that gone, to the first listed column, status again here.
+        var model = DbModelTestFixture.Create()
+            .WithTable("orders", t => t
+                .WithSchema("dbo")
+                .WithColumn("status", "varchar(20)")
+                .WithColumn("total", "decimal")
+                .WithColumn("id", "int", isPrimaryKey: true))
+            .WithTable("customers", t => t
+                .WithSchema("dbo")
+                .WithColumn("notes", "varchar(200)")
+                .WithColumn("full_name", "varchar(100)")
+                .WithColumn("id", "int", isPrimaryKey: true))
+            .Build();
+        var schema = DbSchema.FromModel(model);
+        schema.Initialize();
+
+        var execution = await new DocumentExecuter().ExecuteAsync(options =>
+        {
+            options.Schema = schema;
+            options.Query = "{ _dbSchema { graphQlName labelColumn } }";
+            options.UserContext = Ctx("u1", MemberRoles);
+            options.Extensions = new Inputs(new Dictionary<string, object?> { ["model"] = model });
+        });
+
+        execution.Errors.Should().BeNullOrEmpty();
+        using var doc = JsonDocument.Parse(new GraphQLSerializer().Serialize(execution));
+        var tables = doc.RootElement.GetProperty("data").GetProperty("_dbSchema").EnumerateArray().ToList();
+        string? LabelOf(string table) => tables
+            .Single(t => t.GetProperty("graphQlName").GetString() == table)
+            .GetProperty("labelColumn").GetString();
+
+        LabelOf("orders").Should().Be("id", "status repeats across orders; the key names one");
+        LabelOf("customers").Should().Be("full_name", "control: a name-like column still labels the row");
+    }
+
+    [Fact]
     public void The_admin_body_keeps_the_raw_metadata()
     {
         var members = Table(

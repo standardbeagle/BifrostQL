@@ -189,14 +189,10 @@ export function DataPanel() {
                         <>
                             {!detailCollapsed && (
                                 <div
-                                    role="separator"
-                                    aria-orientation="horizontal"
+                                    {...detailSplit.separatorProps}
                                     aria-label="Resize detail panel"
-                                    tabIndex={0}
                                     data-testid="detail-resize-handle"
                                     className="h-1.5 shrink-0 cursor-row-resize select-none touch-none hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none"
-                                    onPointerDown={detailSplit.onPointerDown}
-                                    onKeyDown={detailSplit.onKeyDown}
                                 />
                             )}
                             <div

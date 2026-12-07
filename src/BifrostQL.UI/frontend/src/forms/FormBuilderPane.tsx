@@ -271,13 +271,9 @@ export function FormBuilderPane({
             <FieldEditor def={def} setDef={setDef} />
           </div>
           <div
-            role="separator"
-            aria-orientation="vertical"
+            {...editorWidth.separatorProps}
             aria-label="Resize form editor"
-            tabIndex={0}
             className="bifrost-resize-handle bifrost-resize-handle--col"
-            onPointerDown={editorWidth.onPointerDown}
-            onKeyDown={editorWidth.onKeyDown}
           />
           <FormPreview def={def} />
         </div>

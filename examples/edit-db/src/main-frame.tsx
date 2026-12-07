@@ -175,14 +175,10 @@ function Layout() {
                         <TableList />
                     </ErrorBoundary>
                     <div
-                        role="separator"
-                        aria-orientation="vertical"
+                        {...sidebar.separatorProps}
                         aria-label="Resize table list"
-                        tabIndex={0}
                         data-testid="sidebar-resize-handle"
                         className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize select-none touch-none hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none"
-                        onPointerDown={sidebar.onPointerDown}
-                        onKeyDown={sidebar.onKeyDown}
                     />
                 </nav>
                 <main className="flex flex-col overflow-hidden min-h-0 px-1 py-0.5">

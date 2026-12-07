@@ -53,14 +53,10 @@ export function SavedQueryList({ activeId, reloadToken, onOpen }: SavedQueryList
       {/* Handle lives on the non-scrolling wrapper so it stays pinned to the
           panel edge when the list itself scrolls. */}
       <div
-        role="separator"
-        aria-orientation="vertical"
+        {...width.separatorProps}
         aria-label="Resize saved query list"
-        tabIndex={0}
         className="bifrost-resize-handle bifrost-resize-handle--col"
         style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 6 }}
-        onPointerDown={width.onPointerDown}
-        onKeyDown={width.onKeyDown}
       />
     <nav style={styles.root} aria-label="Saved queries">
       <h2 style={styles.heading}>Saved queries</h2>

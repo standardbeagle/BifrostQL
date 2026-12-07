@@ -229,13 +229,9 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         />
       </div>
       <div
-        role="separator"
-        aria-orientation="horizontal"
+        {...editorHeight.separatorProps}
         aria-label="Resize SQL editor"
-        tabIndex={0}
         className="bifrost-resize-handle bifrost-resize-handle--row"
-        onPointerDown={editorHeight.onPointerDown}
-        onKeyDown={editorHeight.onKeyDown}
       />
 
       <div className="sql-console__toolbar">

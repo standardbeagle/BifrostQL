@@ -60,4 +60,33 @@ describe('usePanelSize', () => {
         act(() => result.current.onKeyDown(keyEvent('ArrowDown')));
         expect(result.current.size).toBe(300);
     });
+
+    it('exposes a complete focusable separator: role, orientation and current value', () => {
+        const { result } = renderHook(() => usePanelSize(OPTS));
+        const props = result.current.separatorProps;
+        expect(props).toMatchObject({
+            role: 'separator',
+            'aria-orientation': 'vertical',
+            'aria-valuenow': 240,
+            'aria-valuemin': 150,
+            'aria-valuemax': 560,
+            tabIndex: 0,
+        });
+        act(() => result.current.separatorProps.onKeyDown(keyEvent('ArrowRight')));
+        expect(result.current.separatorProps['aria-valuenow']).toBe(256);
+    });
+
+    it('a y-axis handle is a horizontal separator', () => {
+        const { result } = renderHook(() =>
+            usePanelSize({ key: 'y', initial: 300, min: 120, max: 800, axis: 'y' }));
+        expect(result.current.separatorProps['aria-orientation']).toBe('horizontal');
+    });
+
+    it('Home and End jump to the bounds', () => {
+        const { result } = renderHook(() => usePanelSize(OPTS));
+        act(() => result.current.onKeyDown(keyEvent('End')));
+        expect(result.current.size).toBe(560);
+        act(() => result.current.onKeyDown(keyEvent('Home')));
+        expect(result.current.size).toBe(150);
+    });
 });

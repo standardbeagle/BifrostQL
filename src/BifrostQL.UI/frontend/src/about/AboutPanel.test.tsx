@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import fs from 'node:fs';
-import path from 'node:path';
 import { AboutPanel } from './AboutPanel';
+// Vite ?raw imports rather than node:fs, which the frontend tsconfig has no types for.
+import hostCsproj from '../../../BifrostQL.UI.csproj?raw';
+import serverCsproj from '../../../../BifrostQL.Server/BifrostQL.Server.csproj?raw';
 
 // The host's /api/diagnostics reports its assembly version, <Version> in
 // BifrostQL.UI.csproj; the server's comes from BifrostQL.Server.csproj.
-function csprojVersion(rel: string): string {
-  const text = fs.readFileSync(path.resolve(__dirname, rel), 'utf8');
+function csprojVersion(text: string): string {
   const version = /<Version>\s*([^<\s]+)\s*<\/Version>/.exec(text)?.[1];
-  if (!version) throw new Error(`no <Version> in ${rel}`);
+  if (!version) throw new Error('no <Version> in csproj');
   return version;
 }
 
@@ -25,8 +25,8 @@ afterEach(() => {
 
 describe('AboutPanel', () => {
   it('reports no version mismatch for a clean build of this tree', async () => {
-    const host = csprojVersion('../../../BifrostQL.UI.csproj');
-    const server = csprojVersion('../../../../BifrostQL.Server/BifrostQL.Server.csproj');
+    const host = csprojVersion(hostCsproj);
+    const server = csprojVersion(serverCsproj);
     serveDiagnostics({ hostVersion: host, serverVersion: server });
 
     render(<AboutPanel onBack={() => {}} />);

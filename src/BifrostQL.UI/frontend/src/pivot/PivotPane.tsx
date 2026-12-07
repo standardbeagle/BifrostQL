@@ -9,7 +9,7 @@ import { randomUuid, humanizeTableName, formatCellForDisplay, formatMeasureForDi
 
 /** A pivot's measured column type: a sum over money reads as its cells do (`2,755.80`). */
 type MeasureColumn = { dbType?: string | null; scale?: number | null };
-type Table = NamedTable & { columns: ReadonlyArray<NamedTable["columns"][number] & MeasureColumn> };
+type Table = Omit<NamedTable, "columns"> & { columns: ReadonlyArray<NamedTable["columns"][number] & MeasureColumn> };
 const empty = (table = ""): PivotDefinition => ({ kind: "bifrost.pivot", version: 1, source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "", aggregate: "count" });
 
 /** Resolve a saved visual query into the exact table/filter context accepted by
@@ -59,7 +59,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   }, [definition, savedQueries, tables]);
   const active = resolved.definition;
   const selected = tables.find((table) => table.graphQlName === active?.source.table);
-  const fields = selected?.columns ?? [];
+  const fields: Table["columns"] = selected?.columns ?? [];
   const ready = !!active && active.rowKeys.length > 0 && !!active.pivotColumn && !!active.valueColumn;
 
   useEffect(() => { void fetcher.query<{ _dbSchema: Table[] }>("query PivotSchema { _dbSchema { schema dbName graphQlName columns { dbName graphQlName dbType scale } } }").then((data) => setTables(data._dbSchema ?? [])).catch((reason) => setError(String(reason))); }, [fetcher]);

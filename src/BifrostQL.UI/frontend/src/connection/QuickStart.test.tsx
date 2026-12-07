@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import fs from 'node:fs';
-import path from 'node:path';
 import { QuickStart, QUICKSTART_SCHEMAS } from './QuickStart';
 import connectionCss from './connection.css?raw';
 
 afterEach(cleanup);
 
 // The host's embedded quickstart resources: <id>.sql plus <id>-seed-<size>.sql.
-const schemaDir = path.resolve(__dirname, '../../../Schemas');
-const files = fs.readdirSync(schemaDir);
+// Lazy glob: only the file names are read, not the seed contents.
+const files = Object.keys(import.meta.glob('../../../Schemas/*.sql')).map((key) => key.slice(key.lastIndexOf('/') + 1));
 
 function renderPicker(onLaunch = vi.fn()) {
   render(<QuickStart onLaunch={onLaunch} onBack={() => {}} isLaunching={false} launchProgress="" />);
@@ -23,6 +21,7 @@ const sampleRadio = () => screen.getByRole('radio', { name: /Sample data/ }) as 
 
 describe('QuickStart templates', () => {
   it('offers exactly the templates and seed sizes the host ships', () => {
+    expect(files).toContain('blog.sql');
     const ddl = files.filter((f) => f.endsWith('.sql') && !f.includes('-seed-')).map((f) => f.slice(0, -4)).sort();
     expect(QUICKSTART_SCHEMAS.map((s) => s.id).sort()).toEqual(ddl);
     for (const schema of QUICKSTART_SCHEMAS) {

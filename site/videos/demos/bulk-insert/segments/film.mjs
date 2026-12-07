@@ -112,6 +112,7 @@ export default async function run(d) {
   console.log('[take] host log:', streamed.trim());
   // The host's own log line for this batch, as written.
   await cf().evaluate((t) => window.consoleNote('host log', t), streamed.trim().replace(/^.*?(Bulk batch)/, '$1'));
+  d.mark('payoff-rate');
   await n3;
   await d.hold('payoff: the batch rate beside the loop\'s', 600);
 

@@ -61,9 +61,10 @@ const batchDoc = (rows) => `mutation {\n${NOTE}\n  reading_batch(actions: [\n${r
 // shows the bad action in its place instead of the second.
 function batchShown(rows, bad = -1) {
   const head = bad >= 0
-    ? [`    { insert: ${literal(rows[0])} },`, `    … ${fmt(bad - 1)} more …`, `    { insert: ${literal(rows[bad])} },  # action ${bad}: meter ${rows[bad].meterId} does not exist`, `    … ${fmt(rows.length - bad - 2)} more …`]
+    ? [`    { insert: ${literal(rows[0])} },`, `    … ${fmt(bad - 1)} more …`, `    { insert: ${literal(rows[bad])} },  # no meter ${rows[bad].meterId}`, `    … ${fmt(rows.length - bad - 2)} more …`]
     : [`    { insert: ${literal(rows[0])} },`, `    { insert: ${literal(rows[1])} },`, `    … ${fmt(rows.length - 3)} more readings …`];
-  // (the bad action's comment names its index, as the server counts: from 0)
+  // (the bad action's comment names its meter only: a longer one wrapped the line; its index, as the server
+  // counts from 0, is the error's actionIndex and the readout)
   return `mutation {\n${NOTE}\n  reading_batch(actions: [\n${head.join('\n')}\n    { insert: ${literal(rows.at(-1))} }\n  ])\n}`;
 }
 const fmt = (n) => n.toLocaleString('en-US');

@@ -18,7 +18,7 @@ and data shapes; this README is only an orientation.
   interface ConnectionFormProps {
     provider: Provider;                                        // required
     onConnect: (request: ConnectionRequest) => void;
-    onTestConnection?: (request: ConnectionRequest) => Promise<boolean>;
+    onTestConnection?: (request: ConnectionRequest) => Promise<TestConnectionResult>; // SQLite only
     onBack: () => void;                                        // required
   }
   ```

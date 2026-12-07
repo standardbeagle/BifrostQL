@@ -232,3 +232,41 @@ describe('ConnectionForm peer auth OS user', () => {
     expect(alert.textContent).not.toMatch(/server returned 400/);
   });
 });
+
+/**
+ * Test Connection used to answer a server provider with two contradicting
+ * messages ("Connection failed. Check your settings" in the form, "Use Connect
+ * to save credentials" in the banner) and a SQLite failure with the generic
+ * form text, dropping the reason the host gave. The host can only test SQLite
+ * files, so Test is offered for SQLite only and shows the hook's own message.
+ */
+describe('ConnectionForm test connection', () => {
+  const testButton = () => screen.queryByRole('button', { name: /Test Connection/ });
+
+  it.each(['sqlserver', 'postgres', 'mysql'] as const)('offers no Test for %s, which only Connect can check', (provider) => {
+    render(<ConnectionForm provider={provider} onConnect={() => {}} onTestConnection={vi.fn()} onBack={() => {}} />);
+
+    expect(testButton()).toBeNull();
+    // Control: the same form does render its Connect button.
+    expect(connectButton()).toBeTruthy();
+  });
+
+  it("shows the test's own reason for a SQLite file that cannot be opened", async () => {
+    const onTest = vi.fn(async () => ({ success: false, message: 'No SQLite database file at /data/missing.db.' }));
+    render(<ConnectionForm provider="sqlite" onConnect={() => {}} onTestConnection={onTest} onBack={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/Database File Path/i), { target: { value: '/data/missing.db' } });
+
+    fireEvent.click(testButton()!);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('No SQLite database file at /data/missing.db.');
+    expect(alert.textContent).not.toMatch(/successful/i);
+    expect(onTest).toHaveBeenCalledWith(expect.objectContaining({ provider: 'sqlite', filePath: '/data/missing.db' }));
+  });
+
+  it('names the database-list button for assistive tech, not by its glyph', () => {
+    render(<ConnectionForm provider="postgres" onConnect={() => {}} onBack={() => {}} />);
+
+    expect(screen.getByRole('button', { name: 'Load databases from server' })).toBeTruthy();
+  });
+});

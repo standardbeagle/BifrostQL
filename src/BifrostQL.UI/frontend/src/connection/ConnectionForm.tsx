@@ -13,6 +13,7 @@ import {
   PostgresFormData,
   SshConfig,
   WpConfig,
+  canTestConnection,
 } from './types';
 import { parseAdoConnectionString } from './sanitize-connection';
 import { PROVIDER_ADAPTERS } from './provider-adapters';
@@ -128,13 +129,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
       const request = useRawString && provider === 'sqlite'
         ? { ...buildConnectionRequestFromRawString(provider, rawConnectionString), name: connName }
         : adapter.buildConnectionRequest(formData, connName, sshConfig, wpConfig);
-      const success = await onTestConnection(request);
-      setTestResult({
-        success,
-        message: success
-          ? 'Connection successful!'
-          : 'Connection failed. Check your settings and try again.',
-      });
+      setTestResult(await onTestConnection(request));
     } catch (error) {
       setTestResult({
         success: false,
@@ -329,8 +324,9 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
             disabled={isDisabled || loadingDatabases}
             className="conn-form__btn conn-form__btn--icon"
             title="Load databases from server"
+            aria-label="Load databases from server"
           >
-            {loadingDatabases ? '...' : '\u21BB'}
+            <span aria-hidden="true">{loadingDatabases ? '...' : '\u21BB'}</span>
           </button>
         </div>
         {errors.database && <span className="conn-form__error" role="alert">{errors.database}</span>}
@@ -530,16 +526,18 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
       )}
 
       <div className="conn-form__buttons">
-        <button
-          type="button"
-          onClick={handleTestConnection}
-          disabled={isDisabled || (!useRawString && hasErrors) || !onTestConnection}
-          className="conn-form__btn conn-form__btn--secondary"
-          aria-busy={connectionState === 'testing'}
-        >
-          {connectionState === 'testing' && <span className="conn-form__spinner" aria-hidden="true" />}
-          Test Connection
-        </button>
+        {onTestConnection && canTestConnection(provider) && (
+          <button
+            type="button"
+            onClick={handleTestConnection}
+            disabled={isDisabled || (!useRawString && hasErrors)}
+            className="conn-form__btn conn-form__btn--secondary"
+            aria-busy={connectionState === 'testing'}
+          >
+            {connectionState === 'testing' && <span className="conn-form__spinner" aria-hidden="true" />}
+            Test Connection
+          </button>
+        )}
         <button
           type="button"
           onClick={handleConnect}

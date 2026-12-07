@@ -36,6 +36,8 @@ namespace BifrostQL.UI.Web
                 var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
                 if (request.CreateNew && !File.Exists(dataSource))
                     return Results.Ok(new { success = true, message = $"A new database will be created at {dataSource}" });
+                if (MissingFileError(connectionString) is { } missing)
+                    return Results.BadRequest(new { success = false, error = missing });
 
                 try
                 {
@@ -55,6 +57,8 @@ namespace BifrostQL.UI.Web
                 string connectionString;
                 try { connectionString = BuildConnectionString(request); }
                 catch (ArgumentException ex) { return Results.BadRequest(new { success = false, error = ex.Message }); }
+                if (MissingFileError(connectionString) is { } missing)
+                    return Results.BadRequest(new { success = false, error = missing });
 
                 try
                 {
@@ -102,6 +106,23 @@ namespace BifrostQL.UI.Web
             if (!new DbConnectionStringBuilder { ConnectionString = request.ConnectionString }.ContainsKey("Mode"))
                 builder.Mode = mode;
             return builder.ToString();
+        }
+
+        /// <summary>
+        /// The plain-language refusal for a file that does not exist and is not to be
+        /// created, or null. Opening it would fail with the driver's
+        /// "SQLite Error 14: 'unable to open database file'", which names neither the
+        /// path nor the fix.
+        /// </summary>
+        internal static string? MissingFileError(string connectionString)
+        {
+            var builder = new SqliteConnectionStringBuilder(connectionString);
+            if (builder.Mode is SqliteOpenMode.ReadWriteCreate or SqliteOpenMode.Memory)
+                return null;
+            var dataSource = builder.DataSource;
+            if (dataSource == ":memory:" || dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || File.Exists(dataSource))
+                return null;
+            return $"No SQLite database file at {dataSource}. Check the path, or tick \"Create new database at this path\".";
         }
 
         /// <summary>True when the request came from this machine (the loopback-only gate of the desktop host's

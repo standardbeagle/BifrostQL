@@ -99,9 +99,12 @@ public sealed class SqliteEndpointsTests : IAsyncLifetime
     {
         var path = Path.Combine(_dir, "typo.db");
 
-        var (status, _) = await Post("/api/sqlite/connect", new { filePath = path });
+        var (status, body) = await Post("/api/sqlite/connect", new { filePath = path });
 
         status.Should().Be(HttpStatusCode.BadRequest);
+        // The reason names the path and the fix, not the driver's "SQLite Error 14".
+        body.GetProperty("error").GetString().Should().StartWith($"No SQLite database file at {path}.")
+            .And.NotContain("SQLite Error");
         File.Exists(path).Should().BeFalse();
         _state.Active.Should().BeNull();
     }
@@ -123,9 +126,11 @@ public sealed class SqliteEndpointsTests : IAsyncLifetime
     {
         var path = Path.Combine(_dir, "typo.db");
 
-        var (status, _) = await Post("/api/sqlite/test", new { filePath = path });
+        var (status, body) = await Post("/api/sqlite/test", new { filePath = path });
 
         status.Should().Be(HttpStatusCode.BadRequest);
+        body.GetProperty("error").GetString().Should().StartWith($"No SQLite database file at {path}.")
+            .And.NotContain("SQLite Error");
         File.Exists(path).Should().BeFalse();
     }
 

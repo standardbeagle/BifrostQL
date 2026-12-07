@@ -27,7 +27,7 @@ vi.mock('./hooks/useConnectionFlows', () => ({
     return {
       connectionState: 'connected', setConnectionState: noop, errorMessage: null, setErrorMessage: noop,
       connectionInfo: CONNECTED, recentConnections: [], vaultServers: [], selectedProvider: null,
-      setSelectedProvider: noop, isLaunching: false, launchProgress: '', handleTestConnection: async () => true,
+      setSelectedProvider: noop, isLaunching: false, launchProgress: '', handleTestConnection: async () => ({ success: true, message: '' }),
       handleConnect: async, handleConnectVaultServer: async, handleSelectRecentConnection: noop,
       handleQuickStartLaunch: async, handleRemoveRecentConnection: noop, handleClearRecentConnections: noop,
       handleDisconnect: noop,

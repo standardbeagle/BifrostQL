@@ -15,7 +15,7 @@ import {
   sqliteTargetOf,
   type ConnectionRequest,
 } from '../connection';
-import type { VaultServer } from '../connection/types';
+import type { TestConnectionResult, VaultServer } from '../connection/types';
 import { saveSession } from '../connection/session';
 import { parseAdoConnectionString } from '../connection/sanitize-connection';
 import {
@@ -74,7 +74,7 @@ export interface UseConnectionFlowsResult {
   setSelectedProvider: (provider: Provider | null) => void;
   isLaunching: boolean;
   launchProgress: string;
-  handleTestConnection: (request: ConnectionRequest) => Promise<boolean>;
+  handleTestConnection: (request: ConnectionRequest) => Promise<TestConnectionResult>;
   handleConnect: (request: ConnectionRequest) => Promise<void>;
   handleConnectVaultServer: (name: string) => Promise<void>;
   handleSelectRecentConnection: (connection: ConnectionInfo) => void;
@@ -248,23 +248,25 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
     };
   }, []);
 
-  const handleTestConnection = useCallback(async (request: ConnectionRequest): Promise<boolean> => {
+  // The form shows the returned message beside the button, so nothing here also
+  // raises the shell's error banner: two messages for one test contradicted each
+  // other ("Connection failed" under "Use Connect to save credentials").
+  const handleTestConnection = useCallback(async (request: ConnectionRequest): Promise<TestConnectionResult> => {
     try {
       setConnectionState('testing');
       setErrorMessage(null);
 
       const sqliteTarget = request.provider === 'sqlite' ? sqliteTargetOf(request) : null;
       if (sqliteTarget) {
-        await testSqliteFile(sqliteTarget);
-        return true;
+        return { success: true, message: await testSqliteFile(sqliteTarget) };
       }
 
-      setErrorMessage('Use Connect to save credentials and validate this server.');
-      return false;
+      return {
+        success: false,
+        message: 'This server type cannot be tested before connecting. Connect checks the server and saves the login.',
+      };
     } catch (err) {
-      if (err instanceof CredentialCancelledError) return false;
-      setErrorMessage(toUserFacingError(err, 'Connection test failed'));
-      return false;
+      return { success: false, message: toUserFacingError(err, 'Connection test failed') };
     } finally {
       setConnectionState('idle');
     }

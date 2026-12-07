@@ -294,3 +294,40 @@ describe('useConnectionFlows SQLite file binding', () => {
     expect(bindCalls().map((c) => c.body)).toEqual([{ connectionString: 'Data Source=/tmp/s.db' }]);
   });
 });
+
+describe('useConnectionFlows test connection', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubSqliteTest(status: number, body: object) {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) =>
+      Promise.resolve(String(input).includes('/api/sqlite/test')
+        ? new Response(JSON.stringify(body), { status })
+        : new Response(JSON.stringify({ servers: [] }), { status: 200 }))));
+  }
+
+  const mount = () =>
+    renderHook(() => useConnectionFlows({ restored: null, enterEditor: () => {}, onRestoreFailed: () => {} }));
+  const sqliteRequest = { name: 'x.db', provider: 'sqlite' as const, filePath: '/data/x.db', createNew: false };
+
+  it("returns the host's reason for a failed SQLite test and raises no second message", async () => {
+    stubSqliteTest(400, { success: false, error: 'No SQLite database file at /data/x.db.' });
+    const { result } = mount();
+
+    let outcome!: Awaited<ReturnType<typeof result.current.handleTestConnection>>;
+    await act(async () => { outcome = await result.current.handleTestConnection(sqliteRequest); });
+
+    expect(outcome).toEqual({ success: false, message: 'No SQLite database file at /data/x.db.' });
+    expect(result.current.errorMessage).toBeNull();
+  });
+
+  it("returns the host's message for a SQLite file that opens", async () => {
+    stubSqliteTest(200, { success: true, message: 'Opened /data/x.db' });
+    const { result } = mount();
+
+    let outcome!: Awaited<ReturnType<typeof result.current.handleTestConnection>>;
+    await act(async () => { outcome = await result.current.handleTestConnection(sqliteRequest); });
+
+    expect(outcome).toEqual({ success: true, message: 'Opened /data/x.db' });
+    expect(result.current.errorMessage).toBeNull();
+  });
+});

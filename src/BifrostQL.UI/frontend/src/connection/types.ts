@@ -194,8 +194,25 @@ export interface ConnectionFormProps {
    * form disabled forever whenever the attempt did not succeed.
    */
   onConnect: (request: ConnectionRequest) => void | Promise<void>;
-  onTestConnection?: (request: ConnectionRequest) => Promise<boolean>;
+  /**
+   * Check the details without connecting. Only SQLite has a server-side test (a
+   * server login is checked when Connect saves it to the vault), so the form
+   * offers Test for SQLite only. The result's message is shown as-is: the reason
+   * the file could not be opened, or what the test found.
+   */
+  onTestConnection?: (request: ConnectionRequest) => Promise<TestConnectionResult>;
   onBack: () => void;
+}
+
+/** The outcome of Test Connection, with the message the form shows. */
+export interface TestConnectionResult {
+  success: boolean;
+  message: string;
+}
+
+/** Providers the desktop host can test without connecting (`/api/sqlite/test`). */
+export function canTestConnection(provider: Provider): boolean {
+  return provider === 'sqlite';
 }
 
 export interface ProviderSelectProps {

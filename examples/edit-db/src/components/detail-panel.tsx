@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Table } from '../types/schema';
 import { useSchema } from '../hooks/useSchema';
+import { useRowLabel } from '../hooks/useRowLabel';
 import { TableView } from '../table-view';
 import { M2mPanel } from './m2m-panel';
 import { Button } from '@/components/ui/button';
@@ -51,6 +52,10 @@ export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn,
         setSelectionScope({ activeKey, selectedRowId });
         setChildSelectedRowId(null);
     }
+
+    // The selected row's label, for the drill breadcrumb (`from Customer Ashgrove
+    // School` rather than `#8`); undefined keeps the key.
+    const selectedRowLabel = useRowLabel(schema, parentTable, selectedRowId);
 
     if (tabs.length === 0 || !schema.data) return null;
 
@@ -103,6 +108,7 @@ export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn,
                                             tableName: tab.join.destinationTable,
                                             filterTable: parentTable.name,
                                             filterId: selectedRowId,
+                                            filterLabel: selectedRowLabel,
                                             // filterColumn (the child destination column) only
                                             // disambiguates when the parent has multiple
                                             // multi-joins to the same child; the MODEL B

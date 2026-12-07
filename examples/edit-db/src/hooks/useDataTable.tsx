@@ -34,6 +34,7 @@ import {
     canFlatFilterDrill,
 } from "../lib/query-builder";
 import { rowIdOf, encodeRouteParts } from "../lib/row-id";
+import { joinedRowLabel, labelColumnOf, ownRowLabel, hasOwnLabel } from "../lib/row-label";
 import { isComposite, fkDestinationColumnFor } from "../lib/fk";
 import { exportAllRows, type ExportRunner } from "../lib/export";
 import { buildGridGroupingRequest, buildGridGroupMemberRequest, DEFAULT_GROUPING_SORT, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, groupingColumnFromUrl, groupingSumColumnFromUrl, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from "../lib/grid-grouping";
@@ -71,22 +72,10 @@ export function getJoinedRowPkValue(row: RowData | undefined, joinSchema: Table 
     return rowIdOf(row as Record<string, unknown>, joinSchema, 0);
 }
 
-// The text a foreign-key cell shows for its joined row. The grid query selects
-// the destination's label column as `label` only when it is not a key column
-// (buildDataColumns): a label column that IS the key is already selected, as
-// the `id` alias for a single-column key or verbatim for a composite one, so
-// it is read from there. Without this, a table labelled by its own key
-// (`dbo.SalesOrder { label: OrderId }`) left every FK cell pointing at it blank.
-// Exported for tests.
-export function getJoinedRowLabel(row: RowData | undefined, joinSchema: Table | undefined): string {
-    if (!row) return "";
-    if (row.label !== null && row.label !== undefined) return String(row.label);
-    const labelColumn = joinSchema?.labelColumn;
-    const keys = joinSchema?.primaryKeys ?? [];
-    if (!labelColumn || !keys.includes(labelColumn)) return "";
-    const value = keys.length === 1 ? row.id : row[labelColumn];
-    return value === null || value === undefined ? "" : String(value);
-}
+// The text a foreign-key cell shows for its joined row: row-label.ts's
+// joinedRowLabel, the one label resolution the forms and breadcrumb share.
+// Re-exported under its old name for tests.
+export { joinedRowLabel as getJoinedRowLabel } from "../lib/row-label";
 
 /**
  * Clamp a page index into the valid [0, pageCount-1] range. Guards against a
@@ -169,7 +158,7 @@ function buildJoinColumn(
     onOpenColumn?: (panel: DrillFrame) => void,
 ): ColumnDef<DataTableFeatures, RowData, unknown> {
     const joinSchema = schema.findTable(anchorJoin.destinationTable);
-    const joinLabelColumn = joinSchema?.labelColumn ?? 'id';
+    const joinLabelColumn = (joinSchema && labelColumnOf(joinSchema)) || 'id';
     const composite = isComposite(anchorJoin);
     // The destination column this FK column points at. A composite FK has no
     // single one: a single-column dropdown would filter on that column alone,
@@ -204,7 +193,7 @@ function buildJoinColumn(
             // The destination table is not in the schema (or the row carries no
             // key), so there is no route to link to. Show the label as plain text
             // rather than a link that navigates nowhere useful.
-            const joinedLabel = getJoinedRowLabel(joined, joinSchema);
+            const joinedLabel = joinedRowLabel(joined, joinSchema);
             if (!joinedPk) return <>{joinedLabel}</>;
             // Route boundary: single-column keys arrive RAW from
             // getJoinedRowPkValue and are encoded here; composite keys are
@@ -237,6 +226,9 @@ function buildJoinColumn(
                                 onOpenColumn({
                                     tableName: anchorJoin.destinationTable,
                                     filterId: joinedRoute,
+                                    // The breadcrumb names the row by its label;
+                                    // a key-labelled table keeps `#key`.
+                                    filterLabel: hasOwnLabel(joinSchema) ? joinedLabel || undefined : undefined,
                                 });
                             }}
                             aria-label="Open in side column"
@@ -271,7 +263,7 @@ function buildScalarColumn(
         // Secondary composite-FK column — value renders as a scalar but the
         // header should advertise the FK relation so users can hover for context.
         const joinSchema = schema.findTable(memberJoin.destinationTable);
-        const joinLabelColumn = joinSchema?.labelColumn ?? 'id';
+        const joinLabelColumn = (joinSchema && labelColumnOf(joinSchema)) || 'id';
         const isSelfReference = memberJoin.destinationTable === table.name;
         return {
             id: c.name,
@@ -372,7 +364,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
     const multiJoinColumns: ColumnDef<DataTableFeatures, RowData, unknown>[] = table.multiJoins
         .map((j: Join): ColumnDef<DataTableFeatures, RowData, unknown> => {
             const joinTable = schema.findTable(j.destinationTable);
-            const labelCol = joinTable?.labelColumn ?? 'id';
+            const labelCol = (joinTable && labelColumnOf(joinTable)) || 'id';
             // Self-referential multi-join (e.g. child categories pointing back
             // at the same categories table) — prefix with "Child" so the user
             // can tell it apart from the "Parent" single-join column.
@@ -436,6 +428,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
                                             tableName: j.destinationTable,
                                             filterTable: table.name,
                                             filterId: parentPk,
+                                            filterLabel: ownRowLabel(row.original, table),
                                             // Composite multi-joins fall back to the nested-parent
                                             // filter path so all parent PK columns participate.
                                             ...(isComposite(j)

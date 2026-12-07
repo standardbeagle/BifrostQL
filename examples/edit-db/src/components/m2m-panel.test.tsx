@@ -133,7 +133,7 @@ describe('M2mPanel', () => {
         renderPanel(onOpenColumn);
         await screen.findByText('Algebra');
         fireEvent.click(screen.getByLabelText('Open Algebra in side column'));
-        expect(onOpenColumn).toHaveBeenCalledWith({ tableName: 'courses', filterId: '10' });
+        expect(onOpenColumn).toHaveBeenCalledWith({ tableName: 'courses', filterId: '10', filterLabel: 'Algebra' });
     });
 
     describe('target picker duplicate guard', () => {

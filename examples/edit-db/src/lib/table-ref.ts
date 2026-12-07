@@ -6,7 +6,8 @@
  * decision can be unit-tested without a live server.
  */
 import type { Table } from '../types/schema';
-import { assertGraphQlName, getPkTypes } from './query-builder';
+import { assertGraphQlName } from './query-builder';
+import { labelColumnOf } from './row-label';
 import { coerceForGql } from './fk';
 
 // Cap the FK-option fetch. `limit: -1` previously pulled the entire parent
@@ -16,16 +17,14 @@ export const TABLE_REF_LIMIT = 1000;
 export const TABLE_REF_SEARCH_LIMIT = 50;
 
 /**
- * The column used as the display label for a table's FK dropdown rows.
- * Falls back to schema-derived names only — never a guessed literal like `id`,
- * which is a server error on tables without such a column: first primary-key
- * column, then the first column. (Taking the first PK column here is a label
- * fallback for display, not a composite-key shortcut — one column is all a
- * label can show.) `||` (not `??`) so an empty-string labelColumn falls
- * through instead of emitting `label: ` (a GraphQL syntax error).
+ * The column used as the display label for a table's FK dropdown rows: the
+ * shared {@link labelColumnOf} (row-label.ts), the same column the grid's FK
+ * cell and the drill breadcrumb read, so a form names a linked row as the grid
+ * does. Throws when the table has no column at all, rather than emitting
+ * `label: ` (a GraphQL syntax error).
  */
 export function refLabelColumn(table: Table): string {
-    const label = table.labelColumn || getPkTypes(table)[0]?.name || table.columns[0]?.name;
+    const label = labelColumnOf(table);
     if (!label) throw new Error(`Table '${table.name}' has no usable label column for a reference dropdown.`);
     return label;
 }

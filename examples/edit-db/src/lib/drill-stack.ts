@@ -22,6 +22,13 @@ export interface DrillFrame {
     filterTable?: string;
     filterId?: string;
     filterColumn?: string;
+    /**
+     * The display label of the row `filterId` identifies, when its table has a
+     * label of its own (row-label.ts), taken from the row the drill started on.
+     * The breadcrumb shows it in place of `#key`. Display only: frame identity
+     * ({@link framesEqual}) ignores it.
+     */
+    filterLabel?: string;
 }
 
 /**
@@ -121,6 +128,16 @@ export function rowIdentityText(routeId: string, table: DrillTableInfo | undefin
 }
 
 /**
+ * Display text for the row a frame is scoped to: its label when the drill
+ * carried one (`Ashgrove School`), else its key (`#8`, {@link rowIdentityText}).
+ * Undefined for a frame scoped to no row.
+ */
+export function frameRowText(frame: DrillFrame | undefined, table: DrillTableInfo | undefined): string | undefined {
+    if (!frame?.filterId) return undefined;
+    return frame.filterLabel || rowIdentityText(frame.filterId, table);
+}
+
+/**
  * Whose row a frame's `filterId` identifies. A frame with a `filterTable` is a
  * child list scoped to one row of `filterTable`; a frame without one opens a row
  * of its own `tableName` (an FK or many-to-many drill). Never the previous
@@ -168,7 +185,7 @@ export function buildDrillCrumbs(
         let detail: string | undefined;
         if (frame.filterId) {
             const rowTable = frameRowTable(frame);
-            const identity = rowIdentityText(frame.filterId, lookup(rowTable));
+            const identity = frameRowText(frame, lookup(rowTable))!;
             detail = frame.filterTable ? `from ${labelFor(rowTable)} ${identity}` : identity;
         }
         crumbs.push({

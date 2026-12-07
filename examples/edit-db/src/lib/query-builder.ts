@@ -11,6 +11,7 @@ import { coerceForGql, gqlTypeOf } from './fk';
 import { resolveChildJoin, childFieldName } from './polymorphic';
 import { isComposite } from './fk';
 import { isBinaryDbType, isLargeValueColumn } from './content-detect';
+import { labelColumnOf } from './row-label';
 
 /**
  * The header filter's predicate, or why it could not be built.
@@ -692,7 +693,7 @@ function buildMultiJoinFields(schema: SchemaContextValue, multiJoins: Join[]): s
     return multiJoins
         .map((j) => {
             const joinSchema = schema.findTable(j.destinationTable);
-            const labelCol = joinSchema?.labelColumn ?? 'id';
+            const labelCol = (joinSchema && labelColumnOf(joinSchema)) || 'id';
             const destPks = joinSchema?.primaryKeys?.length ? joinSchema.primaryKeys : ['id'];
             const fields = [...destPks];
             if (labelCol && !fields.includes(labelCol)) fields.push(labelCol);
@@ -746,7 +747,7 @@ function buildDataColumns(table: Table, schema: SchemaContextValue, tableSchema:
             const joinTable = tableSchema.singleJoins.find((j: Join) => j.sourceColumnNames?.[0] === x.name);
             if (!joinTable) return x;
             const joinSchema = schema.findTable(joinTable.destinationTable);
-            const labelColumn = joinSchema?.labelColumn ?? "id";
+            const labelColumn = (joinSchema && labelColumnOf(joinSchema)) || "id";
             return {...x, joinTable, joinLabelColumn: labelColumn};
         })
         .map((x: ColumnWithJoin) => {

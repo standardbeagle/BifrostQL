@@ -11,6 +11,7 @@ import { useDeleteMutation } from '../hooks/useDeleteMutation';
 import { useToast } from '../hooks/useToast';
 import { m2mRowsQuery, payloadColumns, targetDisplay, attachJunctionDetail, m2mTargetPickerPlan, m2mTargetIdentityColumns, type M2mTargetPickerPlan } from '../lib/m2m';
 import { pkFilterFor, encodeRouteParts } from '../lib/row-id';
+import { hasOwnLabel } from '../lib/row-label';
 import { matchesLabel } from '../lib/label-match';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -205,7 +206,7 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
                                                             variant="ghost"
                                                             size="icon-sm"
                                                             className="size-5"
-                                                            onClick={() => onOpenColumn({ tableName: target.name, filterId: display.id })}
+                                                            onClick={() => onOpenColumn({ tableName: target.name, filterId: display.id, filterLabel: hasOwnLabel(target) ? display.label : undefined })}
                                                             aria-label={`Open ${display.label} in side column`}
                                                             title="Open in side column"
                                                         >

@@ -13,7 +13,7 @@ import {
     pushDrillFrame,
     popDrillFramesTo,
     buildDrillCrumbs,
-    rowIdentityText,
+    frameRowText,
     selectedRowAtLevel,
     type DrillFrame,
 } from './lib/drill-stack';
@@ -235,7 +235,7 @@ export function DataPanel() {
         const rowId = selectedRowAtLevel(tableName, openColumns, level);
         if (!rowId) return undefined;
         const levelTable = level < 0 ? table : getTable(data!, openColumns[level].tableName);
-        return rowIdentityText(rowId, levelTable);
+        return frameRowText(openColumns[level + 1], levelTable);
     };
 
     return (

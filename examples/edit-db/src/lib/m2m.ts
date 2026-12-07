@@ -13,6 +13,7 @@ import type { Column, Join, ManyToManyJoin, Table } from '../types/schema';
 import { rowIdOf, decodeRouteParts } from './row-id';
 import { assertGraphQlName, getPkTypes } from './query-builder';
 import { coerceForGql } from './fk';
+import { labelColumnOf } from './row-label';
 
 /** A tab in the detail panel: an ordinary child collection or a m2m bridge. */
 export type DetailTab =
@@ -114,7 +115,7 @@ export function m2mRowsQuery(
     const payload = payloadColumns(junction, m2m).map((c) => c.name);
 
     const targetPks = target.primaryKeys?.length ? target.primaryKeys : m2m.targetColumnNames;
-    const labelCol = target.labelColumn;
+    const labelCol = labelColumnOf(target);
     const targetFields = [...targetPks];
     if (labelCol && !targetPks.includes(labelCol)) targetFields.push(`label: ${labelCol}`);
 

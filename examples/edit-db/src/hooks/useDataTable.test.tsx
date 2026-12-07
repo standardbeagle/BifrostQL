@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { render, fireEvent } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { getMultiJoinRows, getSingleJoinRow, clampPageIndex, getJoinedRowPkValue, getJoinedRowLabel, reconcileColumnFiltersFromUrl, resolveConfiguredSort, getTableColumns } from './useDataTable';
 import type { SchemaContextValue } from '../types/schema';
@@ -376,8 +376,56 @@ describe('FK cell text when the destination is labelled by its own key', () => {
         expect(getJoinedRowLabel({ id: 7, label: 'Spring order' }, { ...orders, labelColumn: 'status' })).toBe('Spring order');
     });
 
+    it('drills into a key-labelled row with no label, so the breadcrumb keeps #key', () => {
+        const onOpen = vi.fn();
+        const def = getTableColumns(lines, schema, undefined, onOpen).find((c) => c.id === 'orderId')! as unknown as {
+            cell: (ctx: { row: { original: Record<string, unknown>; index: number } }) => ReactNode;
+        };
+        const { getByRole } = render(<>{def.cell({ row: { original: { orderLineId: 3, orderId: 7, salesOrder: { id: 7 } }, index: 0 } })}</>);
+        fireEvent.click(getByRole('button', { name: 'Open in side column' }));
+        expect(onOpen).toHaveBeenCalledWith({ tableName: 'salesOrder', filterId: '7', filterLabel: undefined });
+    });
+
     it('shows nothing for a non-key label the row does not carry', () => {
         expect(getJoinedRowLabel({ id: 7 }, { ...orders, labelColumn: 'status' })).toBe('');
         expect(getJoinedRowLabel(undefined, orders)).toBe('');
+    });
+});
+
+describe('drill buttons carry the drilled row\'s label for the breadcrumb', () => {
+    const col = (name: string, isPrimaryKey = false, paramType = 'Int'): Column => ({
+        dbName: name, graphQlName: name, name, label: name, paramType, dbType: paramType === 'Int' ? 'int' : 'nvarchar',
+        isPrimaryKey, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {},
+    });
+    const byCustomer = { name: 'customer', fieldName: 'customer', sourceColumnNames: ['customerId'], destinationTable: 'customer', destinationColumnNames: ['customerId'] } as unknown as Join;
+    const toOrders = { name: 'salesOrder', fieldName: 'salesOrder', sourceColumnNames: ['customerId'], destinationTable: 'salesOrder', destinationColumnNames: ['customerId'] } as unknown as Join;
+    const customers: Table = {
+        dbName: 'customer', graphQlName: 'customer', name: 'customer', label: 'Customer', labelColumn: 'name',
+        primaryKeys: ['customerId'], isEditable: true, metadata: {}, columns: [col('customerId', true), col('name', false, 'String')],
+        multiJoins: [toOrders], singleJoins: [],
+    };
+    const orders: Table = {
+        dbName: 'salesOrder', graphQlName: 'salesOrder', name: 'salesOrder', label: 'Sales Order', labelColumn: 'orderId',
+        primaryKeys: ['orderId'], isEditable: true, metadata: {}, columns: [col('orderId', true), col('customerId')],
+        multiJoins: [], singleJoins: [byCustomer],
+    };
+    const schema = { findTable: (name: string) => (name === 'customer' ? customers : name === 'salesOrder' ? orders : undefined) } as unknown as SchemaContextValue;
+    type CellDef = { cell: (ctx: { row: { original: Record<string, unknown>; index: number } }) => ReactNode };
+
+    it('an FK drill names the linked row by its label', () => {
+        const onOpen = vi.fn();
+        const def = getTableColumns(orders, schema, undefined, onOpen).find((c) => c.id === 'customerId')! as unknown as CellDef;
+        const { getByRole } = render(<>{def.cell({ row: { original: { orderId: 1, customerId: 8, customer: { id: 8, label: 'Ashgrove School' } }, index: 0 } })}</>);
+        fireEvent.click(getByRole('button', { name: 'Open in side column' }));
+        expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ tableName: 'customer', filterId: '8', filterLabel: 'Ashgrove School' }));
+    });
+
+    it('a child-list drill names the parent row by its own label column', () => {
+        const onOpen = vi.fn();
+        const def = getTableColumns(customers, schema, undefined, onOpen).find((c) => c.id === 'join_salesOrder')! as unknown as CellDef;
+        const row = { customerId: 8, name: 'Ashgrove School', salesOrder: { total: 2, data: [{ orderId: 1 }, { orderId: 4 }] } };
+        const { getByRole } = render(<>{def.cell({ row: { original: row, index: 0 } })}</>);
+        fireEvent.click(getByRole('button', { name: 'Open in side column' }));
+        expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ tableName: 'salesOrder', filterTable: 'customer', filterId: '8', filterLabel: 'Ashgrove School' }));
     });
 });

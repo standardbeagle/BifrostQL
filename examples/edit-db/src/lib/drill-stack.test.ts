@@ -189,6 +189,18 @@ describe('buildDrillCrumbs', () => {
         const crumbs = buildDrillCrumbs('orderLines', stack, (n) => info[n]);
         expect(crumbs[1].detail).toBe('from Order Lines #(Order 7, Line a::b)');
     });
+
+    it('names a drilled row by the label the drill carried, keeping #key without one', () => {
+        const stack: DrillFrame[] = [
+            frame({ tableName: 'customers', filterTable: undefined, filterId: '8', filterColumn: undefined, filterLabel: 'Ashgrove School' }),
+            frame({ tableName: 'orders', filterTable: 'customers', filterId: '8', filterColumn: 'customer_id', filterLabel: 'Ashgrove School' }),
+            frame({ tableName: 'lineItems', filterTable: 'orders', filterId: '1', filterColumn: 'order_id' }),
+        ];
+        const crumbs = buildDrillCrumbs('customers', stack, lookup);
+        expect(crumbs.map((c) => c.detail)).toEqual([undefined, 'Ashgrove School', 'from Customers Ashgrove School', 'from Orders #1']);
+        // The label is display only: the same row with or without it is one frame.
+        expect(framesEqual(stack[0], { ...stack[0], filterLabel: undefined })).toBe(true);
+    });
 });
 
 describe('selectedRowAtLevel', () => {

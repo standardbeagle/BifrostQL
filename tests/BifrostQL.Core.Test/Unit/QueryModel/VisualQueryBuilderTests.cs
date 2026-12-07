@@ -142,6 +142,34 @@ public sealed class VisualQueryBuilderTests
 
     // ---- WHERE / operators --------------------------------------------------
 
+    // UI-009 sibling: `_contains` on a Postgres timestamp or uuid rendered
+    // `timestamp LIKE text`, which Postgres refuses ("operator does not exist").
+    // The column is matched as the text a read returns; a text column stays bare.
+    [Theory]
+    [InlineData("created_at", "WHERE to_jsonb(\"t0\".\"created_at\") #>> '{}' LIKE ")]
+    [InlineData("token", "WHERE CASE WHEN \"t0\".\"token\" IS NULL THEN NULL ELSE format('%s', \"t0\".\"token\") END LIKE ")]
+    [InlineData("name", "WHERE \"t0\".\"name\" LIKE ")]
+    public void Contains_OnAPostgresColumnReadAsText_MatchesThatText(string column, string expected)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("events", t => t.WithSchema("public")
+                .WithPrimaryKey("id", "integer")
+                .WithColumn("name", "character varying", isNullable: true)
+                .WithColumn("created_at", "timestamp without time zone", isNullable: true)
+                .WithColumn("token", "uuid", isNullable: true))
+            .Build();
+        var spec = new VisualQuerySpec(
+            [new VisualTable("public.events", null)],
+            [Col("public.events", "id")],
+            [],
+            Filter: Leaf("public.events", column, VisualFilterOperator.Contains, "06"),
+            RowLimit: null);
+
+        var result = VisualQueryBuilder.Build(spec, model, PostgresDialect.Instance);
+
+        result.Sql.Should().Contain(expected);
+    }
+
     [Fact]
     public void Where_Operators_AreParameterizedNeverInlined()
     {

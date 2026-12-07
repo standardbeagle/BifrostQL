@@ -82,6 +82,30 @@ public sealed class CaseInsensitiveFilterOperatorTests
         errors.Should().BeEmpty(result.Sql);
     }
 
+    /// <summary>
+    /// UI-009: Postgres has no LIKE for a timestamp, uuid or enum; a pattern matches the text
+    /// the read projection shows. A native text column stays bare (index-friendly), and a
+    /// dialect without the cast leaves the column alone.
+    /// </summary>
+    [Theory]
+    // A temporal column matches the ISO text a read returns (to_jsonb), others their output text.
+    [InlineData("postgres", "timestamp without time zone", FilterOperators.Contains,
+        "to_jsonb(\"t\".\"c\") #>> '{}' LIKE '%' || @p0 || '%' ESCAPE '\\'")]
+    [InlineData("postgres", "uuid", FilterOperators.IContains,
+        "CASE WHEN \"t\".\"c\" IS NULL THEN NULL ELSE format('%s', \"t\".\"c\") END ILIKE '%' || @p0 || '%' ESCAPE '\\'")]
+    [InlineData("postgres", "date", FilterOperators.Like,
+        "to_jsonb(\"t\".\"c\") #>> '{}' LIKE @p0")]
+    [InlineData("postgres", "text", FilterOperators.Contains, "\"t\".\"c\" LIKE '%' || @p0 || '%' ESCAPE '\\'")]
+    [InlineData("postgres", "character varying", FilterOperators.Contains, "\"t\".\"c\" LIKE '%' || @p0 || '%' ESCAPE '\\'")]
+    [InlineData("sqlserver", "datetime2", FilterOperators.Contains, "[t].[c] LIKE '%' + @p0 + '%' ESCAPE '\\'")]
+    public void Pattern_OnAColumnReadAsText_MatchesThatText(string dialect, string columnType, string op, string expected)
+    {
+        var result = TableFilter.GetSingleFilterParameterized(
+            Dialect(dialect), new SqlParameterCollection(), "t", "c", op, "2026", columnType);
+
+        result.Sql.Should().Be(expected);
+    }
+
     [Fact]
     public void Operators_AreColumnOperators()
     {

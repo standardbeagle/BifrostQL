@@ -340,10 +340,19 @@ namespace BifrostQL.Core.QueryModel
             if (kind is OperatorKind.Comparison or OperatorKind.InList or OperatorKind.Between)
                 value = Modules.BinaryInputDecoder.DecodeFilterValue(column.ColumnType, value);
 
+            // A pattern matches text. A column the read projection casts to text (a
+            // Postgres timestamp, uuid or enum, typed String) is matched as that text:
+            // `timestamp LIKE text` has no operator, and a quick search on a Postgres
+            // timestamp failed the whole grid read (UI-009).
+            var likeRef = kind is OperatorKind.WildcardLike or OperatorKind.RawLike
+                && column.ColumnType is { Length: > 0 } likeType && dialect.RequiresTextCast(likeType)
+                ? dialect.TextCast(columnRef, likeType)
+                : columnRef;
+
             return kind switch
             {
-                OperatorKind.WildcardLike => BuildWildcardLike(dialect, parameters, columnRef, op, value),
-                OperatorKind.RawLike => BuildRawLike(dialect, parameters, columnRef, op, value),
+                OperatorKind.WildcardLike => BuildWildcardLike(dialect, parameters, likeRef, op, value),
+                OperatorKind.RawLike => BuildRawLike(dialect, parameters, likeRef, op, value),
                 OperatorKind.InList => BuildInList(dialect, parameters, columnRef, column.ColumnType, op, value),
                 OperatorKind.Between => BuildBetween(dialect, parameters, columnRef, column.ColumnType, op, value),
                 _ => BuildComparison(dialect, parameters, columnRef, column.ColumnType, op, value),

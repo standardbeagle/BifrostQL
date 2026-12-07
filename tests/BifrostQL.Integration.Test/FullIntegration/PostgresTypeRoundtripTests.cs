@@ -177,6 +177,42 @@ query {
     /// through JSON.parse already rounded, so the Decimal scalar writes it as a
     /// decimal string, digits and scale intact.
     /// </summary>
+    /// <summary>
+    /// UI-009: a text search on a Postgres timestamp (typed String) failed the read with
+    /// "operator does not exist: timestamp without time zone ~~ text". A pattern matches
+    /// the column's text, as it does for a uuid and an enum. Paired with a miss so the
+    /// match is the pattern's, not a dropped predicate.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("timestamp_value", "06-07T14", "2026-06")]
+    [InlineData("timestamptz_value", "06-07", "2026")]
+    [InlineData("date_value", "06-07", "2026-06")]
+    [InlineData("uuid_value", "3333", "1111")]
+    [InlineData("enum_value", "cus", "foc")]
+    public async Task Filter_PatternOnANonTextColumn_MatchesItsText(string column, string inner, string prefix)
+    {
+        foreach (var (op, value) in new[] { ("_contains", inner), ("_icontains", inner.ToUpperInvariant()), ("_starts_with", prefix) })
+        {
+            var hit = await ExecuteQueryAsync(
+                "query($v: String) { type_roundtrip(filter: { " + column + ": { " + op + ": $v } }) { data { id } } }",
+                new Dictionary<string, object?> { ["v"] = value });
+            hit.Errors.Should().BeNullOrEmpty($"{column} {op}");
+            RowCount(hit).Should().Be(1, $"{column} {op} {value}");
+        }
+
+        var miss = await ExecuteQueryAsync(
+            "query { type_roundtrip(filter: { " + column + ": { _contains: \"zz-no-such\" } }) { data { id } } }");
+        miss.Errors.Should().BeNullOrEmpty();
+        RowCount(miss).Should().Be(0);
+    }
+
+    private static int RowCount(ExecutionResult result)
+    {
+        var root = (Dictionary<string, object?>)((RootExecutionNode)result.Data!).ToValue()!;
+        var paged = (Dictionary<string, object?>)root["type_roundtrip"]!;
+        return ((System.Collections.IList)paged["data"]!).Count;
+    }
+
     [SkippableFact]
     public async Task Read_WideDecimal_SerializesAsExactDecimalString()
     {

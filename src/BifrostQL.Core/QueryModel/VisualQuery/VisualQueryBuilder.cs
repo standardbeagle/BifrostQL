@@ -218,7 +218,7 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
                 case FilterOperators.Contains:
                 {
                     var name = ctx.AddParameter(crit.Value);
-                    return $"{colRef} LIKE {ctx.Dialect.LikePattern(name, LikePatternType.Contains)}";
+                    return $"{ctx.PatternColumnRef(crit.Table, crit.Column)} LIKE {ctx.Dialect.LikePattern(name, LikePatternType.Contains)}";
                 }
 
                 case FilterOperators.Eq:
@@ -337,6 +337,21 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
             {
                 var col = ResolveColumn(entry.Table, column);
                 return Dialect.EscapeIdentifier(entry.SqlAlias) + "." + Dialect.EscapeIdentifier(col.DbName);
+            }
+
+            /// <summary>
+            /// The column as a LIKE operand: a column the dialect reads as text (a Postgres
+            /// timestamp, uuid or enum) is matched as that text, as TableFilter does for the
+            /// pattern operators; `timestamp LIKE text` has no operator (UI-009).
+            /// </summary>
+            public string PatternColumnRef(string tableReference, string column)
+            {
+                var entry = Lookup(tableReference);
+                var col = ResolveColumn(entry.Table, column);
+                var reference = Dialect.EscapeIdentifier(entry.SqlAlias) + "." + Dialect.EscapeIdentifier(col.DbName);
+                return Dialect.RequiresTextCast(col.ParameterDataType)
+                    ? Dialect.TextCast(reference, col.ParameterDataType)
+                    : reference;
             }
 
             public string TableSource(TableEntry entry) =>

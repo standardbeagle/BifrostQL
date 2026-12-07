@@ -3,6 +3,8 @@ title: "Redis Wire Protocol (RESP) Adapter for SQL Tables"
 description: "Expose SQL tables to redis-cli and StackExchange.Redis over RESP2/RESP3 with TLS AUTH, key-addressed GET/HGETALL/SCAN reads, and opt-in pipeline writes."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 BifrostQL can answer the Redis serialization protocol (RESP2 and RESP3) on a TCP
 port, so any tool that speaks Redis — `redis-cli`, StackExchange.Redis, any Redis
 client library — can read your tables as key-addressed rows. It is a
@@ -17,6 +19,20 @@ but are off by default (see [Optional writes](#optional-writes)).
 > Already have a running endpoint and want to validate `redis-cli` or a real
 > StackExchange.Redis app end to end? Jump to the
 > [RESP Smoke Runbook](/BifrostQL/guides/resp-smoke/).
+
+The recording below is one take against SQL Server, with a RESP client in the
+browser speaking real RESP over TLS to the host's loopback listener. `HGET` returns
+the row's price, a SQL `UPDATE` shows up on the very next read, a second storefront's
+login gets `(nil)` for the same key because of one `tenant-filter` rule, and 20,000
+pipelined GETs over four connections run in 2.13 s (9,403 GETs/s). That rate is one
+loopback run on a shared build machine, so read it as an order of magnitude, not a
+benchmark.
+
+<DemoVideo
+  scene="resp"
+  title="Your SQL tables, over Redis"
+  description="A RESP client reads a product by key from SQL Server through BifrostQL over TLS; a SQL price change shows on the next HGET, another storefront's login gets nil from the tenant rule, and 20,000 pipelined GETs are timed in the take."
+/>
 
 ## Enabling the front door
 

@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { getMultiJoinRows, getSingleJoinRow, clampPageIndex, getJoinedRowPkValue, reconcileColumnFiltersFromUrl, resolveConfiguredSort, getTableColumns } from './useDataTable';
+import { getMultiJoinRows, getSingleJoinRow, clampPageIndex, getJoinedRowPkValue, getJoinedRowLabel, reconcileColumnFiltersFromUrl, resolveConfiguredSort, getTableColumns } from './useDataTable';
 import type { SchemaContextValue } from '../types/schema';
 import { serializeColumnFilters } from '../lib/query-builder';
 import { encodeRouteParts } from '../lib/row-id';
 import type { ColumnFiltersState } from '@tanstack/react-table';
 import type { Column, Join, Table } from '../types/schema';
+
+// The FK cell's hover preview reads through the editor's fetcher; the cell's own
+// text is what these facts are about, so the preview renders its trigger only.
+vi.mock('../components/fk-cell-popover', () => ({ FkCellPopover: ({ children }: { children: ReactNode }) => <>{children}</> }));
 
 describe('reconcileColumnFiltersFromUrl', () => {
     const cf = (id: string, operator: string, value: unknown): ColumnFiltersState =>
@@ -335,5 +339,45 @@ describe('getTableColumns: FK filter column', () => {
 
     it('points a single-column FK dropdown at the destination column it references', () => {
         expect(meta('owner_id').joinFkColumn).toBe('uid');
+    });
+});
+
+describe('FK cell text when the destination is labelled by its own key', () => {
+    // `dbo.SalesOrder { label: OrderId }`: the grid query selects the key once
+    // (`id: OrderId`) and no `label` alias, so the cell must read the key.
+    const col = (name: string, isPrimaryKey = false): Column => ({
+        dbName: name, graphQlName: name, name, label: name, paramType: 'Int', dbType: 'int',
+        isPrimaryKey, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {},
+    });
+    const orders: Table = {
+        dbName: 'salesOrder', graphQlName: 'salesOrder', name: 'salesOrder', label: 'Sales Order', labelColumn: 'orderId',
+        primaryKeys: ['orderId'], isEditable: true, metadata: {}, columns: [col('orderId', true), col('status')],
+        multiJoins: [], singleJoins: [],
+    };
+    const byOrder = { name: 'salesOrder', fieldName: 'salesOrder', sourceColumnNames: ['orderId'], destinationTable: 'salesOrder', destinationColumnNames: ['orderId'] } as unknown as Join;
+    const lines: Table = {
+        dbName: 'orderLine', graphQlName: 'orderLine', name: 'orderLine', label: 'Order Line', labelColumn: 'orderLineId',
+        primaryKeys: ['orderLineId'], isEditable: true, metadata: {}, columns: [col('orderLineId', true), col('orderId')],
+        multiJoins: [], singleJoins: [byOrder],
+    };
+    const schema = { findTable: (name: string) => (name === 'salesOrder' ? orders : name === 'orderLine' ? lines : undefined) } as unknown as SchemaContextValue;
+
+    it('shows the joined key in the FK cell', () => {
+        const def = getTableColumns(lines, schema).find((c) => c.id === 'orderId')! as unknown as {
+            cell: (ctx: { row: { original: Record<string, unknown>; index: number } }) => ReactNode;
+        };
+        const { container } = render(<>{def.cell({ row: { original: { orderLineId: 3, orderId: 7, salesOrder: { id: 7 } }, index: 0 } })}</>);
+        expect(container.querySelector('a')?.textContent).toBe('7');
+    });
+
+    it('reads a composite key column verbatim, and prefers the label alias when there is one', () => {
+        const composite = { ...orders, primaryKeys: ['region', 'orderId'], labelColumn: 'orderId' };
+        expect(getJoinedRowLabel({ region: 'N', orderId: 9 }, composite)).toBe('9');
+        expect(getJoinedRowLabel({ id: 7, label: 'Spring order' }, { ...orders, labelColumn: 'status' })).toBe('Spring order');
+    });
+
+    it('shows nothing for a non-key label the row does not carry', () => {
+        expect(getJoinedRowLabel({ id: 7 }, { ...orders, labelColumn: 'status' })).toBe('');
+        expect(getJoinedRowLabel(undefined, orders)).toBe('');
     });
 });

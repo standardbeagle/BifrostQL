@@ -71,6 +71,23 @@ export function getJoinedRowPkValue(row: RowData | undefined, joinSchema: Table 
     return rowIdOf(row as Record<string, unknown>, joinSchema, 0);
 }
 
+// The text a foreign-key cell shows for its joined row. The grid query selects
+// the destination's label column as `label` only when it is not a key column
+// (buildDataColumns): a label column that IS the key is already selected, as
+// the `id` alias for a single-column key or verbatim for a composite one, so
+// it is read from there. Without this, a table labelled by its own key
+// (`dbo.SalesOrder { label: OrderId }`) left every FK cell pointing at it blank.
+// Exported for tests.
+export function getJoinedRowLabel(row: RowData | undefined, joinSchema: Table | undefined): string {
+    if (!row) return "";
+    if (row.label !== null && row.label !== undefined) return String(row.label);
+    const labelColumn = joinSchema?.labelColumn;
+    const keys = joinSchema?.primaryKeys ?? [];
+    if (!labelColumn || !keys.includes(labelColumn)) return "";
+    const value = keys.length === 1 ? row.id : row[labelColumn];
+    return value === null || value === undefined ? "" : String(value);
+}
+
 /**
  * Clamp a page index into the valid [0, pageCount-1] range. Guards against a
  * stale/out-of-range page (e.g. "page 2 of 1" after switching to a smaller
@@ -187,7 +204,8 @@ function buildJoinColumn(
             // The destination table is not in the schema (or the row carries no
             // key), so there is no route to link to. Show the label as plain text
             // rather than a link that navigates nowhere useful.
-            if (!joinedPk) return <>{joined?.label as string}</>;
+            const joinedLabel = getJoinedRowLabel(joined, joinSchema);
+            if (!joinedPk) return <>{joinedLabel}</>;
             // Route boundary: single-column keys arrive RAW from
             // getJoinedRowPkValue and are encoded here; composite keys are
             // already the rowIdOf-encoded route (each part pre-encoded), so
@@ -206,7 +224,7 @@ function buildJoinColumn(
                         sourceRow={row.original as Record<string, unknown>}
                     >
                         <Link to={"/" + joinSchema?.name + "/" + joinedRoute} className="text-primary hover:text-primary/80 hover:underline">
-                            {joined?.label as string}
+                            {joinedLabel}
                         </Link>
                     </FkCellPopover>
                     {onOpenColumn && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGridGroupMemberRequest, buildGridGroupingRequest, groupingColumnFromUrl, groupingPage, groupingSumColumnFromUrl, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, GROUPING_BUCKET_CAP, isSummableColumn, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GroupingSort } from './grid-grouping';
+import { buildGridGroupMemberRequest, buildGridGroupingRequest, groupingColumnFromUrl, groupingPage, groupingSumColumnFromUrl, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, GROUPING_BUCKET_CAP, isSummableColumn, readGroupingResult, summableColumns, withGroupingUrlParam, withoutGroupingUrlParams, type GroupingSort } from './grid-grouping';
 import type { Column, Table } from '../types/schema';
 
 /** The server default `max-query-rows` (GqlObjectQuery.DefaultMaxQueryRows). */
@@ -321,6 +321,23 @@ describe('grouping sum columns', () => {
         expect(ledger.columns.filter(isSummableColumn).map((c) => c.name)).toEqual(['total', 'small', 'rate']);
         expect(groupingSumColumnFromUrl('total', ledger)?.name).toBe('total');
         expect(groupingSumColumnFromUrl('memo', ledger)).toBeNull();
+    });
+
+    // UI-017: Group by offered "Sum Id" and "Sum Customer Id".
+    it('does not offer to sum a key, an identity or a foreign key', () => {
+        const orders = {
+            name: 'orders', graphQlName: 'orders',
+            singleJoins: [{ name: 'customer', sourceColumnNames: ['customer_id'], destinationTable: 'customers', destinationColumnNames: ['id'] }],
+            columns: [
+                { name: 'id', graphQlName: 'id', label: 'Id', paramType: 'Int!', isPrimaryKey: true, isIdentity: true },
+                { name: 'seq', graphQlName: 'seq', label: 'Seq', paramType: 'Int!', isPrimaryKey: false, isIdentity: true },
+                { name: 'customer_id', graphQlName: 'customer_id', label: 'Customer Id', paramType: 'Int' },
+                { name: 'amount', graphQlName: 'amount', label: 'Amount', paramType: 'Decimal!' },
+            ],
+        } as unknown as Table;
+        expect(summableColumns(orders).map((c) => c.name)).toEqual(['amount']);
+        expect(groupingSumColumnFromUrl('customer_id', orders)).toBeNull();
+        expect(groupingSumColumnFromUrl('amount', orders)?.name).toBe('amount');
     });
 });
 

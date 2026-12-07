@@ -92,10 +92,21 @@ export function isSummableColumn(column: Column): boolean {
     return isNumericScalar(column.paramType);
 }
 
+/**
+ * The columns a table's grouped grid offers to sum: numeric columns that are
+ * amounts, not identifiers. A key, an identity or a foreign-key column is a
+ * number whose sum means nothing ("Sum Id", "Sum Customer Id", UI-017).
+ */
+export function summableColumns(table: Pick<Table, 'columns' | 'singleJoins'>): Column[] {
+    const linkColumns = new Set((table.singleJoins ?? []).flatMap((j) => j.sourceColumnNames ?? []));
+    return table.columns.filter((c) =>
+        isSummableColumn(c) && !c.isPrimaryKey && !c.isIdentity && !linkColumns.has(c.name));
+}
+
 export function groupingSumColumnFromUrl(value: string | null, table: Table | null): Column | null {
     if (!value || !table) return null;
     const column = groupingColumnFromUrl(value, table);
-    return column && isSummableColumn(column) ? column : null;
+    return column && summableColumns(table).includes(column) ? column : null;
 }
 
 /**

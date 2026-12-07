@@ -70,7 +70,7 @@ import { orderColumns } from '@/lib/column-order';
 import { GroupedGridSummary } from './grouped-grid-summary';
 import { EmptyValue } from './empty-value';
 import type { Column } from '@/types/schema';
-import { isSummableColumn, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from '@/lib/grid-grouping';
+import { type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from '@/lib/grid-grouping';
 
 /**
  * Props for the DataTable component.
@@ -178,6 +178,8 @@ interface DataTableProps<TData extends RowData> {
     onRefresh?: () => void;
     /** Schema columns offered by the URL-backed server grouping selector. */
     groupableColumns?: readonly Column[];
+    /** Columns the grouped grid offers to sum (amounts, not keys); see summableColumns. */
+    sumColumns?: readonly Column[];
     grouping?: { column: Column; sumColumn: Column | null; rows: GroupingRow[]; truncated: boolean; loading: boolean; error: Error | null; sort: GroupingSort; onSortChange: (sort: GroupingSort) => void; memberRequest: (value: unknown) => GridGroupMemberRequest } | null;
     onGroupingChange?: (columnName: string | null) => void;
     onGroupingSumChange?: (columnName: string | null) => void;
@@ -252,6 +254,7 @@ export function DataTable<TData extends RowData>({
     onVisualize,
     onRefresh,
     groupableColumns,
+    sumColumns,
     grouping,
     onGroupingChange,
     onGroupingSumChange,
@@ -623,12 +626,12 @@ export function DataTable<TData extends RowData>({
                         </SelectContent>
                     </Select>
                 )}
-                {grouping && onGroupingSumChange && groupableColumns && (
+                {grouping && onGroupingSumChange && sumColumns && sumColumns.length > 0 && (
                     <Select value={grouping.sumColumn?.name ?? '__none'} onValueChange={(value) => onGroupingSumChange(value === '__none' ? null : value)}>
                         <SelectTrigger size="sm" className="w-40" aria-label="Group sum column"><SelectValue /></SelectTrigger>
                         <SelectContent>
                             <SelectItem value="__none">Count only</SelectItem>
-                            {groupableColumns.filter(isSummableColumn).map((column) => (
+                            {sumColumns.map((column) => (
                                 <SelectItem key={column.name} value={column.name}>Sum {column.label}</SelectItem>
                             ))}
                         </SelectContent>

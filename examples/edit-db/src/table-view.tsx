@@ -23,6 +23,7 @@ import { encodePkRoute, parsePkRoute, pkColumnsOf, pkFilterFor, rowIdOf, buildPk
 import { buildSingleRowQuery, buildRowsByPkQuery, buildDependentCountsQuery } from './lib/query-builder';
 import { useSchema } from './hooks/useSchema';
 import { describeDeleteRows } from './lib/delete-summary';
+import { summableColumns } from './lib/grid-grouping';
 import { gridFilterInput, tableFilterTypeName } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from './lib/query-keys';
@@ -611,6 +612,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 // A drill or by-key grid is scoped by `id`; grouping counts the
                 // whole table, so it is offered on unscoped grids only.
                 groupableColumns={id ? undefined : table.columns}
+                sumColumns={id ? undefined : summableColumns(table)}
                 grouping={grouping}
                 onGroupingChange={onGroupingChange}
                 onGroupingSumChange={onGroupingSumChange}

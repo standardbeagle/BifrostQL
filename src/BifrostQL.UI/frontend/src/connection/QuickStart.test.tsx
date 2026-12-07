@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { QuickStart, QUICKSTART_SCHEMAS } from './QuickStart';
+import connectionCss from './connection.css?raw';
 
 afterEach(cleanup);
 
@@ -53,5 +54,49 @@ describe('QuickStart templates', () => {
 
     expect(fullRadio().disabled).toBe(false);
     expect(onLaunch).toHaveBeenCalledWith('blog', 'full');
+  });
+});
+
+/**
+ * With nothing selected the Blog card looked selected: hover lit the same
+ * gradient strip as selection and the focus ring was the selection's accent, and
+ * the disabled Launch button gave no hint why.
+ */
+describe('QuickStart selection state', () => {
+  const badges = () => Array.from(document.querySelectorAll('.quickstart-card__selected'));
+
+  it('marks only the chosen card as selected, in text', () => {
+    renderPicker();
+    expect(badges()).toHaveLength(0);
+
+    fireEvent.click(card('CRM'));
+
+    expect(badges()).toHaveLength(1);
+    expect(card('CRM').contains(badges()[0])).toBe(true);
+    expect(badges()[0].textContent).toContain('Selected');
+  });
+
+  it('says why Launch is disabled until a template is chosen', () => {
+    renderPicker();
+    const launch = screen.getByRole('button', { name: 'Launch' }) as HTMLButtonElement;
+
+    expect(launch.disabled).toBe(true);
+    const hint = document.getElementById(launch.getAttribute('aria-describedby') ?? '');
+    expect(hint?.textContent).toBe('Choose a template above to launch it.');
+
+    fireEvent.click(card('Blog'));
+    expect(launch.disabled).toBe(false);
+    expect(launch.getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('keeps hover and focus distinct from selection', () => {
+    // Selection's top strip is ::before; hover used to light it too, and the focus
+    // ring used the selection border's accent colour.
+    const rules = connectionCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(rules).not.toMatch(/\.quickstart-card:hover[^{]*::before\s*\{/);
+    expect(rules).toMatch(/\.quickstart-card--selected::before\s*\{/);
+    const focus = /\.quickstart-card:focus-visible\s*\{([^}]*)\}/.exec(rules)?.[1] ?? '';
+    expect(focus).toMatch(/outline:/);
+    expect(focus).not.toMatch(/--accent-action/);
   });
 });

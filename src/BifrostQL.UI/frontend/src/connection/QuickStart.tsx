@@ -141,7 +141,10 @@ export const QuickStart: React.FC<QuickStartProps> = ({
             disabled={isLaunching}
             aria-pressed={selectedSchema === schema.id}
           >
-            <span className="quickstart-card__icon">{schema.icon}</span>
+            {selectedSchema === schema.id && (
+              <span className="quickstart-card__selected" aria-hidden="true">{'\u2713'} Selected</span>
+            )}
+            <span className="quickstart-card__icon" aria-hidden="true">{schema.icon}</span>
             <span className="quickstart-card__name">{schema.name}</span>
             <span className="quickstart-card__description">{schema.description}</span>
             <span className="quickstart-card__features">{schema.features}</span>
@@ -193,14 +196,22 @@ export const QuickStart: React.FC<QuickStartProps> = ({
             <p className="quickstart__progress-text">{launchProgress || 'Starting...'}</p>
           </div>
         ) : (
-          <button
-            type="button"
-            className="quickstart__launch-btn"
-            onClick={handleLaunch}
-            disabled={!selectedSchema}
-          >
-            Launch
-          </button>
+          <>
+            <button
+              type="button"
+              className="quickstart__launch-btn"
+              onClick={handleLaunch}
+              disabled={!selectedSchema}
+              aria-describedby={selectedSchema ? undefined : 'quickstart-launch-hint'}
+            >
+              Launch
+            </button>
+            {!selectedSchema && (
+              <p id="quickstart-launch-hint" className="quickstart__launch-hint">
+                Choose a template above to launch it.
+              </p>
+            )}
+          </>
         )}
       </div>
     </div>

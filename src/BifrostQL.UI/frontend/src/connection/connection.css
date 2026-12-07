@@ -1206,8 +1206,10 @@ input[type="checkbox"]:focus-visible {
   box-shadow: var(--shadow-card-hover);
 }
 
-.quickstart-card:hover:not(:disabled)::before {
-  opacity: 1;
+.quickstart-card:focus-visible {
+  /* Not the accent: an accent ring read as a second selected card. */
+  outline: 2px solid var(--text-bright);
+  outline-offset: 3px;
 }
 
 .quickstart-card--selected {
@@ -1225,6 +1227,26 @@ input[type="checkbox"]:focus-visible {
 .quickstart-card:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* The selected card says so in text: border colour alone matched hover and focus. */
+.quickstart-card__selected {
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-sm);
+  background: var(--accent-action-hover);
+  color: var(--text-bright);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.quickstart__launch-hint {
+  margin: var(--sp-2) 0 0;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
 }
 
 .quickstart-card__icon {

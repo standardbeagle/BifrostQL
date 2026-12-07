@@ -67,6 +67,8 @@ const enrollmentRows: EnrollmentRow[] = [
 interface RenderOverrides {
     primaryKeys?: string[];
     fetching?: boolean;
+    totalRows?: number;
+    pageCount?: number;
 }
 
 function renderDataTable(overrides: RenderOverrides = {}) {
@@ -74,13 +76,14 @@ function renderDataTable(overrides: RenderOverrides = {}) {
         <DataTable<EnrollmentRow>
             columns={makeColumns()}
             data={enrollmentRows}
-            pageCount={1}
+            pageCount={overrides.pageCount ?? 1}
             pageIndex={0}
             pageSize={50}
             sorting={[]}
             columnFilters={[]}
             primaryKeys={overrides.primaryKeys ?? ['student_id', 'course_id']}
             fetching={overrides.fetching}
+            totalRows={overrides.totalRows}
             onSortingChange={() => { /* noop */ }}
             onColumnFiltersChange={() => { /* noop */ }}
             onPageIndexChange={() => { /* noop */ }}
@@ -126,6 +129,19 @@ describe('DataTable composite primary key rendering', () => {
         expect(duplicateKeyWarnings).toEqual([]);
         expect(screen.getByTestId('grade-1-cs-101')).toBeInTheDocument();
         expect(screen.getByTestId('grade-1-cs-202')).toBeInTheDocument();
+    });
+});
+
+// UI-023: the footer said "Page 1 of 32" and never how many rows matched.
+describe('DataTable footer row count', () => {
+    it('says how many rows match beside the page', () => {
+        renderDataTable({ totalRows: 1583, pageCount: 32 });
+        expect(screen.getByText(/Page 1 of 32/)).toHaveTextContent(`Page 1 of 32 · ${(1583).toLocaleString()} rows`);
+    });
+
+    it('says one row in the singular', () => {
+        renderDataTable({ totalRows: 1 });
+        expect(screen.getByText(/Page 1 of 1/)).toHaveTextContent('Page 1 of 1 · 1 row');
     });
 });
 
@@ -458,11 +474,12 @@ describe('DataTable inline cell editing', () => {
         savingEdits?: boolean;
         inlineNullableColumns?: ReadonlySet<string>;
         validateCell?: (rowId: string, columnId: string, value: unknown) => string | undefined;
+        rows?: EnrollmentRow[];
     } = {}) {
         return render(
             <DataTable<EnrollmentRow>
                 columns={makeColumns()}
-                data={enrollmentRows}
+                data={overrides.rows ?? enrollmentRows}
                 pageCount={1}
                 pageIndex={0}
                 pageSize={50}
@@ -509,6 +526,30 @@ describe('DataTable inline cell editing', () => {
         expect(screen.queryByRole('alert')).toBeNull();
         fireEvent.keyDown(editor, { key: 'Enter' });
         expect(onCellCommit).toHaveBeenCalledWith('1::cs-101', 'grade', 'B');
+    });
+
+    // UI-021: a long note opened in a one-line input scrolled to its end.
+    it('opens a long value in a multi-line box from its start; Shift+Enter adds a line, Enter saves', () => {
+        const note = 'Prefers email. Called twice about the renewal; will decide after the board meeting in March.';
+        const onCellCommit = vi.fn();
+        renderEditable({ onCellCommit, rows: [{ student_id: 1, course_id: 'cs-101', grade: note }] });
+
+        fireEvent.doubleClick(screen.getByTestId('grade-1-cs-101').closest('td')!);
+        const editor = screen.getByLabelText('Edit cell value') as HTMLTextAreaElement;
+        expect(editor.tagName).toBe('TEXTAREA');
+        expect(editor.value).toBe(note);
+        expect(editor.selectionStart).toBe(0);
+
+        fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true });
+        expect(onCellCommit).not.toHaveBeenCalled();
+        fireEvent.keyDown(editor, { key: 'Enter' });
+        expect(onCellCommit).toHaveBeenCalledWith('1::cs-101', 'grade', note);
+    });
+
+    it('keeps a short value in a one-line input', () => {
+        renderEditable();
+        fireEvent.doubleClick(screen.getByTestId('grade-1-cs-101').closest('td')!);
+        expect(screen.getByLabelText('Edit cell value').tagName).toBe('INPUT');
     });
 
     it('double-click opens an editor, Enter commits the value into the staged set', () => {

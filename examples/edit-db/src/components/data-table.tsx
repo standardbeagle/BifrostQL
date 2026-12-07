@@ -849,6 +849,10 @@ export function DataTable<TData extends RowData>({
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                     <span className="text-xs text-muted-foreground mr-2">
                         Page {pageIndex + 1} of {pageCount || 1}
+                        {/* The row count, not only pages (UI-023). */}
+                        {totalRows !== undefined && (
+                            <> · {totalRows.toLocaleString()} {totalRows === 1 ? 'row' : 'rows'}</>
+                        )}
                     </span>
                     <Button
                         variant="outline"
@@ -1083,9 +1087,16 @@ interface InlineCellEditorProps {
  * commits (into the STAGED set — nothing hits the server until Save all),
  * Escape cancels. Booleans toggle-and-commit in one click.
  */
+/** Characters past which an inline cell edit opens as a multi-line box. */
+const LONG_CELL_TEXT = 60;
+
 function InlineCellEditor({ initialValue, boolean, nullable, onCommit, validate, onCancel }: InlineCellEditorProps) {
     const [value, setValue] = useState(initialValue == null ? '' : String(initialValue));
     const [error, setError] = useState<string | undefined>(undefined);
+    // A long or multi-line value opens in a box that shows it from the start:
+    // a one-line input scrolled to its end hid all but the tail (UI-021).
+    // Enter saves as before; Shift+Enter adds a line.
+    const [multiline] = useState(() => value.length > LONG_CELL_TEXT || value.includes('\n'));
     const errorId = useId();
     // A value the column cannot take is not staged (UI-004: "12,50abc" in a
     // decimal was staged and failed every row's Save all). The editor stays
@@ -1112,28 +1123,36 @@ function InlineCellEditor({ initialValue, boolean, nullable, onCommit, validate,
             />
         );
     }
-    const input = (
-        <input
-            autoFocus
-            className="w-full bg-background border border-primary aria-[invalid=true]:border-destructive rounded px-1 py-0.5 text-sm outline-none"
-            value={value}
-            onChange={(e) => { setValue(e.target.value); setError(undefined); }}
-            onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); commitText(value); }
-                else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
-                e.stopPropagation();
-            }}
-            onBlur={(e) => {
-                // Focus moving to the NULL button is not a commit of the text.
-                if (nullable && (e.relatedTarget as HTMLElement | null)?.dataset.cellNull === 'true') return;
-                commitText(value);
-            }}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            aria-label="Edit cell value"
+    const shared = {
+        autoFocus: true,
+        className: 'w-full bg-background border border-primary aria-[invalid=true]:border-destructive rounded px-1 py-0.5 text-sm outline-none',
+        value,
+        onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setValue(e.target.value); setError(undefined); },
+        onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+            if (e.key === 'Enter' && !(multiline && e.shiftKey)) { e.preventDefault(); commitText(value); }
+            else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+            e.stopPropagation();
+        },
+        onBlur: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+            // Focus moving to the NULL button is not a commit of the text.
+            if (nullable && (e.relatedTarget as HTMLElement | null)?.dataset.cellNull === 'true') return;
+            commitText(value);
+        },
+        'aria-invalid': error ? true : undefined,
+        'aria-describedby': error ? errorId : undefined,
+        onClick: (e: React.MouseEvent) => e.stopPropagation(),
+        onDoubleClick: (e: React.MouseEvent) => e.stopPropagation(),
+        'aria-label': 'Edit cell value',
+    };
+    const input = multiline ? (
+        <textarea
+            {...shared}
+            rows={Math.min(8, Math.max(3, value.split('\n').length))}
+            className={`${shared.className} min-w-[16rem] resize-y`}
+            onFocus={(e) => { e.currentTarget.setSelectionRange(0, 0); e.currentTarget.scrollTop = 0; }}
         />
+    ) : (
+        <input {...shared} />
     );
     const message = error ? (
         <span id={errorId} role="alert" className="block text-[11px] leading-4 text-destructive">{error}</span>

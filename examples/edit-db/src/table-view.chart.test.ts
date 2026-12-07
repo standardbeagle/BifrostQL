@@ -12,6 +12,14 @@ describe('chartFilter', () => {
     expect(chartFilter([{ id: 'status', value: { operator: '_eq', value: 'paid' } }], table)).toEqual({ status: { _eq: 'paid' } });
   });
 
+  // UI-018: Visualize charted the whole table when the grid was narrowed by
+  // the header quick search.
+  it('carries the header quick search with the column filters', () => {
+    expect(chartFilter([{ id: 'amount', value: { operator: '_gt', value: '5' } }], table, JSON.stringify(['status', '_contains', 'pa', 'String'])))
+      .toEqual({ and: [{ status: { _contains: 'pa' } }, { amount: { _gt: '5' } }] });
+    expect(chartFilter([], table, JSON.stringify(['status', '_contains', 'pa', 'String']))).toEqual({ status: { _contains: 'pa' } });
+  });
+
   it('drops unknown columns rather than turning user strings into GraphQL fields', () => {
     expect(chartFilter([{ id: 'status) { evil', value: { operator: '_eq', value: 'paid' } }], table)).toBeUndefined();
   });

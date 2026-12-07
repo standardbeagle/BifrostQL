@@ -4,7 +4,7 @@ import { useDeleteMutation } from './hooks/useDeleteMutation';
 import { useDeltaMutation } from './hooks/useDeltaMutation';
 import { useTableMutation } from './hooks/useTableMutation';
 import { useToast } from './hooks/useToast';
-import { tableSegmentOf, useNavigationBlocker } from './hooks/usePath';
+import { tableSegmentOf, useNavigationBlocker, useSearchParams } from './hooks/usePath';
 import { DataEditDialog } from './data-edit';
 import { DataTable } from './components/data-table';
 import { ConfirmDialog } from './components/confirm-dialog';
@@ -54,8 +54,10 @@ type DeleteTarget =
  * alike. Filters the grid could not apply are left out, as the grid refuses
  * them. No identifier text is accepted from the UI.
  */
-export function chartFilter(filters: ColumnFiltersState, table: Table): Record<string, unknown> | undefined {
-    return gridFilterInput(table, '', filters).filter;
+export function chartFilter(filters: ColumnFiltersState, table: Table, quickSearch = ''): Record<string, unknown> | undefined {
+    // The header quick search narrows the grid too; a chart of the grid that
+    // dropped it charted rows the grid was not showing (UI-018).
+    return gridFilterInput(table, quickSearch, filters).filter;
 }
 
 /**
@@ -550,8 +552,11 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         [queryClient, cacheScope, table.name],
     );
 
+    const { search: routeSearch } = useSearchParams();
+    // A grid scoped by `id` does not read the URL's quick search (useDataTable).
+    const quickSearch = id ? '' : routeSearch.get('filter') ?? '';
     const handleVisualize = useCallback(() => {
-        const filter = chartFilter(columnFilters, table);
+        const filter = chartFilter(columnFilters, table, quickSearch);
         window.dispatchEvent(new CustomEvent('bifrostql:visualize', {
             detail: {
                 table: table.graphQlName,
@@ -563,7 +568,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 filterType: tableFilterTypeName(table),
             },
         }));
-    }, [columnFilters, table]);
+    }, [columnFilters, table, quickSearch]);
 
     if (error) return (
         <Alert variant="destructive" className="m-2">

@@ -289,22 +289,25 @@ public class MetadataSourceTests
 
     #region DbModel Integration
 
+    // This fact built additionalMetadata and never passed it to the model, then asserted the key
+    // was absent, so it passed whatever ApplyAdditionalMetadata did (CodeQL cs/unused-collection).
+    // A table with no schema is keyed ".Orders"; a "dbo.Orders" entry is the paired control that
+    // the schema half of the key is still honoured.
     [Fact]
     public void DbModel_AdditionalMetadata_AppliedToTable()
     {
         var additionalMetadata = new Dictionary<string, IDictionary<string, object?>>(StringComparer.OrdinalIgnoreCase)
         {
-            [".Orders"] = new Dictionary<string, object?> { ["soft-delete"] = "deleted_at" }
+            [".Orders"] = new Dictionary<string, object?> { ["soft-delete"] = "deleted_at" },
+            ["dbo.Orders"] = new Dictionary<string, object?> { ["tenant-filter"] = "tenant_id" },
         };
 
-        var model = DbModelTestFixture.Create()
-            .WithTable("Orders", t => t
-                .WithPrimaryKey("Id")
-                .WithColumn("Total", "decimal"))
-            .Build();
+        var tables = new List<DbTable> { CreateTestTable("Orders", "") };
+        var model = DbModel.FromTables(tables, new TestNoOpMetadataLoader(), Array.Empty<DbForeignKey>(), additionalMetadata);
 
-        // The table's schema is empty string in test fixture, so key would be ".Orders"
-        model.Tables.First().Metadata.Should().NotContainKey("soft-delete");
+        var orders = model.Tables.Single();
+        orders.GetMetadataValue("soft-delete").Should().Be("deleted_at");
+        orders.Metadata.Should().NotContainKey("tenant-filter", "a dbo.Orders entry is not the schema-less Orders table");
     }
 
     [Fact]

@@ -579,7 +579,9 @@ describe('useBifrostMutation', () => {
           await result.current.mutateAsync({ detail: { name: 'a' } });
         });
 
-        expect(result.current.isSuccess).toBe(true);
+        // TanStack batches the re-render on a setTimeout(0), which act's
+        // async flush does not always drain: assert after it lands.
+        await waitFor(() => expect(result.current.isSuccess).toBe(true));
         expect(sentKeys(fetchMock)[0]).toMatch(
           /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
         );

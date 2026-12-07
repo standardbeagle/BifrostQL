@@ -29,6 +29,7 @@ On `main` after v0.4.43; not yet on NuGet.
 
 - **Stopping the host no longer waits out its shutdown timeout while a gRPC reflection stream is open.** Server reflection reads until the client completes the stream, and Kestrel waits for open HTTP/2 streams on stop, so an idle reflection client held every stop for the whole `HostOptions.ShutdownTimeout`. A stopping host now ends the stream between requests, after the response being written.
 - **The desktop UI no longer keeps compound-key connection-string secrets in web storage.** The recent-connections list (localStorage) and the active session (sessionStorage) redact a connection string's `Password` and `Pwd` before saving, but matched key names exactly, so `SSL Password`, `CertificatePassword`, `SshPassword` and `SshPassPhrase` values were stored in clear text. Any key containing `password`, `passwd`, `passphrase`, `pwd`, `secret` or `token` is now redacted, and stored entries are rewritten on the next load. The server-side error scrubber now also masks `PassPhrase` values.
+- **An S3 request path can no longer forge a server log line.** The S3 front door's error logging wrote the decoded request path, so `%0D%0A` in a path became a real line break in the log. The path is now logged in its escaped form (`/bucket/col/1%0D%0A...`).
 
 ## 0.4.43 — 2026-12-06 (read-only column refusal, binary idempotency, reload and shutdown fixes)
 

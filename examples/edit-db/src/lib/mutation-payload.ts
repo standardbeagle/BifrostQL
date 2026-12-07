@@ -229,6 +229,17 @@ export function offersExplicitNull(column: Column): boolean {
 }
 
 /**
+ * Whether a cleared field means NULL: a nullable column whose input cannot hold
+ * the empty string as a value of its own (numbers, dates, enums, foreign keys;
+ * not nullable text, where '' is real, see {@link offersExplicitNull}, and not
+ * booleans, which have no text). The inline cell editor offers "Set NULL" for
+ * these too and stages a cleared one as null rather than '' (UI-010).
+ */
+export function blankMeansNull(column: Column): boolean {
+    return column.isNullable && !offersExplicitNull(column) && !isBooleanScalar(column.paramType);
+}
+
+/**
  * The edit form shows NULL as an empty field wherever its input cannot hold
  * null (dates, numbers, JSON text), seeding it with ''. Saving an unrelated
  * field then sent '' over every NULL it had shown. Map that '' back to null for

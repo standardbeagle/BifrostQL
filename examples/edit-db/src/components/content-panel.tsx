@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
+import { ConfirmDialog } from './confirm-dialog';
 import { binaryDataUrl, detectContentKind, formatBinaryPreview, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
 import { downloadBinaryFile } from '../lib/export';
 import { reformatJsonText } from '../lib/json-text';
@@ -368,10 +369,18 @@ export function ContentPanel({
     );
 
     const isOpen = !!target;
+    // Closing the panel (Escape, overlay click, the X) over an unsaved edit
+    // asks first, as the record dialog does; it dropped the edit silently
+    // (UI-003's sibling).
+    const [confirmDiscard, setConfirmDiscard] = useState(false);
+    const requestClose = () => {
+        if (editing && editValue !== formatted) setConfirmDiscard(true);
+        else onClose();
+    };
 
     return (
         <>
-            <Sheet open={isOpen && !fullScreen} onOpenChange={(open) => { if (!open) onClose(); }}>
+            <Sheet open={isOpen && !fullScreen} onOpenChange={(open) => { if (!open) requestClose(); }}>
                 <SheetContent side="right" className="w-[480px] max-w-[90vw]">
                     <SheetHeader>
                         <SheetTitle>{headerContent}</SheetTitle>
@@ -391,6 +400,16 @@ export function ContentPanel({
                     {bodyContent}
                 </DialogContent>
             </Dialog>
+            <ConfirmDialog
+                open={confirmDiscard}
+                onOpenChange={setConfirmDiscard}
+                title="Discard unsaved changes?"
+                description={<p>Your edit to {target?.columnLabel ?? 'this value'} is not saved. Closing discards it.</p>}
+                confirmLabel="Discard"
+                cancelLabel="Keep editing"
+                variant="destructive"
+                onConfirm={() => { setConfirmDiscard(false); onClose(); }}
+            />
         </>
     );
 }

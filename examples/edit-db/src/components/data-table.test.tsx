@@ -457,6 +457,7 @@ describe('DataTable inline cell editing', () => {
         onDiscardAllEdits?: () => void;
         savingEdits?: boolean;
         inlineNullableColumns?: ReadonlySet<string>;
+        validateCell?: (rowId: string, columnId: string, value: unknown) => string | undefined;
     } = {}) {
         return render(
             <DataTable<EnrollmentRow>
@@ -479,9 +480,36 @@ describe('DataTable inline cell editing', () => {
                 onSaveAllEdits={overrides.onSaveAllEdits}
                 onDiscardAllEdits={overrides.onDiscardAllEdits}
                 savingEdits={overrides.savingEdits}
+                validateCell={overrides.validateCell}
             />,
         );
     }
+
+    // UI-004: "12,50abc" in a decimal and "3.7" in an integer were staged, and
+    // Save all then failed for every staged row. A refused value stays in the
+    // editor with the reason.
+    it('does not stage a value the column refuses, and says why', () => {
+        const onCellCommit = vi.fn();
+        const validateCell = vi.fn((_row: string, _col: string, value: unknown) =>
+            value === 'abc' ? 'grade must be a number.' : undefined);
+        renderEditable({ onCellCommit, validateCell });
+
+        fireEvent.doubleClick(screen.getByTestId('grade-1-cs-101').closest('td')!);
+        const editor = screen.getByLabelText('Edit cell value') as HTMLInputElement;
+        fireEvent.change(editor, { target: { value: 'abc' } });
+        fireEvent.keyDown(editor, { key: 'Enter' });
+        fireEvent.blur(editor);
+
+        expect(onCellCommit).not.toHaveBeenCalled();
+        expect(validateCell).toHaveBeenCalledWith('1::cs-101', 'grade', 'abc');
+        expect(screen.getByRole('alert')).toHaveTextContent('grade must be a number.');
+        expect(screen.getByLabelText('Edit cell value')).toHaveAttribute('aria-invalid', 'true');
+
+        fireEvent.change(editor, { target: { value: 'B' } });
+        expect(screen.queryByRole('alert')).toBeNull();
+        fireEvent.keyDown(editor, { key: 'Enter' });
+        expect(onCellCommit).toHaveBeenCalledWith('1::cs-101', 'grade', 'B');
+    });
 
     it('double-click opens an editor, Enter commits the value into the staged set', () => {
         const onCellCommit = vi.fn();

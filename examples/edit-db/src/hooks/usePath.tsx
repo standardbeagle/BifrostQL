@@ -1,5 +1,6 @@
 import React from 'react';
-import { useReducer, useContext, useCallback, useMemo, createContext, forwardRef, ReactElement, ReactNode, Children, isValidElement } from 'react';
+import { useReducer, useContext, useCallback, useMemo, useRef, useState, useLayoutEffect, useEffect, createContext, forwardRef, ReactElement, ReactNode, Children, isValidElement } from 'react';
+import { ConfirmDialog } from '../components/confirm-dialog';
 
 interface NavContext {
     path: string;
@@ -53,6 +54,14 @@ type PathDispatchFn = (action: unknown) => void;
 
 const PathContext = createContext(defaultState);
 const PathDispatchContext = createContext<PathDispatchFn | null>(null);
+
+/**
+ * Asked before every in-editor navigation with the path it would land on and
+ * the current one. Returns the sentence to confirm with when the move would
+ * lose unsaved work, or null to let it through.
+ */
+export type NavigationBlocker = (nextPath: string, currentPath: string) => string | null;
+const BlockerContext = createContext<((blocker: NavigationBlocker) => () => void) | null>(null);
 const RouteContext = createContext<RouteContext>(defaultRoute);
 
 // Plain action creators + reducer (previously redux-actions, dropped to remove
@@ -144,19 +153,76 @@ export function useSearchParams(): SearchParamsResult {
     return useMemo(() => ({ search: new URLSearchParams(query), hash }), [query, hash]);
 }
 
+/**
+ * Holds navigation while unsaved work would be lost: a component with staged
+ * edits registers a blocker, and a navigate/back/forward it blocks waits on a
+ * "Discard unsaved changes?" confirm instead of happening. The blocker is read
+ * at navigation time, so pass a stable function that reads current state.
+ */
+export function useNavigationBlocker(blocker: NavigationBlocker): void {
+    const register = useContext(BlockerContext);
+    useEffect(() => register?.(blocker), [register, blocker]);
+}
+
 export function PathProvider({ path, children }: { path: string, children: ReactNode }) {
     const initialState = path ? { path: path, history: [], location: 0 } : defaultState;
-    const [state, dispatch] = useReducer(reducer as React.Reducer<NavContext, unknown>, initialState);
+    const [state, rawDispatch] = useReducer(reducer as React.Reducer<NavContext, unknown>, initialState);
+
+    // Every navigation goes through the registered blockers first (UI-003: a
+    // sidebar table switch dropped staged grid edits without a word).
+    const stateRef = useRef(state);
+    useLayoutEffect(() => { stateRef.current = state; }, [state]);
+    const blockers = useRef(new Set<NavigationBlocker>());
+    const register = useCallback((blocker: NavigationBlocker) => {
+        blockers.current.add(blocker);
+        return () => { blockers.current.delete(blocker); };
+    }, []);
+    const [held, setHeld] = useState<{ action: unknown; message: string } | null>(null);
+    const dispatch = useCallback((action: unknown) => {
+        const current = stateRef.current;
+        const next = reducer(current, action as Action<string> | Action<number>).path;
+        if (next !== current.path) {
+            for (const blocker of blockers.current) {
+                const message = blocker(next, current.path);
+                if (message) {
+                    setHeld({ action, message });
+                    return;
+                }
+            }
+        }
+        rawDispatch(action);
+    }, []);
 
     return (
         <PathContext.Provider value={state}>
             <PathDispatchContext.Provider value={dispatch}>
-                <RouteContext.Provider value={defaultRoute}>
-                    {children}
-                </RouteContext.Provider>
+                <BlockerContext.Provider value={register}>
+                    <RouteContext.Provider value={defaultRoute}>
+                        {children}
+                    </RouteContext.Provider>
+                    <ConfirmDialog
+                        open={held !== null}
+                        onOpenChange={(open) => { if (!open) setHeld(null); }}
+                        title="Discard unsaved changes?"
+                        description={<p>{held?.message}</p>}
+                        confirmLabel="Discard"
+                        cancelLabel="Keep editing"
+                        variant="destructive"
+                        onConfirm={() => {
+                            const action = held?.action;
+                            setHeld(null);
+                            if (action) rawDispatch(action);
+                        }}
+                    />
+                </BlockerContext.Provider>
             </PathDispatchContext.Provider>
         </PathContext.Provider>
     );
+}
+
+/** The table segment of an editor path (`/orders/7?x=1` → `orders`). */
+export function tableSegmentOf(path: string): string {
+    return path.split(/[?#]/)[0].split('/').filter((s) => s !== '')[0] ?? '';
 }
 
 export const Link = forwardRef<HTMLAnchorElement, LinkProps>(({ to, children, ...rest }, ref) => {

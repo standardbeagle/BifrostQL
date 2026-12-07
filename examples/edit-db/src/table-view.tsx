@@ -4,12 +4,14 @@ import { useDeleteMutation } from './hooks/useDeleteMutation';
 import { useDeltaMutation } from './hooks/useDeltaMutation';
 import { useTableMutation } from './hooks/useTableMutation';
 import { useToast } from './hooks/useToast';
+import { tableSegmentOf, useNavigationBlocker } from './hooks/usePath';
 import { DataEditDialog } from './data-edit';
 import { DataTable } from './components/data-table';
 import { ConfirmDialog } from './components/confirm-dialog';
 import { isUnchangedCellValue } from './lib/cell-commit';
 import { BulkEditDialog } from './components/bulk-edit-dialog';
-import { buildStagedUpdatePayloads, offersExplicitNull } from './lib/mutation-payload';
+import { blankMeansNull, buildStagedUpdatePayloads, isFieldRequired, offersExplicitNull } from './lib/mutation-payload';
+import { validateFieldValue } from './lib/field-validation';
 import { ContentPanel, type ContentPanelTarget } from './components/content-panel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -394,7 +396,9 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         [table],
     );
     const inlineNullableColumns = useMemo(
-        () => new Set(table.columns.filter((c: Column) => inlineEditableColumns.has(c.name) && offersExplicitNull(c)).map((c: Column) => c.name)),
+        () => new Set(table.columns
+            .filter((c: Column) => inlineEditableColumns.has(c.name) && (offersExplicitNull(c) || blankMeansNull(c)))
+            .map((c: Column) => c.name)),
         [table, inlineEditableColumns],
     );
     const inlineBooleanColumns = useMemo(
@@ -402,9 +406,24 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         [table],
     );
 
-    const handleCellCommit = useCallback((rowId: string, columnId: string, value: unknown) => {
+    // The refusal the server would give an inline edit, checked before it is
+    // staged (UI-004). A value equal to the stored one is never refused: it
+    // un-stages the cell, and tabbing through a cell must not trip on it.
+    const validateCell = useCallback((rowId: string, columnId: string, value: unknown) => {
+        const column = table.columns.find((c: Column) => c.name === columnId);
+        if (!column) return undefined;
+        const original = rowsRef.current.find((r) => rowIdOf(r, table, -1) === rowId);
+        if (original !== undefined && isUnchangedCellValue(original[columnId], value)) return undefined;
+        return validateFieldValue(column, value, isFieldRequired(column, false));
+    }, [table]);
+
+    const handleCellCommit = useCallback((rowId: string, columnId: string, committed: unknown) => {
         const pk = parsePkRoute(rowId, table);
         if (!pk) return;
+        // A cleared number or date is NULL, never '' (which a date or number
+        // column refuses on Save all).
+        const column = table.columns.find((c: Column) => c.name === columnId);
+        const value = committed === '' && column && blankMeansNull(column) ? null : committed;
         // Committing a value equal to the row's CURRENT stored value un-stages the
         // cell (an edit-then-undo leaves the row clean, not dirty-with-no-diff).
         const original = rowsRef.current.find((r) => rowIdOf(r, table, -1) === rowId);
@@ -458,6 +477,24 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             setSavingEdits(false);
         }
     }, [table, inlineEditableColumns, deltaMutation, fetcher, toast]);
+
+    // Leaving the table asks first while edits are staged (UI-003): the
+    // sidebar switch used to drop them. A move within the table (a filter, the
+    // edit dialog's route) keeps this view and its staged set.
+    const stagedCount = stagedEdits.size;
+    const blockLeavingWithEdits = useCallback((next: string, current: string) => {
+        const count = stagedEditsRef.current.size;
+        if (count === 0 || tableSegmentOf(next) === tableSegmentOf(current)) return null;
+        return `${count} ${count === 1 ? 'row has' : 'rows have'} unsaved cell edits in ${table.label ?? table.name}. Leaving discards them.`;
+    }, [table]);
+    useNavigationBlocker(blockLeavingWithEdits);
+    useEffect(() => {
+        if (stagedCount === 0) return;
+        // Closing or reloading the window loses them too.
+        const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+        window.addEventListener('beforeunload', onBeforeUnload);
+        return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    }, [stagedCount]);
 
     // Switching tables discards the staged set — VISIBLY, never silently.
     const prevTableNameRef = useRef(table.name);
@@ -533,6 +570,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 inlineNullableColumns={inlineNullableColumns}
                 pendingEdits={pendingEdits}
                 onCellCommit={isEditable && !grouping ? handleCellCommit : undefined}
+                validateCell={validateCell}
                 onSaveAllEdits={handleSaveAllEdits}
                 onDiscardAllEdits={handleDiscardAllEdits}
                 savingEdits={savingEdits}

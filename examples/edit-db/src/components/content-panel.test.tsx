@@ -57,3 +57,27 @@ describe('ContentPanel render cost', () => {
         expect(reformatJsonText).not.toHaveBeenCalled();
     });
 });
+
+// UI-003's sibling: closing the panel dropped an unsaved edit without asking.
+describe('ContentPanel unsaved edit on close', () => {
+    it('asks before Escape discards an edit, and keeps it on Keep editing', async () => {
+        const onClose = vi.fn();
+        render(<ContentPanel target={target('hello')} onClose={onClose} onNavigate={() => {}} onSave={vi.fn()} canNavigatePrev={false} canNavigateNext={false} />);
+        fireEvent.click(screen.getByRole('button', { name: /edit/i }));
+        const textarea = document.querySelector('textarea')!;
+        fireEvent.change(textarea, { target: { value: 'hello world' } });
+        fireEvent.keyDown(textarea, { key: 'Escape' });
+        expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument();
+        expect(onClose).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+        expect(onClose).not.toHaveBeenCalled();
+        expect(document.querySelector('textarea')!.value).toBe('hello world');
+    });
+
+    it('closes without asking when nothing was changed', () => {
+        const onClose = vi.fn();
+        render(<ContentPanel target={target('hello')} onClose={onClose} onNavigate={() => {}} onSave={vi.fn()} canNavigatePrev={false} canNavigateNext={false} />);
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+});

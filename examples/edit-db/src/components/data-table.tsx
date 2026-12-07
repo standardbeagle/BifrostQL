@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useId, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
     flexRender,
     useTable,
@@ -135,12 +135,18 @@ interface DataTableProps<TData extends RowData> {
     inlineEditableColumns?: ReadonlySet<string>;
     /** Column ids whose inline editor is a boolean toggle instead of a text input. */
     inlineBooleanColumns?: ReadonlySet<string>;
-    /** Inline-editable columns whose editor offers "Set NULL" (nullable text, see offersExplicitNull). */
+    /** Inline-editable columns whose editor offers "Set NULL" (nullable text, numbers, dates: offersExplicitNull / blankMeansNull). */
     inlineNullableColumns?: ReadonlySet<string>;
     /** Staged (unsaved) cell edits keyed by row id; rendered dirty and shown in place of the stored value. */
     pendingEdits?: ReadonlyMap<string, Record<string, unknown>>;
     /** Commits one edited cell into the staged set (owned by the caller so edits survive refetches). */
     onCellCommit?: (rowId: string, columnId: string, value: unknown) => void;
+    /**
+     * Checks an inline edit before it is staged: the refusal the server would
+     * give (`price must be a number.`), or undefined. A refused value keeps the
+     * editor open with the message instead of staging a row Save all would fail.
+     */
+    validateCell?: (rowId: string, columnId: string, value: unknown) => string | undefined;
     /** Save/discard the whole staged set — rendered in the toolbar with the unsaved count. */
     onSaveAllEdits?: () => void;
     onDiscardAllEdits?: () => void;
@@ -235,6 +241,7 @@ export function DataTable<TData extends RowData>({
     inlineNullableColumns,
     pendingEdits,
     onCellCommit,
+    validateCell,
     onSaveAllEdits,
     onDiscardAllEdits,
     savingEdits = false,
@@ -781,6 +788,7 @@ export function DataTable<TData extends RowData>({
                                     inlineNullableColumns={inlineNullableColumns}
                                     onStartEditCell={onCellCommit && !savingEdits ? startEditCell : undefined}
                                     onCommitCell={commitCell}
+                                    validateCell={validateCell}
                                     onCancelEditCell={cancelEditCell}
                                     onRowSelect={onRowSelect}
                                     onEditRow={onEditRow ? editRowById : undefined}
@@ -901,10 +909,11 @@ interface DataTableRowProps<TData extends RowData> {
     editingColumnId?: string | null;
     inlineEditableColumns?: ReadonlySet<string>;
     inlineBooleanColumns?: ReadonlySet<string>;
-    /** Inline-editable columns whose editor offers "Set NULL" (nullable text, see offersExplicitNull). */
+    /** Inline-editable columns whose editor offers "Set NULL" (nullable text, numbers, dates: offersExplicitNull / blankMeansNull). */
     inlineNullableColumns?: ReadonlySet<string>;
     onStartEditCell?: (rowId: string, columnId: string) => void;
     onCommitCell?: (rowId: string, columnId: string, value: unknown) => void;
+    validateCell?: (rowId: string, columnId: string, value: unknown) => string | undefined;
     onCancelEditCell?: () => void;
     /** Visible-column signature; a change invalidates the memo so the row's cell
      *  set stays in sync with the header when column visibility toggles. */
@@ -938,6 +947,7 @@ function DataTableRowInner<TData extends RowData>({
     inlineNullableColumns,
     onStartEditCell,
     onCommitCell,
+    validateCell,
     onCancelEditCell,
     onRowSelect,
     onEditRow,
@@ -1032,6 +1042,7 @@ function DataTableRowInner<TData extends RowData>({
                                 boolean={!!inlineBooleanColumns?.has(columnId)}
                                 nullable={!!inlineNullableColumns?.has(columnId)}
                                 onCommit={(value) => onCommitCell(row.id, columnId, value)}
+                                validate={validateCell ? (value) => validateCell(row.id, columnId, value) : undefined}
                                 onCancel={onCancelEditCell}
                             />
                         ) : hasPending ? (
@@ -1059,6 +1070,8 @@ interface InlineCellEditorProps {
     /** Offer a "Set NULL" button: clearing the text commits '', a real value. */
     nullable: boolean;
     onCommit: (value: unknown) => void;
+    /** The refusal for a value, or undefined when it may be staged. */
+    validate?: (value: unknown) => string | undefined;
     onCancel: () => void;
 }
 
@@ -1067,8 +1080,22 @@ interface InlineCellEditorProps {
  * commits (into the STAGED set — nothing hits the server until Save all),
  * Escape cancels. Booleans toggle-and-commit in one click.
  */
-function InlineCellEditor({ initialValue, boolean, nullable, onCommit, onCancel }: InlineCellEditorProps) {
+function InlineCellEditor({ initialValue, boolean, nullable, onCommit, validate, onCancel }: InlineCellEditorProps) {
     const [value, setValue] = useState(initialValue == null ? '' : String(initialValue));
+    const [error, setError] = useState<string | undefined>(undefined);
+    const errorId = useId();
+    // A value the column cannot take is not staged (UI-004: "12,50abc" in a
+    // decimal was staged and failed every row's Save all). The editor stays
+    // open with the reason; Escape still cancels.
+    const commitText = (text: string): boolean => {
+        const refusal = validate?.(text);
+        if (refusal) {
+            setError(refusal);
+            return false;
+        }
+        onCommit(text);
+        return true;
+    };
     if (boolean) {
         return (
             <input
@@ -1085,26 +1112,34 @@ function InlineCellEditor({ initialValue, boolean, nullable, onCommit, onCancel 
     const input = (
         <input
             autoFocus
-            className="w-full bg-background border border-primary rounded px-1 py-0.5 text-sm outline-none"
+            className="w-full bg-background border border-primary aria-[invalid=true]:border-destructive rounded px-1 py-0.5 text-sm outline-none"
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => { setValue(e.target.value); setError(undefined); }}
             onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); onCommit(value); }
+                if (e.key === 'Enter') { e.preventDefault(); commitText(value); }
                 else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
                 e.stopPropagation();
             }}
             onBlur={(e) => {
                 // Focus moving to the NULL button is not a commit of the text.
                 if (nullable && (e.relatedTarget as HTMLElement | null)?.dataset.cellNull === 'true') return;
-                onCommit(value);
+                commitText(value);
             }}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
             aria-label="Edit cell value"
         />
     );
-    if (!nullable) return input;
+    const message = error ? (
+        <span id={errorId} role="alert" className="block text-[11px] leading-4 text-destructive">{error}</span>
+    ) : null;
+    // One wrapper whether or not a message shows, so the input is never
+    // remounted (and never loses focus or its text) when a refusal appears.
+    if (!nullable) return <span className="block">{input}{message}</span>;
     return (
+        <span className="block">
         <span className="flex items-center gap-1">
             {input}
             <button
@@ -1123,6 +1158,8 @@ function InlineCellEditor({ initialValue, boolean, nullable, onCommit, onCancel 
             >
                 NULL
             </button>
+        </span>
+        {message}
         </span>
     );
 }

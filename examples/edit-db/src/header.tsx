@@ -41,7 +41,7 @@ export function Header() {
     const { back, hasBack } = useNavigation();
     const tableName = tableData?.table;
     const hasOpenColumns = columns.length > 0;
-    const tableSchema = useMemo(() => schema?.find((t: Table) => t.graphQlName === tableName), [schema, tableName]);
+    const tableSchema = useMemo(() => schema?.find((t: Table) => t.graphQlName === tableName || t.name === tableName), [schema, tableName]);
     // Quick search only supports the text/number operators built below, so limit
     // the column picker to String and the numeric scalars. DateTime and Boolean
     // still filter via the per-column grid header filters; offering them here would
@@ -56,27 +56,43 @@ export function Header() {
     // key people navigate by); otherwise the first searchable column, as before.
     const { defaultSearchColumns } = useEditorConfig();
     const configuredSearchColumn = tableName ? defaultSearchColumns?.[tableName] : undefined;
-    const [column, setColumn] = useState(() => pickDefaultSearchColumn(options, configuredSearchColumn));
+    const labelColumn = tableSchema?.labelColumn;
+    const [column, setColumn] = useState(() => pickDefaultSearchColumn(options, configuredSearchColumn, labelColumn));
+    // Why the last search did not run (UI-012): input the column cannot take was
+    // ignored and the previous filter stayed on screen without a word.
+    const [searchError, setSearchError] = useState<string | null>(null);
     // Reset the search box when the searchable columns change (table switch),
     // adjusted while rendering so the old table's column never paints.
     const [searchScope, setSearchScope] = useState({ options, configuredSearchColumn });
     if (searchScope.options !== options || searchScope.configuredSearchColumn !== configuredSearchColumn) {
         setSearchScope({ options, configuredSearchColumn });
         setSearchVal("");
-        setColumn(pickDefaultSearchColumn(options, configuredSearchColumn));
+        setSearchError(null);
+        setColumn(pickDefaultSearchColumn(options, configuredSearchColumn, labelColumn));
     }
+    const columnLabel = options?.find((o) => o.value === column)?.label ?? 'this column';
     const filter = () => {
-        if (!searchVal) return;
+        // An empty box clears the search rather than doing nothing.
+        if (!searchVal) {
+            if (hasFilter) clearFilter();
+            return;
+        }
         const [columnName, type] = column.split(",");
         // No column selected (e.g. table has no searchable column) — nothing to do.
         if (!type) return;
         const url = quickSearchUrl(search, columnName, type, searchVal);
-        if (url) navigate(url);
+        if (!url) {
+            setSearchError(`${columnLabel} takes a number; "${searchVal}" is not one.`);
+            return;
+        }
+        setSearchError(null);
+        navigate(url);
     }
     // Clear only the header filter param, preserving the current table/route and
     // any column filters (cf). The adjacent "Clear" button below goes home instead.
     const clearFilter = () => {
         setSearchVal("");
+        setSearchError(null);
         const params = new URLSearchParams(search.toString());
         params.delete('filter');
         const qs = params.toString();
@@ -160,7 +176,8 @@ export function Header() {
                     </div>
                 ) : tableName ? (
                     <h2 className="text-sm font-semibold whitespace-nowrap">
-                        {tableSchema?.label ?? humanizeTableName(tableName)}
+                        {/* An unknown table is not dressed up as a humanized name (UI-022). */}
+                        {tableSchema?.label ?? 'Table not found'}
                     </h2>
                 ) : null}
             </div>
@@ -180,16 +197,18 @@ export function Header() {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
                         <Input
                             type="search"
-                            aria-label="Search value"
                             value={searchVal}
-                            onChange={(event) => setSearchVal(event.target.value)}
+                            onChange={(event) => { setSearchVal(event.target.value); setSearchError(null); }}
                             onKeyDown={(e) => e.key === 'Enter' && filter()}
                             className="h-8 border-0 rounded-none focus-visible:ring-0 focus-visible:ring-offset-0"
                             style={{ paddingLeft: '2.25rem' }}
-                            placeholder="Search..."
+                            placeholder={`Search ${columnLabel}, then Enter`}
+                            aria-label={`Search ${columnLabel}`}
+                            aria-invalid={searchError ? true : undefined}
+                            aria-describedby={searchError ? 'quick-search-error' : undefined}
                         />
                     </div>
-                    <Button variant="ghost" size="sm" onClick={filter} className="shrink-0 rounded-none border-l border-border h-8 px-3 text-xs">
+                    <Button variant="ghost" size="sm" onClick={filter} disabled={!searchVal && !hasFilter} className="shrink-0 rounded-none border-l border-border h-8 px-3 text-xs">
                         <Filter className="size-3.5" />
                         Filter
                     </Button>
@@ -206,6 +225,11 @@ export function Header() {
                         </Button>
                     )}
                 </div>
+            )}
+            {searchError && (
+                <p id="quick-search-error" role="alert" className="basis-full text-xs text-destructive">
+                    {searchError}
+                </p>
             )}
             {tableSchema && (
                 <div className="flex items-center gap-px border border-border rounded-md overflow-hidden shrink-0">

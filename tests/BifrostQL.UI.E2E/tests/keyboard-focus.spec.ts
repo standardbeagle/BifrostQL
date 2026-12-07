@@ -42,9 +42,11 @@ test.describe('Keyboard focus', () => {
 
   test('Enter in quick search keeps focus in the search box', async ({ page }) => {
     await openTable(page, 'posts');
-    const box = page.getByRole('searchbox', { name: 'Search value' });
-    // A value the default (Post Id) column accepts, so Enter really navigates;
-    // a value it rejects ('a') never leaves the box and proves nothing.
+    // The box is named for its column ("Search Title"): it starts on the
+    // table's label column (UI-012).
+    const box = page.getByRole('searchbox', { name: 'Search Title', exact: true });
+    // A value the default column accepts, so Enter really navigates; a value
+    // it rejects never leaves the box and proves nothing.
     await box.fill('1');
     await box.press('Enter');
     await expect(page).toHaveURL(/filter=/);

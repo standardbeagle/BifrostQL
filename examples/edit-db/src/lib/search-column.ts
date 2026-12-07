@@ -2,20 +2,25 @@ import { baseParamType, isNumericScalar, isStringScalar, parseScalarNumber } fro
 
 /**
  * Which column the header quick-search starts on. The host's configured column
- * for the table wins when it is one of the searchable options; otherwise the
- * first option, so a table with no configuration behaves as before. Returns the
- * option's `value` (the `name,paramType` pair the header keys its picker by).
+ * for the table wins when it is one of the searchable options; then the table's
+ * label column, then its first text column, so a search for a name works out of
+ * the box instead of failing on a numeric key (UI-012); then the first option.
+ * Returns the option's `value` (the `name,paramType` pair the header keys its
+ * picker by).
  */
 export function pickDefaultSearchColumn(
     options: ReadonlyArray<{ key: string; value: string }> | undefined,
     configured: string | undefined,
+    labelColumn?: string,
 ): string {
     if (!options || options.length === 0) return '';
-    if (configured) {
-        const match = options.find((o) => o.key === configured);
+    for (const wanted of [configured, labelColumn]) {
+        if (!wanted) continue;
+        const match = options.find((o) => o.key === wanted);
         if (match) return match.value;
     }
-    return options[0].value;
+    const text = options.find((o) => isStringScalar(baseParamType(o.value.slice(o.value.indexOf(',') + 1))));
+    return (text ?? options[0]).value;
 }
 
 /**

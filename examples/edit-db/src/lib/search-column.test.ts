@@ -14,14 +14,18 @@ describe('pickDefaultSearchColumn', () => {
         expect(pickDefaultSearchColumn(options, 'number')).toBe('number,String');
     });
 
-    it('falls back to the first option when nothing is configured', () => {
-        expect(pickDefaultSearchColumn(options, undefined)).toBe('id,Int!');
+    // UI-012: the picker started on the numeric key, so a text search failed out
+    // of the box.
+    it('starts on the label column, else the first text column, when nothing is configured', () => {
+        expect(pickDefaultSearchColumn(options, undefined, 'name')).toBe('name,String');
+        expect(pickDefaultSearchColumn(options, undefined)).toBe('number,String');
+        expect(pickDefaultSearchColumn([{ key: 'id', value: 'id,Int!' }, { key: 'qty', value: 'qty,Int' }], undefined)).toBe('id,Int!');
     });
 
-    it('falls back to the first option when the configured column is not searchable', () => {
+    it('falls back past a configured column that is not searchable', () => {
         // A DateTime/Boolean column, or a name the table lacks, must not leave
         // the picker on a value the filter builder cannot act on.
-        expect(pickDefaultSearchColumn(options, 'createdOn')).toBe('id,Int!');
+        expect(pickDefaultSearchColumn(options, 'createdOn')).toBe('number,String');
     });
 
     it('is empty when the table has no searchable columns', () => {

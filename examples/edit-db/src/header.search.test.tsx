@@ -1,0 +1,83 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import type { Column, Table } from './types/schema';
+
+// UI-012: the quick search ran only on Enter with no hint, silently ignored a
+// term the column could not take (the old filter stayed), started on the numeric
+// key, and its Filter button did nothing with an empty box.
+const navigate = vi.fn();
+let search = new URLSearchParams();
+let routeTable = 'products';
+vi.mock('./hooks/usePath', () => ({
+    useParams: () => ({ table: routeTable }),
+    useNavigate: () => navigate,
+    useSearchParams: () => ({ search }),
+    useNavigation: () => ({ back: vi.fn(), hasBack: false }),
+}));
+
+const column = (name: string, paramType: string, over: Partial<Column> = {}): Column => ({
+    dbName: name, graphQlName: name, name, label: name.charAt(0).toUpperCase() + name.slice(1), paramType, dbType: 'x',
+    isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {}, ...over,
+});
+const products: Table = {
+    dbName: 'products', graphQlName: 'products', name: 'products', label: 'Products', labelColumn: 'name',
+    primaryKeys: ['id'], isEditable: true, metadata: {}, singleJoins: [], multiJoins: [],
+    columns: [column('id', 'Int!', { isPrimaryKey: true }), column('sku', 'String!'), column('name', 'String!')],
+};
+let current = products;
+vi.mock('./hooks/useSchema', () => ({ useSchema: () => ({ loading: false, error: null, data: [current] }) }));
+vi.mock('./hooks/useColumnNav', () => ({ useColumnNav: () => ({ columns: [], focusedIndex: 0, focusColumn: vi.fn(), closeColumn: vi.fn() }) }));
+vi.mock('./hooks/useEditorConfig', () => ({ useEditorConfig: () => ({}) }));
+
+import { Header } from './header';
+
+beforeEach(() => {
+    navigate.mockReset();
+    search = new URLSearchParams();
+    current = products;
+    routeTable = 'products';
+});
+
+// UI-022: /no_such_table was headed with a humanized "No Such Table".
+describe('Header on an unknown table', () => {
+    it('does not dress the name up as a table', () => {
+        routeTable = 'no_such_table';
+        render(<Header />);
+        expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Table not found');
+        expect(screen.queryByText('No Such Table')).toBeNull();
+    });
+});
+
+describe('Header quick search', () => {
+    it('starts on the label column and says so in the box', () => {
+        render(<Header />);
+        const box = screen.getByRole('searchbox', { name: 'Search Name' });
+        expect(box).toHaveAttribute('placeholder', 'Search Name, then Enter');
+        fireEvent.change(box, { target: { value: 'lap' } });
+        fireEvent.keyDown(box, { key: 'Enter' });
+        expect(JSON.parse(new URLSearchParams(navigate.mock.calls[0][0].slice(1)).get('filter')!)).toEqual(['name', '_contains', 'lap', 'String!']);
+    });
+
+    it('says why a term the column cannot take did not search', () => {
+        current = { ...products, labelColumn: '', columns: [column('id', 'Int!', { isPrimaryKey: true }), column('qty', 'Int!')] };
+        render(<Header />);
+        const box = screen.getByRole('searchbox', { name: 'Search Id' });
+        fireEvent.change(box, { target: { value: 'abc' } });
+        fireEvent.keyDown(box, { key: 'Enter' });
+        expect(navigate).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent('Id takes a number; "abc" is not one.');
+        expect(box).toHaveAttribute('aria-invalid', 'true');
+    });
+
+    it('clears the search from an empty box, and offers nothing to run without one', () => {
+        const { unmount } = render(<Header />);
+        expect(screen.getByRole('button', { name: 'Filter' })).toBeDisabled();
+        unmount();
+
+        search = new URLSearchParams({ filter: '["name","_contains","x","String!"]', cf: 'kept' });
+        render(<Header />);
+        fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+        expect(navigate).toHaveBeenCalledWith('?cf=kept');
+    });
+});

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ConnectionInfo, PROVIDERS, VaultServer } from './types';
 import { saveRecentConnections, loadRecentConnections } from './recent-connections';
+import { quickStartSummary } from './QuickStart';
 
 const formatDate = (dateString: string): string => {
   const date = new Date(dateString);
@@ -137,7 +138,7 @@ export const WelcomePanel: React.FC<WelcomePanelProps> = ({
               <h3 className="welcome-card__title">Try It Now</h3>
               <p className="welcome-card__subtitle">Explore a ready-made database with GraphQL in seconds</p>
               <p className="welcome-card__description">
-                Choose from 5 example databases - Blog, E-commerce, CRM, Classroom, or Project Tracker. No setup required.
+                {quickStartSummary()} No setup required.
               </p>
               <span className="welcome-card__button welcome-card__button--primary">Get Started</span>
             </div>

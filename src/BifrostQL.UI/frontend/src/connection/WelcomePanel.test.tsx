@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { WelcomePanel } from './WelcomePanel';
+import { QUICKSTART_SCHEMAS } from './QuickStart';
 import { loadRecentConnections, saveRecentConnections } from './recent-connections';
 import type { ConnectionInfo } from './types';
 
@@ -73,5 +74,22 @@ describe('WelcomePanel recent connections', () => {
 
     expect(screen.queryByLabelText('Remove alpha')).toBeNull();
     expect(loadRecentConnections().map((c) => c.id)).toEqual(['2']);
+  });
+});
+
+describe('WelcomePanel Try It Now card', () => {
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false } as Response))));
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('counts the Quick Start templates it promises from the template list', () => {
+    render(<WelcomePanel onConnectClick={() => {}} onQuickStart={() => {}} />);
+
+    const card = screen.getByRole('button', { name: /Try It Now/ });
+    // The line used to say "Choose from 5 example databases" beside a picker of 8.
+    expect(card.textContent).toContain(`Choose from ${QUICKSTART_SCHEMAS.length} example databases`);
+    expect(QUICKSTART_SCHEMAS.length).toBeGreaterThan(5);
   });
 });

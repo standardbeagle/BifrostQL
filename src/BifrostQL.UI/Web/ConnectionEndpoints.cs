@@ -95,6 +95,14 @@ namespace BifrostQL.UI.Web
                     return Results.BadRequest(new { error = $"Invalid dataSize. Must be one of: {string.Join(", ", validSizes)}" });
                 }
 
+                // A size the schema has no seed for used to fall through to a DDL-only,
+                // empty database reported as "Quickstart database created successfully".
+                var offered = QuickstartSchemas.SeedSizesFor(request.Schema);
+                if (!offered.Contains(dataSize))
+                {
+                    return Results.BadRequest(new { error = $"The {request.Schema} quickstart has no {dataSize} dataset. Choose: {string.Join(", ", offered)}." });
+                }
+
                 async IAsyncEnumerable<string> StreamProgress()
                 {
                     var timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
@@ -162,7 +170,9 @@ namespace BifrostQL.UI.Web
                     }
                     else
                     {
-                        yield return SseWriter.Event("Seed data", 90, "No seed data available for this schema/size combination (DDL only)");
+                        // Unreachable after the SeedSizesFor check; never report an empty database as done.
+                        yield return SseWriter.Event("Error", 0, $"No {dataSize} dataset for {request.Schema}", error: true);
+                        yield break;
                     }
 
                     // Self-bind the freshly created SQLite database on the server

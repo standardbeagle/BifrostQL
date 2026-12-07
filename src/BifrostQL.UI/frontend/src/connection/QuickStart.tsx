@@ -7,7 +7,12 @@ interface SchemaInfo {
   name: string;
   description: string;
   features: string;
+  /** Seed sizes the host ships (Schemas/<id>-seed-<size>.sql); pinned by QuickStart.test.tsx. */
+  sizes: readonly DataSize[];
 }
+
+const BOTH: readonly DataSize[] = ['sample', 'full'];
+const SAMPLE_ONLY: readonly DataSize[] = ['sample'];
 
 const SCHEMAS: SchemaInfo[] = [
   {
@@ -16,6 +21,7 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'Blog',
     description: 'Posts, authors, comments & tags',
     features: 'Many-to-many joins, nested comments, status filtering',
+    sizes: BOTH,
   },
   {
     id: 'ecommerce',
@@ -23,6 +29,7 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'E-commerce',
     description: 'Products, orders, customers & reviews',
     features: 'Composite relationships, nullable FKs, numeric filtering',
+    sizes: BOTH,
   },
   {
     id: 'crm',
@@ -30,6 +37,7 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'CRM',
     description: 'Contacts, companies, deals & activities',
     features: 'Self-referencing hierarchy, polymorphic notes, pipeline stages',
+    sizes: BOTH,
   },
   {
     id: 'classroom',
@@ -37,6 +45,7 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'Classroom',
     description: 'Courses, students, assignments & grades',
     features: 'Junction tables with data, date ranges, grade aggregation',
+    sizes: BOTH,
   },
   {
     id: 'project-tracker',
@@ -44,6 +53,7 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'Project Tracker',
     description: 'Asana-style tasks, projects & workflows',
     features: 'Hierarchical subtasks, multi-assignee RACI, kanban status',
+    sizes: BOTH,
   },
   {
     id: 'sqlite-advanced',
@@ -51,6 +61,7 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'IoT Sensors',
     description: 'Sensors, readings, JSON configs & file attachments',
     features: 'JSON documents, images & PDFs in blob columns, generated columns',
+    sizes: BOTH,
   },
   {
     id: 'org-model',
@@ -58,6 +69,7 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'Org Model',
     description: 'Tenants, roles, permissions, users & memberships',
     features: 'Multi-tenant foundation, invitations, audit log (sample data only)',
+    sizes: SAMPLE_ONLY,
   },
   {
     id: 'membership-manager',
@@ -65,8 +77,17 @@ const SCHEMAS: SchemaInfo[] = [
     name: 'Membership Manager',
     description: 'Households, members, plans, dues & events',
     features: 'Built on the org model: invoices, payments, RSVPs, attendance (sample data only)',
+    sizes: SAMPLE_ONLY,
   },
 ];
+
+export { SCHEMAS as QUICKSTART_SCHEMAS };
+
+/** The welcome card's line about the templates, counted from the list above so it cannot go stale. */
+export function quickStartSummary(): string {
+  const names = SCHEMAS.slice(0, 3).map((s) => s.name).join(', ');
+  return `Choose from ${SCHEMAS.length} example databases: ${names} and more.`;
+}
 
 export const QuickStart: React.FC<QuickStartProps> = ({
   onLaunch,
@@ -76,6 +97,15 @@ export const QuickStart: React.FC<QuickStartProps> = ({
 }) => {
   const [selectedSchema, setSelectedSchema] = useState<QuickStartSchema | null>(null);
   const [dataSize, setDataSize] = useState<DataSize>('sample');
+
+  // A sample-only template has no full dataset: the option is disabled for it, and
+  // choosing it while "Full dataset" is set falls back to sample rather than
+  // launching an empty database.
+  const fullOffered = !selectedSchema || SCHEMAS.find((s) => s.id === selectedSchema)!.sizes.includes('full');
+  const selectSchema = (id: QuickStartSchema) => {
+    setSelectedSchema(id);
+    if (!SCHEMAS.find((s) => s.id === id)!.sizes.includes(dataSize)) setDataSize('sample');
+  };
 
   const handleLaunch = () => {
     if (selectedSchema) {
@@ -107,7 +137,7 @@ export const QuickStart: React.FC<QuickStartProps> = ({
             key={schema.id}
             type="button"
             className={`quickstart-card${selectedSchema === schema.id ? ' quickstart-card--selected' : ''}`}
-            onClick={() => !isLaunching && setSelectedSchema(schema.id)}
+            onClick={() => !isLaunching && selectSchema(schema.id)}
             disabled={isLaunching}
             aria-pressed={selectedSchema === schema.id}
           >
@@ -141,9 +171,11 @@ export const QuickStart: React.FC<QuickStartProps> = ({
               value="full"
               checked={dataSize === 'full'}
               onChange={() => setDataSize('full')}
+              disabled={!fullOffered}
             />
             <span className="quickstart__radio-text">
               <strong>Full dataset</strong> (~500-1000 rows/table)
+              {!fullOffered && ' — not available for this template'}
             </span>
           </label>
         </div>

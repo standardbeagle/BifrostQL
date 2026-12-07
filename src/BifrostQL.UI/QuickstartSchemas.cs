@@ -25,6 +25,20 @@ public static class QuickstartSchemas
     /// <summary>The seed sizes a quickstart accepts.</summary>
     public static IReadOnlyList<string> DataSizes { get; } = new[] { "sample", "full" };
 
+    /// <summary>
+    /// The seed sizes one schema ships (<c>Schemas/&lt;name&gt;-seed-&lt;size&gt;.sql</c>), in
+    /// <see cref="DataSizes"/> order. Org Model and Membership Manager ship sample data
+    /// only, so the endpoint refuses <c>full</c> for them instead of creating an empty
+    /// database.
+    /// </summary>
+    public static IReadOnlyList<string> SeedSizesFor(string schemaName)
+    {
+        var names = ResourceAssembly.GetManifestResourceNames();
+        return DataSizes
+            .Where(size => names.Contains($"{ResourcePrefix}{schemaName}-seed-{size}.sql", StringComparer.Ordinal))
+            .ToArray();
+    }
+
     public static Task<string?> LoadSchemaSql(string schemaName)
     {
         return LoadEmbeddedResourceAsync($"{ResourcePrefix}{schemaName}.sql");

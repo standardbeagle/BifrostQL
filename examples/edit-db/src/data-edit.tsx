@@ -873,7 +873,9 @@ function FieldLabelRow({ column, isRequired, field }: { column: Column; isRequir
                     variant="ghost"
                     size="sm"
                     className="h-5 px-1.5 text-[11px] text-muted-foreground"
-                    aria-label={`Set ${column.label} to NULL`}
+                    // The name contains the visible words (WCAG 2.5.3 label in name): a
+                    // speech user says what they see, "Set NULL".
+                    aria-label={`Set NULL for ${column.label}`}
                     title={isNull ? `${column.label} is NULL` : `Set ${column.label} to NULL`}
                     disabled={isNull}
                     onClick={() => field.handleChange(null)}

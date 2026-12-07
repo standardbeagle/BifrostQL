@@ -942,7 +942,10 @@ describe('DataEditDialog explicit NULL for nullable text', () => {
 
   it('Set NULL writes null over text the column held', async () => {
     await renderWithRow({ id: 1, title: 't', notes: 'was here' });
-    fireEvent.click(screen.getByRole('button', { name: 'Set notes to NULL' }));
+    const setNull = screen.getByRole('button', { name: 'Set NULL for notes' });
+    // Label in name (WCAG 2.5.3): the accessible name contains the visible text.
+    expect(setNull.getAttribute('aria-label')).toContain(setNull.textContent!.trim());
+    fireEvent.click(setNull);
     expect((document.getElementById('notes') as HTMLInputElement).placeholder).toBe('NULL');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updateDetail()).toBeDefined());
@@ -959,8 +962,9 @@ describe('DataEditDialog explicit NULL for nullable text', () => {
 
   it('a NULL the user did not touch saves as NULL and shows the control as already NULL', async () => {
     await renderWithRow({ id: 1, title: 't', notes: null });
-    const control = screen.getByRole('button', { name: 'Set notes to NULL' });
+    const control = screen.getByRole('button', { name: 'Set NULL for notes' });
     expect(control).toBeDisabled();
+    expect(control.getAttribute('aria-label')).toContain(control.textContent!.trim());
     fireEvent.change(document.getElementById('title')!, { target: { value: 'renamed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updateDetail()).toBeDefined());
@@ -969,7 +973,7 @@ describe('DataEditDialog explicit NULL for nullable text', () => {
 
   it('offers no Set NULL control on a NOT NULL text column', async () => {
     await renderWithRow({ id: 1, title: 't', notes: 'x' });
-    expect(screen.queryByRole('button', { name: 'Set title to NULL' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Set NULL for title' })).toBeNull();
   });
 });
 

@@ -131,8 +131,8 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   const resize = (id: string) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, w: Math.min(definition.grid.cols, tile.layout.w + 1), h: tile.layout.h + 1 } }));
 
   return <DashboardReload.Provider value={reloadToken}><section className="bifrost-dashboard-pane" aria-label="Dashboards">
-    <aside className="bifrost-dashboard-list"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => { setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); }}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => open(object)}>{object.name}</button>)}</aside>
-    <main className="bifrost-dashboard-main"><div className="bifrost-dashboard-toolbar">{editMode
+    <nav className="bifrost-dashboard-list" aria-label="Dashboards"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => { setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); }}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => open(object)}>{object.name}</button>)}</nav>
+    <section className="bifrost-dashboard-main" aria-label="Dashboard"><div className="bifrost-dashboard-toolbar">{editMode
       ? <><label>Name <input aria-label="Dashboard name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save dashboard</button>{active && <button type="button" onClick={() => void rename()}>Rename dashboard</button>}{active && <button type="button" onClick={() => void removeDashboard()}>Delete dashboard</button>}</>
       : <h2 className="bifrost-dashboard-title">{name}</h2>}
       <button type="button" aria-pressed={editMode} onClick={() => setEditMode((value) => !value)}>{editMode ? "View dashboard" : "Edit dashboard"}</button><button type="button" aria-label="Refresh dashboard data" title="Re-run every tile over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button>{editMode && <><button type="button" disabled={!canAddTiles} onClick={() => addTile("chart")}>Add chart</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("count")}>Add count</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("table")}>Add table</button></>}</div>
@@ -141,7 +141,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
       <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} role="group" aria-label="Dashboard tile grid">
         {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={savedById} schema={schema} fetcher={fetcher} editMode={editMode} savedCharts={savedCharts} onBindChart={bindChart} onMove={move} onResize={resize} onRemove={removeTile} onOpenTable={onOpenTable} />)}
       </div>
-    </main>
+    </section>
   </section></DashboardReload.Provider>;
 }
 

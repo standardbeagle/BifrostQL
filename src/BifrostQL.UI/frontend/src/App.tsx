@@ -34,6 +34,8 @@ import {
 import type { ApiProfile } from './profiles/types';
 import { EditorHeader, type EditorPane } from './EditorHeader';
 import { PaneDeck } from './PaneDeck';
+import { EDITOR_PANES } from './lib/editor-panes';
+import { documentTitle } from './lib/document-title';
 import { useHealthCheck } from './hooks/useHealthCheck';
 import { installNavigationGuard } from './lib/navigation-guard';
 import { useTransport } from './hooks/useTransport';
@@ -393,6 +395,12 @@ export default function App() {
     }
   }, [currentView, aboutReturnView, setErrorMessage, setSelectedProvider, handleDisconnect]);
 
+  // The window title follows the screen, table and pane (WCAG 2.4.2).
+  useEffect(() => {
+    const paneLabel = editorPane === 'graphql' ? null : EDITOR_PANES.find(([pane]) => pane === editorPane)?.[1] ?? null;
+    document.title = documentTitle({ screen: currentView, connectionName: connectionInfo?.name, paneLabel, editorPath });
+  }, [currentView, connectionInfo?.name, editorPane, editorPath]);
+
   const errorBanner = errorMessage && (
     <div className="bifrost-error-banner" role="alert">
       <span className="bifrost-error-banner__icon">!</span>
@@ -418,16 +426,16 @@ export default function App() {
 
   if (currentView === 'about') {
     return (
-      <div className="bifrost-connection-container">
+      <main className="bifrost-connection-container">
         {errorBanner}
         <AboutPanel onBack={handleBack} />
-      </div>
+      </main>
     );
   }
 
   if (currentView === 'quickstart') {
     return (
-      <div className="bifrost-connection-container">
+      <main className="bifrost-connection-container">
         {errorBanner}
         <QuickStart
           onLaunch={handleQuickStartLaunch}
@@ -435,25 +443,25 @@ export default function App() {
           isLaunching={isLaunching}
           launchProgress={launchProgress}
         />
-      </div>
+      </main>
     );
   }
 
   if (currentView === 'provider-select') {
     return (
-      <div className="bifrost-connection-container">
+      <main className="bifrost-connection-container">
         {errorBanner}
         <ProviderSelect
           onProviderSelect={handleProviderSelect}
           onBack={handleBack}
         />
-      </div>
+      </main>
     );
   }
 
   if (currentView === 'connect' && selectedProvider) {
     return (
-      <div className="bifrost-connection-container">
+      <main className="bifrost-connection-container">
         {errorBanner}
         <ConnectionForm
           provider={selectedProvider}
@@ -461,7 +469,7 @@ export default function App() {
           onTestConnection={handleTestConnection}
           onBack={handleBack}
         />
-      </div>
+      </main>
     );
   }
 
@@ -470,7 +478,12 @@ export default function App() {
       Connecting…
     </div>
   );
-  const renderPane = (pane: EditorPane) => {
+  // The data editor renders its own <main> (edit-db's main-frame); every other
+  // pane gets one here. Hidden deck cards are display:none, so each screen
+  // exposes exactly one main landmark.
+  const renderPane = (pane: EditorPane) =>
+    pane === 'graphql' ? paneContent(pane) : <main className="bifrost-pane">{paneContent(pane)}</main>;
+  const paneContent = (pane: EditorPane) => {
     switch (pane) {
       case 'sql':
         return <SqlConsole provider={connectionInfo?.provider} />;
@@ -567,9 +580,11 @@ export default function App() {
         */}
         {flows.connectionState === 'connecting' ? (
           // A restored vault session is still being re-activated on the server.
-          <div className="bifrost-editor-loading" role="status" style={{ padding: 24, opacity: 0.7 }}>
-            Reconnecting to {connectionInfo?.name ?? 'the saved connection'}…
-          </div>
+          <main className="bifrost-pane">
+            <div className="bifrost-editor-loading" role="status" style={{ padding: 24, opacity: 0.7 }}>
+              Reconnecting to {connectionInfo?.name ?? 'the saved connection'}…
+            </div>
+          </main>
         ) : (
           // Every pane stays mounted once shown (see PaneDeck): a switch hides
           // the others instead of unmounting them, so their work survives.
@@ -590,7 +605,7 @@ export default function App() {
 
   // Welcome view (default)
   return (
-    <div className="bifrost-welcome-container">
+    <main className="bifrost-welcome-container">
       {errorBanner}
       <WelcomePanel
         onConnectClick={() => { setErrorMessage(null); setCurrentView('provider-select'); }}
@@ -603,6 +618,6 @@ export default function App() {
         onConnectVaultServer={handleConnectVaultServer}
         onShowAbout={handleShowAbout}
       />
-    </div>
+    </main>
   );
 }

@@ -3,7 +3,9 @@ import type { ApiProfile } from './profiles/types';
 import type { ConnectionInfo } from './connection';
 import type { TransportMode } from './lib/transport';
 
-export type EditorPane = 'graphql' | 'sql' | 'builder' | 'forms' | 'reports' | 'erd' | 'charts' | 'pivot' | 'dashboards';
+import { EDITOR_PANES, type EditorPane } from './lib/editor-panes';
+
+export type { EditorPane };
 
 interface EditorHeaderProps {
   connectionInfo: ConnectionInfo | null;
@@ -48,7 +50,7 @@ export function EditorHeader({
   // below. One row held nine pane buttons beside them, so at 1440px it wrapped
   // wherever it overflowed and left Disconnect alone under the logo.
   return (
-    <div className="bifrost-header">
+    <header className="bifrost-header">
       <div className="bifrost-header__bar">
         <div className="bifrost-header__brand">
           <div className="bifrost-header__logo">B</div>
@@ -103,19 +105,7 @@ export function EditorHeader({
         </button>
       </div>
       <div role="group" aria-label="Editor pane" className="bifrost-header__panes">
-        {([
-          // 'graphql' opens the data grid editor; labelled "GraphQL" it read as a
-          // GraphQL query console (UI-042).
-          ['graphql', 'Data'],
-          ['sql', 'SQL'],
-          ['builder', 'Query builder'],
-          ['forms', 'Form builder'],
-          ['reports', 'Reports'],
-          ['charts', 'Charts'],
-          ['pivot', 'Pivot'],
-          ['dashboards', 'Dashboards'],
-          ['erd', 'ER diagram'],
-        ] as const).filter(([pane]) => sqlBridgeAvailable || pane !== 'sql').map(([pane, label]) => (
+        {EDITOR_PANES.filter(([pane]) => sqlBridgeAvailable || pane !== 'sql').map(([pane, label]) => (
           <button
             key={pane}
             type="button"
@@ -127,6 +117,6 @@ export function EditorHeader({
           </button>
         ))}
       </div>
-    </div>
+    </header>
   );
 }

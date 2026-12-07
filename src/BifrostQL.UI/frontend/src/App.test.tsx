@@ -243,3 +243,54 @@ describe('App pane switching', () => {
     expect(editorMounts.uiPaths.length).toBe(1);
   });
 });
+
+// WCAG 2.4.2: the window title named the app only ("BifrostQL - Database
+// Explorer") on every screen, table and pane.
+describe('App window title', () => {
+  it('follows the open table and the editor pane', async () => {
+    window.history.replaceState(null, '', '/order_lines');
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch();
+
+    render(<App />);
+    await waitFor(() => expect(document.title).toBe('Order Lines · Test connection · BifrostQL'));
+
+    await waitFor(() => expect(editorMounts.onLocate).not.toBeNull());
+    act(() => editorMounts.onLocate!('/customers'));
+    await waitFor(() => expect(document.title).toBe('Customers · Test connection · BifrostQL'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reports' }));
+    await waitFor(() => expect(document.title).toBe('Reports · Test connection · BifrostQL'));
+  });
+
+  it('is the base title on the start page', () => {
+    render(<App />);
+    expect(document.title).toBe('BifrostQL - Database Explorer');
+  });
+});
+
+// UI-064: no <main> on the start, connection and builder screens (axe
+// landmark-one-main on 15 screens), and the dashboards pane nested its own
+// main/aside. The shell gives every screen exactly one main, except the data
+// editor, whose main is edit-db's.
+describe('App landmarks', () => {
+  it('the start page has one main landmark', () => {
+    render(<App />);
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+  });
+
+  it('every editor pane but the data editor sits in one shell main, and the header is a banner', async () => {
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch();
+    render(<App />);
+    await waitFor(() => expect(editorMounts.uiPaths.length).toBeGreaterThan(0));
+    expect(screen.getByRole('banner')).toBeTruthy();
+    // The (mocked) data editor brings its own main; the shell adds none.
+    expect(screen.queryAllByRole('main')).toHaveLength(0);
+    for (const pane of ['Reports', 'Dashboards'] as const) {
+      fireEvent.click(screen.getByRole('button', { name: pane }));
+      await waitFor(() => expect(screen.getAllByRole('main')).toHaveLength(1));
+      expect(screen.queryAllByRole('complementary')).toHaveLength(0);
+    }
+  });
+});

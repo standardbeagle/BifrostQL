@@ -105,3 +105,21 @@
 }
 
 } /* @layer editdb-theme */
+
+/*
+ * Reduced motion (WCAG 2.3.3, and comfort for vestibular disorders): with the
+ * OS setting on, every transition, entrance animation and spinner settles at
+ * once. Unlayered and !important so it beats any utility or inline animation.
+ * Infinite animations run one near-instant cycle: a spinner stops, and the
+ * text beside it ("Loading…") still says the editor is busy.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

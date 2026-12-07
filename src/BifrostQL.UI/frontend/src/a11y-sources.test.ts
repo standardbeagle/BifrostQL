@@ -176,3 +176,18 @@ describe("desktop UI ARIA source facts", () => {
     expect(labelled).toBeGreaterThan(0);
   });
 });
+
+describe("reduced motion", () => {
+  // UI-067: only the connection screen honoured prefers-reduced-motion; the
+  // editor's spinners, fetch bar, menus and dialogs animated regardless.
+  const sheets = import.meta.glob(["./app.css"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+  it("the stylesheet settles every animation and transition under prefers-reduced-motion", () => {
+    const text = Object.values(sheets).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+    const block = text.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\*\s*,\s*\*::before\s*,\s*\*::after\s*\{([^}]*)\}/);
+    expect(block, "a universal reduced-motion rule").not.toBeNull();
+    expect(block![1]).toMatch(/animation-duration:\s*0\.01ms\s*!important/);
+    expect(block![1]).toMatch(/animation-iteration-count:\s*1\s*!important/);
+    expect(block![1]).toMatch(/transition-duration:\s*0\.01ms\s*!important/);
+  });
+});

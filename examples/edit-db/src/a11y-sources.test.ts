@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Accessibility facts that hold for every component, read off the sources so a
@@ -184,5 +185,22 @@ describe("edit-db ARIA source facts", () => {
     }
     expect(offenders).toEqual([]);
     expect(labelled).toBeGreaterThan(0);
+  });
+});
+
+describe("reduced motion", () => {
+  // UI-067: only the connection screen honoured prefers-reduced-motion; the
+  // editor's spinners, fetch bar, menus and dialogs animated regardless.
+  // Read from disk: vitest hands CSS modules over empty unless css processing is
+  // on, even with ?raw.
+  const sheets = { "./globals.css": readFileSync(`${process.cwd()}/src/globals.css`, "utf8") };
+
+  it("the stylesheet settles every animation and transition under prefers-reduced-motion", () => {
+    const text = Object.values(sheets).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+    const block = text.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\*\s*,\s*\*::before\s*,\s*\*::after\s*\{([^}]*)\}/);
+    expect(block, "a universal reduced-motion rule").not.toBeNull();
+    expect(block![1]).toMatch(/animation-duration:\s*0\.01ms\s*!important/);
+    expect(block![1]).toMatch(/animation-iteration-count:\s*1\s*!important/);
+    expect(block![1]).toMatch(/transition-duration:\s*0\.01ms\s*!important/);
   });
 });

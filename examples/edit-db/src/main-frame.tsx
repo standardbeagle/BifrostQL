@@ -138,15 +138,32 @@ export function sidebarGridColumns(open: boolean): string {
         : 'grid-cols-[0px_1fr] md:grid-cols-[var(--sidebar-width)_1fr]';
 }
 
+/**
+ * Below 480px of width or height (a phone, or 200% zoom of a laptop window)
+ * the editor keeps a usable height and the host page scrolls to it, instead of
+ * squeezing the grid to no rows under the wrapped header and toolbar
+ * (WCAG 1.4.10). Wider and taller windows keep min-h-0 and fill their host.
+ * The desktop shell scrolls its container at the same breakpoints (app.css).
+ */
+export const REFLOW_MIN_HEIGHT = 'min-h-0 max-[480px]:min-h-[24rem] [@media(max-height:480px)]:min-h-[24rem]';
+
+/**
+ * The sidebar starts closed below `md`, where it is an overlay with a toggle:
+ * open, it took 240px of a 375px phone and left the grid a sliver.
+ */
+export function initialSidebarOpen(win: { matchMedia?: (q: string) => { matches: boolean } } | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+    return !win?.matchMedia || win.matchMedia('(min-width: 768px)').matches;
+}
+
 function Layout() {
-    const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [sidebarOpen, setSidebarOpen] = useState(() => initialSidebarOpen());
     const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
 
     return (
         <SchemaGate>
         <ColumnNavProvider>
             <div
-                className={`grid h-full flex-1 min-h-0 grid-rows-[auto_1fr] ${sidebarGridColumns(sidebarOpen)}`}
+                className={`grid h-full flex-1 ${REFLOW_MIN_HEIGHT} grid-rows-[auto_1fr] ${sidebarGridColumns(sidebarOpen)}`}
                 style={{ '--sidebar-width': `${sidebar.size}px` } as CSSProperties}
             >
                 {/* Skip link (WCAG 2.4.1): the toolbar and the table list are ~30 Tab

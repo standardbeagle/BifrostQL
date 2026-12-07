@@ -99,7 +99,10 @@ export function Header() {
     if (!tableName && !hasOpenColumns && !hasBack) return null;
     return (
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 min-h-[2.5rem]">
-            <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1">
+            {/* Grows but never shrinks below its content: on a narrow window or
+                at 200% zoom the search group wraps to its own line instead of
+                squeezing the table name to "Cust". UI-059. */}
+            <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 max-w-full flex-[1_0_auto]">
                 <Button
                     variant="ghost"
                     size="icon-sm"

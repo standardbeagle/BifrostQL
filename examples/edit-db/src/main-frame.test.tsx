@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { sidebarGridColumns, sidebarNavVisibility } from './main-frame';
+import { initialSidebarOpen, sidebarGridColumns, sidebarNavVisibility } from './main-frame';
 
 // jsdom has no layout, so this pins the mechanism: a closed sidebar must stay
 // in the grid (visibility), never leave it (display: none), or <main> moves
@@ -27,5 +27,14 @@ describe('sidebarGridColumns', () => {
 
   it('sizes an open sidebar from the resize width', () => {
     expect(sidebarGridColumns(true).split(/\s+/)).toEqual(['grid-cols-[var(--sidebar-width)_1fr]']);
+  });
+});
+
+// UI-059: the sidebar opened on a 375px phone and left the grid a sliver.
+describe('initialSidebarOpen', () => {
+  const win = (wide: boolean) => ({ matchMedia: (q: string) => ({ matches: q === '(min-width: 768px)' && wide }) });
+  it('starts closed below md and open at md and wider', () => {
+    expect(initialSidebarOpen(win(false))).toBe(false);
+    expect(initialSidebarOpen(win(true))).toBe(true);
   });
 });

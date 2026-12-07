@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { runQuickstart, openTable, dataRows } from './helpers';
+import { runQuickstart, openTable, dataRows, gridSettled } from './helpers';
 
 /**
  * Nothing in the editor may be cut off at the window's edge. jsdom has no layout,
@@ -131,4 +131,44 @@ test.describe('Editor layout fits the window (Blog posts)', () => {
     expect(Math.abs(rows.about!.center - rows.logo!.center)).toBeLessThan(8);
     expect(rows.panes!.top).toBeGreaterThanOrEqual(rows.disconnect!.bottom - 1);
   });
+
+  // UI-059: at 375px the table name was squeezed to "Cust" and no grid row was
+  // on screen; at 200% zoom of 1280x720 (a 640x360 viewport) the same.
+  for (const [width, height] of [[375, 667], [640, 360]] as const) {
+    test(`at ${width}x${height} the table name is whole and grid rows are on screen`, async ({ page }) => {
+      // Quick Start picks a table from the sidebar, which starts closed below
+      // md; open the table at the default size, then reload it at the small one
+      // (the session and the table route survive a reload).
+      await openWidePosts(page);
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'Posts', level: 2 })).toBeVisible({ timeout: 30_000 });
+      await expect(dataRows(page).first()).toBeAttached({ timeout: 10_000 });
+      await gridSettled(page);
+      const m = await page.evaluate(() => {
+        const h = [...document.querySelectorAll('h2')].find((el) => el.textContent?.trim() === 'Posts');
+        const grid = document.querySelector('table:has(td[data-col-id])');
+        let scroller: HTMLElement | null = grid?.parentElement ?? null;
+        while (scroller && getComputedStyle(scroller).overflowY === 'visible') scroller = scroller.parentElement;
+        // The page may scroll to the grid (reflow allows vertical scrolling);
+        // bring the grid's scroller into view the way a user would.
+        scroller!.scrollIntoView({ block: 'nearest' });
+        const frame = scroller!.getBoundingClientRect();
+        const top = Math.max(frame.top, 0);
+        const bottom = Math.min(frame.bottom, window.innerHeight);
+        const rows = [...document.querySelectorAll('table:has(td[data-col-id]) tbody tr')];
+        const visibleRows = rows.filter((r) => {
+          const b = r.getBoundingClientRect();
+          return b.top >= top - 1 && b.bottom <= bottom + 1;
+        }).length;
+        return {
+          heading: h ? { scroll: h.scrollWidth, client: h.clientWidth, right: h.getBoundingClientRect().right, parentRight: h.parentElement!.getBoundingClientRect().right } : null,
+          visibleRows,
+        };
+      });
+      expect(m.heading).not.toBeNull();
+      expect(m.heading!.right).toBeLessThanOrEqual(m.heading!.parentRight + 1);
+      expect(m.visibleRows).toBeGreaterThanOrEqual(3);
+    });
+  }
 });

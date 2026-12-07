@@ -253,6 +253,15 @@
     display: flex;
     flex-direction: column;
   }
+  /* A phone, or 200% zoom of a laptop window: the wrapped header and toolbars
+     left the grid no rows. The editor keeps a usable height (edit-db's
+     REFLOW_MIN_HEIGHT) and the shell scrolls to it (WCAG 1.4.10). On a tall
+     phone the editor takes the whole window once scrolled to, so its own
+     wrapped toolbar doesn't squeeze the grid back to a row or two. */
+  @media (max-width: 480px), (max-height: 480px) {
+    .app-container { overflow-y: auto; }
+    .app-container > .bifrost-pane, .app-container > .bifrost-pane-slot { min-height: max(24rem, 100dvh); flex-shrink: 0; }
+  }
 
   /* One card of the editor's pane deck (PaneDeck.tsx). It fills the space under
      the header the way the bare pane did; the [hidden] rule restates display:none

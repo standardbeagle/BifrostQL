@@ -10,7 +10,7 @@
  */
 export function EmptyValue({ kind, title }: { kind: 'null' | 'empty' | 'unset'; title?: string }) {
     return (
-        <span className="text-muted-foreground/60 italic select-none" title={title}>
+        <span className="text-muted-foreground italic select-none" title={title}>
             {kind === 'null' ? 'NULL' : kind}
         </span>
     );

@@ -113,7 +113,7 @@ function TableStatsSparkline({ stats, maxRowCount }: TableStatsSparklineProps) {
 
   return (
     <div className={base}>
-      <span className="tabular-nums shrink-0 text-muted-foreground/70">{stats.columnCount}c</span>
+      <span className="tabular-nums shrink-0 text-muted-foreground">{stats.columnCount}c</span>
       <StatBar percent={percent} label={`${stats.rowCount?.toLocaleString() ?? 'unknown'} rows`} />
       <span className="tabular-nums shrink-0 text-right text-muted-foreground">{abbreviateNumber(stats.rowCount)}</span>
       <FkBadge count={stats.fkCount} />

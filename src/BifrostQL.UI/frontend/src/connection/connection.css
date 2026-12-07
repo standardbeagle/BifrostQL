@@ -81,12 +81,17 @@
   /* ── Text hierarchy ── */
   --text-bright: #edf0f7;
   --text-primary: #c4cad8;
-  --text-secondary: #8891a5;
-  --text-muted: #5c6478;
+  /* Muted text reaches WCAG AA (4.5:1) up to --void-highlight; the former
+     #5c6478 was 3.3:1 on the bare void. */
+  --text-secondary: #a3abbd;
+  --text-muted: #8891a5;
 
   /* ── Functional accents ── */
   --accent-action: #4d96ff;
-  --accent-action-hover: #3a82f0;
+  /* Filled buttons with white text: #4d96ff under white is 2.9:1, below
+     WCAG AA's 4.5:1. --accent-action stays the text/border accent. */
+  --accent-action-fill: #2563eb;
+  --accent-action-fill-hover: #1d4ed8;
   --accent-success: #6bcb77;
   --accent-warning: #ffd93d;
   --accent-danger: #ff6b6b;
@@ -398,7 +403,7 @@ input[type="checkbox"]:focus-visible {
 }
 
 .welcome-card__button--primary {
-  background: var(--accent-action);
+  background: var(--accent-action-fill);
   color: white;
 }
 
@@ -407,7 +412,7 @@ input[type="checkbox"]:focus-visible {
 }
 
 .welcome-card:hover .welcome-card__button--primary {
-  background: var(--accent-action-hover);
+  background: var(--accent-action-fill-hover);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -984,12 +989,12 @@ input[type="checkbox"]:focus-visible {
 }
 
 .conn-form__btn--primary {
-  background: var(--accent-action);
+  background: var(--accent-action-fill);
   color: white;
 }
 
 .conn-form__btn--primary:hover:not(:disabled) {
-  background: var(--accent-action-hover);
+  background: var(--accent-action-fill-hover);
   box-shadow: 0 4px 16px rgba(77, 150, 255, 0.25);
 }
 
@@ -1236,7 +1241,7 @@ input[type="checkbox"]:focus-visible {
   right: var(--sp-2);
   padding: 0 var(--sp-2);
   border-radius: var(--r-sm);
-  background: var(--accent-action-hover);
+  background: var(--accent-action-fill);
   color: var(--text-bright);
   font-size: 0.6875rem;
   font-weight: 600;
@@ -1350,14 +1355,14 @@ input[type="checkbox"]:focus-visible {
   border: none;
   border-radius: var(--r-md);
   cursor: pointer;
-  background: var(--accent-action);
+  background: var(--accent-action-fill);
   color: white;
   letter-spacing: -0.01em;
   transition: all var(--dur-normal) var(--ease-out-expo);
 }
 
 .quickstart__launch-btn:hover:not(:disabled) {
-  background: var(--accent-action-hover);
+  background: var(--accent-action-fill-hover);
   box-shadow: 0 4px 20px rgba(77, 150, 255, 0.3);
 }
 
@@ -1416,9 +1421,12 @@ input[type="checkbox"]:focus-visible {
 
 .welcome-footer p { margin: 0; }
 
+/* Underlined: colour alone no longer tells the links from the footer text now
+   that muted text meets 4.5:1 (WCAG 1.4.1, axe link-in-text-block). */
 .welcome-footer__link {
   color: var(--text-secondary);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   transition: color var(--dur-fast);
 }
 

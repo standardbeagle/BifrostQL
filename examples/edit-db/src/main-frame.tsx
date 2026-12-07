@@ -46,7 +46,7 @@ function StartPage() {
                     <p className="mt-1 text-sm text-muted-foreground">
                         This database doesn't contain any tables. It may be a new or empty database.
                     </p>
-                    <p className="mt-3 text-xs text-muted-foreground/70">
+                    <p className="mt-3 text-xs text-muted-foreground">
                         Create tables in your database and reconnect, or try a different connection.
                     </p>
                 </div>
@@ -56,9 +56,9 @@ function StartPage() {
 
     return (
         <div className="flex flex-col items-center justify-center h-full gap-6 max-w-lg mx-auto text-center">
-            <div className="flex items-center gap-3 text-muted-foreground/50">
-                <Table2 className="size-10" />
-                <MousePointerClick className="size-6" />
+            <div className="flex items-center gap-3" aria-hidden="true">
+                <Table2 className="size-10 text-muted-foreground/50" />
+                <MousePointerClick className="size-6 text-muted-foreground/50" />
             </div>
             <div>
                 <h2 className="text-lg font-semibold text-foreground">Select a Table</h2>
@@ -66,7 +66,7 @@ function StartPage() {
                     Choose a table from the sidebar to browse and edit its data.
                 </p>
             </div>
-            <div className="text-xs text-muted-foreground/60 border border-border rounded-md px-4 py-3 bg-muted/30">
+            <div className="text-xs text-muted-foreground border border-border rounded-md px-4 py-3 bg-muted/30">
                 <p className="font-medium text-muted-foreground mb-1">{data.length} table{data.length !== 1 ? 's' : ''} available</p>
                 <p className="leading-relaxed">
                     {data.slice(0, 8).map(t => t.label).join(', ')}

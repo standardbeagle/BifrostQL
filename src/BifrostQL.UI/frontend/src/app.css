@@ -36,17 +36,28 @@
 
   --text-bright: #f8fafc;
   --text-primary: #e2e8f0;
-  --text-secondary: #94a3b8;
-  --text-muted: #8b9bb5;
+  /* WCAG AA (4.5:1) on every surface muted text sits on, up to the
+     selected/hover surface --void-elevated (#334155): #a3b1c6 is 4.8:1 there,
+     the former #8b9bb5 was 3.7:1 (sidebar counts on the open table's row). */
+  --text-secondary: #b4c0d2;
+  --text-muted: #a3b1c6;
 
   --accent-action: #3b82f6;
-  --accent-action-hover: #2563eb;
+  /* Background for filled controls with --text-bright/white text: #3b82f6
+     under white is 3.5:1 (WCAG AA needs 4.5:1); #2563eb is 4.9:1. The
+     lighter --accent-action stays for text, borders, rings and charts on the
+     dark surface, where it is the readable one. */
+  --accent-action-fill: #2563eb;
+  --accent-action-fill-hover: #1d4ed8;
+  /* The editor's primary as TEXT (links, an active filter, a hovered table
+     name): #3b82f6 is 4.4:1 on a hovered row (#172033); #60a5fa is 6:1 and
+     above 4.5:1 on --void and --void-surface. */
+  --accent-action-text: #60a5fa;
   --accent-danger: #ef4444;
+  --accent-danger-fill: #dc2626; /* white on #ef4444 is 3.8:1; #dc2626 is 4.8:1 */
   --accent-danger-hover: #dc2626;
   --accent-warning: #f59e0b;
   --accent-success: #22c55e;
-  /* Fill under white text: white on #3b82f6 is 3.5:1, on #2563eb 4.9:1. */
-  --accent-action-fill: #2563eb;
 
   /* SQL editor token colours (SqlConsole's sqlHighlightStyle), each at least
      4.5:1 on --void-surface; CodeMirror's defaults were drawn for a light page. */
@@ -94,8 +105,9 @@
     --ui-card-foreground: var(--text-bright);
     --ui-popover: var(--void-surface);
     --ui-popover-foreground: var(--text-bright);
-    --ui-primary: var(--accent-action);
+    --ui-primary: var(--accent-action-text);
     --ui-primary-foreground: var(--text-bright);
+    --ui-primary-fill: var(--accent-action-fill);
     --ui-secondary: var(--void-elevated);
     --ui-secondary-foreground: var(--text-primary);
     --ui-muted: var(--void-highlight);
@@ -104,6 +116,7 @@
     --ui-accent-foreground: var(--text-bright);
     --ui-destructive: var(--accent-danger);
     --ui-destructive-foreground: var(--text-bright);
+    --ui-destructive-fill: var(--accent-danger-fill);
     --ui-border: var(--void-border);
     --ui-input: var(--void-border);
     --ui-ring: var(--accent-action);
@@ -130,9 +143,9 @@
   .bifrost-btn:hover:not(:disabled) { border-color: var(--void-border-hover); background: var(--void-elevated); }
   .bifrost-btn:disabled { opacity: .5; cursor: default; }
   .bifrost-btn:focus-visible, .bifrost-pane-sidebar__item:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
-  /* #2563eb, not --accent-action: white text on it is 5.2:1 (on #3b82f6, 3.7:1). */
-  .bifrost-btn--primary { background: var(--accent-action-hover); border-color: var(--accent-action-hover); color: #fff; }
-  .bifrost-btn--primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+  /* The -fill tokens, not --accent-action: white text on #2563eb is 5.2:1 (on #3b82f6, 3.7:1). */
+  .bifrost-btn--primary { background: var(--accent-action-fill); border-color: var(--accent-action-fill); color: #fff; }
+  .bifrost-btn--primary:hover:not(:disabled) { background: var(--accent-action-fill-hover); border-color: var(--accent-action-fill-hover); }
   .bifrost-btn--danger { color: #fca5a5; border-color: color-mix(in srgb, var(--accent-danger) 60%, var(--void-border)); }
   .bifrost-pane-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem .75rem; margin-bottom: .75rem; }
   .bifrost-pane-toolbar label { display: grid; gap: .25rem; font-size: 12px; color: var(--text-secondary); }
@@ -514,7 +527,7 @@
     width: 24px;
     height: 24px;
     border-radius: 50%;
-    background: var(--accent-danger, #ef4444);
+    background: var(--accent-danger-fill);
     color: white;
     font-weight: 700;
     font-size: 0.875rem;
@@ -583,7 +596,7 @@
   }
 
   .sql-console__run {
-    background: var(--accent-action);
+    background: var(--accent-action-fill);
     color: var(--text-bright);
     border: none;
     border-radius: 6px;
@@ -593,7 +606,7 @@
   }
 
   .sql-console__run:hover:not(:disabled) {
-    background: var(--accent-action-hover);
+    background: var(--accent-action-fill-hover);
   }
 
   .sql-console__run:disabled {

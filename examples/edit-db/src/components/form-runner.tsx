@@ -776,7 +776,7 @@ const classes = {
   control: 'px-2 py-1.5 border border-input rounded-md bg-transparent text-[13px]',
   footer: 'flex gap-2 px-3 py-2 border-t border-border',
   btn: 'px-3 py-1.5 border border-border rounded-md bg-transparent cursor-pointer',
-  primaryBtn: 'px-4 py-1.5 border border-primary rounded-md bg-primary text-primary-foreground cursor-pointer',
+  primaryBtn: 'px-4 py-1.5 border border-primary-fill rounded-md bg-primary-fill text-primary-foreground cursor-pointer',
   req: 'text-destructive',
   formError: 'mb-3 px-2.5 py-2 border border-destructive/40 rounded-md bg-destructive/10 text-destructive text-[13px]',
   fieldError: 'text-xs text-destructive',

@@ -118,7 +118,7 @@ export function Header() {
                             onClick={() => focusColumn(0)}
                             className={`flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${
                                 focusedIndex === 0
-                                    ? 'bg-primary text-primary-foreground'
+                                    ? 'bg-primary-fill text-primary-foreground'
                                     : 'bg-muted/50 text-muted-foreground hover:bg-muted'
                             }`}
                         >
@@ -132,7 +132,7 @@ export function Header() {
                                     key={`${col.panel.tableName}-${col.panel.filterId ?? i}`}
                                     className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded text-xs font-medium whitespace-nowrap transition-colors ${
                                         focusedIndex === i + 1
-                                            ? 'bg-primary text-primary-foreground'
+                                            ? 'bg-primary-fill text-primary-foreground'
                                             : 'bg-muted/50 text-muted-foreground hover:bg-muted'
                                     }`}
                                 >

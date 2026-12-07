@@ -58,3 +58,37 @@ describe("edit-db accessibility source facts", () => {
     expect(spreads).toBeGreaterThan(0);
   });
 });
+
+describe("edit-db contrast source facts", () => {
+  it("filled primary/destructive controls use the -fill tokens", () => {
+    // --ui-primary / --ui-destructive double as text colours on the page, so a
+    // host keeps them light; a filled control under -foreground text reads the
+    // separate -fill token, which a host can darken to reach 4.5:1.
+    const offenders: string[] = [];
+    let fills = 0;
+    for (const [file, text] of Object.entries(code)) {
+      for (const m of text.matchAll(/["'`][^"'`]*["'`]/g)) {
+        const cls = m[0];
+        if (/(^|[\s"'`:])bg-(primary|destructive)(?![-/\w])/.test(cls) && /text-(primary|destructive)-foreground/.test(cls)) {
+          offenders.push(`${file}: ${cls.slice(0, 80)}`);
+        }
+        if (/bg-(primary|destructive)-fill/.test(cls)) fills++;
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(fills).toBeGreaterThan(0);
+  });
+
+  it("text-bearing elements don't fade muted text with an opacity modifier", () => {
+    // text-muted-foreground/60 on an HTML element (the NULL placeholder, the
+    // empty-state hints, sidebar column counts) fell to 2.6-3.7:1. Icons
+    // (capitalised components) may fade; text may not.
+    const offenders: string[] = [];
+    for (const [file, text] of Object.entries(code)) {
+      for (const m of text.matchAll(/<[a-z][\w-]*\b[^>]*\btext-(?:muted-)?foreground\/\d+/g)) {
+        offenders.push(`${file}: ${m[0].slice(0, 80)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});

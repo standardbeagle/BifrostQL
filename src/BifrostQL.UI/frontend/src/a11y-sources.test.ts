@@ -58,3 +58,79 @@ describe("desktop UI accessibility source facts", () => {
     expect(spreads).toBeGreaterThan(0);
   });
 });
+
+// ── Contrast of the palette's text/background pairs (WCAG 2.2 AA, 1.4.3) ──
+const css = import.meta.glob(["./app.css", "./connection/connection.css"], {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+
+/** The first `--name: #hex` in a stylesheet (its unlayered :root palette). */
+function hex(file: string, name: string): string {
+  const m = css[file].match(new RegExp(`${name}\\s*:\\s*(#[0-9a-fA-F]{6})\\b`));
+  if (!m) throw new Error(`${file}: ${name} is not a #rrggbb constant`);
+  return m[1];
+}
+
+function luminance(h: string): number {
+  const [r, g, b] = [1, 3, 5]
+    .map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+describe("desktop UI palette contrast", () => {
+  // [file, foreground, background]: every text-on-surface pairing the palette
+  // promises. A filled button's label is white/--text-bright on a -fill token.
+  const pairs: [string, string, string][] = [
+    ["./app.css", "--text-bright", "--accent-action-fill"],
+    ["./app.css", "--text-bright", "--accent-action-fill-hover"],
+    ["./app.css", "--text-bright", "--accent-danger-fill"],
+    ["./app.css", "--text-muted", "--void"],
+    ["./app.css", "--text-muted", "--void-surface"],
+    ["./app.css", "--text-muted", "--void-elevated"],
+    ["./app.css", "--text-secondary", "--void-elevated"],
+    ["./app.css", "--accent-action", "--void"],
+    // --ui-primary as text in the editor; the hovered-row surface is darker
+    // than --void-surface, so these two bound it.
+    ["./app.css", "--accent-action-text", "--void"],
+    ["./app.css", "--accent-action-text", "--void-surface"],
+    ["./connection/connection.css", "--text-muted", "--void"],
+    ["./connection/connection.css", "--text-muted", "--void-highlight"],
+    ["./connection/connection.css", "--text-secondary", "--void-highlight"],
+  ];
+
+  it.each(pairs)("%s: %s on %s reaches 4.5:1", (file, fg, bg) => {
+    expect(contrast(hex(file, fg), hex(file, bg))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([
+    ["./connection/connection.css", "--accent-action-fill"],
+    ["./connection/connection.css", "--accent-action-fill-hover"],
+  ])("%s: white on %s reaches 4.5:1", (file, bg) => {
+    expect(contrast("#ffffff", hex(file, bg))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("white-text fills use the -fill tokens, never the text accents", () => {
+    // `background: var(--accent-action)` under white text was 3.5:1 (shell) and
+    // 2.9:1 (connection screen). Each rule block is checked for the pairing.
+    const offenders: string[] = [];
+    let fills = 0;
+    for (const [file, text] of Object.entries(css)) {
+      for (const block of text.replace(/\/\*[\s\S]*?\*\//g, "").split("}")) {
+        const whiteText = /(^|[\s;{])color:\s*(white|#fff\b|#ffffff\b|var\(--text-bright\))/.test(block);
+        if (!whiteText) continue;
+        if (/background(-color)?:\s*var\(--accent-(action|danger)(-hover)?\)/.test(block)) offenders.push(`${file}: ${block.trim().slice(0, 60)}`);
+        if (/background(-color)?:\s*var\(--accent-(action|danger)-fill/.test(block)) fills++;
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(fills).toBeGreaterThan(0);
+  });
+});

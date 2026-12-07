@@ -58,6 +58,17 @@ function cssRuleFor(className: string): Map<string, string> {
     return declarations;
 }
 
+describe('EditorHeader pane buttons', () => {
+    // UI-042: the data-grid pane was labelled "GraphQL", which reads as a
+    // GraphQL query console.
+    it('names the data grid pane for what it opens', () => {
+        const { paneGroup } = renderHeader();
+        const labels = [...paneGroup.querySelectorAll('button')].map((button) => button.textContent);
+        expect(labels[0]).toBe('Data');
+        expect(labels).not.toContain('GraphQL');
+    });
+});
+
 describe('EditorHeader rows', () => {
     it('keeps About and Disconnect on the brand row, apart from the pane switch', () => {
         const { paneGroup, bar, header } = renderHeader();

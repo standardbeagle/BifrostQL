@@ -26,7 +26,7 @@ import { runQuickstart } from './helpers';
  * test runs Quick Start first.
  */
 
-type PaneName = 'GraphQL' | 'SQL' | 'Query builder' | 'Form builder';
+type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder';
 
 async function openPane(page: Page, name: PaneName): Promise<void> {
   const button = page.getByRole('button', { name, exact: true });
@@ -52,7 +52,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
   test('the bridge panes are present once a bridge is reachable', async ({ page }) => {
     // Guards the gate itself. If the availability probe regresses, every other
     // test here fails as "button not found", which hides the real cause.
-    for (const pane of ['GraphQL', 'SQL', 'Query builder', 'Form builder'] as const) {
+    for (const pane of ['Data', 'SQL', 'Query builder', 'Form builder'] as const) {
       await expect(page.getByRole('button', { name: pane, exact: true }))
         .toBeVisible({ timeout: 20_000 });
     }

@@ -104,7 +104,9 @@ export function EditorHeader({
       </div>
       <div role="group" aria-label="Editor pane" className="bifrost-header__panes">
         {([
-          ['graphql', 'GraphQL'],
+          // 'graphql' opens the data grid editor; labelled "GraphQL" it read as a
+          // GraphQL query console (UI-042).
+          ['graphql', 'Data'],
           ['sql', 'SQL'],
           ['builder', 'Query builder'],
           ['forms', 'Form builder'],

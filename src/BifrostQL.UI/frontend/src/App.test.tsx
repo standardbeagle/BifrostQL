@@ -238,7 +238,7 @@ describe('App pane switching', () => {
 
     expect(screen.getByLabelText<HTMLInputElement>('Chart name').value).toBe('Orders by status');
 
-    fireEvent.click(screen.getByRole('button', { name: /^(GraphQL|Data)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Data' }));
     await act(async () => { await Promise.resolve(); });
     expect(editorMounts.uiPaths.length).toBe(1);
   });

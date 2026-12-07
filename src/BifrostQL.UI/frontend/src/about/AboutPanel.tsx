@@ -18,10 +18,10 @@ const row: React.CSSProperties = {
   justifyContent: 'space-between',
   gap: 24,
   padding: '8px 0',
-  borderBottom: '1px solid #e5e7eb',
+  borderBottom: '1px solid var(--ui-border)',
   fontSize: 14,
 };
-const label: React.CSSProperties = { color: '#6b7280' };
+const label: React.CSSProperties = { color: 'var(--ui-muted-foreground)' };
 const value: React.CSSProperties = { fontFamily: 'monospace', textAlign: 'right' };
 
 /**
@@ -83,13 +83,13 @@ export const AboutPanel: React.FC<AboutPanelProps> = ({ onBack }) => {
         )}
 
         <section style={{ marginBottom: 24 }}>
-          <h2 style={{ fontSize: 13, textTransform: 'uppercase', color: '#9ca3af', letterSpacing: 0.5 }}>
+          <h2 style={{ fontSize: 13, textTransform: 'uppercase', color: 'var(--ui-muted-foreground)', letterSpacing: 0.5 }}>
             Versions
           </h2>
           {versions.map(([name, v]) => (
             <div style={row} key={name}>
               <span style={label}>{name}</span>
-              <span style={{ ...value, color: !v ? '#ef4444' : mismatch ? '#b45309' : '#111827' }}>
+              <span style={{ ...value, color: !v ? '#ef4444' : mismatch ? '#f59e0b' : 'var(--text-bright)' }}>
                 {v ? `v${v}` : 'unknown'}
               </span>
             </div>
@@ -97,7 +97,7 @@ export const AboutPanel: React.FC<AboutPanelProps> = ({ onBack }) => {
         </section>
 
         <section style={{ marginBottom: 24 }}>
-          <h2 style={{ fontSize: 13, textTransform: 'uppercase', color: '#9ca3af', letterSpacing: 0.5 }}>
+          <h2 style={{ fontSize: 13, textTransform: 'uppercase', color: 'var(--ui-muted-foreground)', letterSpacing: 0.5 }}>
             Diagnostics
           </h2>
           {error && (

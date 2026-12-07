@@ -142,9 +142,9 @@ function TableColPicker({
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  wrap: { borderTop: "1px solid var(--border, #d1d5db)", padding: "8px 12px", fontSize: 12 },
+  wrap: { borderTop: "1px solid var(--ui-border)", padding: "8px 12px", fontSize: 12 },
   header: { fontWeight: 600, marginBottom: 6 },
-  empty: { color: "#6b7280", marginBottom: 6 },
+  empty: { color: "var(--ui-muted-foreground)", marginBottom: 6 },
   list: { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 },
   row: { display: "flex", alignItems: "center", gap: 8 },
   expr: { fontFamily: "var(--font-mono, monospace)", flex: 1 },

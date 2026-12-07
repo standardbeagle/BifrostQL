@@ -96,12 +96,12 @@ export function SavedQueryList({ activeId, reloadToken, onOpen }: SavedQueryList
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  outer: { position: "relative", flexShrink: 0, display: "flex", minHeight: 0, borderRight: "1px solid var(--border, #d1d5db)" },
+  outer: { position: "relative", flexShrink: 0, display: "flex", minHeight: 0, borderRight: "1px solid var(--ui-border)" },
   root: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4, padding: "8px 0", overflow: "auto" },
-  heading: { margin: 0, padding: "0 12px 6px", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", color: "#6b7280" },
+  heading: { margin: 0, padding: "0 12px 6px", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--ui-muted-foreground)" },
   list: { listStyle: "none", margin: 0, padding: 0 },
   item: { display: "block", width: "100%", textAlign: "left", padding: "6px 12px", border: "none", background: "transparent", cursor: "pointer", font: "inherit", fontSize: 13, color: "inherit" },
   itemActive: { background: "#eff6ff", color: "#1d4ed8", fontWeight: 600 },
-  empty: { padding: "4px 12px", fontSize: 12, color: "#6b7280" },
+  empty: { padding: "4px 12px", fontSize: 12, color: "var(--ui-muted-foreground)" },
   error: { padding: "4px 12px", fontSize: 12, color: "#b91c1c" },
 };

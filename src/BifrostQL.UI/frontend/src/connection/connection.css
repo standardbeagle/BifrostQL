@@ -577,7 +577,7 @@ input[type="checkbox"]:focus-visible {
   border-radius: 3px;
   margin-left: 6px;
   background: rgba(139, 92, 246, 0.15);
-  color: var(--accent-secondary);
+  color: var(--bifrost-violet);
   vertical-align: middle;
   letter-spacing: 0.03em;
 }
@@ -600,7 +600,7 @@ input[type="checkbox"]:focus-visible {
   font-size: 0.5625rem;
   padding: 1px 6px;
   border-radius: 3px;
-  background: var(--surface-2);
+  background: var(--void-elevated);
   color: var(--text-muted);
   white-space: nowrap;
 }

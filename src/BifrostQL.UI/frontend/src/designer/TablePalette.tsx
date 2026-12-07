@@ -39,11 +39,11 @@ export function TablePalette({
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  palette: { width: 220, borderRight: "1px solid var(--border, #d1d5db)", overflow: "auto", flexShrink: 0 },
-  header: { fontWeight: 600, padding: "8px 12px", fontSize: 13, borderBottom: "1px solid var(--border, #d1d5db)" },
+  palette: { width: 220, borderRight: "1px solid var(--ui-border)", overflow: "auto", flexShrink: 0 },
+  header: { fontWeight: 600, padding: "8px 12px", fontSize: 13, borderBottom: "1px solid var(--ui-border)" },
   list: { listStyle: "none", margin: 0, padding: 0 },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 12px", fontSize: 13 },
   name: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   add: { border: "1px solid currentColor", background: "transparent", borderRadius: 4, cursor: "pointer", width: 22, lineHeight: "18px" },
-  empty: { padding: "8px 12px", color: "#6b7280", fontSize: 12 },
+  empty: { padding: "8px 12px", color: "var(--ui-muted-foreground)", fontSize: 12 },
 };

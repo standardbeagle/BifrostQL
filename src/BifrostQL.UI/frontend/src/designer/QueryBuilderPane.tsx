@@ -545,9 +545,9 @@ function errMsg(e: unknown): string {
 
 const styles: Record<string, React.CSSProperties> = {
   root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, flex: 1, minWidth: 0 },
-  top: { display: "flex", flex: 1, minHeight: 0, borderBottom: "1px solid var(--border, #d1d5db)" },
+  top: { display: "flex", flex: 1, minHeight: 0, borderBottom: "1px solid var(--ui-border)" },
   canvasCol: { display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflow: "auto" },
-  ambiguous: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "6px 12px", background: "#fffbeb", borderTop: "1px solid #fde68a", fontSize: 12 },
+  ambiguous: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "6px 12px", background: "#fffbeb", borderTop: "1px solid #fde68a", color: "#92400e", fontSize: 12 },
   drift: { display: "flex", flexDirection: "column", gap: 4, padding: "8px 12px", background: "#fffbeb", borderBottom: "1px solid #fde68a", color: "#92400e", fontSize: 12 },
   toolbar: { display: "flex", alignItems: "center", gap: 8, padding: "8px 12px" },
   name: { fontSize: 13, fontWeight: 600, marginRight: 4 },
@@ -555,9 +555,9 @@ const styles: Record<string, React.CSSProperties> = {
   spacer: { flex: 1 },
   btn: { border: "1px solid currentColor", background: "transparent", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
   runBtn: { background: "#2563eb", color: "#fff", border: "none", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
-  status: { fontSize: 12, color: "#6b7280" },
+  status: { fontSize: 12, color: "var(--ui-muted-foreground)" },
   limit: { width: 88, font: "inherit", padding: "4px 6px" },
-  sql: { margin: "0 12px 12px", padding: 12, background: "#f8fafc", border: "1px solid var(--border, #d1d5db)", borderRadius: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", overflow: "auto" },
+  sql: { margin: "0 12px 12px", padding: 12, background: "var(--ui-secondary)", color: "var(--ui-foreground)", border: "1px solid var(--ui-border)", borderRadius: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", overflow: "auto" },
   error: { color: "#b91c1c", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 6, padding: 12, margin: "0 12px 12px", fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap" },
-  unavailable: { padding: 24, color: "#6b7280" },
+  unavailable: { padding: 24, color: "var(--ui-muted-foreground)" },
 };

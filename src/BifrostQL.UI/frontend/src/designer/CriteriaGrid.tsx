@@ -144,12 +144,12 @@ function formatValue(value: unknown): string {
 export { parseCriterionValue };
 
 const styles: Record<string, React.CSSProperties> = {
-  wrap: { borderTop: "1px solid var(--border, #d1d5db)", overflow: "auto", fontSize: 12 },
-  empty: { padding: 16, color: "#6b7280" },
+  wrap: { borderTop: "1px solid var(--ui-border)", overflow: "auto", fontSize: 12 },
+  empty: { padding: 16, color: "var(--ui-muted-foreground)" },
   table: { borderCollapse: "collapse", width: "100%" },
-  rowHead: { textAlign: "left", padding: "3px 8px", background: "#f3f4f6", fontWeight: 600, position: "sticky", left: 0, whiteSpace: "nowrap" },
-  colHead: { padding: "3px 8px", borderBottom: "1px solid #d1d5db", textAlign: "left", whiteSpace: "nowrap" },
-  cell: { padding: "3px 8px", borderBottom: "1px solid #f0f0f0", whiteSpace: "nowrap" },
+  rowHead: { textAlign: "left", padding: "3px 8px", background: "var(--ui-secondary)", fontWeight: 600, position: "sticky", left: 0, whiteSpace: "nowrap" },
+  colHead: { padding: "3px 8px", borderBottom: "1px solid var(--ui-border)", textAlign: "left", whiteSpace: "nowrap" },
+  cell: { padding: "3px 8px", borderBottom: "1px solid var(--ui-border)", whiteSpace: "nowrap" },
   criterion: { display: "flex", gap: 4 },
   value: { width: 110 },
 };

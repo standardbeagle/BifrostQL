@@ -90,14 +90,14 @@ function TableBox({
 
 const styles: Record<string, React.CSSProperties> = {
   canvas: { flex: 1, display: "flex", flexWrap: "wrap", alignContent: "flex-start", gap: 12, padding: 12, overflow: "auto" },
-  empty: { flex: 1, padding: 24, color: "#6b7280" },
-  box: { border: "1px solid var(--border, #d1d5db)", borderRadius: 8, width: 240, alignSelf: "flex-start", background: "var(--surface, #fff)" },
-  boxHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--border, #d1d5db)", background: "#f3f4f6", borderRadius: "8px 8px 0 0" },
+  empty: { flex: 1, padding: 24, color: "var(--ui-muted-foreground)" },
+  box: { border: "1px solid var(--ui-border)", borderRadius: 8, width: 240, alignSelf: "flex-start", background: "var(--ui-card)", color: "var(--ui-card-foreground)" },
+  boxHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--ui-border)", background: "var(--ui-secondary)", borderRadius: "8px 8px 0 0" },
   boxTitle: { fontWeight: 600, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   remove: { border: "none", background: "transparent", cursor: "pointer", fontSize: 16, lineHeight: 1 },
   cols: { listStyle: "none", margin: 0, padding: 0, maxHeight: 240, overflow: "auto" },
   colRow: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "2px 10px", fontSize: 12 },
   colLabel: { display: "flex", alignItems: "center", gap: 6, cursor: "pointer" },
   pk: { fontSize: 9, color: "#b45309", border: "1px solid #fcd34d", borderRadius: 3, padding: "0 3px" },
-  type: { color: "#9ca3af", fontSize: 11 },
+  type: { color: "var(--ui-muted-foreground)", fontSize: 11 },
 };

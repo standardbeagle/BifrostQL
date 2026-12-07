@@ -31,9 +31,10 @@ pnpm install --frozen-lockfile --prefer-offline
 mapfile -t dep_dirs < <(pnpm "${DEPS[@]}" ls --depth -1 --json \
   | node -e 'const r=process.cwd();for(const p of JSON.parse(require("fs").readFileSync(0,"utf8")))console.log(require("path").relative(r,p.path))')
 
+# BifrostQL.UI.csproj is an input: vite.config.ts reads the SPA's version from it.
 inputs_hash() {
   git ls-files -z --cached --others --exclude-standard -- \
-      pnpm-lock.yaml src/BifrostQL.UI/frontend "${dep_dirs[@]}" \
+      pnpm-lock.yaml src/BifrostQL.UI/BifrostQL.UI.csproj src/BifrostQL.UI/frontend "${dep_dirs[@]}" \
     | sort -z \
     | xargs -0 sha256sum \
     | sha256sum | cut -d' ' -f1

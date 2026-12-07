@@ -47,6 +47,16 @@ export const AboutPanel: React.FC<AboutPanelProps> = ({ onBack }) => {
     return () => { cancelled = true; };
   }, []);
 
+  // The page stands in for a dialog over the view it was opened from, so Escape
+  // returns there like Back does.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) onBack();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onBack]);
+
   const versions = [
     ['UI (frontend)', uiVersion],
     ['Host (.NET shell)', diag?.hostVersion ?? null],

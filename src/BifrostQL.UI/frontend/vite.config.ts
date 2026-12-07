@@ -5,10 +5,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 // SPA build version, surfaced to the app via __APP_VERSION__ so the About page
-// can show the frontend version independently of the .NET host/server.
-const pkgVersion = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
-).version as string;
+// can flag a stale SPA. The SPA ships inside the desktop host (wwwroot), so it
+// carries the host's version: <Version> in BifrostQL.UI.csproj is the one source.
+// package.json's version is a private workspace placeholder and never shipped.
+const csproj = fs.readFileSync(path.resolve(__dirname, '../BifrostQL.UI.csproj'), 'utf8');
+const pkgVersion = /<Version>\s*([^<\s]+)\s*<\/Version>/.exec(csproj)?.[1];
+if (!pkgVersion) throw new Error('vite.config: no <Version> in BifrostQL.UI.csproj');
 
 // Workspace root (two levels above frontend/)
 const workspaceRoot = path.resolve(__dirname, '../../..');

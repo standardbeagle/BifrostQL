@@ -1,0 +1,114 @@
+{
+  "name": "desktop-ui",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "uiZoom": 1.5,
+  "fps": 30,
+  "captionBand": 100,
+  "lint": {
+    "strict": true,
+    "maxOutro": 5
+  },
+  "cardBrand": {
+    "name": "BifrostQL",
+    "sub": "standardbeagle"
+  },
+  "posterAt": 5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5351/",
+    "upstreamReadyMs": 240000
+  },
+  "brand": {
+    "image": "../../assets/sb-logo-light.png",
+    "position": "band",
+    "width": 150,
+    "opacity": 0.6
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5351/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "type": "card",
+      "dur": 5,
+      "kicker": "BifrostQL \u00b7 open source \u00b7 .NET",
+      "title": "Your database, ready to edit.",
+      "sub": "The BifrostQL desktop app opens any SQL Server, PostgreSQL, MySQL or SQLite database as an editor, with query and form builders.",
+      "cta": {
+        "cmd": "bifrostui \"Server=\u2026;Database=Larkspur\"",
+        "url": "github.com/standardbeagle/bifrostql",
+        "typed": false
+      }
+    }
+  ],
+  "narration": {
+    "provider": "minimax",
+    "voice": "English_captivating_female1",
+    "minimax": {
+      "model": "speech-2.8-hd",
+      "speed": 1.15,
+      "pitch": -1,
+      "timbre": -10
+    },
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Two lines of metadata name the columns, and one command opens a SQL Server database in the BifrostQL desktop app."
+      },
+      {
+        "id": "n1b",
+        "text": "The headings are those labels. Every order shows its customer by name, and money reads with two decimals and thousands separators."
+      },
+      {
+        "id": "n2",
+        "text": "Edit order one in place, and save. SQL Server reads back Shipped."
+      },
+      {
+        "id": "n3",
+        "text": "Another app sets it to Delivered. Refresh reads the rows again, with no reload."
+      },
+      {
+        "id": "n4",
+        "text": "Drill from Ashgrove School to its orders, then to order one's lines."
+      },
+      {
+        "id": "n4b",
+        "text": "The breadcrumb keeps the path, and one click goes back."
+      },
+      {
+        "id": "n5",
+        "text": "The query builder finds the join from the foreign key. Tick the columns, and run it."
+      },
+      {
+        "id": "n5b",
+        "text": "All sixty orders, each with its customer."
+      },
+      {
+        "id": "n6",
+        "text": "The form builder turns the orders table into a form, with the same labels."
+      },
+      {
+        "id": "n6b",
+        "text": "Run it, and order one opens as a form: Delivered, with its lines below."
+      },
+      {
+        "id": "n7",
+        "at": "card-outro+0.35",
+        "text": "Open your database. <#0.25#> Start editing.",
+        "minimax": {
+          "vol": 1.3
+        }
+      }
+    ]
+  }
+}

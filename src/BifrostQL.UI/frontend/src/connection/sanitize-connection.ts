@@ -21,8 +21,23 @@ const SENSITIVE_CONNECTION_STRING_KEYS = new Set([
   'token',
 ]);
 
+/**
+ * Fragments that mark a key as secret wherever they sit in it. Driver keys
+ * compound them: Npgsql `SSL Password`, MySqlConnector `CertificatePassword`,
+ * `SshPassword` and `SshPassPhrase`. An exact-name set alone let those values
+ * reach web storage in clear text.
+ */
+const SENSITIVE_CONNECTION_STRING_FRAGMENTS = ['password', 'passwd', 'passphrase', 'pwd', 'secret', 'token'];
+
 function normalizeConnectionStringKey(key: string): string {
   return key.trim().toLowerCase().replace(/[_-]+/g, ' ');
+}
+
+function isSensitiveConnectionStringKey(key: string): boolean {
+  const normalized = normalizeConnectionStringKey(key);
+  if (SENSITIVE_CONNECTION_STRING_KEYS.has(normalized)) return true;
+  const squeezed = normalized.replace(/\s+/g, '');
+  return SENSITIVE_CONNECTION_STRING_FRAGMENTS.some((fragment) => squeezed.includes(fragment));
 }
 
 /**
@@ -61,7 +76,7 @@ export function redactConnectionStringSecrets(connectionString: string): string 
       if (equalsIndex < 0) return part;
 
       const key = part.slice(0, equalsIndex);
-      if (!SENSITIVE_CONNECTION_STRING_KEYS.has(normalizeConnectionStringKey(key))) {
+      if (!isSensitiveConnectionStringKey(key)) {
         return part;
       }
 

@@ -13,6 +13,28 @@ describe('redactConnectionStringSecrets', () => {
     expect(redacted).toBe('Host=x;Password=<redacted>;Port=1');
     expect(redacted).not.toContain('cd');
   });
+
+  // Driver keys that compound a secret word: Npgsql `SSL Password`,
+  // MySqlConnector `CertificatePassword`, `SshPassword`, `SshPassPhrase`.
+  // The exact-name set missed every one, so the value reached localStorage.
+  it.each([
+    ['SSL Password'],
+    ['SslPassword'],
+    ['CertificatePassword'],
+    ['SshPassword'],
+    ['SshPassPhrase'],
+    ['Client_Secret'],
+  ])('redacts the compound secret key %s', (key) => {
+    const redacted = redactConnectionStringSecrets(`Host=x;${key}=hunter2;Database=app`);
+    expect(redacted).toBe(`Host=x;${key}=<redacted>;Database=app`);
+    expect(redacted).not.toContain('hunter2');
+  });
+
+  it('leaves non-secret keys that merely resemble one alone', () => {
+    expect(redactConnectionStringSecrets('Host=x;Passfile=/home/me/.pgpass;User Id=sa')).toBe(
+      'Host=x;Passfile=/home/me/.pgpass;User Id=sa',
+    );
+  });
 });
 
 describe('parsePort', () => {

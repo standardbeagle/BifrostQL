@@ -14,7 +14,7 @@ namespace BifrostQL.Core.Utils
     ///
     /// Patterns handled (case-insensitive):
     /// <list type="bullet">
-    ///   <item><description><c>Password=...</c> and <c>Pwd=...</c>: a <c>"..."</c> or <c>'...'</c> quoted value (doubled quotes escape), else up to <c>;</c>, <c>"</c>, or end-of-string</description></item>
+    ///   <item><description><c>Password=...</c>, <c>Pwd=...</c> and <c>PassPhrase=...</c> (also as the tail of a compound key such as <c>SshPassPhrase</c>): a <c>"..."</c> or <c>'...'</c> quoted value (doubled quotes escape), else up to <c>;</c>, <c>"</c>, or end-of-string</description></item>
     ///   <item><description><c>User Id=...</c> and <c>Uid=...</c> (PII) with the same termination rules</description></item>
     ///   <item><description>URL-style credentials <c>scheme://user:password@host</c> (only the password portion)</description></item>
     ///   <item><description><c>BIFROST_SERVERS=...</c> env-var dumps (entire value to end-of-line/string)</description></item>
@@ -38,10 +38,12 @@ namespace BifrostQL.Core.Utils
         // 'ab;cd';x=1 consumes the whole quoted segment instead of leaking cd'.
         private const string ConnectionStringValue = @"(?:""(?:[^""]|"""")*""|'(?:[^']|'')*'|[^;""]*)";
 
-        // "Password=" / "Pwd=" followed by a ConnectionStringValue.
+        // "Password=" / "Pwd=" / "PassPhrase=" followed by a ConnectionStringValue.
+        // Unanchored on the left, so compound driver keys (Npgsql "SSL Password",
+        // MySqlConnector "CertificatePassword", "SshPassPhrase") match on their tail.
         // The key itself is captured so we can preserve its original casing.
         private static readonly Regex PasswordRegex = new(
-            @"(?<key>Password|Pwd)\s*=\s*" + ConnectionStringValue,
+            @"(?<key>Password|Pwd|PassPhrase)\s*=\s*" + ConnectionStringValue,
             Opts);
 
         // "User Id=" / "Uid=" — same dual-form handling as Password above.

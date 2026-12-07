@@ -29,6 +29,18 @@ namespace BifrostQL.Core.Test.Utils
             SecretScrubber.Scrub(input).Should().Be(expected);
         }
 
+        // Compound driver keys carry a secret in the same value grammar. The UI's
+        // web-storage redactor missed them (CodeQL js/clear-text-storage review); this
+        // pins the server-side twin, which matched "Password" but not "PassPhrase".
+        [Theory]
+        [InlineData("Host=x;SSL Password=hunter2;Database=y", "Host=x;SSL Password=****;Database=y")]
+        [InlineData("Server=x;CertificatePassword=hunter2;", "Server=x;CertificatePassword=****;")]
+        [InlineData("Server=x;SshPassPhrase=hunter2;Port=1", "Server=x;SshPassPhrase=****;Port=1")]
+        public void Scrub_CompoundSecretKey_IsReplaced(string input, string expected)
+        {
+            SecretScrubber.Scrub(input).Should().Be(expected);
+        }
+
         [Theory]
         [InlineData("Server=x;Pwd=abc123;Database=y", "Server=x;Pwd=****;Database=y")]
         [InlineData("Server=x;pwd=xyz789;", "Server=x;pwd=****;")]

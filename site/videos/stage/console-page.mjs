@@ -53,6 +53,7 @@ export function consolePage({title = 'Console'} = {}) {
   .hero.on{display:flex}
   .hero span{font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .hero strong{font:800 72px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ok);font-variant-numeric:tabular-nums}
+  .hero.small strong{font-size:34px;color:var(--ink)}
   .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2}
   .hero.flash strong{animation:f .9s ease-out}@keyframes f{from{background:rgba(63,185,80,.35)}to{background:transparent}}
   .hero.bad.flash strong{animation-name:fb}@keyframes fb{from{background:rgba(255,123,114,.3)}to{background:transparent}}
@@ -71,6 +72,7 @@ export function consolePage({title = 'Console'} = {}) {
   .prior strong{font:800 30px/1.1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ok)}.prior.bad strong{color:var(--bad)}
   .res .total{font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);margin:0 0 10px}.res .total b{color:var(--num)}
   .claims{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:#11161d;font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
+  .res td.tint span{padding:2px 10px;border-radius:999px;border:2px solid currentColor;font-weight:700}
   .claims.on{display:flex}.claims code{color:var(--ink)}.claims b{color:#e3b341;font-weight:800}
 </style></head><body>
 <header><b id="title">${title}</b><code id="endpoint"></code><span class="who" id="who" data-testid="who"></span><button id="run" type="button">Run ▶</button></header>
@@ -85,39 +87,57 @@ export function consolePage({title = 'Console'} = {}) {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const at = (o, p) => p.split('.').reduce((v, k) => (v == null ? v : v[k]), o);
-  // c.caller = {name, role, claims}: a chip naming who the request runs as;
-  // claims (the bearer token's decoded payload, as sent) show under the header
-  // with the role claim picked out.
+  // c.caller = {name, role, claims, keys, key}: a chip naming who the request
+  // runs as; claims (the bearer token's decoded payload, as sent) show under
+  // the header: the claims named in keys (default sub, name, role), with key
+  // (default role) picked out.
+  // c.measure = {rows, label}: the page times the Run (request sent to answer
+  // read, wall clock in this browser) and the readout shows rows per second;
+  // rows is a count or a path into the answer. window.consoleMeasured holds
+  // {rows, ms, rate}.
   // c.check = {sql, column, label}: a real SQL read shown beside the result, run
   // when the console is set and again after every Run; window.consoleCheck holds
   // the value it shows, and consoleSet resolves once the first read is on screen.
+  // check.after: no read until the first Run (the strip shows a dash), and
+  // {{path}} in check.sql is replaced by that path's value in the Run's answer
+  // (a number only), so the strip reads the row the request just wrote.
+  // c.hero.small draws the readout at secondary size.
+  // c.tint = {column, colors: {value: css colour}}: a table column's cells drawn
+  // as pills in their value's colour. c.caller.color outlines the caller chip.
   window.consoleSet = async (c) => {
     cfg = c;
-    $('title').textContent = c.title; $('endpoint').textContent = c.endpoint; $('req').textContent = c.request;
+    $('title').textContent = c.title; $('endpoint').textContent = c.endpoint; $('req').innerHTML = '<span id="reqText">' + esc(c.request) + '</span>';
     $('res').innerHTML = '<pre class="idle">Press Run.</pre>'; $('hero').className = 'hero';
     const pr = $('prior');
     if (c.prior) { $('priorLabel').textContent = c.prior.label; $('priorValue').textContent = c.prior.value; pr.className = 'prior on' + (c.prior.bad ? ' bad' : ''); }
     else pr.className = 'prior';
     const who = $('who');
-    if (c.caller) { who.innerHTML = esc(c.caller.name) + ' <i>' + esc(c.caller.role) + '</i>'; who.className = 'who on'; }
+    if (c.caller) { who.innerHTML = esc(c.caller.name) + ' <i>' + esc(c.caller.role) + '</i>'; who.className = 'who on'; who.style.borderColor = c.caller.color || ''; who.style.color = c.caller.color || ''; }
     else who.className = 'who';
     const cl = $('claims');
     if (c.caller && c.caller.claims) {
-      const shown = Object.fromEntries(Object.entries(c.caller.claims).filter(([k]) => ['sub', 'name', 'role'].includes(k)));
-      cl.innerHTML = 'Bearer token claims <code>{ ' + Object.entries(shown).map(([k, v]) => (k === 'role' ? '<b>' : '')
-        + esc(JSON.stringify(k) + ': ' + JSON.stringify(v)) + (k === 'role' ? '</b>' : '')).join(', ') + ' }</code>';
+      const keys = c.caller.keys || ['sub', 'name', 'role'], hot = c.caller.key || 'role';
+      const shown = Object.fromEntries(keys.filter((k) => k in c.caller.claims).map((k) => [k, c.caller.claims[k]]));
+      cl.innerHTML = 'Bearer token claims <code>{ ' + Object.entries(shown).map(([k, v]) => (k === hot ? '<b>' : '')
+        + esc(JSON.stringify(k) + ': ' + JSON.stringify(v)) + (k === hot ? '</b>' : '')).join(', ') + ' }</code>';
       cl.className = 'claims on';
     } else cl.className = 'claims';
-    if (c.check) await check(false); else { $('check').className = 'check'; window.consoleCheck = undefined; }
+    if (c.check && c.check.after) { window.consoleCheck = undefined; $('checkLabel').textContent = c.check.label; $('checkValue').textContent = '—'; $('check').className = 'check on'; }
+    else if (c.check) await check(false); else { $('check').className = 'check'; window.consoleCheck = undefined; }
   };
   // Read the SQL value (no paint), so a Run can show its answer and the
   // re-read in the same frame: never a result beside a stale SQL value.
   // The request writes itself in, top to bottom (a take that opens on the
   // console needs motion from its first frame).
   window.consoleReveal = () => { const r = $('req'); r.classList.remove('reveal'); void r.offsetWidth; r.classList.add('reveal'); };
-  async function readCheck() {
+  async function readCheck(answer) {
     const k = cfg.check;
-    const r = await fetch('/__stage/sql-rows', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sql: k.sql})});
+    const sql = k.sql.replace(/\\{\\{([\\w.]+)\\}\\}/g, (_, p) => {
+      const v = answer && at(answer, p);
+      if (!/^-?\\d+$/.test(String(v))) throw new Error('console check: ' + p + ' is not a number in the answer');
+      return String(v);
+    });
+    const r = await fetch('/__stage/sql-rows', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sql})});
     const a = await r.json();
     if (!a.rows || a.rows.length !== 1) throw new Error('console check: expected one row, got ' + JSON.stringify(a).slice(0, 200));
     return a.rows[0][k.column];
@@ -145,15 +165,22 @@ export function consolePage({title = 'Console'} = {}) {
     $('run').disabled = true;
     try {
       const body = cfg.action.startsWith('sql') ? {sql: cfg.request} : {query: cfg.request};
+      const t0 = performance.now();
       const r = await fetch('/__stage/' + cfg.action, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
       const a = await r.json();
-      const read = cfg.check ? await readCheck() : undefined;
+      const ms = performance.now() - t0;
+      const read = cfg.check ? await readCheck(a) : undefined;
       window.consoleLast = a;
       const hero = $('hero'); let value = null; let bad = false;
       if (a.columns) {
         const hc = cfg.hero && cfg.hero.column;
         $('res').innerHTML = '<table><tr>' + a.columns.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
-          + a.rows.map((row, i) => '<tr>' + a.columns.map((c) => '<td class="' + (i === 0 && c === hc ? 'hit' : '') + '">' + esc(row[c] ?? 'NULL') + '</td>').join('') + '</tr>').join('')
+          + a.rows.map((row, i) => '<tr>' + a.columns.map((c) => {
+            const tint = cfg.tint && cfg.tint.column === c && cfg.tint.colors[row[c]];
+            const v = esc(row[c] ?? 'NULL');
+            return tint ? '<td class="tint" style="color:' + tint + '"><span>' + v + '</span></td>'
+              : '<td class="' + (i === 0 && c === hc ? 'hit' : '') + '">' + v + '</td>';
+          }).join('') + '</tr>').join('')
           + '</table>' + '<pre class="idle">(' + a.rows.length + ' row' + (a.rows.length === 1 ? '' : 's') + ')</pre>';
         if (hc && a.rows[0]) value = a.rows[0][hc];
       } else if (a.errors && a.errors.length) {
@@ -172,10 +199,18 @@ export function consolePage({title = 'Console'} = {}) {
         } else $('res').innerHTML = '<pre>' + json(a, hp) + '</pre>';
         if (hp) value = at(a, hp);
       }
-      if (cfg.hero && value != null) {
+      if (cfg.measure && !bad) {
+        const rows = Number(typeof cfg.measure.rows === 'number' ? cfg.measure.rows : at(a, cfg.measure.rows));
+        const rate = Math.round(rows / (ms / 1000));
+        window.consoleMeasured = {rows, ms: Math.round(ms), rate};
+        $('heroLabel').textContent = (cfg.measure.label || 'rows/s') + ' · ' + rows.toLocaleString('en-US') + ' rows in ' + (ms / 1000).toFixed(2) + ' s';
+        $('heroValue').textContent = rate.toLocaleString('en-US') + ' rows/s';
+        hero.className = 'hero on';
+        void hero.offsetWidth; hero.classList.add('flash');
+      } else if (cfg.hero && value != null) {
         $('heroLabel').textContent = bad ? (cfg.hero.label || 'error') : (cfg.hero.label || cfg.hero.column || '');
         $('heroValue').textContent = cfg.hero.text || String(value);
-        hero.className = 'hero on' + (bad ? ' bad' : '');
+        hero.className = 'hero on' + (bad ? ' bad' : '') + (cfg.hero.small ? ' small' : '');
         void hero.offsetWidth; hero.classList.add('flash');
       }
       if (cfg.check) await check(true, read);

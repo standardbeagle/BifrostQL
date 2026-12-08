@@ -112,7 +112,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
 
     // The builder's headline behaviour: the FK is inferred, never typed.
     await expect(
-      page.getByText('main.orders.(customer_id) = main.customers.(customer_id)')
+      page.getByText('Orders.customer_id = Customers.customer_id', { exact: true })
     ).toBeVisible({ timeout: 20_000 });
 
     // UI-039: with a join and the criteria grid below it, the canvas collapsed
@@ -165,7 +165,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await addTable(page, 'Customers');
 
     await expect(
-      page.getByText('main.products.(customer_id) = main.customers.(customer_id)')
+      page.getByText('Products.customer_id = Customers.customer_id', { exact: true })
     ).toHaveCount(0);
   });
 

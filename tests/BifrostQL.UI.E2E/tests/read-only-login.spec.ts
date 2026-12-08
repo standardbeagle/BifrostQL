@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { runQuickstart, openTable, dataRows, cell, reconnectReadOnly } from './helpers';
+import { runQuickstart, openTable, dataRows, cell, gridSettled, reconnectReadOnly } from './helpers';
 
 /**
  * G-05: a connection that cannot write was offered Add, Edit and Delete, and
@@ -48,6 +48,15 @@ test.describe('A read-only connection', () => {
     await expect(first.getByRole('checkbox')).toHaveCount(0);
     await cell(first, 'title').dblclick();
     await expect(page.getByRole('textbox', { name: 'Edit cell value' })).toHaveCount(0);
+
+    // Reading stays whole: Copy row, header sort and Go to record are still offered.
+    await first.hover();
+    await expect(page.getByRole('button', { name: 'Copy row' }).first()).toBeVisible();
+    const status = page.getByRole('grid', { name: 'Posts' }).locator('thead th').filter({ has: page.getByRole('button', { name: 'Status column actions' }) });
+    await status.getByRole('button', { name: /^Status/ }).first().click();
+    await expect(status).toHaveAttribute('aria-sort', 'ascending');
+    await gridSettled(page);
+    await expect(page.getByRole('button', { name: 'Go to record' })).toBeVisible();
 
     // Every table, not just the first one opened.
     await openTable(page, 'comments');

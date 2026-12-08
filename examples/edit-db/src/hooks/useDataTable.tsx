@@ -17,7 +17,7 @@ import { HoverCard, HoverCardTrigger, HoverCardContent } from "../components/ui/
 import { ContentViewer } from "../components/content-viewer";
 import { EmptyValue } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
-import { detectContentKind, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
+import { detectContentKind, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
 import {
     getFilterOperators,
     getRowPkValue,
@@ -286,8 +286,10 @@ function buildScalarColumn(
         };
     }
 
-    // Large values render as a fetch-on-demand viewer badge; ordinary strings
-    // (including Postgres text / SQLite TEXT — see isLargeValueColumn) render inline.
+    // Large values render through the content viewer: large text inline, truncated,
+    // with an expander; large binary as a fetch-on-demand badge (isDeferredGridColumn).
+    // Ordinary strings (Postgres text / SQLite TEXT, see isLargeValueColumn) render
+    // as plain cells.
     const useContentViewer = isLargeValueColumn(c) || isJsonColumn(c);
 
     if (useContentViewer) {
@@ -301,9 +303,10 @@ function buildScalarColumn(
                 <ContentViewer
                     value={row.original[c.name]}
                     dbType={c.dbType}
-                    // Large values are excluded from the grid SELECT, so a missing
-                    // value means "not fetched", not NULL.
-                    deferred={isLargeValueColumn(c)}
+                    // Large binary values are excluded from the grid SELECT, so a
+                    // missing value means "not fetched", not NULL. Large text is
+                    // selected: its NULL is NULL.
+                    deferred={isDeferredGridColumn(c)}
                     onExpand={onExpandContent ? () => onExpandContent(row.index, c.name) : undefined}
                 />
             ),

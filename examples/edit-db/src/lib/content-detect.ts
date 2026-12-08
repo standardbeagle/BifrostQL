@@ -4,6 +4,7 @@ export type ContentKind = 'json' | 'xml' | 'php-serialized' | 'binary' | 'longte
 const binaryDbTypes = new Set(['binary', 'varbinary', 'image', 'blob', 'tinyblob', 'mediumblob', 'longblob', 'bytea']);
 const longTextDbTypes = new Set(['text', 'ntext', 'xml']);
 const jsonDbTypes = new Set(['json', 'jsonb']);
+const largeTextDbTypes = new Set(['text', 'ntext', 'tinytext', 'mediumtext', 'longtext', 'xml', 'clob', 'nclob']);
 
 /**
  * The dbType without its first `(` through its last `)`: `varchar(max)` is
@@ -52,6 +53,36 @@ export function isLongTextDbType(dbType: string): boolean {
 export function isLargeValueColumn(col: { dbType: string; isLargeValue?: boolean }): boolean {
     if (typeof col.isLargeValue === 'boolean') return col.isLargeValue;
     return isBinaryDbType(col.dbType) || isLongTextDbType(col.dbType);
+}
+
+/**
+ * Whether a dbType is a large TEXT type on some engine: MySQL's TEXT family,
+ * SQL Server's text/ntext and (n)varchar(max), xml, CLOB. Never a binary type
+ * (`varbinary(max)` is binary).
+ */
+export function isLargeTextDbType(dbType: string): boolean {
+    if (isBinaryDbType(dbType)) return false;
+    const normalized = dbType.toLowerCase();
+    const base = stripTypeArguments(normalized).trim();
+    if (largeTextDbTypes.has(base)) return true;
+    return normalized.includes('(max)') && (base === 'varchar' || base === 'nvarchar');
+}
+
+
+/**
+ * Whether the grid leaves a column out of its page SELECT and shows a "content"
+ * badge until it is expanded: a large value that is not text (blob, bytea,
+ * varbinary(max), image), which a cell cannot show anyway.
+ *
+ * Large text (MySQL TEXT/LONGTEXT, SQL Server nvarchar(max)/ntext, xml) is
+ * selected and shown inline, truncated, with the expander, as PostgreSQL and
+ * SQLite `text` always were. Deferring it put the same italic "content" badge
+ * on every row, NULLs included, so the column could not be read or scanned and
+ * NULL looked like text (R1-01). {@link isLargeValueColumn} still decides what
+ * cannot be sorted or edited inline.
+ */
+export function isDeferredGridColumn(col: { dbType: string; isLargeValue?: boolean }): boolean {
+    return isLargeValueColumn(col) && !isLargeTextDbType(col.dbType);
 }
 
 /** Detect content kind from a string value and optional dbType hint */

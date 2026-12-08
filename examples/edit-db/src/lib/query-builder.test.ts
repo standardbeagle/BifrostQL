@@ -1117,9 +1117,10 @@ describe('buildQuery', () => {
         expect(q).toBeTruthy();
     });
 
-    it('excludes blob/varbinary and long-text/xml columns from the grid SELECT', () => {
-        // The grid only shows a size/preview badge for heavy columns; selecting the
-        // full payload for every row is the dominant transfer cost.
+    it('excludes large binary columns from the grid SELECT and keeps large text (R1-01)', () => {
+        // A binary payload only ever shows as a size badge, so it is fetched on demand.
+        // Large text is selected: deferring it showed the same "content" badge on
+        // every row, NULLs included (MySQL TEXT, SQL Server nvarchar(max)).
         const heavy = makeTable({
             name: 'docs',
             graphQlName: 'docs',
@@ -1127,19 +1128,23 @@ describe('buildQuery', () => {
             columns: [
                 makeColumn({ name: 'doc_id', paramType: 'Int!', dbType: 'int', isPrimaryKey: true }),
                 makeColumn({ name: 'title', paramType: 'String', dbType: 'nvarchar' }),
-                makeColumn({ name: 'body', paramType: 'String', dbType: 'text' }),
-                makeColumn({ name: 'notes', paramType: 'String', dbType: 'nvarchar(max)' }),
-                makeColumn({ name: 'spec', paramType: 'String', dbType: 'xml' }),
-                makeColumn({ name: 'blob', paramType: 'String', dbType: 'varbinary' }),
+                makeColumn({ name: 'body', paramType: 'String', dbType: 'text', isLargeValue: true }),
+                makeColumn({ name: 'notes', paramType: 'String', dbType: 'nvarchar(max)', isLargeValue: true }),
+                makeColumn({ name: 'memo', paramType: 'String', dbType: 'longtext', isLargeValue: true }),
+                makeColumn({ name: 'spec', paramType: 'String', dbType: 'xml', isLargeValue: true }),
+                makeColumn({ name: 'blob', paramType: 'String', dbType: 'varbinary(max)', isLargeValue: true }),
+                makeColumn({ name: 'photo', paramType: 'String', dbType: 'longblob', isLargeValue: true }),
             ],
         });
         const q = buildQuery(heavy, makeSchema([heavy]), '', [])!;
         expect(q).toContain('doc_id');
         expect(q).toContain('title');
-        expect(q).not.toMatch(/\bbody\b/);
-        expect(q).not.toMatch(/\bnotes\b/);
-        expect(q).not.toMatch(/\bspec\b/);
+        expect(q).toMatch(/\bbody\b/);
+        expect(q).toMatch(/\bnotes\b/);
+        expect(q).toMatch(/\bmemo\b/);
+        expect(q).toMatch(/\bspec\b/);
         expect(q).not.toMatch(/\bblob\b/);
+        expect(q).not.toMatch(/\bphoto\b/);
     });
 
     it('trusts the server isLargeValue flag over the dbType name (SQLite/Postgres text stays selected)', () => {

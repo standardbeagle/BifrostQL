@@ -10,7 +10,7 @@ import { rowIdOf, buildPkEqFilter, pkEqDeclaration, parsePkRoute, decodePkPart, 
 import { coerceForGql, gqlTypeOf } from './fk';
 import { resolveChildJoin, childFieldName } from './polymorphic';
 import { isComposite } from './fk';
-import { isBinaryDbType, isLargeValueColumn } from './content-detect';
+import { isBinaryDbType, isDeferredGridColumn } from './content-detect';
 import { labelColumnOf } from './row-label';
 
 /**
@@ -786,14 +786,12 @@ function buildDataColumns(table: Table, schema: SchemaContextValue, tableSchema:
     const emittedJoinSources = new Set<string>();
     return table.columns
         .filter((x: Column) => (x as ColumnWithJoin)?.joinTable === undefined)
-        // Exclude large-value (LOB) columns from the grid SELECT: the grid only shows
-        // a size/preview badge for them, and pulling the full payload for every row on
-        // the page is the dominant transfer cost. The viewer fetches the real value on
-        // demand (mirrors the multi-join preview cap above). Large-ness is the server's
-        // dialect-decided isLargeValue flag — Postgres text / SQLite TEXT are ordinary
-        // strings and stay selected. PK columns are always kept — they carry row
-        // identity and drive links.
-        .filter((x: Column) => x.isPrimaryKey || !isLargeValueColumn(x))
+        // Exclude large binary columns from the grid SELECT: the grid only shows a
+        // size badge for them, and the viewer fetches the real value on demand
+        // (isDeferredGridColumn). Large text is selected, so a cell can show it and a
+        // NULL reads as NULL. PK columns are always kept: they carry row identity and
+        // drive links.
+        .filter((x: Column) => x.isPrimaryKey || !isDeferredGridColumn(x))
         .map((x: Column): ColumnWithJoin => {
             const joinTable = tableSchema.singleJoins.find((j: Join) => j.sourceColumnNames?.[0] === x.name);
             if (!joinTable) return x;

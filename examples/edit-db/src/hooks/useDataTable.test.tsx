@@ -297,6 +297,34 @@ describe('getTableColumns: type-based cell rendering', () => {
     });
 });
 
+describe('getTableColumns: large text reads inline and NULL reads NULL (R1-01)', () => {
+    const lob = (name: string, dbType: string): Column => ({
+        dbName: name, graphQlName: name, name, label: name, paramType: 'String', dbType,
+        isPrimaryKey: false, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {}, isLargeValue: true,
+    });
+    const table: Table = {
+        dbName: 'customers', graphQlName: 'customers', name: 'customers', label: 'Customers', labelColumn: 'id',
+        primaryKeys: ['id'], isEditable: true, metadata: {},
+        columns: [lob('notes', 'text'), lob('memo', 'longtext'), lob('body', 'nvarchar(max)'), lob('photo', 'longblob')],
+        multiJoins: [], singleJoins: [],
+    };
+    const columns = getTableColumns(table, {} as SchemaContextValue);
+    const cell = (id: string, original: Record<string, unknown>) => render(<>{(columns.find((c) => c.id === id)! as unknown as {
+        cell: (ctx: { row: { original: Record<string, unknown>; index: number } }) => ReactNode;
+    }).cell({ row: { original, index: 0 } })}</>).container;
+
+    // MySQL TEXT/LONGTEXT and SQL Server nvarchar(max) put an italic "content"
+    // badge on every row, NULLs included: the grid never selected them.
+    it.each(['notes', 'memo', 'body'])('%s shows its text, and NULL as NULL', (id) => {
+        expect(cell(id, { [id]: 'Prefers morning deliveries' }).textContent).toContain('Prefers morning deliveries');
+        expect(cell(id, { [id]: null }).textContent).toBe('NULL');
+    });
+
+    it('control: a large binary value not in the row is "not fetched", never NULL', () => {
+        expect(cell('photo', {}).textContent).toBe('content');
+    });
+});
+
 describe('getTableColumns: FK filter column', () => {
     const col = (name: string, paramType = 'Int'): Column => ({
         dbName: name, graphQlName: name, name, label: name, paramType, dbType: 'int',

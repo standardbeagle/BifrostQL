@@ -10,7 +10,7 @@ namespace BifrostQL.MySql;
 /// Scopes queries to the current database via DATABASE() function.
 /// Identity columns are detected via the 'auto_increment' extra flag.
 /// </summary>
-public sealed class MySqlSchemaReader : ISchemaReader
+public sealed class MySqlSchemaReader : ISchemaReader, ITableGrantReader
 {
     private const string SchemaSql = @"
 -- Constraints
@@ -149,6 +149,63 @@ FROM information_schema.statistics s
 WHERE s.table_schema = DATABASE()
 ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index;
 ";
+
+    // A grant held by the account at any level: global (*.*), database (its name may be a LIKE
+    // pattern such as `app\_%`), table, or any one column (INSERT and UPDATE only).
+    private static string Held(string privilege, bool byColumn) => $@"(
+    EXISTS (SELECT 1 FROM information_schema.user_privileges p
+            WHERE p.grantee = me.grantee AND p.privilege_type = '{privilege}')
+    OR EXISTS (SELECT 1 FROM information_schema.schema_privileges p
+            WHERE p.grantee = me.grantee AND p.privilege_type = '{privilege}' AND t.table_schema LIKE p.table_schema)
+    OR EXISTS (SELECT 1 FROM information_schema.table_privileges p
+            WHERE p.grantee = me.grantee AND p.privilege_type = '{privilege}'
+              AND p.table_schema = t.table_schema AND p.table_name = t.table_name)" + (byColumn ? $@"
+    OR EXISTS (SELECT 1 FROM information_schema.column_privileges p
+            WHERE p.grantee = me.grantee AND p.privilege_type = '{privilege}'
+              AND p.table_schema = t.table_schema AND p.table_name = t.table_name)" : "") + ")";
+
+    /// <summary>
+    /// The connected account's INSERT, UPDATE and DELETE privilege on every table of the current
+    /// database, from information_schema's privilege tables, which list the account's own grants
+    /// (an unprivileged account sees only its own rows). The grantee is spelled as those tables
+    /// spell it, <c>'user'@'host'</c>, from CURRENT_USER(): the account the server matched, not
+    /// the name the client sent. Privileges that come through a role are not in those tables,
+    /// so <see cref="ReadTableGrantsAsync"/> reports nothing (unknown) for a session with an
+    /// active role.
+    /// </summary>
+    internal static readonly string TableGrantsSql = $@"
+SELECT t.table_schema AS table_schema, t.table_name AS table_name, me.active_role AS active_role,
+    {Held("INSERT", byColumn: true)} AS can_insert,
+    {Held("UPDATE", byColumn: true)} AS can_update,
+    {Held("DELETE", byColumn: false)} AS can_delete
+FROM information_schema.tables t
+CROSS JOIN (
+    SELECT CONCAT('''', LEFT(CURRENT_USER(), CHAR_LENGTH(CURRENT_USER()) - CHAR_LENGTH(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)) - 1),
+                  '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''') AS grantee,
+           CURRENT_ROLE() AS active_role
+) me
+WHERE t.table_schema = DATABASE();";
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsAsync(DbConnection connection, IReadOnlyList<IDbTable> tables)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = TableGrantsSql;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var grants = new List<DbTableGrant>();
+        while (await reader.ReadAsync())
+        {
+            // MySQL answers 'NONE' with no active role, MariaDB answers NULL.
+            if (reader["active_role"] is string role && !string.Equals(role, "NONE", StringComparison.OrdinalIgnoreCase))
+                return Array.Empty<DbTableGrant>();
+            var held = TableWriteGrants.None;
+            if (Convert.ToInt64(reader["can_insert"]) == 1) held |= TableWriteGrants.Insert;
+            if (Convert.ToInt64(reader["can_update"]) == 1) held |= TableWriteGrants.Update;
+            if (Convert.ToInt64(reader["can_delete"]) == 1) held |= TableWriteGrants.Delete;
+            grants.Add(new DbTableGrant((string)reader["table_schema"], (string)reader["table_name"], held));
+        }
+        return grants;
+    }
 
     /// <inheritdoc />
     public async Task<SchemaData> ReadSchemaAsync(DbConnection connection)

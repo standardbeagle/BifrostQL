@@ -857,6 +857,14 @@ namespace BifrostQL.Core.Model
         /// </summary>
         IReadOnlyList<DbIndex> Indexes { get; }
 
+        /// <summary>
+        /// The writes the connected database login holds grants for on this table, read once
+        /// at model load (<see cref="ITableGrantReader"/>); null when unknown. Presentation
+        /// only: <c>_dbSchema.allowedActions</c> drops an action the login lacks, and the
+        /// database still refuses the write itself.
+        /// </summary>
+        TableWriteGrants? LoginGrants => null;
+
         string DbTableRef { get; }
 
         bool MatchName(string fullName);

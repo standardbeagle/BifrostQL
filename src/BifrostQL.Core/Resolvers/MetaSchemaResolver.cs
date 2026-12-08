@@ -21,7 +21,8 @@ namespace BifrostQL.Core.Resolvers
     /// Resolves <c>_dbSchema</c> PER CALLER: the model is projected through
     /// <see cref="SchemaReadVisibility.Project"/> (a table or column the caller may not
     /// read is absent — the same answer every other catalog gives), each table carries
-    /// <c>allowedActions</c> resolved via <see cref="PolicyEvaluator.CanAct(TablePolicy, PolicyAction, AppIdentity)"/>, and each
+    /// <c>allowedActions</c> resolved via <see cref="PolicyEvaluator.CanAct(TablePolicy, PolicyAction, AppIdentity)"/>
+    /// and narrowed by the database login's own grants (<see cref="IDbTable.LoginGrants"/>), and each
     /// column carries <c>readable</c>/<c>writable</c> via
     /// <see cref="PolicyEvaluator.IsColumnAllowed"/>. The raw metadata bag (which contains
     /// the <c>policy-*</c> rules) is served to admin callers only. <c>isEditable</c> is
@@ -77,6 +78,11 @@ namespace BifrostQL.Core.Resolvers
                                 (PolicyAction.Delete, "delete"),
                             }
                             .Where(a => Evaluator.CanAct(policy, a.Item1, identity).Allowed)
+                            // The database login's own grants, read at model load: a write
+                            // the login lacks is not offered whatever the policy says, so a
+                            // SELECT-only login gets a read-only table. Presentation only;
+                            // the database still refuses the write.
+                            .Where(a => t.LoginGrants.Allows(a.Item1))
                             .Select(a => a.Item2)
                             .ToArray();
                         var labelColumnName = t.GetMetadataValue(MetadataKeys.Ui.Label);

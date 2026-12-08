@@ -46,6 +46,17 @@ public sealed class SqlServerSchemaSqlLockHintTests
     }
 
     [Fact]
+    public void The_login_grants_probe_reads_the_catalog_without_shared_locks_and_keeps_its_plan()
+    {
+        // Runs on the same connection right after the schema read, against the same churn.
+        var reads = CatalogReadsOf(SqlServerSchemaReader.TableGrantsSql);
+
+        reads.Select(r => r.Name).Should().Equal("objects", "schemas");
+        reads.Where(r => !r.NoLock).Select(r => r.Name).Should().BeEmpty();
+        KeepsPlanFixed(SqlServerSchemaReader.TableGrantsSql).Should().Equal(true);
+    }
+
+    [Fact]
     public void A_catalog_view_read_without_the_hint_is_found()
     {
         // Control for the scan: a reference on its own line, after a comment, with no alias.

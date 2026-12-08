@@ -5,6 +5,7 @@ using Pluralize.NET.Core;
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Threading;
 
@@ -57,7 +58,40 @@ namespace BifrostQL.Model
         {
             await using var conn = _connFactory.GetConnection();
             await conn.OpenAsync(ct);
-            return await _connFactory.SchemaReader.ReadSchemaAsync(conn);
+            var read = await _connFactory.SchemaReader.ReadSchemaAsync(conn);
+            if (_connFactory.SchemaReader is not ITableGrantReader grantReader)
+                return read;
+            try
+            {
+                return read with { TableGrants = await grantReader.ReadTableGrantsAsync(conn, read.Tables) };
+            }
+            catch (DbException ex)
+            {
+                // The grants only shape what a client offers; the database still refuses a
+                // write the login lacks. A probe the engine refuses (an old server, a catalog
+                // the login cannot read) leaves them unknown rather than failing the load.
+                BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning(ex,
+                    "BifrostQL could not read the login's table grants; every table is offered as writable and the database decides.");
+                return read;
+            }
+        }
+
+        /// <summary>
+        /// Attaches the login's table grants to their tables. A table the probe did not report
+        /// keeps unknown (null) grants.
+        /// </summary>
+        private static void AttachGrants(IEnumerable<DbTable> tables, IReadOnlyList<DbTableGrant>? grants)
+        {
+            if (grants is null)
+                return;
+            var byTable = new Dictionary<(string Schema, string Table), TableWriteGrants>(TupleIgnoreCase.Instance);
+            foreach (var grant in grants)
+                byTable[(grant.TableSchema, grant.TableName)] = grant.Grants;
+            foreach (var table in tables)
+            {
+                if (byTable.TryGetValue((table.TableSchema, table.DbName), out var tableGrants))
+                    table.LoginGrants = tableGrants;
+            }
         }
 
         /// <summary>
@@ -78,6 +112,7 @@ namespace BifrostQL.Model
             // model — the contract that makes read-once/build-many safe.
             var tables = read.Tables.Cast<DbTable>().Select(CloneForBuild).ToList();
             AttachIndexes(tables, read.Indexes);
+            AttachGrants(tables, read.TableGrants);
 
             var model = DbModel.FromTables(
                 tables,
@@ -155,6 +190,7 @@ namespace BifrostQL.Model
                 GraphQlLookup = columns.Values.ToDictionary(c => c.GraphQlName, c => c),
                 ColumnPrefixGroups = source.ColumnPrefixGroups,
                 Indexes = source.Indexes,
+                LoginGrants = source.LoginGrants,
             };
         }
     }

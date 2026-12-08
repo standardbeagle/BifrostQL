@@ -566,7 +566,7 @@ type dbTableSchema {
   primaryKeys: [String!]
   labelColumn: String!
   isEditable: Boolean!
-  "Actions the caller may perform on this table, resolved per caller from its policy."
+  "Actions the caller may perform on this table: resolved per caller from its policy, without the writes the database login holds no grant for."
   allowedActions: [String!]!
   "Raw metadata pairs. Admin callers get every pair; other callers get only the display-format and display-format-preview pairs, when configured."
   metadata: [dbMetadataSchema!]!

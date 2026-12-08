@@ -83,11 +83,14 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
         var identity = PolicyIdentity.FromUserContext(context.UserContext);
         var inWriteScope = !writeScoped || !WriteScope.Binds(context.Table, context.UserContext)
             || ProjectedTrue(context, WriteScopeColumn);
+        // The database login's grants narrow the answer as they narrow _dbSchema.allowedActions.
         var update = _evaluator.CanAct(policy, PolicyAction.Update, identity).Allowed
+            && context.Table.LoginGrants.Allows(PolicyAction.Update)
             && !(selfDeny && SelfDenied(context))
             && (!scoped || WithinScope(context, policy, scope, identity))
             && inWriteScope;
         var delete = _evaluator.CanAct(policy, PolicyAction.Delete, identity).Allowed
+            && context.Table.LoginGrants.Allows(PolicyAction.Delete)
             && (!scoped || WithinScope(context, policy, scope, identity))
             && inWriteScope;
         return new ValueTask<object?>(new RowCapabilities(update, delete));

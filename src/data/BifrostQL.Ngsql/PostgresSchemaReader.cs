@@ -13,7 +13,7 @@ namespace BifrostQL.Ngsql;
 /// Excludes pg_catalog, information_schema, and ag_catalog (Apache AGE extension) system schemas.
 /// Identity columns are detected by checking if column_default starts with 'nextval('.
 /// </summary>
-public sealed class PostgresSchemaReader : ISchemaReader
+public sealed class PostgresSchemaReader : ISchemaReader, ITableGrantReader
 {
     // pg_constraint is readable by every login, so the reader applies information_schema.columns'
     // own visibility rule. A constraint counts only when the login can see all of its columns:
@@ -204,6 +204,40 @@ WHERE ns.nspname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
       WHERE ek.ord <= ix.indnkeyatts AND ek.attnum = 0)
 ORDER BY ns.nspname, t.relname, ci.relname, k.ord;
 ";
+
+    /// <summary>
+    /// The connected login's INSERT, UPDATE and DELETE privilege on every relation the schema
+    /// read lists. INSERT and UPDATE use has_any_column_privilege, which is true for a table-wide
+    /// grant and for a grant on any one column: a login granted UPDATE (v) can still edit v.
+    /// Ownership, role membership and superuser are folded in by the functions themselves.
+    /// </summary>
+    internal const string TableGrantsSql = @"
+SELECT n.nspname AS table_schema, c.relname AS table_name,
+       has_any_column_privilege(c.oid, 'INSERT') AS can_insert,
+       has_any_column_privilege(c.oid, 'UPDATE') AS can_update,
+       has_table_privilege(c.oid, 'DELETE') AS can_delete
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog');";
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsAsync(DbConnection connection, IReadOnlyList<IDbTable> tables)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = TableGrantsSql;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var grants = new List<DbTableGrant>();
+        while (await reader.ReadAsync())
+        {
+            var held = TableWriteGrants.None;
+            if ((bool)reader["can_insert"]) held |= TableWriteGrants.Insert;
+            if ((bool)reader["can_update"]) held |= TableWriteGrants.Update;
+            if ((bool)reader["can_delete"]) held |= TableWriteGrants.Delete;
+            grants.Add(new DbTableGrant((string)reader["table_schema"], (string)reader["table_name"], held));
+        }
+        return grants;
+    }
 
     /// <inheritdoc />
     /// <remarks>

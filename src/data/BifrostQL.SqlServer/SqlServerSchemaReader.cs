@@ -9,7 +9,7 @@ namespace BifrostQL.SqlServer;
 /// SQL Server implementation of schema reader. Reads constraints, columns, tables, foreign keys
 /// and indexes from the sys.* catalog views in a single batch.
 /// </summary>
-public sealed class SqlServerSchemaReader : ISchemaReader
+public sealed class SqlServerSchemaReader : ISchemaReader, ITableGrantReader
 {
     private readonly string _schemaSql;
 
@@ -203,6 +203,44 @@ WHERE i.type > 0
 ORDER BY ts.name, t.name, i.index_id, ic.key_ordinal
 OPTION (KEEPFIXED PLAN);
 ";
+
+    /// <summary>
+    /// The connected login's INSERT, UPDATE and DELETE permission on every table and view, as
+    /// HAS_PERMS_BY_NAME answers it (role membership, schema and database grants, DENY and
+    /// sysadmin included). A separate statement from <see cref="SchemaSql"/>: HAS_PERMS_BY_NAME
+    /// resolves each name and takes the per-object lock the catalog read avoids, so a failure
+    /// here (a deadlock with concurrent DDL) costs only the grants, never the model.
+    /// </summary>
+    internal const string TableGrantsSql = @"
+SELECT s.name AS table_schema, o.name AS table_name,
+       HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'INSERT') AS can_insert,
+       HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE') AS can_update,
+       HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'DELETE') AS can_delete
+  FROM sys.objects o WITH (NOLOCK)
+  INNER JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id
+  WHERE o.type IN ('U', 'V')
+OPTION (KEEPFIXED PLAN);";
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsAsync(DbConnection connection, IReadOnlyList<IDbTable> tables)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = TableGrantsSql;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var grants = new List<DbTableGrant>();
+        while (await reader.ReadAsync())
+        {
+            var held = TableWriteGrants.None;
+            if (IsGranted(reader["can_insert"])) held |= TableWriteGrants.Insert;
+            if (IsGranted(reader["can_update"])) held |= TableWriteGrants.Update;
+            if (IsGranted(reader["can_delete"])) held |= TableWriteGrants.Delete;
+            grants.Add(new DbTableGrant((string)reader["table_schema"], (string)reader["table_name"], held));
+        }
+        return grants;
+    }
+
+    // HAS_PERMS_BY_NAME answers 1, 0, or NULL for a name it cannot resolve.
+    private static bool IsGranted(object value) => value is not DBNull && Convert.ToInt32(value) == 1;
 
     /// <summary>SQL Server's "chosen as the deadlock victim" error.</summary>
     internal const int DeadlockVictimError = 1205;

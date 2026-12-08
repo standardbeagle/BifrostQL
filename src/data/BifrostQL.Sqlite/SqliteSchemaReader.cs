@@ -10,8 +10,30 @@ namespace BifrostQL.Sqlite;
 /// are used per-table. Identity columns are detected as INTEGER PRIMARY KEY
 /// (SQLite's rowid alias convention). All schema/catalog values use "main".
 /// </summary>
-public sealed class SqliteSchemaReader : ISchemaReader
+public sealed class SqliteSchemaReader : ISchemaReader, ITableGrantReader
 {
+    /// <inheritdoc />
+    /// <remarks>
+    /// SQLite has no grants: a connection either writes or it does not. It does not when the
+    /// database was opened read-only, by <c>Mode=ReadOnly</c> or because the file (or its
+    /// directory) is not writable, which SQLite answers with a silent read-only open; or when
+    /// <c>PRAGMA query_only</c> is on. Every table then gets <see cref="TableWriteGrants.None"/>,
+    /// otherwise <see cref="TableWriteGrants.All"/>.
+    /// </remarks>
+    public async Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsAsync(DbConnection connection, IReadOnlyList<IDbTable> tables)
+    {
+        var readOnly = connection is Microsoft.Data.Sqlite.SqliteConnection { Handle: { } handle }
+            && SQLitePCL.raw.sqlite3_db_readonly(handle, "main") == 1;
+        if (!readOnly)
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "PRAGMA query_only";
+            readOnly = Convert.ToInt64(await cmd.ExecuteScalarAsync()) == 1;
+        }
+        var held = readOnly ? TableWriteGrants.None : TableWriteGrants.All;
+        return tables.Select(t => new DbTableGrant(t.TableSchema, t.DbName, held)).ToList();
+    }
+
     /// <inheritdoc />
     public async Task<SchemaData> ReadSchemaAsync(DbConnection connection)
     {

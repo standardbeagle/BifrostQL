@@ -84,6 +84,13 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public IReadOnlyList<DbIndex> Indexes { get; set; } = Array.Empty<DbIndex>();
 
+        /// <summary>
+        /// The connected login's write grants on this table, attached at model build from the
+        /// schema read (<see cref="SchemaData.TableGrants"/>); null when unknown. Mutable for
+        /// the same reason as <see cref="Indexes"/>.
+        /// </summary>
+        public TableWriteGrants? LoginGrants { get; set; }
+
         public string DbTableRef => string.IsNullOrWhiteSpace(TableSchema) ? $"[{DbName}]" : $"[{TableSchema}].[{DbName}]";
 
         /// <summary>
@@ -174,6 +181,7 @@ namespace BifrostQL.Core.Model
                 ManyToManyLinks = ManyToManyLinks,
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
+                LoginGrants = LoginGrants,
             };
         }
 
@@ -198,6 +206,7 @@ namespace BifrostQL.Core.Model
                 ManyToManyLinks = ManyToManyLinks,
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
+                LoginGrants = LoginGrants,
             };
         }
 
@@ -221,6 +230,7 @@ namespace BifrostQL.Core.Model
                 ManyToManyLinks = ManyToManyLinks,
                 ColumnPrefixGroups = prefixGroups,
                 Indexes = Indexes,
+                LoginGrants = LoginGrants,
             };
         }
     }

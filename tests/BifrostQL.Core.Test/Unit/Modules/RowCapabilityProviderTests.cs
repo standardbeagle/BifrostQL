@@ -43,6 +43,24 @@ public sealed class RowCapabilityProviderTests
         missing.Update.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(TableWriteGrants.Update, true, false)]
+    [InlineData(TableWriteGrants.Delete, false, true)]
+    [InlineData(TableWriteGrants.None, false, false)]
+    [InlineData(TableWriteGrants.All, true, true)]
+    public async Task Provider_NarrowsTheRowAnswerByTheDatabaseLoginsGrants(TableWriteGrants grants, bool update, bool delete)
+    {
+        // G-05: _can answered update/delete true on the caller's own row for a database
+        // login that held no such grant, while _dbSchema.allowedActions now says otherwise.
+        var table = TestTable("policy-row-scope: user_id = {user_id}; policy-actions: update, delete");
+        table.LoginGrants.Returns(grants);
+
+        var own = await Compute(new RowCapabilityProvider(), table, Row(user: 1), Caller(userId: 1));
+
+        own.Update.Should().Be(update);
+        own.Delete.Should().Be(delete);
+    }
+
     [Fact]
     public void Collector_DependsOnTheScopeColumnNamedByTheExpression()
     {

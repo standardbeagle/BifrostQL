@@ -36,6 +36,12 @@ public sealed record SchemaData(
     IReadOnlyList<DbIndex> Indexes
 )
 {
+    /// <summary>
+    /// The connected login's write grants per table (<see cref="ITableGrantReader"/>), or null
+    /// when they were not read. A table missing from a non-null list has unknown grants.
+    /// </summary>
+    public IReadOnlyList<DbTableGrant>? TableGrants { get; init; }
+
     public SchemaData(
         IDictionary<ColumnRef, List<ColumnConstraintDto>> columnConstraints,
         ColumnDto[] rawColumns,

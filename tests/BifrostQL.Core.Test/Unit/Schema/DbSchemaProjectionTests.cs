@@ -375,6 +375,46 @@ public sealed class DbSchemaProjectionTests
         act.Should().NotThrow();
     }
 
+    private static IDbModel ModelWithLoginGrants(TableWriteGrants? grants)
+    {
+        var model = Model();
+        model.Tables.OfType<DbTable>().Single(t => t.DbName == "members").LoginGrants = grants;
+        return model;
+    }
+
+    private static string?[] Actions(IDbModel model, IDictionary<string, object?> ctx) =>
+        Table(Resolve(model, ctx), "members").GetProperty("allowedActions").EnumerateArray()
+            .Select(a => a.GetString()).ToArray();
+
+    [Theory]
+    [InlineData(TableWriteGrants.None, new[] { "read" })]
+    [InlineData(TableWriteGrants.Insert, new[] { "read", "create" })]
+    [InlineData(TableWriteGrants.Update, new[] { "read", "update" })]
+    [InlineData(TableWriteGrants.Delete, new[] { "read", "delete" })]
+    [InlineData(TableWriteGrants.Update | TableWriteGrants.Delete, new[] { "read", "update", "delete" })]
+    [InlineData(TableWriteGrants.All, new[] { "read", "create", "update", "delete" })]
+    public void The_database_logins_grants_narrow_the_actions_a_policy_allows(TableWriteGrants grants, string[] expected)
+    {
+        // The manager's policy allows every action; each write the login lacks drops out alone.
+        Actions(ModelWithLoginGrants(grants), Ctx("u2", ManagerRoles)).Should().Equal(expected);
+    }
+
+    [Fact]
+    public void The_database_logins_grants_never_widen_the_policy()
+    {
+        Actions(ModelWithLoginGrants(TableWriteGrants.All), Ctx("u1", MemberRoles))
+            .Should().Equal(new[] { "read", "create" }, "update/delete still sit behind the manager grant");
+        Actions(ModelWithLoginGrants(TableWriteGrants.None), Ctx("root", new[] { "admin" }))
+            .Should().Equal(new[] { "read" }, "the admin bypass covers policy, not the database login");
+    }
+
+    [Fact]
+    public void Unknown_login_grants_leave_the_policy_answer_alone()
+    {
+        Actions(ModelWithLoginGrants(null), Ctx("u2", ManagerRoles))
+            .Should().Equal("read", "create", "update", "delete");
+    }
+
     [Fact]
     public void The_schema_declares_the_caller_projected_fields_and_root_fields()
     {

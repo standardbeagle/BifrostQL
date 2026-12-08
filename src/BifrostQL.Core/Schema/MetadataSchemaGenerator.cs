@@ -23,7 +23,7 @@ public static class MetadataSchemaGenerator
         sb.AppendLine("\tisEditable: Boolean!");
         // Per-caller actions resolved via PolicyEvaluator.CanAct (S3). isEditable only
         // means "the table has a key" — authorization lives here.
-        sb.AppendLine("\t\"Actions the caller may perform on this table, resolved per caller from its policy.\"\n\tallowedActions: [String!]!");
+        sb.AppendLine("\t\"Actions the caller may perform on this table: resolved per caller from its policy, without the writes the database login holds no grant for.\"\n\tallowedActions: [String!]!");
         sb.AppendLine("\t\"Raw metadata pairs. Admin callers get every pair; other callers get only the display-format and display-format-preview pairs, when configured.\"\n\tmetadata: [dbMetadataSchema!]!");
         sb.AppendLine("\tmultiJoins: [dbJoinSchema!]!");
         sb.AppendLine("\tsingleJoins: [dbJoinSchema!]!");

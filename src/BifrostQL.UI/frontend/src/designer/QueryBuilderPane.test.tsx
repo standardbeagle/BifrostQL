@@ -463,3 +463,31 @@ describe("query builder labels and canvas", () => {
     expect(badge.style.color).toBe("var(--status-warning-text)");
   });
 });
+
+// R1-23: after the design changed (a table added, a criterion typed), the SQL
+// preview and result grid still showed the previous run, with only the unsaved
+// dot to say anything had changed.
+describe("run output", () => {
+  afterEach(cleanup);
+
+  it("marks the shown SQL and rows stale once the design changes, until it runs again", async () => {
+    await openPane(savedQuery());
+    bridge.buildAndExec.mockResolvedValue({ sql: "SELECT name, total FROM run1", columns: [{ name: "name", type: "varchar" }], rows: [["Ada"]], rowsAffected: 0, truncated: false });
+    const output = () => screen.getByTestId("builder-output");
+
+    fireEvent.click(button(/^Run/));
+    await screen.findByText("SELECT name, total FROM run1");
+    expect(output().hasAttribute("data-stale")).toBe(false);
+    expect(screen.queryByText(/design changed since this ran/)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("total operator 0"), { target: { value: "_gt" } });
+    fireEvent.change(screen.getByLabelText("total value 0"), { target: { value: "5" } });
+    expect(await screen.findByText(/design changed since this ran/)).toBeTruthy();
+    expect(output().getAttribute("data-stale")).toBe("true");
+
+    fireEvent.click(button(/^Run/));
+    await waitFor(() => expect(screen.queryByText(/design changed since this ran/)).toBeNull());
+    expect(output().hasAttribute("data-stale")).toBe(false);
+    expect(bridge.buildAndExec).toHaveBeenCalledTimes(2);
+  });
+});

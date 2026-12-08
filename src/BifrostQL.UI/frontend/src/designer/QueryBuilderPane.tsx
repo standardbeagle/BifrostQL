@@ -112,6 +112,10 @@ export function QueryBuilderPane({
   const [result, setResult] = useState<BuildAndExecResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  // The query the SQL preview / result on screen came from. A design changed
+  // since (a table added, a column ticked) left the previous run's SQL and rows
+  // under the new design with only the unsaved dot to tell them apart.
+  const [outputSpec, setOutputSpec] = useState<string | null>(null);
 
   // Saved-query session: what's open, what was last persisted, and whether the
   // stored design still matches the live schema.
@@ -335,12 +339,17 @@ export function QueryBuilderPane({
     []
   );
 
+  const currentSpec = useMemo(() => JSON.stringify(toSpec(state)), [state]);
+  const stale = (sqlPreview !== null || result !== null) && outputSpec !== currentSpec;
+
   const onViewSql = useCallback(async () => {
     setError(null);
     try {
-      const built = await buildSql(toSpec(state));
+      const spec = toSpec(state);
+      const built = await buildSql(spec);
       setSqlPreview(built.sql);
       setResult(null);
+      setOutputSpec(JSON.stringify(spec));
     } catch (e) {
       setSqlPreview(null);
       setError(errMsg(e));
@@ -352,9 +361,11 @@ export function QueryBuilderPane({
     setRunning(true);
     setError(null);
     try {
-      const res = await buildAndExec(toSpec(state));
+      const spec = toSpec(state);
+      const res = await buildAndExec(spec);
       setResult(res);
       setSqlPreview(res.sql);
+      setOutputSpec(JSON.stringify(spec));
     } catch (e) {
       setResult(null);
       setError(errMsg(e));
@@ -522,7 +533,7 @@ export function QueryBuilderPane({
               setError(reason instanceof Error ? reason.message : String(reason));
             }
           }}
-          disabled={!result || state.tables.length !== 1 || state.joins.length !== 0}
+          disabled={!result || stale || state.tables.length !== 1 || state.joins.length !== 0}
           title={state.tables.length === 1 && state.joins.length === 0 ? "Visualize this result as a server aggregate chart" : "Charts require one source table and no joins"}
           style={styles.btn}
         >
@@ -537,10 +548,19 @@ export function QueryBuilderPane({
       </div>
 
       {error && <div role="alert" style={styles.error}>{error}</div>}
-      {!error && sqlPreview && <pre style={styles.sql}>{sqlPreview}</pre>}
-      {!error && result && result.columns.length > 0 && (
-        <ResultGrid columns={result.columns} rows={result.rows} />
+      {!error && stale && (
+        <div role="status" style={styles.stale}>
+          The design changed since this ran. Run it again to see its SQL and rows.
+        </div>
       )}
+      {/* The ResultGrid fills the rest of the pane; an SQL preview alone (or
+          nothing) takes only its own height, as before this wrapper. */}
+      <div style={{ ...styles.output, flex: result && result.columns.length > 0 ? "1 1 0" : "0 1 auto", ...(stale ? styles.staleOutput : null) }} data-testid="builder-output" data-stale={stale || undefined}>
+        {!error && sqlPreview && <pre style={styles.sql}>{sqlPreview}</pre>}
+        {!error && result && result.columns.length > 0 && (
+          <ResultGrid columns={result.columns} rows={result.rows} />
+        )}
+      </div>
     </div>
   );
 }
@@ -561,6 +581,9 @@ const styles: Record<string, React.CSSProperties> = {
   toolbar: { display: "flex", alignItems: "center", gap: 8, padding: "8px 12px" },
   name: { fontSize: 13, fontWeight: 600, marginRight: 4 },
   dirty: { color: "var(--status-warning-text)", marginLeft: 4, fontSize: 16, lineHeight: 1 },
+  stale: { padding: "6px 12px", background: "var(--status-warning-surface)", borderTop: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
+  output: { display: "flex", flexDirection: "column", minHeight: 0 },
+  staleOutput: { opacity: 0.45 },
   spacer: { flex: 1 },
   btn: { border: "1px solid currentColor", background: "transparent", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
   runBtn: { background: "var(--accent-action-fill)", color: "var(--text-bright)", border: "none", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },

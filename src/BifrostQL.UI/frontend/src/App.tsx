@@ -46,6 +46,7 @@ import { useTransport } from './hooks/useTransport';
 import { useConnectionFlows } from './hooks/useConnectionFlows';
 import { useResolvedTheme } from './hooks/useTheme';
 import { ThemeSwitch } from './ThemeSwitch';
+import { ShellNotice } from './ShellNotice';
 import './connection/connection.css';
 import './app.css';
 
@@ -717,14 +718,7 @@ export default function App() {
           </UnsavedWorkProvider>
         )}
         {dialogs}
-        {shellNotice && (
-          <div
-            role="status"
-            style={{ position: 'fixed', right: 16, bottom: 16, zIndex: 50, background: 'var(--ui-card)', color: 'var(--ui-card-foreground)', border: '1px solid var(--ui-border)', borderRadius: 8, padding: '8px 12px', fontSize: 13, boxShadow: 'var(--shadow-popover)' }}
-          >
-            {shellNotice}
-          </div>
-        )}
+        {shellNotice && <ShellNotice message={shellNotice} />}
       </div>
     );
   }

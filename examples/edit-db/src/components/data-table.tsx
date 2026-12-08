@@ -77,6 +77,7 @@ import { useGridCopy } from '@/hooks/useGridCopy';
 import type { RowCopyFormat } from '@/lib/grid-copy';
 import { useFitMode, FIT_SENTINEL } from '@/hooks/useFitMode';
 import { useEditorConfig } from '@/hooks/useEditorConfig';
+import { useToastClearance } from '@/hooks/useToast';
 import { orderColumns } from '@/lib/column-order';
 import { GroupedGridSummary } from './grouped-grid-summary';
 import { EmptyValue } from './empty-value';
@@ -336,6 +337,9 @@ export function DataTable<TData extends RowData>({
     const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null);
     const { columnSizing, setColumnSizing } = useColumnSizingPersistence(tableName);
     const scrollRef = useRef<HTMLDivElement>(null);
+    // Toasts stack above the pager instead of covering it (R2-18).
+    const pagerRef = useRef<HTMLDivElement>(null);
+    useToastClearance(pagerRef);
     const { fitMode, setFitMode, computeFitSize } = useFitMode(scrollRef, onPageSizeChange);
     // Focus lands on the grid's one Tab stop (its active cell) when the last filter chip goes.
     const focusGrid = useCallback(() => {
@@ -960,7 +964,7 @@ export function DataTable<TData extends RowData>({
                     />
                 )}
             </div>
-            <div data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1.5 border-t border-border mt-auto shrink-0">
+            <div ref={pagerRef} data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1.5 border-t border-border mt-auto shrink-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>Rows per page</span>
                     <Select

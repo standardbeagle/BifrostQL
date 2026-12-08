@@ -6,6 +6,8 @@ export type { GraphQLFetcher } from './common/fetcher';
 export { HttpGraphQLFetcher, GraphQLRequestError } from './common/fetcher';
 export { useTableMutation } from './hooks/useTableMutation';
 export type { UseTableMutationResult } from './hooks/useTableMutation';
+// A host's own bottom-edge notices sit above the grid's pager (R2-18).
+export { useToastInset, useToastClearance } from './hooks/useToast';
 export {
   createSavedObjectsClient,
   parseSavedObject,

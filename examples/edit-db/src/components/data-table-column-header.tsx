@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Column, RowData, SortingState, Table } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, EyeOff, Filter, RotateCcw, Key, Link2, Hash, Type, Calendar, ToggleLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -164,6 +164,18 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     // (the topmost layer) instead of the menu.
     const [menuOpen, setMenuOpen] = useState(false);
     const [hoverOpen, setHoverOpen] = useState(false);
+    // The card is the pointer's: only a pointer that entered the header (or the
+    // card) since the menu last opened or closed may open it. Radix also opens a
+    // HoverCard on focus, and its trigger is the span around both buttons, so
+    // React's bubbling focus (from the menu, which Radix portals but React
+    // still nests in the span) reopened it when the menu closed and handed focus
+    // back to its button. Open on focus, it stayed after the pointer left and
+    // sat topmost: Escape then closed the card instead of the chip's editor, and
+    // axe found its content outside every landmark. Keyboard and touch readers
+    // get the same metadata at the top of the menu.
+    const pointerInside = useRef(false);
+    const pointerEnter = (e: ReactPointerEvent) => { if (e.pointerType !== 'touch') pointerInside.current = true; };
+    const pointerLeave = () => { pointerInside.current = false; };
     const rankId = useId();
     // Long titles truncate inside their column instead of painting over the
     // next header ("Parent Category IdImage Url", R1-13); the full title stays
@@ -254,7 +266,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     );
 
     return (
-        <HoverCard openDelay={400} closeDelay={200} open={hoverOpen && !menuOpen} onOpenChange={setHoverOpen}>
+        <HoverCard openDelay={400} closeDelay={200} open={hoverOpen && !menuOpen} onOpenChange={(open) => setHoverOpen(open && pointerInside.current)}>
             {/* Each Radix trigger needs its OWN DOM node. Composing both onto the
                 button (DropdownMenuTrigger asChild > HoverCardTrigger asChild > Button)
                 collapses two Popper.Anchors onto one element: the outer trigger's ref
@@ -264,9 +276,9 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                 users as "clicking the header does nothing". Anchor the HoverCard to a
                 wrapping span and leave the button to the DropdownMenu. */}
             <HoverCardTrigger asChild>
-                <span className="flex min-w-0 max-w-full items-center">
+                <span className="flex min-w-0 max-w-full items-center" onPointerEnter={pointerEnter} onPointerLeave={pointerLeave}>
                     {sortButton}
-                    <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); if (open) setHoverOpen(false); }}>
+                    <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); setHoverOpen(false); pointerInside.current = false; }}>
                         <DropdownMenuTrigger asChild>
                             {menuButton}
                         </DropdownMenuTrigger>
@@ -338,7 +350,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                 </span>
             </HoverCardTrigger>
             {columnSchema && (
-                <HoverCardContent align="start" className="w-64">
+                <HoverCardContent align="start" className="w-64" onPointerEnter={pointerEnter} onPointerLeave={pointerLeave}>
                     <ColumnMetadataTooltip column={columnSchema} fkMeta={fkMeta} />
                 </HoverCardContent>
             )}

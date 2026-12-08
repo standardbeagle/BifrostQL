@@ -240,10 +240,9 @@ for (const theme of ['dark', 'light'] as const) {
         await page.setViewportSize({ width: 640, height: 900 });
         await expect(page.getByRole('button', { name: 'Clear filter' })).toBeVisible();
         await expect(page.getByTestId('table-access-notice')).toBeVisible();
-        // The clicks above leave column hover cards open (portalled popups like
-        // a menu; they stayed open on a runner after the pointer and focus left),
-        // so this screen leaves `region` ungated like the menu screens.
-        await expectNoSeriousViolations(page, 'narrow grid toolbar', OPEN_POPUP);
+        // `region` gated: a column hover card no longer opens on the focus the
+        // closing menu hands back, so none is left open outside the landmarks.
+        await expectNoSeriousViolations(page, 'narrow grid toolbar');
       });
 
       test('edit dialog', async ({ page }) => {

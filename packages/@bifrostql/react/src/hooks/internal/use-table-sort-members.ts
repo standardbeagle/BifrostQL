@@ -1,13 +1,11 @@
 import { useMemo } from 'react';
 import { useBifrost } from '../use-bifrost';
-import { isGraphqlName } from '../../utils/graphql-identifiers';
 import {
   SORT_MEMBERS_QUERY,
   readSortMembers,
+  sortEnumTypeName,
   type SortMembersAnswer,
 } from '../../utils/label-sort';
-
-export { SORT_MEMBERS_QUERY };
 
 /**
  * Which `<link>__<column>` sort members the server offers for `table`, so a
@@ -21,10 +19,11 @@ export function useTableSortMembers(
   table: string,
   enabled: boolean,
 ): ReadonlySet<string> | null {
-  const active = enabled && isGraphqlName(table);
+  const name = sortEnumTypeName(table);
+  const active = enabled && name !== null;
   const result = useBifrost<SortMembersAnswer>(
     SORT_MEMBERS_QUERY,
-    { name: `${table}SortEnum` },
+    { name },
     { enabled: active, retry: false, staleTime: Infinity },
   );
   const values = active ? result.data?.__type?.enumValues : undefined;

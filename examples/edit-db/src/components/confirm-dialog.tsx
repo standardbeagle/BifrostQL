@@ -64,7 +64,6 @@ export function ConfirmDialog({
                         disabled={isPending}
                         aria-disabled={blocked ? true : undefined}
                         aria-describedby={blockedReasonId}
-                        className={blocked ? 'opacity-50 cursor-not-allowed' : undefined}
                     >
                         {isPending ? `${confirmLabel}…` : confirmLabel}
                     </Button>

@@ -965,6 +965,41 @@
 }
 
 /*
+ * The shell's filled buttons (Run, Save report, Connect, Launch) when they do
+ * nothing. Dimming alone left the blue fill under a faded label, which read as
+ * enabled; they take the elevated surface and muted text instead, hovered or
+ * not (text-muted on void-elevated: 6.1:1 light, 5.4:1 dark, though a disabled
+ * control is exempt from WCAG 1.4.3). aria-disabled (focusable, so its reason
+ * is read) looks the same as disabled, and every shell button dims with it.
+ * The edit-db side of this is DISABLED_FILL / DISABLED_DIM in ui/button.tsx.
+ * Unlayered: connection.css is unlayered, and its hover rules would otherwise
+ * repaint a hovered aria-disabled Connect. Plain selector lists, not :is()
+ * (see the hover rule in the app-shell layer).
+ */
+.bifrost-btn--primary:disabled,
+.bifrost-btn--primary[aria-disabled="true"],
+.bifrost-btn--primary[aria-disabled="true"]:hover,
+.conn-form__btn--primary:disabled,
+.conn-form__btn--primary[aria-disabled="true"],
+.conn-form__btn--primary[aria-disabled="true"]:hover,
+.quickstart__launch-btn:disabled,
+.quickstart__launch-btn[aria-disabled="true"],
+.quickstart__launch-btn[aria-disabled="true"]:hover {
+  background: var(--void-elevated);
+  border-color: var(--void-border);
+  color: var(--text-muted);
+  box-shadow: none;
+}
+.bifrost-btn[aria-disabled="true"],
+.bifrost-controls button:not([class])[aria-disabled="true"],
+.conn-form__btn[aria-disabled="true"],
+.quickstart__launch-btn[aria-disabled="true"],
+.bifrost-error-banner__retry[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+/*
  * Reduced motion (WCAG 2.3.3, and comfort for vestibular disorders): with the
  * OS setting on, every transition, entrance animation and spinner settles at
  * once. Unlayered and !important so it beats any utility or inline animation.

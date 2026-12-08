@@ -89,3 +89,49 @@ describe('secondary pane controls share one look', () => {
     expect(declarationsFor('.bifrost-pane').get('font-size')).toBe('13px');
   });
 });
+
+// The disabled Add kept its blue fill under a faded label (desktop-UI film),
+// and so did the shell's own filled buttons: their disabled rule was opacity
+// alone. Every rule that paints the action fill is either a filled button,
+// which takes the neutral disabled look for :disabled, aria-disabled and an
+// aria-disabled hover, or a state that is never disabled (named here).
+describe('a filled button that does nothing', () => {
+  const NEVER_DISABLED = [
+    ".bifrost-pane-button[aria-pressed='true']",
+    ".bifrost-theme-switch__option[aria-checked='true']",
+    '.welcome-card__button--primary',
+    '.quickstart-card__selected',
+  ];
+  const sheets = import.meta.glob(['./**/*.css'], { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
+
+  function fillSelectors(): string[] {
+    const out: string[] = [];
+    for (const css of Object.values(sheets)) {
+      for (const match of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!/background:\s*var\(--accent-action-fill\)\s*(;|$)/.test(match[2])) continue;
+        out.push(...splitSelectors(match[1]));
+      }
+    }
+    return out;
+  }
+
+  it('finds the fills it checks', () => {
+    expect(Object.keys(sheets)).toContain('./connection/connection.css');
+    expect(fillSelectors()).toEqual(expect.arrayContaining(['.bifrost-btn--primary', '.conn-form__btn--primary', '.quickstart__launch-btn']));
+  });
+
+  it.each(['.bifrost-btn--primary', '.conn-form__btn--primary', '.quickstart__launch-btn'])('%s turns neutral when disabled or aria-disabled, hovered or not', (button) => {
+    for (const state of [':disabled', '[aria-disabled="true"]', '[aria-disabled="true"]:hover']) {
+      const rule = declarationsFor(`${button}${state}`);
+      expect(rule.get('background'), `${button}${state}`).toBe('var(--void-elevated)');
+      expect(rule.get('color'), `${button}${state}`).toBe('var(--text-muted)');
+    }
+  });
+
+  it('leaves no filled button without the disabled look', () => {
+    const unguarded = fillSelectors().filter((selector) => !NEVER_DISABLED.includes(selector)
+      && !/:hover|:focus/.test(selector)
+      && declarationsFor(`${selector}[aria-disabled="true"]`).get('background') !== 'var(--void-elevated)');
+    expect(unguarded).toEqual([]);
+  });
+});

@@ -62,4 +62,34 @@ test.describe('A read-only connection', () => {
     await openTable(page, 'comments');
     await expect(page.getByTestId('table-access-notice')).toHaveText("Read-only: your login can't change this table.");
   });
+
+  // The disabled Add kept its blue fill and only its label dimmed, so it read
+  // as enabled (desktop-ui film). Disabled, it takes the muted surface instead
+  // of the primary fill, hovered or not, in both themes.
+  for (const scheme of ['dark', 'light'] as const) {
+    test(`a disabled Add does not keep the primary fill (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await openTable(page, 'posts');
+      const add = page.getByRole('button', { name: 'Add', exact: true });
+      const fill = () => add.evaluate((el) => getComputedStyle(el).backgroundColor);
+      // Control: enabled, Add is painted with the primary fill.
+      const primary = await fill();
+      const muted = await add.evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.background = 'var(--ui-muted)';
+        el.parentElement!.appendChild(probe);
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      });
+      expect(primary).not.toBe(muted);
+
+      await reconnectReadOnly(page);
+      await openTable(page, 'posts');
+      await expect(add).toHaveAttribute('aria-disabled', 'true');
+      expect(await fill()).toBe(muted);
+      await add.hover();
+      expect(await fill()).toBe(muted);
+    });
+  }
 });

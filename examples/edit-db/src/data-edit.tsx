@@ -528,7 +528,6 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                             aria-disabled={saveRefusal ? true : undefined}
                             aria-describedby={saveRefusal ? saveReasonId : undefined}
                             onClick={saveRefusal ? (e) => e.preventDefault() : undefined}
-                            className={saveRefusal ? 'opacity-50 cursor-not-allowed' : undefined}
                         >
                             {mutation.isPending ? (
                                 <LoaderCircle className="size-3.5 animate-spin" />

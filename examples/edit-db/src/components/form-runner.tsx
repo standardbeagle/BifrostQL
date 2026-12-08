@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useId, useMemo, useState } from 'react';
+import { DISABLED_DIM, DISABLED_FILL } from '@/components/ui/button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFetcher } from '../common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from '../lib/query-keys';
@@ -806,8 +807,10 @@ const classes = {
   // Disabled reads as not editable: the identity Id looked like any input (R2-04).
   control: 'px-2 py-1.5 border border-input rounded-md bg-transparent text-[13px] disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground',
   footer: 'flex gap-2 px-3 py-2 border-t border-border',
-  btn: 'px-3 py-1.5 border border-border rounded-md bg-transparent cursor-pointer',
-  primaryBtn: 'px-4 py-1.5 border border-primary-fill rounded-md bg-primary-fill text-primary-foreground cursor-pointer',
+  // The shared disabled look (ui/button.tsx): these had none, so a disabled
+  // Previous or Save looked as live as an enabled one.
+  btn: `px-3 py-1.5 border border-border rounded-md bg-transparent cursor-pointer ${DISABLED_DIM}`,
+  primaryBtn: `px-4 py-1.5 border border-primary-fill rounded-md bg-primary-fill text-primary-foreground cursor-pointer ${DISABLED_DIM} ${DISABLED_FILL}`,
   req: 'text-destructive',
   formError: 'mb-3 px-2.5 py-2 border border-destructive/40 rounded-md bg-destructive/10 text-destructive text-[13px]',
   fieldError: 'text-xs text-destructive',

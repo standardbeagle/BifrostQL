@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { FormRunnerView, resolveDefinitionTable, bindDefinitionToSchema } from './form-runner';
+import { DISABLED_DIM, DISABLED_FILL } from './ui/button';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
 import type { Column, SchemaContextValue, Table } from '../types/schema';
 import type { FormDefinition } from '../lib/form-definition';
@@ -141,6 +142,21 @@ describe('FormRunnerView — single PK', () => {
       expect(name.toLowerCase()).toContain(text.replace(/[«»‹›]/g, '').trim().toLowerCase());
     }
     expect(texts.map(([text]) => text).join(' ')).not.toMatch(/[⏮◀▶⏭⟳✕]/u);
+  });
+
+  // A disabled Previous or Save had no disabled look at all: the runner's own
+  // button classes carried no disabled: or aria-disabled: rule.
+  it('gives its buttons the shared disabled look', async () => {
+    const db = makeDb(usersTable, [{ id: 1, name: 'Ada', active: true }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: usersTable, definition: usersDef, onClose: () => {} }), { wrapper });
+    const previous = await screen.findByRole('button', { name: 'Previous record' });
+    const save = screen.getByRole('button', { name: 'Save' });
+    for (const token of DISABLED_DIM.split(' ')) {
+      expect(previous.className.split(/\s+/)).toContain(token);
+      expect(save.className.split(/\s+/)).toContain(token);
+    }
+    for (const token of DISABLED_FILL.split(' ')) expect(save.className.split(/\s+/)).toContain(token);
   });
 
   // R2-22 sibling: role="toolbar" promises one Tab stop with arrows along it;

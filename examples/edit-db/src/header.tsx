@@ -307,7 +307,7 @@ export function Header() {
                                 aria-describedby={addReasonId}
                                 title={access.reason.create ?? undefined}
                                 onClick={(e) => e.preventDefault()}
-                                className="h-8 text-xs px-4 rounded-none opacity-50 cursor-not-allowed"
+                                className="h-8 text-xs px-4 rounded-none"
                             >
                                 <Plus className="size-3.5" />
                                 Add

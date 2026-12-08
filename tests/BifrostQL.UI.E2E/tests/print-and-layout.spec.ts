@@ -1,5 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
-import { dataRows, gridSettled, openTable, runQuickstart } from './helpers';
+import { dataRows, gridSettled, openAddRow, openTable, runQuickstart, sqlRows } from './helpers';
 import { compact, readPdfText } from './pdf-text';
 
 /**
@@ -246,5 +246,29 @@ test.describe('Narrow window (375px)', () => {
     const history = page.getByRole('combobox', { name: /Run a previous statement/ });
     await expect(history).toBeVisible({ timeout: 30_000 });
     expect((await box(history)).right).toBeLessThanOrEqual(375 + 0.5);
+  });
+});
+
+test.describe('Add dialog (E-commerce products)', () => {
+  test('validates inline like Edit, and lists fields in column order', async ({ page }) => {
+    await runQuickstart(page, 'E-commerce');
+    await openTable(page, 'products');
+    const dialog = await openAddRow(page);
+    await expect(dialog.locator('form')).toHaveJSProperty('noValidate', true);
+
+    // Fields in the table's column order.
+    const columns = (await sqlRows(page, 'PRAGMA table_info(products)')).map((row) => String(row.name));
+    const ids = await dialog.locator('form [id]').evaluateAll((els) => els.map((el) => el.id));
+    const shown = columns.filter((column) => ids.includes(column));
+    expect(shown.length).toBeGreaterThan(4);
+    const positions = shown.map((column) => ids.indexOf(column));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+
+    // An empty submit names the required fields inline and focuses the first.
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    const firstInvalid = dialog.locator('[aria-invalid="true"]').first();
+    await expect(firstInvalid).toBeVisible();
+    await expect(firstInvalid).toBeFocused();
+    expect(await dialog.locator('[role="alert"]').count()).toBeGreaterThan(1);
   });
 });

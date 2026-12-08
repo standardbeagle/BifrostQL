@@ -396,13 +396,11 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
 
     const labelIdValue = (value?.[labelColumn] as string | number | undefined) ?? editId;
 
-    // Separate fields into types for layout grouping
-    const booleanFields = editColumns.filter(({ column: c }) => isBooleanScalar(c.paramType));
-    const contentFields = editColumns.filter(({ column: c }) => isContentColumn(c));
-    const standardFields = editColumns.filter(({ column: c }) =>
-        !isBooleanScalar(c.paramType) &&
-        !isContentColumn(c)
-    );
+    // One grid in the table's column order: a long-text/content field spans both
+    // columns and a boolean takes a cell like any other field. Grouping by kind
+    // put Price, Stock, Is Active and Category before Name (a SQLite TEXT column
+    // is a content field), so the form read in an order no one designed (R1-15).
+    const fieldKind = (c: Column) => isBooleanScalar(c.paramType) ? 'boolean' as const : isContentColumn(c) ? 'content' as const : 'standard' as const;
 
     return (
         <Dialog open onOpenChange={(open) => { if (!open) requestClose(); }}>
@@ -444,7 +442,12 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                 )}
 
                 {/* Scrollable form body */}
+                {/* noValidate: the field validators (validateFieldValue, the same
+                    rules the server enforces) report under each field on submit,
+                    as Edit does; the browser's own "Please fill out this field"
+                    bubble cut in first on Add and named one field at a time (R1-15). */}
                 <form
+                    noValidate
                     onSubmit={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -453,15 +456,25 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                         // but leaving the promise unhandled raises an
                         // unhandledrejection that can trip a global error handler
                         // and hide the real, already-visible message.
-                        form.handleSubmit().catch(() => { /* surfaced via mutation.error */ });
+                        const formEl = e.currentTarget;
+                        form.handleSubmit()
+                            .then(() => {
+                                // A refused submit puts focus on the first field it
+                                // names, as the browser's own validation did (after
+                                // the render that marks the fields invalid).
+                                if (!form.state.isValid) requestAnimationFrame(() => formEl.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+                            })
+                            .catch(() => { /* surfaced via mutation.error */ });
                     }}
                     className="flex flex-col flex-1 min-h-0"
                 >
                     <div className="flex-1 overflow-y-auto px-5 py-4">
-                        {/* Standard fields — responsive two-column grid */}
-                        {standardFields.length > 0 && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
-                                {standardFields.map(({ column: ec, join, fkRole }: ColumnJoin) => (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+                            {editColumns.map(({ column: ec, join, fkRole }: ColumnJoin) => {
+                                const kind = fieldKind(ec);
+                                if (kind === 'boolean') return <div key={ec.name} className="self-end"><BooleanField column={ec} form={form} isInsert={isInsert} /></div>;
+                                if (kind === 'content') return <div key={ec.name} className="sm:col-span-2"><ContentField column={ec} form={form} isInsert={isInsert} /></div>;
+                                return (
                                     <EditField
                                         key={ec.name}
                                         column={ec}
@@ -471,31 +484,9 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                                         schema={schema}
                                         isInsert={isInsert}
                                     />
-                                ))}
-                            </div>
-                        )}
-
-                        {/* Boolean fields — compact row */}
-                        {booleanFields.length > 0 && (
-                            <div className={standardFields.length > 0 ? "mt-4 pt-4 border-t border-border" : ""}>
-                                <div className="flex flex-wrap gap-x-6 gap-y-2">
-                                    {booleanFields.map(({ column: ec }: ColumnJoin) => (
-                                        <BooleanField key={ec.name} column={ec} form={form} isInsert={isInsert} />
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Content/long-text fields — full width */}
-                        {contentFields.length > 0 && (
-                            <div className={standardFields.length > 0 || booleanFields.length > 0 ? "mt-4 pt-4 border-t border-border" : ""}>
-                                <div className="grid gap-3">
-                                    {contentFields.map(({ column: ec }: ColumnJoin) => (
-                                        <ContentField key={ec.name} column={ec} form={form} isInsert={isInsert} />
-                                    ))}
-                                </div>
-                            </div>
-                        )}
+                                );
+                            })}
+                        </div>
                     </div>
 
                     {/* Footer */}

@@ -1573,10 +1573,9 @@ namespace BifrostQL.AdapterConformance
 
         private static int ProbeLoopbackPort()
         {
-            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
             listener.Start();
-            try { return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port; }
-            finally { listener.Stop(); }
+            return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
         }
 
         // ---- (g) continuation-token integrity (adapters with a paged read) -----

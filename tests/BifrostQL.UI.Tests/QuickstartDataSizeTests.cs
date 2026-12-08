@@ -45,8 +45,8 @@ public sealed class QuickstartDataSizeTests : IAsyncLifetime
     [InlineData("membership-manager")]
     public async Task FullDataset_ForASampleOnlySchema_IsRefusedBeforeAnythingIsCreated(string schema)
     {
-        var response = await _client.PostAsync("/api/database/create-quickstart",
-            new StringContent(JsonSerializer.Serialize(new { schema, dataSize = "full" }), Encoding.UTF8, "application/json"));
+        using var content = new StringContent(JsonSerializer.Serialize(new { schema, dataSize = "full" }), Encoding.UTF8, "application/json");
+        var response = await _client.PostAsync("/api/database/create-quickstart", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString();

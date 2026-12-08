@@ -57,8 +57,8 @@ public sealed class VaultConnectLogForgingTests : IAsyncLifetime
     [Fact]
     public async Task A_name_holding_CRLF_is_logged_escaped_when_the_vault_cannot_be_read()
     {
-        var response = await _client.PostAsync("/api/vault/connect",
-            new StringContent(JsonSerializer.Serialize(new { name = "prod\r\nERROR forged entry" }), Encoding.UTF8, "application/json"));
+        using var content = new StringContent(JsonSerializer.Serialize(new { name = "prod\r\nERROR forged entry" }), Encoding.UTF8, "application/json");
+        var response = await _client.PostAsync("/api/vault/connect", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a vault that cannot be read fails the connect");
         var entry = _app!.Services.GetFakeLogCollector().GetSnapshot()

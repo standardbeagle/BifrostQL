@@ -38,7 +38,7 @@ public sealed class VaultConnectProbeTests : IAsyncLifetime
         DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
 
         // A port nothing listens on: bind one, note it, release it.
-        var probe = new TcpListener(IPAddress.Loopback, 0);
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
         _closedPort = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
@@ -82,8 +82,8 @@ public sealed class VaultConnectProbeTests : IAsyncLifetime
     private async Task<(HttpStatusCode Status, JsonElement Body, TimeSpan Took)> Connect(string name)
     {
         var clock = Stopwatch.StartNew();
-        var response = await _client.PostAsync("/api/vault/connect",
-            new StringContent(JsonSerializer.Serialize(new { name }), Encoding.UTF8, "application/json"));
+        using var content = new StringContent(JsonSerializer.Serialize(new { name }), Encoding.UTF8, "application/json");
+        var response = await _client.PostAsync("/api/vault/connect", content);
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
         return (response.StatusCode, body, clock.Elapsed);
     }

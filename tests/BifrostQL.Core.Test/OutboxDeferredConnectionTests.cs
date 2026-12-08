@@ -85,7 +85,7 @@ public sealed class OutboxDeferredConnectionTests
     public async Task OtherLoaderFailure_StillLogsError()
     {
         // Arrange: any other resolution failure must keep the fail-safe error log.
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         var pathCache = new PathCache<Inputs>();
         pathCache.AddLoader("/graphql", () =>
         {

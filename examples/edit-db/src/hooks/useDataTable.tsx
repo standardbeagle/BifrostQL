@@ -521,6 +521,10 @@ interface UseDataTableResult {
     /** Rewrites only the URL-owned grouping parameter. */
     onGroupingChange: (columnName: string | null) => void;
     onGroupingSumChange: (columnName: string | null) => void;
+    /** Removes the header quick search (the URL `filter` param) alone. */
+    onClearQuickSearch: () => void;
+    /** Removes every column filter and the quick search in one URL write. */
+    onClearAllFilters: () => void;
 }
 
 /**
@@ -729,7 +733,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
 
     // A filter that cannot be turned into a predicate used to be dropped silently:
     // buildQuery emitted the UNFILTERED table, the grid rendered every row, and the
-    // filter UI (chips, "Clear filters") still asserted the filter was applied. A
+    // filter UI (chips, "Clear all") still asserted the filter was applied. A
     // select-all + Delete over that view deletes rows the user believed were
     // filtered out. buildQuery now returns null in that case; report why, so the
     // grid shows the reason instead of a plausible-looking wrong result set.
@@ -867,6 +871,30 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         if (!scopedById) syncFiltersToUrl(newFilters);
     }, [scopedById, syncFiltersToUrl]);
 
+    // Removing the header quick search (its filter chip) rewrites only `filter`.
+    const onClearQuickSearch = useCallback(() => {
+        if (scopedById) return;
+        const params = new URLSearchParams(search);
+        params.delete('filter');
+        setPageIndex(0);
+        const qs = params.toString();
+        navigate(qs ? `?${qs}` : '?');
+    }, [scopedById, search, navigate]);
+
+    // "Clear all" drops the column filters and the quick search in ONE URL
+    // write: two writes from the same `search` would each restore what the
+    // other removed.
+    const onClearAllFilters = useCallback(() => {
+        setColumnFilters([]);
+        setPageIndex(0);
+        if (scopedById) return;
+        const params = new URLSearchParams(search);
+        params.delete('cf');
+        params.delete('filter');
+        const qs = params.toString();
+        navigate(qs ? `?${qs}` : '?');
+    }, [scopedById, search, navigate]);
+
     const onPageIndexChange = useCallback((newPageIndex: number) => {
         setPageIndex(newPageIndex);
     }, []);
@@ -992,5 +1020,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         onPageSizeChange,
         onGroupingChange,
         onGroupingSumChange,
+        onClearQuickSearch,
+        onClearAllFilters,
     };
 }

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useSchema } from './hooks/useSchema';
 import { useColumnNav } from './hooks/useColumnNav';
 import { useEditorConfig } from './hooks/useEditorConfig';
+import { QUICK_SEARCH_INPUT_ATTR } from './hooks/useFilterChipSources';
 import { pickDefaultSearchColumn, quickSearchUrl } from './lib/search-column';
 import { useNavigate, useNavigation, useParams, useSearchParams } from './hooks/usePath';
 import { Table, Column } from './types/schema';
@@ -71,6 +72,14 @@ export function Header() {
         setColumn(pickDefaultSearchColumn(options, configuredSearchColumn, labelColumn));
     }
     const columnLabel = options?.find((o) => o.value === column)?.label ?? 'this column';
+    // The quick search can be removed outside this box (its filter chip, "Clear
+    // all", history): empty the box then, so it never shows a term that no longer
+    // filters anything.
+    const [hadFilter, setHadFilter] = useState(hasFilter);
+    if (hadFilter !== hasFilter) {
+        setHadFilter(hasFilter);
+        if (!hasFilter) setSearchVal("");
+    }
     const filter = () => {
         // An empty box clears the search rather than doing nothing.
         if (!searchVal) {
@@ -201,6 +210,7 @@ export function Header() {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
                         <Input
                             type="search"
+                            {...{ [QUICK_SEARCH_INPUT_ATTR]: '' }}
                             value={searchVal}
                             onChange={(event) => { setSearchVal(event.target.value); setSearchError(null); }}
                             onKeyDown={(e) => e.key === 'Enter' && filter()}

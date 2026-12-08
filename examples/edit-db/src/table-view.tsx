@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useDataTable } from './hooks/useDataTable';
+import { useFilterChipSources } from './hooks/useFilterChipSources';
 import { useDeleteMutation } from './hooks/useDeleteMutation';
 import { useDeltaMutation } from './hooks/useDeltaMutation';
 import { useTableMutation } from './hooks/useTableMutation';
@@ -170,6 +171,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         onPageSizeChange,
         onGroupingChange,
         onGroupingSumChange,
+        onClearQuickSearch,
+        onClearAllFilters,
     } = useDataTable(table, id, filterTable, filterColumn, handleExpandContent, onOpenColumn, WAIT_FOR_PAGE_SIZE);
 
     const handleConfirmDelete = useCallback(async () => {
@@ -596,6 +599,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     const { search: routeSearch } = useSearchParams();
     // A grid scoped by `id` does not read the URL's quick search (useDataTable).
     const quickSearch = id ? '' : routeSearch.get('filter') ?? '';
+    // Chips for the quick search and the drill/link scope; DataTable adds the column filters'.
+    const filterChips = useFilterChipSources({ table, id, filterTable, filterColumn, quickSearch, onClearQuickSearch });
     const handleVisualize = useCallback(() => {
         const filter = chartFilter(columnFilters, table, quickSearch);
         window.dispatchEvent(new CustomEvent('bifrostql:visualize', {
@@ -668,6 +673,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 onCopyRow={copyRowText}
                 rowCeiling={schema.maxQueryRows}
                 onGoToRecord={canGoToRecord ? openGoTo : undefined}
+                filterChips={filterChips}
+                onClearAllFilters={onClearAllFilters}
             />
             <ConfirmDialog
                 open={deleteTarget !== null}

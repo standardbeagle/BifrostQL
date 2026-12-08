@@ -174,6 +174,31 @@ for (const theme of ['dark', 'light'] as const) {
         await expect(page.getByRole('menu')).toHaveCount(0);
       });
 
+      // G-03: the chip row (a labelled list, remove buttons named from the chip
+      // text) and the filter editor a chip opens.
+      test('filter chips and the chip filter editor', async ({ page }) => {
+        await openTable(page, 'posts');
+        const tools = page.getByRole('region', { name: 'Table tools' });
+        await tools.locator('input[type="search"]').fill('1');
+        await tools.locator('input[type="search"]').press('Enter');
+        await page.getByRole('button', { name: 'Title column actions' }).click();
+        await page.getByRole('menuitem', { name: 'Filter' }).press('ArrowRight');
+        await page.getByRole('menu').last().getByPlaceholder('Filter value...').fill('e');
+        await expect(async () => {
+          if (await page.getByRole('menu').count() > 0) await page.keyboard.press('Escape');
+          await expect(page.getByRole('menu')).toHaveCount(0, { timeout: 500 });
+        }).toPass({ timeout: 5_000 });
+        await gridSettled(page);
+        const chips = page.getByRole('list', { name: 'Active filters' });
+        await expect(chips.getByRole('listitem')).toHaveCount(2);
+        await expectNoSeriousViolations(page, 'filter chips');
+        await page.getByRole('button', { name: /^Edit filter: Title contains e$/ }).click();
+        await expect(page.getByRole('dialog', { name: 'Filter Title' })).toBeVisible();
+        await expectNoSeriousViolations(page, 'chip filter editor');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog', { name: 'Filter Title' })).toHaveCount(0);
+      });
+
       test('edit dialog', async ({ page }) => {
         await openTable(page, 'posts');
         const dialog = await openEditRow(page, 0);

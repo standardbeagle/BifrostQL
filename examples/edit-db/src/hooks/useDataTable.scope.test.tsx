@@ -182,3 +182,49 @@ describe('useDataTable page size under the row ceiling', () => {
         expect(result.current.pageSize).toBe(1000);
     });
 });
+
+describe('useDataTable filter chip removal', () => {
+    const cf = serializeColumnFilters([{ id: 'status', value: { operator: '_eq', value: 'open' } }]);
+    const filter = '["status","_contains","op","String"]';
+
+    it('removes the quick search alone, keeping the column filters and other params', async () => {
+        currentQuery = new URLSearchParams({ filter, cf, gb: 'status' }).toString();
+        const { result } = renderHook(() => useDataTable(orders), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalled());
+
+        act(() => result.current.onClearQuickSearch());
+
+        const url = new URLSearchParams(String(navigate.mock.calls.at(-1)?.[0]).slice(1));
+        expect(url.get('filter')).toBeNull();
+        expect(url.get('cf')).toBe(cf);
+        expect(url.get('gb')).toBe('status');
+    });
+
+    it('"Clear all" drops column filters and quick search in one URL write', async () => {
+        currentQuery = new URLSearchParams({ filter, cf, gb: 'status' }).toString();
+        const { result } = renderHook(() => useDataTable(orders), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        navigate.mockClear();
+
+        act(() => result.current.onClearAllFilters());
+
+        // Two writes from the same query string would each restore what the other dropped.
+        expect(navigate).toHaveBeenCalledTimes(1);
+        const url = new URLSearchParams(String(navigate.mock.calls[0][0]).slice(1));
+        expect(url.get('filter')).toBeNull();
+        expect(url.get('cf')).toBeNull();
+        expect(url.get('gb')).toBe('status');
+    });
+
+    it('a drill grid clears its own column filters without touching the URL', async () => {
+        currentQuery = '';
+        const { result } = renderHook(() => useDataTable(orders, '7', 'customers'), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        act(() => result.current.onColumnFiltersChange([{ id: 'status', value: { operator: '_eq', value: 'open' } }]));
+
+        act(() => result.current.onClearAllFilters());
+
+        expect(navigate).not.toHaveBeenCalled();
+        expect(result.current.columnFilters).toEqual([]);
+    });
+});

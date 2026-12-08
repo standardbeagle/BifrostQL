@@ -705,7 +705,7 @@ describe('DataTable inline cell editing', () => {
 // jsdom has no layout, so it cannot see a control clipped past the right edge. These pin
 // the mechanism instead: each toolbar row and both of its groups wrap, and the right-hand
 // group keeps to the right when it drops to its own line. The rows are found from real
-// controls (Refresh rows, Clear filters, Rows per page, First page), not by index.
+// controls (Refresh rows, Rows per page, First page), not by index.
 describe('DataTable toolbars wrap instead of clipping controls', () => {
     function renderFullToolbar() {
         render(
@@ -739,9 +739,10 @@ describe('DataTable toolbars wrap instead of clipping controls', () => {
         renderFullToolbar();
 
         const rightGroup = screen.getByRole('button', { name: 'Refresh rows' }).parentElement;
-        const leftGroup = screen.getByRole('button', { name: /Clear filters/ }).parentElement;
         const row = rightGroup!.parentElement;
-        expect(leftGroup!.parentElement).toBe(row);
+        // The left group (row selection actions) is the row's other child.
+        const leftGroup = row!.firstElementChild;
+        expect(leftGroup).not.toBe(rightGroup);
         // The right group is the one holding the controls that were clipped.
         expect(rightGroup).toContainElement(screen.getByRole('switch'));
         expect(rightGroup).toContainElement(screen.getByRole('button', { name: 'Visualize' }));

@@ -42,7 +42,6 @@ import {
     ChevronsLeft,
     ChevronsRight,
     Columns3,
-    FilterX,
     LocateFixed,
     PanelRight,
     RefreshCw,
@@ -53,6 +52,7 @@ import {
 import { RowActions } from './row-actions';
 import { PageJump } from './page-jump';
 import { pageSizesUnderCeiling } from '@bifrostql/react';
+import { FilterChipRow, type FilterChip } from './filter-chips';
 import { ExportButton } from './export-button';
 import type { ExportRunner } from '@/lib/export';
 import { rowIdOf, pkFilterFor, type PkFilter } from '@/lib/row-id';
@@ -208,6 +208,13 @@ interface DataTableProps<TData extends RowData> {
     rowCeiling?: number;
     /** Opens "Go to record" (also Ctrl+G); renders the toolbar button when supplied. */
     onGoToRecord?: () => void;
+    /**
+     * Chips for filters the grid does not hold as column filters (the quick
+     * search, a drill or link scope), shown after the column-filter chips.
+     */
+    filterChips?: readonly FilterChip[];
+    /** "Clear all" in one step (column filters and quick search together); defaults to clearing the column filters. */
+    onClearAllFilters?: () => void;
 }
 
 /** Page sizes offered, before the server's row ceiling trims them (G-08). */
@@ -302,6 +309,8 @@ export function DataTable<TData extends RowData>({
     onCopyRow,
     rowCeiling,
     onGoToRecord,
+    filterChips,
+    onClearAllFilters,
 }: DataTableProps<TData>) {
     const {
         hoveredRow,
@@ -321,6 +330,11 @@ export function DataTable<TData extends RowData>({
     const { columnSizing, setColumnSizing } = useColumnSizingPersistence(tableName);
     const scrollRef = useRef<HTMLDivElement>(null);
     const { fitMode, setFitMode, computeFitSize } = useFitMode(scrollRef, onPageSizeChange);
+    // Focus lands on the grid's one Tab stop (its active cell) when the last filter chip goes.
+    const focusGrid = useCallback(() => {
+        const gridEl = scrollRef.current?.querySelector<HTMLElement>('table[role="grid"]');
+        (gridEl?.querySelector<HTMLElement>('[tabindex="0"]') ?? gridEl)?.focus();
+    }, []);
 
     const handleAutoSizeColumn = useCallback((columnId: string) => {
         const container = scrollRef.current;
@@ -577,17 +591,6 @@ export function DataTable<TData extends RowData>({
                     <span role="status" aria-live="polite" data-testid="grid-notice" className="text-xs text-muted-foreground">
                         {notice && <span key={notice.id}>{notice.text}</span>}
                     </span>
-                    {columnFilters.length > 0 && (
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => table.resetColumnFilters()}
-                            title="Clear all column filters"
-                        >
-                            <FilterX className="size-3.5" />
-                            Clear filters
-                        </Button>
-                    )}
                     {selectedCount > 0 && (onDeleteSelected || onBulkEditSelected) && (
                         <>
                             <span className="text-xs text-muted-foreground">
@@ -753,6 +756,18 @@ export function DataTable<TData extends RowData>({
                 </DropdownMenu>
                 </div>
             </div>
+            <FilterChipRow<TData>
+                columnFilters={columnFilters}
+                getColumn={(id) => table.getAllLeafColumns().find((c) => c.id === id)}
+                onColumnFiltersChange={onColumnFiltersChange}
+                extraChips={filterChips}
+                onClearAll={onClearAllFilters}
+                totalRows={totalRows}
+                rows={data}
+                busy={fetching || !!loading}
+                focusGrid={focusGrid}
+                announce={announce}
+            />
             {grouping ? <>
                 <GroupedGridSummary
                     label={grouping.column.label}

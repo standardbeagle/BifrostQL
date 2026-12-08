@@ -4,6 +4,8 @@ import '@xyflow/react/dist/style.css';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 import { humanizeTableName } from '@bifrostql/react';
 import type { ErdSchemaTable, ErdTable as Table } from './types';
+import { useResolvedTheme } from '../hooks/useTheme';
+import type { ResolvedTheme } from '../lib/theme';
 import { layoutErd, mapSchemaToErd, neighborhood, schemaName, type ErdEdge, type ErdGraph } from './model';
 
 export const GET_ERD_SCHEMA = `query ErdSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys isEditable metadata { key value } columns { dbName graphQlName paramType dbType isPrimaryKey isIdentity isNullable isReadOnly metadata { key value } } multiJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } singleJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } manyToManyJoins { name targetTable junctionTable junctionTargetField sourceColumnNames junctionSourceColumnNames junctionTargetColumnNames targetColumnNames hasPayload } } }`;
@@ -91,13 +93,27 @@ const escapeXml = (text: string) => text.replace(/[<>&"']/g, (c) => ({ '<': '&lt
 /** What the exporter needs from a placed node: React Flow's measured size wins over the layout box. */
 export interface ErdExportNode { id: string; position: { x: number; y: number }; measured?: { width?: number; height?: number }; data: Table; }
 
+/** The colours of an exported diagram. */
+export interface ErdExportPalette { background: string; card: string; cardBorder: string; edge: string; title: string; key: string; }
+
+/**
+ * Export palettes, one per theme. The exported image is a standalone file read
+ * outside the app (a document, a slide), so it carries literal colours rather
+ * than the app's CSS tokens; each pair keeps the title and key text above
+ * WCAG AA on its card. The export follows the theme on screen.
+ */
+export const ERD_EXPORT_PALETTES: Record<ResolvedTheme, ErdExportPalette> = {
+  light: { background: '#ffffff', card: '#ffffff', cardBorder: '#94a3b8', edge: '#64748b', title: '#0f172a', key: '#475569' },
+  dark: { background: '#0f172a', card: '#1e293b', cardBorder: '#475569', edge: '#94a3b8', title: '#f8fafc', key: '#b4c0d2' },
+};
+
 /**
  * A self-contained SVG of the diagram: the relationship paths React Flow drew
  * (flow coordinates) plus a box per table with its name and key. React Flow's
  * own edge layer is an SVG but the table cards are HTML, so serializing that
  * layer alone exports lines with no tables.
  */
-export function buildErdExportSvg(nodes: readonly ErdExportNode[], edgePaths: readonly string[]): string {
+export function buildErdExportSvg(nodes: readonly ErdExportNode[], edgePaths: readonly string[], palette: ErdExportPalette = ERD_EXPORT_PALETTES.light): string {
   const boxes = nodes.map((node) => ({ node, w: node.measured?.width ?? NODE_WIDTH, h: node.measured?.height ?? NODE_HEIGHT }));
   const minX = Math.min(0, ...boxes.map((b) => b.node.position.x)) - EXPORT_PADDING;
   const minY = Math.min(0, ...boxes.map((b) => b.node.position.y)) - EXPORT_PADDING;
@@ -105,14 +121,14 @@ export function buildErdExportSvg(nodes: readonly ErdExportNode[], edgePaths: re
   const maxY = Math.max(0, ...boxes.map((b) => b.node.position.y + b.h)) + EXPORT_PADDING;
   const width = Math.ceil(maxX - minX);
   const height = Math.ceil(maxY - minY);
-  const paths = edgePaths.map((d) => `<path d="${escapeXml(d)}" fill="none" stroke="#64748b" stroke-width="1.5"/>`).join('');
+  const paths = edgePaths.map((d) => `<path d="${escapeXml(d)}" fill="none" stroke="${palette.edge}" stroke-width="1.5"/>`).join('');
   const cards = boxes.map(({ node, w, h }) => {
     const { x, y } = node.position;
     const title = escapeXml(node.data.label || node.data.name);
     const pk = escapeXml(`PK ${node.data.primaryKeys.join(', ') || '—'}`);
-    return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="#ffffff" stroke="#94a3b8"/><text x="${x + 10}" y="${y + 24}" font-family="sans-serif" font-size="14" font-weight="600" fill="#0f172a">${title}</text><text x="${x + 10}" y="${y + 46}" font-family="sans-serif" font-size="12" fill="#475569">${pk}</text></g>`;
+    return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${palette.card}" stroke="${palette.cardBorder}"/><text x="${x + 10}" y="${y + 24}" font-family="sans-serif" font-size="14" font-weight="600" fill="${palette.title}">${title}</text><text x="${x + 10}" y="${y + 46}" font-family="sans-serif" font-size="12" fill="${palette.key}">${pk}</text></g>`;
   }).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}"><rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="#ffffff"/>${paths}${cards}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}"><rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${palette.background}"/>${paths}${cards}</svg>`;
 }
 
 export interface ErdPaneProps {
@@ -127,6 +143,7 @@ export interface ErdPaneProps {
 }
 export function ErdPane({ fetcher, onOpenTable, initialFilter, onInitialFilterConsumed }: ErdPaneProps) {
   const [graph, setGraph] = useState<ErdGraph>({ nodes: [], edges: [] });
+  const theme = useResolvedTheme();
   const [filter, setFilter] = useState('');
   const [hops, setHops] = useState(1);
   const [cluster, setCluster] = useState('');
@@ -145,7 +162,7 @@ export function ErdPane({ fetcher, onOpenTable, initialFilter, onInitialFilterCo
   const display = useMemo(() => filter ? neighborhood(clustered, filter, hops) : clustered, [clustered, filter, hops]);
   const nodes = useMemo(() => display.nodes.map((node) => ({ ...node, data: { table: node.data, onOpenTable } })), [display.nodes, onOpenTable]);
   const edges = useMemo(() => display.edges.map((edge) => ({ ...edge, type: 'relationship' })), [display.edges]);
-  const exportPng = async () => { const edgePaths = [...document.querySelectorAll('.erd-canvas .react-flow__edge-path')].map((path) => path.getAttribute('d') ?? '').filter(Boolean); const blob = new Blob([buildErdExportSvg(display.nodes, edgePaths)], { type: 'image/svg+xml' }); const image = new Image(); image.onload = () => { const canvas = document.createElement('canvas'); canvas.width = image.width || 1200; canvas.height = image.height || 800; canvas.getContext('2d')?.drawImage(image, 0, 0); const link = document.createElement('a'); link.download = 'bifrostql-erd.png'; link.href = canvas.toDataURL('image/png'); link.click(); }; image.src = URL.createObjectURL(blob); };
+  const exportPng = async () => { const edgePaths = [...document.querySelectorAll('.erd-canvas .react-flow__edge-path')].map((path) => path.getAttribute('d') ?? '').filter(Boolean); const blob = new Blob([buildErdExportSvg(display.nodes, edgePaths, ERD_EXPORT_PALETTES[theme])], { type: 'image/svg+xml' }); const image = new Image(); image.onload = () => { const canvas = document.createElement('canvas'); canvas.width = image.width || 1200; canvas.height = image.height || 800; canvas.getContext('2d')?.drawImage(image, 0, 0); const link = document.createElement('a'); link.download = 'bifrostql-erd.png'; link.href = canvas.toDataURL('image/png'); link.click(); }; image.src = URL.createObjectURL(blob); };
   if (error) return <div role="alert">Could not load diagram: {error}</div>;
-  return <section className="erd-pane"><div className="erd-toolbar"><label>Table <select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All tables</option>{graph.nodes.map((node) => <option key={node.id} value={node.id}>{node.data.label || node.id}</option>)}</select></label><label>N-hop <input aria-label="N-hop neighbors" type="number" min="1" max="10" value={hops} onChange={(event) => setHops(Number(event.target.value))} /></label>{graph.nodes.length > 100 && <label>Schema cluster <select value={cluster} onChange={(event) => setCluster(event.target.value)}><option value="">All schemas</option>{schemaNames.map((name) => <option key={name}>{name}</option>)}</select></label>}<button type="button" onClick={() => void exportPng()}>Export PNG</button></div><div className="erd-canvas"><ReactFlow nodes={nodes} edges={edges} nodeTypes={{ table: TableNode }} edgeTypes={edgeTypes} forceColorMode="dark" fitView><MiniMap /><Controls /><Background /></ReactFlow></div></section>;
+  return <section className="erd-pane"><div className="erd-toolbar"><label>Table <select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All tables</option>{graph.nodes.map((node) => <option key={node.id} value={node.id}>{node.data.label || node.id}</option>)}</select></label><label>N-hop <input aria-label="N-hop neighbors" type="number" min="1" max="10" value={hops} onChange={(event) => setHops(Number(event.target.value))} /></label>{graph.nodes.length > 100 && <label>Schema cluster <select value={cluster} onChange={(event) => setCluster(event.target.value)}><option value="">All schemas</option>{schemaNames.map((name) => <option key={name}>{name}</option>)}</select></label>}<button type="button" onClick={() => void exportPng()}>Export PNG</button></div><div className="erd-canvas"><ReactFlow nodes={nodes} edges={edges} nodeTypes={{ table: TableNode }} edgeTypes={edgeTypes} forceColorMode={theme} fitView><MiniMap /><Controls /><Background /></ReactFlow></div></section>;
 }

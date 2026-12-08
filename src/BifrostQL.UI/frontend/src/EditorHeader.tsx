@@ -1,4 +1,5 @@
 import { ProfileDropdown } from './profiles/ProfileDropdown';
+import { ThemeSwitch } from './ThemeSwitch';
 import type { ApiProfile } from './profiles/types';
 import type { ConnectionInfo } from './connection';
 import type { TransportMode } from './lib/transport';
@@ -27,8 +28,8 @@ interface EditorHeaderProps {
 /**
  * The editor view's top bar: brand, active connection name, API-profile picker,
  * GraphQL transport toggle (HTTP/JSON vs binary WebSocket, with a live
- * connection badge), the optional editor-pane switch (desktop-only), and the
- * About/Disconnect actions.
+ * connection badge), the theme switch (System/Light/Dark), the optional
+ * editor-pane switch (desktop-only), and the About/Disconnect actions.
  */
 export function EditorHeader({
   connectionInfo,
@@ -97,6 +98,7 @@ export function EditorHeader({
             {transportMode === 'binary' ? 'Binary' : 'HTTP'}
           </button>
         </div>
+        <ThemeSwitch />
         <button className="bifrost-disconnect-button" onClick={onShowAbout}>
           About
         </button>

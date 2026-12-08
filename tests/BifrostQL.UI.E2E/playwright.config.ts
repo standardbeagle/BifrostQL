@@ -38,6 +38,10 @@ export default defineConfig({
   globalTeardown: './global-teardown.ts',
   use: {
     baseURL: getBaseURL(),
+    // The app's theme defaults to the OS setting, and Playwright's default OS
+    // is light. Dark keeps every spec on the theme it was written against;
+    // a11y.spec.ts and theme.spec.ts choose their own.
+    colorScheme: 'dark',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },

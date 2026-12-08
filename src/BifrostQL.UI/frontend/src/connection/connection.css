@@ -47,54 +47,8 @@
 }
 
 :root {
-  /* ── Prismatic Accent ─── the Bifrost bridge colors */
-  --bifrost-start: #ff6b6b;
-  --bifrost-mid: #ffd93d;
-  --bifrost-end: #6bcb77;
-  --bifrost-blue: #4d96ff;
-  --bifrost-violet: #9b5de5;
-  --bifrost-gradient: linear-gradient(
-    135deg,
-    var(--bifrost-start) 0%,
-    var(--bifrost-mid) 25%,
-    var(--bifrost-end) 50%,
-    var(--bifrost-blue) 75%,
-    var(--bifrost-violet) 100%
-  );
-  --bifrost-glow: linear-gradient(
-    135deg,
-    rgba(255, 107, 107, 0.15) 0%,
-    rgba(255, 217, 61, 0.08) 25%,
-    rgba(107, 203, 119, 0.08) 50%,
-    rgba(77, 150, 255, 0.12) 75%,
-    rgba(155, 93, 229, 0.15) 100%
-  );
-
-  /* ── Deep space backgrounds ── */
-  --void: #0a0c10;
-  --void-surface: #12151c;
-  --void-elevated: #1a1e28;
-  --void-highlight: #242a38;
-  --void-border: #2a3040;
-  --void-border-hover: #3a4258;
-
-  /* ── Text hierarchy ── */
-  --text-bright: #edf0f7;
-  --text-primary: #c4cad8;
-  /* Muted text reaches WCAG AA (4.5:1) up to --void-highlight; the former
-     #5c6478 was 3.3:1 on the bare void. */
-  --text-secondary: #a3abbd;
-  --text-muted: #8891a5;
-
-  /* ── Functional accents ── */
-  --accent-action: #4d96ff;
-  /* Filled buttons with white text: #4d96ff under white is 2.9:1, below
-     WCAG AA's 4.5:1. --accent-action stays the text/border accent. */
-  --accent-action-fill: #2563eb;
-  --accent-action-fill-hover: #1d4ed8;
-  --accent-success: #6bcb77;
-  --accent-warning: #ffd93d;
-  --accent-danger: #ff6b6b;
+  /* Colours live in app.css's palette (dark and light); this block holds the
+     theme-independent scales only. */
 
   /* ── Spacing ── */
   --sp-1: 0.25rem;
@@ -119,11 +73,6 @@
   --dur-fast: 120ms;
   --dur-normal: 200ms;
   --dur-slow: 350ms;
-
-  /* ── Shadows ── */
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
-  --shadow-card-hover: 0 8px 32px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
-  --shadow-glow: 0 0 30px rgba(77, 150, 255, 0.15);
 }
 
 /* ── Reduced Motion ── */
@@ -176,8 +125,8 @@ input[type="checkbox"]:focus-visible {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+    linear-gradient(var(--texture-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--texture-line) 1px, transparent 1px);
   background-size: 48px 48px;
   mask-image: radial-gradient(ellipse 80% 60% at 50% 40%, black 20%, transparent 100%);
   pointer-events: none;
@@ -222,10 +171,10 @@ input[type="checkbox"]:focus-visible {
   font-family: 'JetBrains Mono', monospace;
   font-size: 1.375rem;
   font-weight: 700;
-  color: var(--void);
+  color: var(--text-on-brand);
   letter-spacing: -0.02em;
   position: relative;
-  box-shadow: 0 4px 20px rgba(77, 150, 255, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+  box-shadow: 0 4px 20px color-mix(in srgb, var(--accent-action) 25%, transparent), 0 0 0 1px color-mix(in srgb, var(--text-on-fill) 10%, transparent) inset;
 }
 
 .welcome-title {
@@ -312,7 +261,7 @@ input[type="checkbox"]:focus-visible {
 /* ── Hero Card — the "Try It Now" bridge ── */
 
 .welcome-card--hero {
-  border-color: rgba(77, 150, 255, 0.2);
+  border-color: color-mix(in srgb, var(--accent-action) 20%, transparent);
   background:
     var(--bifrost-glow),
     var(--void-surface);
@@ -325,10 +274,10 @@ input[type="checkbox"]:focus-visible {
 
 .welcome-card--hero:hover,
 .welcome-card--hero.welcome-card--hover {
-  border-color: rgba(77, 150, 255, 0.4);
+  border-color: color-mix(in srgb, var(--accent-action) 40%, transparent);
   box-shadow:
     var(--shadow-card-hover),
-    0 0 40px rgba(77, 150, 255, 0.08);
+    0 0 40px color-mix(in srgb, var(--accent-action) 8%, transparent);
 }
 
 .welcome-card--hero:hover::before,
@@ -420,7 +369,7 @@ input[type="checkbox"]:focus-visible {
 
 .welcome-card__button--primary {
   background: var(--accent-action-fill);
-  color: white;
+  color: var(--text-on-fill);
 }
 
 .welcome-card:hover .welcome-card__button {
@@ -578,7 +527,7 @@ input[type="checkbox"]:focus-visible {
 
 .welcome-recent__delete:hover {
   color: var(--accent-danger);
-  background: rgba(255, 107, 107, 0.1);
+  background: var(--status-danger-surface);
 }
 
 /* ── Vault servers section ── */
@@ -597,15 +546,15 @@ input[type="checkbox"]:focus-visible {
   padding: 1px 5px;
   border-radius: 3px;
   margin-left: 6px;
-  background: rgba(139, 92, 246, 0.15);
-  color: var(--bifrost-violet);
+  background: color-mix(in srgb, var(--accent-violet) 15%, transparent);
+  color: var(--accent-violet);
   vertical-align: middle;
   letter-spacing: 0.03em;
 }
 
 .welcome-vault__badge--env {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
+  background: color-mix(in srgb, var(--accent-success) 15%, transparent);
+  color: var(--status-success-text);
 }
 
 .welcome-vault__tags {
@@ -752,7 +701,7 @@ input[type="checkbox"]:focus-visible {
 
 .provider-card:hover .provider-card__icon {
   background: var(--bifrost-gradient);
-  color: var(--void);
+  color: var(--text-on-brand);
   border-color: transparent;
 }
 
@@ -817,7 +766,7 @@ input[type="checkbox"]:focus-visible {
   font-family: 'JetBrains Mono', monospace;
   font-size: 1rem;
   font-weight: 700;
-  color: var(--void);
+  color: var(--text-on-brand);
   background: var(--bifrost-gradient);
   border-radius: var(--r-md);
   flex-shrink: 0;
@@ -875,7 +824,7 @@ input[type="checkbox"]:focus-visible {
 .conn-form__select:focus,
 .conn-form__textarea:focus {
   border-color: var(--accent-action);
-  box-shadow: 0 0 0 3px rgba(77, 150, 255, 0.1);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-action) 10%, transparent);
 }
 
 .conn-form__input--error {
@@ -958,21 +907,21 @@ input[type="checkbox"]:focus-visible {
 }
 
 .conn-form__alert--success {
-  background: rgba(107, 203, 119, 0.08);
-  color: var(--accent-success);
-  border: 1px solid rgba(107, 203, 119, 0.2);
+  background: color-mix(in srgb, var(--accent-success) 8%, transparent);
+  color: var(--status-success-text);
+  border: 1px solid color-mix(in srgb, var(--accent-success) 20%, transparent);
 }
 
 .conn-form__alert--info {
-  background: rgba(96, 165, 250, 0.08);
-  color: var(--text-secondary, #94a3b8);
-  border: 1px solid rgba(96, 165, 250, 0.2);
+  background: color-mix(in srgb, var(--accent-action) 8%, transparent);
+  color: var(--text-secondary);
+  border: 1px solid color-mix(in srgb, var(--accent-action) 20%, transparent);
 }
 
 .conn-form__alert--error {
-  background: rgba(255, 107, 107, 0.08);
-  color: var(--accent-danger);
-  border: 1px solid rgba(255, 107, 107, 0.2);
+  background: var(--status-danger-surface);
+  color: var(--status-danger-text);
+  border: 1px solid var(--status-danger-border);
 }
 
 /* Buttons */
@@ -1006,12 +955,12 @@ input[type="checkbox"]:focus-visible {
 
 .conn-form__btn--primary {
   background: var(--accent-action-fill);
-  color: white;
+  color: var(--text-on-fill);
 }
 
 .conn-form__btn--primary:hover:not(:disabled) {
   background: var(--accent-action-fill-hover);
-  box-shadow: 0 4px 16px rgba(77, 150, 255, 0.25);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent-action) 25%, transparent);
 }
 
 .conn-form__btn--secondary {
@@ -1050,7 +999,7 @@ input[type="checkbox"]:focus-visible {
 }
 
 .conn-form__btn--icon:hover:not(:disabled) {
-  background: var(--void-border-hover, #3a3a4a);
+  background: var(--void-elevated);
   border-color: var(--void-border-hover);
 }
 
@@ -1062,7 +1011,7 @@ input[type="checkbox"]:focus-visible {
 .conn-form__link-btn {
   background: none;
   border: none;
-  color: var(--prismatic-blue, #4a90d9);
+  color: var(--accent-action-text);
   cursor: pointer;
   font-size: 0.85rem;
   padding: 0.25rem 0;
@@ -1070,17 +1019,17 @@ input[type="checkbox"]:focus-visible {
 }
 
 .conn-form__link-btn:hover {
-  color: var(--prismatic-cyan, #6dd5ed);
+  color: var(--accent-action-text);
 }
 
 /* ── SSH Tunnel Section ── */
 
 .conn-form__ssh-section {
-  border: 1px solid var(--void-border, #2a2a3a);
+  border: 1px solid var(--void-border);
   border-radius: var(--radius-md, 6px);
   padding: var(--sp-4, 1rem);
   margin: var(--sp-3, 0.75rem) 0;
-  background: rgba(255, 255, 255, 0.02);
+  background: color-mix(in srgb, var(--text-bright) 2%, transparent);
 }
 
 .conn-form__ssh-fields {
@@ -1104,7 +1053,7 @@ input[type="checkbox"]:focus-visible {
   flex-direction: column;
   gap: var(--sp-3, 0.75rem);
   padding-top: var(--sp-3, 0.75rem);
-  border-top: 1px solid var(--void-border, #2a2a3a);
+  border-top: 1px solid var(--void-border);
 }
 
 @keyframes conn-spin {
@@ -1236,7 +1185,7 @@ input[type="checkbox"]:focus-visible {
 .quickstart-card--selected {
   border-color: var(--accent-action);
   background:
-    linear-gradient(135deg, rgba(77, 150, 255, 0.06) 0%, rgba(155, 93, 229, 0.04) 100%),
+    linear-gradient(135deg, color-mix(in srgb, var(--bifrost-gradient-start) 6%, transparent) 0%, color-mix(in srgb, var(--bifrost-gradient-end) 4%, transparent) 100%),
     var(--void-surface);
   box-shadow: 0 0 0 1px var(--accent-action), var(--shadow-glow);
 }
@@ -1258,7 +1207,7 @@ input[type="checkbox"]:focus-visible {
   padding: 0 var(--sp-2);
   border-radius: var(--r-sm);
   background: var(--accent-action-fill);
-  color: var(--text-bright);
+  color: var(--text-on-fill);
   font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.6;
@@ -1372,14 +1321,14 @@ input[type="checkbox"]:focus-visible {
   border-radius: var(--r-md);
   cursor: pointer;
   background: var(--accent-action-fill);
-  color: white;
+  color: var(--text-on-fill);
   letter-spacing: -0.01em;
   transition: all var(--dur-normal) var(--ease-out-expo);
 }
 
 .quickstart__launch-btn:hover:not(:disabled) {
   background: var(--accent-action-fill-hover);
-  box-shadow: 0 4px 20px rgba(77, 150, 255, 0.3);
+  box-shadow: 0 4px 20px color-mix(in srgb, var(--accent-action) 30%, transparent);
 }
 
 .quickstart__launch-btn:disabled {

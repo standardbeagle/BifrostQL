@@ -9,6 +9,7 @@ import { tags } from '@lezer/highlight';
 import { BridgeError } from './lib/native-bridge';
 import { execSql, isSqlBridgeAvailable, type SqlResult } from './lib/sql-bridge';
 import { usePanelSize } from './hooks/usePanelSize';
+import { useResolvedTheme } from './hooks/useTheme';
 import { getBuilderSchema, type BuilderSchema } from './lib/builder-bridge';
 import { createSqlLanguageSupport } from './lib/sql-completion';
 import { dialectForProvider } from './lib/sql-dialect';
@@ -43,50 +44,53 @@ interface SqlConsoleProps {
   provider?: Provider;
 }
 
-// Dark theme mapped onto the shell's Norse-Industrial tokens so the editor matches the
-// surrounding chrome rather than shipping CodeMirror's default light look.
-const sqlEditorTheme = EditorView.theme(
-  {
-    '&': {
-      color: 'var(--text-primary)',
-      backgroundColor: 'var(--void-surface)',
-      fontSize: '13px',
-      height: '100%',
-      borderRadius: '6px',
-      border: '1px solid var(--void-border)',
-    },
-    '.cm-content': {
-      fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-      caretColor: 'var(--text-bright)',
-    },
-    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text-bright)' },
-    '.cm-gutters': {
-      backgroundColor: 'var(--void)',
-      color: 'var(--text-muted)',
-      border: 'none',
-    },
-    '.cm-activeLine': { backgroundColor: 'var(--void-highlight)' },
-    '.cm-activeLineGutter': { backgroundColor: 'var(--void-highlight)' },
-    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
-      { backgroundColor: 'var(--void-elevated)' },
-    '.cm-tooltip': {
-      backgroundColor: 'var(--void-elevated)',
-      border: '1px solid var(--void-border)',
-      color: 'var(--text-primary)',
-    },
-    '.cm-tooltip-autocomplete ul li[aria-selected]': {
-      backgroundColor: 'var(--accent-action)',
-      color: 'var(--text-bright)',
-    },
+// The editor's look mapped onto the shell's palette tokens, so it follows the light
+// or dark theme with the surrounding chrome. Every colour is a var(--token); only
+// CodeMirror's `dark` flag (which picks its built-in defaults for anything not
+// styled here) has to be told which theme is on screen, so there is one per theme.
+const sqlEditorStyles = {
+  '&': {
+    color: 'var(--text-primary)',
+    backgroundColor: 'var(--void-surface)',
+    fontSize: '13px',
+    height: '100%',
+    borderRadius: '6px',
+    border: '1px solid var(--void-border)',
   },
-  { dark: true },
-);
+  '.cm-content': {
+    fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+    caretColor: 'var(--text-bright)',
+  },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text-bright)' },
+  '.cm-gutters': {
+    backgroundColor: 'var(--void)',
+    color: 'var(--text-muted)',
+    border: 'none',
+  },
+  '.cm-activeLine': { backgroundColor: 'var(--void-highlight)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--void-highlight)' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
+    { backgroundColor: 'var(--void-elevated)' },
+  '.cm-tooltip': {
+    backgroundColor: 'var(--void-elevated)',
+    border: '1px solid var(--void-border)',
+    color: 'var(--text-primary)',
+  },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': {
+    backgroundColor: 'var(--accent-action-fill)',
+    color: 'var(--text-on-fill)',
+  },
+};
+export const sqlEditorThemes = {
+  dark: EditorView.theme(sqlEditorStyles, { dark: true }),
+  light: EditorView.theme(sqlEditorStyles, { dark: false }),
+} as const;
 
 /**
- * Token colours for the dark editor. Without one, basicSetup falls back to
+ * Token colours for the editor. Without one, basicSetup falls back to
  * CodeMirror's default style, drawn for a light page: keywords 1.49:1, numbers
- * 2.10:1, comments 2.22:1 on the editor surface (UI-036). Each --syntax-*
- * token (app.css) is at least 4.5:1 on --void-surface. `tags` must be the same
+ * 2.10:1, comments 2.22:1 on the dark editor surface (UI-036). Each --syntax-*
+ * token (app.css) is at least 4.5:1 on --void-surface in both themes. `tags` must be the same
  * @lezer/highlight instance lang-sql tags its tokens with (the lockfile pins
  * both to one version), or no rule matches.
  */
@@ -106,6 +110,7 @@ const sqlEditorLabel = EditorView.contentAttributes.of({ 'aria-label': 'SQL edit
 export function SqlConsole({ provider }: SqlConsoleProps) {
   // SQLite is the neutral parsing default until the connection provider is known.
   const activeProvider: Provider = provider ?? 'sqlite';
+  const theme = useResolvedTheme();
   const editorHeight = usePanelSize({ key: 'sql-editor-height', initial: 240, min: 140, max: 700, axis: 'y' });
   const bridgeAvailable = isSqlBridgeAvailable();
 
@@ -204,8 +209,8 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         },
       ]),
     );
-    return [language, sqlEditorTheme, syntaxHighlighting(sqlHighlightStyle), sqlEditorLabel, runKeymap, EditorView.lineWrapping];
-  }, [activeProvider, schema]);
+    return [language, sqlEditorThemes[theme], syntaxHighlighting(sqlHighlightStyle), sqlEditorLabel, runKeymap, EditorView.lineWrapping];
+  }, [activeProvider, schema, theme]);
 
   if (!bridgeAvailable) {
     return (

@@ -1,24 +1,24 @@
 .erd-pane { display:flex; flex:1; min-height:0; flex-direction:column; }
-.erd-toolbar { display:flex; gap:12px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--void-border, #334155); }
+.erd-toolbar { display:flex; gap:12px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--void-border); }
 .erd-toolbar label { display:flex; gap:4px; align-items:center; font-size:13px; }
 .erd-toolbar select,.erd-toolbar input { max-width:180px; }
 .erd-canvas { flex:1; min-height:400px; }
-/* Theme tokens, not a white card: the app is dark, and #fff nodes on the dark
-   canvas glared (UI-038). Both buttons are reset to blocks, one under the
+/* Theme tokens, not a white card: #fff nodes on the dark canvas glared
+   (UI-038), and the tokens follow the light theme too. Both buttons are reset to blocks, one under the
    other: as inline default buttons "Columns" ran into the key text. */
-.erd-table-node { min-width:200px; text-align:left; border:1px solid var(--void-border-hover, #475569); border-radius:6px; background:var(--void-surface, #1e293b); padding:8px 10px; color:var(--text-primary, #e2e8f0); box-shadow:0 2px 8px rgba(0,0,0,.35); }
+.erd-table-node { min-width:200px; text-align:left; border:1px solid var(--void-border-hover); border-radius:6px; background:var(--void-surface); padding:8px 10px; color:var(--text-primary); box-shadow:var(--shadow-popover); }
 .erd-table-node button { display:block; width:100%; text-align:left; background:none; border:0; padding:0; margin:0; font:inherit; color:inherit; cursor:pointer; }
-.erd-table-node button:focus-visible { outline:2px solid var(--accent-action, #3b82f6); outline-offset:2px; border-radius:3px; }
-.erd-table-node strong { display:block; color:var(--text-bright, #f8fafc); font-size:14px; }
-.erd-pk { display:block; color:var(--text-secondary, #94a3b8); font-size:11px; margin-top:3px; }
-.erd-table-node .erd-table-node__columns { margin-top:6px; font-size:12px; color:#93c5fd; }
-.erd-table-node ul { margin:6px 0 0; padding-left:18px; font-size:12px; color:var(--text-secondary, #94a3b8); }
-.erd-edge-label { position:absolute; pointer-events:none; background:var(--void, #0f172a); color:var(--text-primary, #e2e8f0); border:1px solid var(--void-border-hover, #475569); border-radius:4px; padding:2px 6px; font-size:11px; white-space:nowrap; }
-/* Border and shadow are not decoration: the canvas is the same dark shade as the
-   tooltip fill, so without them the label reads as bare floating text. */
-.erd-edge-tooltip { position:absolute; pointer-events:none; background:#0f172a; color:#fff; border:1px solid #94a3b8; border-radius:4px; padding:4px 7px; font-size:12px; white-space:nowrap; box-shadow:0 2px 6px rgba(15,23,42,0.45); }
+.erd-table-node button:focus-visible { outline:2px solid var(--accent-action); outline-offset:2px; border-radius:3px; }
+.erd-table-node strong { display:block; color:var(--text-bright); font-size:14px; }
+.erd-pk { display:block; color:var(--text-secondary); font-size:11px; margin-top:3px; }
+.erd-table-node .erd-table-node__columns { margin-top:6px; font-size:12px; color:var(--accent-action-text); }
+.erd-table-node ul { margin:6px 0 0; padding-left:18px; font-size:12px; color:var(--text-secondary); }
+.erd-edge-label { position:absolute; pointer-events:none; background:var(--void); color:var(--text-primary); border:1px solid var(--void-border-hover); border-radius:4px; padding:2px 6px; font-size:11px; white-space:nowrap; }
+/* Border and shadow are not decoration: the canvas is close to the tooltip
+   fill in both themes, so without them the label reads as bare floating text. */
+.erd-edge-tooltip { position:absolute; pointer-events:none; background:var(--void-surface); color:var(--text-bright); border:1px solid var(--void-border-hover); border-radius:4px; padding:4px 7px; font-size:12px; white-space:nowrap; box-shadow:var(--shadow-popover); }
 /* React Flow's attribution link is #999 on a translucent grey (axe
    color-contrast, serious, on the ER diagram): an opaque surface and the
-   secondary text token keep it above 4.5:1 on the dark canvas. */
-.erd-canvas .react-flow__attribution { background:var(--void-surface, #1e293b); }
-.erd-canvas .react-flow__attribution a { color:var(--text-secondary, #b4c0d2); }
+   secondary text token keep it above 4.5:1 in both themes. */
+.erd-canvas .react-flow__attribution { background:var(--void-surface); }
+.erd-canvas .react-flow__attribution a { color:var(--text-secondary); }

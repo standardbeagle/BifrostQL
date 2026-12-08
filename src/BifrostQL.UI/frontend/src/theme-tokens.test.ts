@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-// The desktop UI is permanently dark (app.css: `color-scheme: dark`). A pane that
-// paints a light surface, or reads a custom property nobody defines (so its light
-// fallback wins), shows light text on white: the query builder's table cards and
-// the form builder's preview were unreadable that way. These facts scan the app's
-// own sources, so a new pane is held to the palette without a per-pane test.
+// The desktop UI has a dark and a light theme on one set of tokens (app.css:
+// `:root` is dark, `:root.light` is light). A pane that paints a literal colour
+// is right in at most one of them: a light surface showed light text on white in
+// the dark theme (the query builder's table cards, the form builder's preview),
+// and a literal dark surface does the same in the light theme. A pane that reads
+// a custom property nobody defines gets its fallback in both. These facts scan the
+// app's own sources, so a new pane is held to the palette without a per-pane test.
 const raw = import.meta.glob(["./**/*.{ts,tsx,css}", "!./**/*.test.{ts,tsx}", "!./**/*.stories.tsx"], {
   query: "?raw",
   import: "default",
@@ -22,19 +24,17 @@ const code = Object.fromEntries(
 const EXTERNAL = new Set([
   "--font-mono", // optional font override, monospace fallback
   "--radius-md", // optional radius override, 6px fallback
-  "--prismatic-blue", // decorative gradient stops with fixed fallbacks
-  "--prismatic-cyan",
 ]);
 
-// The ERD's SVG export is a deliberately light drawing (dark text on white
-// nodes, for pasting into documents), so its file may carry colour literals.
-// The ERD canvas itself follows the dark palette (UI-038).
-const LIGHT_BY_DESIGN = /^\.\/erd\/ErdPane\.tsx$/;
+// The ERD's exported image is a standalone file read outside the app, so its
+// palettes (ERD_EXPORT_PALETTES, one per theme) are literal colours. The ERD
+// canvas itself reads the tokens (UI-038).
+const EXPORT_PALETTE_FILE = /^\.\/erd\/ErdPane\.tsx$/;
 
-/** `@media print { ... }` blocks: a printed report is on white paper by design. */
-function printBlocks(text: string): string[] {
+/** Blocks opened by `opener` (a regex ending in `{`), braces matched. */
+function blocks(text: string, opener: RegExp): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/@media\s+print\s*\{/g)) {
+  for (const m of text.matchAll(opener)) {
     let depth = 1;
     let end = m.index! + m[0].length;
     for (; end < text.length && depth > 0; end++) {
@@ -46,14 +46,47 @@ function printBlocks(text: string): string[] {
   return out;
 }
 
+/** `@media print { ... }` blocks: a printed report is on white paper by design. */
+function printBlocks(text: string): string[] {
+  return blocks(text, /@media\s+print\s*\{/g);
+}
+
 /** The text with its print blocks removed. */
 function screenOnly(text: string): string {
   return printBlocks(text).reduce((t, block) => t.replace(block, ""), text);
 }
 
+/** The screen palettes: `:root { ... }` (dark) or `:root.light { ... }`; print overrides are not a theme. */
+function rootBlocks(text: string, selector: ":root" | ":root.light"): string[] {
+  return blocks(screenOnly(text), selector === ":root" ? /(?<![\w.-]):root\s*\{/g : /(?<![\w.-]):root\.light\s*\{/g);
+}
+
+/** A stylesheet's screen rules outside the two palettes. */
+function outsidePalette(text: string): string {
+  const palettes = [...rootBlocks(text, ":root"), ...rootBlocks(text, ":root.light")];
+  return palettes.reduce((t, block) => t.replace(block, ""), screenOnly(text));
+}
+
 // A hex colour (#rgb, #rrggbb, #rrggbbaa) or an rgb()/rgba()/hsl() call.
 // Not an HTML entity (&#9881;) and not a short number ("Customer #8").
 const COLOUR_LITERAL = /(?<![&\w])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})\b|\b(?:rgba?|hsla?)\(/gi;
+
+// A colour keyword as the value of a colour-bearing property: not `white-space`,
+// and not a mask's `black`.
+const COLOUR_KEYWORD =
+  /(?<![\w-])(?:background(?:-color)?|color|border(?:-[\w-]+)?|fill|stroke|outline(?:-color)?|box-shadow|text-shadow|caret-color|stop-color)\s*:[^;}]*?(?<![\w-])(?:white|black)(?![\w-])/gi;
+
+/** Custom properties whose value carries a colour literal, in the given blocks. */
+function colourTokens(defs: string[]): Set<string> {
+  const out = new Set<string>();
+  const literal = new RegExp(COLOUR_LITERAL.source, "i");
+  for (const block of defs) {
+    for (const m of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+      if (literal.test(m[2])) out.add(m[1]);
+    }
+  }
+  return out;
+}
 
 // A background declaration in CSS or a React style object, and its value.
 const BACKGROUND = /background(?:-color|Color)?\s*:\s*["']?([^;"'}\n]+)/gi;
@@ -91,6 +124,8 @@ function defined(): Set<string> {
   return out;
 }
 
+const stylesheets = () => Object.entries(code).filter(([file]) => file.endsWith(".css"));
+
 describe("desktop UI theme tokens", () => {
   it("reads only custom properties the app defines", () => {
     const known = defined();
@@ -103,40 +138,76 @@ describe("desktop UI theme tokens", () => {
     expect(undefinedUses).toEqual([]);
   });
 
-  it("paints no light surface under the dark palette", () => {
-    // By luminance, not a list of known light hexes: the list missed #fffbeb,
-    // #fef2f2, #eff6ff and #fef3c7, so the query builder's notices, its saved-query
-    // highlight and About's version warning painted near-white boxes.
+  it("gives every colour token a dark and a light value", () => {
+    // A token with one value shows its dark colour in the light theme (or the
+    // reverse): light text on white, or a dark box on a white page.
+    const css = stylesheets().map(([, text]) => text);
+    const dark = colourTokens(css.flatMap((text) => rootBlocks(text, ":root")));
+    const light = colourTokens(css.flatMap((text) => rootBlocks(text, ":root.light")));
+    expect(dark.size).toBeGreaterThan(30);
+    expect([...dark].filter((name) => !light.has(name)), "dark only").toEqual([]);
+    expect([...light].filter((name) => !dark.has(name)), "light only").toEqual([]);
+  });
+
+  it("keeps colour literals in stylesheets to the two palettes and print", () => {
+    // By literal, not by luminance: a literal dark surface is as wrong in the
+    // light theme as a light one was in the dark (the query builder's notices,
+    // its saved-query highlight and About's version warning painted near-white
+    // boxes). var() fallbacks count too: a fallback is a colour no theme
+    // reaches. Print stays black on white by design.
     const hits: string[] = [];
-    for (const [file, text] of Object.entries(code)) {
-      for (const m of screenOnly(text).matchAll(BACKGROUND)) {
-        if (isLightSurface(m[1])) hits.push(`${file}: ${m[0]}`);
-      }
+    for (const [file, text] of stylesheets()) {
+      const rest = outsidePalette(text);
+      for (const m of rest.matchAll(COLOUR_LITERAL)) hits.push(`${file}: ${m[0]}`);
+      for (const m of rest.matchAll(COLOUR_KEYWORD)) hits.push(`${file}: ${m[0]}`);
     }
     expect(hits).toEqual([]);
   });
 
-  it("takes colours from tokens in component code", () => {
-    // A literal in a style object cannot follow the palette (or a future theme):
-    // #b91c1c error text was dark red on the dark page. Stylesheets define the
-    // tokens; components read them with var(--token).
+  it("puts --text-on-fill on every filled control", () => {
+    // --text-bright is the page's text colour, dark in the light theme, so on a
+    // blue or red fill it is unreadable there; and on --accent-action (not the
+    // -fill token) even white was 3.5:1 in the dark theme (the SQL editor's
+    // selected completion, the query builder's Run button).
     const hits: string[] = [];
     for (const [file, text] of Object.entries(code)) {
-      if (!/\.tsx?$/.test(file) || LIGHT_BY_DESIGN.test(file)) continue;
+      for (const [rule] of text.matchAll(/\{[^{}]*\}/g)) {
+        const fill = /background(?:-color|Color)?\s*:\s*["']?var\((--accent-[\w-]+)\)/.exec(rule);
+        const color = /(?<![\w-])color\s*:\s*["']?([^;,"'}\n]+)/.exec(rule);
+        if (!fill || !color) continue;
+        if (!/-fill(?:-hover)?$/.test(fill[1]) || !/var\(--text-on-fill\)/.test(color[1])) {
+          hits.push(`${file}: ${rule.replace(/\s+/g, " ").slice(0, 140)}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
+    // Control: the filled controls are found.
+    const filled = Object.values(code).join("\n").match(/background(?:Color)?\s*:\s*["']?var\(--accent-action-fill\)/g) ?? [];
+    expect(filled.length).toBeGreaterThan(5);
+  });
+
+  it("takes colours from tokens in component code", () => {
+    // A literal in a style object cannot follow the theme: #b91c1c error text
+    // was dark red on the dark page. Stylesheets define the tokens; components
+    // read them with var(--token).
+    const hits: string[] = [];
+    for (const [file, text] of Object.entries(code)) {
+      if (!/\.tsx?$/.test(file) || EXPORT_PALETTE_FILE.test(file)) continue;
       for (const m of text.matchAll(COLOUR_LITERAL)) hits.push(`${file}: ${m[0]}`);
+      for (const m of text.matchAll(/["'](?:white|black)["']/g)) hits.push(`${file}: ${m[0]}`);
     }
     expect(hits).toEqual([]);
   });
 
   it("exempts only names and files that still carry what the exemption is for", () => {
     // Controls: each allowlisted custom property is still read somewhere, the
-    // exempt ERD export still carries colour literals, and the exempt print
-    // blocks still paint a light surface, so no allowlist can go stale into a
-    // blanket pass.
+    // exempt ERD export still carries colour literals, the exempt print blocks
+    // still paint a light surface, and the palette blocks are found, so no
+    // allowlist can go stale into a blanket pass.
     const all = Object.values(code).join("\n");
     for (const name of EXTERNAL) expect(all, name).toContain(`var(${name}`);
     const erdLiterals = Object.entries(code)
-      .filter(([file]) => LIGHT_BY_DESIGN.test(file))
+      .filter(([file]) => EXPORT_PALETTE_FILE.test(file))
       .reduce((n, [, text]) => n + [...text.matchAll(COLOUR_LITERAL)].length, 0);
     expect(erdLiterals).toBeGreaterThan(0);
     const printLight = Object.values(code)
@@ -147,10 +218,16 @@ describe("desktop UI theme tokens", () => {
     // printBlocks spans nested braces, so a rule after the block is still screened.
     expect(screenOnly("@media print { a { background: #fff; } } b { background: #fff; }")).toContain("b { background: #fff; }");
     expect(screenOnly("@media print { a { background: #fff; } } b { color: red; }")).not.toContain("#fff");
+    // The palette blocks are cut out, and nothing after them.
+    const sample = ":root { --a: #000; } :root.light { --a: #fff; } .b { color: #123456; } .c:root { color: #654321; }";
+    expect(rootBlocks(sample, ":root")).toEqual([":root { --a: #000; }"]);
+    expect(rootBlocks(sample, ":root.light")).toEqual([":root.light { --a: #fff; }"]);
+    expect([...outsidePalette(sample).matchAll(COLOUR_LITERAL)].map((m) => m[0])).toEqual(["#123456", "#654321"]);
+    expect([...colourTokens([":root { --a: #000; --b: 1rem; --c: rgba(0,0,0,.5); --d: var(--a); }"])]).toEqual(["--a", "--c"]);
   });
 
-  it("tells light surfaces and colour literals from dark ones and from prose", () => {
-    // Controls for both detectors, so an empty hit list is not a blind one.
+  it("tells light surfaces, colour literals and colour keywords from dark ones and from prose", () => {
+    // Controls for each detector, so an empty hit list is not a blind one.
     for (const light of ["#fff", "#fffbeb", "#fef2f2", "#eff6ff", "#fef3c7", "white", "rgba(255, 255, 255, 0.9)", "#ffffffcc"]) {
       expect(isLightSurface(light), light).toBe(true);
     }
@@ -160,12 +237,24 @@ describe("desktop UI theme tokens", () => {
     const literals = (s: string) => [...s.matchAll(COLOUR_LITERAL)].map((m) => m[0]);
     expect(literals(`{ color: "#b91c1c", border: "1px solid #fde68a", boxShadow: "0 0 4px rgba(0,0,0,.3)" }`)).toEqual(["#b91c1c", "#fde68a", "rgba("]);
     expect(literals(`<div>&#9881;</div> {"Customer #8"} `)).toEqual([]);
+    const keywords = (css: string) => [...css.matchAll(COLOUR_KEYWORD)].length;
+    expect(keywords(".a { color: white; }")).toBe(1);
+    expect(keywords(".a { border: 1px solid black; }")).toBe(1);
+    expect(keywords(".a { white-space: nowrap; mask-image: radial-gradient(black, transparent); }")).toBe(0);
   });
 
   it("scans the panes the facts are about", () => {
-    // Control: the glob reaches the builder panes, so an empty hit list is not vacuous.
+    // Control: the glob reaches the builder panes and every stylesheet, so an
+    // empty hit list is not vacuous.
     expect(Object.keys(code)).toEqual(
-      expect.arrayContaining(["./designer/DesignCanvas.tsx", "./forms/FormBuilderPane.tsx", "./app.css"]),
+      expect.arrayContaining([
+        "./designer/DesignCanvas.tsx",
+        "./forms/FormBuilderPane.tsx",
+        "./app.css",
+        "./connection/connection.css",
+        "./erd/erd.css",
+        "./dashboards/dashboard.css",
+      ]),
     );
   });
 });

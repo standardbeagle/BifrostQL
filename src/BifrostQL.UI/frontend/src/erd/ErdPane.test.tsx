@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState, type ComponentType } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ErdPane, GET_ERD_SCHEMA, normalizeErdSchema } from './ErdPane';
+import { ERD_EXPORT_PALETTES, ErdPane, GET_ERD_SCHEMA, buildErdExportSvg, normalizeErdSchema } from './ErdPane';
+import { themeStore } from '../lib/theme';
 import { layoutErd, mapSchemaToErd, schemaName } from './model';
 import type { ErdSchemaTable } from './types';
 import erdCss from './erd.css?raw';
@@ -186,6 +187,59 @@ describe('ErdPane relationships and export', () => {
       URL.createObjectURL = originalCreate;
     }
   });
+});
+
+describe('ER diagram export follows the theme', () => {
+  afterEach(() => { cleanup(); act(() => themeStore.setPreference('system')); localStorage.clear(); });
+
+  const contrast = (a: string, b: string) => {
+    const lum = (hex: string) => {
+      const [r, g, b2] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b2;
+    };
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it('keeps every palette above WCAG AA: text on its card, lines on the background', () => {
+    for (const [theme, p] of Object.entries(ERD_EXPORT_PALETTES)) {
+      expect(contrast(p.title, p.card), `${theme} title`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.key, p.card), `${theme} key`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.edge, p.background), `${theme} edge`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('draws with the palette it is given', () => {
+    const node = { id: 'orders', position: { x: 0, y: 0 }, data: { name: 'orders', label: 'Orders', primaryKeys: ['id'] } } as never;
+    const dark = buildErdExportSvg([node], ['M 0 0 L 1 1'], ERD_EXPORT_PALETTES.dark);
+    expect(dark).toContain(`fill="${ERD_EXPORT_PALETTES.dark.background}"`);
+    expect(dark).toContain(`fill="${ERD_EXPORT_PALETTES.dark.title}">Orders<`);
+    expect(dark).not.toContain('#ffffff');
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    it(`exports the ${theme} palette while the ${theme} theme is on screen`, async () => {
+      act(() => themeStore.setPreference(theme));
+      const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: liveSchemaFixture }) };
+      const blobs: Blob[] = [];
+      const originalCreate = URL.createObjectURL;
+      URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:erd'; };
+      try {
+        render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+        await screen.findByTitle('Open orders in editor');
+        fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }));
+        await waitFor(() => expect(blobs).toHaveLength(1));
+        const svg = await blobs[0].text();
+        const palette = ERD_EXPORT_PALETTES[theme];
+        const other = ERD_EXPORT_PALETTES[theme === 'light' ? 'dark' : 'light'];
+        expect(svg).toMatch(new RegExp(`^<svg[^>]*><rect[^>]*fill="${palette.background}"`));
+        expect(svg).toContain(`fill="${palette.title}">`);
+        expect(svg).not.toContain(`fill="${other.title}">`);
+      } finally {
+        URL.createObjectURL = originalCreate;
+      }
+    });
+  }
 });
 
 describe('ErdPane initialFilter (Open in ERD)', () => {

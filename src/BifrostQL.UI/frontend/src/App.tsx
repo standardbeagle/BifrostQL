@@ -44,6 +44,7 @@ import { useHealthCheck } from './hooks/useHealthCheck';
 import { installNavigationGuard } from './lib/navigation-guard';
 import { useTransport } from './hooks/useTransport';
 import { useConnectionFlows } from './hooks/useConnectionFlows';
+import { useResolvedTheme } from './hooks/useTheme';
 import './connection/connection.css';
 import './app.css';
 
@@ -69,6 +70,10 @@ export default function App() {
   // handed useConnectionFlows a new `restored` identity, when the value is
   // only ever meaningful on mount.
   const [restored] = useState(loadSession);
+  // Subscribing keeps the theme's OS listener live on every screen, so System
+  // follows a light/dark change on the welcome screen too, not only once the
+  // header's switch is mounted.
+  useResolvedTheme();
   const [currentView, setCurrentView] = useState<AppView>(restored ? 'editor' : 'welcome');
   // View to return to when leaving the About page (opened from welcome or editor).
   const [aboutReturnView, setAboutReturnView] = useState<AppView>('welcome');

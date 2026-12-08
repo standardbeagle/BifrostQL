@@ -16,6 +16,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.DEV_BASE_URL || 'http://localhost:5599',
     trace: 'off',
+    colorScheme: 'dark', // as playwright.config.ts: the specs' baseline theme
     screenshot: 'only-on-failure',
   },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],

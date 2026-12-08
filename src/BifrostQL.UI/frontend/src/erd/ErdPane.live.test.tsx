@@ -5,12 +5,13 @@
 // ErdPane.test.tsx mocks both wholesale, which is why it stayed green through
 // two shipped defects: a node click that moved the URL but not the editor, and
 // edges the renderer never drew. Nothing in this file may mock either one.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installFlowMeasurement } from './flow-test-env';
 import type { ErdSchemaTable } from './types';
 import App from '../App';
 import { ErdPane } from './ErdPane';
+import { themeStore } from '../lib/theme';
 
 const schemaFixture: ErdSchemaTable[] = [{
   dbName: 'dbo.order_items', graphQlName: 'orderItems', labelColumn: 'id', primaryKeys: ['id'], isEditable: true, metadata: [],
@@ -86,6 +87,22 @@ describe('ER diagram, wired to the real renderer and the real editor', () => {
     await screen.findByTitle('Open orderItems in editor');
     const flow = document.querySelector('.react-flow');
     expect(flow?.classList.contains('dark')).toBe(true);
+  });
+
+  it('switches React Flow to its light color mode with the light theme, live', async () => {
+    act(() => themeStore.setPreference('light'));
+    try {
+      render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+      await screen.findByTitle('Open orderItems in editor');
+      const flow = document.querySelector('.react-flow');
+      expect(flow?.classList.contains('light')).toBe(true);
+      expect(flow?.classList.contains('dark')).toBe(false);
+      act(() => themeStore.setPreference('dark'));
+      expect(document.querySelector('.react-flow')?.classList.contains('dark')).toBe(true);
+    } finally {
+      act(() => themeStore.setPreference('system'));
+      localStorage.clear();
+    }
   });
 
   it('routes a self-referencing relationship outside its own node box', async () => {

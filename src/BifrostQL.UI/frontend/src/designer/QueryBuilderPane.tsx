@@ -597,7 +597,7 @@ const styles: Record<string, React.CSSProperties> = {
   staleOutput: { opacity: 0.45 },
   spacer: { flex: 1 },
   btn: { border: "1px solid currentColor", background: "transparent", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
-  runBtn: { background: "var(--accent-action-fill)", color: "var(--text-bright)", border: "none", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
+  runBtn: { background: "var(--accent-action-fill)", color: "var(--text-on-fill)", border: "none", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
   status: { fontSize: 12, color: "var(--ui-muted-foreground)" },
   limit: { width: 88, font: "inherit", padding: "4px 6px" },
   sql: { margin: "0 12px 12px", padding: 12, background: "var(--ui-secondary)", color: "var(--ui-foreground)", border: "1px solid var(--ui-border)", borderRadius: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", overflow: "auto" },

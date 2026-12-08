@@ -1,12 +1,12 @@
 /*
- * BifrostQL.UI (Photino desktop) — Norse-Industrial Dark Theme
+ * BifrostQL.UI (Photino desktop) — Norse-Industrial theme, dark and light
  *
  * Styling is split into explicit cascade layers so the photino app shell and the
  * embedded edit-db editor never fight:
  *
  *   editdb-theme  (defined by @standardbeagle/edit-db) — the --ui-* token contract
  *   app-theme     (here) — remaps the --ui-* contract onto the Norse-Industrial
- *                 palette so the embedded grids/forms render in our dark theme
+ *                 palette so the embedded grids/forms render in the app's theme
  *   app-shell     (here) — the desktop app's own chrome (header, connection screen,
  *                 error banners). Pure host UI; never reaches into edit-db internals.
  *
@@ -18,12 +18,20 @@
 
 @layer editdb-theme, app-theme, app-shell;
 
-/* App palette primitives — unlayered constants consumed by both layers below. */
+/*
+ * App palette — unlayered, consumed by both layers below. Two themes on one set
+ * of tokens: `:root` is dark (also what an unclassed page shows), `:root.light`
+ * is light. lib/theme.ts (and index.html's pre-paint script) put `dark` or
+ * `light` on <html>. Every colour token is defined in BOTH blocks, and nothing
+ * outside them carries a colour literal (theme-tokens.test.ts), so a surface
+ * that reads tokens works in both themes. Each value is chosen for WCAG AA
+ * (4.5:1 text, 3:1 UI) on the surfaces it sits on in its own theme.
+ */
 :root {
-  /* The app is permanently dark; without this the browser paints native
-     chrome (scrollbars, form controls, autofill) for a light page — glaring
-     white scrollbars over the void palette. scrollbar-color additionally
-     matches the thumb/track to the surface tokens where supported. */
+  /* Without this the browser paints native chrome (scrollbars, form
+     controls, autofill) for a light page: glaring white scrollbars over the
+     void palette. scrollbar-color additionally matches the thumb/track to
+     the surface tokens where supported. */
   color-scheme: dark;
   scrollbar-color: var(--void-elevated) transparent;
 
@@ -41,9 +49,15 @@
      the former #8b9bb5 was 3.7:1 (sidebar counts on the open table's row). */
   --text-secondary: #b4c0d2;
   --text-muted: #a3b1c6;
+  /* Text on a filled control (--accent-action-fill, --accent-danger-fill) in
+     both themes. --text-bright is the page's text colour, dark in the light
+     theme, so it is never the text on a fill. */
+  --text-on-fill: #ffffff;
+  /* Text on the brand gradient (the logo marks). */
+  --text-on-brand: #0f172a;
 
   --accent-action: #3b82f6;
-  /* Background for filled controls with --text-bright/white text: #3b82f6
+  /* Background for filled controls with --text-on-fill text: #3b82f6
      under white is 3.5:1 (WCAG AA needs 4.5:1); #2563eb is 4.9:1. The
      lighter --accent-action stays for text, borders, rings and charts on the
      dark surface, where it is the readable one. */
@@ -58,6 +72,7 @@
   --accent-danger-hover: #dc2626;
   --accent-warning: #f59e0b;
   --accent-success: #22c55e;
+  --accent-violet: #a78bfa;
 
   /* SQL editor token colours (SqlConsole's sqlHighlightStyle), each at least
      4.5:1 on --void-surface; CodeMirror's defaults were drawn for a light page. */
@@ -69,9 +84,9 @@
   --syntax-punctuation: #cbd5e1;
   --syntax-special: #fda4af;
 
-  /* Status surfaces and text for the dark palette. Panes paint notices with
-     these instead of light-theme literals (#fffbeb, #fef2f2, #b91c1c), which
-     showed a white box or dark red text on the dark page. */
+  /* Status surfaces and text. Panes paint notices with these instead of
+     literals (#fffbeb, #fef2f2, #b91c1c), which showed a white box or dark red
+     text on the dark page. */
   --status-warning-surface: rgba(245, 158, 11, 0.12);
   --status-warning-border: rgba(245, 158, 11, 0.45);
   --status-warning-text: #fcd34d;
@@ -83,12 +98,83 @@
   --status-selected-text: #bfdbfe;
   --status-idle: #94a3b8;
   --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  --shadow-card-hover: 0 8px 32px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  --shadow-glow: 0 0 30px rgba(77, 150, 255, 0.15);
+  /* The welcome screen's faint grid lines and the hero card's aurora wash. */
+  --texture-line: rgba(255, 255, 255, 0.015);
+  --bifrost-glow: linear-gradient(135deg, rgba(255, 107, 107, 0.15) 0%, rgba(255, 217, 61, 0.08) 25%, rgba(107, 203, 119, 0.08) 50%, rgba(77, 150, 255, 0.12) 75%, rgba(155, 93, 229, 0.15) 100%);
+  /* Brand gradient (logo marks, the header's accent line). */
   --bifrost-gradient-start: #3b82f6;
   --bifrost-gradient-end: #8b5cf6;
+  --bifrost-accent-pink: #ec4899;
+  --bifrost-accent-amber: #f59e0b;
 
-  --bifrost-gradient: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+  --bifrost-gradient: linear-gradient(135deg, var(--bifrost-gradient-start) 0%, var(--bifrost-gradient-end) 100%);
 
   --radius: 0.5rem;
+}
+
+/* The light theme: slate surfaces under slate-900 text, the brand blue and
+   violet a step darker so they read as text on white. */
+:root.light {
+  color-scheme: light;
+
+  --void: #f8fafc;
+  --void-surface: #ffffff;
+  --void-elevated: #e2e8f0;
+  --void-highlight: #f1f5f9;
+  --void-border: #cbd5e1;
+  /* Outlines the theme switch: 3:1 on white (WCAG 1.4.11). */
+  --void-border-hover: #64748b;
+
+  --text-bright: #0f172a;
+  --text-primary: #1e293b;
+  --text-secondary: #334155; /* 8.4:1 on --void-elevated */
+  --text-muted: #475569; /* 6.1:1 on --void-elevated */
+  --text-on-fill: #ffffff;
+  --text-on-brand: #0f172a;
+
+  --accent-action: #1d4ed8; /* 5.4:1 on --void-elevated, as text or ring */
+  --accent-action-fill: #2563eb; /* white on it 5.2:1 */
+  --accent-action-fill-hover: #1d4ed8;
+  --accent-action-text: #1d4ed8;
+  --accent-danger: #b91c1c; /* 5.2:1 on --void-elevated */
+  --accent-danger-fill: #dc2626; /* white on it 4.8:1 */
+  --accent-danger-hover: #b91c1c;
+  --accent-warning: #92400e;
+  --accent-success: #166534;
+  --accent-violet: #6d28d9;
+
+  /* Each at least 4.5:1 on --void-surface (white) and --void-highlight. */
+  --syntax-keyword: #6d28d9;
+  --syntax-string: #166534;
+  --syntax-number: #92400e;
+  --syntax-comment: #475569;
+  --syntax-type: #155e75;
+  --syntax-punctuation: #334155;
+  --syntax-special: #be123c;
+
+  --status-warning-surface: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(180, 83, 9, 0.5);
+  --status-warning-text: #92400e;
+  --status-danger-surface: rgba(239, 68, 68, 0.1);
+  --status-danger-border: rgba(185, 28, 28, 0.45);
+  --status-danger-text: #b91c1c;
+  --status-success-text: #166534;
+  --status-selected-surface: rgba(37, 99, 235, 0.12);
+  --status-selected-text: #1e40af;
+  --status-idle: #64748b;
+  --shadow-popover: 0 4px 16px rgba(15, 23, 42, 0.16);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.1), 0 0 0 1px rgba(15, 23, 42, 0.04) inset;
+  --shadow-card-hover: 0 8px 32px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06) inset;
+  --shadow-glow: 0 0 30px rgba(37, 99, 235, 0.12);
+  --texture-line: rgba(15, 23, 42, 0.035);
+  --bifrost-glow: linear-gradient(135deg, rgba(255, 107, 107, 0.1) 0%, rgba(255, 217, 61, 0.06) 25%, rgba(107, 203, 119, 0.06) 50%, rgba(77, 150, 255, 0.08) 75%, rgba(155, 93, 229, 0.1) 100%);
+  --bifrost-gradient-start: #3b82f6;
+  --bifrost-gradient-end: #8b5cf6;
+  --bifrost-accent-pink: #ec4899;
+  --bifrost-accent-amber: #f59e0b;
 }
 
 /* Paper is white. Print drops background colours, so the dark palette's light
@@ -96,7 +182,9 @@
    white, and every surface built on these tokens (and the --ui-* contract
    mapped from them) follows. */
 @media print {
-  :root {
+  /* Both themes print the same: `:root.light` would otherwise outrank a
+     bare `:root` here and print the light palette's tints. */
+  :root, :root.light {
     color-scheme: light;
     --void: #fff;
     --void-surface: #fff;
@@ -126,7 +214,7 @@
     --ui-popover: var(--void-surface);
     --ui-popover-foreground: var(--text-bright);
     --ui-primary: var(--accent-action-text);
-    --ui-primary-foreground: var(--text-bright);
+    --ui-primary-foreground: var(--text-on-fill);
     --ui-primary-fill: var(--accent-action-fill);
     --ui-secondary: var(--void-elevated);
     --ui-secondary-foreground: var(--text-primary);
@@ -135,7 +223,7 @@
     --ui-accent: var(--void-elevated);
     --ui-accent-foreground: var(--text-bright);
     --ui-destructive: var(--accent-danger);
-    --ui-destructive-foreground: var(--text-bright);
+    --ui-destructive-foreground: var(--text-on-fill);
     --ui-destructive-fill: var(--accent-danger-fill);
     --ui-border: var(--void-border);
     --ui-input: var(--void-border);
@@ -164,9 +252,9 @@
   .bifrost-btn:disabled { opacity: .5; cursor: default; }
   .bifrost-btn:focus-visible, .bifrost-pane-sidebar__item:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
   /* The -fill tokens, not --accent-action: white text on #2563eb is 5.2:1 (on #3b82f6, 3.7:1). */
-  .bifrost-btn--primary { background: var(--accent-action-fill); border-color: var(--accent-action-fill); color: #fff; }
+  .bifrost-btn--primary { background: var(--accent-action-fill); border-color: var(--accent-action-fill); color: var(--text-on-fill); }
   .bifrost-btn--primary:hover:not(:disabled) { background: var(--accent-action-fill-hover); border-color: var(--accent-action-fill-hover); }
-  .bifrost-btn--danger { color: #fca5a5; border-color: color-mix(in srgb, var(--accent-danger) 60%, var(--void-border)); }
+  .bifrost-btn--danger { color: var(--status-danger-text); border-color: color-mix(in srgb, var(--accent-danger) 60%, var(--void-border)); }
   .bifrost-pane-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem .75rem; margin-bottom: .75rem; }
   .bifrost-pane-toolbar label { display: grid; gap: .25rem; font-size: 12px; color: var(--text-secondary); }
   .bifrost-pane-toolbar input:not([type=checkbox]), .bifrost-pane-toolbar select,
@@ -393,7 +481,7 @@
   .bifrost-pane-button[aria-pressed='true'] {
     background: var(--accent-action-fill);
     border-color: var(--accent-action-fill);
-    color: var(--text-bright);
+    color: var(--text-on-fill);
   }
 
   .bifrost-transport-toggle {
@@ -411,6 +499,31 @@
     background: var(--status-idle);
   }
 
+  /* The theme switch (ThemeSwitch.tsx): one segmented control, the checked
+     option filled like a pressed pane button. */
+  .bifrost-theme-switch {
+    display: inline-flex;
+    border: 1px solid var(--void-border-hover);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .bifrost-theme-switch__option {
+    padding: 0.125rem 0.5rem;
+    background: transparent;
+    color: var(--text-secondary);
+    border: 0;
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .bifrost-theme-switch__option + .bifrost-theme-switch__option { border-left: 1px solid var(--void-border-hover); }
+  .bifrost-theme-switch__option:hover { color: var(--text-bright); background: var(--void-highlight); }
+  .bifrost-theme-switch__option[aria-checked='true'] {
+    background: var(--accent-action-fill);
+    color: var(--text-on-fill);
+  }
+  .bifrost-theme-switch__option:focus-visible { outline-offset: -2px; }
+
   .bifrost-transport-toggle__dot[data-state='connected'] { background: var(--accent-success); }
   .bifrost-transport-toggle__dot[data-state='disconnected'] { background: var(--accent-danger); }
 
@@ -422,7 +535,7 @@
     left: 0;
     right: 0;
     height: 2px;
-    background: linear-gradient(90deg, #3b82f6 0%, #8b5cf6 40%, #ec4899 70%, #f59e0b 100%);
+    background: linear-gradient(90deg, var(--bifrost-gradient-start) 0%, var(--bifrost-gradient-end) 40%, var(--bifrost-accent-pink) 70%, var(--bifrost-accent-amber) 100%);
     opacity: 0.5;
   }
 
@@ -435,7 +548,7 @@
   .bifrost-header__logo {
     width: 24px;
     height: 24px;
-    background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+    background: var(--bifrost-gradient);
     border-radius: 5px;
     display: flex;
     align-items: center;
@@ -443,7 +556,7 @@
     font-family: 'JetBrains Mono', monospace;
     font-size: 0.6875rem;
     font-weight: 700;
-    color: white;
+    color: var(--text-on-fill);
     letter-spacing: -0.04em;
     flex-shrink: 0;
   }
@@ -497,8 +610,8 @@
 
   .bifrost-disconnect-button:hover {
     color: var(--accent-danger);
-    border-color: rgba(239, 68, 68, 0.35);
-    background: rgba(239, 68, 68, 0.08);
+    border-color: var(--status-danger-border);
+    background: var(--status-danger-surface);
   }
 
   /* Connection container — deep void background */
@@ -546,7 +659,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(15, 23, 42, 0.8);
+    background: color-mix(in srgb, var(--void) 80%, transparent);
     z-index: 50;
   }
 
@@ -598,9 +711,9 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.75rem 1.25rem;
-    background: color-mix(in srgb, #ef4444 15%, var(--void));
-    border-bottom: 2px solid var(--accent-danger, #ef4444);
-    color: #fca5a5;
+    background: color-mix(in srgb, var(--accent-danger) 15%, var(--void));
+    border-bottom: 2px solid var(--accent-danger);
+    color: var(--status-danger-text);
     font-family: 'DM Sans', sans-serif;
     font-size: 0.875rem;
     animation: error-slide-in 300ms ease-out;
@@ -622,7 +735,7 @@
     height: 24px;
     border-radius: 50%;
     background: var(--accent-danger-fill);
-    color: white;
+    color: var(--text-on-fill);
     font-weight: 700;
     font-size: 0.875rem;
     flex-shrink: 0;
@@ -635,7 +748,7 @@
   .bifrost-error-banner__dismiss {
     background: none;
     border: none;
-    color: #fca5a5;
+    color: var(--status-danger-text);
     font-size: 1.25rem;
     cursor: pointer;
     padding: 0.25rem;
@@ -651,9 +764,9 @@
   .bifrost-error-banner__retry {
     flex-shrink: 0;
     background: transparent;
-    border: 1px solid #fca5a5;
+    border: 1px solid var(--status-danger-text);
     border-radius: 6px;
-    color: #fecaca;
+    color: var(--status-danger-text);
     font: inherit;
     font-size: 0.875rem;
     padding: 0.25rem 0.75rem;
@@ -662,7 +775,7 @@
 
   .bifrost-error-banner__retry:hover,
   .bifrost-error-banner__retry:focus-visible {
-    background: rgba(252, 165, 165, 0.15);
+    background: var(--status-danger-surface);
   }
 
   /* Raw SQL console — CodeMirror editor stacked over per-statement result blocks. */
@@ -694,7 +807,7 @@
 
   .sql-console__run {
     background: var(--accent-action-fill);
-    color: var(--text-bright);
+    color: var(--text-on-fill);
     border: none;
     border-radius: 6px;
     padding: 6px 14px;

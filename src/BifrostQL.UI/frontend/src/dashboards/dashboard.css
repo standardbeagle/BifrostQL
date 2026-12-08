@@ -1,5 +1,5 @@
-.bifrost-dashboard-pane { display: flex; flex: 1; min-height: 0; gap: 1rem; padding: 1rem; overflow: auto; color: var(--text-primary, #e5e7eb); }
-.bifrost-dashboard-list { width: 13rem; flex: 0 0 auto; border-right: 1px solid var(--ui-border, #374151); padding-right: .75rem; }
+.bifrost-dashboard-pane { display: flex; flex: 1; min-height: 0; gap: 1rem; padding: 1rem; overflow: auto; color: var(--text-primary); }
+.bifrost-dashboard-list { width: 13rem; flex: 0 0 auto; border-right: 1px solid var(--ui-border); padding-right: .75rem; }
 .bifrost-dashboard-list button { display: block; width: 100%; text-align: left; margin: .25rem 0; }
 .bifrost-dashboard-main { flex: 1; min-width: 0; }
 .bifrost-dashboard-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .75rem; }
@@ -10,7 +10,7 @@
    when the tile is narrow) and a body that takes the rest and scrolls. Nothing
    is absolutely positioned, so no control can sit on the title or on another
    control (R1-11: "Chart tiBuilt-in config", the resize glyph over "Remove"). */
-.bifrost-dashboard-tile { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--ui-border, #4b5563); border-radius: .4rem; background: var(--ui-card); padding: .6rem; min-width: 0; min-height: 0; }
+.bifrost-dashboard-tile { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--ui-border); border-radius: .4rem; background: var(--ui-card); padding: .6rem; min-width: 0; min-height: 0; }
 .bifrost-dashboard-tile__header { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; margin: 0 0 .5rem; min-width: 0; }
 .bifrost-dashboard-tile__header h3 { flex: 1 1 6rem; min-width: 0; margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bifrost-dashboard-tile__controls { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin-left: auto; min-width: 0; }
@@ -26,5 +26,5 @@
 .bifrost-dashboard-count { font-size: 2rem; font-weight: 700; }
 .bifrost-dashboard-count__label { margin: 0; color: var(--ui-muted-foreground); }
 .bifrost-dashboard-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
-.bifrost-dashboard-table th, .bifrost-dashboard-table td { border-bottom: 1px solid var(--ui-border, #374151); padding: .25rem; text-align: left; }
-.bifrost-dashboard-error { color: var(--accent-danger, #f87171); }
+.bifrost-dashboard-table th, .bifrost-dashboard-table td { border-bottom: 1px solid var(--ui-border); padding: .25rem; text-align: left; }
+.bifrost-dashboard-error { color: var(--accent-danger); }

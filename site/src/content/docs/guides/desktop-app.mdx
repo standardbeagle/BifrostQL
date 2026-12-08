@@ -151,6 +151,7 @@ The desktop app bundles a full BifrostQL server inside a native window:
 | GraphQL playground and editor | Built-in editor at `/graphiql` and the React table editor loaded from the app shell. |
 | SQLite files | `POST /api/sqlite/test` and `POST /api/sqlite/connect` check, open, and bind a file (loopback callers only). The host builds the connection string from the path and opens it read-write; a missing file is an error unless **Create new database at this path** is ticked. A reloaded SQLite session re-binds its file the same way. |
 | SQLite quickstarts | Create local demo databases through `POST /api/database/create-quickstart` and stream progress with Server-Sent Events. |
+| Light and dark themes | Header switch picks System (follows the OS), Light or Dark; the choice persists. See [Light and dark themes](#light-and-dark-themes). |
 | Transport toggle | Header toggle switches the editor between HTTP and binary WebSocket (`/bifrost-ws`) transports. All editor GraphQL queries — schema, data grid, mutations, stats — route through the selected transport. |
 | Health and diagnostics | `GET /api/health` reports server status and connection state: the bound database's `database` name (never the connection string) and whether it is still the command-line one (`startupConnection`); `GET /api/diagnostics` adds host, engine, and runtime versions. |
 
@@ -173,9 +174,22 @@ In headless mode there is no `window.external` to talk to, so those panes are un
 
 `--enable-http-bridge` is for automated testing. Enabling it puts a surface that runs arbitrary SQL against the active connection onto a socket, removing the assumption the bridge's design rests on. It is off by default, is refused outright in combination with `--expose` (startup exits with code `2`: loopback binding is the bridge's only safeguard, and `--expose` removes it), and logs a warning at startup. Bridge POSTs additionally require `Content-Type: application/json` and the preflight-forcing `X-Bifrost-Bridge: 1` header, so no cross-origin `no-cors` request can reach a handler. Do not enable it on a host anyone else can reach.
 
+## Light and dark themes
+
+The app has a dark and a light theme. The **System / Light / Dark** switch in the editor header picks one:
+
+- **System** (the default) follows the operating system's light or dark setting and changes with it while the app is open.
+- **Light** or **Dark** keeps that theme whatever the OS says.
+
+The choice is saved with the app's other settings in the window's local storage, so it holds across restarts and reloads. The theme is applied before the window first paints, so a dark window never flashes white and a light one never flashes dark.
+
+Every surface follows the theme: the welcome and connection screens, the data grid and its dialogs, the query builder, the form builder, reports, charts, pivots, dashboards, the SQL console's editor and syntax colours, and the ER diagram. **Export PNG** on the ER diagram draws the image in the theme on screen, so switch to Light first for a diagram to paste into a white document. Printed reports stay black on white in either theme. Both themes meet WCAG 2.2 AA contrast.
+
+The switch is a radio group: Tab reaches it once, on the chosen option, and the arrow keys (or Home and End) move and choose.
+
 ## Theming the editor
 
-The data editor ships as an embeddable React component (see [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/)) and is themed through a **CSS custom-property contract** layered with `@layer` so host styles win without specificity fights. Override any of the `--ui-*` tokens — `--ui-background`, `--ui-foreground`, `--ui-primary`, `--ui-border`, `--ui-accent`, `--ui-destructive`, and their `-foreground` pairs — to re-skin every grid and form. The desktop app uses this contract to apply its Norse-industrial dark palette.
+The data editor ships as an embeddable React component (see [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/)) and is themed through a **CSS custom-property contract** layered with `@layer` so host styles win without specificity fights. Override any of the `--ui-*` tokens — `--ui-background`, `--ui-foreground`, `--ui-primary`, `--ui-border`, `--ui-accent`, `--ui-destructive`, and their `-foreground` pairs — to re-skin every grid and form. The desktop app uses this contract to apply its Norse-industrial palette in both themes: it sets the tokens once from its own palette, and switching themes swaps the palette under them.
 
 ## About & diagnostics
 

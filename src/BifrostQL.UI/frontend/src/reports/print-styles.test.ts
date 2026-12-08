@@ -62,9 +62,17 @@ describe('report print styles', () => {
   });
 
   it('prints every pane ink on white: the palette itself turns light on paper', () => {
-    const palette = /:root\s*\{([^}]*)\}/.exec(print)?.[1] ?? '';
+    const palette = /:root,\s*:root\.light\s*\{([^}]*)\}/.exec(print)?.[1] ?? '';
     expect(palette).toMatch(/--void: #fff/);
     expect(palette).toMatch(/--text-primary: #000/);
     expect(palette).toMatch(/--text-bright: #000/);
+  });
+
+  it('prints ink on white from the light theme too', () => {
+    // The light theme's palette is `:root.light`, which outranks a bare
+    // `:root`: a print palette on `:root` alone printed the light theme's
+    // slate text and tinted surfaces. The print palette names both.
+    expect(print).toMatch(/:root,\s*:root\.light\s*\{/);
+    expect(appCss).toMatch(/(^|\n):root\.light\s*\{/);
   });
 });

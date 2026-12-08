@@ -106,7 +106,7 @@ public sealed class ForeignKeyDeleteRuleReaderTests
     [Fact]
     public async Task Sqlite_reader_reports_each_delete_rule()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-fkrule-{Guid.NewGuid():N}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-fkrule-{Guid.NewGuid():N}.db");
         try
         {
             await using var conn = new SqliteConnection($"Data Source={path};Pooling=False");

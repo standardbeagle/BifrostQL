@@ -20,7 +20,7 @@ namespace BifrostQL.UI.Tests;
 /// </summary>
 public sealed class VaultConnectLogForgingTests : IAsyncLifetime
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"bifrost-vault-logforge-{Guid.NewGuid():N}");
+    private readonly string _dir = Path.Join(Path.GetTempPath(), $"bifrost-vault-logforge-{Guid.NewGuid():N}");
     private readonly ConnectionState _state = new();
     private readonly SshTunnelManager _tunnel = new();
     private WebApplication? _app;
@@ -29,7 +29,7 @@ public sealed class VaultConnectLogForgingTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         Directory.CreateDirectory(_dir);
-        _state.VaultPath = Path.Combine(_dir, "vault.enc");
+        _state.VaultPath = Path.Join(_dir, "vault.enc");
         await File.WriteAllBytesAsync(_state.VaultPath, "not an encrypted vault"u8.ToArray());
 
         var builder = WebApplication.CreateBuilder();

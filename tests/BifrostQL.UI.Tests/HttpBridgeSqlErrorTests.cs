@@ -128,7 +128,7 @@ public sealed class HttpBridgeSqlErrorTests
     [Fact]
     public async Task Sqlite_missing_table_is_400()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
         try
         {
             var (status, body) = await ExecSql(Bound($"Data Source={path};Pooling=False", BifrostDbProvider.Sqlite), "SELECT * FROM nope_table");
@@ -148,7 +148,7 @@ public sealed class HttpBridgeSqlErrorTests
     [Fact]
     public async Task Sqlite_write_on_a_read_only_database_says_so_in_plain_words()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
         try
         {
             await ExecSql(Bound($"Data Source={path};Pooling=False", BifrostDbProvider.Sqlite), "CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT)");
@@ -169,7 +169,7 @@ public sealed class HttpBridgeSqlErrorTests
     public async Task A_refusal_of_no_known_kind_carries_no_summary()
     {
         // Control: only a known kind gets a sentence; anything else is the driver's text alone.
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
         try
         {
             var (status, body) = await ExecSql(Bound($"Data Source={path};Pooling=False", BifrostDbProvider.Sqlite),
@@ -201,7 +201,7 @@ public sealed class HttpBridgeSqlErrorTests
     [Fact]
     public async Task A_refused_statement_logs_at_debug_and_a_fault_at_error()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
         try
         {
             var logger = new FakeLogger<BridgeDispatcher>();

@@ -14,7 +14,7 @@ namespace BifrostQL.UI.Tests;
 /// </summary>
 public sealed class ConnectionScopedSavedObjectStoreTests : IDisposable
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"bifrost-scoped-{Guid.NewGuid():N}");
+    private readonly string _dir = Path.Join(Path.GetTempPath(), $"bifrost-scoped-{Guid.NewGuid():N}");
     private readonly ConnectionState _state = new();
     private readonly IServiceProvider _services = new ServiceCollection().BuildServiceProvider();
     private readonly FileSavedObjectStore _files;

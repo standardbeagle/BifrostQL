@@ -146,7 +146,7 @@ public sealed class ConstraintFieldNamingTests
     [Fact]
     public async Task Sqlite_unique_refusals_name_their_fields()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-naming-{Guid.NewGuid():N}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-naming-{Guid.NewGuid():N}.db");
         try
         {
             await using (var setup = new SqliteConnection($"Data Source={path};Pooling=False"))

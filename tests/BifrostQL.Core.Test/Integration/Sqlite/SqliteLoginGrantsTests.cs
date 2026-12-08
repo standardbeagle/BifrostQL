@@ -17,7 +17,7 @@ namespace BifrostQL.Core.Test.Integration.Sqlite;
 /// </summary>
 public sealed class SqliteLoginGrantsTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"bifrost-grants-{Guid.NewGuid():N}.db");
+    private readonly string _path = Path.Join(Path.GetTempPath(), $"bifrost-grants-{Guid.NewGuid():N}.db");
 
     public SqliteLoginGrantsTests()
     {

@@ -202,7 +202,7 @@ public sealed class LoginTableGrantsTests
     [SkippableFact]
     public async Task Sqlite_read_only_file_is_offered_reads_only()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-g05-{Suffix}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-g05-{Suffix}.db");
         try
         {
             await Exec($"Data Source={path};Pooling=False", SqliteFactory.Instance, CreateTables("TEXT"));

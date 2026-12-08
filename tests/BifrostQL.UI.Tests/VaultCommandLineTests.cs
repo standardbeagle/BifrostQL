@@ -13,10 +13,10 @@ namespace BifrostQL.UI.Tests;
 /// </summary>
 public sealed class VaultCommandLineTests : IDisposable
 {
-    private readonly string _dir = Path.Combine(
+    private readonly string _dir = Path.Join(
         Path.GetTempPath(), "bifrost-vault-cli-test-" + Guid.NewGuid().ToString("N"));
 
-    private string VaultPath => Path.Combine(_dir, "vault.json.enc");
+    private string VaultPath => Path.Join(_dir, "vault.json.enc");
 
     public VaultCommandLineTests() => Directory.CreateDirectory(_dir);
 

@@ -119,7 +119,7 @@ public sealed class PermissionDeniedClassificationTests
     [Fact]
     public async Task Sqlite_read_only_database_writing_is_permission_denied()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"bifrost-pd-{Suffix}.db");
+        var path = Path.Join(Path.GetTempPath(), $"bifrost-pd-{Suffix}.db");
         try
         {
             await using (var setup = new SqliteConnection($"Data Source={path}"))

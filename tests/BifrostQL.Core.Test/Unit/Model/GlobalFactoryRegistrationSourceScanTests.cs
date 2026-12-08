@@ -92,10 +92,10 @@ public sealed class GlobalFactoryRegistrationSourceScanTests
     private static List<(string Path, string Text)> TestFiles([CallerFilePath] string callerFilePath = "")
     {
         var dir = new DirectoryInfo(Path.GetDirectoryName(callerFilePath)!);
-        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "tests", "BifrostQL.Core.Test")))
+        while (dir != null && !Directory.Exists(Path.Join(dir.FullName, "tests", "BifrostQL.Core.Test")))
             dir = dir.Parent;
         dir.Should().NotBeNull();
-        var testsRoot = Path.Combine(dir!.FullName, "tests");
+        var testsRoot = Path.Join(dir!.FullName, "tests");
         var sep = Path.DirectorySeparatorChar;
         return Directory.EnumerateFiles(testsRoot, "*.cs", SearchOption.AllDirectories)
             .Where(path => !path.Contains($"{sep}obj{sep}") && !path.Contains($"{sep}bin{sep}")

@@ -97,7 +97,7 @@ public sealed class SqliteEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Connect_MissingFileWithoutCreateNew_FailsAndCreatesNothing()
     {
-        var path = Path.Combine(_dir, "typo.db");
+        var path = Path.Join(_dir, "typo.db");
 
         var (status, body) = await Post("/api/sqlite/connect", new { filePath = path });
 
@@ -124,7 +124,7 @@ public sealed class SqliteEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Test_MissingFileWithoutCreateNew_FailsAndCreatesNothing()
     {
-        var path = Path.Combine(_dir, "typo.db");
+        var path = Path.Join(_dir, "typo.db");
 
         var (status, body) = await Post("/api/sqlite/test", new { filePath = path });
 

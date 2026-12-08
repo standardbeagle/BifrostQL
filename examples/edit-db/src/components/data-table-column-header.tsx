@@ -20,6 +20,7 @@ import type { Column as ColumnSchema } from '@/types/schema';
 import { isNumericScalar, isTimestampScalar } from '@/lib/scalar-types';
 import type { DataTableFeatures } from '@/lib/table-features';
 import { cycleGridSort } from '@/lib/grid-sort';
+import { isPresent } from '@/lib/presence';
 
 function getColumnSchema<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): ColumnSchema | undefined {
     return (column.columnDef.meta as { column?: ColumnSchema })?.column;
@@ -114,28 +115,28 @@ function ColumnMetadataTooltip({ column, fkMeta }: ColumnMetadataTooltipProps) {
                     </>
                 )}
                 
-                {defaultValue !== undefined && defaultValue !== null && (
+                {isPresent(defaultValue) && (
                     <>
                         <dt className="text-muted-foreground">Default</dt>
                         <dd className="text-foreground font-mono text-xs truncate max-w-[150px]">{String(defaultValue)}</dd>
                     </>
                 )}
                 
-                {column.maxLength !== undefined && (
+                {isPresent(column.maxLength) && (
                     <>
                         <dt className="text-muted-foreground">Max Length</dt>
                         <dd className="text-foreground">{column.maxLength}</dd>
                     </>
                 )}
                 
-                {column.min !== undefined && (
+                {isPresent(column.min) && (
                     <>
                         <dt className="text-muted-foreground">Min</dt>
                         <dd className="text-foreground">{column.min}</dd>
                     </>
                 )}
                 
-                {column.max !== undefined && (
+                {isPresent(column.max) && (
                     <>
                         <dt className="text-muted-foreground">Max</dt>
                         <dd className="text-foreground">{column.max}</dd>

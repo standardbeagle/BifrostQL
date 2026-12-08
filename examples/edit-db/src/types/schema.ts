@@ -76,19 +76,19 @@ export interface Column {
    */
   isLargeValue?: boolean;
   /** Maximum string length (for validation) */
-  maxLength?: number;
+  maxLength?: number | null;
   /** Minimum string length (for validation) */
-  minLength?: number;
+  minLength?: number | null;
   /**
    * Minimum bound (for validation). Numeric for number columns; an ISO date
    * string for temporal columns — the server fills engine storable windows
    * (SQL Server datetime >= 1753) when no metadata min is declared.
    */
-  min?: number | string;
+  min?: number | string | null;
   /** Maximum bound, same forms as min */
-  max?: number | string;
+  max?: number | string | null;
   /** Step increment for numeric inputs */
-  step?: number;
+  step?: number | null;
   /** Declared decimal precision from the database schema (null for non-decimal columns) */
   precision?: number | null;
   /** Declared decimal scale paired with precision */
@@ -100,7 +100,7 @@ export interface Column {
   /** HTML input type override */
   inputType?: 'text' | 'email' | 'url' | 'tel' | 'date' | 'datetime-local' | 'number' | 'password' | 'search';
   /** Default value for new records */
-  defaultValue?: string;
+  defaultValue?: string | null;
   /** Allowed enum values. The server sends null, not undefined, for non-enum columns. */
   enumValues?: string[] | null;
   /** Display labels for enum values. Null for non-enum columns, as `enumValues` is. */

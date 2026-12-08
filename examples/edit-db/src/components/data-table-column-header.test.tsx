@@ -247,6 +247,20 @@ describe('ColumnMetadataTooltip', () => {
     expect(hoverContent.textContent).toContain('VARCHAR(255)');
   });
 
+  // R2-16: _dbSchema sends an unset length or bound as null; the card printed
+  // "Max Length", "Min" and "Max" rows with nothing beside them for a REAL column.
+  it('leaves out a length or bound the schema sends as null, and shows a real one', () => {
+    const real = createMockColumn({ dbType: 'REAL', paramType: 'Float', maxLength: null, min: null, max: null, defaultValue: null });
+    const { unmount } = render(<DataTableColumnHeader column={createMockTanStackColumn(real)} table={createMockTable()} title="Price" />);
+    const terms = () => Array.from(screen.getByTestId('hover-card-content').querySelectorAll('dt')).map((dt) => dt.textContent);
+    expect(terms()).toEqual(['Type', 'Nullable']);
+    unmount();
+    // Control: present values still get their rows, zero included.
+    const bounded = createMockColumn({ dbType: 'int', paramType: 'Int', maxLength: 10, min: 0, max: 5 });
+    render(<DataTableColumnHeader column={createMockTanStackColumn(bounded)} table={createMockTable()} title="Rating" />);
+    expect(terms()).toEqual(['Type', 'Nullable', 'Max Length', 'Min', 'Max']);
+  });
+
   it('displays primary key indicator', () => {
     const columnSchema = createMockColumn({
       isPrimaryKey: true,

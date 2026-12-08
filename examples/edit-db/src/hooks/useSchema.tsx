@@ -20,17 +20,18 @@ interface DbColumnItem {
     isReadOnly: boolean;
     metadata: MetadataItem[];
     isLargeValue?: boolean;
-    maxLength?: number;
-    minLength?: number;
-    min?: number | string;
-    max?: number | string;
-    step?: number;
+    // _dbSchema sends an unset length, bound or step as null (R2-16).
+    maxLength?: number | null;
+    minLength?: number | null;
+    min?: number | string | null;
+    max?: number | string | null;
+    step?: number | null;
     precision?: number | null;
     scale?: number | null;
     pattern?: string;
     patternMessage?: string;
     inputType?: string;
-    defaultValue?: string;
+    defaultValue?: string | null;
     enumValues?: string[] | null;
     enumLabels?: string[] | null;
 }

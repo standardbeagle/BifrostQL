@@ -41,6 +41,7 @@ import { LoaderCircle, Lock, Save, X, AlertCircle } from "lucide-react";
 import { ContentEditor } from "@/components/content-editor";
 import { detectContentKind, isBinaryDbType, isLongTextDbType, isJsonColumn } from "@/lib/content-detect";
 import { isBooleanScalar, isExactScalar, isIntegerScalar, isNumericScalar } from "@/lib/scalar-types";
+import { isPresent } from "@/lib/presence";
 
 
 // Sentinel for the "(none)" option in FK/enum selects. Radix's Select rejects an
@@ -663,21 +664,14 @@ export function CharacterCounter({ current, max }: { current: number; max: numbe
 }
 
 function RangeHint({ min, max, step }: { min?: number | string | null; max?: number | string | null; step?: number | null }) {
-    if (min === undefined && max === undefined) return null;
-    
     let hint = '';
-    if (min !== undefined && min !== null && max !== undefined && max !== null) {
-        hint = `Range: ${min} to ${max}`;
-    } else if (min !== undefined && min !== null) {
-        hint = `Min: ${min}`;
-    } else if (max !== undefined && max !== null) {
-        hint = `Max: ${max}`;
-    }
-    
-    if (step !== undefined && step !== null && step !== 1) {
-        hint += ` (step: ${step})`;
-    }
-    
+    if (isPresent(min) && isPresent(max)) hint = `Range: ${min} to ${max}`;
+    else if (isPresent(min)) hint = `Min: ${min}`;
+    else if (isPresent(max)) hint = `Max: ${max}`;
+    // No bound, no hint: a null min and max rendered an empty hint line.
+    if (!hint) return null;
+    if (isPresent(step) && step !== 1) hint += ` (step: ${step})`;
+
     return (
         // Static text: a live region here announced nothing useful. UI-061.
         <div className="text-xs text-muted-foreground mt-0.5">
@@ -752,11 +746,11 @@ function EditField({ column, join, fkRole, form, schema, isInsert = false }: Edi
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
                         required={isRequired}
-                        maxLength={column.maxLength}
-                        minLength={column.minLength}
-                        min={column.min}
-                        max={column.max}
-                        step={column.step}
+                        maxLength={column.maxLength ?? undefined}
+                        minLength={column.minLength ?? undefined}
+                        min={column.min ?? undefined}
+                        max={column.max ?? undefined}
+                        step={column.step ?? undefined}
                         pattern={column.pattern}
                         title={column.patternMessage}
                         {...ariaProps}
@@ -768,7 +762,7 @@ function EditField({ column, join, fkRole, form, schema, isInsert = false }: Edi
                             max={column.maxLength!}
                         />
                     )}
-                    {isNumeric && (column.min !== undefined || column.max !== undefined) && (
+                    {isNumeric && (
                         <RangeHint min={column.min} max={column.max} step={column.step} />
                     )}
                     <FieldErrors column={column} errors={field.state.meta.errors} id={errorId} />

@@ -31,8 +31,8 @@ public sealed class DeferredOutboxReleaseLoopTests
 
         // The retry delay observes the cancelled token and ends the loop; DetachedLoopHostedService
         // treats that escape as a clean stop.
-        try { await DeferredOutboxReleaseLoop.RunAsync(paths, logger, cts.Token); }
-        catch (OperationCanceledException) { }
+        var run = () => DeferredOutboxReleaseLoop.RunAsync(paths, logger, cts.Token);
+        await run.Should().ThrowAsync<OperationCanceledException>();
 
         var snapshot = logger.Collector.GetSnapshot();
         if (notConfigured)

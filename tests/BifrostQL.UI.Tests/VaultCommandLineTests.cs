@@ -22,7 +22,9 @@ public sealed class VaultCommandLineTests : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
+        // Nothing here holds a file open once a test ends, so a failed delete is a real fault.
+        if (Directory.Exists(_dir))
+            Directory.Delete(_dir, recursive: true);
     }
 
     // The same shape Program.cs builds: the option on the root, the vault command under it.

@@ -241,7 +241,8 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
         <Button
             variant="ghost"
             size="icon-sm"
-            className="h-7 w-5 shrink-0 text-muted-foreground data-[state=open]:bg-accent"
+            // 24 px wide: the WCAG 2.2 minimum target (axe target-size).
+            className="h-7 w-6 shrink-0 text-muted-foreground data-[state=open]:bg-accent"
             aria-label={`${title} column actions`}
             title="Column actions: sort, filter, hide"
         >

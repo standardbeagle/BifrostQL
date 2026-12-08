@@ -414,4 +414,14 @@ describe('DataTableColumnHeader single-click and multi-column sort', () => {
     render(<DataTableColumnHeader column={column} table={sortTable([]).table} title="Test Column" />);
     expect(screen.getByRole('button', { name: 'Test Column column actions' })).toBeInTheDocument();
   });
+
+  // axe target-size (serious): the menu button was 20 px wide, flagged once a
+  // header filter widened the header next to it.
+  it('gives the column menu button a 24 px wide target', () => {
+    const column = createMockTanStackColumn(createMockColumn());
+    render(<DataTableColumnHeader column={column} table={sortTable([]).table} title="Test Column" />);
+    const menu = screen.getByRole('button', { name: 'Test Column column actions' });
+    expect(menu).toHaveClass('w-6');
+    expect(menu).not.toHaveClass('w-5');
+  });
 });

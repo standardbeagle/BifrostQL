@@ -4,6 +4,7 @@ import { stopProcessGroup } from './server-process';
 
 const PID_FILE = path.join(__dirname, '.server-pid');
 const SERVER_URL_FILE = path.join(__dirname, '.server-url');
+const CONFIG_DIR_FILE = path.join(__dirname, '.server-config-dir');
 
 export default async function globalTeardown() {
   if (fs.existsSync(PID_FILE)) {
@@ -19,4 +20,11 @@ export default async function globalTeardown() {
   }
 
   fs.rmSync(SERVER_URL_FILE, { force: true });
+
+  // The run's own vault and saved-object directory (see globalSetup).
+  if (fs.existsSync(CONFIG_DIR_FILE)) {
+    const configDir = fs.readFileSync(CONFIG_DIR_FILE, 'utf-8').trim();
+    if (configDir.includes('bifrost-e2e-')) fs.rmSync(configDir, { recursive: true, force: true });
+    fs.rmSync(CONFIG_DIR_FILE, { force: true });
+  }
 }

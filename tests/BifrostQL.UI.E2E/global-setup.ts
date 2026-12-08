@@ -2,10 +2,12 @@ import { spawn, spawnSync, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as net from 'net';
+import * as os from 'os';
 import { reapStaleServer, stopProcessGroup } from './server-process';
 
 const SERVER_URL_FILE = path.join(__dirname, '.server-url');
 const PID_FILE = path.join(__dirname, '.server-pid');
+const CONFIG_DIR_FILE = path.join(__dirname, '.server-config-dir');
 const PROJECT_PATH = path.join(__dirname, '../../src/BifrostQL.UI/BifrostQL.UI.csproj');
 // Headless server readiness budget. The server itself binds in a few seconds
 // once built (see the explicit build step below), so this only needs to cover
@@ -73,6 +75,14 @@ export default async function globalSetup() {
   const port = await findFreePort();
   const baseUrl = `http://localhost:${port}`;
 
+  // The server keeps its vault and saved objects (reports, charts, queries)
+  // beside the vault file, by default in the user's own config directory. The
+  // suite gets a fresh one per run, so a run never meets the objects an earlier
+  // run saved (a saved name is now unique: a second "Product list" asks to
+  // replace the first) and never writes into a developer's real config.
+  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bifrost-e2e-'));
+  fs.writeFileSync(CONFIG_DIR_FILE, configDir);
+
   console.log(`Starting BifrostQL server on port ${port}...`);
 
   const serverProcess: ChildProcess = spawn('dotnet', [
@@ -85,6 +95,7 @@ export default async function globalSetup() {
     // its own — and the server it enables is bound to loopback and torn down
     // with the suite.
     '--enable-http-bridge',
+    '--vault', path.join(configDir, 'vault.json'),
   ], {
     stdio: ['ignore', 'pipe', 'pipe'],
     // `dotnet run` execs the application as a CHILD, so serverProcess.pid is the

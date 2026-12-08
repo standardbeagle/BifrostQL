@@ -15,6 +15,12 @@ namespace BifrostQL.UI.Web
     /// </summary>
     public static class VaultEndpoints
     {
+        /// <summary>
+        /// Maps <c>GET /api/vault/servers</c> and <c>POST /api/vault/connect</c> onto <paramref name="app"/>.
+        /// </summary>
+        /// <param name="app">The desktop UI's web application.</param>
+        /// <param name="state">The active connection a successful connect binds.</param>
+        /// <param name="sshTunnel">Opens the SSH tunnel for a saved server that has one.</param>
         /// <param name="probe">Checks the database answers before it is bound
         /// (<see cref="ConnectionProbe.Default"/> when null). Returns null when it does, else the
         /// user-facing reason the connect fails with.</param>

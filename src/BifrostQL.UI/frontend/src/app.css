@@ -580,24 +580,35 @@
     outline-offset: 2px;
   }
 
-  /* Connection error banner — fixed top, impossible to miss */
+  /* Connection error banner: pinned to the top of the window, impossible to
+     miss, and in the flow. It was position: fixed over the screen, so it covered
+     the welcome logo and the first line of whatever sat under it (R1-12); sticky
+     keeps it on screen while scrolling and pushes the screen down instead. It is
+     the first child of each screen's <main>; the auto margins (with the ::after
+     below) keep a centred screen centred in the space under it. Opaque, since
+     content now scrolls beneath it. */
   .bifrost-error-banner {
-    position: fixed;
+    position: sticky;
     top: 0;
-    left: 0;
-    right: 0;
     z-index: 9999;
+    align-self: stretch;
+    flex-shrink: 0;
+    margin-bottom: auto;
     display: flex;
     align-items: center;
     gap: 0.75rem;
     padding: 0.75rem 1.25rem;
-    background: rgba(239, 68, 68, 0.15);
+    background: color-mix(in srgb, #ef4444 15%, var(--void));
     border-bottom: 2px solid var(--accent-danger, #ef4444);
     color: #fca5a5;
     font-family: 'DM Sans', sans-serif;
     font-size: 0.875rem;
     animation: error-slide-in 300ms ease-out;
   }
+
+  .bifrost-connection-container > .bifrost-error-banner { margin: -2rem -2rem auto; }
+  .bifrost-welcome-container > .bifrost-error-banner { margin-bottom: 0; }
+  .bifrost-connection-container:has(> .bifrost-error-banner)::after { content: ''; margin-top: auto; }
 
   @keyframes error-slide-in {
     from { transform: translateY(-100%); }

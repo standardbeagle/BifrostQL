@@ -141,3 +141,49 @@ test.describe('Dashboards (E-commerce)', () => {
     expect(surface.right).toBeLessThanOrEqual((await box(chartTile)).right + 0.5);
   });
 });
+
+test.describe('Connection error banner', () => {
+  test('on the welcome screen it pushes the logo and title down instead of covering them', async ({ page }) => {
+    // Two failed health checks (one at load, one 5 s later) raise the banner
+    // on whatever screen is showing; the review saw it over the welcome logo.
+    // A window shorter than the welcome screen starts it at the top, as a
+    // list of saved servers did in the review.
+    await page.setViewportSize({ width: 1280, height: 480 });
+    await page.route('**/api/health', (route) => route.abort());
+    await page.goto('/');
+    const banner = page.locator('.bifrost-error-banner');
+    await expect(banner).toBeVisible({ timeout: 20_000 });
+    await banner.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const bannerBox = await box(banner);
+    for (const target of [page.locator('.welcome-logo-icon'), page.locator('.welcome-title'), page.locator('.welcome-subtitle')]) {
+      expect(overlaps(bannerBox, await box(target))).toBe(false);
+    }
+  });
+
+  test('sits above the screen it reports on instead of covering it', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
+    const form = page.getByRole('form');
+    await expect(form).toBeVisible();
+    await form.locator('#host').fill('127.0.0.1');
+    await form.locator('#port').fill('1');
+    await form.locator('#username').fill('nobody');
+    const database = form.locator('#database');
+    if (await database.count()) await database.fill('nothing');
+    await form.getByRole('button', { name: 'Connect', exact: true }).click();
+    const banner = page.locator('.bifrost-error-banner');
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    // The form is taller than the window and Connect sat at its foot: the
+    // banner is on screen there (it sticks to the top of the window). Compare
+    // the layout at the top of the screen once its slide-in has finished.
+    await banner.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    expect((await box(banner)).top).toBeGreaterThanOrEqual(-0.5);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const bannerBox = await box(banner);
+    // The screen's first control and heading are below the banner, not under it.
+    for (const target of [page.getByRole('button', { name: /Back/ }).first(), form.getByRole('heading').first()]) {
+      expect(overlaps(bannerBox, await box(target))).toBe(false);
+    }
+  });
+});

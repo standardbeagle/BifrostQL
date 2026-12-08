@@ -297,8 +297,6 @@ export function DataTable<TData extends RowData>({
     const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null);
     const { columnSizing, setColumnSizing } = useColumnSizingPersistence(tableName);
     const scrollRef = useRef<HTMLDivElement>(null);
-    // One Tab stop for the whole grid; arrows move between cells. UI-053.
-    const grid = useGridKeyboard(scrollRef);
     const { fitMode, setFitMode, computeFitSize } = useFitMode(scrollRef, onPageSizeChange);
 
     const handleAutoSizeColumn = useCallback((columnId: string) => {
@@ -421,7 +419,9 @@ export function DataTable<TData extends RowData>({
         columnResizeMode: 'onChange',
         enableColumnResizing: true,
         onColumnSizingChange: setColumnSizing,
-        meta: { onResetColumnWidths: handleResetColumnWidths },
+        // The header reads the whole sort here to number multi-sort keys and
+        // cycle one on a click (G-20).
+        meta: { onResetColumnWidths: handleResetColumnWidths, sorting, onSortingChange },
         onSortingChange: (updater) => {
             const next = typeof updater === 'function' ? updater(sorting) : updater;
             onSortingChange(next);
@@ -447,6 +447,9 @@ export function DataTable<TData extends RowData>({
         manualFiltering: true,
         manualPagination: true,
     });
+
+    // One Tab stop for the whole grid; arrows move between cells. UI-053.
+    const grid = useGridKeyboard(scrollRef);
 
     const selectedCount = Object.keys(rowSelection).length;
 
@@ -760,11 +763,9 @@ export function DataTable<TData extends RowData>({
                                         key={header.id}
                                         data-col-id={header.column.id}
                                         className="relative"
-                                        aria-sort={
-                                            header.column.getIsSorted() === 'asc' ? 'ascending'
-                                            : header.column.getIsSorted() === 'desc' ? 'descending'
-                                            : header.column.getCanSort() ? 'none' : undefined
-                                        }
+                                        // On the primary sort column only (APG grid): later
+                                        // keys of a multi-sort show their number instead.
+                                        aria-sort={headerAriaSort(sorting, header.column.id, header.column.getCanSort())}
                                     >
                                         {header.isPlaceholder
                                             ? null
@@ -1105,6 +1106,21 @@ function DataTableRowInner<TData extends RowData>({
 }
 
 const DataTableRow = memo(DataTableRowInner) as typeof DataTableRowInner;
+
+/**
+ * A header cell's aria-sort: the direction on the primary sort column, `none`
+ * on an unsorted sortable column, absent on a secondary sort key (its order is
+ * not "none") and on a column that cannot sort. A grid
+ * announces one sort direction (APG); the secondary keys of a multi-column
+ * sort carry their order in the header button instead.
+ */
+export function headerAriaSort(sorting: SortingState, columnId: string, canSort: boolean): 'ascending' | 'descending' | 'none' | undefined {
+    if (!canSort) return undefined;
+    const index = sorting.findIndex((s) => s.id === columnId);
+    if (index < 0) return 'none';
+    if (index > 0) return undefined;
+    return sorting[0].desc ? 'descending' : 'ascending';
+}
 
 /** The aria-keyshortcuts value for a data row: only the keys it handles. */
 export function rowShortcuts(select: boolean, edit: boolean, del: boolean, inlineEdit: boolean): string {

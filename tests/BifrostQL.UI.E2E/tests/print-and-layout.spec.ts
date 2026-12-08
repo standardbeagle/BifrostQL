@@ -109,7 +109,7 @@ test.describe('Grid headers (E-commerce categories)', () => {
     await runQuickstart(page, 'E-commerce');
     await openTable(page, 'categories');
     const header = page.locator('th[data-col-id="parent_category_id"]');
-    await expect(header.getByRole('button')).toHaveText('Parent Category Id');
+    await expect(header.getByRole('button', { name: 'Parent Category Id', exact: true })).toHaveText('Parent Category Id');
     await expect(page.locator('th').filter({ hasText: 'Parent Parent' })).toHaveCount(0);
     // Every header's control ends inside its own cell (R1-13: "...IdImage Url").
     const spill = await page.locator('table:has(td[data-col-id]) th[data-col-id]').evaluateAll((ths) => ths.flatMap((th) => {

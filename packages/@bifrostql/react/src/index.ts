@@ -169,6 +169,7 @@ export {
   detectConflicts,
   serializeSort,
   parseSort,
+  cycleSort,
   serializeFilter,
   parseFilter,
   writeToUrl,

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { ColumnDef } from '@tanstack/react-table';
-import { DataTable, rowShortcuts } from './data-table';
+import { DataTable, headerAriaSort, rowShortcuts } from './data-table';
 import type { DataTableFeatures } from '@/lib/table-features';
 import type { PkFilter } from '@/lib/row-id';
 
@@ -810,5 +810,19 @@ describe('DataTable grid semantics', () => {
 
     it('lists only the shortcuts the row handles', () => {
         expect(rowShortcuts(false, false, true, true)).toBe('Delete F2');
+    });
+});
+
+// G-20: a grid announces one sort direction, on its primary key (APG grid).
+describe('headerAriaSort', () => {
+    const sorting = [{ id: 'title', desc: true }, { id: 'id', desc: false }];
+    it('puts the direction on the primary sort column only', () => {
+        expect(headerAriaSort(sorting, 'title', true)).toBe('descending');
+        expect(headerAriaSort([{ id: 'id', desc: false }], 'id', true)).toBe('ascending');
+    });
+    it('leaves a secondary key without aria-sort, and marks unsorted columns none', () => {
+        expect(headerAriaSort(sorting, 'id', true)).toBeUndefined();
+        expect(headerAriaSort(sorting, 'body', true)).toBe('none');
+        expect(headerAriaSort(sorting, 'body', false)).toBeUndefined();
     });
 });

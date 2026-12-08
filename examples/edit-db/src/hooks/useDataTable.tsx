@@ -39,6 +39,7 @@ import { rowIdOf, encodeRouteParts } from "../lib/row-id";
 import { joinedRowLabel, ownRowLabel, hasOwnLabel } from "../lib/row-label";
 import { isComposite, fkDestinationColumnFor } from "../lib/fk";
 import { exportAllRows, type ExportRunner } from "../lib/export";
+import { GRID_SORT_PARAM, gridSortTokens, parseGridSort, serializeGridSort } from "../lib/grid-sort";
 import { buildGridGroupingRequest, buildGridGroupMemberRequest, DEFAULT_GROUPING_SORT, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, groupingColumnFromUrl, groupingSumColumnFromUrl, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from "../lib/grid-grouping";
 
 // Re-export for existing filter component imports.
@@ -594,6 +595,10 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     const cfParam = scopedById ? '' : search.get('cf') ?? '';
     const gbParam = scopedById ? null : search.get('gb');
     const gsParam = scopedById ? null : search.get('gs');
+    // The main grid's sort lives in the URL (`sort=title:desc,id:asc`), like its
+    // filters, so a link or Back restores it. Absent means the configured
+    // opening sort; present but empty means the viewer cleared it.
+    const sortParam = scopedById ? null : search.get(GRID_SORT_PARAM);
     const schema = useSchema();
     const fetcher = useFetcher();
     const editorKey = useEditorQueryKey();
@@ -603,7 +608,13 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     // sorting STATE rather than only the query keeps the column header arrow in
     // step with what the server was actually asked for.
     const configuredSort = useMemo(() => resolveConfiguredSort(table, defaultSort), [table, defaultSort]);
-    const [sorting, setSorting] = useState<SortingState>(configuredSort);
+    // A scoped grid keeps its sort in local state, as it does its filters.
+    const [localSorting, setLocalSorting] = useState<SortingState>(configuredSort);
+    const urlSorting = useMemo(
+        () => sortParam === null ? configuredSort : parseGridSort(sortParam, table),
+        [sortParam, configuredSort, table],
+    );
+    const sorting = scopedById ? localSorting : urlSorting;
     const [groupingSort, setGroupingSort] = useState<GroupingSort>(DEFAULT_GROUPING_SORT);
     const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>(() => deserializeColumnFilters(cfParam));
     const [pageIndex, setPageIndex] = useState(0);
@@ -619,7 +630,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     const [sortTable, setSortTable] = useState(table);
     if (table && table !== sortTable) {
         setSortTable(table);
-        if (sorting !== configuredSort) setSorting(configuredSort);
+        if (localSorting !== configuredSort) setLocalSorting(configuredSort);
         if (groupingSort !== DEFAULT_GROUPING_SORT) setGroupingSort(DEFAULT_GROUPING_SORT);
         if (pageIndex !== 0) setPageIndex(0);
         // A scoped grid's filters are local state, so nothing else clears them.
@@ -698,17 +709,13 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         return sortable?.name ?? table.columns.at(0)?.name ?? 'id';
     }, [table]);
 
-    const appliedSort = useMemo(() => {
-        if (sorting.length > 0 && table) {
-            const col = sorting[0];
-            // Validate that the sort column exists on the current table
-            const columnExists = table.columns.some((c) => c.name === col.id);
-            if (columnExists) {
-                return [`${col.id}_${col.desc ? 'desc' : 'asc'}`];
-            }
-        }
-        return table ? [`${defaultSortColumn}_asc`] : [];
-    }, [sorting, table, defaultSortColumn]);
+    // Every sort key goes to the server, in priority order: one ORDER BY key each
+    // (the server adds the primary key as the final tie-break). Only the first
+    // key used to be sent, so a multi-column sort silently ordered by one.
+    const appliedSort = useMemo(
+        () => gridSortTokens(sorting, table, defaultSortColumn),
+        [sorting, table, defaultSortColumn],
+    );
 
     // The document and its key/filter variables come from one builder: the
     // grid's filters travel as ONE `$filter` value (a TableFilter<T>Input), the
@@ -831,10 +838,28 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         navigate(qs ? `?${qs}` : '?');
     }, [search, navigate]);
 
+    // A new sort (here, or Back/Forward restoring one) starts at page 1.
+    const [reconciledSort, setReconciledSort] = useState(sortParam);
+    if (reconciledSort !== sortParam) {
+        setReconciledSort(sortParam);
+        if (pageIndex !== 0) setPageIndex(0);
+    }
+
     const onSortingChange = useCallback((newSorting: SortingState) => {
-        setSorting(newSorting);
         setPageIndex(0);
-    }, []);
+        if (scopedById) {
+            setLocalSorting(newSorting);
+            return;
+        }
+        const params = new URLSearchParams(search);
+        const serialized = serializeGridSort(newSorting);
+        if (serialized === serializeGridSort(configuredSort)) params.delete(GRID_SORT_PARAM);
+        // Cleared while a configured sort exists: keep an empty value, or the
+        // configured sort would come back.
+        else params.set(GRID_SORT_PARAM, serialized);
+        const qs = params.toString();
+        navigate(qs ? `?${qs}` : '?');
+    }, [scopedById, search, navigate, configuredSort]);
 
     const onColumnFiltersChange = useCallback((newFilters: ColumnFiltersState) => {
         setColumnFilters(newFilters);

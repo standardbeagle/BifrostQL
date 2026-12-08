@@ -347,3 +347,71 @@ describe('ColumnMetadataTooltip', () => {
     expect(hoverContent.textContent).toContain('100');
   });
 });
+
+// G-20: the header label sorts on a single click; Shift adds a further key.
+describe('DataTableColumnHeader single-click and multi-column sort', () => {
+  function sortTable(sorting: { id: string; desc: boolean }[]) {
+    const setSorting = vi.fn();
+    const table = {
+      options: { meta: { sorting, onSortingChange: setSorting } },
+    } as unknown as Table<DataTableFeatures, Row>;
+    return { table, setSorting };
+  }
+  const sortButton = () => screen.getByTitle(/^Sort by Test Column/);
+
+  it('cycles the column asc, desc, off on a plain click, replacing other keys', () => {
+    const column = createMockTanStackColumn(createMockColumn());
+    const unsorted = sortTable([{ id: 'other', desc: false }]);
+    const { unmount } = render(<DataTableColumnHeader column={column} table={unsorted.table} title="Test Column" />);
+    fireEvent.click(sortButton());
+    expect(unsorted.setSorting).toHaveBeenCalledWith([{ id: 'test_column', desc: false }]);
+    unmount();
+
+    const asc = sortTable([{ id: 'test_column', desc: false }]);
+    const second = render(<DataTableColumnHeader column={column} table={asc.table} title="Test Column" />);
+    fireEvent.click(sortButton());
+    expect(asc.setSorting).toHaveBeenCalledWith([{ id: 'test_column', desc: true }]);
+    second.unmount();
+
+    const desc = sortTable([{ id: 'test_column', desc: true }]);
+    render(<DataTableColumnHeader column={column} table={desc.table} title="Test Column" />);
+    fireEvent.click(sortButton());
+    expect(desc.setSorting).toHaveBeenCalledWith([]);
+  });
+
+  it('appends the column as the next sort key on Shift+click', () => {
+    const column = createMockTanStackColumn(createMockColumn());
+    const { table, setSorting } = sortTable([{ id: 'other', desc: true }]);
+    render(<DataTableColumnHeader column={column} table={table} title="Test Column" />);
+    fireEvent.click(sortButton(), { shiftKey: true });
+    expect(setSorting).toHaveBeenCalledWith([{ id: 'other', desc: true }, { id: 'test_column', desc: false }]);
+  });
+
+  it('adds the key from the keyboard with Shift+Enter', () => {
+    const column = createMockTanStackColumn(createMockColumn());
+    const { table, setSorting } = sortTable([{ id: 'other', desc: false }]);
+    render(<DataTableColumnHeader column={column} table={table} title="Test Column" />);
+    fireEvent.keyDown(sortButton(), { key: 'Enter', shiftKey: true });
+    expect(setSorting).toHaveBeenCalledWith([{ id: 'other', desc: false }, { id: 'test_column', desc: false }]);
+  });
+
+  it('numbers each key of a multi-column sort, and none of a single sort', () => {
+    const column = createMockTanStackColumn(createMockColumn(), { isSorted: 'desc' });
+    const multi = sortTable([{ id: 'other', desc: false }, { id: 'test_column', desc: true }]);
+    const { unmount } = render(<DataTableColumnHeader column={column} table={multi.table} title="Test Column" />);
+    expect(screen.getByTestId('sort-rank')).toHaveTextContent('2');
+    expect(sortButton()).toHaveAccessibleName('Test Column');
+    expect(sortButton()).toHaveAccessibleDescription('Sort key 2, descending');
+    unmount();
+
+    const single = sortTable([{ id: 'test_column', desc: true }]);
+    render(<DataTableColumnHeader column={column} table={single.table} title="Test Column" />);
+    expect(screen.queryByTestId('sort-rank')).not.toBeInTheDocument();
+  });
+
+  it('keeps the column menu on its own named button', () => {
+    const column = createMockTanStackColumn(createMockColumn());
+    render(<DataTableColumnHeader column={column} table={sortTable([]).table} title="Test Column" />);
+    expect(screen.getByRole('button', { name: 'Test Column column actions' })).toBeInTheDocument();
+  });
+});

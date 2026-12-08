@@ -6,6 +6,7 @@ import {
 } from '../../utils/url-state';
 import { canAccessWindow } from '../../utils/dom-env';
 import { clampPageSize } from '../../utils/page-size';
+import { cycleSort } from '../../utils/sort-cycle';
 import { countActiveFilters } from '../../utils/table-client-ops';
 import { isNestedField } from '../../utils/field-path';
 import {
@@ -344,23 +345,7 @@ export function useTableQueryState({
 
       const useMulti = multi ?? multiSort;
 
-      setSort((prev) => {
-        const existing = prev.find((s) => s.field === field);
-
-        if (!existing) {
-          const newSort: SortOption = { field, direction: 'asc' };
-          return useMulti ? [...prev, newSort] : [newSort];
-        }
-
-        if (existing.direction === 'asc') {
-          const updated = prev.map((s) =>
-            s.field === field ? { ...s, direction: 'desc' as const } : s,
-          );
-          return updated;
-        }
-
-        return prev.filter((s) => s.field !== field);
-      });
+      setSort((prev) => cycleSort(prev, field, useMulti));
       setPage(0);
     },
     [canSort, multiSort],

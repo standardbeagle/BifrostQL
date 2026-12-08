@@ -125,3 +125,40 @@ describe('useDataTable page sizing (UI-028)', () => {
         expect(query.mock.calls[0][1]).toMatchObject({ limit: 50 });
     });
 });
+
+// G-20: the main grid's sort lives in the URL and every key reaches the server.
+describe('useDataTable multi-column sort', () => {
+    it('reads the URL sort and sends every key, in order, as the query sort', async () => {
+        currentQuery = new URLSearchParams({ sort: 'status:desc,customer_id:asc' }).toString();
+        const { result } = renderHook(() => useDataTable(orders), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        expect(query.mock.calls[0][1]).toMatchObject({ sort: ['status_desc', 'customer_id_asc'] });
+        expect(result.current.sorting).toEqual([{ id: 'status', desc: true }, { id: 'customer_id', desc: false }]);
+    });
+
+    it('drops a URL sort key naming no column of the table', async () => {
+        currentQuery = new URLSearchParams({ sort: 'nope:asc,status:asc' }).toString();
+        renderHook(() => useDataTable(orders), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        expect(query.mock.calls[0][1]).toMatchObject({ sort: ['status_asc'] });
+    });
+
+    it('writes a sort change to the URL, keeping the other parameters', async () => {
+        currentQuery = new URLSearchParams({ filter: 'x' }).toString();
+        const { result } = renderHook(() => useDataTable(orders), { wrapper });
+        act(() => result.current.onSortingChange([{ id: 'status', desc: true }, { id: 'id', desc: false }]));
+        expect(navigate).toHaveBeenCalledWith('?filter=x&sort=status%3Adesc%2Cid%3Aasc');
+        act(() => result.current.onSortingChange([]));
+        expect(navigate).toHaveBeenLastCalledWith('?filter=x');
+    });
+
+    it('keeps a drill grid sort out of the URL', async () => {
+        currentQuery = new URLSearchParams({ sort: 'region:asc' }).toString();
+        const { result } = renderHook(() => useDataTable(orders, '7', 'customers'), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        expect(result.current.sorting).toEqual([]);
+        act(() => result.current.onSortingChange([{ id: 'status', desc: false }, { id: 'id', desc: true }]));
+        expect(navigate).not.toHaveBeenCalled();
+        await waitFor(() => expect(query.mock.calls.some(([, v]) => JSON.stringify(v.sort) === '["status_asc","id_desc"]')).toBe(true));
+    });
+});

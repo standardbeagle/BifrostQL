@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import type { Column, RowData, Table } from '@tanstack/react-table';
-import { ArrowDown, ArrowUp, ArrowUpDown, EyeOff, Filter, RotateCcw, Key, Link2, Hash, Type, Calendar, ToggleLeft } from 'lucide-react';
+import { useId, useState } from 'react';
+import type { Column, RowData, SortingState, Table } from '@tanstack/react-table';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, EyeOff, Filter, RotateCcw, Key, Link2, Hash, Type, Calendar, ToggleLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -23,6 +23,7 @@ import { FkFilter, FkTupleFilter } from '@/components/filters/fk-filter';
 import type { Column as ColumnSchema } from '@/types/schema';
 import { isNumericScalar, isTimestampScalar } from '@/lib/scalar-types';
 import type { DataTableFeatures } from '@/lib/table-features';
+import { cycleGridSort } from '@/lib/grid-sort';
 
 function getBaseParamType<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): string {
     const paramType = (column.columnDef.meta as { paramType?: string })?.paramType ?? '';
@@ -236,6 +237,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     // (the topmost layer) instead of the menu.
     const [menuOpen, setMenuOpen] = useState(false);
     const [hoverOpen, setHoverOpen] = useState(false);
+    const rankId = useId();
     // Long titles truncate inside their column instead of painting over the
     // next header ("Parent Category IdImage Url", R1-13); the full title stays
     // the accessible name and shows in the hover card and menu.
@@ -260,14 +262,41 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     const showBooleanFilter = typeFilter && isBooleanColumn(column);
     const columnSchema = getColumnSchema(column);
 
-    const headerButton = (
+    // The whole sort, so a header can show its place in a multi-column sort
+    // and a click can cycle it (G-20). The grid hands it over in the table's
+    // meta, beside its setter, so a Shift+click keeps the other keys.
+    const sortMeta = tableInstance.options.meta as { sorting?: SortingState; onSortingChange?: (sorting: SortingState) => void } | undefined;
+    const sorting: SortingState = sortMeta?.sorting ?? [];
+    const sortIndex = sorting.findIndex((s) => s.id === column.id);
+    // Numbered only when more than one column sorts: "1" alone says nothing.
+    const sortRank = sorting.length > 1 && sortIndex >= 0 ? sortIndex + 1 : null;
+    const applySort = (additive: boolean) => sortMeta?.onSortingChange?.(cycleGridSort(sorting, column.id, additive));
+
+    // A click on the label sorts: ascending, descending, then off. Shift adds
+    // the column as a further sort key. The column's other actions are on the
+    // menu button beside it.
+    const sortButton = (
         <Button
             variant="ghost"
             size="sm"
             className={cn(
-                '-ml-2 h-7 max-w-full min-w-0 justify-start text-xs data-[state=open]:bg-accent',
+                '-ml-2 h-7 min-w-0 justify-start text-xs',
                 sorted && 'text-foreground'
             )}
+            // The name is the visible label (axe label-content-name-mismatch);
+            // a later key's place and direction are its description.
+            aria-describedby={sortRank !== null ? rankId : undefined}
+            title={`Sort by ${title}. Shift+click adds it as another sort key.`}
+            aria-keyshortcuts="Shift+Enter"
+            onClick={(e) => applySort(e.shiftKey)}
+            onKeyDown={(e) => {
+                // A keyboard click carries no reliable shiftKey; Shift+Enter
+                // and Shift+Space add the key here instead.
+                if ((e.key === 'Enter' || e.key === ' ') && e.shiftKey) {
+                    e.preventDefault();
+                    applySort(true);
+                }
+            }}
         >
             <span className="min-w-0 truncate">{title}</span>
             {hasFilter && (
@@ -280,6 +309,26 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
             ) : (
                 <ArrowUpDown className="size-4" />
             )}
+            {sortRank !== null && (
+                <>
+                    <span data-testid="sort-rank" aria-hidden="true" className="min-w-4 rounded-full bg-primary/15 px-1 text-[10px] font-semibold leading-4 text-foreground">
+                        {sortRank}
+                    </span>
+                    <span id={rankId} hidden>{`Sort key ${sortRank}, ${sorted === 'desc' ? 'descending' : 'ascending'}`}</span>
+                </>
+            )}
+        </Button>
+    );
+
+    const menuButton = (
+        <Button
+            variant="ghost"
+            size="icon-sm"
+            className="h-7 w-5 shrink-0 text-muted-foreground data-[state=open]:bg-accent"
+            aria-label={`${title} column actions`}
+            title="Column actions: sort, filter, hide"
+        >
+            <ChevronDown className="size-3.5" />
         </Button>
     );
 
@@ -294,10 +343,11 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                 users as "clicking the header does nothing". Anchor the HoverCard to a
                 wrapping span and leave the button to the DropdownMenu. */}
             <HoverCardTrigger asChild>
-                <span className="flex min-w-0 max-w-full">
+                <span className="flex min-w-0 max-w-full items-center">
+                    {sortButton}
                     <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); if (open) setHoverOpen(false); }}>
                         <DropdownMenuTrigger asChild>
-                            {headerButton}
+                            {menuButton}
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="start">
                             {/* Column metadata, also surfaced here (not only in the pointer-only

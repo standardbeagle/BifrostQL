@@ -19,7 +19,8 @@ test.describe('Grid interaction (E-commerce)', () => {
   test('a mouse click on a header menu item is not covered by the hover card', async ({ page }) => {
     await openTable(page, 'products');
     await page.clock.install();
-    const price = header(page, /^price/i);
+    // The header's menu has its own button; a click on the label sorts (G-20).
+    const price = header(page, /^price column actions$/i);
     await price.click();
     const asc = page.getByRole('menuitem', { name: /^asc$/i });
     await expect(asc).toBeVisible();
@@ -28,7 +29,7 @@ test.describe('Grid interaction (E-commerce)', () => {
     await page.clock.runFor(1000);
     await expect(page.locator('[data-slot="hover-card-content"]')).toHaveCount(0);
     await asc.click();
-    // The sort is not kept in the URL; the header cell announces it.
+    // The header cell announces the sort.
     const priceCell = page.locator('thead th').filter({ has: page.getByRole('button', { name: /^price/i }) });
     await expect(priceCell).toHaveAttribute('aria-sort', 'ascending');
   });

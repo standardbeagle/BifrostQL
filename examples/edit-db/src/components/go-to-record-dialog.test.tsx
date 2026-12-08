@@ -32,6 +32,12 @@ function setup() {
 beforeEach(() => query.mockReset());
 
 describe('GoToRecordDialog', () => {
+    // R2-03: "Open a Order Lines row by its key columns".
+    it('describes itself without an article that depends on the table label', () => {
+        render(<GoToRecordDialog table={{ ...postTags, label: 'Order Lines' }} open onOpenChange={vi.fn()} onFound={vi.fn()} />);
+        expect(screen.getByRole('dialog')).toHaveAccessibleDescription('Open a row in Order Lines by its key columns.');
+    });
+
     it('looks the composite key up on every key column and opens the row it finds', async () => {
         query.mockResolvedValue({ value: { data: [{ post_id: 3, tag_id: 5 }] } });
         const { onFound, onOpenChange } = setup();

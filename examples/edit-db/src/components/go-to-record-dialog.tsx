@@ -73,7 +73,8 @@ export function GoToRecordDialog({ table, open, onOpenChange, onFound }: GoToRec
                 <DialogHeader>
                     <DialogTitle>Go to record</DialogTitle>
                     <DialogDescription>
-                        Open a {table.label} row by its {columns.length > 1 ? 'key columns' : columns[0]?.label ?? 'key'}.
+                        {/* "a row in", not "a {label} row": the label decides a/an (R2-03). */}
+                        Open a row in {table.label} by its {columns.length > 1 ? 'key columns' : columns[0]?.label ?? 'key'}.
                     </DialogDescription>
                 </DialogHeader>
                 <form

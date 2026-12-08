@@ -77,6 +77,55 @@ public sealed class SqliteLoginGrantsTests : IDisposable
         AllowedActions(model, "notes").Should().Equal("read");
     }
 
+    [Fact]
+    public async Task A_probe_the_engine_refuses_leaves_the_grants_unknown()
+    {
+        var factory = new FailingProbeConnFactory($"Data Source={_path};Pooling=False", closeFirst: false);
+        var model = await new DbModelLoader(factory, new MetadataLoader(Array.Empty<string>())).LoadAsync();
+
+        factory.Probed.Should().BeTrue();
+        model.Tables.Select(t => t.LoginGrants).Should().OnlyContain(g => g == null);
+        AllowedActions(model, "notes").Should().Equal("read", "create", "update", "delete");
+    }
+
+    [Fact]
+    public async Task A_connection_that_dies_under_the_probe_fails_the_load()
+    {
+        // A KILL of the reading session (ReloadChaosEngineTests) lands here: publishing a model
+        // read from a session the server ended would answer a failed reload with 200.
+        var factory = new FailingProbeConnFactory($"Data Source={_path};Pooling=False", closeFirst: true);
+        var load = () => new DbModelLoader(factory, new MetadataLoader(Array.Empty<string>())).LoadAsync();
+
+        await load.Should().ThrowAsync<SqliteException>().WithMessage("*probe failed*");
+        factory.Probed.Should().BeTrue();
+    }
+
+    /// <summary>A SQLite factory whose grant probe throws, optionally after closing its connection.</summary>
+    private sealed class FailingProbeConnFactory : IDbConnFactory, ISchemaReader, ITableGrantReader
+    {
+        private readonly SqliteDbConnFactory _inner;
+        private readonly bool _closeFirst;
+        public bool Probed { get; private set; }
+        public FailingProbeConnFactory(string connectionString, bool closeFirst)
+        {
+            _inner = new SqliteDbConnFactory(connectionString);
+            _closeFirst = closeFirst;
+        }
+        public System.Data.Common.DbConnection GetConnection() => _inner.GetConnection();
+        public BifrostQL.Core.QueryModel.ISqlDialect Dialect => _inner.Dialect;
+        public ISchemaReader SchemaReader => this;
+        public ITypeMapper TypeMapper => _inner.TypeMapper;
+        public Task<SchemaData> ReadSchemaAsync(System.Data.Common.DbConnection connection) =>
+            _inner.SchemaReader.ReadSchemaAsync(connection);
+        public async Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsAsync(System.Data.Common.DbConnection connection, IReadOnlyList<IDbTable> tables)
+        {
+            Probed = true;
+            if (_closeFirst)
+                await connection.CloseAsync();
+            throw new SqliteException("probe failed", 1);
+        }
+    }
+
     /// <summary>A SQLite factory whose connections switch <c>query_only</c> on as they open.</summary>
     private sealed class QueryOnlyConnFactory : IDbConnFactory
     {

@@ -65,11 +65,14 @@ namespace BifrostQL.Model
             {
                 return read with { TableGrants = await grantReader.ReadTableGrantsAsync(conn, read.Tables) };
             }
-            catch (DbException ex)
+            catch (DbException ex) when (conn.State == ConnectionState.Open)
             {
                 // The grants only shape what a client offers; the database still refuses a
                 // write the login lacks. A probe the engine refuses (an old server, a catalog
                 // the login cannot read) leaves them unknown rather than failing the load.
+                // A connection that died under the probe (a KILL, a transport fault) is a
+                // failed schema read, not a refusal: it propagates, so a reload keeps the old
+                // model instead of publishing one read from a session the server ended.
                 BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning(ex,
                     "BifrostQL could not read the login's table grants; every table is offered as writable and the database decides.");
                 return read;

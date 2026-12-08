@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { getMultiJoinRows, getSingleJoinRow, clampPageIndex, getJoinedRowPkValue, getJoinedRowLabel, reconcileColumnFiltersFromUrl, resolveConfiguredSort, getTableColumns } from './useDataTable';
+import { getMultiJoinRows, getSingleJoinRow, clampPageIndex, getJoinedRowPkValue, getJoinedRowLabel, reconcileColumnFiltersFromUrl, resolveConfiguredSort, getTableColumns, relationHeaderLabel } from './useDataTable';
 import type { SchemaContextValue } from '../types/schema';
 import { serializeColumnFilters } from '../lib/query-builder';
 import { encodeRouteParts } from '../lib/row-id';
@@ -455,5 +455,44 @@ describe('drill buttons carry the drilled row\'s label for the breadcrumb', () =
         const { getByRole } = render(<>{def.cell({ row: { original: row, index: 0 } })}</>);
         fireEvent.click(getByRole('button', { name: 'Open in side column' }));
         expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ tableName: 'salesOrder', filterTable: 'customer', filterId: '8', filterLabel: 'Ashgrove School' }));
+    });
+});
+
+// R1-13: a self-referencing FK whose label already says "Parent" read
+// "Parent Parent Category Id" in the grid and the detail panel.
+describe('self-referencing FK headers', () => {
+    const col = (name: string, label: string): Column => ({
+        dbName: name, graphQlName: name, name, label, paramType: 'Int',
+        dbType: 'int', isPrimaryKey: name === 'category_id', isIdentity: false,
+        isNullable: name !== 'category_id', isReadOnly: false, metadata: {},
+    });
+    const table: Table = {
+        dbName: 'categories', graphQlName: 'categories', name: 'categories', label: 'Categories', labelColumn: 'category_id',
+        primaryKeys: ['category_id'], isEditable: true, metadata: {},
+        columns: [col('category_id', 'Category Id'), col('parent_category_id', 'Parent Category Id'), col('owner_id', 'Owner Id')],
+        singleJoins: [
+            { name: 'parent', sourceColumnNames: ['parent_category_id'], destinationTable: 'categories', destinationColumnNames: ['category_id'] },
+            { name: 'owner', sourceColumnNames: ['owner_id'], destinationTable: 'categories', destinationColumnNames: ['category_id'] },
+        ],
+        multiJoins: [],
+    };
+    const schema = { findTable: (name: string) => (name === 'categories' ? table : undefined), data: [table] } as unknown as SchemaContextValue;
+    const headerTitle = (id: string) => {
+        const def = getTableColumns(table, schema).find((c) => c.id === id)! as unknown as { header: (ctx: unknown) => { props: { title: string } } };
+        return def.header({ column: {}, table: {} }).props.title;
+    };
+
+    it('says Parent once when the label already starts with it', () => {
+        expect(headerTitle('parent_category_id')).toBe('Parent Category Id');
+    });
+
+    it('still marks a self-reference whose label does not say Parent', () => {
+        expect(headerTitle('owner_id')).toBe('Parent Owner Id');
+    });
+
+    it('matches the role word, not a prefix of a longer word', () => {
+        expect(relationHeaderLabel('Parent', 'Parental Rating')).toBe('Parent Parental Rating');
+        expect(relationHeaderLabel('Child', 'child_nodes')).toBe('child_nodes');
+        expect(relationHeaderLabel('Child', 'Categories')).toBe('Child Categories');
     });
 });

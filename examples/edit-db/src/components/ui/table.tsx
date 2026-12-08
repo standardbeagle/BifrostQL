@@ -80,7 +80,7 @@ function TableHead({ className, style, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary px-2 text-left align-middle font-medium whitespace-nowrap text-muted-foreground text-xs border-r border-border last:border-r-0 [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary px-2 text-left align-middle font-medium whitespace-nowrap overflow-hidden text-ellipsis text-muted-foreground text-xs border-r border-border last:border-r-0 [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         className
       )}
       style={{ height: TABLE_HEADER_HEIGHT, ...style }}

@@ -148,6 +148,17 @@ function columnMeta(c: Column, operators: string[], extra: Record<string, unknow
 }
 
 /**
+ * A relation header with its role word ("Parent", "Child") in front, unless the
+ * label already starts with it: `parent_category_id` is "Parent Category Id",
+ * and prefixing it gave "Parent Parent Category Id" (R1-13).
+ * Exported for tests.
+ */
+export function relationHeaderLabel(role: string, label: string): string {
+    const first = label.trim().split(/[\s_-]+/)[0] ?? '';
+    return first.toLowerCase() === role.toLowerCase() ? label : `${role} ${label}`;
+}
+
+/**
  * Column def for a single-join anchor column — the FK cell renders a popover +
  * link to the joined record and (optionally) a "open in side column" button.
  */
@@ -172,7 +183,7 @@ function buildJoinColumn(
     // so users know the FK means "parent" rather than an unrelated
     // join.
     const isSelfReference = anchorJoin.destinationTable === table.name;
-    const headerTitle = isSelfReference ? `Parent ${c.label}` : c.label;
+    const headerTitle = isSelfReference ? relationHeaderLabel('Parent', c.label) : c.label;
     return {
         id: c.name,
         accessorKey: c.name,
@@ -374,7 +385,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
             // can tell it apart from the "Parent" single-join column.
             const isSelfReference = j.destinationTable === table.name;
             const headerLabel = isSelfReference
-                ? `Child ${joinTable?.label ?? j.destinationTable}`
+                ? relationHeaderLabel('Child', joinTable?.label ?? j.destinationTable)
                 : joinTable?.label ?? j.destinationTable;
             return {
                 id: `join_${j.fieldName ?? j.destinationTable}`,

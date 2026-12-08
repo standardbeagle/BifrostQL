@@ -103,6 +103,24 @@ test.describe('Printing (E-commerce)', () => {
   });
 });
 
+test.describe('Grid headers (E-commerce categories)', () => {
+  test('a self-referencing FK header says Parent once and stays in its column', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await runQuickstart(page, 'E-commerce');
+    await openTable(page, 'categories');
+    const header = page.locator('th[data-col-id="parent_category_id"]');
+    await expect(header.getByRole('button')).toHaveText('Parent Category Id');
+    await expect(page.locator('th').filter({ hasText: 'Parent Parent' })).toHaveCount(0);
+    // Every header's control ends inside its own cell (R1-13: "...IdImage Url").
+    const spill = await page.locator('table:has(td[data-col-id]) th[data-col-id]').evaluateAll((ths) => ths.flatMap((th) => {
+      const edge = th.getBoundingClientRect().right;
+      const title = th.querySelector('button > span, span');
+      return title && title.getBoundingClientRect().right > edge + 1 ? [th.getAttribute('data-col-id')] : [];
+    }));
+    expect(spill).toEqual([]);
+  });
+});
+
 test.describe('Dashboards (E-commerce)', () => {
   test('tile titles, controls and content do not collide', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

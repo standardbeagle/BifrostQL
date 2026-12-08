@@ -236,8 +236,11 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     // (the topmost layer) instead of the menu.
     const [menuOpen, setMenuOpen] = useState(false);
     const [hoverOpen, setHoverOpen] = useState(false);
+    // Long titles truncate inside their column instead of painting over the
+    // next header ("Parent Category IdImage Url", R1-13); the full title stays
+    // the accessible name and shows in the hover card and menu.
     if (!column.getCanSort()) {
-        return <span>{title}</span>;
+        return <span className="block truncate">{title}</span>;
     }
 
     const sorted = column.getIsSorted();
@@ -262,11 +265,11 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
             variant="ghost"
             size="sm"
             className={cn(
-                '-ml-2 h-7 text-xs data-[state=open]:bg-accent',
+                '-ml-2 h-7 max-w-full min-w-0 justify-start text-xs data-[state=open]:bg-accent',
                 sorted && 'text-foreground'
             )}
         >
-            <span>{title}</span>
+            <span className="min-w-0 truncate">{title}</span>
             {hasFilter && (
                 <Filter className="size-3 text-primary" />
             )}
@@ -291,7 +294,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                 users as "clicking the header does nothing". Anchor the HoverCard to a
                 wrapping span and leave the button to the DropdownMenu. */}
             <HoverCardTrigger asChild>
-                <span className="inline-flex">
+                <span className="flex min-w-0 max-w-full">
                     <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); if (open) setHoverOpen(false); }}>
                         <DropdownMenuTrigger asChild>
                             {headerButton}

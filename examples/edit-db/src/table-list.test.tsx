@@ -30,8 +30,9 @@ vi.mock('./hooks/useToast', () => ({
 
 vi.mock('./hooks/usePath', () => ({
   usePath: () => pathMock.current,
-  Link: ({ children, ...props }: { children: React.ReactNode; to: string; className?: string }) => (
-    <a href={props.to} className={props.className}>{children}</a>
+  // Passes the rest through like the real Link (tabIndex, aria-current, data-*).
+  Link: ({ children, to, ...props }: { children: React.ReactNode; to: string } & Record<string, unknown>) => (
+    <a href={to} {...props}>{children}</a>
   ),
 }));
 
@@ -355,6 +356,35 @@ describe('TableList — search, grouping, paging', () => {
     expect(screen.getByText('Table 050')).toBeInTheDocument();
     expect(screen.queryByText('Table 000')).not.toBeInTheDocument();
     expect(screen.getByText('51–100 of 120')).toBeInTheDocument();
+  });
+
+  // R1-18: every table was a link plus an "Actions for X" button, so the list
+  // cost two Tab stops per table (27 Tabs from quick search to the grid).
+  it('is one Tab stop: the open table, arrows move, ArrowRight reaches the actions', () => {
+    pathMock.current = '/b';
+    mockSchema([makeTable('a', 'Alpha'), makeTable('b', 'Beta'), makeTable('c', 'Gamma')]);
+    render(<TableList />);
+    const link = (label: string) => screen.getByText(label).closest('a')!;
+    const tabbable = () => [...document.querySelectorAll<HTMLElement>('a[href], button')]
+      .filter((el) => el.tabIndex >= 0 && !el.closest('.sticky'))
+      .map((el) => el.getAttribute('aria-label') ?? el.textContent);
+    // The open table holds the stop; no actions button is in the Tab order.
+    expect(tabbable()).toEqual(['Beta']);
+
+    link('Beta').focus();
+    fireEvent.keyDown(link('Beta'), { key: 'ArrowDown' });
+    expect(link('Gamma')).toHaveFocus();
+    expect(tabbable()).toEqual(['Gamma']);
+    fireEvent.keyDown(link('Gamma'), { key: 'Home' });
+    expect(link('Alpha')).toHaveFocus();
+    fireEvent.keyDown(link('Alpha'), { key: 'ArrowRight' });
+    expect(screen.getByLabelText('Actions for Alpha')).toHaveFocus();
+    // Tab back into the list returns to the row, not to its actions button.
+    expect(tabbable()).toEqual(['Alpha']);
+    fireEvent.keyDown(screen.getByLabelText('Actions for Alpha'), { key: 'ArrowLeft' });
+    expect(link('Alpha')).toHaveFocus();
+    fireEvent.keyDown(link('Alpha'), { key: 'End' });
+    expect(link('Gamma')).toHaveFocus();
   });
 
   it('marks the active table for the current path', () => {

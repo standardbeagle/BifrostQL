@@ -32,7 +32,7 @@ import {
   DEFAULT_PROFILES,
 } from './profiles/api-profiles';
 import type { ApiProfile } from './profiles/types';
-import { EditorHeader, type EditorPane } from './EditorHeader';
+import { EditorHeader, SkipToContent, type EditorPane } from './EditorHeader';
 import { PaneDeck } from './PaneDeck';
 import { EDITOR_PANES } from './lib/editor-panes';
 import { focusScreen } from './lib/focus-screen';
@@ -603,6 +603,9 @@ export default function App() {
             tableActions={editorTableActions}
             saveFile={editorSaveFile}
             onUnsavedChange={handleEditorUnsavedChange}
+            // The shell's SkipToContent is the page's first Tab stop; the
+            // editor's own link would be a second one behind the header.
+            skipLink={false}
             onLocate={(location) => {
               window.history.pushState(null, '', location);
               // Every remount (a transport toggle, a profile switch, a route
@@ -619,6 +622,7 @@ export default function App() {
   if (currentView === 'editor') {
     return (
       <div className="app-container">
+        <SkipToContent pane={editorPane} />
         <EditorHeader
           connectionInfo={connectionInfo}
           apiProfiles={apiProfiles}

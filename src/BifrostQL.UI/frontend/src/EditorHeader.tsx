@@ -120,3 +120,25 @@ export function EditorHeader({
     </header>
   );
 }
+
+/**
+ * The editor view's skip link, rendered before the header so it is the page's
+ * first Tab stop (it was the 13th, behind the profile picker, the transport
+ * toggle, About, Disconnect and nine pane buttons). It focuses the visible
+ * pane's main region: the data grid's on the Data pane. A click handler, not a
+ * fragment link, so the editor's router never sees the hash.
+ */
+export function SkipToContent({ pane }: { pane: EditorPane }) {
+  return (
+    <a
+      href="#main"
+      className="bifrost-skip-link"
+      onClick={(event) => {
+        event.preventDefault();
+        document.querySelector<HTMLElement>('.bifrost-pane-slot:not([hidden]) main')?.focus();
+      }}
+    >
+      {pane === 'graphql' ? 'Skip to table data' : 'Skip to main content'}
+    </a>
+  );
+}

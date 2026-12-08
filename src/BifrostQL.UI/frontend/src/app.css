@@ -275,6 +275,32 @@
   }
   .bifrost-pane-slot[hidden] { display: none; }
 
+  /* The editor's skip link (WCAG 2.4.1): the page's first Tab stop, visible
+     only while focused, ahead of the header's profile, transport and nine pane
+     buttons. */
+  .bifrost-skip-link {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .bifrost-skip-link:focus {
+    top: 4px;
+    left: 4px;
+    z-index: 100;
+    width: auto;
+    height: auto;
+    clip: auto;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: var(--ui-card);
+    color: var(--ui-card-foreground);
+    outline: 2px solid var(--ui-ring);
+    font-size: 13px;
+  }
+
   /* BifrostQL header when connected */
   /* Wraps rather than clipping: brand, profile, transport, nine pane buttons and
      About/Disconnect are wider than a 1280px window. min-height (not height) lets

@@ -65,6 +65,12 @@ export interface EditorConfig {
      * the anchor. Rejecting keeps the editor's own error reporting intact.
      */
     saveFile?: (file: { filename: string; content: string; mime: string }) => Promise<void>;
+    /**
+     * Render the editor's own "Skip to table data" link. On by default; a host
+     * whose page chrome sits above the editor renders its skip link as the
+     * page's first Tab stop instead and turns this one off.
+     */
+    skipLink?: boolean;
 }
 
 const defaultConfig: EditorConfig = { showStats: false };

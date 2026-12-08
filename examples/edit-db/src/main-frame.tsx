@@ -10,6 +10,7 @@ import { usePanelSize } from './hooks/usePanelSize';
 import { Button } from '@/components/ui/button';
 import { PanelLeft, Database, Table2, MousePointerClick, Loader2 } from 'lucide-react';
 import { useSchema } from './hooks/useSchema';
+import { useEditorConfig } from './hooks/useEditorConfig';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AlertCircle } from 'lucide-react';
 
@@ -156,6 +157,7 @@ export function initialSidebarOpen(win: { matchMedia?: (q: string) => { matches:
 }
 
 function Layout() {
+    const { skipLink = true } = useEditorConfig();
     const [sidebarOpen, setSidebarOpen] = useState(() => initialSidebarOpen());
     const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
 
@@ -169,13 +171,13 @@ function Layout() {
                 {/* Skip link (WCAG 2.4.1): the toolbar and the table list are ~30 Tab
                     stops before the grid. A click handler, not a #fragment, so the
                     host's router never sees the hash. UI-053. */}
-                <a
+                {skipLink && <a
                     href="#edit-db-main"
                     onClick={(e) => { e.preventDefault(); document.getElementById('edit-db-main')?.focus(); }}
                     className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-[60] focus:rounded focus:bg-background focus:px-3 focus:py-1.5 focus:text-sm focus:ring-2 focus:ring-ring"
                 >
                     Skip to table data
-                </a>
+                </a>}
                 <div className="col-span-full sticky top-0 z-50 bg-background border-b border-border flex items-center">
                     <Button
                         variant="ghost"

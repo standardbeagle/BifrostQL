@@ -76,6 +76,13 @@ interface EditorProps {
      * editor are guarded by the editor itself.
      */
     onUnsavedChange?: (dirty: boolean) => void;
+    /**
+     * Render the editor's "Skip to table data" link (WCAG 2.4.1). Defaults to
+     * true. A host with its own header above the editor sets it false and puts
+     * its own skip link first on the page, so the skip link is the first Tab
+     * stop rather than one behind the host's controls.
+     */
+    skipLink?: boolean;
 }
 
 /**
@@ -116,12 +123,13 @@ export function Editor({
     tableActions,
     saveFile,
     onUnsavedChange,
+    skipLink = true,
 }: EditorProps) {
     // Memoized: the config context feeds the schema filter and every grid, so a
     // fresh object each render would re-run those consumers for nothing.
     const config = useMemo(
-        () => ({ showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile }),
-        [showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile],
+        () => ({ showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile, skipLink }),
+        [showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile, skipLink],
     );
 
     const queryClient = useMemo(() => new QueryClient({

@@ -16,7 +16,7 @@ import { useEditorConfig } from './hooks/useEditorConfig';
 import { useTableExport } from './hooks/useTableExport';
 import { useToast } from './hooks/useToast';
 import type { TableAction } from './lib/table-action';
-import { useMemo, useState, useCallback } from 'react';
+import { useMemo, useState, useCallback, type KeyboardEvent, type FocusEvent } from 'react';
 
 /** Tables shown per page. Caps the DOM size so the list stays fast with hundreds of tables. */
 const TABLE_LIST_PAGE_SIZE = 50;
@@ -154,6 +154,8 @@ interface TableNameCellProps {
   active: boolean;
   /** Built-in + host-contributed actions rendered in the row's kebab menu. */
   actions?: TableAction[];
+  /** The list's single Tab stop is this row's link (roving tabindex). */
+  tabStop: boolean;
 }
 
 /**
@@ -165,10 +167,11 @@ interface TableNameCellProps {
  *
  * @component
  */
-function TableNameCell({ table, stats, maxRowCount, showStats, active, actions }: TableNameCellProps) {
+function TableNameCell({ table, stats, maxRowCount, showStats, active, actions, tabStop }: TableNameCellProps) {
   const applicable = (actions ?? []).filter((a) => a.enabled?.(table) ?? true);
   return (
     <div
+      data-rove-row
       className={`group/tablerow flex items-stretch border-l-2 ${
         active
           ? 'bg-accent text-accent-foreground border-primary'
@@ -178,6 +181,8 @@ function TableNameCell({ table, stats, maxRowCount, showStats, active, actions }
       <Link
         to={`/${table.name}`}
         aria-current={active ? 'page' : undefined}
+        tabIndex={tabStop ? 0 : -1}
+        data-rove-key={tableRoveKey(table)}
         className={`plain-link flex-1 min-w-0 no-underline py-1.5 px-2 text-sm font-medium ${
           active ? '' : 'hover:text-primary'
         }`}
@@ -195,6 +200,9 @@ function TableNameCell({ table, stats, maxRowCount, showStats, active, actions }
             <button
               type="button"
               aria-label={`Actions for ${table.label}`}
+              // Off the Tab order: ArrowRight from the table's link reaches it.
+              tabIndex={-1}
+              data-rove-actions
               className="shrink-0 inline-flex items-center justify-center min-w-6 px-1 opacity-0 group-hover/tablerow:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 text-muted-foreground hover:text-foreground"
             >
               <MoreVertical className="size-3.5" />
@@ -235,10 +243,12 @@ interface SchemaGroupHeaderProps {
   /** Context headers label the current page's leading group but can't be toggled. */
   context?: boolean;
   onToggle?: () => void;
+  /** The list's single Tab stop is this header (roving tabindex). */
+  tabStop?: boolean;
 }
 
 /** Collapsible (or static, when `context`) schema section header. */
-function SchemaGroupHeader({ schema, count, collapsed, context, onToggle }: SchemaGroupHeaderProps) {
+function SchemaGroupHeader({ schema, count, collapsed, context, onToggle, tabStop = false }: SchemaGroupHeaderProps) {
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   const inner = (
     <>
@@ -257,11 +267,57 @@ function SchemaGroupHeader({ schema, count, collapsed, context, onToggle }: Sche
       type="button"
       onClick={onToggle}
       aria-expanded={!collapsed}
+      tabIndex={tabStop ? 0 : -1}
+      data-rove-key={groupRoveKey(schema)}
       className={`${base} hover:bg-muted/70 text-left`}
     >
       {inner}
     </button>
   );
+}
+
+/** Roving-tabindex keys: one per table link and per schema header. */
+function tableRoveKey(table: SchemaTable): string {
+  return `t:${table.name}`;
+}
+function groupRoveKey(schema: string): string {
+  return `g:${schema}`;
+}
+function rowRoveKey(row: ListRow): string {
+  return row.kind === 'table' ? tableRoveKey(row.table) : groupRoveKey(row.schema ?? '(no schema)');
+}
+
+/**
+ * The list is one Tab stop (a roving tabindex): with every table a link plus
+ * an "Actions for X" button, reaching the grid from quick search took 27 Tabs.
+ * ArrowUp/ArrowDown/Home/End move between tables and schema headers,
+ * ArrowRight goes to the row's actions button and ArrowLeft comes back.
+ */
+function onListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  const target = event.target as HTMLElement;
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-rove-key]')];
+  const actions = target.hasAttribute('data-rove-actions');
+  const from = actions
+    ? target.closest('[data-rove-row]')?.querySelector<HTMLElement>('[data-rove-key]') ?? null
+    : target.closest<HTMLElement>('[data-rove-key]');
+  const index = from ? items.indexOf(from) : -1;
+  let next: HTMLElement | null | undefined = null;
+  switch (event.key) {
+    case 'ArrowDown': next = items[Math.min(items.length - 1, index + 1)]; break;
+    case 'ArrowUp': next = items[Math.max(0, index - 1)]; break;
+    case 'Home': next = items[0]; break;
+    case 'End': next = items[items.length - 1]; break;
+    case 'ArrowRight':
+      if (!actions) next = from?.closest('[data-rove-row]')?.querySelector<HTMLElement>('[data-rove-actions]');
+      break;
+    case 'ArrowLeft':
+      if (actions) next = from;
+      break;
+    default: return;
+  }
+  if (index < 0 || !next) return;
+  event.preventDefault();
+  next.focus();
 }
 
 /**
@@ -307,6 +363,8 @@ export function TableList() {
   // the grouping map uses, so the header toggles the group it labels.
   const [collapsed, setCollapsed] = useState<Set<string | null>>(new Set());
   const [page, setPage] = useState(0);
+  // The roving Tab stop: the last list item that had focus.
+  const [roveKey, setRoveKey] = useState<string | null>(null);
 
   const path = usePath();
   const activeName = safeDecodePathSegment(path.split('/')[1] ?? '');
@@ -388,6 +446,22 @@ export function TableList() {
       ? pageRows[0].schema
       : null;
 
+  // The Tab stop: the item last focused while it is still on this page, else
+  // the open table, else the first item, so Tab always lands somewhere.
+  const pageKeys = pageRows.map(rowRoveKey);
+  const activeKey = pageRows.find((row) => row.kind === 'table' && row.table.name === activeName);
+  const stopKey = roveKey && pageKeys.includes(roveKey)
+    ? roveKey
+    : activeKey ? rowRoveKey(activeKey) : pageKeys[0] ?? null;
+  const onListFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    const item = target.hasAttribute('data-rove-actions')
+      ? target.closest('[data-rove-row]')?.querySelector<HTMLElement>('[data-rove-key]')
+      : target.closest<HTMLElement>('[data-rove-key]');
+    const key = item?.dataset.roveKey;
+    if (key && key !== roveKey) setRoveKey(key);
+  };
+
   const toggle = (schema: string | null) =>
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -451,7 +525,7 @@ export function TableList() {
       </div>
 
       {/* List */}
-      <div className="flex-1 overflow-y-auto min-h-0">
+      <div className="flex-1 overflow-y-auto min-h-0" onKeyDown={onListKeyDown} onFocus={onListFocus}>
         {rows.length === 0 ? (
           <p className="p-4 text-center text-sm text-muted-foreground">No tables match “{query}”.</p>
         ) : (
@@ -467,6 +541,7 @@ export function TableList() {
                   count={row.count}
                   collapsed={row.collapsed}
                   onToggle={() => toggle(row.schema)}
+                  tabStop={rowRoveKey(row) === stopKey}
                 />
               ) : (
                 <TableNameCell
@@ -485,6 +560,7 @@ export function TableList() {
                   showStats={showStats}
                   active={row.table.name === activeName}
                   actions={rowActions}
+                  tabStop={rowRoveKey(row) === stopKey}
                 />
               )
             )}

@@ -103,6 +103,54 @@ test.describe('Printing (E-commerce)', () => {
   });
 });
 
+test.describe('Printed grid layout (E-commerce customers)', () => {
+  /**
+   * R2-10: the printed grid broke headers into letter stacks ("I/d", "Ema/il"),
+   * split emails mid-word, and printed the cells' controls (open in side
+   * column, the child-count chip's icon). Laid out at a portrait sheet's width
+   * under print media, every word of every printed header and cell stays on
+   * one line, and no icon-only control or link icon is visible.
+   */
+  test('keeps every word whole and prints no cell controls', async ({ page }) => {
+    await runQuickstart(page, 'E-commerce');
+    await openTable(page, 'customers');
+    // A4 portrait less 12 mm margins is ~700 CSS px of paper.
+    await page.setViewportSize({ width: 700, height: 900 });
+    await page.emulateMedia({ media: 'print' });
+    const found = await page.locator('table[data-print="grid"]').evaluate((table) => {
+      const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+      const broken: string[] = [];
+      let words = 0;
+      for (const cell of Array.from(table.querySelectorAll('th, td')).filter(visible)) {
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.parentElement || !visible(node.parentElement)) continue;
+          for (const match of (node.textContent ?? '').matchAll(/\S+/g)) {
+            const range = document.createRange();
+            range.setStart(node, match.index!);
+            range.setEnd(node, match.index! + match[0].length);
+            const lines = new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+            words++;
+            if (lines.size > 1) broken.push(match[0]);
+          }
+        }
+      }
+      const controls = Array.from(table.querySelectorAll('td button, td a svg'))
+        .filter((el) => visible(el) && !(el.textContent ?? '').trim())
+        .map((el) => el.getAttribute('aria-label') ?? el.tagName);
+      const headers = Array.from(table.querySelectorAll('th')).filter(visible).map((th) => (th.textContent ?? '').trim());
+      const chips = Array.from(table.querySelectorAll('td a[href*="/from/"]')).filter(visible).length;
+      return { broken, words, controls, headers, chips };
+    });
+    // Control: the printed grid has headers, data words and child-count chips to check.
+    expect(found.headers).toEqual(expect.arrayContaining(['Email', 'Created At']));
+    expect(found.words).toBeGreaterThan(100);
+    expect(found.chips).toBeGreaterThan(0);
+    expect(found.broken, 'words split across lines').toEqual([]);
+    expect(found.controls, 'icon-only controls on paper').toEqual([]);
+  });
+});
+
 test.describe('Grid headers (E-commerce categories)', () => {
   test('a self-referencing FK header says Parent once and stays in its column', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

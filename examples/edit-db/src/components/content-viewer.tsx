@@ -54,16 +54,7 @@ export function ContentViewer({ value, dbType, onExpand, deferred }: ContentView
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                 <FileText className="size-3.5" />
                 <span className="text-xs italic">content</span>
-                {onExpand && (
-                    <button
-                        type="button"
-                        className="shrink-0 opacity-40 hover:opacity-100 transition-opacity"
-                        onClick={(e) => { e.stopPropagation(); onExpand(); }}
-                        aria-label="Expand content"
-                    >
-                        <Expand className="size-3" />
-                    </button>
-                )}
+                {onExpand && <ExpandContentButton onExpand={onExpand} />}
             </span>
         );
     }
@@ -85,16 +76,7 @@ export function ContentViewer({ value, dbType, onExpand, deferred }: ContentView
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                 <Binary className="size-3.5" />
                 <span className="text-xs font-mono">{formatBinaryPreview(str)}</span>
-                {onExpand && (
-                    <button
-                        type="button"
-                        className="shrink-0 opacity-40 hover:opacity-100 transition-opacity"
-                        onClick={(e) => { e.stopPropagation(); onExpand(); }}
-                        aria-label="Expand content"
-                    >
-                        <Expand className="size-3" />
-                    </button>
-                )}
+                {onExpand && <ExpandContentButton onExpand={onExpand} />}
             </span>
         );
     }
@@ -108,16 +90,7 @@ export function ContentViewer({ value, dbType, onExpand, deferred }: ContentView
             <span className="inline-flex items-center gap-1.5">
                 <Icon className="size-3 text-muted-foreground shrink-0" />
                 <span className="font-mono text-xs">{str}</span>
-                {onExpand && (
-                    <button
-                        type="button"
-                        className="shrink-0 opacity-40 hover:opacity-100 transition-opacity"
-                        onClick={(e) => { e.stopPropagation(); onExpand(); }}
-                        aria-label="Expand content"
-                    >
-                        <Expand className="size-3" />
-                    </button>
-                )}
+                {onExpand && <ExpandContentButton onExpand={onExpand} />}
             </span>
         );
     }
@@ -156,16 +129,25 @@ export function ContentViewer({ value, dbType, onExpand, deferred }: ContentView
                 </pre>
             </HoverCardContent>
         </HoverCard>
-        {onExpand && (
-            <button
-                type="button"
-                className="shrink-0 opacity-40 hover:opacity-100 transition-opacity"
-                onClick={(e) => { e.stopPropagation(); onExpand(); }}
-                aria-label="Expand content"
-            >
-                <Expand className="size-3" />
-            </button>
-        )}
+        {onExpand && <ExpandContentButton onExpand={onExpand} />}
         </span>
+    );
+}
+
+/**
+ * The expander beside a cell's content. An action, not data: it is hidden on
+ * paper (data-print="hide") with the grid's other controls (R2-10).
+ */
+function ExpandContentButton({ onExpand }: { onExpand: () => void }) {
+    return (
+        <button
+            type="button"
+            data-print="hide"
+            className="shrink-0 opacity-40 hover:opacity-100 transition-opacity"
+            onClick={(e) => { e.stopPropagation(); onExpand(); }}
+            aria-label="Expand content"
+        >
+            <Expand className="size-3" />
+        </button>
     );
 }

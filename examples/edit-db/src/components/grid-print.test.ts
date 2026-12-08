@@ -42,6 +42,27 @@ describe('grid print styles', () => {
     expect(ancestors).toMatch(/max-height: none !important/);
   });
 
+  // R2-10: overflow-wrap: anywhere let every column shrink to one glyph, so
+  // headers printed as letter stacks ("I/d", "Ema/il") and emails split.
+  it('breaks printed headers between words only and never sizes cells to one glyph', () => {
+    expect(print).not.toMatch(/overflow-wrap:\s*anywhere/);
+    expect(print).toMatch(/table\[data-print="grid"\] th \{[^}]*overflow-wrap: normal !important/);
+    expect(print).toMatch(/table\[data-print="grid"\] :is\(th, td\) \{[^}]*overflow-wrap: break-word !important/);
+  });
+
+  it('hides the controls a cell renders beside its data', () => {
+    const columnsSource = source('hooks/useDataTable.tsx');
+    const viewerSource = source('components/content-viewer.tsx');
+    // Every "Open in side column" button and the child-count chip's icon.
+    const sideButtons = columnsSource.match(/aria-label="Open in side column"\s+data-print="hide"/g)?.length ?? 0;
+    expect(sideButtons).toBe(columnsSource.match(/aria-label="Open in side column"/g)?.length);
+    expect(sideButtons).toBeGreaterThanOrEqual(2);
+    expect(columnsSource).toContain('<List className="size-3" data-print="hide" />');
+    // The content viewer's expanders all come from one marked button.
+    expect(viewerSource.match(/aria-label="Expand content"/g)?.length).toBe(1);
+    expect(viewerSource).toMatch(/data-print="hide"[\s\S]{0,200}aria-label="Expand content"/);
+  });
+
   it('marks the chrome it hides and the grid it prints', () => {
     expect(dataTableSource).toContain('data-print="grid"');
     expect(dataTableSource.match(/data-print="hide"/g)?.length).toBeGreaterThanOrEqual(2); // toolbar, pager

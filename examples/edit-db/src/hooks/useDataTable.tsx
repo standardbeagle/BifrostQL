@@ -246,6 +246,7 @@ function buildJoinColumn(
                                 });
                             }}
                             aria-label="Open in side column"
+                            data-print="hide"
                             title="Open in side column"
                         >
                             <PanelRight className="size-3" />
@@ -412,7 +413,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
                                         to={"/" + joinTable?.name + "/from/" + table.name + "/" + parentPk}
                                         className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-primary hover:bg-muted hover:border-primary/40 transition-colors"
                                     >
-                                        <List className="size-3" />
+                                        <List className="size-3" data-print="hide" />
                                         {count}
                                     </Link>
                                 </HoverCardTrigger>
@@ -453,6 +454,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
                                         });
                                     }}
                                     aria-label="Open in side column"
+                                    data-print="hide"
                                     title="Open in side column"
                                 >
                                     <PanelRight className="size-3" />

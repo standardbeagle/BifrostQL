@@ -1,7 +1,9 @@
 import type { SortingState } from '@tanstack/react-table';
-import { cycleSort, parseSort, serializeSort, type SortOption } from '@bifrostql/react';
-import type { Table } from '../types/schema';
+import { cycleSort, labelSortTokens, parseSort, serializeSort, type LabelSortLink, type SortOption } from '@bifrostql/react';
+import type { SchemaContextValue, Table } from '../types/schema';
 import { isJsonColumn, isLargeValueColumn } from './content-detect';
+import { hasOwnLabel, labelColumnOf } from './row-label';
+import { anchorJoinFor } from './fk';
 
 /** The URL parameter that holds the main grid's sort: `title:desc,id:asc`, primary key first. */
 export const GRID_SORT_PARAM = 'sort';
@@ -52,18 +54,55 @@ export function parseGridSort(raw: string, table: Table | null): SortingState {
 }
 
 /**
- * The `sort` variable for the grid query: one `<column>_<dir>` token per key,
- * in priority order, so the server emits one ORDER BY key each. Keys that
- * name no sortable column are skipped; with none left, `fallbackColumn`
- * ascending.
+ * The linked-row label a foreign-key column shows, as a sort: the column
+ * anchors a to-one join (it is the join's first source column) and the linked
+ * table has a label of its own. Null for any other column, and for a link
+ * whose table is labelled by its key, where the key order already is the
+ * order the cells read.
  */
-export function gridSortTokens(sorting: SortingState, table: Table | null, fallbackColumn: string): string[] {
+export function gridLabelSortLink(table: Table | null, schema: Pick<SchemaContextValue, 'findTable'>, columnId: string): LabelSortLink | null {
+    const join = anchorJoinFor(table?.singleJoins, columnId);
+    if (!join?.fieldName) return null;
+    const destination = schema.findTable(join.destinationTable);
+    if (!destination || !hasOwnLabel(destination)) return null;
+    const labelColumn = labelColumnOf(destination);
+    return labelColumn ? { link: join.fieldName, labelColumn, keyColumns: join.sourceColumnNames } : null;
+}
+
+/** How the grid sorts its foreign-key columns by the label they show. */
+export interface GridLabelSort {
+    /** The label link of a column ({@link gridLabelSortLink}), or null for a plain column. */
+    linkFor: (columnId: string) => LabelSortLink | null;
+    /** The server's sort-enum members; null when unread, so FK columns sort by key. */
+    members: ReadonlySet<string> | null;
+}
+
+/**
+ * The `sort` variable for the grid query: one `<column>_<dir>` token per key,
+ * in priority order, so the server emits one ORDER BY key each. A foreign-key
+ * column that shows its linked row's label sorts by that label, then by its
+ * key ({@link labelSortTokens}). Keys that name no sortable column are
+ * skipped; with none left, `fallbackColumn` ascending. A token already sent
+ * is not repeated.
+ */
+export function gridSortTokens(sorting: SortingState, table: Table | null, fallbackColumn: string, labelSort?: GridLabelSort): string[] {
     if (!table) return [];
     const tokens = sorting
         .filter((s) => {
             const column = table.columns.find((c) => c.name === s.id);
             return !!column && isSortableColumn(column);
         })
-        .map((s) => `${s.id}_${s.desc ? 'desc' : 'asc'}`);
-    return tokens.length > 0 ? tokens : [`${fallbackColumn}_asc`];
+        .flatMap((s) => {
+            const direction = s.desc ? 'desc' : 'asc';
+            const link = labelSort?.linkFor(s.id);
+            return link ? labelSortTokens(link, direction, labelSort!.members) : [`${s.id}_${direction}`];
+        });
+    const seen = new Set<string>();
+    const kept = tokens.filter((token) => {
+        const stem = token.replace(/_(asc|desc)$/, '');
+        if (seen.has(stem)) return false;
+        seen.add(stem);
+        return true;
+    });
+    return kept.length > 0 ? kept : [`${fallbackColumn}_asc`];
 }

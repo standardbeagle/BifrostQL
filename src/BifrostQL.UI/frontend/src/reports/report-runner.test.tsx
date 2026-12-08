@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { parse } from 'graphql';
-import { buildReportCsv, formatReportTimestamp, reportPageClass, ReportRunner, runReport } from './report-runner';
+import { buildReportCsv, formatReportTimestamp, reportBandSort, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 import { toPaneTables } from '../lib/pane-schema';
 
@@ -312,8 +312,12 @@ describe('runReport', () => {
       { dbName: 'customers', graphQlName: 'customers', labelColumn: 'email', primaryKeys: ['customer_id'],
         columns: [{ dbName: 'customer_id', graphQlName: 'customer_id' }, { dbName: 'email', graphQlName: 'email' }] },
     ])[0];
-    const query = vi.fn(async (text: string) => {
+    const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {
       if (text.includes('ordersAggregate')) return { band0: [{ customer_id: 7, _count: 2 }, { customer_id: 9, _count: 1 }] };
+      if (text.includes('__type')) {
+        expect(variables).toEqual({ name: 'ordersSortEnum' });
+        return { __type: { enumValues: [{ name: 'customer_id_asc' }, { name: 'customers__email_asc' }, { name: 'customers__email_desc' }] } };
+      }
       return { orders: { total: 3, data: [
         { order_id: 1, customer_id: 7, ordered_at: null, customers: { email: 'ada@example.test' } },
         { order_id: 2, customer_id: 7, ordered_at: null, customers: { email: 'ada@example.test' } },
@@ -322,8 +326,10 @@ describe('runReport', () => {
     });
     const { container } = render(<ReportRunner definition={report} fetcher={{ query } as GraphQLFetcher} presentation={{ table }} />);
     await waitFor(() => expect(Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual(['Order Id', 'Customer Id', 'Placed']));
-    const detail = query.mock.calls.map(([text]) => String(text)).find((text) => !text.includes('Aggregate'))!;
+    const detail = query.mock.calls.map(([text]) => String(text)).find((text) => !text.includes('Aggregate') && !text.includes('__type'))!;
     expect(detail).toContain('data { order_id customer_id ordered_at customers { email } }');
+    // The band prints the customer's email, so it sorts by it, then by the key.
+    expect(detail).toContain('sort: [customers__email_asc, customer_id_asc]');
     expect(() => parse(detail)).not.toThrow();
     expect(screen.getAllByText('ada@example.test', { selector: 'td' })).toHaveLength(2);
     expect(screen.getByText('Customer Id: ada@example.test')).toBeTruthy();
@@ -331,6 +337,13 @@ describe('runReport', () => {
     // A row whose linked row is missing keeps its key rather than going blank.
     expect(screen.getByText('9', { selector: 'td' })).toBeTruthy();
     expect(container.textContent).not.toMatch(/customer_id|ordered_at/);
+  });
+
+  it('sorts a band on a foreign key by its key while the server offers no label member', () => {
+    const report = { ...definition, groupBands: [{ column: 'owner', sortDir: 'desc' as const }, { column: 'region' }] };
+    const foreign = { owner: { field: 'people', labelColumn: 'name' } };
+    expect(reportBandSort(report, foreign, null)).toEqual(['owner_desc', 'region_asc']);
+    expect(reportBandSort(report, foreign, new Set(['people__name_asc']))).toEqual(['people__name_desc', 'owner_desc', 'region_asc']);
   });
 
   it('keeps a raw key for a composite foreign key and for a target labelled by its key', () => {

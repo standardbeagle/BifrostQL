@@ -85,6 +85,17 @@ export function fkDestinationColumnFor(join: Join, columnName: string): string |
     return (join.destinationColumnNames ?? [])[index] ?? null;
 }
 
+/**
+ * The to-one join `columnName` anchors: the join whose FIRST source column it
+ * is. The anchor column is the one the grid draws the join on (the linked
+ * row's label, its link), selects the join under, and sorts by its label; a
+ * composite FK's other members render as plain values. One definition, so the
+ * three cannot disagree about which column shows (and sorts by) a label.
+ */
+export function anchorJoinFor(joins: readonly Join[] | undefined, columnName: string): Join | undefined {
+    return (joins ?? []).find((j) => j.sourceColumnNames?.[0] === columnName);
+}
+
 export function findJoinBySource(joins: Join[], columnName: string): Join | undefined {
     return joins.find((j) => isFkMember(j, columnName));
 }

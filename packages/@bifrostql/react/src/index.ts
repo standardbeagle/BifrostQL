@@ -230,6 +230,10 @@ export {
   toWireFilter,
   dayBoundary,
   widenDateOnlyFilter,
+  SORT_MEMBERS_QUERY,
+  sortEnumTypeName,
+  readSortMembers,
+  labelSortTokens,
 } from './utils';
 export type {
   NumberDisplayOptions,
@@ -279,6 +283,8 @@ export type {
   GroupingResult,
   GroupingRow,
   GroupingSort,
+  SortMembersAnswer,
+  LabelSortLink,
 } from './utils';
 export type {
   BifrostConfig,

@@ -92,6 +92,23 @@ test.describe('Browse & grid (Blog)', () => {
     expect(titles).not.toEqual([...titles].reverse()); // the page is not all one title
   });
 
+  // A foreign-key column shows the linked row's label, so it sorts by that
+  // label: posts by Author came back in author-id order under a column of names.
+  test('sorting a foreign-key column orders the rows by the label it shows', async ({ page }) => {
+    await openTable(page, 'posts');
+    await expect(dataRows(page).first()).toBeVisible({ timeout: 10_000 });
+    const author = dataGrid(page).locator('thead th[data-col-id="author_id"]');
+    await author.locator('button[aria-haspopup="menu"]').click();
+    await page.getByRole('menuitem', { name: /^asc$/i }).click();
+    await expect(author).toHaveAttribute('aria-sort', 'ascending', { timeout: 10_000 });
+    await gridSettled(page);
+
+    const names = (await dataRows(page).locator('td[data-col-id="author_id"]').allInnerTexts()).map((t) => t.trim());
+    expect(new Set(names).size).toBeGreaterThan(1); // more than one author on the page
+    // Ordinal comparison, matching the database's binary collation.
+    expect(names).toEqual([...names].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)));
+  });
+
   test('sidebar and grid coexist; switching tables updates the grid', async ({ page }) => {
     await openTable(page, 'posts');
     await expect(page.getByRole('heading', { name: 'posts', level: 2 })).toBeVisible();

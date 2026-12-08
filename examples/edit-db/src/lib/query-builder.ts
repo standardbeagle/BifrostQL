@@ -9,7 +9,7 @@ import { buildFilterInput, tableFilterTypeName as reactTableFilterTypeName, type
 import { rowIdOf, buildPkEqFilter, pkEqDeclaration, parsePkRoute, decodePkPart, type PkEqFilterResult, type PkFilter } from './row-id';
 import { coerceForGql, gqlTypeOf } from './fk';
 import { resolveChildJoin, childFieldName } from './polymorphic';
-import { isComposite } from './fk';
+import { anchorJoinFor, isComposite } from './fk';
 import { isBinaryDbType, isDeferredGridColumn } from './content-detect';
 import { labelColumnOf } from './row-label';
 
@@ -793,7 +793,7 @@ function buildDataColumns(table: Table, schema: SchemaContextValue, tableSchema:
         // drive links.
         .filter((x: Column) => x.isPrimaryKey || !isDeferredGridColumn(x))
         .map((x: Column): ColumnWithJoin => {
-            const joinTable = tableSchema.singleJoins.find((j: Join) => j.sourceColumnNames?.[0] === x.name);
+            const joinTable = anchorJoinFor(tableSchema.singleJoins, x.name);
             if (!joinTable) return x;
             return {...x, joinTable, joinLabelColumn: joinLabelColumn(schema, joinTable)};
         })

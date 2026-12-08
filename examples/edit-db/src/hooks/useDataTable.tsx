@@ -38,9 +38,10 @@ import {
 } from "../lib/query-builder";
 import { rowIdOf, encodeRouteParts } from "../lib/row-id";
 import { joinedRowLabel, ownRowLabel, hasOwnLabel } from "../lib/row-label";
-import { isComposite, fkDestinationColumnFor } from "../lib/fk";
+import { isComposite, fkDestinationColumnFor, anchorJoinFor } from "../lib/fk";
 import { exportAllRows, type ExportRunner } from "../lib/export";
-import { GRID_SORT_PARAM, gridSortTokens, parseGridSort, serializeGridSort } from "../lib/grid-sort";
+import { GRID_SORT_PARAM, gridLabelSortLink, gridSortTokens, parseGridSort, serializeGridSort, type GridLabelSort } from "../lib/grid-sort";
+import { readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from "@bifrostql/react";
 import { buildGridGroupingRequest, buildGridGroupMemberRequest, DEFAULT_GROUPING_SORT, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, groupingColumnFromUrl, groupingSumColumnFromUrl, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from "../lib/grid-grouping";
 
 // Re-export for existing filter component imports.
@@ -366,7 +367,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
             // A column "anchors" a single-join when it is the first source column of the FK.
             // Composite-FK members beyond the first still belong to the same join — tag them
             // for header tooltip but render as scalar (the join data only attaches to the anchor).
-            const anchorJoin = table.singleJoins.find((j: Join) => j.sourceColumnNames?.[0] === c.name);
+            const anchorJoin = anchorJoinFor(table.singleJoins, c.name);
             const memberJoin = !anchorJoin
                 ? table.singleJoins.find((j: Join) => (j.sourceColumnNames ?? []).includes(c.name))
                 : undefined;
@@ -716,12 +717,33 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         return sortable?.name ?? table.columns.at(0)?.name ?? 'id';
     }, [table]);
 
+    // A foreign-key column shows its linked row's label, so it sorts by that
+    // label (the server's `<link>__<label>` member, then the key). It used to
+    // sort by the key: Orders by Customer came back in customer-id order under
+    // a column of names. Whether the server offers the member is its sort
+    // enum's to say, read once per table, only when such a column sorts; the
+    // page waits for that answer instead of loading in key order first. On an
+    // error (introspection off) the column sorts by its key, as before.
+    const linkFor = useCallback((columnId: string) => gridLabelSortLink(table, schema, columnId), [table, schema]);
+    const sortEnum = table ? sortEnumTypeName(table.graphQlName) : null;
+    const wantsLabelSort = !!sortEnum && sorting.some((s) => linkFor(s.id) !== null);
+    const sortMembersQuery = useQuery({
+        queryKey: editorKey('sortMembers', SORT_MEMBERS_QUERY, { name: sortEnum }),
+        queryFn: ({ signal }) => fetcher.query<SortMembersAnswer>(SORT_MEMBERS_QUERY, { name: sortEnum }, { signal }),
+        enabled: wantsLabelSort,
+        staleTime: Infinity,
+        retry: false,
+    });
+    const sortMembers = useMemo(() => readSortMembers(sortMembersQuery.data), [sortMembersQuery.data]);
+    const labelSortSettled = !wantsLabelSort || sortMembersQuery.isSuccess || sortMembersQuery.isError;
+    const labelSort = useMemo<GridLabelSort>(() => ({ linkFor, members: sortMembers }), [linkFor, sortMembers]);
+
     // Every sort key goes to the server, in priority order: one ORDER BY key each
     // (the server adds the primary key as the final tie-break). Only the first
     // key used to be sent, so a multi-column sort silently ordered by one.
     const appliedSort = useMemo(
-        () => gridSortTokens(sorting, table, defaultSortColumn),
-        [sorting, table, defaultSortColumn],
+        () => gridSortTokens(sorting, table, defaultSortColumn, labelSort),
+        [sorting, table, defaultSortColumn, labelSort],
     );
 
     // The document and its key/filter variables come from one builder: the
@@ -756,7 +778,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         ...request?.variables,
     }), [appliedSort, pageSize, offset, request]);
 
-    const readable = !!query && !!table && appliedSort.length > 0;
+    const readable = !!query && !!table && appliedSort.length > 0 && labelSortSettled;
     const { isLoading, isFetching, error, data } = useQuery({
         queryKey: editorKey('tableData', query, queryVariables),
         meta: { table: table?.name },
@@ -1014,7 +1036,8 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         loading: isLoading || (readable && !pageSizeKnown),
         // In flight while previous rows are shown as placeholder (page turn,
         // sort, filter). Distinct from `loading`, which blanks the grid.
-        fetching: isFetching && !isLoading,
+        // Reading the sort enum for a label sort is part of that refresh.
+        fetching: (isFetching && !isLoading) || !labelSortSettled,
         // The filter failure takes precedence: it is why no query ran at all.
         error: filterError ?? (error as Error | null),
         onSortingChange,

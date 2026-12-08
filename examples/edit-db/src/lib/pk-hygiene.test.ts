@@ -59,10 +59,12 @@ const RULES: Rule[] = [
         pattern: /\b(sourceColumnNames|destinationColumnNames|targetColumnNames|junctionSourceColumnNames|junctionTargetColumnNames)\??\.?\[0\]/,
         guidance: 'A composite FK has more than one column. Pair positionally (fkDestinationColumnFor) or declare the relationship unsupported — never take [0].',
         allow: {
+            'lib/fk.ts':
+                'anchorJoinFor: anchor detection (is this column the FIRST source column of the join?), the one definition the grid cell, its selection and its label sort share; every member column is still read through the whole join.',
             'hooks/useDataTable.tsx':
-                'Anchor detection (is this column the FIRST source column of the join?) plus the anchor join\'s own meta; the composite multi-join branch is guarded by isComposite.',
+                'The multi-join drill link of a non-composite join; the composite multi-join branch is guarded by isComposite.',
             'lib/query-builder.ts':
-                'Anchor detection in buildDataColumns, and the flat-drill FK column gated by canFlatFilterDrill (exactly one destination column).',
+                'The flat-drill FK column gated by canFlatFilterDrill (exactly one destination column).',
             'components/detail-panel.tsx':
                 'Both sites are the non-composite arm of an explicit isComposite() ternary; the composite arm omits filterColumn entirely.',
             'lib/polymorphic.ts':

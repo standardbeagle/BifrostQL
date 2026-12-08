@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
-import { formatCellForDisplay, formatNumberForDisplay } from '@bifrostql/react';
+import { formatCellForDisplay, formatNumberForDisplay, labelSortTokens, readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from '@bifrostql/react';
 import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
 import { paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
 
@@ -94,12 +94,51 @@ function foreignSelections(definition: ReportDefinition, foreign: Readonly<Recor
   });
 }
 
-function pageQuery(definition: ReportDefinition, links: readonly PaneForeignLabel[] = []): string {
+/**
+ * How the detail rows are ordered: by each band in turn. A band on a foreign
+ * key prints its linked row's label, so it sorts by that label and then by the
+ * key (react's `labelSortTokens`), which keeps one key's rows together; it
+ * used to sort by the key, so the band headers read out of order. Without the
+ * server's label member (`members` null) a band sorts by its key.
+ */
+export function reportBandSort(definition: ReportDefinition, foreign: Readonly<Record<string, PaneForeignLabel>> = {}, members: ReadonlySet<string> | null = null): string[] {
+  const seen = new Set<string>();
+  return (definition.groupBands ?? []).flatMap((band) => {
+    const direction = band.sortDir ?? 'asc';
+    const link = foreign[band.column];
+    return link
+      ? labelSortTokens({ link: link.field, labelColumn: link.labelColumn, keyColumns: [band.column] }, direction, members)
+      : [`${band.column}_${direction}`];
+  }).filter((token) => {
+    const stem = token.replace(/_(asc|desc)$/, '');
+    if (seen.has(stem)) return false;
+    seen.add(stem);
+    return true;
+  });
+}
+
+/**
+ * The source table's sort-enum members, read only when a band sorts by a
+ * foreign key's label. Null when none does, or when the server will not say
+ * (introspection off): those bands then sort by their key.
+ */
+async function bandSortMembers(fetcher: GraphQLFetcher, definition: ReportDefinition, options: RunReportOptions): Promise<ReadonlySet<string> | null> {
+  const foreign = options.foreignLabels ?? {};
+  const name = sortEnumTypeName(sourceOf(definition).table);
+  if (!name || !(definition.groupBands ?? []).some((band) => foreign[band.column])) return null;
+  try {
+    return readSortMembers(await fetcher.query<SortMembersAnswer>(SORT_MEMBERS_QUERY, { name }, { signal: options.signal }));
+  } catch (reason) {
+    if (options.signal?.aborted) throw reason;
+    return null;
+  }
+}
+
+function pageQuery(definition: ReportDefinition, links: readonly PaneForeignLabel[] = [], sortTokens: readonly string[] = reportBandSort(definition)): string {
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
-  const bands = definition.groupBands ?? [];
   const fields = [...detailFields(definition), ...links.map((link) => `${link.field} { ${link.labelColumn} }`)];
-  const sort = bands.length ? `sort: [${bands.map((band) => `${band.column}_${band.sortDir ?? 'asc'}`).join(', ')}], ` : '';
+  const sort = sortTokens.length ? `sort: [${sortTokens.join(', ')}], ` : '';
   return `query ReportPage($offset: Int!, $limit: Int!${filter.params ? `, ${filter.params}` : ''}) { ${source.table}(${filter.args}${sort}offset: $offset, limit: $limit) { total data { ${fields.join(' ')} } } }`;
 }
 
@@ -172,6 +211,7 @@ async function fetchRows(
   const filter = filterArgs(definition);
   const links = foreignSelections(definition, options.foreignLabels ?? {});
   const fields = [...detailFields(definition), ...links.map((link) => link.field)];
+  const sortTokens = reportBandSort(definition, options.foreignLabels, await bandSortMembers(fetcher, definition, options));
   const result = await exportAllRows({
     headers: fields,
     format: 'json',
@@ -182,7 +222,7 @@ async function fetchRows(
     fetchPage: async (offset, limit) => {
       // The signal reaches the transport too, so an unmount cancels the page
       // already in flight and not only the next one.
-      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition, links), { offset, limit, ...filter.variables }, { signal: options.signal });
+      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition, links, sortTokens), { offset, limit, ...filter.variables }, { signal: options.signal });
       const page = response[source.table];
       return { total: page?.total ?? 0, rows: (page?.data ?? []).map((row) => fields.map((field) => row[field])) };
     },
@@ -228,11 +268,13 @@ async function exportReportCsv(fetcher: GraphQLFetcher, definitionInput: ReportD
   if (!definition) throw new Error('Invalid report definition.');
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
+  // The same row order as the run on screen.
+  const sortTokens = reportBandSort(definition, options.foreignLabels, await bandSortMembers(fetcher, definition, options));
   return exportAllRows({
     headers: definition.columns.map((column) => column.label ?? column.column), format: 'csv', pageSize,
     rowCap: options.rowCap, signal: options.signal,
     fetchPage: async (offset, limit) => {
-      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition), { offset, limit, ...filter.variables }, { signal: options.signal });
+      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition, [], sortTokens), { offset, limit, ...filter.variables }, { signal: options.signal });
       const page = response[source.table];
       return { total: page.total, rows: page.data.map((row) => definition.columns.map((column) => row[column.column])) };
     },
@@ -263,7 +305,7 @@ export function ReportRunner({ definition, fetcher, now = new Date(), presentati
     try {
       // The UI export is bounded like the on-screen run; the programmatic
       // buildReportCsv helper keeps paging every matching row.
-      const result = await exportReportCsv(fetcher, definition, definition.pageSize ?? 500, { rowCap: DEFAULT_ROW_CAP });
+      const result = await exportReportCsv(fetcher, definition, definition.pageSize ?? 500, { rowCap: DEFAULT_ROW_CAP, foreignLabels: foreign });
       downloadTextFile(result.content, `${reportFileBase(definition)}.csv`, 'text/csv;charset=utf-8;');
       if (result.truncated) setExportStatus(`CSV export stopped at the first ${result.rowCount} rows (row cap reached).`);
     } catch (reason) {

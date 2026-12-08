@@ -228,3 +228,50 @@ describe('useDataTable filter chip removal', () => {
         expect(result.current.columnFilters).toEqual([]);
     });
 });
+
+// An FK column shows its linked row's label, so it sorts by that label, with
+// the key as the tie-break; it used to order by the key under a column of names.
+describe('useDataTable foreign-key label sort', () => {
+    const people = tbl('people', [col('id', 'Int!', { isPrimaryKey: true }), col('name', 'String')], { labelColumn: 'name' });
+    const tickets = tbl('tickets', [col('id', 'Int!', { isPrimaryKey: true }), col('person_id', 'Int'), col('title', 'String')], {
+        singleJoins: [{ name: 'person', fieldName: 'person', sourceColumnNames: ['person_id'], destinationTable: 'people', destinationColumnNames: ['id'] }],
+    });
+    const members = ['id_asc', 'id_desc', 'person_id_asc', 'person_id_desc', 'person__name_asc', 'person__name_desc'];
+    const isIntrospection = (text: unknown) => String(text).includes('__type');
+    const dataCalls = () => query.mock.calls.filter(([text]) => !isIntrospection(text));
+
+    beforeEach(() => {
+        schema = { loading: false, error: null, data: [people, tickets], findTable: (n) => [people, tickets].find((t) => t.name === n), maxQueryRows: 10_000 };
+    });
+
+    it('sends the link label member then the key, after reading the sort enum', async () => {
+        query.mockImplementation(async (text: string, variables: Record<string, unknown>) => isIntrospection(text)
+            ? (expect(variables).toEqual({ name: 'ticketsSortEnum' }), { __type: { enumValues: members.map((name) => ({ name })) } })
+            : { tickets: { total: 0, data: [] } });
+        currentQuery = new URLSearchParams({ sort: 'person_id:desc,title:asc' }).toString();
+        renderHook(() => useDataTable(tickets), { wrapper });
+        await waitFor(() => expect(dataCalls().length).toBeGreaterThan(0));
+        // No page goes out in key order before the answer.
+        expect(dataCalls().map(([, v]) => v.sort)).toEqual([['person__name_desc', 'person_id_desc', 'title_asc']]);
+    });
+
+    it('sorts by the key when the server offers no such member or introspection fails', async () => {
+        query.mockImplementation(async (text: string) => {
+            if (isIntrospection(text)) throw new Error('introspection is disabled');
+            return { tickets: { total: 0, data: [] } };
+        });
+        currentQuery = new URLSearchParams({ sort: 'person_id:asc' }).toString();
+        renderHook(() => useDataTable(tickets), { wrapper });
+        await waitFor(() => expect(dataCalls().length).toBeGreaterThan(0));
+        expect(dataCalls()[0][1]).toMatchObject({ sort: ['person_id_asc'] });
+    });
+
+    it('reads no sort enum while no foreign-key column sorts', async () => {
+        query.mockResolvedValue({ tickets: { total: 0, data: [] } });
+        currentQuery = new URLSearchParams({ sort: 'title:asc' }).toString();
+        renderHook(() => useDataTable(tickets), { wrapper });
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        expect(query.mock.calls.some(([text]) => isIntrospection(text))).toBe(false);
+        expect(query.mock.calls[0][1]).toMatchObject({ sort: ['title_asc'] });
+    });
+});

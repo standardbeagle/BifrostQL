@@ -147,6 +147,8 @@ the call-site update it requires.
 
 ### Added
 
+- **`labelSortTokens(link, direction, members)`: sort a foreign-key column by its label.** The sort tokens for a foreign-key column that shows its linked row's label: the server's `<link>__<label>` member, then the key columns, or the key columns alone when `members` (from `SORT_MEMBERS_QUERY`, read with `readSortMembers`) does not offer it. `sortEnumTypeName(table)` names the enum to read.
+
 - **`cycleSort(sort, field, additive)`: the header-click sort cycle.** A plain
   click makes the field the only key and steps it asc, desc, off; an additive
   (Shift) click appends it, flips it in place, or removes it. `useBifrostTable`'s

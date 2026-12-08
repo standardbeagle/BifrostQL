@@ -1,18 +1,13 @@
 import { useMemo } from 'react';
 import { useBifrost } from '../use-bifrost';
 import { isGraphqlName } from '../../utils/graphql-identifiers';
+import {
+  SORT_MEMBERS_QUERY,
+  readSortMembers,
+  type SortMembersAnswer,
+} from '../../utils/label-sort';
 
-/**
- * The table's sort-enum members, read once per table by introspection:
- * `__type(name: "<Table>SortEnum") { enumValues { name } }`. The type name
- * travels as a variable and is built only from a valid GraphQL name.
- */
-export const SORT_MEMBERS_QUERY =
-  'query SortMembers($name: String!) { __type(name: $name) { enumValues { name } } }';
-
-interface SortMembersAnswer {
-  __type?: { enumValues?: Array<{ name: string }> | null } | null;
-}
+export { SORT_MEMBERS_QUERY };
 
 /**
  * Which `<link>__<column>` sort members the server offers for `table`, so a
@@ -34,7 +29,7 @@ export function useTableSortMembers(
   );
   const values = active ? result.data?.__type?.enumValues : undefined;
   return useMemo(
-    () => (values ? new Set(values.map((value) => value.name)) : null),
+    () => readSortMembers(values ? { __type: { enumValues: values } } : null),
     [values],
   );
 }

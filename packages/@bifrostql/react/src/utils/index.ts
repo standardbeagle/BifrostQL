@@ -150,3 +150,10 @@ export type {
   CopyColumn,
   InsertTarget,
 } from './row-copy';
+export {
+  SORT_MEMBERS_QUERY,
+  sortEnumTypeName,
+  readSortMembers,
+  labelSortTokens,
+} from './label-sort';
+export type { SortMembersAnswer, LabelSortLink } from './label-sort';

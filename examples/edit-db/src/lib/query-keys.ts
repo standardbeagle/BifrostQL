@@ -35,7 +35,8 @@ export type EditorQueryFamily =
     | 'tableRowCounts'
     | 'deleteDependents'
     | 'deleteRules'
-    | 'dbSchema';
+    | 'dbSchema'
+    | 'sortMembers';
 
 /** The cache scope of a provider fed by a host fetcher (it has no endpoint URL). */
 export const FETCHER_CACHE_SCOPE = 'edit-db';

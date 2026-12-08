@@ -19,8 +19,8 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
     // The wire contract, spelled out rather than read from the constants that produce it.
     private const string ExclusionMessage = "The change conflicts with an existing record.";
     private const string CheckMessage = "The change does not satisfy a rule the database checks.";
-    private const string UniqueMessage = "A record with this name already exists.";
-    private const string ForeignKeyMessage = "This change breaks the link between bookings and rooms: each bookings record's room_id must match an existing rooms record.";
+    private const string UniqueMessage = "A record with this Name already exists.";
+    private const string ForeignKeyMessage = "Room Id must match an existing Rooms record.";
 
     private const string Ddl =
         $"""

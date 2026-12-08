@@ -176,13 +176,13 @@ public class FromDatabaseExceptionTests
     // SQL Server error 547 covers a CHECK and a foreign key; the engine's wording decides, and
     // a foreign key refuses both ways (INSERT names a missing parent, DELETE removes a referenced one).
     [Theory]
-    [InlineData("The INSERT statement conflicted with the FOREIGN KEY constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.customers\", column 'id'.")]
-    [InlineData("The DELETE statement conflicted with the REFERENCE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'customer_id'.")]
+    [InlineData("The INSERT statement conflicted with the FOREIGN KEY constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.customers\", column 'id'.", false)]
+    [InlineData("The DELETE statement conflicted with the REFERENCE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'customer_id'.", true)]
     // A self-referencing key (a manager column pointing at the same table) words both directions
     // with SAME TABLE, measured on SQL Server 2022.
-    [InlineData("The INSERT statement conflicted with the FOREIGN KEY SAME TABLE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'id'.")]
-    [InlineData("The DELETE statement conflicted with the SAME TABLE REFERENCE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'parent_id'.")]
-    public void FromDatabaseException_SqlServerForeignKeyConflict_SharesError547_AndIsAForeignKey(string message)
+    [InlineData("The INSERT statement conflicted with the FOREIGN KEY SAME TABLE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'id'.", false)]
+    [InlineData("The DELETE statement conflicted with the SAME TABLE REFERENCE constraint \"FK_orders_customer\". The conflict occurred in database \"shop\", table \"dbo.orders\", column 'parent_id'.", true)]
+    public void FromDatabaseException_SqlServerForeignKeyConflict_SharesError547_AndIsAForeignKey(string message, bool stillReferenced)
     {
         var error = BifrostExecutionError.FromDatabaseException(SqlServerError("547", message));
 
@@ -190,6 +190,7 @@ public class FromDatabaseExceptionTests
         error.Message.Should().Be(BifrostExecutionError.ForeignKeyViolationMessage);
         error.ConstraintName.Should().Be("FK_orders_customer");
         error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.ForeignKey);
+        error.ConstraintViolation.RowStillReferenced.Should().Be(stillReferenced, "REFERENCE is a delete of a referenced row (R1-21)");
     }
 
     [Fact]
@@ -202,15 +203,39 @@ public class FromDatabaseExceptionTests
     }
 
     [Theory]
-    [InlineData(1451, "Cannot delete or update a parent row: a foreign key constraint fails (`shop`.`orders`, CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`))")]
-    [InlineData(1452, "Cannot add or update a child row: a foreign key constraint fails (`shop`.`orders`, CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`))")]
-    public void FromDatabaseException_MySqlForeignKey_IsAForeignKeyViolation_NamingTheConstraint(int number, string message)
+    [InlineData(1451, "Cannot delete or update a parent row: a foreign key constraint fails (`shop`.`orders`, CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`))", true)]
+    [InlineData(1452, "Cannot add or update a child row: a foreign key constraint fails (`shop`.`orders`, CONSTRAINT `fk_orders_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`))", false)]
+    [InlineData(1217, "Cannot delete or update a parent row: a foreign key constraint fails", true)]
+    [InlineData(1216, "Cannot add or update a child row: a foreign key constraint fails", false)]
+    public void FromDatabaseException_MySqlForeignKey_IsAForeignKeyViolation_NamingTheConstraint(int number, string message, bool stillReferenced)
     {
         var error = BifrostExecutionError.FromDatabaseException(MySqlError(number, message));
 
         error.ErrorCode.Should().Be(BifrostExecutionError.ForeignKeyViolationCode);
-        error.ConstraintName.Should().Be("fk_orders_customer");
+        if (message.Contains("CONSTRAINT"))
+            error.ConstraintName.Should().Be("fk_orders_customer");
         error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.ForeignKey);
+        error.ConstraintViolation.RowStillReferenced.Should().Be(stillReferenced, "1451/1217 refuse removing a referenced row (R1-21)");
+    }
+
+    // PostgreSQL reports the referencing table for both sides of a 23503: only the message text
+    // (identifiers, never values) tells a delete of a referenced row from a missing parent. A
+    // server whose messages are not English leaves the side unknown.
+    [Theory]
+    [InlineData("update or delete on table \"customers\" violates foreign key constraint \"orders_customer_fk\" on table \"orders\"", true)]
+    [InlineData("insert or update on table \"orders\" violates foreign key constraint \"orders_customer_fk\"", false)]
+    [InlineData("UPDATE o DELETE en la tabla \u00abcustomers\u00bb viola la llave for\u00e1nea", null)]
+    public void FromDatabaseException_PostgresForeignKey_RecordsTheSide_FromItsMessageText(string text, bool? stillReferenced)
+    {
+        var driver = new FakeDbException("23503: " + text, "23503");
+        driver.Data["MessageText"] = text;
+        driver.Data["ConstraintName"] = "orders_customer_fk";
+        driver.Data["TableName"] = "orders";
+
+        var error = BifrostExecutionError.FromDatabaseException(driver);
+
+        error.ConstraintViolation!.Kind.Should().Be(DatabaseConstraintKind.ForeignKey);
+        error.ConstraintViolation.RowStillReferenced.Should().Be(stillReferenced);
     }
 
     [Fact]

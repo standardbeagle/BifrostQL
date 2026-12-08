@@ -512,11 +512,14 @@ namespace BifrostQL.Core.Resolvers
                     ExclusionViolationSqlState => DatabaseConstraintKind.Exclusion,
                     _ => DatabaseConstraintKind.ForeignKey,
                 };
+                var classified = ViolationOf(kind, violation);
+                if (kind == DatabaseConstraintKind.ForeignKey)
+                    classified = classified with { RowStillReferenced = PostgresForeignKeySide(violation) };
                 return new BifrostExecutionError(safeMessage, ex)
                 {
                     ErrorCode = code,
                     ConstraintName = violation.Data[DriverConstraintNameKey] as string,
-                    ConstraintViolation = ViolationOf(kind, violation),
+                    ConstraintViolation = classified,
                 };
             }
 
@@ -566,6 +569,19 @@ namespace BifrostQL.Core.Resolvers
 
             return new BifrostExecutionError(message, ex) { ErrorCode = DatabaseErrorCode };
         }
+
+        /// <summary>
+        /// The side of a PostgreSQL <c>23503</c>: its message text opens <c>update or delete on table</c>
+        /// for a removed or re-keyed row still referenced and <c>insert or update on table</c> for
+        /// a missing referenced row. Both report the referencing table, so only the text tells
+        /// them apart; a server whose messages are not English gives null. The prefix carries
+        /// identifiers only, never values.
+        /// </summary>
+        private static bool? PostgresForeignKeySide(DbException driver)
+            => driver.Data[PostgresMessageTextKey] is not string text ? null
+                : text.StartsWith("update or delete on table ", StringComparison.Ordinal) ? true
+                : text.StartsWith("insert or update on table ", StringComparison.Ordinal) ? false
+                : null;
 
         private static DatabaseConstraintViolation ViolationOf(DatabaseConstraintKind kind, DbException driver)
             => new(kind,
@@ -644,7 +660,10 @@ namespace BifrostQL.Core.Resolvers
                     continue;
                 if (db.Data[MySqlServerErrorCodeKey] is MySqlRowIsReferencedErrorCode or MySqlNoReferencedRowErrorCode
                     or MySqlLegacyRowIsReferencedErrorCode or MySqlLegacyNoReferencedRowErrorCode)
-                    return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, Capture(MySqlForeignKeyName, db.Message), null, null);
+                    return new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, Capture(MySqlForeignKeyName, db.Message), null, null)
+                    {
+                        RowStillReferenced = db.Data[MySqlServerErrorCodeKey] is MySqlRowIsReferencedErrorCode or MySqlLegacyRowIsReferencedErrorCode,
+                    };
                 if (db.Data[SqlServerErrorNumberKey] is SqlServerConstraintConflictNumber
                     && SqlServerForeignKeyName.Match(db.Message) is { Success: true } sqlServerKey)
                 {
@@ -654,11 +673,12 @@ namespace BifrostQL.Core.Resolvers
                     var (schema, table) = SqlServerConflictTable(db.Message);
                     var name = sqlServerKey.Groups["name"].Value;
                     return sqlServerKey.Groups["kind"].Value.EndsWith("REFERENCE", StringComparison.Ordinal)
-                        ? new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, name, schema, table)
+                        ? new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, name, schema, table) { RowStillReferenced = true }
                         : new DatabaseConstraintViolation(DatabaseConstraintKind.ForeignKey, name, null, null)
                         {
                             ReferencedTableSchema = schema,
                             ReferencedTableName = table,
+                            RowStillReferenced = false,
                         };
                 }
                 if (SqliteExtendedErrorCode(db) is SqliteForeignKeyExtendedCode)

@@ -50,6 +50,17 @@ namespace BifrostQL.Core.Resolvers
         /// Null otherwise.
         /// </summary>
         public IReadOnlyList<string>? ColumnNames { get; init; }
+
+        /// <summary>
+        /// For a foreign key, which side the refused write was on, where the driver says: true when
+        /// it deleted or re-keyed a row other rows still reference (PostgreSQL's
+        /// <c>update or delete on table</c>, MySQL 1451/1217, SQL Server's <c>REFERENCE</c>
+        /// conflict), false when it named a referenced row that does not exist (PostgreSQL's
+        /// <c>insert or update on table</c>, MySQL 1452/1216, SQL Server's <c>FOREIGN KEY</c>
+        /// conflict). Null for SQLite, a PostgreSQL server whose messages are not English, and
+        /// every other kind.
+        /// </summary>
+        public bool? RowStillReferenced { get; init; }
     }
 
     /// <summary>

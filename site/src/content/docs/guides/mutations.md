@@ -180,7 +180,7 @@ An error raised while one action runs carries `extensions.actionIndex`: that act
 ```json
 {
   "errors": [{
-    "message": "A record with this sku already exists.",
+    "message": "A record with this Sku already exists.",
     "path": ["products_batch"],
     "extensions": { "code": "CONFLICT", "constraint": "products_sku_unique", "columns": ["sku"], "actionIndex": 2 }
   }],
@@ -641,7 +641,7 @@ constraint's name in `extensions.constraint`, so a client can tell which rule th
 |----------|------------|-------------------|---------|
 | `23505` | unique or primary key | `CONFLICT` | A record with this *fields* already exists. |
 | `23P01` | exclusion (`EXCLUDE`) | `EXCLUSION_VIOLATION` | The change conflicts with an existing record. |
-| `23503` | foreign key | `FOREIGN_KEY_VIOLATION` | This change breaks the link between *child* and *parent*: each *child* record's *columns* must match an existing *parent* record. |
+| `23503` | foreign key | `FOREIGN_KEY_VIOLATION` | A write naming a missing row: *Columns* must match an existing *Parent* record. A delete of a row still referenced: This *Parent* record is still referenced by *Child* (*Columns*). Delete or reassign those *Child* first. Tables and columns read as the editor labels them (`order_lines` reads "Order Lines", a column's `label` metadata wins). When the driver does not say which side (a PostgreSQL server whose messages are not English): This change breaks the link between *Child* and *Parent*: *Columns* on *Child* must match an existing *Parent* record. |
 | `23514` | `CHECK` | `CHECK_VIOLATION` | The change does not satisfy a rule the database checks. |
 
 ```json
@@ -651,8 +651,8 @@ constraint's name in `extensions.constraint`, so a client can tell which rule th
 
 A unique or foreign-key refusal that no `constraint-messages` entry words names its fields, and
 carries their GraphQL names in `extensions.columns` so a form can show it under them
-(`@bifrostql/react`'s `fieldErrors`): a unique key names its columns ("A record with this email
-already exists.", "A record with this region and code already exists."), a foreign key its two
+(`@bifrostql/react`'s `fieldErrors`): a unique key names its columns as the editor labels them ("A record with this Email
+already exists.", "A record with this Region and Code already exists."), a foreign key its two
 tables and the child's key columns. BifrostQL finds the key in the model by the constraint or index
 name the database reports (SQLite reports the columns instead). The names appear only when the
 caller may read that table and those columns; otherwise, or when the key is not in the model, the

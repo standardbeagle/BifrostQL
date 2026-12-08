@@ -29,10 +29,13 @@ namespace BifrostQL.Integration.Test;
 /// </summary>
 public sealed class ConstraintFieldNamingTests
 {
-    private const string EmailTaken = "A record with this email already exists.";
-    private const string RegionCodeTaken = "A record with this region and code already exists.";
-    private const string OrdersLink =
-        "This change breaks the link between orders and customers: each orders record's customer_id must match an existing customers record.";
+    private const string EmailTaken = "A record with this Email already exists.";
+    private const string RegionCodeTaken = "A record with this Region and Code already exists.";
+    // UI review R1-21: one sentence served both sides with raw table names ("each orders
+    // record's customer_id"). Each side now has its own, in the editor's labels.
+    private const string MissingCustomer = "Customer Id must match an existing Customers record.";
+    private const string CustomerStillReferenced =
+        "This Customers record is still referenced by Orders (Customer Id). Delete or reassign those Orders first.";
 
     private const string InsertDuplicateEmail = "mutation { customers(insert: { id: 2, email: \"a@x\", region: \"s\", code: \"c2\" }) }";
     private const string InsertDuplicateRegionCode = "mutation { customers(insert: { id: 3, email: \"b@x\", region: \"n\", code: \"c1\" }) }";
@@ -61,8 +64,8 @@ public sealed class ConstraintFieldNamingTests
 
         AssertNamed(await host.PostAsync(InsertDuplicateEmail), EmailTaken, BifrostExecutionError.ConflictCode, "email");
         AssertNamed(await host.PostAsync(InsertDuplicateRegionCode), RegionCodeTaken, BifrostExecutionError.ConflictCode, "region", "code");
-        AssertNamed(await host.PostAsync(InsertMissingCustomer), OrdersLink, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
-        AssertNamed(await host.PostAsync(DeleteReferencedCustomer), OrdersLink, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
+        AssertNamed(await host.PostAsync(InsertMissingCustomer), MissingCustomer, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
+        AssertNamed(await host.PostAsync(DeleteReferencedCustomer), CustomerStillReferenced, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
     }
 
     [SkippableFact]
@@ -76,11 +79,11 @@ public sealed class ConstraintFieldNamingTests
         var hidden = PostgresGraphQlHost.FirstError(await host.PostAsync(insert));
         hidden.GetProperty("message").GetString().Should().Be(BifrostExecutionError.ForeignKeyViolationMessage, hidden.GetRawText());
         hidden.GetProperty("extensions").TryGetProperty("columns", out _).Should().BeFalse();
-        hidden.GetRawText().Should().NotContain("secrets");
+        hidden.GetRawText().Should().NotContainEquivalentOf("secrets");
 
         // Control: the same refusal to a caller who may read secrets names it.
         AssertNamed(await host.PostAsync(insert, "u1", "staff"),
-            "This change breaks the link between notes and secrets: each notes record's secret_id must match an existing secrets record.",
+            "Secret Id must match an existing Secrets record.",
             BifrostExecutionError.ForeignKeyViolationCode, "secret_id");
     }
 
@@ -105,8 +108,8 @@ public sealed class ConstraintFieldNamingTests
 
         AssertNamed(await host.PostAsync(InsertDuplicateEmail), EmailTaken, BifrostExecutionError.ConflictCode, "email");
         AssertNamed(await host.PostAsync(InsertDuplicateRegionCode), RegionCodeTaken, BifrostExecutionError.ConflictCode, "region", "code");
-        AssertNamed(await host.PostAsync(InsertMissingCustomer), OrdersLink, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
-        AssertNamed(await host.PostAsync(DeleteReferencedCustomer), OrdersLink, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
+        AssertNamed(await host.PostAsync(InsertMissingCustomer), MissingCustomer, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
+        AssertNamed(await host.PostAsync(DeleteReferencedCustomer), CustomerStillReferenced, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
     }
 
     // ---- MySQL --------------------------------------------------------------------------------
@@ -134,8 +137,8 @@ public sealed class ConstraintFieldNamingTests
 
         AssertNamed(await host.PostAsync(InsertDuplicateEmail), EmailTaken, BifrostExecutionError.ConflictCode, "email");
         AssertNamed(await host.PostAsync(InsertDuplicateRegionCode), RegionCodeTaken, BifrostExecutionError.ConflictCode, "region", "code");
-        AssertNamed(await host.PostAsync(InsertMissingCustomer), OrdersLink, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
-        AssertNamed(await host.PostAsync(DeleteReferencedCustomer), OrdersLink, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
+        AssertNamed(await host.PostAsync(InsertMissingCustomer), MissingCustomer, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
+        AssertNamed(await host.PostAsync(DeleteReferencedCustomer), CustomerStillReferenced, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
     }
 
     // ---- SQLite: its message names a unique violation's columns ------------------------------

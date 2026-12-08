@@ -60,8 +60,10 @@ public sealed class ConstraintMessagesScopeTests
             OwnerSentence, BifrostExecutionError.ForeignKeyViolationCode, "owner_fk");
         AssertWorded(await host.PostAsync("mutation { owners_a(delete: { id: 1 }) }"),
             OwnerSentence, BifrostExecutionError.ForeignKeyViolationCode, "owner_fk");
-        AssertDefaultLink(await host.PostAsync("mutation { pets_b(insert: { id: 2, owner_id: 99 }) }"), "owner_fk");
-        AssertDefaultLink(await host.PostAsync("mutation { owners_b(delete: { id: 1 }) }"), "owner_fk");
+        AssertDefaultLink(await host.PostAsync("mutation { pets_b(insert: { id: 2, owner_id: 99 }) }"), "owner_fk",
+            "Owner Id must match an existing Owners B record.");
+        AssertDefaultLink(await host.PostAsync("mutation { owners_b(delete: { id: 1 }) }"), "owner_fk",
+            "This Owners B record is still referenced by Pets B (Owner Id). Delete or reassign those Pets B first.");
     }
 
     // ---- SQL Server: names are unique per schema, so the repeats live in two schemas ----------
@@ -110,8 +112,10 @@ public sealed class ConstraintMessagesScopeTests
             OwnerSentence, BifrostExecutionError.ForeignKeyViolationCode, "fk_owner");
         AssertWorded(await host.PostAsync("mutation { owners_a(delete: { id: 1 }) }"),
             OwnerSentence, BifrostExecutionError.ForeignKeyViolationCode, "fk_owner");
-        AssertDefaultLink(await host.PostAsync("mutation { pets_b(insert: { id: 2, owner_id: 99 }) }"), "fk_owner");
-        AssertDefaultLink(await host.PostAsync("mutation { owners_b(delete: { id: 1 }) }"), "fk_owner");
+        AssertDefaultLink(await host.PostAsync("mutation { pets_b(insert: { id: 2, owner_id: 99 }) }"), "fk_owner",
+            "Owner Id must match an existing Owners B record.");
+        AssertDefaultLink(await host.PostAsync("mutation { owners_b(delete: { id: 1 }) }"), "fk_owner",
+            "This Owners B record is still referenced by Pets B (Owner Id). Delete or reassign those Pets B first.");
     }
 
     private static void AssertWorded(JsonDocument reply, string sentence, string code, string constraint, params string[] columns)
@@ -127,14 +131,12 @@ public sealed class ConstraintMessagesScopeTests
 
     /// <summary>
     /// The unlisted same-named key gets the default sentence naming its own tables
-    /// (pets_b, owners_b), never the sentence listed for the other pair.
+    /// (Pets B, Owners B), worded for the side the write was on, never the sentence listed for the other pair.
     /// </summary>
-    private static void AssertDefaultLink(JsonDocument reply, string constraint)
+    private static void AssertDefaultLink(JsonDocument reply, string constraint, string sentence)
     {
         var error = PostgresGraphQlHost.FirstError(reply);
-        error.GetProperty("message").GetString().Should().Be(
-            "This change breaks the link between pets_b and owners_b: each pets_b record's owner_id must match an existing owners_b record.",
-            error.GetRawText());
+        error.GetProperty("message").GetString().Should().Be(sentence, error.GetRawText());
         error.GetProperty("message").GetString().Should().NotBe(OwnerSentence);
         var extensions = error.GetProperty("extensions");
         extensions.GetProperty("code").GetString().Should().Be(BifrostExecutionError.ForeignKeyViolationCode);

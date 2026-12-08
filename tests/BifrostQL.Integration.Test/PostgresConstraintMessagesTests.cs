@@ -120,7 +120,7 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync(
             """mutation { clients(insert: { id: 4, name: "Other", email: "o@o.test", code: "A1" }) }"""));
 
-        error.GetProperty("message").GetString().Should().Be("A record with this code already exists.");
+        error.GetProperty("message").GetString().Should().Be("A record with this Code already exists.");
         error.GetProperty("extensions").GetProperty("constraint").GetString().Should().Be("clients_code_unique");
         error.GetProperty("extensions").GetProperty("columns").EnumerateArray().Select(c => c.GetString())
             .Should().Equal("code");

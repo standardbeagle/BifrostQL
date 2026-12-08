@@ -355,7 +355,7 @@ Example error response for a PostgreSQL foreign-key violation:
   "data": { "orders": null },
   "errors": [
     {
-      "message": "This change breaks the link between orders and customers: each orders record's customer_id must match an existing customers record.",
+      "message": "Customer Id must match an existing Customers record.",
       "path": ["orders"],
       "extensions": {
         "code": "FOREIGN_KEY_VIOLATION",

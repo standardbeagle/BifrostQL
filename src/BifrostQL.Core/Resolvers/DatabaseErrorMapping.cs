@@ -1,5 +1,6 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Utils;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BifrostQL.Core.Resolvers
@@ -99,13 +100,15 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// The default answer for a unique violation no <c>constraint-messages</c> entry words: the
         /// columns it is about, named in the sentence and in <c>extensions.columns</c>, so a form can
-        /// show it under the field ("A record with this email already exists.") instead of the
+        /// show it under the field ("A record with this Email already exists.") instead of the
         /// bare <see cref="BifrostExecutionError.ConflictMessage"/>. The columns come from the
         /// model's unique index of that name on the violation's table (PostgreSQL, SQL Server,
         /// MySQL), or from the column names SQLite's message gives. Null when they cannot be told
         /// apart: no name, no single matching index, or a column the model does not have; and null
         /// when the caller may not read the table or a column, so the answer never names what
-        /// <c>_dbSchema</c> hides from them (invariant 4). Names are GraphQL names; never a value.
+        /// <c>_dbSchema</c> hides from them (invariant 4). The sentence names the columns as the editor
+        /// labels them (<see cref="DisplayNames.Column"/>: "Sale Price", or a column's <c>label</c>);
+        /// <c>extensions.columns</c> carries their GraphQL names. Never a value.
         /// </summary>
         private static BifrostExecutionError? FromUniqueColumns(BifrostExecutionError error, IDbModel model, IDictionary<string, object?> userContext)
         {
@@ -117,7 +120,7 @@ namespace BifrostQL.Core.Resolvers
             var columns = unique.Columns;
 
             var fields = columns.Select(c => c.GraphQlName).ToArray();
-            return new BifrostExecutionError($"A record with this {Described(fields)} already exists.", error)
+            return new BifrostExecutionError($"A record with this {Described(columns.Select(DisplayNames.Column).ToArray())} already exists.", error)
             {
                 ErrorCode = error.ErrorCode,
                 ConstraintName = error.ConstraintName,
@@ -128,14 +131,15 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// The default answer for a foreign-key violation no <c>constraint-messages</c> entry
-        /// words: the relationship it broke, by its two tables' GraphQL names and the referencing
-        /// columns ("This change breaks the link between orders and customers: each orders
-        /// record's customer_id must match an existing customers record."), with those columns in
-        /// <c>extensions.columns</c>. One sentence serves both directions (a write naming a
-        /// missing parent, a delete of a parent still referenced), because PostgreSQL reports the
-        /// same table for both. Null when the driver named no constraint (SQLite), the model
-        /// cannot tell which key it was, or the caller may not read either table or the
-        /// referencing columns (invariant 4).
+        /// words: the relationship it broke, in the labels the editor shows (tables and columns
+        /// through <see cref="DisplayNames"/>), with the referencing columns' GraphQL names in
+        /// <c>extensions.columns</c>. Worded for the side the driver reports
+        /// (<see cref="DatabaseConstraintViolation.RowStillReferenced"/>): a delete of a row still
+        /// referenced reads "This Customers record is still referenced by Orders (Customer Id).
+        /// Delete or reassign those Orders first."; a write naming a missing row reads "Customer
+        /// Id must match an existing Customers record."; an unknown side names both tables. Null
+        /// when the driver named no constraint (SQLite), the model cannot tell which key it was, or
+        /// the caller may not read either table or the referencing columns (invariant 4).
         /// </summary>
         private static BifrostExecutionError? FromForeignKeyLink(BifrostExecutionError error, IDbModel model, IDictionary<string, object?> userContext)
         {
@@ -147,17 +151,21 @@ namespace BifrostQL.Core.Resolvers
                 || !Readable(link.ParentTable, Array.Empty<ColumnDto>(), userContext))
                 return null;
 
-            var child = link.ChildTable.GraphQlName;
-            var parent = link.ParentTable.GraphQlName;
-            var fields = link.ChildIds.Select(c => c.GraphQlName).ToArray();
-            return new BifrostExecutionError(
-                $"This change breaks the link between {child} and {parent}: each {child} record's {Described(fields)} must match an existing {parent} record.",
-                error)
+            var child = DisplayNames.Table(link.ChildTable);
+            var parent = DisplayNames.Table(link.ParentTable);
+            var columns = Described(link.ChildIds.Select(DisplayNames.Column).ToArray());
+            var message = violation.RowStillReferenced switch
+            {
+                true => $"This {parent} record is still referenced by {child} ({columns}). Delete or reassign those {child} first.",
+                false => $"{columns} must match an existing {parent} record.",
+                null => $"This change breaks the link between {child} and {parent}: {columns} on {child} must match an existing {parent} record.",
+            };
+            return new BifrostExecutionError(message, error)
             {
                 ErrorCode = error.ErrorCode,
                 ConstraintName = constraint,
                 ConstraintViolation = violation,
-                Columns = fields,
+                Columns = link.ChildIds.Select(c => c.GraphQlName).ToArray(),
             };
         }
 

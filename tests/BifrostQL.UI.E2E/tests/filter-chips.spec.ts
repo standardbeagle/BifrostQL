@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { runQuickstart, openTable, dataGrid, dataRows, gridSettled, selectOption, sqlRows } from './helpers';
+import { runQuickstart, openTable, dataGrid, dataRows, gridSettled, selectOption, sqlRows, reconnectReadOnly } from './helpers';
 
 /**
  * Filter chips (G-03): every filter that hides rows shows as a chip above the
@@ -82,6 +82,60 @@ test.describe('Filter chips', () => {
     await expect.poll(() => dataGrid(page).evaluate((grid) => grid.contains(document.activeElement))).toBe(true);
     await expect(page.getByRole('region', { name: 'Table tools' }).locator('input[type="search"]')).toHaveValue('');
     await expect(page).not.toHaveURL(/[?&]filter=/);
+  });
+
+  // Chips, multi-sort and the read-only notice landed separately; together
+  // they crowd one header and one toolbar. A filtered column that is the
+  // second sort key read "Ti…" at the default width, the chip's own button was
+  // 20 px tall, and the quick search's Clear button was cut off under Home
+  // (640 px) or past the window's edge (375 px).
+  test('with filters, two sort keys and the read-only notice, labels, targets and Clear stay whole', async ({ page }) => {
+    await reconnectReadOnly(page);
+    await openTable(page, 'posts');
+    await expect(page.getByTestId('table-access-notice')).toBeVisible();
+    const head = (label: string) => dataGrid(page).locator('thead th')
+      .filter({ has: page.getByRole('button', { name: `${label} column actions` }) });
+    await head('Status').getByRole('button', { name: 'Status', exact: true }).click();
+    await head('Title').getByRole('button', { name: 'Title', exact: true }).click({ modifiers: ['Shift'] });
+    await expect(head('Title').getByTestId('sort-rank')).toHaveText('2');
+    await quickSearch(page, /^title$/i, 'e');
+    await page.getByRole('button', { name: 'Title column actions' }).click();
+    await page.getByRole('menuitem', { name: 'Filter' }).press('ArrowRight');
+    await page.getByRole('menu').last().getByPlaceholder('Filter value...').fill('a');
+    await expect(async () => {
+      if (await page.getByRole('menu').count() > 0) await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0, { timeout: 500 });
+    }).toPass({ timeout: 5_000 });
+    await gridSettled(page);
+    await expect(chips(page).getByRole('listitem')).toHaveCount(2);
+
+    // The header keeps its label beside the filter mark, the arrow and the rank.
+    const label = head('Title').getByRole('button', { name: 'Title', exact: true }).locator('span').first();
+    await expect(label).toHaveText('Title');
+    expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth), 'Title label truncated').toBeLessThanOrEqual(0);
+
+    // Every chip control is at least a 24 px target.
+    for (const button of await chips(page).getByRole('button').all()) {
+      expect((await button.boundingBox())!.height, `${await button.textContent()} height`).toBeGreaterThanOrEqual(24);
+    }
+
+    // Clear is inside the window and on top at its centre, at every width.
+    const clear = page.getByRole('button', { name: 'Clear filter' });
+    for (const width of [1440, 768, 640, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(clear).toBeVisible();
+      const box = (await clear.boundingBox())!;
+      expect(box.x + box.width, `Clear's right edge at ${width}px`).toBeLessThanOrEqual(width + 0.5);
+      const onTop = await clear.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        // Both halves: Home covered Clear's right half at 640 px.
+        return [r.left + r.width * 0.25, r.left + r.width * 0.75].every((x) => {
+          const hit = document.elementFromPoint(x, r.top + r.height / 2);
+          return hit !== null && el.contains(hit);
+        });
+      });
+      expect(onTop, `Clear is uncovered at ${width}px`).toBe(true);
+    }
   });
 
   test('Clear all removes the header filter and the quick search together', async ({ page }) => {

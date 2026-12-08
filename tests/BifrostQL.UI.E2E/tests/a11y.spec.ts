@@ -207,6 +207,35 @@ for (const theme of ['dark', 'light'] as const) {
         await expectNoSeriousViolations(page, 'read-only grid');
       });
 
+      // Every grid toolbar item at once (read-only notice, quick search with
+      // its Clear, a header filter chip, two sort keys) on a 640 px window, the
+      // table list open over the grid: target-size found the quick search's
+      // Clear half under Home and the chip's 20 px button.
+      test('narrow window with filters, sort and the read-only notice', async ({ page }) => {
+        await reconnectReadOnly(page);
+        await openTable(page, 'posts');
+        const head = (label: string) => page.locator('thead th').filter({ has: page.getByRole('button', { name: `${label} column actions` }) });
+        await head('Status').getByRole('button', { name: /^Status/ }).first().click();
+        await head('Title').getByRole('button', { name: /^Title/ }).first().click({ modifiers: ['Shift'] });
+        await expect(head('Title').getByTestId('sort-rank')).toHaveText('2');
+        const tools = page.getByRole('region', { name: 'Table tools' });
+        await tools.locator('input[type="search"]').fill('1');
+        await tools.locator('input[type="search"]').press('Enter');
+        await page.getByRole('button', { name: 'Title column actions' }).click();
+        await page.getByRole('menuitem', { name: 'Filter' }).press('ArrowRight');
+        await page.getByRole('menu').last().getByPlaceholder('Filter value...').fill('e');
+        await expect(async () => {
+          if (await page.getByRole('menu').count() > 0) await page.keyboard.press('Escape');
+          await expect(page.getByRole('menu')).toHaveCount(0, { timeout: 500 });
+        }).toPass({ timeout: 5_000 });
+        await gridSettled(page);
+        await expect(page.getByRole('list', { name: 'Active filters' }).getByRole('listitem')).toHaveCount(2);
+        await page.setViewportSize({ width: 640, height: 900 });
+        await expect(page.getByRole('button', { name: 'Clear filter' })).toBeVisible();
+        await expect(page.getByTestId('table-access-notice')).toBeVisible();
+        await expectNoSeriousViolations(page, 'narrow grid toolbar');
+      });
+
       test('edit dialog', async ({ page }) => {
         await openTable(page, 'posts');
         const dialog = await openEditRow(page, 0);

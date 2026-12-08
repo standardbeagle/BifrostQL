@@ -93,7 +93,9 @@ namespace BifrostQL.UI.Web
             var savedObjectsDir = state.VaultPath is { Length: > 0 } vaultPath
                 ? Path.GetDirectoryName(Path.GetFullPath(vaultPath)) ?? VaultStore.DefaultConfigDir
                 : VaultStore.DefaultConfigDir;
-            builder.Services.AddBifrostSavedObjects(new FileSavedObjectStore(savedObjectsDir));
+            // Partitioned by the connected database: one process connects to many (R2-06).
+            builder.Services.AddBifrostSavedObjects(
+                new ConnectionScopedSavedObjectStore(new FileSavedObjectStore(savedObjectsDir), state));
 
             // DNS rebinding: a page whose own name re-resolves to 127.0.0.1 reaches this host
             // as same-origin, so the CORS policy below never fires. Its Host header still names

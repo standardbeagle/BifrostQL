@@ -196,7 +196,8 @@ namespace BifrostQL.UI.Web
                     // doesn't need a follow-up bind request.
                     // Profiles come from this schema's bundled <schema>.bifrost.json.
                     await state.ActivateAsync(app.Services,
-                        new ActiveConnection(sqliteConnectionString, BifrostDbProvider.Sqlite), request.Schema, ct);
+                        new ActiveConnection(sqliteConnectionString, BifrostDbProvider.Sqlite,
+                            SavedObjectScopes.Quickstart(request.Schema)), request.Schema, ct);
 
                     yield return SseWriter.Event("Complete!", 100, "Quickstart database created successfully",
                         connectionString: sqliteConnectionString, provider: "sqlite");

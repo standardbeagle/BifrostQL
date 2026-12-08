@@ -91,6 +91,8 @@ namespace BifrostQL.UI.Web
                             server.Name, server.Host);
                     }
 
+                    // The database the entry ends up on (WordPress discovery can name it).
+                    var scopeDatabase = server.Database;
                     // If SSH config present, start tunnel and rewrite connection string
                     if (server.Ssh is not null)
                     {
@@ -163,13 +165,16 @@ namespace BifrostQL.UI.Web
                             Password = dbPassword ?? server.Password,
                             Database = dbName ?? server.Database
                         };
+                        scopeDatabase = tunneled.Database;
                         connStr = VaultServerProvider.BuildConnectionString(tunneled);
                         dialHost = tunneled.Host;
                         dialPort = tunneled.Port;
                     }
 
                     var provider = DbConnFactoryResolver.ParseProviderName(server.Provider);
-                    var candidate = new ActiveConnection(connStr, provider);
+                    // Saved objects follow the entry's declared endpoint, not the tunnel's local port.
+                    var candidate = new ActiveConnection(connStr, provider, SavedObjectScopes.Vault(
+                        server.Provider, server.Host, server.Port, scopeDatabase, server.Ssh?.Host, server.Ssh?.Port));
                     // Reach the database BEFORE binding it: an unreachable server fails here in
                     // seconds with the real reason, and the connection that was bound stays bound.
                     var unreachable = await probe(new ConnectionProbeTarget(candidate, dialHost, dialPort), ct);

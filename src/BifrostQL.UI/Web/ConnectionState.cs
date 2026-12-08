@@ -4,7 +4,14 @@ using BifrostQL.Server;
 namespace BifrostQL.UI.Web
 {
     /// <summary>The bound database: connection string and provider, always swapped together.</summary>
-    public sealed record ActiveConnection(string ConnectionString, BifrostDbProvider Provider);
+    /// <param name="ConnectionString">What the driver opens.</param>
+    /// <param name="Provider">The database engine.</param>
+    /// <param name="SavedObjectScope">
+    /// Which database this is, for the saved objects listed on it
+    /// (<see cref="ConnectionScopedSavedObjectStore"/>); null derives it from the connection
+    /// string (<see cref="SavedObjectScopes.FromConnectionString"/>).
+    /// </param>
+    public sealed record ActiveConnection(string ConnectionString, BifrostDbProvider Provider, string? SavedObjectScope = null);
 
     /// <summary>
     /// Shared-by-reference holder for the host's active database connection. A single

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SavedObject } from "@standardbeagle/edit-db";
 import { SavedObjectConflictError } from "@standardbeagle/edit-db";
 import { BridgeError } from "../lib/native-bridge";
@@ -107,6 +107,11 @@ export function QueryBuilderPane({
   const [schema, setSchema] = useState<BuilderSchema | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [state, setState] = useState<DesignerState>(emptyDesignerState);
+  // The design as last rendered, for handlers that run after an await.
+  const stateRef = useRef(state);
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const [ambiguous, setAmbiguous] = useState<VisualJoin[]>([]);
   const [m2mPlans, setM2mPlans] = useState<M2mJoinPlan[]>([]);
   const [sqlPreview, setSqlPreview] = useState<string | null>(null);
@@ -123,7 +128,10 @@ export function QueryBuilderPane({
   const [active, setActive] = useState<ActiveQuery | null>(null);
   const [savedDefinition, setSavedDefinition] = useState<SavedQueryDefinition | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  // A status line speaks for the design it was set on: "Saved "X"." beside the
+  // unsaved dot, after an edit, read as saved (R2-07). It is kept with the
+  // design's JSON and shown only while the design still matches.
+  const [statusEntry, setStatusEntry] = useState<{ text: string; design: string } | null>(null);
 
   const available = isBuilderBridgeAvailable();
   // In-app confirm/prompt (UI-040): these were window.confirm/window.prompt.
@@ -140,10 +148,15 @@ export function QueryBuilderPane({
     };
   }, [available]);
 
+  const design = useMemo(() => JSON.stringify(state), [state]);
   const dirty = useMemo(() => {
     if (savedSnapshot === null) return state.tables.length > 0;
-    return JSON.stringify(state) !== savedSnapshot;
-  }, [state, savedSnapshot]);
+    return design !== savedSnapshot;
+  }, [state, design, savedSnapshot]);
+  const status = statusEntry !== null && statusEntry.design === design ? statusEntry.text : null;
+  const setStatus = useCallback((text: string | null) => {
+    setStatusEntry(text === null ? null : { text, design: JSON.stringify(stateRef.current) });
+  }, []);
   useReportUnsavedWork("query builder design", dirty);
 
   // Degraded mode: the design on the canvas references something the database no
@@ -435,7 +448,7 @@ export function QueryBuilderPane({
                     setAmbiguous([]);
                   }}
                 >
-                  {j.leftTable}.({j.leftColumns.join(",")}) = {j.rightTable}.({j.rightColumns.join(",")})
+                  {joinLabel(j, schema?.tables ?? [])}
                 </button>
               ))}
               <button type="button" onClick={() => setAmbiguous([])}>Dismiss</button>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { BuilderSchema } from "../lib/builder-bridge";
 import type { VisualJoin, VisualJoinType } from "../lib/visual-query";
 import { type DesignerState, tableRef } from "./designer-state";
+import { joinLabel } from "./table-label";
 
 /**
  * Lists the query's joins with an INNER/LEFT toggle and delete, plus a small
@@ -37,7 +38,7 @@ export function JoinEditor({
         {state.joins.map((j, i) => (
           <li key={i} style={styles.row}>
             <span style={styles.expr}>
-              {j.leftTable}.({j.leftColumns.join(", ")}) = {j.rightTable}.({j.rightColumns.join(", ")})
+              {joinLabel(j, schema.tables)}
             </span>
             <select
               value={j.type}

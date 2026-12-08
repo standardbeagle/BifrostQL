@@ -492,3 +492,27 @@ describe("run output", () => {
     expect(bridge.buildAndExec).toHaveBeenCalledTimes(2);
   });
 });
+
+// R2-07: after a saved query was edited, the footer still read "Saved "Orders
+// with customers"." beside the unsaved dot, and the join line read
+// "dbo.orders.(customer_id) = dbo.customers.(id)".
+describe("saved status and join line", () => {
+  it("drops the Saved status once the design is edited", async () => {
+    await openPane(savedQuery());
+    fireEvent.change(screen.getByLabelText("total operator 0"), { target: { value: "_gt" } });
+    fireEvent.change(screen.getByLabelText("total value 0"), { target: { value: "5" } });
+    fireEvent.click(button(/^Save$/));
+    expect(await screen.findByText('Saved "Orders by customer".')).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Unsaved changes" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("total value 0"), { target: { value: "6" } });
+    expect(await screen.findByRole("img", { name: "Unsaved changes" })).toBeTruthy();
+    expect(screen.queryByText('Saved "Orders by customer".')).toBeNull();
+  });
+
+  it("names each side of a join by its table label and column", async () => {
+    await openPane(savedQuery());
+    expect(screen.getByText("Customers.id = Orders.customer_id")).toBeTruthy();
+    expect(screen.queryByText(/dbo\.(orders|customers)\./)).toBeNull();
+  });
+});

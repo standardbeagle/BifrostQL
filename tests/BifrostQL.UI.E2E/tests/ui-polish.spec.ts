@@ -81,6 +81,21 @@ test.describe('Grid polish (E-commerce customers)', () => {
     expect(clipped, 'timestamps cut off in their cells').toEqual([]);
   });
 
+  // A click on one header's label and then straight on the next left both
+  // info cards open, stacked over the first rows, after the pointer had gone.
+  test('one header info card at a time, after clicking one label and then the next', async ({ page }) => {
+    await head(page, 'Last Name').getByRole('button', { name: 'Last Name', exact: true }).click();
+    await head(page, 'First Name').getByRole('button', { name: 'First Name', exact: true }).click({ modifiers: ['Shift'] });
+    const cards = page.locator('[data-slot="hover-card-content"][data-state="open"]');
+    // Control: the focused header's own card opens.
+    await expect(cards.filter({ hasText: 'First Name' })).toHaveCount(1);
+    await page.waitForTimeout(800);
+    await expect(cards).toHaveCount(1);
+    await page.mouse.move(5, 500);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(cards).toHaveCount(0);
+  });
+
   test('the save toast stacks above the pager instead of covering it', async ({ page }) => {
     const dialog = await openEditRow(page);
     const phone = dialog.locator('#phone');

@@ -3,19 +3,73 @@ import { HoverCard as HoverCardPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
+/** The trigger a card belongs to, and whether the pointer is over it now. */
+type TriggerState = { element: HTMLElement | null; pointerInside: boolean }
+const TriggerStateContext = React.createContext<React.MutableRefObject<TriggerState> | null>(null)
+
+/** Hovered or focused right now (`:hover` where the browser tracks it, the pointer events otherwise). */
+function isEngaged({ element, pointerInside }: TriggerState): boolean {
+  if (!element) return true
+  return pointerInside || element.matches(":hover") || element.contains(document.activeElement)
+}
+
+/**
+ * A card opens only if its trigger is still hovered or focused when the open
+ * delay ends. Radix schedules the open on pointer enter and on focus; a click
+ * on one column header's label and then straight on the next left the first
+ * header's open pending, and both cards stayed up over the grid's first rows
+ * after the pointer had gone.
+ */
 const HoverCard = React.forwardRef<
   React.ElementRef<typeof HoverCardPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Root>
->(({ ...props }, _ref) => {
-  return <HoverCardPrimitive.Root data-slot="hover-card" {...props} />
+>(({ open, defaultOpen, onOpenChange, ...props }, _ref) => {
+  const trigger = React.useRef<TriggerState>({ element: null, pointerInside: false })
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
+  const controlled = open !== undefined
+  const handleOpenChange = React.useCallback((next: boolean) => {
+    if (next && !isEngaged(trigger.current)) return
+    if (!controlled) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }, [controlled, onOpenChange])
+  return (
+    <TriggerStateContext.Provider value={trigger}>
+      <HoverCardPrimitive.Root
+        data-slot="hover-card"
+        open={controlled ? open : uncontrolledOpen}
+        onOpenChange={handleOpenChange}
+        {...props}
+      />
+    </TriggerStateContext.Provider>
+  )
 })
 HoverCard.displayName = "HoverCard"
 
 const HoverCardTrigger = React.forwardRef<
   React.ElementRef<typeof HoverCardPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Trigger>
->(({ ...props }, _ref) => {
-  return <HoverCardPrimitive.Trigger data-slot="hover-card-trigger" {...props} />
+>(({ onPointerEnter, onPointerLeave, ...props }, ref) => {
+  const trigger = React.useContext(TriggerStateContext)
+  const setRef = React.useCallback((node: HTMLAnchorElement | null) => {
+    if (trigger) trigger.current.element = node
+    if (typeof ref === "function") ref(node)
+    else if (ref) ref.current = node
+  }, [trigger, ref])
+  return (
+    <HoverCardPrimitive.Trigger
+      data-slot="hover-card-trigger"
+      ref={setRef}
+      onPointerEnter={(event) => {
+        if (trigger) trigger.current.pointerInside = true
+        onPointerEnter?.(event)
+      }}
+      onPointerLeave={(event) => {
+        if (trigger) trigger.current.pointerInside = false
+        onPointerLeave?.(event)
+      }}
+      {...props}
+    />
+  )
 })
 HoverCardTrigger.displayName = "HoverCardTrigger"
 

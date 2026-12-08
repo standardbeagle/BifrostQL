@@ -92,7 +92,7 @@ describe('TableView inline edit validation', () => {
     it('refuses what the column cannot take and passes what it can', () => {
         renderAt('/docs');
         expect(screen.getByTestId('validate-qty:3.7')).toHaveTextContent(/whole number/);
-        expect(screen.getByTestId('validate-qty:abc')).toHaveTextContent(/qty/);
+        expect(screen.getByTestId('validate-qty:abc')).toHaveTextContent(/^Qty /);
         expect(screen.getByTestId('validate-qty:7')).toHaveTextContent('ok');
         expect(screen.getByTestId('validate-price:12,50abc')).toHaveTextContent(/number/);
         expect(screen.getByTestId('validate-price:12.5')).toHaveTextContent('ok');

@@ -2,6 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { PANE_SCHEMA_QUERY } from "../lib/pane-schema";
 import { ChartPane } from "./ChartPane";
 import type { ChartDefinition } from "./chart-model";
 
@@ -23,7 +24,7 @@ const initial: ChartDefinition = {
 const schema = { _dbSchema: [{ graphQlName: "orders", columns: [{ graphQlName: "region" }, { graphQlName: "amount" }] }] };
 
 function fetcher() {
-  return { query: vi.fn((query: string) => Promise.resolve(query.includes("ChartSchema") ? schema : { ordersAggregate: [{ region: "north", _count: 2 }] })) };
+  return { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : { ordersAggregate: [{ region: "north", _count: 2 }] })) };
 }
 
 describe("ChartPane", () => {
@@ -32,9 +33,11 @@ describe("ChartPane", () => {
     render(<ChartPane fetcher={liveFetcher as never} initialDefinition={initial} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
 
     await screen.findByRole("option", { name: "Orders" });
-    expect(liveFetcher.query.mock.calls[0][0]).toBe("query ChartSchema { _dbSchema { graphQlName columns { graphQlName } } }");
-    expect(screen.getByRole("option", { name: "region" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "amount" })).toBeTruthy();
+    expect(liveFetcher.query.mock.calls[0][0]).toBe(PANE_SCHEMA_QUERY);
+    // Column labels, not GraphQL names; the option values stay the names.
+    expect((screen.getByRole("option", { name: "Region" }) as HTMLOptionElement).value).toBe("region");
+    expect(screen.getByRole("option", { name: "Amount" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "region" })).toBeNull();
   });
 
   // 213cf469's sibling: the chart ran its aggregate once per definition, so a
@@ -51,7 +54,7 @@ describe("ChartPane", () => {
 
   it("shows the flow-to picker only for sankey, groups by both dimensions, and renders the sankey", async () => {
     const liveFetcher = {
-      query: vi.fn((query: string) => Promise.resolve(query.includes("ChartSchema")
+      query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema")
         ? { _dbSchema: [{ graphQlName: "search_conversions", columns: [{ graphQlName: "searched_category" }, { graphQlName: "purchased_category" }] }] }
         : { search_conversionsAggregate: [{ searched_category: "Electronics", purchased_category: "Books", _count: 13 }] })),
     };
@@ -119,7 +122,7 @@ describe("ChartPane", () => {
 
   it("drops a Visualize-seeded filter when the table changes", async () => {
     const seeded: ChartDefinition = { ...initial, source: { kind: "table", table: "orders", filter: { region: { _eq: "north" } }, filterType: "TableFilterordersInput" } };
-    const live = { query: vi.fn((query: string) => Promise.resolve(query.includes("ChartSchema")
+    const live = { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema")
       ? { _dbSchema: [...schema._dbSchema, { graphQlName: "customers", columns: [{ graphQlName: "city" }] }] }
       : { ordersAggregate: [], customersAggregate: [{ city: "Oslo", _count: 1 }] })) };
     render(<ChartPane fetcher={live as never} initialDefinition={seeded} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { formatCellForDisplay, formatNumberForDisplay } from '@bifrostql/react';
 import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
+import { paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
 
 export interface ReportData {
   rows: Record<string, unknown>[];
@@ -53,8 +54,8 @@ export function reportPageClass(definition: Pick<ReportDefinition, 'pageHeader' 
 }
 
 /** A group heading's value: a NULL or empty group says so instead of printing a bare "country:". */
-export function reportGroupValue(value: unknown): string {
-  const text = formatCellForDisplay(value);
+export function reportGroupValue(value: unknown, row?: Record<string, unknown>, column?: string, foreign?: Readonly<Record<string, PaneForeignLabel>>): string {
+  const text = row && column ? reportCellText(row, column, foreign) : formatCellForDisplay(value);
   return text === '' ? '(blank)' : text;
 }
 
@@ -76,13 +77,40 @@ function detailFields(definition: ReportDefinition): string[] {
   return [...new Set([...definition.columns.map((column) => column.column), ...bands.map((band) => band.column)])];
 }
 
-function pageQuery(definition: ReportDefinition): string {
+const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
+
+/**
+ * The linked-row labels the report prints for its foreign-key fields: one
+ * `field { labelColumn }` selection per shown or grouped key column that has
+ * one. Schema-derived names only, re-checked before they enter query text.
+ */
+function foreignSelections(definition: ReportDefinition, foreign: Readonly<Record<string, PaneForeignLabel>>): PaneForeignLabel[] {
+  const seen = new Set<string>();
+  return detailFields(definition).flatMap((column) => {
+    const link = foreign[column];
+    if (!link || seen.has(link.field) || !GRAPHQL_NAME.test(link.field) || !GRAPHQL_NAME.test(link.labelColumn)) return [];
+    seen.add(link.field);
+    return [link];
+  });
+}
+
+function pageQuery(definition: ReportDefinition, links: readonly PaneForeignLabel[] = []): string {
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
   const bands = definition.groupBands ?? [];
-  const fields = detailFields(definition);
+  const fields = [...detailFields(definition), ...links.map((link) => `${link.field} { ${link.labelColumn} }`)];
   const sort = bands.length ? `sort: [${bands.map((band) => `${band.column}_${band.sortDir ?? 'asc'}`).join(', ')}], ` : '';
   return `query ReportPage($offset: Int!, $limit: Int!${filter.params ? `, ${filter.params}` : ''}) { ${source.table}(${filter.args}${sort}offset: $offset, limit: $limit) { total data { ${fields.join(' ')} } } }`;
+}
+
+/**
+ * How a report names and shows its columns: the table's column labels
+ * ("Customer Id", not `customer_id`) and, for a foreign key, the linked row's
+ * label instead of its id (R2-12). Without one a report falls back to
+ * humanized names and raw values.
+ */
+export interface ReportPresentation {
+  table?: Pick<PaneTable, 'columns' | 'foreignLabels'>;
 }
 
 /**
@@ -114,6 +142,18 @@ export interface RunReportOptions {
   signal?: AbortSignal;
   /** Hard stop after this many detail rows; the result is marked truncated. */
   rowCap?: number;
+  /** Foreign-key columns whose linked row's label the rows also carry (under the join field). */
+  foreignLabels?: Readonly<Record<string, PaneForeignLabel>>;
+}
+
+/**
+ * What a report cell prints: a foreign key's linked-row label when the row
+ * carries one, else the value through the shared cell formatter.
+ */
+export function reportCellText(row: Record<string, unknown>, column: string, foreign?: Readonly<Record<string, PaneForeignLabel>>): string {
+  const link = foreign?.[column];
+  const linked = link ? (row[link.field] as Record<string, unknown> | null | undefined)?.[link.labelColumn] : undefined;
+  return linked === null || linked === undefined || linked === '' ? formatCellForDisplay(row[column]) : formatCellForDisplay(linked);
 }
 
 /**
@@ -130,7 +170,8 @@ async function fetchRows(
 ): Promise<{ rows: Record<string, unknown>[]; truncated: boolean }> {
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
-  const fields = detailFields(definition);
+  const links = foreignSelections(definition, options.foreignLabels ?? {});
+  const fields = [...detailFields(definition), ...links.map((link) => link.field)];
   const result = await exportAllRows({
     headers: fields,
     format: 'json',
@@ -141,7 +182,7 @@ async function fetchRows(
     fetchPage: async (offset, limit) => {
       // The signal reaches the transport too, so an unmount cancels the page
       // already in flight and not only the next one.
-      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition), { offset, limit, ...filter.variables }, { signal: options.signal });
+      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition, links), { offset, limit, ...filter.variables }, { signal: options.signal });
       const page = response[source.table];
       return { total: page?.total ?? 0, rows: (page?.data ?? []).map((row) => fields.map((field) => row[field])) };
     },
@@ -206,7 +247,8 @@ export async function buildReportCsv(fetcher: GraphQLFetcher, definitionInput: R
 const reportFileBase = (definition: ReportDefinition) =>
   (definition.pageHeader?.title ?? definition.source.table).trim().replace(/[^0-9A-Za-z_-]+/g, '-').replace(/^-+|-+$/g, '') || 'report';
 
-export function ReportRunner({ definition, fetcher, now = new Date() }: { definition: ReportDefinition; fetcher: GraphQLFetcher; now?: Date }) {
+export function ReportRunner({ definition, fetcher, now = new Date(), presentation = {} }: { definition: ReportDefinition; fetcher: GraphQLFetcher; now?: Date; presentation?: ReportPresentation }) {
+  const foreign = presentation.table?.foreignLabels;
   const [data, setData] = useState<ReportData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -233,15 +275,15 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
-    runReport(fetcher, definition, undefined, { signal: controller.signal })
+    runReport(fetcher, definition, undefined, { signal: controller.signal, foreignLabels: foreign })
       .then((result) => { if (!cancelled) setData(result); })
       .catch((reason) => { if (!cancelled) setError(String(reason)); });
     return () => { cancelled = true; controller.abort(); };
-  }, [fetcher, definition, reloadToken]);
+  }, [fetcher, definition, reloadToken, foreign]);
   if (error) return <div role="alert">{error}</div>;
   if (!data) return <div>Running report…</div>;
   const bands = definition.groupBands ?? [];
-  const columnLabel = (column: string) => definition.columns.find((item) => item.column === column)?.label ?? column;
+  const columnLabel = (column: string) => definition.columns.find((item) => item.column === column)?.label ?? paneColumnLabel(presentation.table, column);
   const totalText = (totals: readonly ReportTotal[], values: Record<string, unknown>) => totals
     .map((total) => { const value = values[reportTotalKey(total)]; return `${reportTotalLabel(total, columnLabel)}: ${formatNumberForDisplay(value) ?? String(value ?? '')}`; })
     .join(', ');
@@ -252,15 +294,15 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
     // A group the server's group window cut off has no aggregate row: say so
     // rather than print a subtotal line with no numbers.
     const text = values ? totalText(band.totals ?? [], values) : 'unavailable (server group limit reached)';
-    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{columnLabel(band.column)}: {reportGroupValue(row[band.column])} subtotal {text}</th></tr>;
+    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{columnLabel(band.column)}: {reportGroupValue(row[band.column], row, band.column, foreign)} subtotal {text}</th></tr>;
   };
   const body: ReactNode[] = [];
   let previous: Record<string, unknown> | null = null;
   for (const [index, row] of data.rows.entries()) {
     const changed = previous ? bands.findIndex((band) => row[band.column] !== previous![band.column]) : 0;
     if (previous && changed >= 0) for (let depth = bands.length - 1; depth >= changed; depth--) body.push(subtotal(previous, depth));
-    if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{columnLabel(bands[depth].column)}: {reportGroupValue(row[bands[depth].column])}</th></tr>);
-    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{formatCellForDisplay(row[column.column])}</td>)}</tr>);
+    if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{columnLabel(bands[depth].column)}: {reportGroupValue(row[bands[depth].column], row, bands[depth].column, foreign)}</th></tr>);
+    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{reportCellText(row, column.column, foreign)}</td>)}</tr>);
     previous = row;
   }
   if (previous) for (let depth = bands.length - 1; depth >= 0; depth--) body.push(subtotal(previous, depth));
@@ -274,7 +316,7 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
         {exportStatus && <span role="status">{exportStatus}</span>}
       </div>
     </header>
-    <table><thead><tr>{definition.columns.map((column) => <th key={column.column}>{column.label ?? column.column}</th>)}</tr></thead><tbody>
+    <table><thead><tr>{definition.columns.map((column) => <th key={column.column}>{columnLabel(column.column)}</th>)}</tr></thead><tbody>
       {body}
     </tbody></table>
     <footer className="bifrost-report__page-footer"><ReportPageFields fields={definition.pageFooter} now={now} />{data.truncated && <span className="bifrost-report__truncated">Showing the first {data.rows.length} rows (row cap reached).</span>}{grand.length > 0 && <span className="bifrost-report__grand-total">Total {totalText(grand, data.grandTotals)}</span>}</footer>

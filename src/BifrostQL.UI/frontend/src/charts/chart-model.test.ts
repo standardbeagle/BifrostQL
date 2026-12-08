@@ -144,3 +144,58 @@ describe("measureLabel", () => {
     expect(measureKey({ op: "sum", column: "total" })).toBe("sum:total");
   });
 });
+
+// R2-13: a chart on a timestamp drew one height-1 bar per instant under a raw
+// ISO label ("2025-01-09T11:00:00").
+describe("time dimensions", () => {
+  const timed = (measures: ChartDefinition["measures"], dimension = "happened_at"): ChartDefinition => ({
+    kind: "bifrost.chart", version: 1, chartType: "bar", source: { kind: "table", table: "audit_log" },
+    dimensions: [dimension], measures, limit: 100,
+  });
+  const day = (d: number) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(Date.UTC(2025, 0, d)));
+  const isoLabel = /\d{4}-\d\d-\d\d/;
+
+  it("buckets instants into readable periods, adding counts and sums, keeping min and max", () => {
+    const rows = [
+      { happened_at: "2025-01-02T07:00:00", _count: 1, _sum: { amount: 5 }, _max: { amount: 5 } },
+      { happened_at: "2025-01-01T00:00:00", _count: 1, _sum: { amount: 2 }, _max: { amount: 2 } },
+      { happened_at: "2025-01-01T07:00:00", _count: 1, _sum: { amount: 3 }, _max: { amount: 3 } },
+      { happened_at: "2025-01-01T14:00:00", _count: 1, _sum: { amount: 4 }, _max: { amount: 4 } },
+      { happened_at: null, _count: 2, _sum: { amount: 1 }, _max: { amount: 1 } },
+    ];
+    const points = mapAggregateRows(rows, timed([{ op: "count" }, { op: "sum", column: "amount" }, { op: "max", column: "amount" }]));
+    expect(points.map((p) => p.category)).toEqual([day(1), day(2), NULL_CATEGORY_LABEL]);
+    expect(points[0].values).toEqual({ count: 3, "sum:amount": 9, "max:amount": 4 });
+    expect(points[1].values).toEqual({ count: 1, "sum:amount": 5, "max:amount": 5 });
+    expect(points.some((p) => isoLabel.test(p.category))).toBe(false);
+    // A bucket drills to the period it covers, in the value's own form.
+    expect(points[0].range).toEqual(["2025-01-01T00:00:00", "2025-01-01T23:59:59.999"]);
+    expect(drillFilter("happened_at", points[0].category, points[0].range)).toEqual({ column: "happened_at", operator: "_between", value: ["2025-01-01T00:00:00", "2025-01-01T23:59:59.999"] });
+    expect(points[2].range).toBeUndefined();
+  });
+
+  it("keeps a space-separated value's separator, and picks hours, months or years by the spread", () => {
+    const hours = mapAggregateRows([{ t: "2025-03-04 09:15:00", _count: 1 }, { t: "2025-03-04 09:45:00", _count: 2 }, { t: "2025-03-04 11:00:00", _count: 1 }], timed([{ op: "count" }], "t"));
+    expect(hours.map((p) => p.values.count)).toEqual([3, 1]);
+    expect(hours[0].range).toEqual(["2025-03-04 09:00:00", "2025-03-04 09:59:59.999"]);
+    const months = mapAggregateRows([{ t: "2025-01-05", _count: 1 }, { t: "2025-01-20", _count: 1 }, { t: "2025-06-01", _count: 4 }], timed([{ op: "count" }], "t"));
+    expect(months.map((p) => p.values.count)).toEqual([2, 4]);
+    expect(months[0].range).toEqual(["2025-01-01", "2025-01-31"]);
+    const years = mapAggregateRows([{ t: "2019-05-05", _count: 1 }, { t: "2025-01-20", _count: 1 }], timed([{ op: "count" }], "t"));
+    expect(years.map((p) => p.category)).toEqual(["2019", "2025"]);
+  });
+
+  it("cannot merge averages, so it keeps a point per instant with a date label", () => {
+    const points = mapAggregateRows([{ happened_at: "2025-01-01T07:00:00", _avg: { amount: 2 } }, { happened_at: "2025-01-01T09:00:00", _avg: { amount: 4 } }], timed([{ op: "avg", column: "amount" }]));
+    expect(points.map((p) => p.values["avg:amount"])).toEqual([2, 4]);
+    expect(points.every((p) => !isoLabel.test(p.category) && p.category.length > 0)).toBe(true);
+    expect(new Set(points.map((p) => p.category)).size).toBe(2);
+    expect(points[0].range).toEqual(["2025-01-01T07:00:00", "2025-01-01T07:00:00"]);
+  });
+
+  it("leaves a dimension alone when any value is not a date", () => {
+    const points = mapAggregateRows([{ code: "2025-01-01", _count: 1 }, { code: "A-7", _count: 1 }], timed([{ op: "count" }], "code"));
+    expect(points.map((p) => p.category)).toEqual(["2025-01-01", "A-7"]);
+    expect(points.every((p) => p.range === undefined)).toBe(true);
+  });
+});

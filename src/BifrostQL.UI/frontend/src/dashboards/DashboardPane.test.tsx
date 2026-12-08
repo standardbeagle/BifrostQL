@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { DashboardPane } from "./DashboardPane";
+import { chartDimensionFor, DashboardPane, newDashboardTile } from "./DashboardPane";
+import { toPaneTables } from "../lib/pane-schema";
 import { openDashboard, saveDashboard } from "./dashboard-store";
 import type { DashboardDefinition } from "./dashboard-model";
 import { buildSchema, parse, validate } from "graphql";
@@ -32,7 +33,7 @@ const serverSchema = buildSchema(`
   }
 `);
 function assertServerAccepts(query: string): void {
-  if (query.includes("DashboardSchema")) return;
+  if (query.includes("PaneSchema")) return;
   const errors = validate(serverSchema, parse(query));
   if (errors.length) throw new Error(errors.map((error) => error.message).join("; "));
 }
@@ -76,7 +77,7 @@ const dbSchema = [
 function fetcher({ failOrders = false } = {}) {
   return { query: vi.fn((query: string) => {
     try { assertServerAccepts(query); } catch (reason) { return Promise.reject(reason); }
-    if (query.includes("DashboardSchema")) return Promise.resolve({ _dbSchema: dbSchema });
+    if (query.includes("PaneSchema")) return Promise.resolve({ _dbSchema: dbSchema });
     if (query.includes("ordersAggregate")) return failOrders ? Promise.reject(new Error("orders unavailable")) : Promise.resolve({ ordersAggregate: query.includes("groupBy") ? [{ region: "north", _count: 7 }] : [{ _count: 7 }] });
     if (query.includes("customersAggregate")) return Promise.resolve({ customersAggregate: [{ _count: 3 }] });
     if (query.includes("DashboardTable")) return Promise.resolve({ orders: { data: [{ id: 101, region: "north" }, { id: 102, region: "south" }] } });
@@ -99,7 +100,7 @@ function serverContractFetcher(data: DashboardServerFixture) {
   return {
     query: async (query: string) => {
       assertServerAccepts(query);
-      if (query.includes("DashboardSchema")) return { _dbSchema: [] };
+      if (query.includes("PaneSchema")) return { _dbSchema: [] };
       if (query.includes("ordersAggregate") && query.includes("groupBy")) {
         const groups = new Map<string, number>();
         for (const row of data.orders) groups.set(row.region, (groups.get(row.region) ?? 0) + 1);
@@ -271,7 +272,7 @@ describe("DashboardPane", () => {
 
   it("disables the add-tile buttons until the schema loads, and says why when it fails", async () => {
     let failSchema: (reason: Error) => void = () => {};
-    const live = { query: vi.fn((query: string) => query.includes("DashboardSchema")
+    const live = { query: vi.fn((query: string) => query.includes("PaneSchema")
       ? new Promise((_, reject) => { failSchema = reject; })
       : fetcher().query(query)) };
     render(<DashboardPane fetcher={live as never} store={memoryStore() as never} />);
@@ -331,7 +332,7 @@ describe("DashboardPane", () => {
     const visualQuery = { id: "sales-north", type: "query", name: "Sales north", version: 1, definition: { kind: "bifrost.visual-query", version: 1, state: { tables: [{ table: "sales.orders", alias: null }], columns: [], joins: [], filter: { op: "leaf", children: null, criterion: { table: "sales.orders", column: "region", operator: "_eq", value: "north" } }, rowLimit: null } } };
     const bound: DashboardDefinition = { ...definition, tiles: [{ id: "sales", kind: "count", title: "Sales", ref: "sales-north", layout: { x: 0, y: 0, w: 3, h: 3 } }] };
     const live = fetcher();
-    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("DashboardSchema") ? { _dbSchema: dbSchema } : query.includes("sales_ordersAggregate") ? { sales_ordersAggregate: [{ _count: 4 }] } : {}));
+    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("PaneSchema") ? { _dbSchema: dbSchema } : query.includes("sales_ordersAggregate") ? { sales_ordersAggregate: [{ _count: 4 }] } : {}));
     await openDashboardPane(memoryStore([dashboard(bound), visualQuery] as any[]), live);
     await waitFor(() => expect(screen.getByLabelText("Sales north").textContent).toContain("4"));
     const call = (live.query.mock.calls as Array<[string, Record<string, unknown>?]>).find(([query]) => String(query).includes("DashboardCount"));
@@ -344,7 +345,7 @@ describe("DashboardPane", () => {
     const visualQuery = { id: "items", type: "query", name: "Items", version: 1, definition: { kind: "bifrost.visual-query", version: 1, state: { tables: [{ table: "dbo.order items", alias: null }], columns: [{ tableRef: "dbo.order items", column: "unit-price", show: true, sort: "none", sortOrder: null, alias: null, criteria: [] }], joins: [], filter: { op: "leaf", children: null, criterion: { table: "dbo.order items", column: "unit-price", operator: "_gt", value: 5 } }, rowLimit: 5 } } };
     const bound: DashboardDefinition = { ...definition, tiles: [{ id: "items", kind: "table", title: "Items", ref: "items", layout: { x: 0, y: 0, w: 6, h: 4 } }] };
     const live = fetcher();
-    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("DashboardSchema") ? { _dbSchema: dbSchema } : query.includes("DashboardTable") ? { order_items: { data: [{ unit_price: 9.5 }] } } : {}));
+    live.query.mockImplementation((query: string) => Promise.resolve(query.includes("PaneSchema") ? { _dbSchema: dbSchema } : query.includes("DashboardTable") ? { order_items: { data: [{ unit_price: 9.5 }] } } : {}));
     await openDashboardPane(memoryStore([dashboard(bound), visualQuery] as any[]), live);
     expect(await screen.findByText("9.5")).toBeTruthy();
     const call = (live.query.mock.calls as Array<[string, Record<string, unknown>?]>).find(([query]) => String(query).includes("DashboardTable"));
@@ -364,5 +365,52 @@ describe("DashboardPane", () => {
     const sources = Object.values(dashboardSources).join("\n");
     expect(sources).not.toMatch(/\bfetch\s*\(/);
     expect(sources).not.toMatch(/\bnew\s+(?:XMLHttpRequest|HttpClient|Axios|GraphQLClient)\b/);
+  });
+});
+
+// R2-13: new tiles were titled "Chart tile" / "Count tile" / "Table tile", the
+// count showed a bare number, and the chart grouped by the first column (a key
+// or a timestamp: one height-1 bar per row).
+describe("new dashboard tiles", () => {
+  const [auditLog] = toPaneTables([{ schema: "dbo", dbName: "audit_log", graphQlName: "audit_log", primaryKeys: ["id"], columns: [
+    { dbName: "id", graphQlName: "id", dbType: "int", isPrimaryKey: true },
+    { dbName: "message", graphQlName: "message", dbType: "nvarchar" },
+    { dbName: "happened_at", graphQlName: "happened_at", dbType: "datetime2" },
+  ] }]);
+
+  it("titles each kind by what it shows", () => {
+    const chart = newDashboardTile("chart", auditLog, 0, 12, "a");
+    const count = newDashboardTile("count", auditLog, 1, 12, "b");
+    const table = newDashboardTile("table", auditLog, 2, 12, "c");
+    expect(chart.title).toBe("Count of Audit Log by Happened At");
+    expect(count.title).toBe("Count of Audit Log");
+    expect(count.config).toEqual({ table: "audit_log", label: "Audit Log rows" });
+    expect(table.title).toBe("Audit Log");
+    expect([chart, count, table].filter((tile) => / tile$/.test(tile.title))).toEqual([]);
+  });
+
+  it("groups a new chart by a repeated value, never the key", () => {
+    expect(chartDimensionFor(auditLog)).toBe("happened_at");
+    const [flags] = toPaneTables([{ dbName: "t", graphQlName: "t", columns: [
+      { dbName: "id", graphQlName: "id", dbType: "int", isPrimaryKey: true },
+      { dbName: "email", graphQlName: "email", dbType: "text", isUnique: true },
+      { dbName: "street", graphQlName: "street", dbType: "text" },
+      { dbName: "is_default", graphQlName: "is_default", dbType: "BOOLEAN" },
+    ] }]);
+    expect(chartDimensionFor(flags)).toBe("is_default");
+    const [keysOnly] = toPaneTables([{ dbName: "k", graphQlName: "k", columns: [{ dbName: "id", graphQlName: "id", dbType: "int", isPrimaryKey: true }] }]);
+    expect(chartDimensionFor(keysOnly)).toBe("id");
+  });
+
+  it("adds a count tile named for its table, with a labelled number, and a table tile with column labels", async () => {
+    render(<DashboardPane fetcher={fetcher() as never} store={memoryStore([]) as never} />);
+    const addCount = screen.getByRole("button", { name: "Add count" });
+    await waitFor(() => expect((addCount as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(addCount);
+    fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+    expect(await screen.findByRole("article", { name: "Count of Orders tile" })).toBeTruthy();
+    expect(await screen.findByText("Orders rows")).toBeTruthy();
+    const table = await screen.findByRole("article", { name: "Orders tile" });
+    await waitFor(() => expect(Array.from(table.querySelectorAll("th")).map((th) => th.textContent)).toEqual(["Id", "Region"]));
   });
 });

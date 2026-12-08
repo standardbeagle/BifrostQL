@@ -37,7 +37,7 @@ test.describe('Saved objects (E-commerce)', () => {
     const editor = page.getByRole('form', { name: 'Report editor' });
     await editor.getByLabel('Report name').fill('Product list');
     await editor.getByLabel('Report table').selectOption({ label: 'Products' });
-    await editor.getByRole('checkbox', { name: 'name', exact: true }).check();
+    await editor.getByRole('checkbox', { name: 'Name', exact: true }).check();
     await editor.getByRole('button', { name: 'Save report' }).click();
 
     await expect(page.getByRole('button', { name: 'Product list', pressed: true })).toBeVisible();
@@ -59,7 +59,7 @@ test.describe('Saved objects (E-commerce)', () => {
     await expect(addTable).toBeEnabled({ timeout: 20_000 });
     await addTable.click();
 
-    const tile = page.getByRole('article', { name: 'Table tile tile' });
+    const tile = page.locator('article.bifrost-dashboard-tile').filter({ has: page.locator('.bifrost-dashboard-table') });
     await expect(tile.locator('.bifrost-dashboard-table tbody tr').first()).toBeVisible({ timeout: 20_000 });
     await expect(tile.getByText(/Table failed/)).toHaveCount(0);
   });

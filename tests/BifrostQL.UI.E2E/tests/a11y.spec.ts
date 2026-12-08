@@ -310,7 +310,7 @@ for (const theme of ['dark', 'light'] as const) {
         const editor = page.getByRole('form', { name: 'Report editor' });
         await editor.getByLabel('Report name').fill('A11y check');
         await editor.getByLabel('Report table').selectOption({ label: 'Posts' });
-        await editor.getByRole('checkbox', { name: 'title', exact: true }).check();
+        await editor.getByRole('checkbox', { name: 'Title', exact: true }).check();
         await editor.getByRole('button', { name: 'Save report' }).click();
 
         const remove = page.getByRole('button', { name: 'Delete report' });

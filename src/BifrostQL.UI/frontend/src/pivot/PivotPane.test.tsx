@@ -8,7 +8,7 @@ afterEach(cleanup);
 const definition: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "sales" }, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum" };
 const schema = { _dbSchema: [{ schema: "dbo", dbName: "sales", graphQlName: "sales", columns: [{ dbName: "region", graphQlName: "region" }, { dbName: "quarter", graphQlName: "quarter" }, { dbName: "amount", graphQlName: "amount" }] }] };
 const payload = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1", "Q2", "(null)", ""], rows: [{ region: "north", cells: { Q1: 12, Q2: 7, "(null)": 1, "": 2 } }, { region: "south", cells: { Q1: 3, Q2: 9, "(null)": 0, "": 0 } }] } };
-function fetcher(response = payload) { return { query: vi.fn((query: string) => Promise.resolve(query.includes("PivotSchema") ? schema : response)) }; }
+function fetcher(response = payload) { return { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : response)) }; }
 const savedVisualQuery = { id: "north-sales", type: "query", name: "North sales", version: 1, definition: { kind: "bifrost.visual-query", version: 1, state: { tables: [{ table: "dbo.sales", alias: null }], columns: [], joins: [], filter: { op: "leaf", children: null, criterion: { table: "dbo.sales", column: "region", operator: "_eq", value: "north" } }, rowLimit: null } } };
 
 describe("PivotPane", () => {
@@ -57,7 +57,7 @@ describe("PivotPane", () => {
 
   it("keeps the last successful grid visible and gives later cardinality errors actionable guidance", async () => {
     let pivots = 0;
-    const live = { query: vi.fn((query: string) => query.includes("PivotSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column."))) };
+    const live = { query: vi.fn((query: string) => query.includes("PaneSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column."))) };
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
     await screen.findByText("12");
     fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });
@@ -102,6 +102,14 @@ describe("PivotPane", () => {
   it("exports the entire rendered matrix with the shared exporter", async () => {
     const csv = await buildPivotCsv({ ...payload.salesPivot, truncated: false });
     expect(csv.split("\r\n")).toEqual(["region,Q1,Q2,(null),(empty string)", "north,12,7,1,2", "south,3,9,0,0"]);
+  });
+
+  // R2-12 sibling: the aggregate picker read "sum" and "avg"; each option is named.
+  it("names each aggregate in its picker, and the chosen one is shown", () => {
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} />);
+    const picker = screen.getByLabelText("Pivot aggregate") as HTMLSelectElement;
+    expect(Array.from(picker.options).map((option) => [option.value, option.text])).toEqual([["count", "Count"], ["sum", "Sum"], ["avg", "Average"], ["min", "Minimum"], ["max", "Maximum"]]);
+    expect(picker.selectedOptions[0].text).toBe("Sum");
   });
 
   it("saves and reopens an identical definition", async () => {
@@ -150,7 +158,7 @@ describe("PivotPane", () => {
     // Pivot cells used the bare number rule: a money sum read "2,755.8" beside grid cells reading "575.00".
     const moneySchema = { _dbSchema: [{ ...schema._dbSchema[0], columns: [{ dbName: "region", graphQlName: "region" }, { dbName: "quarter", graphQlName: "quarter" }, { dbName: "amount", graphQlName: "amount", dbType: "money", scale: null }] }] };
     const moneyPayload = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1"], rows: [{ region: "north", cells: { Q1: 2755.8 } }] } };
-    const live = { query: vi.fn((query: string) => Promise.resolve(query.includes("PivotSchema") ? moneySchema : moneyPayload)) };
+    const live = { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? moneySchema : moneyPayload)) };
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
 
     const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(2755.8);

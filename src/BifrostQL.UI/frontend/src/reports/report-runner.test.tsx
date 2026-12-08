@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { parse } from 'graphql';
 import { buildReportCsv, formatReportTimestamp, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
+import { toPaneTables } from '../lib/pane-schema';
 
 const definition = {
   source: { kind: 'table' as const, table: 'orders' },
@@ -71,11 +72,11 @@ describe('runReport', () => {
       ] : [] } };
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getByText('region: east subtotal Sum of amount: 10')).toBeTruthy());
-    expect(screen.getByText('owner: a subtotal Sum of amount: 7')).toBeTruthy();
-    expect(screen.getByText('owner: b subtotal Sum of amount: 3')).toBeTruthy();
-    expect(screen.getByText('region: west subtotal Sum of amount: 11')).toBeTruthy();
-    expect(screen.getByText('owner: c subtotal Sum of amount: 11')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Region: east subtotal Sum of Amount: 10')).toBeTruthy());
+    expect(screen.getByText('Owner: a subtotal Sum of Amount: 7')).toBeTruthy();
+    expect(screen.getByText('Owner: b subtotal Sum of Amount: 3')).toBeTruthy();
+    expect(screen.getByText('Region: west subtotal Sum of Amount: 11')).toBeTruthy();
+    expect(screen.getByText('Owner: c subtotal Sum of Amount: 11')).toBeTruthy();
   });
 
   // 98d864e9's sibling: money arrives as decimal text padded to the scale;
@@ -91,7 +92,7 @@ describe('runReport', () => {
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
     const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(5000);
-    await waitFor(() => expect(screen.getByText(`region: east subtotal Sum of amount: ${money}`)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(`Region: east subtotal Sum of Amount: ${money}`)).toBeTruthy());
     expect(screen.getByText(money, { selector: 'td' })).toBeTruthy();
     expect(screen.getByText('1151', { selector: 'td' })).toBeTruthy();
     expect(screen.queryByText('5000.0000')).toBeNull();
@@ -147,8 +148,8 @@ describe('runReport', () => {
       return { orders: { total: ordered.length, data: ordered } };
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getAllByText('region: east')).toHaveLength(1));
-    expect(screen.getAllByText('region: east subtotal Sum of amount: 10')).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByText('Region: east')).toHaveLength(1));
+    expect(screen.getAllByText('Region: east subtotal Sum of Amount: 10')).toHaveLength(1);
     expect(document.querySelectorAll('.bifrost-report__band')).toHaveLength(5);
     expect(document.querySelectorAll('.bifrost-report__subtotal')).toHaveLength(5);
   });
@@ -238,8 +239,8 @@ describe('runReport', () => {
       return { orders: { total: 2, data: [{ region: 'east', owner: 'a', amount: 10 }, { region: 'west', owner: 'c', amount: 11 }] } };
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getByText('region: east subtotal Sum of amount: 10')).toBeTruthy());
-    expect(screen.getByText('region: west subtotal unavailable (server group limit reached)')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Region: east subtotal Sum of Amount: 10')).toBeTruthy());
+    expect(screen.getByText('Region: west subtotal unavailable (server group limit reached)')).toBeTruthy();
     const totals = String(query.mock.calls.find(([text]) => String(text).includes('ordersAggregate'))?.[0]);
     // Without a limit the server answers only the first 100 groups.
     expect(totals).toMatch(/band0: ordersAggregate\(limit: \d+, groupBy: \[region\]\)/);
@@ -291,10 +292,59 @@ describe('runReport', () => {
     });
     const { container } = render(<ReportRunner definition={counted} fetcher={{ query } as GraphQLFetcher} />);
     await waitFor(() => expect(screen.getByText('Country: (blank)')).toBeTruthy());
-    expect(screen.getByText('Country: (blank) subtotal Count: 2, Sum of credit_limit: 5')).toBeTruthy();
-    expect(screen.getByText('Country: Brazil subtotal Count: 1, Sum of credit_limit: 7')).toBeTruthy();
+    expect(screen.getByText('Country: (blank) subtotal Count: 2, Sum of Credit Limit: 5')).toBeTruthy();
+    expect(screen.getByText('Country: Brazil subtotal Count: 1, Sum of Credit Limit: 7')).toBeTruthy();
     expect(screen.getByText('Total Count: 3')).toBeTruthy();
     expect(container.textContent).not.toMatch(/_count|_sum/);
+  });
+
+  // R2-12: headers printed customer_id / ordered_at, and the foreign key its id.
+  it('heads columns with their labels and shows a foreign key as the linked row\'s label', async () => {
+    const report = {
+      source: { kind: 'table' as const, table: 'orders' },
+      columns: [{ column: 'order_id' }, { column: 'customer_id' }, { column: 'ordered_at' }],
+      groupBands: [{ column: 'customer_id', sortDir: 'asc' as const, totals: [{ op: 'count' as const }] }],
+    };
+    const table = toPaneTables([
+      { dbName: 'orders', graphQlName: 'orders', labelColumn: 'order_id', primaryKeys: ['order_id'],
+        columns: [{ dbName: 'order_id', graphQlName: 'order_id' }, { dbName: 'customer_id', graphQlName: 'customer_id' }, { dbName: 'ordered_at', graphQlName: 'ordered_at', metadata: [{ key: 'label', value: 'Placed' }] }],
+        singleJoins: [{ fieldName: 'customers', sourceColumnNames: ['customer_id'], destinationTable: 'customers' }] },
+      { dbName: 'customers', graphQlName: 'customers', labelColumn: 'email', primaryKeys: ['customer_id'],
+        columns: [{ dbName: 'customer_id', graphQlName: 'customer_id' }, { dbName: 'email', graphQlName: 'email' }] },
+    ])[0];
+    const query = vi.fn(async (text: string) => {
+      if (text.includes('ordersAggregate')) return { band0: [{ customer_id: 7, _count: 2 }, { customer_id: 9, _count: 1 }] };
+      return { orders: { total: 3, data: [
+        { order_id: 1, customer_id: 7, ordered_at: null, customers: { email: 'ada@example.test' } },
+        { order_id: 2, customer_id: 7, ordered_at: null, customers: { email: 'ada@example.test' } },
+        { order_id: 3, customer_id: 9, ordered_at: null, customers: null },
+      ] } };
+    });
+    const { container } = render(<ReportRunner definition={report} fetcher={{ query } as GraphQLFetcher} presentation={{ table }} />);
+    await waitFor(() => expect(Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual(['Order Id', 'Customer Id', 'Placed']));
+    const detail = query.mock.calls.map(([text]) => String(text)).find((text) => !text.includes('Aggregate'))!;
+    expect(detail).toContain('data { order_id customer_id ordered_at customers { email } }');
+    expect(() => parse(detail)).not.toThrow();
+    expect(screen.getAllByText('ada@example.test', { selector: 'td' })).toHaveLength(2);
+    expect(screen.getByText('Customer Id: ada@example.test')).toBeTruthy();
+    expect(screen.getByText('Customer Id: ada@example.test subtotal Count: 2')).toBeTruthy();
+    // A row whose linked row is missing keeps its key rather than going blank.
+    expect(screen.getByText('9', { selector: 'td' })).toBeTruthy();
+    expect(container.textContent).not.toMatch(/customer_id|ordered_at/);
+  });
+
+  it('keeps a raw key for a composite foreign key and for a target labelled by its key', () => {
+    const [orders] = toPaneTables([
+      { dbName: 'lines', graphQlName: 'lines', primaryKeys: ['id'],
+        columns: [{ dbName: 'id', graphQlName: 'id' }, { dbName: 'a', graphQlName: 'a' }, { dbName: 'b', graphQlName: 'b' }, { dbName: 'tag_id', graphQlName: 'tag_id' }],
+        singleJoins: [
+          { fieldName: 'pair', sourceColumnNames: ['a', 'b'], destinationTable: 'pairs' },
+          { fieldName: 'tags', sourceColumnNames: ['tag_id'], destinationTable: 'tags' },
+        ] },
+      { dbName: 'pairs', graphQlName: 'pairs', labelColumn: 'name', primaryKeys: ['a', 'b'], columns: [{ dbName: 'name', graphQlName: 'name' }] },
+      { dbName: 'tags', graphQlName: 'tags', labelColumn: 'tag_id', primaryKeys: ['tag_id'], columns: [{ dbName: 'tag_id', graphQlName: 'tag_id' }] },
+    ]);
+    expect(orders.foreignLabels).toEqual({});
   });
 
   // R1-07: counter(pages) resolves only in a page margin box, so the report

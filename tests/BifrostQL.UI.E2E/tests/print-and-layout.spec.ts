@@ -47,7 +47,7 @@ test.describe('Printing (E-commerce)', () => {
     await editor.getByLabel('Report table').selectOption({ label: 'Products' });
     // compare_at_price is NULL on part of the seed: the NULL group's heading.
     await editor.getByLabel('Report group by').selectOption('compare_at_price');
-    for (const column of ['name', 'sku', 'price']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
+    for (const column of ['Name', 'Sku', 'Price']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
     await editor.getByRole('button', { name: 'Save report' }).click();
 
     const report = page.locator('.bifrost-report');
@@ -69,7 +69,7 @@ test.describe('Printing (E-commerce)', () => {
     // R1-08: totals by name, and the NULL group says so.
     expect(all).not.toContain('_count');
     expect(all).toContain('subtotalCount:');
-    expect(all).toContain('compare_at_price:(blank)');
+    expect(all).toContain('CompareAtPrice:(blank)');
     expect(all).toMatch(/TotalCount:\d+/);
     // The report alone: no shell, no actions.
     expect(all).not.toContain('Querybuilder');
@@ -181,6 +181,9 @@ test.describe('Dashboards (E-commerce)', () => {
     }
     const tiles = page.locator('article.bifrost-dashboard-tile');
     await expect(tiles).toHaveCount(3);
+    // R2-13: titled for what they show ("Count of Addresses"), not "Count tile".
+    for (const title of await tiles.locator('h3').allTextContents()) expect(title).not.toMatch(/^(Chart|Count|Table) tile$/);
+    await expect(tiles.locator('h3').nth(1)).toHaveText(/^Count of /);
     await expect(page.locator('.bifrost-dashboard-table tbody tr').first()).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('.bifrost-dashboard-tile .recharts-wrapper > .recharts-surface').first()).toBeVisible({ timeout: 20_000 });
 

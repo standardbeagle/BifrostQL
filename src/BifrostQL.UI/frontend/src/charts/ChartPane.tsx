@@ -4,10 +4,11 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart,
 import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, measureLabel, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
-import { humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
+import { formatNumberForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
+import { PANE_SCHEMA_QUERY, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
 
 /** Axis ticks and tooltips show measures through the shared number formatter. */
 const showNumber = (value: unknown): string => formatNumberForDisplay(value) ?? String(value);
@@ -17,7 +18,7 @@ const emptyDefinition = (table: string): ChartDefinition => ({ kind: "bifrost.ch
 
 export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsumed, onDrill, store = chartStore }: { fetcher: GraphQLFetcher; initialDefinition?: ChartDefinition | null; onInitialDefinitionConsumed?: () => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void; store?: SavedObjectsClient }) {
   const [definition, setDefinition] = useState<ChartDefinition>(() => initialDefinition ?? emptyDefinition(""));
-  const [tables, setTables] = useState<Array<{ graphQlName: string; columns: Array<{ graphQlName: string }> }>>([]);
+  const [tables, setTables] = useState<PaneTable[]>([]);
   const [savedCharts, setSavedCharts] = useState<SavedObject[]>([]);
   const [chartName, setChartName] = useState("Untitled chart");
   // The saved chart being edited: re-saving updates it (same id + version)
@@ -33,10 +34,10 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   const problem = chartDefinitionProblem(definition);
   const columns = useMemo(() => definition.dimensions, [definition.dimensions]);
   const selectedTable = tables.find((table) => table.graphQlName === definition.source.table);
-  // These are the field names declared by MetadataSchemaGenerator's _dbSchema
-  // surface. Labels are a client projection and are deliberately not queried.
+  // Pickers show column labels (R2-12's sibling: they listed raw GraphQL names);
+  // the chart definition keeps the GraphQL names.
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
-  useEffect(() => { void fetcher.query<{ _dbSchema: typeof tables }>("query ChartSchema { _dbSchema { graphQlName columns { graphQlName } } }").then((value) => setTables(value._dbSchema ?? [])).catch(fail); }, [fetcher]);
+  useEffect(() => { void fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((value) => setTables(toPaneTables(value._dbSchema ?? []))).catch(fail); }, [fetcher]);
   const listCharts = () => { void store.list(CHART_SAVED_OBJECT_TYPE).then((objects) => setSavedCharts(objects.filter((object) => openChart(object) !== null))).catch(fail); };
   useEffect(listCharts, [store]);
   // The pane stays mounted across switches; a chart saved from a dashboard or
@@ -98,9 +99,9 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   };
   return <section className="bifrost-chart-pane" aria-label="Chart panel">
     {dialogs}
-    <header><h2>Chart</h2><label>Table <select aria-label="Chart table" value={definition.source.table} onChange={(e) => update({ source: { kind: "table", table: e.target.value }, dimensions: [], measures: [{ op: "count" }] })}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{humanizeTableName(table.graphQlName)}</option>)}</select></label>
-      <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [e.target.value, ...columns.slice(1)] : [] })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select></label>
-      {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={columns[1] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [columns[0] ?? "", e.target.value] : columns.slice(0, 1) })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select></label>}
+    <header><h2>Chart</h2><label>Table <select aria-label="Chart table" value={definition.source.table} onChange={(e) => update({ source: { kind: "table", table: e.target.value }, dimensions: [], measures: [{ op: "count" }] })}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{table.label}</option>)}</select></label>
+      <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [e.target.value, ...columns.slice(1)] : [] })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>
+      {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={columns[1] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [columns[0] ?? "", e.target.value] : columns.slice(0, 1) })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>}
       <label>Type <select aria-label="Chart type" value={definition.chartType} onChange={(e) => update({ chartType: e.target.value as ChartType })}><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option><option value="area">Area</option><option value="sankey">Sankey</option></select></label>
       <button type="button" onClick={addMeasure}>Add measure</button>
       <button type="button" aria-label="Refresh chart data" title="Re-run the aggregate over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button></header>
@@ -120,8 +121,8 @@ function isEmptyChartData(data: ChartData): boolean {
   return data.kind === "sankey" ? data.links.length === 0 : data.points.length === 0;
 }
 
-function MeasureEditor({ index, measure, columns, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: Array<{ graphQlName: string }>; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
-  return <label>Measure {index + 1} <select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.graphQlName}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</label>;
+function MeasureEditor({ index, measure, columns, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: PaneColumn[]; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
+  return <label>Measure {index + 1} <select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</label>;
 }
 
 // Recharts draws sankey node RECTANGLES only; the label is the custom shape's
@@ -180,7 +181,7 @@ function ChartBox({ fill, children }: { fill?: boolean; children: ReactElement }
 export function ChartPreview({ type, data, measures, dimensions, onDrill, fill }: { type: ChartType; data: ChartData; measures: ChartMeasure[]; dimensions?: string[]; onDrill?: (filters: ChartDrillFilter[]) => void; fill?: boolean }) {
   const [dimension, flowDimension] = dimensions ?? [];
   const drillCategory = onDrill && dimension
-    ? (category: unknown) => { if (typeof category === "string") onDrill([drillFilter(dimension, category)]); }
+    ? (category: unknown, range?: [string, string]) => { if (typeof category === "string") onDrill([drillFilter(dimension, category, range)]); }
     : undefined;
   const drillFlow = onDrill && dimension && flowDimension
     ? (source: string, target: string) => onDrill([drillFilter(dimension, source), drillFilter(flowDimension, target)])
@@ -196,11 +197,11 @@ export function ChartPreview({ type, data, measures, dimensions, onDrill, fill }
       </Sankey>
     </ChartBox>;
   }
-  const points = data.points.map((point) => ({ category: point.category, ...point.values }));
+  const points = data.points.map((point) => ({ category: point.category, range: point.range, ...point.values }));
   const series = measures.map(measureKey);
   const common = measures.map((measure, index) => ({ key: series[index], name: measureLabel(measure), stroke: palette[index % palette.length] }));
   const clickEntry = drillCategory
-    ? (entry: { payload?: { category?: unknown }; category?: unknown } | undefined) => drillCategory(entry?.payload?.category ?? entry?.category)
+    ? (entry: { payload?: { category?: unknown; range?: [string, string] }; category?: unknown; range?: [string, string] } | undefined) => drillCategory(entry?.payload?.category ?? entry?.category, entry?.payload?.range ?? entry?.range)
     : undefined;
   if (type === "pie") return <ChartBox fill={fill}><PieChart><Tooltip formatter={showNumber} /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ChartBox>;
   const Chart = type === "bar" ? BarChart : type === "line" ? LineChart : AreaChart;

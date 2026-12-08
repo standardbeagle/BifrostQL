@@ -167,7 +167,7 @@ test.describe('Theme', () => {
     const editor = page.getByRole('form', { name: 'Report editor' });
     await editor.getByLabel('Report name').fill(`Theme print ${Date.now()}`);
     await editor.getByLabel('Report table').selectOption({ label: 'Posts' });
-    await editor.getByRole('checkbox', { name: 'title', exact: true }).check();
+    await editor.getByRole('checkbox', { name: 'Title', exact: true }).check();
     await editor.getByRole('button', { name: 'Save report' }).click();
     const report = page.locator('.bifrost-report');
     await expect(report.locator('tbody td').first()).toBeVisible({ timeout: 20_000 });

@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { ChartPreview } from "../charts/ChartPane";
-import { buildChartAggregateQuery, mapChartData, parseChartDefinition, type ChartData, type ChartDefinition } from "../charts/chart-model";
+import { buildChartAggregateQuery, mapChartData, measureLabel, parseChartDefinition, type ChartData, type ChartDefinition } from "../charts/chart-model";
+import { PANE_SCHEMA_QUERY, paneColumnLabel, toPaneTables, type PaneTable } from "../lib/pane-schema";
 import { toFilter } from "../designer/designer-state";
 import { parseQueryDefinition } from "../designer/saved-query";
-import { resolveDesignerSource, type NamedTable } from "../lib/visual-filter";
+import { resolveDesignerSource } from "../lib/visual-filter";
 import { assertDashboardName, blankDashboard, type CountTileConfig, type DashboardDefinition, type DashboardLayout, type DashboardTile, type TableTileConfig } from "./dashboard-model";
 import { openChart } from "../charts/chart-store";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
@@ -15,7 +16,42 @@ import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { randomUuid, humanizeTableName, formatCellForDisplay, formatNumberForDisplay } from "@bifrostql/react";
 
 type ResolvedTile = { kind: "chart"; config: ChartDefinition } | { kind: "count"; config: CountTileConfig } | { kind: "table"; config: TableTileConfig } | { error: string } | { pending: string };
-type SchemaTable = NamedTable;
+type SchemaTable = PaneTable;
+
+const TEMPORAL = /date|time/i;
+const BOOLEAN = /bool|^bit$/i;
+const TEXT = /char|text|string|enum|clob/i;
+
+/**
+ * The column a new chart tile groups by. The first column was the default:
+ * usually the key (one bar per row) or a timestamp. A chart reads best on a
+ * repeated value, so the order is: a yes/no column, a date or time (charted
+ * by period, see bucketTimePoints), a text column, then any column that is
+ * not a key or unique. Exported for tests.
+ */
+export function chartDimensionFor(table: Pick<PaneTable, "columns">): string | undefined {
+  const candidates = table.columns.filter((column) => !column.isPrimaryKey && !column.isUnique);
+  const pick = (test: RegExp) => candidates.find((column) => test.test(column.dbType ?? ""));
+  return (pick(BOOLEAN) ?? pick(TEMPORAL) ?? pick(TEXT) ?? candidates[0] ?? table.columns[0])?.graphQlName;
+}
+
+/**
+ * A new tile, titled for what it shows (R2-13): "Count of Audit Log by
+ * Happened At", "Count of Audit Log", "Audit Log". The defaults were "Chart
+ * tile", "Count tile" and "Table tile" over a bare number. Exported for tests.
+ */
+export function newDashboardTile(kind: DashboardTile["kind"], table: PaneTable, ordinal: number, cols: number, id: string): DashboardTile {
+  const fields = table.columns.map((column) => column.graphQlName);
+  const layout = { x: (ordinal * 3) % cols, y: Math.floor(ordinal / 4) * 4, w: kind === "table" ? 6 : 3, h: kind === "chart" ? 6 : 4 };
+  if (kind === "chart") {
+    const dimension = chartDimensionFor(table);
+    const measures = [{ op: "count" as const }];
+    const by = dimension ? ` by ${paneColumnLabel(table, dimension)}` : "";
+    return { id, kind, layout, title: `${measureLabel(measures[0])} of ${table.label}${by}`, config: { kind: "bifrost.chart", version: 1, source: { kind: "table", table: table.graphQlName }, dimensions: dimension ? [dimension] : [], measures, chartType: "bar" } };
+  }
+  if (kind === "count") return { id, kind, layout, title: `Count of ${table.label}`, config: { table: table.graphQlName, label: `${table.label} rows` } };
+  return { id, kind, layout, title: table.label, config: { table: table.graphQlName, columns: fields.slice(0, 4), limit: 10 } };
+}
 
 function configFromSaved(tile: DashboardTile, object: SavedObject, schema: readonly SchemaTable[] | null): ResolvedTile {
   if (tile.kind === "chart") {
@@ -86,8 +122,8 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   useEffect(() => {
     let live = true;
     setSchema(null); setSchemaError(null);
-    fetcher.query<{ _dbSchema: SchemaTable[] }>("query DashboardSchema { _dbSchema { schema dbName graphQlName columns { dbName graphQlName } } }")
-      .then((result) => { if (live) setSchema(result._dbSchema ?? []); })
+    fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
+      .then((result) => { if (live) setSchema(toPaneTables(result._dbSchema ?? [])); })
       .catch((reason) => { if (live) setSchemaError(reason instanceof Error ? reason.message : String(reason)); });
     return () => { live = false; };
   }, [fetcher]);
@@ -125,12 +161,9 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   const updateTile = (id: string, update: (tile: DashboardTile) => DashboardTile) => setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.id === id ? update(tile) : tile) }));
   const removeTile = (id: string) => setDefinition((current) => ({ ...current, tiles: current.tiles.filter((tile) => tile.id !== id) }));
   const addTile = (kind: DashboardTile["kind"]) => setDefinition((current) => {
-    const ordinal = current.tiles.length;
     const table = schema?.[0];
     if (!table) return current;
-    const fields = table.columns.map((column) => column.graphQlName);
-    const tile: DashboardTile = { id: randomUuid(), kind, title: `${kind[0].toUpperCase()}${kind.slice(1)} tile`, layout: { x: (ordinal * 3) % current.grid.cols, y: Math.floor(ordinal / 4) * 4, w: kind === "table" ? 6 : 3, h: kind === "chart" ? 6 : 4 }, config: kind === "chart" ? { kind: "bifrost.chart", version: 1, source: { kind: "table", table: table.graphQlName }, dimensions: fields.slice(0, 1), measures: [{ op: "count" }], chartType: "bar" } : { table: table.graphQlName, ...(kind === "table" ? { columns: fields.slice(0, 4), limit: 10 } : {}) } };
-    return { ...current, tiles: [...current.tiles, tile] };
+    return { ...current, tiles: [...current.tiles, newDashboardTile(kind, table, current.tiles.length, current.grid.cols, randomUuid())] };
   });
   // Binding sets tile.ref (resolveTile prefers it); the tile keeps its built-in
   // config so clearing the binding falls back instead of erroring. The title
@@ -170,7 +203,7 @@ function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCh
         title ("Chart tiBuilt-in config"), the resize glyph sat on "Remove", and
         content taller than the tile was clipped (R1-11). */}
     <header className="bifrost-dashboard-tile__header"><h3 title={tile.title}>{tile.title}</h3>{editMode && <div className="bifrost-dashboard-tile__controls">{tile.kind === "chart" && <select aria-label={`Saved chart for ${tile.title}`} value={tile.ref ?? ""} onChange={(event) => onBindChart(tile.id, event.target.value)}><option value="">Built-in config</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select>}<span className="bifrost-dashboard-drag" role="img" aria-label={`Drag ${tile.title}`} title="Drag tile">⠿</span><button type="button" aria-label={`Remove ${tile.title}`} onClick={() => onRemove(tile.id)}>Remove</button><button type="button" className="bifrost-dashboard-resize" aria-label={`Resize ${tile.title}`} onClick={() => onResize(tile.id)}>↘</button></div>}</header>
-    <div className="bifrost-dashboard-tile__body">{"error" in resolved ? <p className="bifrost-dashboard-error" role="alert">{resolved.error}</p> : "pending" in resolved ? <p>{resolved.pending}</p> : resolved.kind === "chart" ? <ChartTile fetcher={fetcher} definition={resolved.config} refreshSeconds={tile.refreshSeconds} /> : resolved.kind === "count" ? <CountTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} /> : <TableTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} onOpenTable={onOpenTable} />}</div>
+    <div className="bifrost-dashboard-tile__body">{"error" in resolved ? <p className="bifrost-dashboard-error" role="alert">{resolved.error}</p> : "pending" in resolved ? <p>{resolved.pending}</p> : resolved.kind === "chart" ? <ChartTile fetcher={fetcher} definition={resolved.config} refreshSeconds={tile.refreshSeconds} /> : resolved.kind === "count" ? <CountTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} /> : <TableTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} onOpenTable={onOpenTable} table={schema?.find((item) => item.graphQlName === resolved.config.table)} />}</div>
   </article>;
 }
 
@@ -217,11 +250,11 @@ export function buildTableTileQuery(table: string, columns: readonly string[], d
   return `query DashboardTable($limit: Int!, $offset: Int!${declaration}) { ${table}(limit: $limit, offset: $offset${argument}) { data { ${columns.join(" ")} } } }`;
 }
 
-function TableTile({ fetcher, config, refreshSeconds, onOpenTable }: { fetcher: GraphQLFetcher; config: TableTileConfig; refreshSeconds?: number; onOpenTable?: (table: string) => void }) {
+function TableTile({ fetcher, config, refreshSeconds, onOpenTable, table }: { fetcher: GraphQLFetcher; config: TableTileConfig; refreshSeconds?: number; onOpenTable?: (table: string) => void; table?: PaneTable }) {
   const columns = config.columns;
   const request = useMemo(() => () => { if (columns.length === 0) throw new Error("Table tile has no columns to show."); assertDashboardName(config.table, "table"); columns.forEach((column) => assertDashboardName(column, "table field")); if (config.filter && !config.filterType) throw new Error("Table filter is missing its schema-derived type."); if (config.filterType) assertDashboardName(config.filterType, "filter type"); const declaration = config.filter ? `, $filter: ${config.filterType}` : ""; const argument = config.filter ? ", filter: $filter" : ""; return fetcher.query<Record<string, { data?: Record<string, unknown>[] }>>(buildTableTileQuery(config.table, columns, declaration, argument), { limit: Math.min(Math.max(config.limit ?? 10, 1), 100), offset: 0, ...(config.filter ? { filter: config.filter } : {}) }).then((data) => data[config.table]?.data ?? []); }, [fetcher, config, columns]);
   const { value, error } = useTileRequest<Record<string, unknown>[]>(request, refreshSeconds);
   if (error) return <p className="bifrost-dashboard-error" role="alert">Table failed: {error}</p>;
   if (!value) return <p>Loading table…</p>;
-  return <><table className="bifrost-dashboard-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{value.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column}>{formatCellForDisplay(row[column])}</td>)}</tr>)}</tbody></table>{onOpenTable && <button type="button" onClick={() => onOpenTable(config.table)}>Open full grid</button>}</>;
+  return <><table className="bifrost-dashboard-table"><thead><tr>{columns.map((column) => <th key={column}>{paneColumnLabel(table, column)}</th>)}</tr></thead><tbody>{value.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column}>{formatCellForDisplay(row[column])}</td>)}</tr>)}</tbody></table>{onOpenTable && <button type="button" onClick={() => onOpenTable(config.table)}>Open full grid</button>}</>;
 }

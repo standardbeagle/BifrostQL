@@ -76,6 +76,51 @@ test.describe('Printing (E-commerce)', () => {
     expect(all).not.toContain('ExportCSV');
   });
 
+  /**
+   * R2-12: report headers printed customer_id / ordered_at and a foreign key
+   * its id. R2-11: a group heading could print alone at the foot of a sheet,
+   * its rows on the next ("country: Brazil" on page 1). Where a sheet ends
+   * depends on the paper, so the report is printed on many sheet heights:
+   * no sheet may end on a group heading.
+   */
+  test('a report heads its columns with labels, names linked rows, and never strands a group heading', async ({ page }) => {
+    await openPane(page, 'Reports');
+    await page.getByRole('button', { name: 'New report' }).click();
+    const editor = page.getByRole('form', { name: 'Report editor' });
+    await editor.getByLabel('Report name').fill('Orders by customer');
+    await editor.getByLabel('Report table').selectOption({ label: 'Orders' });
+    await editor.getByLabel('Report group by').selectOption('customer_id');
+    for (const column of ['Order Id', 'Status', 'Total', 'Ordered At']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
+    await editor.getByRole('button', { name: 'Save report' }).click();
+
+    const report = page.locator('.bifrost-report');
+    await expect(report.locator('tbody td').first()).toBeVisible({ timeout: 20_000 });
+    await expect(report.locator('thead th')).toHaveText(['Order Id', 'Status', 'Total', 'Ordered At']);
+    const headings = await report.locator('.bifrost-report__band th').allTextContents();
+    expect(headings.length).toBeGreaterThan(5);
+    for (const heading of headings) {
+      expect(heading).toMatch(/^Customer Id: /);
+      // The linked customer's label, not its numeric key.
+      expect(heading).not.toMatch(/^Customer Id: \d+$/);
+    }
+    const bandTexts = [...new Set(headings.map(compact))];
+
+    const stranded: string[] = [];
+    let sheets = 0;
+    for (let height = 150; height <= 300; height += 10) {
+      const pdf = readPdfText(await page.pdf({ width: '210mm', height: `${height}mm` }));
+      const pages = pdf.pages.map((text) => compact(text).replace(/Page\d+of\d+/g, ''));
+      sheets += pages.length - 1;
+      pages.slice(0, -1).forEach((text, index) => {
+        const last = bandTexts.find((band) => text.endsWith(band));
+        if (last) stranded.push(`${height}mm page ${index + 1}: ${last}`);
+      });
+    }
+    // Control: the report spans many sheet breaks to check.
+    expect(sheets).toBeGreaterThan(15);
+    expect(stranded).toEqual([]);
+  });
+
   test('a printed grid holds every row of its page and none of the shell', async ({ page }) => {
     await openTable(page, 'products');
     // 50 rows a page: more than the window shows, so a print clipped to the

@@ -349,6 +349,10 @@
     .bifrost-report th, .bifrost-report td { border-bottom: 1px solid #999 !important; }
     .bifrost-report thead { display: table-header-group; }
     .bifrost-report tbody tr { page-break-inside: avoid; break-inside: avoid; }
+    /* A group heading stays with its first row, and a subtotal with its last:
+       "country: Brazil" printed alone at the foot of page 1 (R2-11). */
+    .bifrost-report .bifrost-report__band { page-break-after: avoid; break-after: avoid; }
+    .bifrost-report .bifrost-report__subtotal { page-break-before: avoid; break-before: avoid; }
     .bifrost-report footer { page-break-inside: avoid; break-inside: avoid; }
     /* The page numbers live in the page box, the only place counter(pages) has
        a value: an in-flow ::after printed "Page 0 of 0" on every page (R1-07).

@@ -36,6 +36,12 @@ describe('report print styles', () => {
     expect(rule('.bifrost-report tbody tr')).toContain('break-inside: avoid');
   });
 
+  // R2-11: a group heading printed alone at the foot of a sheet.
+  it('keeps a group heading with its first row and a subtotal with its last', () => {
+    expect(rule('.bifrost-report .bifrost-report__band')).toMatch(/(^|;)\s*break-after: avoid/);
+    expect(rule('.bifrost-report .bifrost-report__subtotal')).toMatch(/(^|;)\s*break-before: avoid/);
+  });
+
   it('prints the report in black on white, without the shell around it', () => {
     expect(rule('.bifrost-report *')).toMatch(/color: #000 !important/);
     expect(rule('.bifrost-header')).toMatch(/display: none !important/);

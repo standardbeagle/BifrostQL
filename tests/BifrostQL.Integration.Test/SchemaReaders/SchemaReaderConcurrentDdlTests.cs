@@ -31,8 +31,10 @@ public sealed class SchemaReaderConcurrentDdlTests
     /// On SQL Server a read that overlapped DDL was chosen as a deadlock victim (error 1205,
     /// GitHub issue #80): the catalog views read system-table rows under shared locks and
     /// resolve object names under schema-stability locks, and CREATE and DROP TABLE take the same
-    /// two in the opposite order. The reader now reads every catalog view WITH (NOLOCK)
-    /// (SqlServerSchemaSqlLockHintTests), so the read holds no lock the DDL waits for.
+    /// two in the opposite order. The reader runs a deadlocked read again
+    /// (SqlServerSchemaReaderDeadlockTests). It read every catalog view WITH (NOLOCK) for a
+    /// while, which lost rows a page split moved behind the scan: the create-only SqlServer case
+    /// failed about one run in ten with <c>anchor</c> missing (SqlServerSchemaReaderPageSplitTests).
     /// </summary>
     [SkippableTheory]
     [InlineData(TestEngine.Postgres)]

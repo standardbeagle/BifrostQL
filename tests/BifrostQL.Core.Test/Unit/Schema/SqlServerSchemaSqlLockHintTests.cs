@@ -5,12 +5,12 @@ using Xunit;
 namespace BifrostQL.Core.Test.Unit.Schema;
 
 /// <summary>
-/// GitHub #80: the SQL Server schema read deadlocked with concurrent DDL because the catalog
-/// views read system-table rows under shared locks, which CREATE and DROP TABLE take in the
-/// opposite order. Every catalog view in <see cref="SqlServerSchemaReader.SchemaSql"/> is read
-/// <c>WITH (NOLOCK)</c>; one added without it brings the deadlock back. The batch is parsed,
-/// not grepped, so comments, line breaks and aliases cannot hide a reference.
-/// SchemaReaderConcurrentDdlTests is the live proof against a server.
+/// No catalog view in <see cref="SqlServerSchemaReader.SchemaSql"/> is read <c>WITH (NOLOCK)</c>.
+/// A dirty read scans a large system table in allocation order, and a row another session's
+/// CREATE TABLE moves behind the scan is never read: a table nobody touched went missing from the
+/// model (SqlServerSchemaReaderPageSplitTests is the live proof). The deadlock a locking read can
+/// meet with DDL (GitHub #80) is retried instead. The batch is parsed, not grepped, so comments,
+/// line breaks and aliases cannot hide a reference.
 /// </summary>
 public sealed class SqlServerSchemaSqlLockHintTests
 {
@@ -37,12 +37,12 @@ public sealed class SqlServerSchemaSqlLockHintTests
     }
 
     [Fact]
-    public void Every_catalog_view_the_schema_read_queries_is_read_without_shared_locks()
+    public void No_catalog_view_the_schema_read_queries_is_read_dirty()
     {
         var reads = CatalogReadsOf(SqlServerSchemaReader.SchemaSql);
 
         reads.Should().HaveCountGreaterThan(40, "the batch joins the catalog views in five statements");
-        reads.Where(r => !r.NoLock).Select(r => r.Name).Should().BeEmpty();
+        reads.Where(r => r.NoLock).Select(r => r.Name).Should().BeEmpty();
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class SqlServerSchemaSqlLockHintTests
     }
 
     [Fact]
-    public void A_catalog_view_read_without_the_hint_is_found()
+    public void A_catalog_view_read_with_the_hint_is_found()
     {
         // Control for the scan: a reference on its own line, after a comment, with no alias.
         var reads = CatalogReadsOf("SELECT 1\n-- sys.objects WITH (NOLOCK)\nFROM sys.tables WITH (NOLOCK)\nINNER JOIN\n  sys.columns ON 1 = 1;");
@@ -94,35 +94,55 @@ public sealed class SqlServerSchemaSqlLockHintTests
     }
 
     [Fact]
-    public async Task A_read_aborted_by_a_dirty_scan_is_run_again_up_to_the_attempt_limit()
+    public async Task A_read_chosen_as_deadlock_victim_is_run_again_while_the_backoff_allows()
     {
         var attempts = 0;
         var waits = new List<int>();
 
         var result = await SqlServerSchemaReader.RetryAsync(
-            () => ++attempts < SqlServerSchemaReader.MaxReadAttempts
-                ? Task.FromException<string>(new TimeoutException("moved"))
+            () => ++attempts < 8
+                ? Task.FromException<string>(new TimeoutException("victim"))
                 : Task.FromResult("read"),
             ex => ex is TimeoutException,
-            n => { waits.Add(n); return Task.CompletedTask; });
+            n => { waits.Add(n); return Task.FromResult(true); });
 
         result.Should().Be("read");
-        attempts.Should().Be(SqlServerSchemaReader.MaxReadAttempts);
-        waits.Should().Equal(1, 2);
+        attempts.Should().Be(8);
+        waits.Should().Equal(1, 2, 3, 4, 5, 6, 7);
     }
 
     [Fact]
-    public async Task A_read_that_keeps_aborting_fails_with_the_last_error_after_the_attempt_limit()
+    public async Task A_read_that_keeps_deadlocking_fails_with_the_last_error_once_the_backoff_gives_up()
     {
         var attempts = 0;
 
         var read = () => SqlServerSchemaReader.RetryAsync<string>(
-            () => Task.FromException<string>(new TimeoutException($"moved {++attempts}")),
+            () => Task.FromException<string>(new TimeoutException($"victim {++attempts}")),
             ex => ex is TimeoutException,
-            _ => Task.CompletedTask);
+            n => Task.FromResult(n < 3));
 
-        await read.Should().ThrowAsync<TimeoutException>().WithMessage($"moved {SqlServerSchemaReader.MaxReadAttempts}");
-        attempts.Should().Be(SqlServerSchemaReader.MaxReadAttempts);
+        await read.Should().ThrowAsync<TimeoutException>().WithMessage("victim 3");
+        attempts.Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(1, 0.0, 12.5)]
+    [InlineData(1, 0.5, 25)]
+    [InlineData(2, 0.5, 50)]
+    [InlineData(6, 0.5, 800)]
+    [InlineData(40, 0.999, 1199.2)]
+    public void The_deadlock_backoff_doubles_to_a_ceiling_and_is_jittered(int failures, double jitter, double expectedMs)
+    {
+        SqlServerSchemaReader.DeadlockBackoff(failures, jitter).TotalMilliseconds.Should().BeApproximately(expectedMs, 0.01);
+    }
+
+    [Fact]
+    public void A_deadlock_retry_budget_covers_many_attempts()
+    {
+        // Under nonstop create-and-drop churn a third to a half of the reads are victims; five
+        // attempts ran out (SchemaReaderConcurrentDdlTests failed 6 of 6).
+        var waits = Enumerable.Range(1, 20).Sum(n => SqlServerSchemaReader.DeadlockBackoff(n, 0.999).TotalMilliseconds);
+        TimeSpan.FromMilliseconds(waits).Should().BeLessThan(SqlServerSchemaReader.DeadlockRetryBudget);
     }
 
     [Fact]
@@ -131,9 +151,9 @@ public sealed class SqlServerSchemaSqlLockHintTests
         var attempts = 0;
 
         var read = () => SqlServerSchemaReader.RetryAsync<string>(
-            () => { attempts++; return Task.FromException<string>(new InvalidOperationException("deadlocked")); },
+            () => { attempts++; return Task.FromException<string>(new InvalidOperationException("syntax")); },
             ex => ex is TimeoutException,
-            _ => Task.CompletedTask);
+            _ => Task.FromResult(true));
 
         await read.Should().ThrowAsync<InvalidOperationException>();
         attempts.Should().Be(1);

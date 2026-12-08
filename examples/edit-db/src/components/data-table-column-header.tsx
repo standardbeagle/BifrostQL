@@ -197,7 +197,10 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
             variant="ghost"
             size="sm"
             className={cn(
-                '-ml-2 h-7 min-w-0 justify-start text-xs',
+                // gap-1/px-2, not the shared gap-2/px-3: a filtered column that is a
+                // later sort key carries a filter mark, an arrow and its rank, and at
+                // the default 150 px width the wider spacing left its label "Ti…".
+                '-ml-2 h-7 min-w-0 justify-start gap-1 px-2 text-xs',
                 sorted && 'text-foreground'
             )}
             // The name is the visible label (axe label-content-name-mismatch);

@@ -165,6 +165,22 @@ describe('FormRunnerView — single PK', () => {
     expect(jump).toHaveFocus();
   });
 
+  // R2-04: the identity Id showed as "Id *", a required input like any other.
+  it('marks only the fields the reader can change as required, and greys the rest', async () => {
+    const db = makeDb(usersTable, [{ id: 1, name: 'Ada', active: true }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    // The definition asks for Id as required: the identity still wins.
+    const def = { ...usersDef, fields: usersDef.fields.map((f) => (f.column === 'id' ? { ...f, readOnly: false, required: true } : f)) };
+    render(createElement(FormRunnerView, { table: usersTable, definition: def, onClose: () => {} }), { wrapper });
+    await waitFor(() => expect((document.getElementById('id') as HTMLInputElement | null)?.value).toBe('1'));
+    const id = document.getElementById('id')!;
+    expect(id).toBeDisabled();
+    expect(id.className).toMatch(/disabled:bg-muted/);
+    expect(id.closest('label')!.textContent).not.toContain('*');
+    // Control: an editable required field keeps its asterisk.
+    expect(document.getElementById('name')!.closest('label')!.textContent).toContain('*');
+  });
+
   it('navigates records and edits + saves a value that persists on re-query', async () => {
     const db = makeDb(usersTable, [
       { id: 1, name: 'Ada', active: true },

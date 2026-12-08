@@ -81,6 +81,17 @@ describe('FormSubformPanel', () => {
     expect(headers.map((h) => h.textContent)).toEqual(['line_no', 'qty', 'Actions']);
   });
 
+  // R2-04: bare <button>s under Tailwind's reset have no border or padding, so
+  // "Add Lines" read as a second heading and Edit / Delete as words in the row.
+  it('draws Add, Edit and Delete as buttons', async () => {
+    const query = vi.fn(async () => ({ order_lines: { data: [{ tenant_id: 7, order_id: 42, line_no: 1, qty: 3 }] } }));
+    render(createElement(FormSubformPanel, { parent, child, subform, row: { tenant_id: 7, order_id: 42 } }), { wrapper: wrapper({ query: query as GraphQLFetcher['query'] }) });
+    await screen.findByText('3');
+    for (const name of ['Add Lines', 'Edit', 'Delete']) {
+      expect(screen.getByRole('button', { name }).className).toMatch(/\bborder\b/);
+    }
+  });
+
   it('creates and edits child rows through FormRunnerView with every composite FK prefilled and hidden', async () => {
     const inserted: Record<string, unknown>[] = [];
     const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {

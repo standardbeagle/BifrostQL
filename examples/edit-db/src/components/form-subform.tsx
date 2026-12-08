@@ -105,7 +105,7 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
   };
   return <section className={classes.root} aria-label={subform.label}>
     <h3 className={classes.title}>{subform.label}</h3>
-    <button type="button" onClick={() => setActiveForm({ kind: 'create' })}>Add {subform.label}</button>
+    <button type="button" className={classes.addBtn} onClick={() => setActiveForm({ kind: 'create' })}>Add {subform.label}</button>
     {deleteError && <p role="alert" className={classes.error}>{deleteError}</p>}
     {activeForm ? <div className={classes.childForm}>
       <FormRunnerView
@@ -121,8 +121,8 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
         onClose={() => { void closeChildForm(); }}
       />
     </div> : rows.length === 0 ? <p className={classes.notice}>No related records.</p> : subform.mode === 'grid' ? (
-      <table className={classes.table}><thead><tr>{shownColumns.map((c) => <th key={c.name} className={classes.cell}>{c.label}</th>)}<th className={classes.cell}><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((r, index) => <tr key={rowIdOf(r, child, index)}>{shownColumns.map((c) => <td key={c.name} className={classes.cell}>{cellText(r, c)}</td>)}<td className={classes.cell}><span className={classes.actions}><button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></span></td></tr>)}</tbody></table>
-    ) : <div>{rows.map((r, index) => <article key={rowIdOf(r, child, index)} className={classes.card}>{shownColumns.map((c) => <div key={c.name}><strong>{c.label}: </strong>{cellText(r, c)}</div>)}<span className={classes.actions}><button type="button" onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></span></article>)}</div>}
+      <table className={classes.table}><thead><tr>{shownColumns.map((c) => <th key={c.name} className={classes.cell}>{c.label}</th>)}<th className={classes.cell}><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((r, index) => <tr key={rowIdOf(r, child, index)}>{shownColumns.map((c) => <td key={c.name} className={classes.cell}>{cellText(r, c)}</td>)}<td className={classes.cell}><span className={classes.actions}><button type="button" className={classes.rowBtn} onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" className={classes.rowBtn} onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></span></td></tr>)}</tbody></table>
+    ) : <div>{rows.map((r, index) => <article key={rowIdOf(r, child, index)} className={classes.card}>{shownColumns.map((c) => <div key={c.name}><strong>{c.label}: </strong>{cellText(r, c)}</div>)}<span className={classes.actions}><button type="button" className={classes.rowBtn} onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" className={classes.rowBtn} onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></span></article>)}</div>}
     <ConfirmDialog
       open={pendingDelete !== null}
       onOpenChange={(open) => { if (!open) setPendingDelete(null); }}
@@ -147,4 +147,8 @@ const classes = {
   childForm: 'min-h-[420px] mt-2 border border-border rounded-md',
   // Edit and Delete ran together as "EditDelete".
   actions: 'inline-flex gap-2',
+  // Bare buttons read as text: "Add Order Lines" looked like a second heading
+  // and Edit / Delete like words in the row (R2-04). The runner's own buttons.
+  addBtn: 'mb-2 px-3 py-1.5 border border-border rounded-md bg-transparent text-[13px] cursor-pointer hover:bg-muted',
+  rowBtn: 'px-2 py-0.5 border border-border rounded-md bg-transparent text-xs cursor-pointer hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50',
 } as const;

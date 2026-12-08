@@ -570,7 +570,9 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
                 <label key={b.column.name} className={classes.field}>
                   <span className={classes.label}>
                     {b.field.label}
-                    {required && <span className={classes.req}> *</span>}
+                    {/* A field the reader cannot change (an identity, a saved key)
+                        asks nothing of them, so it carries no asterisk (R2-04). */}
+                    {required && editable && <span className={classes.req}> *</span>}
                   </span>
                   {renderControl(b, value, editable, required, setField, schema, dbDefault)}
                   {err && <span role="alert" className={classes.fieldError}>{labelFieldMessage(b.column.name, b.field.label, err)}</span>}
@@ -801,7 +803,8 @@ const classes = {
   grid: 'grid gap-3.5 max-w-[720px]',
   field: 'flex flex-col gap-1 min-w-0',
   label: 'text-xs font-semibold text-foreground',
-  control: 'px-2 py-1.5 border border-input rounded-md bg-transparent text-[13px]',
+  // Disabled reads as not editable: the identity Id looked like any input (R2-04).
+  control: 'px-2 py-1.5 border border-input rounded-md bg-transparent text-[13px] disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground',
   footer: 'flex gap-2 px-3 py-2 border-t border-border',
   btn: 'px-3 py-1.5 border border-border rounded-md bg-transparent cursor-pointer',
   primaryBtn: 'px-4 py-1.5 border border-primary-fill rounded-md bg-primary-fill text-primary-foreground cursor-pointer',

@@ -82,6 +82,25 @@ describe('Header quick search', () => {
         expect(box).toHaveAttribute('aria-invalid', 'true');
     });
 
+    // R2-09: Price "5.42", then ">100": the 5.42 filter stayed and the URL did
+    // not change. The refusal says the last search still applies and where a
+    // comparison goes.
+    it('says the last search still applies when a comparison cannot run', () => {
+        current = { ...products, columns: [...products.columns, column('price', 'Float!')] };
+        search = new URLSearchParams({ filter: '["price","_eq",5.42,"Float!"]' });
+        render(<Header />);
+        fireEvent.click(screen.getByRole('combobox', { name: 'Search column' }));
+        fireEvent.click(screen.getByRole('option', { name: 'Price' }));
+        const box = screen.getByRole('searchbox', { name: 'Search Price' });
+        fireEvent.change(box, { target: { value: '>100' } });
+        fireEvent.keyDown(box, { key: 'Enter' });
+        expect(navigate).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'Price takes a number; ">100" is not one. The rows shown are still from the last search. '
+            + "For greater than, less than or a range, use the Price column's filter.");
+        expect(box).toHaveAccessibleDescription(/still from the last search/);
+    });
+
     // R2-23: with an empty box Filter was disabled, with no tooltip or hint.
     it('says what to type when Filter is pressed on an empty box, and clears the search from one', () => {
         const { unmount } = render(<Header />);

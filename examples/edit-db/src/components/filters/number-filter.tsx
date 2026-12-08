@@ -159,6 +159,12 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
     // decimal-string path exists to avoid.
     const inputType = isExact ? 'text' : 'number';
     const inputMode = isExact ? (isInt ? 'numeric' : 'decimal') : undefined;
+    // Text that is not a number removes the filter rather than keep the last
+    // one; it says so, so the box never shows a term that filters nothing
+    // without a word (R2-09's sibling: the quick search kept the old filter).
+    const notANumber = (text: string) => text.trim() !== '' && parseNumeric(text, paramType) === null;
+    const invalid = isBetween ? notANumber(minValue) || notANumber(maxValue) : !isNull && notANumber(inputValue);
+    const hintId = `number-filter-hint-${column.id}`;
 
     return (
         <div className="flex flex-col gap-2 p-2 min-w-[220px]">
@@ -183,6 +189,8 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
                     value={inputValue}
                     onChange={(e) => handleInputChange(e.target.value)}
                     className="h-8 text-xs"
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? hintId : undefined}
                     autoFocus
                 />
             )}
@@ -196,6 +204,8 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
                         value={minValue}
                         onChange={(e) => handleMinChange(e.target.value)}
                         className="h-8 text-xs"
+                        aria-invalid={notANumber(minValue) || undefined}
+                        aria-describedby={invalid ? hintId : undefined}
                         autoFocus
                     />
                     <Input
@@ -206,8 +216,15 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
                         value={maxValue}
                         onChange={(e) => handleMaxChange(e.target.value)}
                         className="h-8 text-xs"
+                        aria-invalid={notANumber(maxValue) || undefined}
+                        aria-describedby={invalid ? hintId : undefined}
                     />
                 </div>
+            )}
+            {invalid && (
+                <p id={hintId} role="status" className="text-xs text-destructive">
+                    Not a number, so no filter is applied.
+                </p>
             )}
             {(currentFilter !== undefined) && (
                 <Button

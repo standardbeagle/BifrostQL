@@ -4,7 +4,7 @@ import { useColumnNav } from './hooks/useColumnNav';
 import { useEditorConfig } from './hooks/useEditorConfig';
 import { QUICK_SEARCH_INPUT_ATTR } from './hooks/useFilterChipSources';
 import { NARROW_QUERY, useMediaQuery } from './hooks/useMediaQuery';
-import { pickDefaultSearchColumn, quickSearchUrl } from './lib/search-column';
+import { pickDefaultSearchColumn, quickSearchRefusal, quickSearchUrl } from './lib/search-column';
 import { useNavigate, useNavigation, useParams, useSearchParams } from './hooks/usePath';
 import { Table, Column } from './types/schema';
 import { Button } from '@/components/ui/button';
@@ -106,11 +106,11 @@ export function Header() {
         }
         setSearchHint(null);
         const [columnName, type] = column.split(",");
-        // No column selected (e.g. table has no searchable column) — nothing to do.
-        if (!type) return;
-        const url = quickSearchUrl(search, columnName, type, searchVal);
+        // Every way a term can fail to search says so (quickSearchRefusal); none
+        // returns in silence with the last search still on screen (R2-09).
+        const url = type ? quickSearchUrl(search, columnName, type, searchVal) : null;
         if (!url) {
-            setSearchError(`${columnLabel} takes a number; "${searchVal}" is not one.`);
+            setSearchError(quickSearchRefusal(type ? columnLabel : null, type ?? '', searchVal, hasFilter));
             return;
         }
         setSearchError(null);

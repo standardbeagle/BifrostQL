@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { pickDefaultSearchColumn, quickSearchUrl } from './search-column';
+import { pickDefaultSearchColumn, quickSearchRefusal, quickSearchUrl } from './search-column';
+
+// R2-09: every refusal says why, and that the last search still applies.
+describe('quickSearchRefusal', () => {
+    it('names the column, keeps the last search in view and points a comparison at the column filter', () => {
+        expect(quickSearchRefusal('Price', 'Float!', '>100', true)).toBe(
+            'Price takes a number; ">100" is not one. The rows shown are still from the last search. '
+            + "For greater than, less than or a range, use the Price column's filter.");
+    });
+
+    it('says only what applies', () => {
+        expect(quickSearchRefusal('Id', 'Int!', 'abc', false)).toBe('Id takes a number; "abc" is not one.');
+        expect(quickSearchRefusal('Created', 'DateTime', 'x', true)).toBe('The quick search cannot look in Created. The rows shown are still from the last search.');
+        expect(quickSearchRefusal(null, '', 'x', false)).toBe('This table has no column the quick search can look in.');
+    });
+});
 
 describe('pickDefaultSearchColumn', () => {
     const options = [

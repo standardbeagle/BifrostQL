@@ -24,6 +24,25 @@ export function pickDefaultSearchColumn(
 }
 
 /**
+ * What the quick search says when it cannot run `term` on the column, so no
+ * refusal is silent (R2-09): ">100" on Price, after a search for 5.42, left the
+ * 5.42 filter in place and the URL unchanged. It names the column's kind of
+ * value, says the last search still applies when there is one, and, for a
+ * comparison typed into the box, points at the column's own filter, which has
+ * greater than and less than. `label` null: no column the search can look in.
+ */
+export function quickSearchRefusal(label: string | null, paramType: string, term: string, hasPrevious: boolean): string {
+    const kept = hasPrevious ? ' The rows shown are still from the last search.' : '';
+    if (label === null) return `This table has no column the quick search can look in.${kept}`;
+    const base = baseParamType(paramType);
+    if (!isNumericScalar(base)) return `The quick search cannot look in ${label}.${kept}`;
+    const comparison = /^\s*(?:[<>]=?|!=|<>|=)/.test(term)
+        ? ` For greater than, less than or a range, use the ${label} column's filter.`
+        : '';
+    return `${label} takes a number; "${term}" is not one.${kept}${comparison}`;
+}
+
+/**
  * The URL the header quick search navigates to: the current query string with
  * only `filter` replaced. Column filters (`cf`) and grouping (`gb`/`gs`) stay,
  * and URLSearchParams encodes the term, so `&`, `+`, `#` or `%` in it reach the

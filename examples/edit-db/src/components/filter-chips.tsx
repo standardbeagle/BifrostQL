@@ -91,7 +91,9 @@ function ChipView({ chipKey, columnLabel, operator, value, onRemove, renderOpen 
     );
 }
 
-const OPEN_CLASS = 'truncate rounded-l-full py-0.5 pl-2.5 pr-1 text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring';
+// min-h-6: 24 px tall, the WCAG 2.2 minimum target (axe target-size), like the
+// remove button beside it.
+const OPEN_CLASS = 'min-h-6 truncate rounded-l-full py-0.5 pl-2.5 pr-1 text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const dateOnlyColumns = new WeakMap<Column, Column>();

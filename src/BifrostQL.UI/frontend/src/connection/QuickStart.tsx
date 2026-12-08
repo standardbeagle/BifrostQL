@@ -130,7 +130,7 @@ export const QuickStart: React.FC<QuickStartProps> = ({
       </button>
 
       <div className="quickstart__header">
-        <h2 className="quickstart__title">Quick Start</h2>
+        <h1 className="quickstart__title">Quick Start</h1>
         <p className="quickstart__subtitle">
           Select a schema template to explore with GraphQL.
         </p>

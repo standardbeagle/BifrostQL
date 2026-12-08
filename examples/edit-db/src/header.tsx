@@ -113,8 +113,11 @@ export function Header() {
     // the bar has nothing to show until there is history to go back to (it used to
     // read "(Select)" beside a disabled back chevron).
     if (!tableName && !hasOpenColumns && !hasBack) return null;
+    // A named section, not <header>: outside <main> a <header> is a banner
+    // landmark, and the host page brings its own (axe landmark-no-duplicate-banner
+    // on every grid screen of the desktop UI).
     return (
-        <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 min-h-[2.5rem]">
+        <section aria-label="Table tools" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 min-h-[2.5rem]">
             {/* Grows but never shrinks below its content: on a narrow window or
                 at 200% zoom the search group wraps to its own line instead of
                 squeezing the table name to "Cust". UI-059. */}
@@ -245,6 +248,6 @@ export function Header() {
                     )}
                 </div>
             )}
-        </header>
+        </section>
     )
 }

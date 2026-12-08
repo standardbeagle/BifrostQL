@@ -16,7 +16,7 @@ export const ProviderSelect: React.FC<ProviderSelectProps> = ({
       </button>
 
       <div className="provider-select__header">
-        <h2 className="provider-select__title">Select Database Provider</h2>
+        <h1 className="provider-select__title">Select Database Provider</h1>
         <p className="provider-select__subtitle">
           Choose your database type to configure the connection.
         </p>

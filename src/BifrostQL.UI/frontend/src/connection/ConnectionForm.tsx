@@ -396,7 +396,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
 
       <div className="conn-form__header">
         <span className="conn-form__provider-icon">{providerInfo.icon}</span>
-        <h2 className="conn-form__title">Connect to {providerInfo.name}</h2>
+        <h1 className="conn-form__title">Connect to {providerInfo.name}</h1>
       </div>
 
       {testResult && (

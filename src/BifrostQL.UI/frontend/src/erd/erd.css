@@ -17,3 +17,8 @@
 /* Border and shadow are not decoration: the canvas is the same dark shade as the
    tooltip fill, so without them the label reads as bare floating text. */
 .erd-edge-tooltip { position:absolute; pointer-events:none; background:#0f172a; color:#fff; border:1px solid #94a3b8; border-radius:4px; padding:4px 7px; font-size:12px; white-space:nowrap; box-shadow:0 2px 6px rgba(15,23,42,0.45); }
+/* React Flow's attribution link is #999 on a translucent grey (axe
+   color-contrast, serious, on the ER diagram): an opaque surface and the
+   secondary text token keep it above 4.5:1 on the dark canvas. */
+.erd-canvas .react-flow__attribution { background:var(--void-surface, #1e293b); }
+.erd-canvas .react-flow__attribution a { color:var(--text-secondary, #b4c0d2); }

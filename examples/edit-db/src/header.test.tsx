@@ -38,7 +38,7 @@ describe('Header on the start page', () => {
 
         expect(container.textContent).not.toContain('(Select)');
         expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull();
-        expect(container.querySelector('header')).toBeNull();
+        expect(container.querySelector('section')).toBeNull();
     });
 
     it('offers only Go back when there is history to return to', () => {
@@ -55,5 +55,13 @@ describe('Header on the start page', () => {
         render(<Header />);
 
         expect(screen.getByRole('heading', { name: 'Customers' })).toBeTruthy();
+    });
+
+    it('is a named region, not a second banner beside the host page header', () => {
+        route.table = 'customers';
+        render(<Header />);
+
+        expect(screen.queryByRole('banner')).toBeNull();
+        expect(screen.getByRole('region', { name: 'Table tools' })).toBeTruthy();
     });
 });

@@ -338,6 +338,21 @@ test.describe('Narrow window (375px)', () => {
     expect(overflow).toEqual([]);
   });
 
+  test('narrowing the window closes the table list instead of leaving it over the grid', async ({ page }) => {
+    // No reload: the open state carried from the wide window, where the list
+    // is a column, used to leave the drawer lying over the grid.
+    await runQuickstart(page, 'E-commerce');
+    await openTable(page, 'customers');
+    const link = page.locator('a.plain-link[href="/products"]').first();
+    await expect(link).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect(link).toBeHidden();
+    await expect(dataRows(page).first()).toBeVisible();
+    // The toggle still opens it.
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+    await expect(link).toBeVisible();
+  });
+
   test('the SQL history picker stays inside the window', async ({ page }) => {
     await narrow(page);
     await openPane(page, 'SQL');

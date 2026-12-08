@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { PanelLeft, Database, Table2, MousePointerClick, Loader2 } from 'lucide-react';
 import { useSchema } from './hooks/useSchema';
 import { useEditorConfig } from './hooks/useEditorConfig';
+import { useMediaQuery } from './hooks/useMediaQuery';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AlertCircle } from 'lucide-react';
 
@@ -141,9 +142,12 @@ export const SIDEBAR_DRAWER_CELL = 'max-md:col-start-1 max-md:row-start-2 max-md
 /** Below `md`: the grid's place, the whole width, under the drawer. */
 export const MAIN_CELL = 'max-md:col-start-1 max-md:row-start-2';
 
+/** Tailwind's `md`: at this width and wider the table list is a column, below it a drawer. */
+export const SIDEBAR_COLUMN_QUERY = '(min-width: 768px)';
+
 /** Below `md` a picked table closes the drawer, so the grid it opened is seen. */
 export function isNarrowWindow(win: { matchMedia?: (q: string) => { matches: boolean } } | undefined = typeof window === 'undefined' ? undefined : window): boolean {
-    return !!win?.matchMedia && !win.matchMedia('(min-width: 768px)').matches;
+    return !!win?.matchMedia && !win.matchMedia(SIDEBAR_COLUMN_QUERY).matches;
 }
 
 /**
@@ -160,22 +164,38 @@ export const REFLOW_MIN_HEIGHT = 'min-h-0 max-[480px]:min-h-[24rem] [@media(max-
  * open, it took 240px of a 375px phone and left the grid a sliver.
  */
 export function initialSidebarOpen(win: { matchMedia?: (q: string) => { matches: boolean } } | undefined = typeof window === 'undefined' ? undefined : window): boolean {
-    return !win?.matchMedia || win.matchMedia('(min-width: 768px)').matches;
+    return !win?.matchMedia || win.matchMedia(SIDEBAR_COLUMN_QUERY).matches;
 }
 
-function Layout() {
-    const { skipLink = true } = useEditorConfig();
+/**
+ * Whether the table-list drawer is open, and its setter. It closes when a
+ * table is picked on a narrow window, and when the window narrows past `md`:
+ * at `md` and wider the list is a column with no toggle, always shown, so the
+ * open state carried over from there used to leave the drawer lying over the
+ * grid once the window was narrowed. Both adjust while rendering, not in an
+ * effect, so the grid never paints under an open drawer first.
+ */
+export function useSidebarDrawer(path: string): [boolean, (open: boolean) => void] {
     const [sidebarOpen, setSidebarOpen] = useState(() => initialSidebarOpen());
-    const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
-    const path = usePath();
-    // Picking a table (a route change) closes the drawer on a narrow window.
-    // Adjusted while rendering, not in an effect, so the grid never paints
-    // under an open drawer first.
     const [drawerPath, setDrawerPath] = useState(path);
     if (path !== drawerPath) {
         setDrawerPath(path);
         if (isNarrowWindow()) setSidebarOpen(false);
     }
+    const column = useMediaQuery(SIDEBAR_COLUMN_QUERY);
+    const [wasColumn, setWasColumn] = useState(column);
+    if (column !== wasColumn) {
+        setWasColumn(column);
+        if (!column) setSidebarOpen(false);
+    }
+    return [sidebarOpen, setSidebarOpen];
+}
+
+function Layout() {
+    const { skipLink = true } = useEditorConfig();
+    const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
+    const path = usePath();
+    const [sidebarOpen, setSidebarOpen] = useSidebarDrawer(path);
 
     return (
         <SchemaGate>

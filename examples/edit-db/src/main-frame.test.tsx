@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { initialSidebarOpen, isNarrowWindow, MAIN_CELL, SIDEBAR_DRAWER_CELL, SIDEBAR_GRID_COLUMNS, sidebarNavVisibility } from './main-frame';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { initialSidebarOpen, isNarrowWindow, MAIN_CELL, SIDEBAR_DRAWER_CELL, SIDEBAR_GRID_COLUMNS, sidebarNavVisibility, useSidebarDrawer } from './main-frame';
 
 // jsdom has no layout, so this pins the mechanism: a closed sidebar must stay
 // in the grid (visibility), never leave it (display: none), or <main> moves
@@ -52,5 +53,41 @@ describe('initialSidebarOpen', () => {
   it('starts closed below md and open at md and wider', () => {
     expect(initialSidebarOpen(win(false))).toBe(false);
     expect(initialSidebarOpen(win(true))).toBe(true);
+  });
+});
+
+describe('useSidebarDrawer', () => {
+  // A window whose width can cross md, firing the media list's change event as a browser does.
+  function resizableWindow(wide: boolean) {
+    const listeners = new Set<() => void>();
+    const list = (q: string) => ({
+      get matches() { return q === '(min-width: 768px)' && wide; },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    });
+    vi.stubGlobal('matchMedia', list);
+    return { resize(next: boolean) { wide = next; act(() => listeners.forEach((fn) => fn())); } };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('closes the drawer when the window narrows past md, and leaves it closed on widening', () => {
+    const win = resizableWindow(true);
+    const { result } = renderHook(() => useSidebarDrawer('/orders'));
+    expect(result.current[0]).toBe(true);
+    win.resize(false);
+    expect(result.current[0]).toBe(false);
+    win.resize(true);
+    expect(result.current[0]).toBe(false);
+  });
+
+  it('keeps a drawer opened on a narrow window open until a table is picked', () => {
+    resizableWindow(false);
+    const { result, rerender } = renderHook(({ path }) => useSidebarDrawer(path), { initialProps: { path: '/orders' } });
+    expect(result.current[0]).toBe(false);
+    act(() => result.current[1](true));
+    rerender({ path: '/orders' });
+    expect(result.current[0]).toBe(true);
+    rerender({ path: '/customers' });
+    expect(result.current[0]).toBe(false);
   });
 });

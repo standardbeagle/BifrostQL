@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - **A foreign-key column sorts by the label it shows** (`gridSortTokens`, `gridLabelSortLink`), then by its key. The grid reads the table's sort enum once to confirm the server offers the `<link>__<label>` member, and sorts by the key when it does not.
+- **Narrowing the window below 768 px closes the table-list drawer** (`useSidebarDrawer`); it used to stay open over the grid.
 - **The column hover card opens only for the pointer** (`DataTableColumnHeader`): focus, including the focus a closing menu returns to its button, no longer opens it, so it no longer stays open on top and takes the Escape meant for a chip's filter editor.
 - **The form runner's record toolbar is one Tab stop** (`useRovingToolbar`), as its `role="toolbar"` promises. `useRovingToolbar` is exported for hosts' own toolbars (the desktop UI's report actions use it).
 - **Below `sm` (640 px) the header and grid toolbar take less height** (R2-24): the search group wraps after Home/Add, Home, Filter, Go to record, Visualize, Export, Stacked and Columns show their icon with the label visually hidden, Group by is narrower, and the search placeholder is `Search` (the column picker beside it shows the column; `useMediaQuery`).

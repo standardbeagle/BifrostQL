@@ -125,6 +125,9 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   const [skippedCount, setSkippedCount] = useState(0);
   const [runError, setRunError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  // Run on an empty buffer says what to do (R2-23 sibling: Run was disabled
+  // with no word on why).
+  const [emptyRun, setEmptyRun] = useState(false);
   // Statements already run (lib/sql-history, newest first), offered back by the
   // History picker. Re-read after each run.
   const [history, setHistory] = useState<SqlHistoryEntry[]>(() => loadSqlHistory());
@@ -164,7 +167,12 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
 
     // Offsets are reported against the whole buffer, not the selection.
     const statements = splitSqlStatements(source, activeProvider, sel.empty ? 0 : sel.from);
-    if (statements.length === 0) return;
+    if (statements.length === 0) {
+      setEmptyRun(true);
+      view.focus();
+      return;
+    }
+    setEmptyRun(false);
 
     setRunning(true);
     setRunError(null);
@@ -220,7 +228,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
     );
   }
 
-  const canRun = !running && value.trim().length > 0;
+  const canRun = !running;
 
   return (
     <div className="sql-console">
@@ -228,7 +236,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         <CodeMirror
           ref={cmRef}
           value={value}
-          onChange={setValue}
+          onChange={(next) => { setValue(next); setEmptyRun(false); }}
           extensions={extensions}
           theme="none"
           height="100%"
@@ -251,8 +259,10 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         >
           {running ? 'Running…' : 'Run (Ctrl+Enter)'}
         </button>
-        <span className="sql-console__hint">
-          Runs the selection if any, otherwise the whole buffer.
+        <span className="sql-console__hint" role="status">
+          {emptyRun
+            ? 'Type a SQL statement to run, then press Run or Ctrl+Enter.'
+            : 'Runs the selection if any, otherwise the whole buffer.'}
         </span>
         <label className="sql-console__history">
           History

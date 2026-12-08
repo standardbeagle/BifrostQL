@@ -231,9 +231,10 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await editor.click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('Delete');
-    // An empty CodeMirror reports its placeholder as text; Run disabling is
-    // the console's own "nothing typed" signal.
-    await expect(page.locator('.sql-console').getByRole('button', { name: /^Run/ })).toBeDisabled();
+    // An empty CodeMirror reports its placeholder as text; the placeholder
+    // element showing is the "nothing typed" signal (Run stays enabled and says
+    // what to type, R2-23).
+    await expect(page.locator('.sql-console .cm-placeholder')).toBeVisible();
     await disconnect.click();
     await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('dialog')).toHaveCount(0);

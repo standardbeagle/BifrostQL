@@ -38,6 +38,7 @@ On `main` after v0.4.43; not yet on NuGet.
 
 ### Fixed
 
+- **Desktop UI: the SQL console's Run button says what to do on an empty editor.** It was disabled with no reason given; it is now always enabled, and Run on an empty buffer focuses the editor and says "Type a SQL statement to run, then press Run or Ctrl+Enter."
 - **Desktop UI: the form runner's record toolbar and a report's Print / Re-run / Export CSV are one Tab stop each.** Both are named toolbars, which promises arrow keys inside and one Tab stop, but every control was its own Tab stop. Left/Right, Home and End now move along them (the form's Jump to key box keeps its arrows for the caret).
 - **Desktop UI: a 375 px window gives the grid more of the screen.** The header, pane buttons, table tools and grid toolbar took about 415 of 667 px before the column headings, and the quick search read "Search Fu". Below 640 px the nine pane buttons are one row that scrolls sideways, the table name shares its line with Home and Add, the grid toolbar's buttons show their icons (their names stay for screen readers and tooltips), and the quick search's placeholder is "Search" (the column picker beside it names the column).
 - **Desktop UI: the quick search's Filter button is never a dead control.** With an empty box it was disabled, with no tooltip or hint. It is always enabled: with an empty box it puts focus in the box and says "Type a value to search Name, then press Enter or Filter." (announced, and linked to the box as its description), and its tooltip says what it does.

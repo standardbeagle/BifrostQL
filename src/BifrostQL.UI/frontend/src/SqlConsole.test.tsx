@@ -35,6 +35,15 @@ function seedHistory(...statements: string[]) {
 }
 
 describe('SqlConsole', () => {
+  // R2-23 sibling: Run was disabled on an empty buffer with no word on why.
+  it('says what to type when Run is pressed on an empty buffer', async () => {
+    render(<SqlConsole />);
+    const run = screen.getByRole('button', { name: /^Run/ });
+    expect((run as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(run);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Type a SQL statement to run, then press Run or Ctrl+Enter.'));
+  });
+
   it('puts a statement from History back in the editor', async () => {
     seedHistory('SELECT 2 FROM orders', 'SELECT 1');
     render(<SqlConsole provider="postgres" />);

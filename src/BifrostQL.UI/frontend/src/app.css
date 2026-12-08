@@ -253,9 +253,13 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  :is(.bifrost-btn, .bifrost-controls button:not([class])):hover:not(:disabled) { border-color: var(--void-border-hover); background: var(--void-elevated); }
-  :is(.bifrost-btn, .bifrost-controls button:not([class])):disabled { opacity: .5; cursor: default; }
-  :is(.bifrost-btn, .bifrost-control, .bifrost-controls :is(button, select, input):not([class])):focus-visible, .bifrost-pane-sidebar__item:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
+  /* Plain selector lists, not :is(): :is() takes its most specific argument
+     (.bifrost-controls button:not([class]), 0,2,1), which made these beat
+     .bifrost-btn--primary's own hover and painted a hovered primary button
+     light grey under its white text. */
+  .bifrost-btn:hover:not(:disabled), .bifrost-controls button:not([class]):hover:not(:disabled) { border-color: var(--void-border-hover); background: var(--void-elevated); }
+  .bifrost-btn:disabled, .bifrost-controls button:not([class]):disabled { opacity: .5; cursor: default; }
+  .bifrost-btn:focus-visible, .bifrost-control:focus-visible, .bifrost-controls :is(button, select, input):not([class]):focus-visible, .bifrost-pane-sidebar__item:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
   /* The -fill tokens, not --accent-action: white text on #2563eb is 5.2:1 (on #3b82f6, 3.7:1). */
   .bifrost-btn--primary { background: var(--accent-action-fill); border-color: var(--accent-action-fill); color: var(--text-on-fill); }
   .bifrost-btn--primary:hover:not(:disabled) { background: var(--accent-action-fill-hover); border-color: var(--accent-action-fill-hover); }

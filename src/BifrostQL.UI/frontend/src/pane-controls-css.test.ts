@@ -70,6 +70,21 @@ describe('secondary pane controls share one look', () => {
     for (const [file, source] of Object.entries(sources)) expect(source, file).toMatch(/className="[^"]*\bbifrost-controls\b/);
   });
 
+  // A hovered primary button (the SQL console's Run) was light grey under its
+  // white text (axe color-contrast 1.23:1, light theme): the shared hover rule
+  // was :is(.bifrost-btn, .bifrost-controls button:not([class])):hover, and
+  // :is() takes its most specific argument, so it outranked
+  // .bifrost-btn--primary:hover. The shared state rules stay plain lists.
+  it('never lets a shared button state rule outrank the primary button', () => {
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    const lists = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map((match) => splitSelectors(match[1]));
+    const shared = lists.flat().filter((selector) => selector.includes('.bifrost-btn') && !selector.includes('--primary'));
+    // Control: the shared hover rule is found.
+    expect(shared).toContain('.bifrost-btn:hover:not(:disabled)');
+    expect(shared.filter((selector) => /:is\([^)]*\.bifrost-btn/.test(selector))).toEqual([]);
+    expect(declarationsFor('.bifrost-btn--primary:hover:not(:disabled)').get('background')).toBe('var(--accent-action-fill-hover)');
+  });
+
   it('sets the panes\' text at the grid\'s 13px', () => {
     expect(declarationsFor('.bifrost-pane').get('font-size')).toBe('13px');
   });

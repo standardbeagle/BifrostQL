@@ -6,6 +6,7 @@ import { SchemaProvider } from './hooks/useSchema';
 import { type GraphQLFetcher, EditorDataProvider } from './common/fetcher';
 import { EditorConfigProvider, type DefaultSort } from './hooks/useEditorConfig';
 import type { TableAction } from './lib/table-action';
+import type { SqlDialectName } from '@bifrostql/react';
 import { ToastProvider } from './hooks/useToast';
 import { UnsavedEditsProvider } from './hooks/useUnsavedEdits';
 import './globals.css';
@@ -83,6 +84,12 @@ interface EditorProps {
      * stop rather than one behind the host's controls.
      */
     skipLink?: boolean;
+    /**
+     * The connected database engine. A grid row's "Copy as SQL INSERT" quotes
+     * its identifiers and values the way this engine reads them; omitted,
+     * the INSERT uses standard SQL quoting (double-quoted identifiers).
+     */
+    sqlDialect?: SqlDialectName;
 }
 
 /**
@@ -124,12 +131,13 @@ export function Editor({
     saveFile,
     onUnsavedChange,
     skipLink = true,
+    sqlDialect,
 }: EditorProps) {
     // Memoized: the config context feeds the schema filter and every grid, so a
     // fresh object each render would re-run those consumers for nothing.
     const config = useMemo(
-        () => ({ showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile, skipLink }),
-        [showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile, skipLink],
+        () => ({ showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile, skipLink, sqlDialect }),
+        [showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile, skipLink, sqlDialect],
     );
 
     const queryClient = useMemo(() => new QueryClient({

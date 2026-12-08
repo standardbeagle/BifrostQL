@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { TableAction } from '../lib/table-action';
+import type { SqlDialectName } from '@bifrostql/react';
 
 /** One configured grid sort: the column name and its direction (ascending unless `desc`). */
 export interface DefaultSort {
@@ -71,6 +72,11 @@ export interface EditorConfig {
      * page's first Tab stop instead and turns this one off.
      */
     skipLink?: boolean;
+    /**
+     * The connected engine, for "Copy as SQL INSERT" quoting
+     * (`useRowCopyText`). Undefined writes standard SQL quoting.
+     */
+    sqlDialect?: SqlDialectName;
 }
 
 const defaultConfig: EditorConfig = { showStats: false };

@@ -15,6 +15,9 @@ import type React from 'react';
  *   A cell marked `data-inline-edit` leaves F2 to its row (it opens the
  *   inline editor), and a cell with no controls leaves Enter to its row.
  *
+ * - Ctrl+C (Cmd+C) on a focused cell calls `onCopy` with that cell, unless
+ *   the user has selected text, which the browser copies as usual (G-10).
+ *
  * The hook owns tabindex inside the table's cells: it rewrites them after each
  * render and whenever rows are added or removed, so a control that mounts with
  * tabIndex 0 is pulled out of the Tab order. A control rendered with
@@ -58,8 +61,15 @@ function setTabIndex(el: HTMLElement, value: '0' | '-1') {
     if (el.getAttribute('tabindex') !== value) el.setAttribute('tabindex', value);
 }
 
+export interface GridKeyboardOptions {
+    /** Copy the focused cell (Ctrl+C / Cmd+C on a cell, not on a control inside it). */
+    onCopy?: (cell: HTMLTableCellElement) => void;
+}
+
 /** @param containerRef an element that contains the grid's `<table role="grid">`. */
-export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null>): GridKeyboard {
+export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null>, options: GridKeyboardOptions = {}): GridKeyboard {
+    const onCopy = useRef(options.onCopy);
+    useLayoutEffect(() => { onCopy.current = options.onCopy; });
     const position = useRef<Position | null>(null);
     const entered = useRef(false);
     const observed = useRef<HTMLTableElement | null>(null);
@@ -137,7 +147,16 @@ export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null
     const onKeyDownCapture = useCallback<React.KeyboardEventHandler<HTMLTableElement>>((e) => {
         const table = e.currentTarget;
         const cell = cellOf(table, e.target);
-        if (!cell || e.target !== cell || e.altKey || e.metaKey) return;
+        if (!cell || e.target !== cell) return;
+        if ((e.key === 'c' || e.key === 'C') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+            // Selected text is the user's own copy; leave it to the browser.
+            if (!onCopy.current || window.getSelection()?.toString()) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onCopy.current(cell);
+            return;
+        }
+        if (e.altKey || e.metaKey) return;
         const { row, col } = positionOf(cell);
         const rows = table.rows;
         const at = (r: number, c: number) => {

@@ -640,6 +640,8 @@ export default function App() {
             tableActions={editorTableActions}
             saveFile={editorSaveFile}
             onUnsavedChange={handleEditorUnsavedChange}
+            // "Copy as SQL INSERT" quotes for the engine this connection talks to.
+            sqlDialect={connectionInfo?.provider}
             // The shell's SkipToContent is the page's first Tab stop; the
             // editor's own link would be a second one behind the header.
             skipLink={false}

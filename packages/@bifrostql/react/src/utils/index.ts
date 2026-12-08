@@ -135,3 +135,12 @@ export {
 export type { UrlTableState, UrlStateCodec } from './url-state';
 export { rowsToCsv, triggerDownload, neutralizeFormula } from './table-export';
 export { cycleSort } from './sort-cycle';
+export {
+  cellCopyText,
+  rowsToTsv,
+  rowToJson,
+  rowToInsert,
+  quoteSqlIdentifier,
+  sqlLiteral,
+} from './row-copy';
+export type { SqlDialectName, SqlValueKind, CopyColumn, InsertTarget } from './row-copy';

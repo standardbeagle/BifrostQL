@@ -4,6 +4,7 @@ import { useDeleteMutation } from './hooks/useDeleteMutation';
 import { useDeltaMutation } from './hooks/useDeltaMutation';
 import { useTableMutation } from './hooks/useTableMutation';
 import { useToast } from './hooks/useToast';
+import { useRowCopyText } from './hooks/useRowCopyText';
 import { tableSegmentOf, useNavigationBlocker, useSearchParams } from './hooks/usePath';
 import { useReportUnsavedEdits } from './hooks/useUnsavedEdits';
 import { DataEditDialog } from './data-edit';
@@ -564,6 +565,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         [stagedEdits],
     );
 
+    const copyRowText = useRowCopyText(table);
+
     const queryClient = useQueryClient();
     const cacheScope = useEditorCacheScope();
     const handleRefresh = useCallback(
@@ -643,6 +646,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 onGroupingSumChange={onGroupingSumChange}
                 onVisualize={handleVisualize}
                 onRefresh={handleRefresh}
+                onCopyRow={copyRowText}
             />
             <ConfirmDialog
                 open={deleteTarget !== null}

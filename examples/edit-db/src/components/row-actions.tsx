@@ -1,11 +1,20 @@
-import { useRef, useEffect } from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import { useCallback, useRef, useEffect, useState } from 'react';
+import { Copy, Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { ROW_COPY_LABELS, type RowCopyFormat } from '@/lib/grid-copy';
 
 interface RowActionsProps {
     anchorEl: HTMLElement;
     onEdit?: () => void;
     onDelete?: () => void;
+    /** Copy the row as TSV, JSON or an SQL INSERT (G-10). */
+    onCopy?: (format: RowCopyFormat) => void;
     onMouseEnter: () => void;
     onDismiss: () => void;
 }
@@ -16,8 +25,17 @@ interface RowActionsProps {
  * vertically centered — so the buttons sit ON the row and are easy to reach,
  * rather than floating below it.
  */
-export function RowActions({ anchorEl, onEdit, onDelete, onMouseEnter, onDismiss }: RowActionsProps) {
-    const ref = useRef<HTMLDivElement>(null);
+export function RowActions({ anchorEl, onEdit, onDelete, onCopy, onMouseEnter, onDismiss }: RowActionsProps) {
+    const ref = useRef<HTMLDivElement | null>(null);
+    // The copy menu renders INSIDE the toolbar: portalled to <body>, a click on
+    // it was a click outside the toolbar, which dismissed the toolbar (and the
+    // menu with it) before the item ran.
+    const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null);
+    // Stable, so the menu host is set once, not cleared and set on every render.
+    const setToolbar = useCallback((el: HTMLDivElement | null) => {
+        ref.current = el;
+        setMenuHost(el);
+    }, []);
 
     useEffect(() => {
         const el = ref.current;
@@ -66,7 +84,7 @@ export function RowActions({ anchorEl, onEdit, onDelete, onMouseEnter, onDismiss
 
     return (
         <div
-            ref={ref}
+            ref={setToolbar}
             // @ts-expect-error popover attribute not yet in React types
             popover="manual"
             data-print="hide"
@@ -78,6 +96,28 @@ export function RowActions({ anchorEl, onEdit, onDelete, onMouseEnter, onDismiss
             onFocusCapture={onMouseEnter}
             onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onDismiss(); }}
         >
+            {onCopy && (
+                <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="Copy row"
+                            title="Copy row as TSV, JSON or SQL INSERT"
+                            className="size-6"
+                        >
+                            <Copy className="size-3.5" />
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" container={menuHost}>
+                        {(Object.keys(ROW_COPY_LABELS) as RowCopyFormat[]).map((format) => (
+                            <DropdownMenuItem key={format} onSelect={() => onCopy(format)}>
+                                Copy as {ROW_COPY_LABELS[format]}
+                            </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            )}
             {onEdit && (
                 <Button
                     variant="ghost"

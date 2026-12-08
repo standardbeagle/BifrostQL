@@ -65,6 +65,9 @@ import {
 } from '@/hooks/useColumnVisibilityPersistence';
 import { useRowHoverActions } from '@/hooks/useRowHoverActions';
 import { useGridKeyboard } from '@/hooks/useGridKeyboard';
+import { useGridNotice } from '@/hooks/useGridNotice';
+import { useGridCopy } from '@/hooks/useGridCopy';
+import type { RowCopyFormat } from '@/lib/grid-copy';
 import { useFitMode, FIT_SENTINEL } from '@/hooks/useFitMode';
 import { useEditorConfig } from '@/hooks/useEditorConfig';
 import { orderColumns } from '@/lib/column-order';
@@ -189,6 +192,12 @@ interface DataTableProps<TData extends RowData> {
     grouping?: { column: Column; sumColumn: Column | null; rows: GroupingRow[]; truncated: boolean; loading: boolean; error: Error | null; sort: GroupingSort; onSortChange: (sort: GroupingSort) => void; memberRequest: (value: unknown) => GridGroupMemberRequest } | null;
     onGroupingChange?: (columnName: string | null) => void;
     onGroupingSumChange?: (columnName: string | null) => void;
+    /**
+     * Text for a row's "Copy as TSV / JSON / SQL INSERT" (the row actions'
+     * Copy menu). When omitted the menu is not offered; Ctrl+C on a cell
+     * copies its value either way.
+     */
+    onCopyRow?: (row: Record<string, unknown>, format: RowCopyFormat) => Promise<string>;
 }
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100];
@@ -279,6 +288,7 @@ export function DataTable<TData extends RowData>({
     grouping,
     onGroupingChange,
     onGroupingSumChange,
+    onCopyRow,
 }: DataTableProps<TData>) {
     const {
         hoveredRow,
@@ -448,8 +458,19 @@ export function DataTable<TData extends RowData>({
         manualPagination: true,
     });
 
+    // Copy (G-10): Ctrl+C on a cell, and the row actions' Copy menu, reported
+    // through the grid's live region.
+    const { notice, announce } = useGridNotice();
+    const rowOf = useCallback((rowId: string) => {
+        try { return table.getRow(rowId)?.original as Record<string, unknown> | undefined; } catch { return undefined; }
+    }, [table]);
+    const schemaColumnOf = useCallback(
+        (columnId: string) => (table.getColumn(columnId)?.columnDef.meta as { column?: Column } | undefined)?.column,
+        [table],
+    );
+    const { copyCell, copyRow } = useGridCopy({ rowOf, schemaColumnOf, announce, rowText: onCopyRow });
     // One Tab stop for the whole grid; arrows move between cells. UI-053.
-    const grid = useGridKeyboard(scrollRef);
+    const grid = useGridKeyboard(scrollRef, { onCopy: copyCell });
 
     const selectedCount = Object.keys(rowSelection).length;
 
@@ -527,6 +548,10 @@ export function DataTable<TData extends RowData>({
         deleteRowById(hoveredRow.rowId);
     }, [hoveredRow, deleteRowById, grid]);
 
+    const handleHoverCopy = useCallback((format: RowCopyFormat) => {
+        if (hoveredRow) void copyRow(hoveredRow.rowId, format);
+    }, [hoveredRow, copyRow]);
+
     return (
         <div className="flex flex-col w-full min-h-0 flex-1">
             {/* Toolbar: both groups wrap, so a narrow viewport moves controls to a new
@@ -534,6 +559,10 @@ export function DataTable<TData extends RowData>({
                 ml-auto keeps the right group right-aligned when it drops to its own line. */}
             <div data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 px-2">
                 <div className="flex flex-wrap items-center gap-2">
+                    {/* Always mounted, so a screen reader announces what lands in it. */}
+                    <span role="status" aria-live="polite" data-testid="grid-notice" className="text-xs text-muted-foreground">
+                        {notice && <span key={notice.id}>{notice.text}</span>}
+                    </span>
                     {columnFilters.length > 0 && (
                         <Button
                             variant="outline"
@@ -839,11 +868,12 @@ export function DataTable<TData extends RowData>({
                         )}
                     </TableBody>
                 </Table>
-                {hoveredRow && (onEditRow || onDeleteRow) && (
+                {hoveredRow && (onEditRow || onDeleteRow || onCopyRow) && (
                     <RowActions
                         anchorEl={hoveredRow.el}
                         onEdit={onEditRow ? handleHoverEdit : undefined}
                         onDelete={onDeleteRow ? handleHoverDelete : undefined}
+                        onCopy={onCopyRow ? handleHoverCopy : undefined}
                         onMouseEnter={cancelDismiss}
                         onDismiss={scheduleDismiss}
                     />
@@ -1023,6 +1053,7 @@ function DataTableRowInner<TData extends RowData>({
     return (
         <TableRow
             ref={rowRef}
+            data-row-id={row.id}
             aria-rowindex={rowIndex}
             aria-selected={onRowSelect ? isSelected || checked : undefined}
             data-state={isSelected || checked ? 'selected' : undefined}

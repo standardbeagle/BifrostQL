@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable, headerAriaSort, rowShortcuts } from './data-table';
@@ -824,5 +824,72 @@ describe('headerAriaSort', () => {
         expect(headerAriaSort(sorting, 'id', true)).toBeUndefined();
         expect(headerAriaSort(sorting, 'body', true)).toBe('none');
         expect(headerAriaSort(sorting, 'body', false)).toBeUndefined();
+    });
+});
+
+// G-10: Ctrl+C on a focused cell copies its stored value, through the grid's
+// keyboard model, and says so in the live region; a binary value is not copied.
+describe('DataTable cell copy', () => {
+    interface PhotoRow { id: number; name: string; owner_id: number; photo?: string; [key: string]: unknown }
+    const schemaCol = (name: string, dbType: string) => ({
+        dbName: name, graphQlName: name, name, label: name, paramType: 'String', dbType,
+        isPrimaryKey: false, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {},
+    });
+    const columns: ColumnDef<DataTableFeatures, PhotoRow, unknown>[] = [
+        { id: 'id', accessorKey: 'id', header: 'Id', cell: ({ row }) => <span>{row.original.id}</span> },
+        // An FK cell shows the label; the copy is the stored key.
+        { id: 'owner_id', accessorKey: 'owner_id', header: 'Owner', meta: { column: schemaCol('owner_id', 'int') }, cell: () => <span>Alice</span> },
+        { id: 'photo', accessorKey: 'photo', header: 'Photo', meta: { column: schemaCol('photo', 'varbinary(max)') }, cell: () => <span>content</span> },
+    ];
+    let writeText: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+        writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    });
+    afterEach(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    });
+    function renderPhotos() {
+        render(
+            <DataTable<PhotoRow>
+                columns={columns}
+                data={[{ id: 7, name: 'x', owner_id: 42, photo: 'AAEC' }]}
+                pageCount={1} pageIndex={0} pageSize={50} sorting={[]} columnFilters={[]}
+                primaryKeys={['id']}
+                onSortingChange={() => { /* noop */ }} onColumnFiltersChange={() => { /* noop */ }}
+                onPageIndexChange={() => { /* noop */ }} onPageSizeChange={() => { /* noop */ }}
+            />,
+        );
+    }
+    const cellOf = (colId: string) => document.querySelector<HTMLTableCellElement>(`tbody td[data-col-id="${colId}"]`)!;
+
+    it('copies the stored value, not the label shown, and announces it', async () => {
+        renderPhotos();
+        const cell = cellOf('owner_id');
+        cell.focus();
+        fireEvent.keyDown(cell, { key: 'c', ctrlKey: true });
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('42'));
+        expect(await screen.findByText('Copied')).toBeInTheDocument();
+        expect(screen.getByTestId('grid-notice')).toHaveAttribute('role', 'status');
+    });
+
+    it('copies the text shown for a column with no schema column behind it', async () => {
+        renderPhotos();
+        fireEvent.keyDown(cellOf('id'), { key: 'c', metaKey: true });
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('7'));
+    });
+
+    it('refuses a binary value and says why', async () => {
+        renderPhotos();
+        fireEvent.keyDown(cellOf('photo'), { key: 'c', ctrlKey: true });
+        expect(await screen.findByText('Binary values are not copied.')).toBeInTheDocument();
+        expect(writeText).not.toHaveBeenCalled();
+    });
+
+    it('leaves Ctrl+C on an element inside a cell (an inline editor, a link) to it', () => {
+        renderPhotos();
+        const span = cellOf('owner_id').querySelector('span')!;
+        fireEvent.keyDown(span, { key: 'c', ctrlKey: true });
+        expect(writeText).not.toHaveBeenCalled();
     });
 });

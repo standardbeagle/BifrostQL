@@ -92,19 +92,24 @@ renders the band headers, detail rows, subtotal rows, and footer totals in this
 structure:
 
 ```text
-Shipped Orders by Region   2026-07-21T12:34:56.000Z   Page 1 of 1   [Print]
+Shipped Orders by Region   Jul 21, 2026, 12:34 PM   Page 1 of 1   [Print] [Re-run] [Export CSV]
 
 Region   Owner   Amount
-region: east
+Region: east
 east     a       7
 east     b       3
-region: east subtotal _sum.amount: 10 _count.count: 2
-region: west
+Region: east subtotal Sum of Amount: 10, Count: 2
+Region: west
 west     c       11
-region: west subtotal _sum.amount: 11 _count.count: 1
+Region: west subtotal Sum of Amount: 11, Count: 1
 
-Internal report   Page 1 of 1   _sum.amount: 21 _count.count: 3
+Internal report   Page 1 of 1   Total Sum of Amount: 21, Count: 3
 ```
+
+Group headings and totals use each column's `label` (or its name when it has
+none). A group whose value is NULL or empty is headed `(blank)`. The run time
+shows in the reader's locale; the `<time>` element keeps the ISO instant in
+`dateTime`.
 
 ## Create and run a report
 
@@ -195,8 +200,12 @@ Two limits bound large reports:
   `page-break-inside: avoid` (`break-inside: avoid`) to individual table rows
   (`.bifrost-report tbody tr`) and the report footer (`.bifrost-report footer`);
   multi-row band groups can still break across pages. When `pageNumber` is
-  enabled on `pageHeader` or `pageFooter`, print CSS replaces the on-screen
-  `Page 1 of 1` text with CSS `counter(page)` and `counter(pages)`. Print
+  enabled on `pageHeader` or `pageFooter`, print CSS hides the on-screen
+  `Page 1 of 1` text and prints `Page N of M` in the page box instead: top
+  right for a header page number, bottom right for a footer one (an `@page`
+  margin box, the only place `counter(pages)` has a value). A print engine without
+  `@page` margin boxes prints no page number rather than a
+  wrong one. Print
   through `window.print` — the report renders in whatever engine hosts the page:
   a desktop browser, or the platform-native webview the Photino desktop shell
   embeds (WebView2/Chromium on Windows, WebKitGTK on Linux, WKWebView/WebKit on

@@ -5,8 +5,8 @@ description: "Export full filtered SQL result sets to RFC 4180 CSV or BigInt-saf
 
 The data grid, the table sidebar, the [SQL console](/BifrostQL/guides/workbench/sql-editor/),
 and the visual query builder all export CSV and JSON. The
-[report runner](/BifrostQL/guides/workbench/printable-tables/) has a **Print**
-button and no export control. The export surfaces use the shared export utilities from
+[report runner](/BifrostQL/guides/workbench/printable-tables/) exports CSV beside
+its **Print** button. The export surfaces use the shared export utilities from
 `@standardbeagle/edit-db` (`buildCsv`, `buildJson`, and `exportAllRows`), so the
 formatting and safety rules below apply across every surface.
 
@@ -17,7 +17,7 @@ formatting and safety rules below apply across every surface.
 | Data grid | **Export** dropdown in the grid toolbar | CSV, JSON | Full filtered and sorted result set across all pages (long-text columns included; non-PK binary columns excluded) |
 | Table sidebar | Kebab menu on any table row -> **Download CSV** / **Download JSON** | CSV, JSON | Unfiltered table across all pages without opening the grid |
 | SQL console & visual query builder | **Export CSV** / **Export JSON** buttons above the result grid | CSV, JSON | Materialized rows returned by the statement (subject to the bridge's `maxRows` limit, default 1,000) |
-| Report runner | None; the runner has a **Print** button only | — | — |
+| Report runner | **Export CSV** beside **Print** | CSV | The report's columns, headed by their labels, across all pages up to the 100,000-row cap |
 
 The UI export controls do not expose a UTF-8 BOM toggle or an NDJSON toggle:
 

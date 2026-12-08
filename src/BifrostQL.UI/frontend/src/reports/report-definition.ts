@@ -1,3 +1,5 @@
+import { aggregateLabel } from '../lib/aggregate-label';
+
 export type TotalOperation = 'count' | 'sum' | 'avg' | 'min' | 'max';
 const isGraphQlName = (value: unknown): value is string => typeof value === 'string' && /^[_A-Za-z][_0-9A-Za-z]*$/.test(value);
 
@@ -64,6 +66,15 @@ export function parseReportDefinition(value: unknown): ReportDefinition | null {
   return value as unknown as ReportDefinition;
 }
 
+/** The internal map key of one total. Never shown to a reader: see {@link reportTotalLabel}. */
 export function reportTotalKey(total: ReportTotal): string {
   return `_${total.op}.${total.column ?? 'count'}`;
+}
+
+/**
+ * What a printed report calls one total: "Count", "Sum of Amount". The raw
+ * `_count.count` / `_sum.amount` keys printed on every subtotal line before.
+ */
+export function reportTotalLabel(total: ReportTotal, columnLabel?: (column: string) => string): string {
+  return aggregateLabel(total.op, total.column, columnLabel);
 }

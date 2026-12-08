@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { formatCellForDisplay, formatNumberForDisplay } from '@bifrostql/react';
-import { parseReportDefinition, reportTotalKey, type ReportDefinition, type ReportTotal } from './report-definition';
+import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
 
 export interface ReportData {
   rows: Record<string, unknown>[];
@@ -16,15 +16,46 @@ export interface ReportData {
 
 type PageFields = ReportDefinition['pageHeader'];
 
-/** Rendered screen text is intentionally stable; print CSS upgrades it to page counters. */
+/** The run time as a reader writes it ("Dec 7, 2026, 11:05 PM"); the machine form stays in dateTime. */
+export function formatReportTimestamp(now: Date): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(now);
+}
+
+/**
+ * The page fields of a report header or footer. On screen the report is one
+ * page, so it says "Page 1 of 1". In print that span is hidden and the page
+ * box prints the real numbers: `counter(pages)` resolves only inside an @page
+ * margin box, so the old in-flow `::after` printed "Page 0 of 0" on every page
+ * (app.css, `@page bifrost-report-*`; the section opts in through
+ * {@link reportPageClass}).
+ */
 export function ReportPageFields({ fields, now, heading = false }: { fields?: PageFields; now: Date; heading?: boolean }) {
   if (!fields) return null;
   const title = fields.title && (heading ? <h2>{fields.title}</h2> : <span className="bifrost-report__title">{fields.title}</span>);
   return <div className="bifrost-report__page-fields">
     {title}
-    {fields.timestamp && <time dateTime={now.toISOString()}>{now.toISOString()}</time>}
+    {fields.timestamp && <time dateTime={now.toISOString()}>{formatReportTimestamp(now)}</time>}
     {fields.pageNumber && <span className="bifrost-report__page-number">Page 1 of 1</span>}
   </div>;
+}
+
+/**
+ * The class that puts a printed report on the named page carrying its page
+ * numbers: top-right for a header page number, bottom-right for a footer one.
+ */
+export function reportPageClass(definition: Pick<ReportDefinition, 'pageHeader' | 'pageFooter'>): string | undefined {
+  const top = definition.pageHeader?.pageNumber === true;
+  const bottom = definition.pageFooter?.pageNumber === true;
+  if (top && bottom) return 'bifrost-report--numbered-both';
+  if (top) return 'bifrost-report--numbered-top';
+  if (bottom) return 'bifrost-report--numbered-bottom';
+  return undefined;
+}
+
+/** A group heading's value: a NULL or empty group says so instead of printing a bare "country:". */
+export function reportGroupValue(value: unknown): string {
+  const text = formatCellForDisplay(value);
+  return text === '' ? '(blank)' : text;
 }
 
 const opField = (total: ReportTotal) => `_${total.op}`;
@@ -208,30 +239,42 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   if (error) return <div role="alert">{error}</div>;
   if (!data) return <div>Running report…</div>;
   const bands = definition.groupBands ?? [];
+  const columnLabel = (column: string) => definition.columns.find((item) => item.column === column)?.label ?? column;
+  const totalText = (totals: readonly ReportTotal[], values: Record<string, unknown>) => totals
+    .map((total) => { const value = values[reportTotalKey(total)]; return `${reportTotalLabel(total, columnLabel)}: ${formatNumberForDisplay(value) ?? String(value ?? '')}`; })
+    .join(', ');
   const groupKey = (row: Record<string, unknown>, depth: number) => bands.slice(0, depth + 1).map((band) => String(row[band.column] ?? '')).join('\0');
   const subtotal = (row: Record<string, unknown>, depth: number): ReactNode => {
     const band = bands[depth];
     const values = data.bandTotals[depth]?.get(groupKey(row, depth));
     // A group the server's group window cut off has no aggregate row: say so
     // rather than print a subtotal line with no numbers.
-    const text = values ? Object.entries(values).map(([key, value]) => `${key}: ${formatNumberForDisplay(value) ?? String(value ?? '')}`).join(' ') : 'unavailable (server group limit reached)';
-    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{band.column}: {formatCellForDisplay(row[band.column])} subtotal {text}</th></tr>;
+    const text = values ? totalText(band.totals ?? [], values) : 'unavailable (server group limit reached)';
+    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{columnLabel(band.column)}: {reportGroupValue(row[band.column])} subtotal {text}</th></tr>;
   };
   const body: ReactNode[] = [];
   let previous: Record<string, unknown> | null = null;
   for (const [index, row] of data.rows.entries()) {
     const changed = previous ? bands.findIndex((band) => row[band.column] !== previous![band.column]) : 0;
     if (previous && changed >= 0) for (let depth = bands.length - 1; depth >= changed; depth--) body.push(subtotal(previous, depth));
-    if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{bands[depth].column}: {formatCellForDisplay(row[bands[depth].column])}</th></tr>);
+    if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{columnLabel(bands[depth].column)}: {reportGroupValue(row[bands[depth].column])}</th></tr>);
     body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{formatCellForDisplay(row[column.column])}</td>)}</tr>);
     previous = row;
   }
   if (previous) for (let depth = bands.length - 1; depth >= 0; depth--) body.push(subtotal(previous, depth));
-  return <section className="bifrost-report">
-    <header className="bifrost-report__page-header"><ReportPageFields fields={definition.pageHeader} now={now} heading /><button type="button" onClick={() => window.print()}>Print</button><button type="button" aria-label="Re-run report" title="Re-run the report over the current data" onClick={() => { setData(null); setError(null); setReloadToken((token) => token + 1); }}>Re-run</button><button type="button" disabled={exporting} onClick={() => void exportCsv()}>Export CSV</button>{exportStatus && <span role="status">{exportStatus}</span>}</header>
+  const grand = definition.grandTotals ?? [];
+  return <section className={['bifrost-report', reportPageClass(definition)].filter(Boolean).join(' ')}>
+    <header className="bifrost-report__page-header"><ReportPageFields fields={definition.pageHeader} now={now} heading />
+      <div className="bifrost-pane-toolbar bifrost-report-actions" role="toolbar" aria-label="Report actions">
+        <button type="button" className="bifrost-btn" onClick={() => window.print()}>Print</button>
+        <button type="button" className="bifrost-btn" aria-label="Re-run report" title="Re-run the report over the current data" onClick={() => { setData(null); setError(null); setReloadToken((token) => token + 1); }}>Re-run</button>
+        <button type="button" className="bifrost-btn" disabled={exporting} onClick={() => void exportCsv()}>Export CSV</button>
+        {exportStatus && <span role="status">{exportStatus}</span>}
+      </div>
+    </header>
     <table><thead><tr>{definition.columns.map((column) => <th key={column.column}>{column.label ?? column.column}</th>)}</tr></thead><tbody>
       {body}
     </tbody></table>
-    <footer className="bifrost-report__page-footer"><ReportPageFields fields={definition.pageFooter} now={now} />{data.truncated && <span className="bifrost-report__truncated">Showing the first {data.rows.length} rows (row cap reached).</span>}{Object.entries(data.grandTotals).map(([key, value]) => <span key={key}>{key}: {formatNumberForDisplay(value) ?? String(value ?? '')} </span>)}</footer>
+    <footer className="bifrost-report__page-footer"><ReportPageFields fields={definition.pageFooter} now={now} />{data.truncated && <span className="bifrost-report__truncated">Showing the first {data.rows.length} rows (row cap reached).</span>}{grand.length > 0 && <span className="bifrost-report__grand-total">Total {totalText(grand, data.grandTotals)}</span>}</footer>
   </section>;
 }

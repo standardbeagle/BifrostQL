@@ -180,7 +180,8 @@
   .bifrost-pane:focus:not(:focus-visible) { outline: none; }
   .bifrost-report table { width: 100%; border-collapse: collapse; }
   .bifrost-report th, .bifrost-report td { padding: .45rem; text-align: left; border-bottom: 1px solid var(--void-border); }
-  .bifrost-report header { display: flex; justify-content: space-between; align-items: center; }
+  .bifrost-report header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; margin-bottom: .5rem; }
+  .bifrost-report header .bifrost-report-actions { margin-bottom: 0; align-items: center; }
   .bifrost-report__page-fields { display: flex; align-items: center; gap: .75rem; }
   .bifrost-report__page-fields h2 { margin: 0; }
   .bifrost-report__page-footer { display: flex; justify-content: space-between; gap: .75rem; padding-top: .75rem; }
@@ -239,8 +240,19 @@
     .bifrost-report thead { display: table-header-group; }
     .bifrost-report tbody tr { page-break-inside: avoid; break-inside: avoid; }
     .bifrost-report footer { page-break-inside: avoid; break-inside: avoid; }
-    .bifrost-report__page-number { font-size: 0; }
-    .bifrost-report__page-number::after { content: 'Page ' counter(page) ' of ' counter(pages); font-size: 12px; }
+    /* The page numbers live in the page box, the only place counter(pages) has
+       a value: an in-flow ::after printed "Page 0 of 0" on every page (R1-07).
+       Each report opts in by naming its page (report-runner reportPageClass). */
+    .bifrost-report__page-number { display: none !important; }
+    .bifrost-report--numbered-top { page: bifrost-report-top; }
+    .bifrost-report--numbered-bottom { page: bifrost-report-bottom; }
+    .bifrost-report--numbered-both { page: bifrost-report-both; }
+    @page bifrost-report-top { @top-right { content: 'Page ' counter(page) ' of ' counter(pages); font: 10px sans-serif; color: #000; } }
+    @page bifrost-report-bottom { @bottom-right { content: 'Page ' counter(page) ' of ' counter(pages); font: 10px sans-serif; color: #000; } }
+    @page bifrost-report-both {
+      @top-right { content: 'Page ' counter(page) ' of ' counter(pages); font: 10px sans-serif; color: #000; }
+      @bottom-right { content: 'Page ' counter(page) ' of ' counter(pages); font: 10px sans-serif; color: #000; }
+    }
   }
   /* 100% of #root (html, body and #root are 100% in index.html), not 100vw/100vh:
      under a CSS zoom on <html> (an embedding host, a recorder's UI zoom) viewport

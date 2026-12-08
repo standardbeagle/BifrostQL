@@ -43,4 +43,17 @@ describe('report print styles', () => {
     expect(shell).toMatch(/height: auto !important/);
     expect(shell).toMatch(/overflow: visible !important/);
   });
+
+  // R1-07: counter(pages) has a value only inside an @page margin box; an
+  // in-flow ::after printed "Page 0 of 0" on every page.
+  it('prints page numbers from the page box, never from an in-flow element', () => {
+    const outsidePages = print.replace(/@page[^{]*\{(?:[^{}]|\{[^{}]*\})*\}/g, '');
+    expect(outsidePages).not.toContain('counter(pages)');
+    for (const [name, box] of [['bifrost-report-top', '@top-right'], ['bifrost-report-bottom', '@bottom-right']]) {
+      const page = new RegExp(`@page ${name}\\s*\\{\\s*${box}\\s*\\{[^}]*counter\\(page\\)[^}]*counter\\(pages\\)`).test(print);
+      expect(page, name).toBe(true);
+    }
+    expect(rule('.bifrost-report--numbered-top')).toContain('page: bifrost-report-top');
+    expect(rule('.bifrost-report__page-number')).toMatch(/display: none !important/);
+  });
 });

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { parse } from 'graphql';
-import { buildReportCsv, ReportRunner, runReport } from './report-runner';
+import { buildReportCsv, formatReportTimestamp, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 
 const definition = {
@@ -71,11 +71,11 @@ describe('runReport', () => {
       ] : [] } };
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getByText('region: east subtotal _sum.amount: 10')).toBeTruthy());
-    expect(screen.getByText('owner: a subtotal _sum.amount: 7')).toBeTruthy();
-    expect(screen.getByText('owner: b subtotal _sum.amount: 3')).toBeTruthy();
-    expect(screen.getByText('region: west subtotal _sum.amount: 11')).toBeTruthy();
-    expect(screen.getByText('owner: c subtotal _sum.amount: 11')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('region: east subtotal Sum of amount: 10')).toBeTruthy());
+    expect(screen.getByText('owner: a subtotal Sum of amount: 7')).toBeTruthy();
+    expect(screen.getByText('owner: b subtotal Sum of amount: 3')).toBeTruthy();
+    expect(screen.getByText('region: west subtotal Sum of amount: 11')).toBeTruthy();
+    expect(screen.getByText('owner: c subtotal Sum of amount: 11')).toBeTruthy();
   });
 
   // 98d864e9's sibling: money arrives as decimal text padded to the scale;
@@ -91,7 +91,7 @@ describe('runReport', () => {
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
     const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(5000);
-    await waitFor(() => expect(screen.getByText(`region: east subtotal _sum.amount: ${money}`)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(`region: east subtotal Sum of amount: ${money}`)).toBeTruthy());
     expect(screen.getByText(money, { selector: 'td' })).toBeTruthy();
     expect(screen.getByText('1151', { selector: 'td' })).toBeTruthy();
     expect(screen.queryByText('5000.0000')).toBeNull();
@@ -122,9 +122,11 @@ describe('runReport', () => {
     });
     const fields = { title: 'Orders Printout', timestamp: true, pageNumber: true };
     const timestamp = new Date('2026-07-21T12:34:56.000Z');
-    render(<ReportRunner definition={{ ...definition, pageHeader: fields, pageFooter: fields }} fetcher={{ query } as GraphQLFetcher} now={timestamp} />);
+    const { container } = render(<ReportRunner definition={{ ...definition, pageHeader: fields, pageFooter: fields }} fetcher={{ query } as GraphQLFetcher} now={timestamp} />);
     await waitFor(() => expect(screen.getAllByText('Orders Printout')).toHaveLength(2));
-    expect(screen.getAllByText('2026-07-21T12:34:56.000Z')).toHaveLength(2);
+    expect(screen.getAllByText(formatReportTimestamp(timestamp))).toHaveLength(2);
+    expect(screen.queryByText('2026-07-21T12:34:56.000Z')).toBeNull();
+    expect(container.querySelector('time')?.getAttribute('dateTime')).toBe('2026-07-21T12:34:56.000Z');
     expect(screen.getAllByText('Page 1 of 1')).toHaveLength(2);
   });
 
@@ -146,7 +148,7 @@ describe('runReport', () => {
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
     await waitFor(() => expect(screen.getAllByText('region: east')).toHaveLength(1));
-    expect(screen.getAllByText('region: east subtotal _sum.amount: 10')).toHaveLength(1);
+    expect(screen.getAllByText('region: east subtotal Sum of amount: 10')).toHaveLength(1);
     expect(document.querySelectorAll('.bifrost-report__band')).toHaveLength(5);
     expect(document.querySelectorAll('.bifrost-report__subtotal')).toHaveLength(5);
   });
@@ -236,7 +238,7 @@ describe('runReport', () => {
       return { orders: { total: 2, data: [{ region: 'east', owner: 'a', amount: 10 }, { region: 'west', owner: 'c', amount: 11 }] } };
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getByText('region: east subtotal _sum.amount: 10')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('region: east subtotal Sum of amount: 10')).toBeTruthy());
     expect(screen.getByText('region: west subtotal unavailable (server group limit reached)')).toBeTruthy();
     const totals = String(query.mock.calls.find(([text]) => String(text).includes('ordersAggregate'))?.[0]);
     // Without a limit the server answers only the first 100 groups.
@@ -266,6 +268,55 @@ describe('runReport', () => {
       URL.createObjectURL = create;
       URL.revokeObjectURL = revoke;
       click.mockRestore();
+    }
+  });
+
+  // R1-08: the printed report showed "country: subtotal _count.count: 21" and a
+  // bare "country:" heading over the NULL group.
+  it('names its totals and the NULL group instead of printing raw keys', async () => {
+    const counted = {
+      source: { kind: 'table' as const, table: 'customers' },
+      columns: [{ column: 'full_name' }, { column: 'country', label: 'Country' }],
+      groupBands: [{ column: 'country', sortDir: 'asc' as const, totals: [{ op: 'count' as const }, { column: 'credit_limit', op: 'sum' as const }] }],
+      grandTotals: [{ op: 'count' as const }],
+    };
+    const query = vi.fn(async (text: string) => {
+      if (text.includes('customersAggregate')) return {
+        band0: [{ country: null, _count: 2, _sum: { credit_limit: 5 } }, { country: 'Brazil', _count: 1, _sum: { credit_limit: 7 } }],
+        grand: [{ _count: 3 }],
+      };
+      return { customers: { total: 3, data: [
+        { full_name: 'Ada', country: null }, { full_name: 'Bo', country: null }, { full_name: 'Cy', country: 'Brazil' },
+      ] } };
+    });
+    const { container } = render(<ReportRunner definition={counted} fetcher={{ query } as GraphQLFetcher} />);
+    await waitFor(() => expect(screen.getByText('Country: (blank)')).toBeTruthy());
+    expect(screen.getByText('Country: (blank) subtotal Count: 2, Sum of credit_limit: 5')).toBeTruthy();
+    expect(screen.getByText('Country: Brazil subtotal Count: 1, Sum of credit_limit: 7')).toBeTruthy();
+    expect(screen.getByText('Total Count: 3')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/_count|_sum/);
+  });
+
+  // R1-07: counter(pages) resolves only in a page margin box, so the report
+  // opts into a named page that carries the numbers there.
+  it('puts a report with page numbers on the numbered page that matches where they go', () => {
+    expect(reportPageClass({ pageHeader: { pageNumber: true } })).toBe('bifrost-report--numbered-top');
+    expect(reportPageClass({ pageFooter: { pageNumber: true } })).toBe('bifrost-report--numbered-bottom');
+    expect(reportPageClass({ pageHeader: { pageNumber: true }, pageFooter: { pageNumber: true } })).toBe('bifrost-report--numbered-both');
+    expect(reportPageClass({ pageHeader: { title: 'x' } })).toBeUndefined();
+  });
+
+  // R1-09: the actions were bare text spread across the header.
+  it('groups Print, Re-run and Export CSV as pane buttons in one toolbar', async () => {
+    const query = vi.fn(async (text: string) => text.includes('ordersAggregate')
+      ? { band0: [], band1: [], grand: [{ _sum: { amount: 1 } }] }
+      : { orders: { total: 0, data: [] } });
+    render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
+    const toolbar = await screen.findByRole('toolbar', { name: 'Report actions' });
+    for (const name of ['Print', 'Re-run report', 'Export CSV']) {
+      const button = screen.getByRole('button', { name });
+      expect(toolbar.contains(button)).toBe(true);
+      expect(button.className).toContain('bifrost-btn');
     }
   });
 });

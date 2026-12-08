@@ -90,6 +90,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Boolean cells (grid, FK previews, many-to-many panels) render a check or a cross with the value as hover and screen-reader text, instead of the words `true`/`false`. A non-boolean value in a Boolean column still shows raw
 
 ### Added
+- Filter chips above the data grid: one per active filter (column filters, the quick search, a drill or link scope), each with a remove button and an editor on click, plus **Clear all** in place of **Clear filters**. Values read as the grid formats them; foreign keys and drill scopes show their row's label. Internal `DataTable` props `filterChips` and `onClearAllFilters` carry the non-column chips and the one-step clear.
 - `onUnsavedChange` editor prop: called with `true` when the editor starts holding staged (unsaved) inline grid edits, in any grid, and `false` when they are saved, discarded or unmounted. A host that unmounts or remounts the editor (disconnect, a transport or profile switch) can ask the user first; moves inside the editor were already guarded.
 - `PromptDialog` (a one-field text dialog: title, label, initial value, `onSubmit` with the trimmed text) and `ConfirmDialog` are exported, so a host can replace `window.prompt` / `window.confirm` with the editor's own dialogs.
 - `defaultSort` editor prop: the sort each grid opens with, per table or `"*"` for all (e.g. newest-first); an entry naming a missing or non-orderable column falls back to the built-in default

@@ -5,6 +5,7 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { Select as SelectPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { inertOthers } from "@/lib/inert-others"
 
 function Select({
   ...props
@@ -75,6 +76,7 @@ function SelectContent({
         align={align}
         {...props}
       >
+        <InertOutsideList />
         <SelectScrollUpButton />
         <SelectPrimitive.Viewport
           className={cn(
@@ -89,6 +91,24 @@ function SelectContent({
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   )
+}
+
+/**
+ * Radix Select hides the page with aria-hidden while its list is open but
+ * leaves the page's controls focusable (axe aria-hidden-focus, serious, with
+ * the grid's Group by open). Rendered inside the list, this makes the rest of
+ * the page inert for as long as the list is mounted. Radix also renders a
+ * closed list's children into a detached fragment: there it finds no
+ * connected list and does nothing.
+ */
+function InertOutsideList() {
+  const marker = React.useRef<HTMLSpanElement>(null)
+  React.useLayoutEffect(() => {
+    const list = marker.current?.closest('[data-slot="select-content"]')
+    if (!list || !list.isConnected) return
+    return inertOthers(list)
+  }, [])
+  return <span ref={marker} hidden />
 }
 
 function SelectLabel({

@@ -60,8 +60,8 @@ test.describe('CRUD round-trips (Blog)', () => {
     const stamp = Date.now();
     // tags is name + slug, both required and unique. Short TEXT columns are
     // one-line inputs (R2-02), so they are found by label, not as textareas.
-    await dialog.getByLabel('Name', { exact: true }).fill(`e2e_${stamp}_name`);
-    await dialog.getByLabel('Slug', { exact: true }).fill(`e2e_${stamp}_slug`);
+    await dialog.getByLabel(/^Name\b/).fill(`e2e_${stamp}_name`);
+    await dialog.getByLabel(/^Slug\b/).fill(`e2e_${stamp}_slug`);
 
     await dialog.getByRole('button', { name: 'Create' }).click();
     await expect(dialog).not.toBeVisible({ timeout: 10_000 });

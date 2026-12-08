@@ -17,6 +17,7 @@ import { HoverCard, HoverCardTrigger, HoverCardContent } from "../components/ui/
 import { ContentViewer } from "../components/content-viewer";
 import { EmptyValue } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
+import { defaultColumnWidth } from "./useColumnSizingPersistence";
 import { detectContentKind, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
 import {
     getFilterOperators,
@@ -371,11 +372,11 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
                 : undefined;
             const operators = getFilterOperators(c.paramType);
 
-            if (anchorJoin) {
-                return buildJoinColumn(c, anchorJoin, table, schema, operators, onOpenColumn);
-            }
-
-            return buildScalarColumn(c, memberJoin, table, schema, operators, onExpandContent);
+            const def = anchorJoin
+                ? buildJoinColumn(c, anchorJoin, table, schema, operators, onOpenColumn)
+                : buildScalarColumn(c, memberJoin, table, schema, operators, onExpandContent);
+            // Each column starts wide enough for what its cells show (R2-17).
+            return { size: defaultColumnWidth(c), ...def };
         });
 
     const multiJoinColumns: ColumnDef<DataTableFeatures, RowData, unknown>[] = table.multiJoins

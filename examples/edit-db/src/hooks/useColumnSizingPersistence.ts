@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ColumnSizingState } from '@tanstack/react-table';
+import { isTimestampScalar } from '@/lib/scalar-types';
 
 export const COL_MIN_WIDTH = 60;
 export const COL_MAX_AUTO_WIDTH = 450;
 export const COL_DEFAULT_WIDTH = 150;
+/**
+ * A timestamp column's starting width: the grid shows it as "Jan 31, 2025,
+ * 11:00 PM" (formatCellForDisplay's medium date, short time), which is wider
+ * than the 150 px default, so every date was cut to "Jan 1, 2025," (R2-17).
+ */
+export const COL_TIMESTAMP_WIDTH = 190;
+
+/** The width a column starts at before the user resizes it. */
+export function defaultColumnWidth(column: { paramType?: string }): number {
+    return isTimestampScalar(column.paramType) ? COL_TIMESTAMP_WIDTH : COL_DEFAULT_WIDTH;
+}
 const COL_SIZING_STORAGE_PREFIX = 'bifrost-col-sizes:';
 
 function loadColumnSizing(tableName: string): ColumnSizingState {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { DataTableColumnHeader } from './data-table-column-header';
 import type { Column, Table } from '@tanstack/react-table';
@@ -78,7 +78,7 @@ function createMockColumn(overrides: Partial<ColumnSchema> = {}): ColumnSchema {
 
 function createMockTanStackColumn(
   columnSchema: ColumnSchema | undefined,
-  options: { isSorted?: 'asc' | 'desc' | false } = {},
+  options: { isSorted?: 'asc' | 'desc' | false; filterValue?: unknown } = {},
 ): Column<DataTableFeatures, Row, unknown> {
   return {
     id: 'test_column',
@@ -93,7 +93,7 @@ function createMockTanStackColumn(
     },
     getCanSort: () => true,
     getIsSorted: () => options.isSorted ?? false,
-    getFilterValue: () => undefined,
+    getFilterValue: () => options.filterValue,
     getCanHide: () => true,
     toggleSorting: vi.fn(),
     clearSorting: vi.fn(),
@@ -437,5 +437,28 @@ describe('DataTableColumnHeader single-click and multi-column sort', () => {
     const menu = screen.getByRole('button', { name: 'Test Column column actions' });
     expect(menu).toHaveClass('w-6');
     expect(menu).not.toHaveClass('w-5');
+  });
+
+  // R2-17: a filter mark, the arrow and the sort number sat side by side after
+  // the label, about 36 px of a 150 px header, so "First Name" read "First…".
+  // The label's button holds only the arrow (the number rides on it), and the
+  // filter mark replaces the menu button's chevron.
+  it('adds no marker beside the label: the rank rides on the arrow and the filter mark is the menu icon', () => {
+    const column = createMockTanStackColumn(createMockColumn(), { isSorted: 'asc', filterValue: { op: '_contains', value: 'a' } });
+    const sorting = [{ id: 'other', desc: false }, { id: 'test_column', desc: false }];
+    render(<DataTableColumnHeader column={column} table={sortTable(sorting).table} title="Test Column" />);
+    const label = sortButton();
+    expect(label.querySelectorAll('svg')).toHaveLength(1);
+    const rank = screen.getByTestId('sort-rank');
+    expect(rank).toHaveTextContent('2');
+    expect(rank.parentElement!.querySelector('svg')).not.toBeNull();
+    expect(rank).toHaveClass('absolute');
+    const menu = screen.getByRole('button', { name: 'Test Column column actions' });
+    expect(menu).toHaveAttribute('data-filtered', 'true');
+    expect(menu).toHaveAccessibleDescription('Filtered');
+    // Control: unfiltered, the menu button is the plain chevron.
+    cleanup();
+    render(<DataTableColumnHeader column={createMockTanStackColumn(createMockColumn())} table={sortTable([]).table} title="Test Column" />);
+    expect(screen.getByRole('button', { name: 'Test Column column actions' })).not.toHaveAttribute('data-filtered');
   });
 });

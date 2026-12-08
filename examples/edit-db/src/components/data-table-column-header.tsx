@@ -178,6 +178,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     const pointerEnter = (e: ReactPointerEvent) => { if (e.pointerType !== 'touch') pointerInside.current = true; };
     const pointerLeave = () => { pointerInside.current = false; };
     const rankId = useId();
+    const filterNoteId = useId();
     // Long titles truncate inside their column instead of painting over the
     // next header ("Parent Category IdImage Url", R1-13); the full title stays
     // the accessible name and shows in the hover card and menu.
@@ -232,23 +233,27 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
             }}
         >
             <span className="min-w-0 truncate">{title}</span>
-            {hasFilter && (
-                <Filter className="size-3 text-primary" />
-            )}
-            {sorted === 'desc' ? (
-                <ArrowDown className="size-4" />
-            ) : sorted === 'asc' ? (
-                <ArrowUp className="size-4" />
-            ) : (
-                <ArrowUpDown className="size-4" />
-            )}
-            {sortRank !== null && (
-                <>
-                    <span data-testid="sort-rank" aria-hidden="true" className="min-w-4 rounded-full bg-primary/15 px-1 text-[10px] font-semibold leading-4 text-foreground">
+            {/* The markers take no more room than the idle arrow they replace
+                (R2-17): the rank rides on the arrow's corner and the filter
+                mark is the menu button's icon. A filter mark, an arrow and a
+                rank side by side cut "Country" to "Coun…" and "Credit Limit"
+                to "Credit Li…" at the default width. */}
+            <span className="relative inline-flex shrink-0">
+                {sorted === 'desc' ? (
+                    <ArrowDown className="size-4" />
+                ) : sorted === 'asc' ? (
+                    <ArrowUp className="size-4" />
+                ) : (
+                    <ArrowUpDown className="size-4" />
+                )}
+                {sortRank !== null && (
+                    <span data-testid="sort-rank" aria-hidden="true" className="absolute -right-1.5 -top-1.5 min-w-3.5 rounded-full bg-primary/25 px-0.5 text-center text-[9px] font-semibold leading-3.5 text-foreground">
                         {sortRank}
                     </span>
-                    <span id={rankId} hidden>{`Sort key ${sortRank}, ${sorted === 'desc' ? 'descending' : 'ascending'}`}</span>
-                </>
+                )}
+            </span>
+            {sortRank !== null && (
+                <span id={rankId} hidden>{`Sort key ${sortRank}, ${sorted === 'desc' ? 'descending' : 'ascending'}`}</span>
             )}
         </Button>
     );
@@ -260,9 +265,13 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
             // 24 px wide: the WCAG 2.2 minimum target (axe target-size).
             className="h-7 w-6 shrink-0 text-muted-foreground data-[state=open]:bg-accent"
             aria-label={`${title} column actions`}
-            title="Column actions: sort, filter, hide"
+            aria-describedby={hasFilter ? filterNoteId : undefined}
+            title={hasFilter ? 'Filtered. Column actions: sort, filter, hide' : 'Column actions: sort, filter, hide'}
+            data-filtered={hasFilter || undefined}
         >
-            <ChevronDown className="size-3.5" />
+            {hasFilter
+                ? <Filter className="size-3.5 text-primary" />
+                : <ChevronDown className="size-3.5" />}
         </Button>
     );
 
@@ -279,6 +288,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
             <HoverCardTrigger asChild>
                 <span className="flex min-w-0 max-w-full items-center" onPointerEnter={pointerEnter} onPointerLeave={pointerLeave}>
                     {sortButton}
+                    {hasFilter && <span id={filterNoteId} hidden>Filtered</span>}
                     <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); setHoverOpen(false); pointerInside.current = false; }}>
                         <DropdownMenuTrigger asChild>
                             {menuButton}

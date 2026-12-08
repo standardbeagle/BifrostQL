@@ -1,8 +1,11 @@
-import { test, expect, Locator } from '@playwright/test';
-import { runQuickstart, openTable, openEditRow } from './helpers';
+import { test, expect, Page, Locator } from '@playwright/test';
+import { runQuickstart, openTable, openEditRow, dataGrid, dataRows, gridSettled } from './helpers';
 
 /**
  * Grid polish from UI review round 2:
+ *  - R2-17: a filtered column that was a later sort key read "Coun…" /
+ *    "Credit Li…" (the filter mark, arrow and rank sat beside the label), and
+ *    timestamps were cut to "Jan 1, 2025," at the 150 px default width;
  *  - R2-18: the save toast covered the pager's buttons and its
  *    "Page 1 of 4 · 50 rows" text.
  */
@@ -13,6 +16,16 @@ const box = async (locator: Locator): Promise<Box> => {
   return { left: b.x, right: b.x + b.width, top: b.y, bottom: b.y + b.height };
 };
 const overlaps = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+
+const head = (page: Page, label: string) => dataGrid(page).locator('thead th')
+  .filter({ has: page.getByRole('button', { name: `${label} column actions` }) });
+
+async function closeMenus(page: Page): Promise<void> {
+  await expect(async () => {
+    if (await page.getByRole('menu').count() > 0) await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 5_000 });
+}
 
 test.describe('SQL console layout (E-commerce)', () => {
   // R2-15: the editor's border wrapped only line 1, and an empty band of about
@@ -39,6 +52,33 @@ test.describe('Grid polish (E-commerce customers)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await runQuickstart(page, 'E-commerce');
     await openTable(page, 'customers');
+  });
+
+  test('a filtered, second-key column keeps its whole label, and timestamps fit their column', async ({ page }) => {
+    await head(page, 'Last Name').getByRole('button', { name: 'Last Name', exact: true }).click();
+    await head(page, 'First Name').getByRole('button', { name: 'First Name', exact: true }).click({ modifiers: ['Shift'] });
+    await expect(head(page, 'First Name').getByTestId('sort-rank')).toHaveText('2');
+    await page.getByRole('button', { name: 'First Name column actions' }).click();
+    await page.getByRole('menuitem', { name: 'Filter' }).press('ArrowRight');
+    await page.getByRole('menu').last().getByPlaceholder('Filter value...').fill('a');
+    await closeMenus(page);
+    await gridSettled(page);
+    // Control: the filter is on (its chip is up), so the header carries every marker.
+    await expect(page.getByRole('list', { name: 'Active filters' }).getByRole('listitem')).toHaveCount(1);
+
+    const label = head(page, 'First Name').getByRole('button', { name: 'First Name', exact: true }).locator('span').first();
+    await expect(label).toHaveText('First Name');
+    expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth), 'First Name label truncated').toBeLessThanOrEqual(0);
+
+    // Every Created At value is whole inside its cell.
+    const created = dataRows(page).locator('td[data-col-id="created_at"]');
+    expect(await created.count()).toBeGreaterThan(0);
+    const clipped = await created.evaluateAll((cells) => cells.flatMap((td) => {
+      const inner = (td.querySelector('*') ?? td) as HTMLElement;
+      const text = (td.textContent ?? '').trim();
+      return text && (inner.scrollWidth > inner.clientWidth + 0.5 || td.scrollWidth > td.clientWidth + 0.5) ? [text] : [];
+    }));
+    expect(clipped, 'timestamps cut off in their cells').toEqual([]);
   });
 
   test('the save toast stacks above the pager instead of covering it', async ({ page }) => {

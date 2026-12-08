@@ -3,15 +3,15 @@ CREATE TABLE tenants (
     name TEXT NOT NULL,
     slug TEXT NOT NULL UNIQUE,
     plan TEXT NOT NULL DEFAULT 'standard',
-    is_active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    is_active BOOLEAN NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE roles (
     role_id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     description TEXT,
-    is_system INTEGER NOT NULL DEFAULT 0
+    is_system BOOLEAN NOT NULL DEFAULT 0
 );
 
 CREATE TABLE role_permissions (
@@ -26,8 +26,8 @@ CREATE TABLE app_users (
     tenant_id INTEGER NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
     email TEXT NOT NULL,
     display_name TEXT NOT NULL,
-    is_active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    is_active BOOLEAN NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now')),
     UNIQUE(tenant_id, email)
 );
 
@@ -37,7 +37,7 @@ CREATE TABLE organization_memberships (
     user_id INTEGER NOT NULL REFERENCES app_users(user_id) ON DELETE CASCADE,
     role_id INTEGER NOT NULL REFERENCES roles(role_id),
     status TEXT NOT NULL DEFAULT 'active',
-    joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+    joined_at DATETIME NOT NULL DEFAULT (datetime('now')),
     UNIQUE(tenant_id, user_id)
 );
 
@@ -48,8 +48,8 @@ CREATE TABLE invitations (
     role_id INTEGER NOT NULL REFERENCES roles(role_id),
     invited_by_user_id INTEGER REFERENCES app_users(user_id) ON DELETE SET NULL,
     status TEXT NOT NULL DEFAULT 'pending',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    expires_at TEXT
+    created_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    expires_at DATETIME
 );
 
 -- Audit log — append-only trail of workflow mutations and admin actions
@@ -66,5 +66,5 @@ CREATE TABLE audit_log (
     entity_type TEXT NOT NULL,
     entity_id TEXT NOT NULL,
     summary TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );

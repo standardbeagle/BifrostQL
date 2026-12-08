@@ -3,8 +3,8 @@ CREATE TABLE deal_stages (
     name TEXT NOT NULL UNIQUE,
     display_order INTEGER NOT NULL DEFAULT 0,
     probability REAL NOT NULL DEFAULT 0.0,
-    is_closed_won INTEGER NOT NULL DEFAULT 0,
-    is_closed_lost INTEGER NOT NULL DEFAULT 0
+    is_closed_won BOOLEAN NOT NULL DEFAULT 0,
+    is_closed_lost BOOLEAN NOT NULL DEFAULT 0
 );
 
 CREATE TABLE companies (
@@ -19,8 +19,8 @@ CREATE TABLE companies (
     state TEXT,
     country TEXT,
     parent_company_id INTEGER REFERENCES companies(company_id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    updated_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE contacts (
@@ -31,9 +31,9 @@ CREATE TABLE contacts (
     phone TEXT,
     title TEXT,
     company_id INTEGER REFERENCES companies(company_id) ON DELETE SET NULL,
-    is_primary INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    is_primary BOOLEAN NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    updated_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE deals (
@@ -44,12 +44,12 @@ CREATE TABLE deals (
     deal_stage_id INTEGER NOT NULL REFERENCES deal_stages(deal_stage_id),
     company_id INTEGER REFERENCES companies(company_id) ON DELETE SET NULL,
     contact_id INTEGER REFERENCES contacts(contact_id) ON DELETE SET NULL,
-    expected_close_date TEXT,
-    actual_close_date TEXT,
+    expected_close_date DATE,
+    actual_close_date DATE,
     probability REAL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    deleted_at TEXT
+    created_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    updated_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    deleted_at DATETIME
 );
 
 CREATE TABLE activities (
@@ -60,9 +60,9 @@ CREATE TABLE activities (
     contact_id INTEGER REFERENCES contacts(contact_id) ON DELETE SET NULL,
     deal_id INTEGER REFERENCES deals(deal_id) ON DELETE SET NULL,
     company_id INTEGER REFERENCES companies(company_id) ON DELETE SET NULL,
-    due_date TEXT,
-    completed_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    due_date DATE,
+    completed_at DATETIME,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE notes (
@@ -71,7 +71,7 @@ CREATE TABLE notes (
     entity_id INTEGER NOT NULL,
     content TEXT NOT NULL,
     created_by TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Invoices carry DECLARED SQL types (NVARCHAR(n), DECIMAL(p,s), DATETIME,

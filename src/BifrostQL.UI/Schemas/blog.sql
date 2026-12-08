@@ -4,7 +4,7 @@ CREATE TABLE authors (
     email TEXT NOT NULL UNIQUE,
     bio TEXT,
     avatar_url TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE categories (
@@ -24,9 +24,9 @@ CREATE TABLE posts (
     status TEXT NOT NULL DEFAULT 'draft',
     author_id INTEGER NOT NULL REFERENCES authors(author_id) ON DELETE CASCADE,
     category_id INTEGER REFERENCES categories(category_id) ON DELETE SET NULL,
-    published_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    published_at DATETIME,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    updated_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE tags (
@@ -49,5 +49,5 @@ CREATE TABLE comments (
     content TEXT NOT NULL,
     parent_comment_id INTEGER REFERENCES comments(comment_id) ON DELETE CASCADE,
     status TEXT NOT NULL DEFAULT 'pending',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );

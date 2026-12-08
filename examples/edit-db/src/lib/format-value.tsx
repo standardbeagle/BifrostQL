@@ -58,9 +58,19 @@ function baseType(column: Column): { param: string; db: string } {
 function isDateType({ param, db }: { param: string; db: string }): boolean {
     return param === 'date' || db === 'date';
 }
+/**
+ * A date-time column on any engine. PostgreSQL sends `timestamp` and
+ * `timestamptz` as GraphQL String and reports them as `timestamp without time
+ * zone` / `timestamp with time zone`, so the dbType decides; missing those
+ * spellings left the Postgres grid on raw `2025-01-01T07:00:00` while MySQL
+ * read `Jan 1, 2025, 7:00 AM` (R1-05). SQL Server's `timestamp` is a rowversion
+ * (binary, GraphQL String), never a date.
+ */
 function isDateTimeType({ param, db }: { param: string; db: string }): boolean {
     return param === 'datetime' || param === 'datetimeoffset'
-        || db.includes('datetime') || db === 'timestamp' || db === 'smalldatetime';
+        || db.includes('datetime') || db === 'smalldatetime' || db === 'timestamptz'
+        || db.startsWith('timestamp with') || db.startsWith('timestamp without')
+        || (db === 'timestamp' && param !== 'string');
 }
 /**
  * Resolve the effective format: an explicit override key wins, then the main

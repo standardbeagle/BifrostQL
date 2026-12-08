@@ -33,6 +33,7 @@ import {
 } from './table-theme';
 import type { ThemeName, DarkThemeName } from './table-theme';
 import type { DbSchemaProjection } from '@bifrostql/types';
+import { formatDateTimeTextForDisplay } from '../utils/number-display';
 
 /** Every action allowed and every default column readable and writable. */
 const FULL_ACCESS: DbSchemaProjection = {
@@ -782,10 +783,13 @@ describe('BifrostTable', () => {
       const onRowUpdate = vi.fn().mockResolvedValue(undefined);
       renderTable({ editable: true, onRowUpdate, columns: typedColumns });
 
-      // Act
-      const input = await editCell('2024-03-05T14:30:00Z');
+      // Act: the cell reads as a locale date and time at rest (R1-05) ...
+      const shown = formatDateTimeTextForDisplay('2024-03-05T14:30:00Z');
+      expect(shown).not.toBeNull();
+      expect(shown).not.toBe('2024-03-05T14:30:00Z');
+      const input = await editCell(shown!);
 
-      // Assert: the editor shows the raw value, not a locale date.
+      // Assert: ... and the editor shows the raw value, not the locale date.
       expect(input.value).toBe('2024-03-05T14:30:00Z');
       fireEvent.change(input, { target: { value: '2024-03-06T14:30:00Z' } });
       fireEvent.keyDown(input, { key: 'Enter' });

@@ -149,13 +149,43 @@ export function formatMeasureForDisplay(
 }
 
 /**
+ * An ISO 8601 date-time as the server sends every engine's date-time types
+ * (`2025-01-01T14:00:00`, `2025-01-01T14:00:00.123Z`, `...+02:00`): a date, a
+ * `T`, and at least hours and minutes. A bare date or any other text is not.
+ */
+const ISO_DATE_TIME =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+/**
+ * Display text for ISO 8601 date-time text, as edit-db's grid shows a
+ * date-time column (`Jan 1, 2025, 2:00 PM` in the reader's locale), or `null`
+ * when `value` is not date-time text. Text with no offset is local time, as
+ * the grid reads it.
+ */
+export function formatDateTimeTextForDisplay(value: unknown): string | null {
+  if (typeof value !== 'string' || !ISO_DATE_TIME.test(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : dateTimeFormat.format(date);
+}
+
+/**
  * A cell value whose column type is not known: decimal text with a fraction
  * (how the server sends `money` and `decimal`, padded to the scale) is
- * formatted as {@link formatNumberForDisplay} would; anything else, integers
- * included (they are often keys), is shown as it is.
+ * formatted as {@link formatNumberForDisplay} would, and ISO date-time text
+ * as {@link formatDateTimeTextForDisplay} would, so a report, pivot or
+ * dashboard row reads a timestamp as the grid does instead of raw
+ * `2025-01-01T14:00:00`; anything else, integers included (they are often
+ * keys), is shown as it is.
  */
 export function formatCellForDisplay(value: unknown): string {
   if (value === null || value === undefined) return '';
+  const dateTime = formatDateTimeTextForDisplay(value);
+  if (dateTime !== null) return dateTime;
   if (
     typeof value === 'string' &&
     DECIMAL_TEXT.test(value) &&

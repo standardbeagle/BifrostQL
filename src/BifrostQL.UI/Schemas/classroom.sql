@@ -6,8 +6,8 @@ CREATE TABLE instructors (
     department TEXT NOT NULL,
     title TEXT,
     bio TEXT,
-    hire_date TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    hire_date DATE NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE courses (
@@ -21,8 +21,8 @@ CREATE TABLE courses (
     semester TEXT NOT NULL,
     schedule TEXT,
     room TEXT,
-    is_active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    is_active BOOLEAN NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE students (
@@ -34,8 +34,8 @@ CREATE TABLE students (
     major TEXT NOT NULL,
     year TEXT NOT NULL,
     gpa REAL,
-    enrollment_date TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    enrollment_date DATE NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE enrollments (
@@ -44,8 +44,8 @@ CREATE TABLE enrollments (
     course_id INTEGER NOT NULL REFERENCES courses(course_id),
     status TEXT NOT NULL DEFAULT 'enrolled',
     grade TEXT,
-    enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),
-    completed_at TEXT,
+    enrolled_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    completed_at DATETIME,
     UNIQUE(student_id, course_id)
 );
 
@@ -56,9 +56,9 @@ CREATE TABLE assignments (
     description TEXT,
     type TEXT NOT NULL DEFAULT 'homework',
     points_possible INTEGER NOT NULL DEFAULT 100,
-    due_date TEXT,
-    is_published INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    due_date DATE,
+    is_published BOOLEAN NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE submissions (
@@ -69,7 +69,7 @@ CREATE TABLE submissions (
     score REAL,
     feedback TEXT,
     status TEXT NOT NULL DEFAULT 'submitted',
-    submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
-    graded_at TEXT,
+    submitted_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    graded_at DATETIME,
     UNIQUE(assignment_id, student_id)
 );

@@ -26,6 +26,16 @@ describe('resolveDisplayFormat', () => {
         expect(resolveDisplayFormat(col({ paramType: 'DateTimeOffset' }))).toBe('datetime');
     });
 
+    // R1-05: Postgres sends timestamp/timestamptz as String, so only the dbType
+    // says they are dates; the grid showed raw 2025-01-01T07:00:00.
+    it('infers datetime from every engine\'s timestamp spelling, never SQL Server rowversion', () => {
+        expect(resolveDisplayFormat(col({ paramType: 'String', dbType: 'timestamp without time zone' }))).toBe('datetime');
+        expect(resolveDisplayFormat(col({ paramType: 'String', dbType: 'timestamp with time zone' }))).toBe('datetime');
+        expect(resolveDisplayFormat(col({ paramType: 'String', dbType: 'timestamptz' }))).toBe('datetime');
+        expect(resolveDisplayFormat(col({ paramType: 'DateTime', dbType: 'timestamp' }))).toBe('datetime');
+        expect(resolveDisplayFormat(col({ paramType: 'String!', dbType: 'timestamp' }))).toBeNull();
+    });
+
     it('infers date from date types', () => {
         expect(resolveDisplayFormat(col({ paramType: 'Date' }))).toBe('date');
         expect(resolveDisplayFormat(col({ dbType: 'date' }))).toBe('date');

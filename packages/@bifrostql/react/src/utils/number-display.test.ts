@@ -73,6 +73,28 @@ describe('formatCellForDisplay', () => {
     expect(formatCellForDisplay('Dayton')).toBe('Dayton');
     expect(formatCellForDisplay(null)).toBe('');
   });
+
+  // R1-05: reports, pivots and dashboards showed raw ISO timestamps while the
+  // grid read the same value as a locale date and time.
+  it('formats ISO date-time text as the grid does, and leaves other text alone', () => {
+    const grid = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+    expect(formatCellForDisplay('2025-01-01T14:00:00')).toBe(
+      grid.format(new Date(2025, 0, 1, 14, 0, 0)),
+    );
+    expect(formatCellForDisplay('2025-01-01T14:00:00.000Z')).toBe(
+      grid.format(new Date(Date.UTC(2025, 0, 1, 14))),
+    );
+    expect(formatCellForDisplay('2025-01-01')).toBe('2025-01-01');
+    expect(formatCellForDisplay('2025-01-01T99:99:99')).toBe(
+      '2025-01-01T99:99:99',
+    );
+    expect(formatCellForDisplay('see 2025-01-01T14:00:00')).toBe(
+      'see 2025-01-01T14:00:00',
+    );
+  });
 });
 
 describe('exactNumericScale', () => {

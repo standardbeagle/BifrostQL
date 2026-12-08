@@ -13,7 +13,7 @@ CREATE TABLE customers (
     last_name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     phone TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE addresses (
@@ -24,7 +24,7 @@ CREATE TABLE addresses (
     state TEXT,
     zip TEXT NOT NULL,
     country TEXT NOT NULL DEFAULT 'US',
-    is_default INTEGER NOT NULL DEFAULT 0,
+    is_default BOOLEAN NOT NULL DEFAULT 0,
     type TEXT NOT NULL DEFAULT 'shipping'
 );
 
@@ -39,10 +39,10 @@ CREATE TABLE products (
     stock_quantity INTEGER NOT NULL DEFAULT 0,
     category_id INTEGER REFERENCES categories(category_id) ON DELETE SET NULL,
     image_url TEXT,
-    is_active INTEGER NOT NULL DEFAULT 1,
+    is_active BOOLEAN NOT NULL DEFAULT 1,
     weight REAL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    updated_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE orders (
@@ -56,8 +56,8 @@ CREATE TABLE orders (
     shipping_cost REAL NOT NULL DEFAULT 0,
     total REAL NOT NULL DEFAULT 0,
     notes TEXT,
-    ordered_at TEXT NOT NULL DEFAULT (datetime('now')),
-    shipped_at TEXT
+    ordered_at DATETIME NOT NULL DEFAULT (datetime('now')),
+    shipped_at DATETIME
 );
 
 CREATE TABLE order_items (
@@ -76,8 +76,8 @@ CREATE TABLE reviews (
     rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
     title TEXT,
     content TEXT,
-    is_verified INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    is_verified BOOLEAN NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );
 
 -- Search-to-purchase conversion facts. Denormalized ON PURPOSE: the chart and
@@ -91,5 +91,5 @@ CREATE TABLE search_conversions (
     searched_category TEXT NOT NULL,
     purchased_category TEXT,
     revenue REAL NOT NULL DEFAULT 0,
-    occurred_at TEXT NOT NULL DEFAULT (datetime('now'))
+    occurred_at DATETIME NOT NULL DEFAULT (datetime('now'))
 );

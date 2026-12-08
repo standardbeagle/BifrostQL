@@ -1230,3 +1230,46 @@ describe('DataEditDialog with the login grants', () => {
     await waitFor(() => expect(inserts()).toHaveLength(1));
   });
 });
+
+// R2-01: Products > Add > Create with the form empty printed "name is
+// required." twice under Name (the blur and submit validators each keep an
+// error), naming the column rather than the label the field shows.
+describe('DataEditDialog required-field message', () => {
+  const column = (name: string, label: string, over: Record<string, unknown> = {}) => ({
+    dbName: name, graphQlName: name, name, label,
+    paramType: 'String!', dbType: 'nvarchar(40)',
+    isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {},
+    required: true,
+    ...over,
+  });
+
+  it('shows one labelled message per field after Create on the empty form', async () => {
+    const table = {
+      name: 'products', graphQlName: 'products', dbName: 'products', label: 'Product', labelColumn: 'name',
+      primaryKeys: ['id'], singleJoins: [], multiJoins: [],
+      columns: [column('id', 'Id', { paramType: 'Int!', dbType: 'int', isPrimaryKey: true, isIdentity: true, required: false }),
+        column('name', 'Name'), column('sku', 'Stock code')],
+    };
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    fetcherQuery.mockReset();
+    fetcherQuery.mockResolvedValue({ products: 1 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="products" editId="" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+    const name = await waitFor(() => document.getElementById('name')!);
+    // The repro: Create on the empty form. A submit runs the blur validator
+    // too, and each keeps its own entry in the field's errorMap.
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    const sku = document.getElementById('sku')!;
+    await waitFor(() => expect(sku).toHaveAttribute('aria-invalid', 'true'));
+
+    const nameErrors = document.getElementById(name.getAttribute('aria-describedby')!)!;
+    expect([...nameErrors.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Name is required.']);
+    expect(document.getElementById(sku.getAttribute('aria-describedby')!)!.textContent).toBe('Stock code is required.');
+    expect(document.body.textContent).not.toContain('name is required.');
+  });
+});

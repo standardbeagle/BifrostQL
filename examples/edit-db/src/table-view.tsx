@@ -18,7 +18,7 @@ import { ConfirmDialog } from './components/confirm-dialog';
 import { isUnchangedCellValue } from './lib/cell-commit';
 import { BulkEditDialog } from './components/bulk-edit-dialog';
 import { blankMeansNull, buildStagedUpdatePayloads, isFieldRequired, offersExplicitNull } from './lib/mutation-payload';
-import { validateFieldValue } from './lib/field-validation';
+import { labelFieldMessage, validateFieldValue } from './lib/field-validation';
 import { ContentPanel, type ContentPanelTarget } from './components/content-panel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -478,7 +478,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         if (!column) return undefined;
         const original = rowsRef.current.find((r) => rowIdOf(r, table, -1) === rowId);
         if (original !== undefined && isUnchangedCellValue(original[columnId], value)) return undefined;
-        return validateFieldValue(column, value, isFieldRequired(column, false));
+        const message = validateFieldValue(column, value, isFieldRequired(column, false));
+        return message && labelFieldMessage(column.name, column.label, message);
     }, [table]);
 
     const handleCellCommit = useCallback((rowId: string, columnId: string, committed: unknown) => {

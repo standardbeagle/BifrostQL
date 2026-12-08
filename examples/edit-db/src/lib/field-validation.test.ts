@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { validateRow } from '@bifrostql/react';
-import { validateFieldValue, validateRowValues, columnRules } from './field-validation';
+import { validateFieldValue, validateRowValues, columnRules, labelFieldMessage, fieldDisplayMessages } from './field-validation';
 import type { Column } from '../types/schema';
 
 function col(overrides: Partial<Column>): Column {
@@ -129,5 +129,18 @@ describe('validateRowValues', () => {
     it('returns empty for a clean payload', () => {
         const columns = [col({ name: 'qty', label: 'Qty', paramType: 'Int', dbType: 'int' })];
         expect(validateRowValues(columns, { qty: 7 })).toEqual([]);
+    });
+});
+
+describe('labelFieldMessage / fieldDisplayMessages (R2-01)', () => {
+    it('names the field by its label, only at the start of the sentence', () => {
+        expect(labelFieldMessage('unit_price', 'Unit price', 'unit_price must be at least 0.')).toBe('Unit price must be at least 0.');
+        expect(labelFieldMessage('name', 'Name', 'A record with this name already exists.')).toBe('A record with this name already exists.');
+        expect(labelFieldMessage('name', 'Name', 'names is invalid.')).toBe('names is invalid.');
+    });
+
+    it('shows each message once', () => {
+        expect(fieldDisplayMessages('name', 'Name', ['name is required.', 'name is required.', undefined]))
+            .toEqual(['Name is required.']);
     });
 });

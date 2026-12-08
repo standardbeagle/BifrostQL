@@ -71,6 +71,32 @@ export function validateFieldValue(
 }
 
 /**
+ * A field refusal as a form shows it: the server's sentence names the field by
+ * its GraphQL name (`name is required.`), but the form shows the field's label
+ * just above, so a leading name becomes the label (`Name is required.`). A
+ * message that does not start with the name (a pattern's own message, a
+ * duplicate-key sentence) is shown as it is.
+ */
+export function labelFieldMessage(name: string, label: string, message: string): string {
+    if (!label || label === name || !message.startsWith(`${name} `)) return message;
+    return `${label}${message.slice(name.length)}`;
+}
+
+/**
+ * The messages a field shows, once each, labelled. TanStack Form keeps one
+ * error per validation event (blur, submit, server), and the same rule
+ * failing on blur and again on submit would otherwise print twice.
+ */
+export function fieldDisplayMessages(name: string, label: string, errors: readonly unknown[]): string[] {
+    const seen = new Set<string>();
+    for (const error of errors) {
+        if (error === undefined || error === null || error === '') continue;
+        seen.add(labelFieldMessage(name, label, String(error)));
+    }
+    return [...seen];
+}
+
+/**
  * Validates every value PRESENT in a mutation payload against its column's
  * schema rules — the pre-send gate the mutation hooks run so EVERY write path
  * (forms, programmatic callers, future surfaces) is checked, not only fields a

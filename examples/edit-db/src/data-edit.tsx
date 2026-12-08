@@ -10,7 +10,7 @@ import { useFetcher } from "./common/fetcher";
 import { useEditorQueryKey } from './lib/query-keys';
 import { useTableMutation } from "./hooks/useTableMutation";
 import { parsePkRoute, buildPkEqFilter, encodeRouteParts, pkColumnsOf } from "./lib/row-id";
-import { validateFieldValue } from "./lib/field-validation";
+import { fieldDisplayMessages, validateFieldValue } from "./lib/field-validation";
 import { tableWriteAccess } from "./lib/table-access";
 import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
@@ -761,7 +761,7 @@ function EditField({ column, join, fkRole, form, schema, isInsert = false }: Edi
                     {isNumeric && (column.min !== undefined || column.max !== undefined) && (
                         <RangeHint min={column.min} max={column.max} step={column.step} />
                     )}
-                    <FieldErrors errors={field.state.meta.errors} id={errorId} />
+                    <FieldErrors column={column} errors={field.state.meta.errors} id={errorId} />
                 </div>
                 );
             }}
@@ -827,7 +827,7 @@ function EnumField({ column, form, isRequired }: EnumFieldProps) {
                             ))}
                         </SelectContent>
                     </Select>
-                    <FieldErrors errors={field.state.meta.errors} id={errorId} />
+                    <FieldErrors column={column} errors={field.state.meta.errors} id={errorId} />
                 </div>
                 );
             }}
@@ -957,7 +957,7 @@ function ContentField({ column, form, isInsert = false }: { column: Column; form
                         required={isRequired}
                         invalid={hasError}
                     />
-                    <FieldErrors errors={field.state.meta.errors} id={errorId} />
+                    <FieldErrors column={column} errors={field.state.meta.errors} id={errorId} />
                 </div>
                 );
             }}
@@ -1073,7 +1073,7 @@ function FkSelectShell({
                     Failed to load {column.label} options: {String((loadError as Error)?.message ?? loadError)}
                 </p>
             )}
-            <FieldErrors errors={field.state.meta.errors} id={errorId} />
+            <FieldErrors column={column} errors={field.state.meta.errors} id={errorId} />
         </div>
     );
 }
@@ -1264,13 +1264,14 @@ function CompositeParentField({ column, join, form, schema, isRequired }: Compos
     );
 }
 
-function FieldErrors({ errors, id }: { errors: unknown[]; id?: string }) {
-    if (errors.length === 0) return null;
+function FieldErrors({ column, errors, id }: { column: Column; errors: unknown[]; id?: string }) {
+    const messages = fieldDisplayMessages(column.name, column.label, errors);
+    if (messages.length === 0) return null;
     return (
         <div id={id} role="alert">
-            {errors.map((error, i) => (
-                <p key={i} className="text-xs text-destructive">
-                    {String(error)}
+            {messages.map((message) => (
+                <p key={message} className="text-xs text-destructive">
+                    {message}
                 </p>
             ))}
         </div>

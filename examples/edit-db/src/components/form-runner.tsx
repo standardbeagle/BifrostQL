@@ -33,7 +33,7 @@ import {
   type PkFilter,
 } from '../lib/row-id';
 import { assertGraphQlName, buildSingleRowQuery } from '../lib/query-builder';
-import { validateFieldValue } from '../lib/field-validation';
+import { labelFieldMessage, validateFieldValue } from '../lib/field-validation';
 import { dbSuppliesInsertValue, isFieldRequired } from '../lib/mutation-payload';
 import { isDateColumn, toDateInputValue } from '../lib/date-input';
 import { isExactScalar, isIntegerScalar } from '../lib/scalar-types';
@@ -573,7 +573,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
                     {required && <span className={classes.req}> *</span>}
                   </span>
                   {renderControl(b, value, editable, required, setField, schema, dbDefault)}
-                  {err && <span role="alert" className={classes.fieldError}>{err}</span>}
+                  {err && <span role="alert" className={classes.fieldError}>{labelFieldMessage(b.column.name, b.field.label, err)}</span>}
                 </label>
               );
             })}

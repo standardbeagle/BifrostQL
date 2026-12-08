@@ -1,8 +1,31 @@
 .erd-pane { display:flex; flex:1; min-height:0; flex-direction:column; }
-.erd-toolbar { display:flex; gap:12px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--void-border); }
-.erd-toolbar label { display:flex; gap:4px; align-items:center; font-size:13px; }
-.erd-toolbar select,.erd-toolbar input { max-width:180px; }
+/* The pane's shared controls (.bifrost-controls, .bifrost-btn in app.css): the
+   select, the N-hop box and Export PNG were native controls, the number input
+   with no visible box (R2-14). */
+.erd-toolbar { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--void-border); }
+.erd-toolbar label { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--text-secondary); }
+.erd-toolbar select { max-width:220px; }
+.erd-toolbar input[type=number] { width:4.5rem; }
+.erd-toolbar .bifrost-btn { margin-left:auto; }
 .erd-canvas { flex:1; min-height:400px; }
+/* React Flow's own palette is a neutral #141414 canvas, #2b2b2b controls and
+   a white or near-black minimap: in the dark theme the canvas read as a
+   different app under the navy shell (R2-14). Its variables take the theme's
+   tokens, so the canvas, controls, minimap and edges follow both themes. */
+.erd-canvas {
+  --xy-background-color: var(--void);
+  --xy-background-pattern-dots-color: var(--void-border-hover);
+  --xy-edge-stroke: var(--text-muted);
+  --xy-edge-stroke-selected: var(--text-primary);
+  --xy-controls-button-background-color: var(--void-surface);
+  --xy-controls-button-background-color-hover: var(--void-elevated);
+  --xy-controls-button-color: var(--text-primary);
+  --xy-controls-button-color-hover: var(--text-bright);
+  --xy-controls-button-border-color: var(--void-border);
+  --xy-minimap-background-color: var(--void-surface);
+  --xy-minimap-node-background-color: var(--void-elevated);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--void) 60%, transparent);
+}
 /* Theme tokens, not a white card: #fff nodes on the dark canvas glared
    (UI-038), and the tokens follow the light theme too. Both buttons are reset to blocks, one under the
    other: as inline default buttons "Columns" ran into the key text. */

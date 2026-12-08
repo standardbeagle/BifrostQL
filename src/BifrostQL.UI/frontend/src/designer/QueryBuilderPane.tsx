@@ -438,7 +438,7 @@ export function QueryBuilderPane({
             onRemoveTable={(ref) => setState((s) => removeTable(s, ref))}
           />
           {ambiguous.length > 0 && (
-            <div style={styles.ambiguous} role="alert">
+            <div style={styles.ambiguous} className="bifrost-controls" role="alert">
               <span>Multiple join paths — pick one:</span>
               {ambiguous.map((j, i) => (
                 <button
@@ -456,7 +456,7 @@ export function QueryBuilderPane({
             </div>
           )}
           {m2mPlans.length > 0 && (
-            <div style={styles.ambiguous} role="alert">
+            <div style={styles.ambiguous} className="bifrost-controls" role="alert">
               <span>Many-to-many — join through the junction table:</span>
               {m2mPlans.map((plan, i) => (
                 <button
@@ -489,7 +489,7 @@ export function QueryBuilderPane({
         </div>
       </div>
 
-      <div style={styles.toolbar}>
+      <div style={styles.toolbar} className="bifrost-qbe-toolbar">
         <span style={styles.name}>
           {active ? active.name : "Untitled query"}
           {dirty && (
@@ -503,7 +503,7 @@ export function QueryBuilderPane({
           onClick={() => void onSave()}
           disabled={degraded || empty || (!dirty && active !== null)}
           title={degraded ? DEGRADED_SAVE_HINT : undefined}
-          style={styles.btn}
+          className="bifrost-btn"
         >
           Save
         </button>
@@ -512,17 +512,17 @@ export function QueryBuilderPane({
           onClick={() => void onSaveAs()}
           disabled={degraded || empty}
           title={degraded ? DEGRADED_SAVE_HINT : undefined}
-          style={styles.btn}
+          className="bifrost-btn"
         >
           Save as…
         </button>
-        <button type="button" onClick={() => void onRename()} disabled={!active} style={styles.btn}>Rename</button>
-        <button type="button" onClick={() => void onDelete()} disabled={!active} style={styles.btn}>Delete</button>
+        <button type="button" onClick={() => void onRename()} disabled={!active} className="bifrost-btn">Rename</button>
+        <button type="button" onClick={() => void onDelete()} disabled={!active} className="bifrost-btn">Delete</button>
 
         <span style={styles.spacer} />
 
-        <label style={styles.status}>
-          Row limit{" "}
+        <label style={styles.limitLabel}>
+          Row limit
           <input
             type="number"
             min={1}
@@ -533,11 +533,11 @@ export function QueryBuilderPane({
               const text = e.target.value;
               setState((s) => setRowLimit(s, text));
             }}
-            style={styles.limit}
+            className="bifrost-control bifrost-qbe-limit"
           />
         </label>
-        <button type="button" onClick={() => void onViewSql()} disabled={degraded} style={styles.btn}>View SQL</button>
-        <button type="button" onClick={() => void onRun()} disabled={running || degraded} style={styles.runBtn}>
+        <button type="button" onClick={() => void onViewSql()} disabled={degraded} className="bifrost-btn">View SQL</button>
+        <button type="button" onClick={() => void onRun()} disabled={running || degraded} className="bifrost-btn bifrost-btn--primary">
           {running ? "Running…" : "Run"}
         </button>
         <button
@@ -560,7 +560,7 @@ export function QueryBuilderPane({
           }}
           disabled={!result || stale || state.tables.length !== 1 || state.joins.length !== 0}
           title={state.tables.length === 1 && state.joins.length === 0 ? "Visualize this result as a server aggregate chart" : "Charts require one source table and no joins"}
-          style={styles.btn}
+          className="bifrost-btn"
         >
           Visualize
         </button>
@@ -603,17 +603,15 @@ const styles: Record<string, React.CSSProperties> = {
   canvasCol: { display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflow: "auto" },
   ambiguous: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "6px 12px", background: "var(--status-warning-surface)", borderTop: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
   drift: { display: "flex", flexDirection: "column", gap: 4, padding: "8px 12px", background: "var(--status-warning-surface)", borderBottom: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
-  toolbar: { display: "flex", alignItems: "center", gap: 8, padding: "8px 12px" },
+  toolbar: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "8px 12px" },
   name: { fontSize: 13, fontWeight: 600, marginRight: 4 },
   dirty: { color: "var(--status-warning-text)", marginLeft: 4, fontSize: 16, lineHeight: 1 },
   stale: { padding: "6px 12px", background: "var(--status-warning-surface)", borderTop: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
   output: { display: "flex", flexDirection: "column", minHeight: 0 },
   staleOutput: { opacity: 0.45 },
   spacer: { flex: 1 },
-  btn: { border: "1px solid currentColor", background: "transparent", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
-  runBtn: { background: "var(--accent-action-fill)", color: "var(--text-on-fill)", border: "none", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
   status: { fontSize: 12, color: "var(--ui-muted-foreground)" },
-  limit: { width: 88, font: "inherit", padding: "4px 6px" },
+  limitLabel: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" },
   sql: { margin: "0 12px 12px", padding: 12, background: "var(--ui-secondary)", color: "var(--ui-foreground)", border: "1px solid var(--ui-border)", borderRadius: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", overflow: "auto" },
   error: { color: "var(--status-danger-text)", background: "var(--status-danger-surface)", border: "1px solid var(--status-danger-border)", borderRadius: 6, padding: 12, margin: "0 12px 12px", fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap" },
   unavailable: { padding: 24, color: "var(--ui-muted-foreground)" },

@@ -97,7 +97,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     const parsed = chart && openChart(chart);
     if (parsed) { setDefinition(parsed); setChartName(chart.name); setActiveChart(chart); setStatus(null); }
   };
-  return <section className="bifrost-chart-pane" aria-label="Chart panel">
+  return <section className="bifrost-chart-pane bifrost-controls" aria-label="Chart panel">
     {dialogs}
     <header><h2>Chart</h2><label>Table <select aria-label="Chart table" value={definition.source.table} onChange={(e) => update({ source: { kind: "table", table: e.target.value }, dimensions: [], measures: [{ op: "count" }] })}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{table.label}</option>)}</select></label>
       <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [e.target.value, ...columns.slice(1)] : [] })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>
@@ -122,7 +122,7 @@ function isEmptyChartData(data: ChartData): boolean {
 }
 
 function MeasureEditor({ index, measure, columns, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: PaneColumn[]; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
-  return <label>Measure {index + 1} <select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</label>;
+  return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</fieldset>;
 }
 
 // Recharts draws sankey node RECTANGLES only; the label is the custom shape's

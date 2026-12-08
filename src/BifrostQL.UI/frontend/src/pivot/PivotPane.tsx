@@ -120,7 +120,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
   const exportMatrix = async () => { if (!result) return; try { downloadTextFile(await buildPivotCsv(result), filenameFor("pivot", "csv"), mimeFor("csv")); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const sourceKind = definition.source.kind;
   const visibleError = error ?? resolved.error;
-  return <section className="bifrost-pivot-pane" aria-label="Pivot panel">
+  return <section className="bifrost-pivot-pane bifrost-controls" aria-label="Pivot panel">
     {dialogs}
     <header><h2>Pivot</h2><label>Table <select aria-label="Pivot table" value={active?.source.table ?? definition.source.table} onChange={(event) => chooseTable(event.target.value)}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{table.label}</option>)}</select></label>
       <label>Source <select aria-label="Pivot source kind" value={sourceKind} onChange={(event) => update({ source: { ...definition.source, kind: event.target.value as "table" | "saved-query" } })}><option value="table">Table</option><option value="saved-query">Saved query</option></select></label>
@@ -144,11 +144,11 @@ function RowsWell({ fields, values, onAdd, onRemove }: { fields: Table["columns"
 }
 
 function FieldWell({ label, fields, value, onChange }: { label: string; fields: Table["columns"]; value: string; onChange: (field: string) => void }) {
-  return <label onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onChange(event.dataTransfer.getData("text/plain")); }}>{label}<select aria-label={`Pivot ${label.toLowerCase()}`} value={value} onChange={(event) => onChange(event.target.value)}><option value="">Choose a column</option>{fields.map((field) => <option key={field.graphQlName} value={field.graphQlName}>{field.label}</option>)}</select></label>;
+  return <label onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onChange(event.dataTransfer.getData("text/plain")); }}><span>{label}</span><select aria-label={`Pivot ${label.toLowerCase()}`} value={value} onChange={(event) => onChange(event.target.value)}><option value="">Choose a column</option>{fields.map((field) => <option key={field.graphQlName} value={field.graphQlName}>{field.label}</option>)}</select></label>;
 }
 
 function ValueWell({ fields, value, aggregate, onColumn, onAggregate }: { fields: Table["columns"]; value: string; aggregate: PivotAggregate; onColumn: (value: string) => void; onAggregate: (value: PivotAggregate) => void }) {
-  return <label onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onColumn(event.dataTransfer.getData("text/plain")); }}>Values <select aria-label="Pivot value column" value={value} onChange={(event) => onColumn(event.target.value)}><option value="">Choose a column</option>{fields.map((field) => <option key={field.graphQlName} value={field.graphQlName}>{field.label}</option>)}</select><select aria-label="Pivot aggregate" value={aggregate} onChange={(event) => onAggregate(event.target.value as PivotAggregate)}>{(["count", "sum", "avg", "min", "max"] as const).map((op) => <option key={op} value={op}>{aggregateOpName(op)}</option>)}</select></label>;
+  return <fieldset className="bifrost-field-group" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onColumn(event.dataTransfer.getData("text/plain")); }}><legend>Values</legend><select aria-label="Pivot value column" value={value} onChange={(event) => onColumn(event.target.value)}><option value="">Choose a column</option>{fields.map((field) => <option key={field.graphQlName} value={field.graphQlName}>{field.label}</option>)}</select><select aria-label="Pivot aggregate" value={aggregate} onChange={(event) => onAggregate(event.target.value as PivotAggregate)}>{(["count", "sum", "avg", "min", "max"] as const).map((op) => <option key={op} value={op}>{aggregateOpName(op)}</option>)}</select></fieldset>;
 }
 
 export function PivotGrid({ result, measure = null, label = (column) => column }: { result: PivotPayload; measure?: MeasureColumn | null; label?: (column: string) => string }) {

@@ -70,6 +70,7 @@ export function CriteriaGrid({
             {cols.map((c, i) => (
               <td key={i} style={styles.cell}>
                 <select
+                  className="bifrost-control bifrost-control--compact"
                   value={c.sort}
                   onChange={(e) => onSetSort(c.tableRef, c.column, e.target.value as VisualSort)}
                   aria-label={`Sort ${c.column}`}
@@ -123,6 +124,7 @@ function CriterionCell({
     <td style={styles.cell}>
       <div style={styles.criterion}>
         <select
+          className="bifrost-control bifrost-control--compact"
           value={operator}
           onChange={(e) => {
             const next = e.target.value as VisualFilterOperator;
@@ -134,6 +136,7 @@ function CriterionCell({
           {OPERATORS.map((op) => <option key={op} value={op}>{OPERATOR_LABELS[op]}</option>)}
         </select>
         <input
+          className="bifrost-control bifrost-control--compact"
           style={styles.value}
           value={valueText}
           placeholder={operator === "_null" ? "(null)" : operator === "_in" || operator === "_between" ? "a, b" : "value"}

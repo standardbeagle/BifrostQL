@@ -48,14 +48,29 @@ describe('secondary pane controls share one look', () => {
     },
   );
 
+  // R2-14: the shared look is one rule set the panes opt into, not a copy per
+  // pane: a bare button or field inside .bifrost-controls takes the
+  // .bifrost-btn / .bifrost-control look.
   it.each([
-    '.bifrost-chart-pane :is(input, select, button)',
-    '.bifrost-pivot-pane :is(input, select, button)',
-    '.bifrost-dashboard-toolbar :is(input, select, button)',
-  ])('%s inherits the app font and takes the shared control colours', (controls) => {
+    '.bifrost-btn',
+    '.bifrost-controls button:not([class])',
+    '.bifrost-control',
+    '.bifrost-controls :is(select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=hidden])):not([class])',
+  ])('%s inherits the app font at 13px and takes the shared control colours', (controls) => {
     const rule = declarationsFor(controls);
     expect(rule.get('font')).toBe('inherit');
+    expect(rule.get('font-size')).toBe('13px');
     expect(rule.get('background')).toBe('var(--void-surface)');
     expect(rule.get('border')).toBe('1px solid var(--void-border)');
+  });
+
+  it('puts every secondary pane that renders bare controls in a .bifrost-controls region', () => {
+    const sources = import.meta.glob(['./charts/ChartPane.tsx', './pivot/PivotPane.tsx', './dashboards/DashboardPane.tsx', './erd/ErdPane.tsx', './designer/JoinEditor.tsx'], { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
+    expect(Object.keys(sources)).toHaveLength(5);
+    for (const [file, source] of Object.entries(sources)) expect(source, file).toMatch(/className="[^"]*\bbifrost-controls\b/);
+  });
+
+  it('sets the panes\' text at the grid\'s 13px', () => {
+    expect(declarationsFor('.bifrost-pane').get('font-size')).toBe('13px');
   });
 });

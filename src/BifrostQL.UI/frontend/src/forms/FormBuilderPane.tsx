@@ -238,7 +238,7 @@ export function FormBuilderPane({
         <label style={styles.toolLabel}>
           Table
           <select
-            style={styles.select}
+            className="bifrost-control"
             value={def?.table ?? ""}
             onChange={(e) => onPickTable(e.target.value)}
           >
@@ -253,7 +253,7 @@ export function FormBuilderPane({
           <label style={styles.toolLabel}>
             Saved
             <select
-              style={styles.select}
+              className="bifrost-control"
               value={activeId ?? ""}
               onChange={(e) => e.target.value && onLoad(e.target.value)}
             >
@@ -266,9 +266,9 @@ export function FormBuilderPane({
         )}
 
         <div style={styles.spacer} />
-        {def && <button type="button" style={styles.btn} onClick={() => void onSave()}>Save</button>}
-        {def && fetcher && <button type="button" style={styles.btn} onClick={() => void onRun(def)}>Run form</button>}
-        {activeId && <button type="button" style={styles.btn} onClick={() => void onDelete()}>Delete</button>}
+        {def && <button type="button" className="bifrost-btn" onClick={() => void onSave()}>Save</button>}
+        {def && fetcher && <button type="button" className="bifrost-btn" onClick={() => void onRun(def)}>Run form</button>}
+        {activeId && <button type="button" className="bifrost-btn" onClick={() => void onDelete()}>Delete</button>}
         {status && (
           <span
             style={status.error ? styles.statusError : styles.status}
@@ -490,7 +490,6 @@ const styles: Record<string, React.CSSProperties> = {
   checkbox: { width: 16, height: 16 },
   input: { padding: "4px 6px", border: "1px solid var(--ui-border)", borderRadius: 6, font: "inherit", fontSize: 13 },
   select: { padding: "4px 6px", border: "1px solid var(--ui-border)", borderRadius: 6, font: "inherit", fontSize: 13, background: "var(--ui-background)", color: "inherit" },
-  btn: { border: "1px solid currentColor", background: "transparent", borderRadius: 6, padding: "6px 14px", cursor: "pointer", font: "inherit" },
   iconBtn: { border: "1px solid var(--ui-border)", background: "transparent", borderRadius: 4, padding: "0 6px", cursor: "pointer", font: "inherit", marginRight: 2 },
   status: { fontSize: 12, color: "var(--status-success-text)" },
   statusError: { fontSize: 12, color: "var(--status-danger-text)" },

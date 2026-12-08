@@ -235,8 +235,13 @@
 @layer app-shell {
   /* Shared pane controls: one button, toolbar, sidebar and message set for every
      secondary pane (reports, charts, pivot, dashboards, ERD, form builder), so
-     they read as one app with the grid instead of bare native controls (UI-074). */
-  .bifrost-btn {
+     they read as one app with the grid instead of bare native controls (UI-074).
+     A region that renders bare elements opts in with .bifrost-controls: its
+     unclassed, unstyled <button>s take the .bifrost-btn look and its
+     unclassed <select>/<input>s the .bifrost-control look (R2-14: the query
+     builder's own inline button style rendered 16 px, the ERD toolbar's
+     controls were native, the N-hop input had no box). */
+  .bifrost-btn, .bifrost-controls button:not([class]) {
     font: inherit;
     font-size: 13px;
     line-height: 1.2;
@@ -248,9 +253,9 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .bifrost-btn:hover:not(:disabled) { border-color: var(--void-border-hover); background: var(--void-elevated); }
-  .bifrost-btn:disabled { opacity: .5; cursor: default; }
-  .bifrost-btn:focus-visible, .bifrost-pane-sidebar__item:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
+  :is(.bifrost-btn, .bifrost-controls button:not([class])):hover:not(:disabled) { border-color: var(--void-border-hover); background: var(--void-elevated); }
+  :is(.bifrost-btn, .bifrost-controls button:not([class])):disabled { opacity: .5; cursor: default; }
+  :is(.bifrost-btn, .bifrost-control, .bifrost-controls :is(button, select, input):not([class])):focus-visible, .bifrost-pane-sidebar__item:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
   /* The -fill tokens, not --accent-action: white text on #2563eb is 5.2:1 (on #3b82f6, 3.7:1). */
   .bifrost-btn--primary { background: var(--accent-action-fill); border-color: var(--accent-action-fill); color: var(--text-on-fill); }
   .bifrost-btn--primary:hover:not(:disabled) { background: var(--accent-action-fill-hover); border-color: var(--accent-action-fill-hover); }
@@ -258,7 +263,9 @@
   .bifrost-pane-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem .75rem; margin-bottom: .75rem; }
   .bifrost-pane-toolbar label { display: grid; gap: .25rem; font-size: 12px; color: var(--text-secondary); }
   .bifrost-pane-toolbar input:not([type=checkbox]), .bifrost-pane-toolbar select,
-  .bifrost-pane-form input:not([type=checkbox]), .bifrost-pane-form select {
+  .bifrost-pane-form input:not([type=checkbox]), .bifrost-pane-form select,
+  .bifrost-control,
+  .bifrost-controls :is(select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=hidden])):not([class]) {
     font: inherit;
     font-size: 13px;
     color: var(--text-primary);
@@ -268,6 +275,8 @@
     padding: 5px 8px;
     min-height: 2rem;
   }
+  /* A control inside a dense grid (the query builder's criteria). */
+  .bifrost-control.bifrost-control--compact { min-height: 1.75rem; padding: 2px 6px; font-size: 12px; }
   .bifrost-pane-toolbar label.bifrost-check, .bifrost-check { display: inline-flex; align-items: center; gap: .35rem; font-size: 13px; color: var(--text-primary); }
   .bifrost-pane-sidebar { width: 13rem; flex: 0 0 auto; padding: .75rem; border-right: 1px solid var(--void-border); display: flex; flex-direction: column; gap: .25rem; overflow: auto; }
   .bifrost-pane-sidebar h2 { margin: 0 0 .5rem; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
@@ -283,8 +292,10 @@
   .bifrost-reports-pane__main { flex: 1; min-width: 0; padding: 1rem; overflow: auto; }
   .bifrost-report-editor__columns { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 0 0 .75rem; padding: .5rem .75rem .75rem; border: 1px solid var(--void-border); border-radius: 6px; }
   .bifrost-report-editor__columns legend { padding: 0 .25rem; font-size: 12px; color: var(--text-secondary); }
-  /* The <main> around every editor pane except the data editor (App.tsx). */
-  .bifrost-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+  /* The <main> around every editor pane except the data editor (App.tsx).
+     Text in it is the grid's size: the panes' bare text, hints, tables and
+     legends inherited the browser's 16 px beside the grid's 13 px (R2-14). */
+  .bifrost-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-size: 13px; line-height: 1.45; }
   .bifrost-pane:focus:not(:focus-visible) { outline: none; }
   .bifrost-report table { width: 100%; border-collapse: collapse; }
   .bifrost-report th, .bifrost-report td { padding: .45rem; text-align: left; border-bottom: 1px solid var(--void-border); }
@@ -293,36 +304,30 @@
   .bifrost-report__page-fields { display: flex; align-items: center; gap: .75rem; }
   .bifrost-report__page-fields h2 { margin: 0; }
   .bifrost-report__page-footer { display: flex; justify-content: space-between; gap: .75rem; padding-top: .75rem; }
-  .bifrost-chart-pane { padding: 1rem; overflow: auto; color: var(--ui-foreground); }
+  .bifrost-chart-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
   .bifrost-chart-preview { height: 320px; min-width: 18rem; background: var(--ui-card); border: 1px solid var(--ui-border); border-radius: var(--radius); padding: .5rem; }
-  .bifrost-pivot-pane { padding: 1rem; overflow: auto; color: var(--ui-foreground); }
-  /* Charts, pivot and dashboards render bare <label>/<select>/<button>. One set
-     of rules gives them the shared pane-control look (.bifrost-btn,
-     .bifrost-pane-toolbar above): every row is a wrapping flex row with a gap
-     (the chart's Save/New/Open row had none, so its buttons touched), and every
-     control inherits the app font (buttons fell back to the browser's own, a
-     size larger than the selects beside them) (UI-074, UI-044). */
+  .bifrost-pivot-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
+  /* Rows of controls: every row is a wrapping flex row with a gap, controls
+     sit on one baseline at the foot of their labels (a labelled select beside
+     an unlabelled button no longer floats above it), and labels are the
+     toolbar's 12 px caption over the control (UI-074, UI-044, R2-14). */
   .bifrost-chart-pane header, .bifrost-chart-save, .bifrost-chart-measures,
   .bifrost-pivot-pane header, .bifrost-pivot-wells, .bifrost-pivot-save,
   .bifrost-dashboard-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem .75rem; margin-bottom: .75rem; }
-  .bifrost-chart-pane header h2, .bifrost-pivot-pane header h2 { margin: 0 .5rem 0 0; align-self: center; font-size: 15px; font-weight: 600; }
+  .bifrost-chart-pane header h2, .bifrost-pivot-pane header h2 { margin: 0 .5rem 0 0; align-self: center; font-size: 15px; font-weight: 600; color: var(--text-bright); }
   .bifrost-chart-pane label, .bifrost-pivot-pane label, .bifrost-dashboard-toolbar label { display: grid; gap: .25rem; font-size: 12px; color: var(--text-secondary); }
-  .bifrost-chart-pane :is(input, select, button), .bifrost-pivot-pane :is(input, select, button),
-  .bifrost-dashboard-toolbar :is(input, select, button), .bifrost-dashboard-list button,
-  .bifrost-dashboard-tile__controls :is(select, button), .bifrost-dashboard-tile__body > button {
-    font: inherit;
-    font-size: 13px;
-    line-height: 1.2;
-    color: var(--text-primary);
-    background: var(--void-surface);
-    border: 1px solid var(--void-border);
-    border-radius: 6px;
-    padding: 6px 10px;
-    min-height: 2rem;
-  }
-  .bifrost-chart-pane button, .bifrost-pivot-pane button, .bifrost-dashboard-toolbar button, .bifrost-dashboard-list button, .bifrost-dashboard-tile button { cursor: pointer; white-space: nowrap; }
-  :is(.bifrost-chart-pane, .bifrost-pivot-pane, .bifrost-dashboard-toolbar, .bifrost-dashboard-list, .bifrost-dashboard-tile) button:hover:not(:disabled) { border-color: var(--void-border-hover); background: var(--void-elevated); }
-  :is(.bifrost-chart-pane, .bifrost-pivot-pane, .bifrost-dashboard-toolbar, .bifrost-dashboard-list, .bifrost-dashboard-tile) :is(input, select, button):focus-visible { outline: 2px solid var(--accent-action); outline-offset: 1px; }
+  /* A measure, the pivot's rows and its value: one captioned group of controls in a row. */
+  .bifrost-field-group, .bifrost-pivot-wells fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+  .bifrost-field-group > legend, .bifrost-pivot-wells legend { float: left; width: 100%; padding: 0; margin: 0 0 .25rem; font-size: 12px; color: var(--text-secondary); }
+  .bifrost-pivot-wells ul { display: flex; flex-wrap: wrap; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+  .bifrost-pivot-wells li { display: inline-flex; align-items: center; gap: .35rem; padding: 2px 2px 2px 8px; border: 1px solid var(--void-border); border-radius: 999px; background: var(--void-highlight); color: var(--text-primary); }
+  .bifrost-pivot-wells li button { min-height: 0; padding: 1px 8px; border-radius: 999px; font-size: 12px; }
+  .bifrost-pivot-field-list { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: 0 0 .75rem; color: var(--text-secondary); }
+  .bifrost-pivot-field-list button { min-height: 0; padding: 2px 10px; border-radius: 999px; cursor: grab; }
+  .bifrost-controls button:not([class]) { min-height: 2rem; }
+  /* The join list's per-row type and remove controls stay a row's height. */
+  .qbe-joins.bifrost-controls li :is(select, button):not([class]) { min-height: 1.75rem; padding: 2px 8px; }
+  .bifrost-chart-pane [role="status"], .bifrost-chart-pane [role="alert"], .bifrost-pivot-pane [role="status"], .bifrost-pivot-pane [role="alert"] { margin: .25rem 0 .75rem; }
   .bifrost-pivot-grid { overflow: auto; border: 1px solid var(--ui-border); border-radius: var(--radius); }
   .bifrost-pivot-grid table { border-collapse: collapse; width: 100%; }
   .bifrost-pivot-grid th, .bifrost-pivot-grid td { padding: .45rem; text-align: left; border-bottom: 1px solid var(--ui-border); white-space: nowrap; }

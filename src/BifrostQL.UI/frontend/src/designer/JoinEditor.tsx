@@ -30,7 +30,7 @@ export function JoinEditor({
     schema.columns.filter((c) => c.table === qualifiedOf(ref)).map((c) => c.name);
 
   return (
-    <div className="qbe-joins" style={styles.wrap}>
+    <div className="qbe-joins bifrost-controls" style={styles.wrap}>
       <div style={styles.header}>Joins</div>
 
       {state.joins.length === 0 && <div style={styles.empty}>No joins.</div>}

@@ -1130,6 +1130,20 @@ describe('DataEditDialog insert leaves database defaults to the database', () =>
     return (call[1] as { detail: Record<string, unknown> }).detail;
   }
 
+  // R1-06: the Add dialog took "12abc" in Credit Limit with no message until
+  // Create, while the grid's inline edit refused it as it was typed.
+  it('flags a value a number column cannot take as it is typed, before blur', async () => {
+    renderAdd([column('name'), column('credit_limit', { paramType: 'Decimal', dbType: 'decimal(10,2)', isNullable: true, required: false })]);
+    const credit = await waitFor(() => document.getElementById('credit_limit')!);
+    fireEvent.change(credit, { target: { value: '12abc' } });
+    await waitFor(() => expect(credit).toHaveAttribute('aria-invalid', 'true'));
+    // An empty required field still waits for blur or submit.
+    const name = document.getElementById('name')!;
+    fireEvent.change(name, { target: { value: 'A' } });
+    fireEvent.change(name, { target: { value: '' } });
+    expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
   // UI-002: Postgres customers.is_active BOOLEAN NOT NULL DEFAULT TRUE; an Add
   // with only name filled stored false.
   it('omits an untouched NOT NULL boolean with a DEFAULT from the insert', async () => {

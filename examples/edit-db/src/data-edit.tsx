@@ -80,7 +80,13 @@ export function guardSelectClear(onChange: (val: string) => void): (val: string)
  */
 function fieldValidators(column: Column, isRequired: boolean) {
     const validate = ({ value }: { value: unknown }) => validateFieldValue(column, value, isRequired);
-    return { onSubmit: validate, onBlur: validate };
+    // As the reader types, a value the column cannot take ("12abc" in a number)
+    // reads as an error at once, as the grid's inline edit refuses it (R1-06).
+    // An empty field waits for blur or submit, so a required field does not
+    // complain while it is being filled in.
+    const validateTyped = ({ value }: { value: unknown }) =>
+        value === undefined || value === null || value === '' ? undefined : validateFieldValue(column, value, false);
+    return { onSubmit: validate, onBlur: validate, onChange: validateTyped };
 }
 
 /**

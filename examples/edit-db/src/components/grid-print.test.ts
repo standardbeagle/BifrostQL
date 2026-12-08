@@ -40,6 +40,8 @@ describe('grid print styles', () => {
     expect(ancestors).toMatch(/overflow: visible !important/);
     expect(ancestors).toMatch(/height: auto !important/);
     expect(ancestors).toMatch(/max-height: none !important/);
+    // The grid body's screen band (contain: size) would print one band of rows.
+    expect(ancestors).toMatch(/contain: none !important/);
   });
 
   // R2-10: overflow-wrap: anywhere let every column shrink to one glyph, so

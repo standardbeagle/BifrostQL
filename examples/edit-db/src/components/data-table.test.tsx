@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable, headerAriaSort, rowShortcuts } from './data-table';
+import { GRID_BODY_MIN_HEIGHT, TABLE_ROW_HEIGHT } from './ui/table';
 import type { DataTableFeatures } from '@/lib/table-features';
 import type { PkFilter } from '@/lib/row-id';
 
@@ -95,6 +96,23 @@ function renderDataTable(overrides: RenderOverrides = {}) {
         />,
     );
 }
+
+// Nested detail levels collapsed to a ~20px grid between toolbar and pager
+// (desktop-UI film): the least height was given to the whole box, not the
+// rows. jsdom has no layout, so this pins the mechanism; detail-drill.spec.ts
+// measures it.
+describe('DataTable body band', () => {
+    it('keeps the header and three rows, without growing to every row', () => {
+        const { container } = renderDataTable();
+        const body = container.querySelector<HTMLElement>('[data-grid-body]')!;
+        expect(body.style.minHeight).toBe(`${GRID_BODY_MIN_HEIGHT}px`);
+        expect(GRID_BODY_MIN_HEIGHT).toBe(4 * TABLE_ROW_HEIGHT);
+        expect(body.className.split(/\s+/)).toContain('[contain:size]');
+        // No min-h-0 between the band and the region that scrolls.
+        expect(body.className.split(/\s+/)).not.toContain('min-h-0');
+        expect(body.parentElement!.className.split(/\s+/)).not.toContain('min-h-0');
+    });
+});
 
 describe('DataTable composite primary key rendering', () => {
     let errorSpy: ReturnType<typeof vi.spyOn>;

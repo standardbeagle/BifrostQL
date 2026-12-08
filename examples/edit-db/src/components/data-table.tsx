@@ -71,7 +71,7 @@ import { useRowHoverActions } from '@/hooks/useRowHoverActions';
 import { useGridKeyboard } from '@/hooks/useGridKeyboard';
 import { useRowWindow } from '@/hooks/useRowWindow';
 import { useRovingToolbar } from '@/hooks/useRovingToolbar';
-import { TABLE_ROW_HEIGHT } from '@/components/ui/table';
+import { GRID_BODY_MIN_HEIGHT, TABLE_ROW_HEIGHT } from '@/components/ui/table';
 import { useGridNotice } from '@/hooks/useGridNotice';
 import { useGridCopy } from '@/hooks/useGridCopy';
 import type { RowCopyFormat } from '@/lib/grid-copy';
@@ -609,7 +609,9 @@ export function DataTable<TData extends RowData>({
     }, [hoveredRow, copyRow]);
 
     return (
-        <div className="flex flex-col w-full min-h-0 flex-1">
+        // No min-h-0: the grid's least height is its chrome plus the body's
+        // band below, and the region holding it scrolls past that.
+        <div className="flex flex-col w-full flex-1">
             {/* Toolbar: both groups wrap, so a narrow viewport moves controls to a new
                 line instead of pushing them past the right edge (where they were clipped).
                 ml-auto keeps the right group right-aligned when it drops to its own line. */}
@@ -843,7 +845,11 @@ export function DataTable<TData extends RowData>({
             <p data-print="only" className="px-2 py-1 text-xs">
                 {printScopeText(pageIndex, pageSize, table.getRowModel().rows.length, totalRows, pageCount)}
             </p>
-            <div ref={scrollRef} className="relative flex-1 overflow-auto min-h-0" aria-busy={fetching || loading}>
+            {/* At least GRID_BODY_MIN_HEIGHT (header and three rows), never less.
+                contain: size keeps the rows' own height out of the box's
+                intrinsic size, so the grid still fills and scrolls its space
+                rather than growing to every row on the page. */}
+            <div ref={scrollRef} data-grid-body="" className="relative flex-1 overflow-auto [contain:size]" style={{ minHeight: GRID_BODY_MIN_HEIGHT }} aria-busy={fetching || loading}>
                 {/* aria-rowcount/aria-rowindex: a screen reader reports "row 52 of
                     1,251" on a paged grid, not "row 2 of 51". UI-053. */}
                 <Table

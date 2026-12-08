@@ -179,7 +179,10 @@ export function DetailPanel({ parentTable, selectedRowId, onClose, onOpenColumn,
                         </div>
                     ) : activeTab.kind === 'child' ? (
                         <>
-                            <div className="flex-1 min-h-[11rem] overflow-hidden flex flex-col">
+                            {/* No fixed minimum for the whole box: the grid keeps its
+                                chrome plus a band of rows (GRID_BODY_MIN_HEIGHT) however
+                                far its toolbar wraps, and the detail region scrolls. */}
+                            <div className="flex-1 min-w-0 flex flex-col">
                                 <TableView
                                     key={`${activeTab.key}-${selectedRowId}`}
                                     table={childTable!}

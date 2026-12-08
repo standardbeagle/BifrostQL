@@ -164,6 +164,8 @@
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
+    /* The grid body's contain: size (its screen band) would print one band of rows. */
+    contain: none !important;
     background: #fff !important;
     color: #000 !important;
   }

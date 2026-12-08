@@ -10,6 +10,18 @@ import { cn } from "@/lib/utils"
 export const TABLE_ROW_HEIGHT = 40;
 export const TABLE_HEADER_HEIGHT = 32;
 
+/**
+ * The least a grid's scrolling body is given: its header and three rows (the
+ * header renders at row height). The grid's toolbar, chips and pager come on
+ * top, however far they wrap, and the region holding the grid scrolls when
+ * there is not room for every grid it holds. A nested detail level used to be
+ * sized as a whole box (11rem), so at 150% zoom, where the toolbar wraps, its
+ * rows got about 20px between toolbar and pager; and the main grid above a
+ * fixed-height detail panel was squeezed to one row, or none.
+ */
+export const GRID_BODY_MIN_ROWS = 3;
+export const GRID_BODY_MIN_HEIGHT = (GRID_BODY_MIN_ROWS + 1) * TABLE_ROW_HEIGHT;
+
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
     <div

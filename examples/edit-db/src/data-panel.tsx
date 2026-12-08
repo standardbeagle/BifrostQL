@@ -224,9 +224,13 @@ export function DataPanel() {
     if (openColumns.length === 0) {
         const detailOpen = hasMultiJoins && selectedRowId;
         return (
-            <div className="flex flex-col flex-1 min-h-0">
-                <div ref={mainRef} className="flex flex-col flex-1 min-h-0 min-w-0">
-                    <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+            // Scrolls when the grid and an open detail panel (fixed height, the
+            // user's to size) don't both fit: each keeps its least height (the
+            // grid's chrome and GRID_BODY_MIN_HEIGHT), so the grid above a
+            // detail panel is never squeezed to one row, or none.
+            <div data-testid="table-region" className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+                <div ref={mainRef} className="flex flex-col flex-1 min-w-0">
+                    <div className="flex-1 min-w-0 flex flex-col">
                         {drillScope}
                         {mainGrid}
                     </div>

@@ -170,6 +170,7 @@ export {
   serializeSort,
   parseSort,
   cycleSort,
+  pageSizesUnderCeiling,
   cellCopyText,
   rowsToTsv,
   rowToJson,

@@ -162,3 +162,23 @@ describe('useDataTable multi-column sort', () => {
         await waitFor(() => expect(query.mock.calls.some(([, v]) => JSON.stringify(v.sort) === '["status_asc","id_desc"]')).toBe(true));
     });
 });
+
+// G-08: the server returns at most _maxQueryRows rows; the page size never asks for more.
+describe('useDataTable page size under the row ceiling', () => {
+    it('clamps a page size above the ceiling to the ceiling', async () => {
+        currentQuery = '';
+        schema = { ...schema, maxQueryRows: 300 };
+        const { result } = renderHook(() => useDataTable(orders), { wrapper });
+        act(() => result.current.onPageSizeChange(1000));
+        expect(result.current.pageSize).toBe(300);
+        await waitFor(() => expect(query.mock.calls.some(([, v]) => v.limit === 300)).toBe(true));
+        expect(query.mock.calls.some(([, v]) => v.limit === 1000)).toBe(false);
+    });
+
+    it('keeps a page size under the ceiling', () => {
+        currentQuery = '';
+        const { result } = renderHook(() => useDataTable(orders), { wrapper });
+        act(() => result.current.onPageSizeChange(1000));
+        expect(result.current.pageSize).toBe(1000);
+    });
+});

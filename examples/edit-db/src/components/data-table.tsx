@@ -50,6 +50,8 @@ import {
     Trash2,
 } from 'lucide-react';
 import { RowActions } from './row-actions';
+import { PageJump } from './page-jump';
+import { pageSizesUnderCeiling } from '@bifrostql/react';
 import { ExportButton } from './export-button';
 import type { ExportRunner } from '@/lib/export';
 import { rowIdOf, pkFilterFor, type PkFilter } from '@/lib/row-id';
@@ -198,9 +200,15 @@ interface DataTableProps<TData extends RowData> {
      * copies its value either way.
      */
     onCopyRow?: (row: Record<string, unknown>, format: RowCopyFormat) => Promise<string>;
+    /**
+     * The server's row ceiling (`_maxQueryRows`). Page sizes above it are not
+     * offered; the ceiling is, marked as the server's limit.
+     */
+    rowCeiling?: number;
 }
 
-const PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100];
+/** Page sizes offered, before the server's row ceiling trims them (G-08). */
+export const PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100, 250, 500, 1000];
 
 /**
  * DataTable component - A comprehensive data table with sorting, filtering,
@@ -289,6 +297,7 @@ export function DataTable<TData extends RowData>({
     onGroupingChange,
     onGroupingSumChange,
     onCopyRow,
+    rowCeiling,
 }: DataTableProps<TData>) {
     const {
         hoveredRow,
@@ -471,6 +480,7 @@ export function DataTable<TData extends RowData>({
     const { copyCell, copyRow } = useGridCopy({ rowOf, schemaColumnOf, announce, rowText: onCopyRow });
     // One Tab stop for the whole grid; arrows move between cells. UI-053.
     const grid = useGridKeyboard(scrollRef, { onCopy: copyCell });
+    const pageSizes = useMemo(() => pageSizesUnderCeiling(PAGE_SIZE_OPTIONS, rowCeiling), [rowCeiling]);
 
     const selectedCount = Object.keys(rowSelection).length;
 
@@ -900,15 +910,19 @@ export function DataTable<TData extends RowData>({
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value={String(FIT_SENTINEL)}>Fit</SelectItem>
-                            {PAGE_SIZE_OPTIONS.map((size) => (
+                            {pageSizes.sizes.map((size) => (
                                 <SelectItem key={size} value={String(size)}>
-                                    {size}
+                                    {pageSizes.capped && size === rowCeiling ? `${size} (server limit)` : size}
                                 </SelectItem>
                             ))}
                         </SelectContent>
                     </Select>
+                    {pageSizes.capped && <span data-testid="row-ceiling">Server limit: {rowCeiling!.toLocaleString()} rows per page</span>}
                 </div>
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+                    {pageCount > 1 && (
+                        <PageJump pageIndex={pageIndex} pageCount={pageCount} onPageIndexChange={onPageIndexChange} announce={announce} />
+                    )}
                     <span className="text-xs text-muted-foreground mr-2">
                         Page {pageIndex + 1} of {pageCount || 1}
                         {/* The row count, not only pages (UI-023). */}

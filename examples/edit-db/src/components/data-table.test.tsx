@@ -70,6 +70,7 @@ interface RenderOverrides {
     totalRows?: number;
     pageCount?: number;
     label?: string;
+    rowCeiling?: number;
 }
 
 function renderDataTable(overrides: RenderOverrides = {}) {
@@ -86,6 +87,7 @@ function renderDataTable(overrides: RenderOverrides = {}) {
             fetching={overrides.fetching}
             totalRows={overrides.totalRows}
             label={overrides.label}
+            rowCeiling={overrides.rowCeiling}
             onSortingChange={() => { /* noop */ }}
             onColumnFiltersChange={() => { /* noop */ }}
             onPageIndexChange={() => { /* noop */ }}
@@ -824,6 +826,27 @@ describe('headerAriaSort', () => {
         expect(headerAriaSort(sorting, 'id', true)).toBeUndefined();
         expect(headerAriaSort(sorting, 'body', true)).toBe('none');
         expect(headerAriaSort(sorting, 'body', false)).toBeUndefined();
+    });
+});
+
+// G-08: page sizes above 100, trimmed to the server's row ceiling; jump to page.
+describe('DataTable page sizes and page jump', () => {
+    it('names the server limit when the ceiling cuts the offered sizes', () => {
+        renderDataTable({ rowCeiling: 300 });
+        expect(screen.getByTestId('row-ceiling')).toHaveTextContent('Server limit: 300 rows per page');
+    });
+
+    it('says nothing of a limit every size fits under', () => {
+        renderDataTable({ rowCeiling: 10_000 });
+        expect(screen.queryByTestId('row-ceiling')).not.toBeInTheDocument();
+    });
+
+    it('offers Go to page only when there is more than one page', () => {
+        const { unmount } = renderDataTable({ pageCount: 1 });
+        expect(screen.queryByRole('textbox', { name: 'Go to page' })).not.toBeInTheDocument();
+        unmount();
+        renderDataTable({ pageCount: 5 });
+        expect(screen.getByRole('textbox', { name: 'Go to page' })).toBeInTheDocument();
     });
 });
 

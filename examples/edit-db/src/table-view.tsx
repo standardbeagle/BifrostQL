@@ -647,6 +647,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 onVisualize={handleVisualize}
                 onRefresh={handleRefresh}
                 onCopyRow={copyRowText}
+                rowCeiling={schema.maxQueryRows}
             />
             <ConfirmDialog
                 open={deleteTarget !== null}

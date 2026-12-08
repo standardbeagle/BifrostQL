@@ -135,6 +135,7 @@ export {
 export type { UrlTableState, UrlStateCodec } from './url-state';
 export { rowsToCsv, triggerDownload, neutralizeFormula } from './table-export';
 export { cycleSort } from './sort-cycle';
+export { pageSizesUnderCeiling } from './page-size';
 export {
   cellCopyText,
   rowsToTsv,

@@ -871,11 +871,16 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         setPageIndex(newPageIndex);
     }, []);
 
+    // The server returns at most `_maxQueryRows` rows whatever limit is asked
+    // for; a larger page size (a fitted tall window, a stale choice) would show
+    // fewer rows than it claims and miscount the pages. Clamp it here, the one
+    // way in, so the pager and the query agree with the server (G-08).
+    const rowCeiling = schema.maxQueryRows;
     const onPageSizeChange = useCallback((newPageSize: number) => {
-        setPageSize(newPageSize);
+        setPageSize(rowCeiling !== undefined && rowCeiling > 0 ? Math.min(newPageSize, rowCeiling) : newPageSize);
         setPageSizeKnown(true);
         setPageIndex(0);
-    }, []);
+    }, [rowCeiling]);
 
     const onGroupingChange = useCallback((columnName: string | null) => {
         const params = withGroupingUrlParam(search, GRID_GROUP_BY_PARAM, columnName);

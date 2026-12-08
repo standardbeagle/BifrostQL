@@ -18,14 +18,14 @@ import appCss from './app.css?raw';
 
 afterEach(cleanup);
 
-function renderHeader(editorPane: 'graphql' | 'sql' = 'graphql') {
+function renderHeader(editorPane: 'graphql' | 'sql' = 'graphql', transportMode: 'http' | 'binary' = 'http') {
     render(
         <EditorHeader
             connectionInfo={null}
             apiProfiles={[]}
             activeProfileId=""
             onSelectProfile={() => { /* noop */ }}
-            transportMode="http"
+            transportMode={transportMode}
             transportConnected={false}
             onToggleTransport={() => { /* noop */ }}
             sqlBridgeAvailable
@@ -135,5 +135,26 @@ describe('EditorHeader rows', () => {
         expect(active.getAttribute('aria-pressed')).toBe('true');
         expect(active.getAttribute('style')).toBeNull();
         expect(appCss).toMatch(/\.bifrost-pane-button\[aria-pressed='true'\]\s*\{[^}]*var\(--accent-action-fill\)/);
+    });
+});
+
+// R2-19: the session bar opened with a disabled profile select, an unexplained
+// grey dot and a bare "HTTP" toggle.
+describe('EditorHeader transport control', () => {
+    it('says what it is, sits after the theme switch, and shows a status dot only for the binary transport', () => {
+        renderHeader();
+        const group = screen.getByRole('group', { name: 'GraphQL transport' });
+        expect(group.textContent).toBe('TransportHTTP');
+        expect(group.querySelector('[role="img"]')).toBeNull();
+        // After the theme switch in the bar, not first after the connection name.
+        const theme = screen.getByRole('radiogroup');
+        expect(theme.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        // No single-profile picker either (ProfileDropdown.test.tsx).
+        expect(screen.queryByLabelText('Profile')).toBeNull();
+    });
+
+    it('reports the binary connection with a named status dot', () => {
+        renderHeader('graphql', 'binary');
+        expect(screen.getByRole('img', { name: 'Binary transport disconnected' })).toBeTruthy();
     });
 });

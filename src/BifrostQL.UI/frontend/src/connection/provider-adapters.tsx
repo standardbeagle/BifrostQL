@@ -1,4 +1,5 @@
 import { ReactElement } from 'react';
+import { WarningIcon } from '../lib/icons';
 import {
   Provider,
   AuthMethod,
@@ -217,7 +218,7 @@ const sqlServerAdapter: ProviderAdapter = {
             role="alert"
             data-testid="trust-cert-warning"
           >
-            {'⚠'} This disables certificate validation: the server&apos;s identity is
+            <WarningIcon size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />This disables certificate validation: the server&apos;s identity is
             not checked, so anyone positioned between you and it can intercept
             or alter the connection. Use it only for a server whose self-signed
             certificate you already trust.

@@ -90,17 +90,19 @@ test.describe('Theme', () => {
     const radio = (name: string) => group.getByRole('radio', { name, exact: true });
     await expect(radio('System')).toHaveAttribute('aria-checked', 'true');
 
-    // One Tab stop: from the control before it, Tab lands on the checked option.
-    await page.locator('.bifrost-header__toggle').focus();
-    await page.keyboard.press('Tab');
+    // One Tab stop: from the control after it (the transport toggle, which
+    // follows the switch since R2-19), Shift+Tab lands on the checked option.
+    const transport = page.locator('.bifrost-header__toggle');
+    await transport.focus();
+    await page.keyboard.press('Shift+Tab');
     await expect(radio('System')).toBeFocused();
     await page.keyboard.press('ArrowRight');
     await expect(radio('Light')).toBeFocused();
     await expect(radio('Light')).toHaveAttribute('aria-checked', 'true');
     await expect(html(page)).toHaveClass(themeClass('light'));
-    // The next Tab leaves the group (About), not the next option.
+    // The next Tab leaves the group (the transport toggle), not the next option.
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('button', { name: 'About' })).toBeFocused();
+    await expect(transport).toBeFocused();
 
     // The editor's own surfaces follow: the grid's card background is light.
     expect(await resolvedColour(page, '--ui-card')).toBe('rgb(255, 255, 255)');

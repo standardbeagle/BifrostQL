@@ -297,6 +297,15 @@ input[type="checkbox"]:focus-visible {
 /* The hero icon is an inline SVG (gradient-filled in its own defs), not a
    gradient-clipped text glyph — background-clip:text breaks on color-emoji
    glyph fallbacks (Windows WebView2 renders U+25B6 as emoji). */
+/* A drawn line icon (lib/icons), in the card's text colour: the Connect card
+   showed an emoji gear here (R2-19). */
+.welcome-card__icon--line {
+  display: flex;
+  align-items: flex-start;
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
 .welcome-card__icon--hero {
   opacity: 1;
   display: flex;

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { WarningIcon } from '../lib/icons';
 
 interface Diagnostics {
   hostVersion?: string | null;
@@ -87,7 +88,7 @@ export const AboutPanel: React.FC<AboutPanelProps> = ({ onBack }) => {
               fontSize: 13,
             }}
           >
-            ⚠ Version mismatch — the frontend, host and server are not all on the
+            <WarningIcon size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Version mismatch — the frontend, host and server are not all on the
             same version. Rebuild the stale component to avoid runtime drift.
           </div>
         )}

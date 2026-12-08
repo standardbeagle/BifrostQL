@@ -509,6 +509,8 @@
     font-size: 0.75rem;
   }
 
+  .bifrost-transport-toggle__label { color: var(--text-muted); }
+
   .bifrost-transport-toggle__dot {
     display: inline-block;
     width: 8px;

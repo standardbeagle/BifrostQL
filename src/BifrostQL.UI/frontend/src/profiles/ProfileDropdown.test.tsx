@@ -15,13 +15,29 @@ import { DEFAULT_PROFILES } from './api-profiles';
 afterEach(cleanup);
 
 describe('ProfileDropdown', () => {
-  it('reports a genuinely single-profile connection as such', () => {
-    render(
+  // R2-19: a single-profile connection showed a permanently disabled
+  // "Profile: Database (raw)" select in the header's prime spot.
+  it('shows no picker when a connection has a single profile and nothing went wrong', () => {
+    const { container } = render(
       <ProfileDropdown profiles={DEFAULT_PROFILES} activeId="default" onSelect={() => {}} />,
     );
 
-    expect((screen.getByLabelText('Profile') as HTMLSelectElement).disabled).toBe(true);
-    expect(screen.queryByTestId('profiles-unavailable')).toBeNull();
+    expect(screen.queryByLabelText('Profile')).toBeNull();
+    expect(container.textContent).toBe('');
+  });
+
+  it('shows the picker when there is a profile to choose', () => {
+    render(
+      <ProfileDropdown
+        profiles={[...DEFAULT_PROFILES, { id: 'reporting', label: 'Reporting', serverProfile: 'reporting' }]}
+        activeId="default"
+        onSelect={() => {}}
+      />,
+    );
+
+    const picker = screen.getByLabelText('Profile') as HTMLSelectElement;
+    expect(picker.disabled).toBe(false);
+    expect(picker.options).toHaveLength(DEFAULT_PROFILES.length + 1);
   });
 
   it('distinguishes an unreachable profiles endpoint from a single-profile connection', () => {

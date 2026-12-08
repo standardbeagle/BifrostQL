@@ -1,4 +1,5 @@
 import type { ApiProfile } from './types';
+import { WarningIcon } from '../lib/icons';
 
 interface ProfileDropdownProps {
   profiles: ApiProfile[];
@@ -13,10 +14,12 @@ interface ProfileDropdownProps {
 }
 
 /**
- * Header profile picker. Always rendered; disabled (greyed, with a tooltip)
- * when the connection exposes only a single profile. When the list could not
- * be loaded at all, it says so instead of silently presenting the fallback as
- * the server's answer.
+ * Header profile picker. Shown only when there is a choice to make: a
+ * connection with a single profile rendered a permanently disabled
+ * "Profile: Database (raw)" select in the header's prime spot, a control that
+ * could never be used and named nothing a user knows (R2-19). When the list
+ * could not be loaded at all, it is shown and says so, instead of silently
+ * presenting the fallback as the server's answer.
  */
 export function ProfileDropdown({
   profiles,
@@ -25,6 +28,7 @@ export function ProfileDropdown({
   unavailableReason,
 }: ProfileDropdownProps) {
   const disabled = profiles.length <= 1;
+  if (disabled && !unavailableReason) return null;
   return (
     <label
       className="bifrost-profile-picker"
@@ -74,7 +78,7 @@ export function ProfileDropdown({
           title={unavailableReason}
           style={{ color: 'var(--status-danger-text)', fontSize: 11, whiteSpace: 'nowrap' }}
         >
-          {'⚠'} profiles unavailable
+          <WarningIcon size={12} style={{ verticalAlign: '-2px', marginRight: 3 }} />profiles unavailable
         </span>
       )}
     </label>

@@ -3,6 +3,7 @@ import { ConnectionInfo, PROVIDERS, VaultServer } from './types';
 import { saveRecentConnections, loadRecentConnections } from './recent-connections';
 import { fetchHealth } from '../lib/health';
 import { quickStartSummary } from './QuickStart';
+import { DatabaseIcon } from '../lib/icons';
 
 const formatDate = (dateString: string): string => {
   const date = new Date(dateString);
@@ -161,7 +162,7 @@ export const WelcomePanel: React.FC<WelcomePanelProps> = ({
             onMouseLeave={() => setHoveredId(null)}
             data-testid="connect-card"
           >
-            <div className="welcome-card__icon" aria-hidden="true">&#9881;</div>
+            <div className="welcome-card__icon welcome-card__icon--line" aria-hidden="true"><DatabaseIcon size={28} /></div>
             <div className="welcome-card__body">
               <h2 className="welcome-card__title">Connect to Database</h2>
               <p className="welcome-card__subtitle" id="welcome-connect-subtitle">SQL Server, PostgreSQL, MySQL, or SQLite</p>

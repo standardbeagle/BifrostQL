@@ -68,26 +68,27 @@ export function EditorHeader({
           onSelect={onSelectProfile}
           unavailableReason={profilesUnavailable}
         />
+        <ThemeSwitch />
+        {/* After the theme switch, not first in line: how editor queries
+            travel is a diagnostic setting, and it opened the session bar.
+            It says what it is ("Transport"), and the status dot shows only
+            for the binary WebSocket, the one transport with a connection to
+            report; over HTTP it was a grey dot with no meaning (R2-19). */}
         <div className="bifrost-transport-toggle" role="group" aria-label="GraphQL transport">
-          <span
-            className="bifrost-transport-toggle__dot"
-            role="img"
-            data-state={transportState}
-            aria-label={
-              transportState === 'http'
-                ? 'HTTP transport'
-                : transportState === 'connected'
-                  ? 'Binary transport connected'
-                  : 'Binary transport disconnected'
-            }
-            title={
-              transportState === 'http'
-                ? 'Editor queries route over the HTTP/JSON transport'
-                : transportState === 'connected'
+          <span className="bifrost-transport-toggle__label" aria-hidden="true">Transport</span>
+          {transportMode === 'binary' && (
+            <span
+              className="bifrost-transport-toggle__dot"
+              role="img"
+              data-state={transportState}
+              aria-label={transportState === 'connected' ? 'Binary transport connected' : 'Binary transport disconnected'}
+              title={
+                transportState === 'connected'
                   ? 'Editor queries route over the binary WebSocket transport (connected)'
                   : 'Binary WebSocket transport disconnected; reconnecting'
-            }
-          />
+              }
+            />
+          )}
           <button
             type="button"
             className="bifrost-header__toggle"
@@ -98,7 +99,6 @@ export function EditorHeader({
             {transportMode === 'binary' ? 'Binary' : 'HTTP'}
           </button>
         </div>
-        <ThemeSwitch />
         <button className="bifrost-disconnect-button" onClick={onShowAbout}>
           About
         </button>

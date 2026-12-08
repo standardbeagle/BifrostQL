@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useSchema } from './hooks/useSchema';
 import { useColumnNav } from './hooks/useColumnNav';
 import { useEditorConfig } from './hooks/useEditorConfig';
@@ -65,6 +65,10 @@ export function Header() {
     // Why the last search did not run (UI-012): input the column cannot take was
     // ignored and the previous filter stayed on screen without a word.
     const [searchError, setSearchError] = useState<string | null>(null);
+    // What Filter needs when the box is empty (R2-23: the button was disabled
+    // then, with no word on why).
+    const [searchHint, setSearchHint] = useState<string | null>(null);
+    const searchInputRef = useRef<HTMLInputElement>(null);
     // Reset the search box when the searchable columns change (table switch),
     // adjusted while rendering so the old table's column never paints.
     const [searchScope, setSearchScope] = useState({ options, configuredSearchColumn });
@@ -72,6 +76,7 @@ export function Header() {
         setSearchScope({ options, configuredSearchColumn });
         setSearchVal("");
         setSearchError(null);
+        setSearchHint(null);
         setColumn(pickDefaultSearchColumn(options, configuredSearchColumn, labelColumn));
     }
     const columnLabel = options?.find((o) => o.value === column)?.label ?? 'this column';
@@ -84,11 +89,16 @@ export function Header() {
         if (!hasFilter) setSearchVal("");
     }
     const filter = () => {
-        // An empty box clears the search rather than doing nothing.
+        // An empty box clears the search; with no search to clear, it says what to type.
         if (!searchVal) {
             if (hasFilter) clearFilter();
+            else {
+                setSearchHint(`Type a value to search ${columnLabel}, then press Enter or Filter.`);
+                searchInputRef.current?.focus();
+            }
             return;
         }
+        setSearchHint(null);
         const [columnName, type] = column.split(",");
         // No column selected (e.g. table has no searchable column) — nothing to do.
         if (!type) return;
@@ -219,17 +229,24 @@ export function Header() {
                             type="search"
                             {...{ [QUICK_SEARCH_INPUT_ATTR]: '' }}
                             value={searchVal}
-                            onChange={(event) => { setSearchVal(event.target.value); setSearchError(null); }}
+                            ref={searchInputRef}
+                            onChange={(event) => { setSearchVal(event.target.value); setSearchError(null); setSearchHint(null); }}
                             onKeyDown={(e) => e.key === 'Enter' && filter()}
                             className="h-8 border-0 rounded-none focus-visible:ring-0 focus-visible:ring-offset-0"
                             style={{ paddingLeft: '2.25rem' }}
                             placeholder={`Search ${columnLabel}, then Enter`}
                             aria-label={`Search ${columnLabel}`}
                             aria-invalid={searchError ? true : undefined}
-                            aria-describedby={searchError ? 'quick-search-error' : undefined}
+                            aria-describedby={searchError ? 'quick-search-error' : searchHint ? 'quick-search-hint' : undefined}
                         />
                     </div>
-                    <Button variant="ghost" size="sm" onClick={filter} disabled={!searchVal && !hasFilter} className="shrink-0 rounded-none border-l border-border h-8 px-3 text-xs">
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={filter}
+                        title={`Show the rows whose ${columnLabel} matches the search (Enter does the same)`}
+                        className="shrink-0 rounded-none border-l border-border h-8 px-3 text-xs"
+                    >
                         <Filter className="size-3.5" />
                         Filter
                     </Button>
@@ -250,6 +267,11 @@ export function Header() {
             {searchError && (
                 <p id="quick-search-error" role="alert" data-print="hide" className="basis-full text-xs text-destructive">
                     {searchError}
+                </p>
+            )}
+            {searchHint && !searchError && (
+                <p id="quick-search-hint" role="status" data-print="hide" className="basis-full text-xs text-muted-foreground">
+                    {searchHint}
                 </p>
             )}
             {tableSchema && (

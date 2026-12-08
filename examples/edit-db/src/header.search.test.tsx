@@ -70,9 +70,21 @@ describe('Header quick search', () => {
         expect(box).toHaveAttribute('aria-invalid', 'true');
     });
 
-    it('clears the search from an empty box, and offers nothing to run without one', () => {
+    // R2-23: with an empty box Filter was disabled, with no tooltip or hint.
+    it('says what to type when Filter is pressed on an empty box, and clears the search from one', () => {
         const { unmount } = render(<Header />);
-        expect(screen.getByRole('button', { name: 'Filter' })).toBeDisabled();
+        const button = screen.getByRole('button', { name: 'Filter' });
+        expect(button).toBeEnabled();
+        expect(button).toHaveAttribute('title', 'Show the rows whose Name matches the search (Enter does the same)');
+        fireEvent.click(button);
+        expect(navigate).not.toHaveBeenCalled();
+        const box = screen.getByRole('searchbox', { name: 'Search Name' });
+        expect(box).toHaveFocus();
+        expect(screen.getByRole('status')).toHaveTextContent('Type a value to search Name, then press Enter or Filter.');
+        expect(box).toHaveAccessibleDescription('Type a value to search Name, then press Enter or Filter.');
+        // Typing takes the hint away.
+        fireEvent.change(box, { target: { value: 'x' } });
+        expect(screen.queryByRole('status')).toBeNull();
         unmount();
 
         search = new URLSearchParams({ filter: '["name","_contains","x","String!"]', cf: 'kept' });

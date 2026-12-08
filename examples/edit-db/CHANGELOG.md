@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Grid cells format through one compiled formatter per column (`columnFormatter`): no `Intl.NumberFormat` built per number/percent cell, no `toLocaleString` per `DateTime` cell. Number cells go from ~273 to ~7 µs each.
 
 ### Fixed
+- **The column hover card opens only for the pointer** (`DataTableColumnHeader`): focus, including the focus a closing menu returns to its button, no longer opens it, so it no longer stays open on top and takes the Escape meant for a chip's filter editor.
 - **The form runner's record toolbar is one Tab stop** (`useRovingToolbar`), as its `role="toolbar"` promises. `useRovingToolbar` is exported for hosts' own toolbars (the desktop UI's report actions use it).
 - **Below `sm` (640 px) the header and grid toolbar take less height** (R2-24): the search group wraps after Home/Add, Home, Filter, Go to record, Visualize, Export, Stacked and Columns show their icon with the label visually hidden, Group by is narrower, and the search placeholder is `Search` (the column picker beside it shows the column; `useMediaQuery`).
 - **The quick search's Filter button is always enabled** (R2-23): on an empty box with no search to clear it focuses the box and shows a `role="status"` hint, linked by `aria-describedby`.

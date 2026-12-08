@@ -15,84 +15,11 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card';
-import { TextFilter } from '@/components/filters/text-filter';
-import { NumberFilter } from '@/components/filters/number-filter';
-import { DateFilter } from '@/components/filters/date-filter';
-import { BooleanFilter } from '@/components/filters/boolean-filter';
-import { FkFilter, FkTupleFilter } from '@/components/filters/fk-filter';
+import { ColumnFilterEditor, columnFilterKind, getFkMeta, type FkMeta } from '@/components/filters/column-filter-editor';
 import type { Column as ColumnSchema } from '@/types/schema';
 import { isNumericScalar, isTimestampScalar } from '@/lib/scalar-types';
 import type { DataTableFeatures } from '@/lib/table-features';
 import { cycleGridSort } from '@/lib/grid-sort';
-
-function getBaseParamType<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): string {
-    const paramType = (column.columnDef.meta as { paramType?: string })?.paramType ?? '';
-    return paramType.replace('!', '');
-}
-
-// Every scalar a type mapper can produce must be claimed by exactly one of these
-// predicates, or its column shows NO Filter submenu at all — the failure is silent,
-// because the header still renders and the sort commands still work. smallint
-// (Short), tinyint (Byte), bigint (BigInt), decimal/numeric (Decimal) and
-// datetimeoffset (DateTimeOffset) were all unclaimed. The classification lives in
-// lib/scalar-types.ts, shared with the forms, the write path and quick search.
-function isStringColumn<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): boolean {
-    return getBaseParamType(column) === 'String';
-}
-
-function isNumericColumn<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): boolean {
-    return isNumericScalar(getBaseParamType(column));
-}
-
-function isDateColumn<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): boolean {
-    return isTimestampScalar(getBaseParamType(column));
-}
-
-function isBooleanColumn<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): boolean {
-    return getBaseParamType(column) === 'Boolean';
-}
-
-interface FkMeta {
-    joinTable: string;
-    joinLabelColumn: string;
-    /**
-     * The join's destination column for THIS column. Null when the pairing could
-     * not be resolved (a composite-FK member whose positional partner is absent).
-     * Null must disable the FK filter, never fall back to a guessed column — the
-     * FK lookup projects `id: ${joinFkColumn}`, so a guess filters the wrong
-     * column while looking entirely correct (see FkFilterProps.joinFkColumn).
-     */
-    joinFkColumn: string | null;
-    isSelfReference: boolean;
-    /**
-     * Set on a composite FK's ANCHOR column only: every source/destination column
-     * pair, so the header offers a tuple filter (pick one parent row, filter the
-     * child on all FK columns). Member columns keep their type-based filter.
-     */
-    tuple: { sourceColumns: string[]; destinationColumns: string[] } | null;
-}
-
-function getFkMeta<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): FkMeta | null {
-    const meta = column.columnDef.meta as {
-        joinTable?: string;
-        joinLabelColumn?: string;
-        joinFkColumn?: string;
-        isSelfReference?: boolean;
-        fkSourceColumns?: string[];
-        fkDestinationColumns?: string[];
-    } | undefined;
-    if (meta?.joinTable) return {
-        joinTable: meta.joinTable,
-        // No guessed 'id': an empty name makes the FK lookups refuse to build a query.
-        joinLabelColumn: meta.joinLabelColumn ?? '',
-        joinFkColumn: meta.joinFkColumn ?? null,
-        isSelfReference: meta.isSelfReference === true,
-        tuple: meta.fkSourceColumns && meta.fkDestinationColumns
-            ? { sourceColumns: meta.fkSourceColumns, destinationColumns: meta.fkDestinationColumns }
-            : null,
-    };
-    return null;
-}
 
 function getColumnSchema<TData extends RowData, TValue>(column: Column<DataTableFeatures, TData, TValue>): ColumnSchema | undefined {
     return (column.columnDef.meta as { column?: ColumnSchema })?.column;
@@ -248,18 +175,8 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
     const sorted = column.getIsSorted();
     const hasFilter = column.getFilterValue() !== undefined;
     const fkMeta = getFkMeta(column);
-    // The FK dropdown needs a resolved destination column to project its options
-    // against. Without one the column keeps its FK context in the tooltip but
-    // falls back to the ordinary type-based filter — a working filter on the right
-    // column beats an FK dropdown silently pointed at the wrong one.
-    const fkFilterColumn = fkMeta?.joinFkColumn ?? null;
-    // A composite FK's anchor filters on the whole tuple instead.
-    const fkTuple = fkMeta?.tuple ?? null;
-    const typeFilter = !fkFilterColumn && !fkTuple;
-    const showTextFilter = typeFilter && isStringColumn(column);
-    const showNumericFilter = typeFilter && isNumericColumn(column);
-    const showDateFilter = typeFilter && isDateColumn(column);
-    const showBooleanFilter = typeFilter && isBooleanColumn(column);
+    // One editor choice, shared with the filter chips (column-filter-editor.tsx).
+    const filterKind = columnFilterKind(column);
     const columnSchema = getColumnSchema(column);
 
     // The whole sort, so a header can show its place in a multi-column sort
@@ -377,7 +294,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                                     Clear
                                 </DropdownMenuItem>
                             )}
-                            {showTextFilter && (
+                            {filterKind && (
                                 <>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuSub>
@@ -389,92 +306,7 @@ export function DataTableColumnHeader<TData extends RowData, TValue>({
                                             Filter
                                         </DropdownMenuSubTrigger>
                                         <DropdownMenuSubContent>
-                                            <TextFilter column={column} />
-                                        </DropdownMenuSubContent>
-                                    </DropdownMenuSub>
-                                </>
-                            )}
-                            {showNumericFilter && (
-                                <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuSub>
-                                        <DropdownMenuSubTrigger>
-                                            <Filter className={cn(
-                                                'size-3.5',
-                                                hasFilter ? 'text-primary' : 'text-muted-foreground'
-                                            )} />
-                                            Filter
-                                        </DropdownMenuSubTrigger>
-                                        <DropdownMenuSubContent>
-                                            <NumberFilter column={column} />
-                                        </DropdownMenuSubContent>
-                                    </DropdownMenuSub>
-                                </>
-                            )}
-                            {showDateFilter && (
-                                <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuSub>
-                                        <DropdownMenuSubTrigger>
-                                            <Filter className={cn(
-                                                'size-3.5',
-                                                hasFilter ? 'text-primary' : 'text-muted-foreground'
-                                            )} />
-                                            Filter
-                                        </DropdownMenuSubTrigger>
-                                        <DropdownMenuSubContent>
-                                            <DateFilter column={column} />
-                                        </DropdownMenuSubContent>
-                                    </DropdownMenuSub>
-                                </>
-                            )}
-                            {showBooleanFilter && (
-                                <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuSub>
-                                        <DropdownMenuSubTrigger>
-                                            <Filter className={cn(
-                                                'size-3.5',
-                                                hasFilter ? 'text-primary' : 'text-muted-foreground'
-                                            )} />
-                                            Filter
-                                        </DropdownMenuSubTrigger>
-                                        <DropdownMenuSubContent>
-                                            <BooleanFilter column={column} />
-                                        </DropdownMenuSubContent>
-                                    </DropdownMenuSub>
-                                </>
-                            )}
-                            {fkMeta && fkFilterColumn && (
-                                <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuSub>
-                                        <DropdownMenuSubTrigger>
-                                            <Filter className={cn(
-                                                'size-3.5',
-                                                hasFilter ? 'text-primary' : 'text-muted-foreground'
-                                            )} />
-                                            Filter
-                                        </DropdownMenuSubTrigger>
-                                        <DropdownMenuSubContent>
-                                            <FkFilter column={column} joinTable={fkMeta.joinTable} joinLabelColumn={fkMeta.joinLabelColumn} joinFkColumn={fkFilterColumn} />
-                                        </DropdownMenuSubContent>
-                                    </DropdownMenuSub>
-                                </>
-                            )}
-                            {fkMeta && fkTuple && (
-                                <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuSub>
-                                        <DropdownMenuSubTrigger>
-                                            <Filter className={cn(
-                                                'size-3.5',
-                                                hasFilter ? 'text-primary' : 'text-muted-foreground'
-                                            )} />
-                                            Filter
-                                        </DropdownMenuSubTrigger>
-                                        <DropdownMenuSubContent>
-                                            <FkTupleFilter column={column} joinTable={fkMeta.joinTable} joinLabelColumn={fkMeta.joinLabelColumn} sourceColumns={fkTuple.sourceColumns} destinationColumns={fkTuple.destinationColumns} />
+                                            <ColumnFilterEditor column={column} />
                                         </DropdownMenuSubContent>
                                     </DropdownMenuSub>
                                 </>

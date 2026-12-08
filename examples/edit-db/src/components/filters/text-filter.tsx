@@ -12,16 +12,11 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import type { ColumnFilterValue } from '@/hooks/useDataTable';
+import { TEXT_OPERATOR_LABELS } from '@/lib/filter-operators';
 import { useDebouncedCommit } from '../../hooks/useDebouncedCommit';
 
-const operatorLabels: Record<string, string> = {
-    _contains: 'Contains',
-    _starts_with: 'Starts with',
-    _ends_with: 'Ends with',
-    _eq: 'Equals',
-    _neq: 'Not equals',
-    _null: 'Is null',
-};
+// One home with the filter chips' operator words (lib/filter-operators).
+const operatorLabels = TEXT_OPERATOR_LABELS;
 
 const DEBOUNCE_MS = 300;
 

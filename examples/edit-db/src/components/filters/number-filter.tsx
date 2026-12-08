@@ -12,19 +12,12 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import type { ColumnFilterValue } from '@/hooks/useDataTable';
+import { NUMBER_OPERATOR_LABELS } from '@/lib/filter-operators';
 import { useDebouncedCommit } from '../../hooks/useDebouncedCommit';
 import { isExactScalar, isIntegerScalar, parseScalarNumber } from '@/lib/scalar-types';
 
-const operatorLabels: Record<string, string> = {
-    _eq: 'Equals',
-    _neq: 'Not equals',
-    _gt: 'Greater than',
-    _gte: 'Greater or equal',
-    _lt: 'Less than',
-    _lte: 'Less or equal',
-    _between: 'Between',
-    _null: 'Is null',
-};
+// One home with the filter chips' operator words (lib/filter-operators).
+const operatorLabels = NUMBER_OPERATOR_LABELS;
 
 const DEBOUNCE_MS = 300;
 

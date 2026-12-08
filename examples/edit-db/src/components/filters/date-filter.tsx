@@ -12,17 +12,10 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import type { ColumnFilterValue } from '@/hooks/useDataTable';
+import { DATE_OPERATOR_LABELS } from '@/lib/filter-operators';
 
-const operatorLabels: Record<string, string> = {
-    _eq: 'On',
-    _neq: 'Not on',
-    _gt: 'After',
-    _gte: 'On or after',
-    _lt: 'Before',
-    _lte: 'On or before',
-    _between: 'Between',
-    _null: 'Is null',
-};
+// One home with the filter chips' operator words (lib/filter-operators).
+const operatorLabels = DATE_OPERATOR_LABELS;
 
 interface DateFilterProps<TData extends RowData, TValue> {
     column: Column<DataTableFeatures, TData, TValue>;

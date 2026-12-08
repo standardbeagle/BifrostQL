@@ -215,4 +215,26 @@ public sealed class BridgeDispatcherTests
         entry.Message.Should().NotContain("\r").And.NotContain("\n");
         entry.Message.Should().Contain("r1\\u000d\\u000aERROR forged entry");
     }
+
+    /// <summary>
+    /// The failure message can quote the caller's text (a driver error echoes the SQL it
+    /// refused). Raw, a CR/LF in it ended the log line and started a forged one (CodeQL
+    /// cs/log-forging on LogFailure). It goes through LogText.Escape once, above both the
+    /// Debug (client-caused) and Error lines.
+    /// </summary>
+    [Fact]
+    public async Task HandlerThrows_MessageWithCrLf_IsLoggedEscaped()
+    {
+        var logger = new FakeLogger<BridgeDispatcher>();
+        var d = new BridgeDispatcher(_sent.Add, jsonOptions: null, logger: logger);
+        d.Register("boom", (_, _) => throw new InvalidOperationException("near 'x'\r\nERROR forged entry"));
+
+        var (found, _, error) = await d.InvokeAsync("boom", default, CancellationToken.None);
+
+        found.Should().BeTrue();
+        error.Should().NotBeNull();
+        var entry = logger.Collector.GetSnapshot().Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
+        entry.Message.Should().NotContain("\r").And.NotContain("\n");
+        entry.Message.Should().Contain("near 'x'\\u000d\\u000aERROR forged entry");
+    }
 }

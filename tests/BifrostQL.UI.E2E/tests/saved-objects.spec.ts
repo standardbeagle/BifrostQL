@@ -13,6 +13,12 @@ import { openTable, runQuickstart } from './helpers';
  *    table to the Charts pane, which says what the chart still needs and
  *    draws it once a dimension is chosen.
  */
+/** Leave the open database for the start screen, so another quick start can run. */
+async function disconnect(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
+}
+
 async function openPane(page: Page, name: string): Promise<void> {
   const button = page.getByRole('button', { name, exact: true });
   await expect(button).toBeVisible({ timeout: 20_000 });
@@ -106,5 +112,41 @@ test.describe('Saved objects (E-commerce)', () => {
     await page.getByRole('dialog', { name: 'Delete chart?' }).getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(chart.getByText('Deleted "Orders by status".')).toBeVisible();
     await expect(saved).toHaveCount(0);
+  });
+
+  // R2-06: a query saved on SQL Server was listed on MySQL; one store served
+  // every database the app connected to.
+  test('a saved chart is listed only on the database it was saved on', async ({ page }) => {
+    const name = `Scoped ${Date.now()}`;
+    const savedOption = (p: Page) => p.getByRole('region', { name: 'Chart panel' })
+      .getByLabel('Open saved chart').locator('option', { hasText: name });
+    await openPane(page, 'Charts');
+    const chart = page.getByRole('region', { name: 'Chart panel' });
+    await chart.getByLabel('Chart table').selectOption('orders');
+    await chart.getByLabel('Chart dimension').selectOption('status');
+    await expect(chart.locator('.bifrost-chart-preview')).toBeVisible({ timeout: 20_000 });
+    await chart.getByLabel('Chart name').fill(name);
+    await chart.getByRole('button', { name: 'Save chart' }).click();
+    await expect(chart.getByText(`Saved "${name}".`)).toBeVisible();
+
+    await disconnect(page);
+    await runQuickstart(page, 'Classroom');
+    await openPane(page, 'Charts');
+    // A chart saved here re-reads the list, so the list has loaded once it shows.
+    const classroom = page.getByRole('region', { name: 'Chart panel' });
+    await classroom.getByLabel('Chart table').selectOption('courses');
+    await classroom.getByLabel('Chart dimension').selectOption('semester');
+    await expect(classroom.locator('.bifrost-chart-preview')).toBeVisible({ timeout: 20_000 });
+    await classroom.getByLabel('Chart name').fill(`${name} classroom`);
+    await classroom.getByRole('button', { name: 'Save chart' }).click();
+    await expect(classroom.getByLabel('Open saved chart').locator('option', { hasText: `${name} classroom` })).toHaveCount(1);
+    await expect(savedOption(page).filter({ hasNotText: 'classroom' })).toHaveCount(0);
+
+    // Control: back on an E-commerce database the chart is listed again.
+    await disconnect(page);
+    await runQuickstart(page, 'E-commerce');
+    await openPane(page, 'Charts');
+    await expect(savedOption(page).filter({ hasNotText: 'classroom' })).toHaveCount(1);
+    await expect(savedOption(page)).toHaveCount(1);
   });
 });

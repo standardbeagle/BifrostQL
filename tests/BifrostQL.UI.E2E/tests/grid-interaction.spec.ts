@@ -48,3 +48,40 @@ test.describe('Grid interaction (E-commerce)', () => {
     await confirm.getByRole('button', { name: /cancel/i }).click();
   });
 });
+
+test.describe('Delete confirm (Classroom)', () => {
+  // R2-05: courses.instructor_id REFERENCES instructors with no ON DELETE rule
+  // (NO ACTION). The confirm said the database would refuse the delete and
+  // kept "Delete row" live; clicking it sent the doomed delete and stacked a
+  // second error.
+  test('does not offer a delete the database will refuse', async ({ page }) => {
+    await runQuickstart(page, 'Classroom');
+    const [{ instructor_id: instructorId, n }] = await sqlRows(page,
+      'SELECT instructor_id, COUNT(*) AS n FROM courses GROUP BY instructor_id ORDER BY instructor_id LIMIT 1');
+    await openTable(page, 'instructors');
+    const row = dataRows(page).filter({ has: page.locator('td[data-col-id="instructor_id"]', { hasText: new RegExp(`^${instructorId}$`) }) }).first();
+    // The row's actions float outside the <tr>: one toolbar, for the hovered row.
+    await row.hover();
+    await page.locator('button[aria-label="Delete row"]').first().click();
+    const confirm = page.locator('[role=dialog]').filter({ hasText: /Delete \d+ row/ });
+    await expect(confirm.getByTestId('delete-dependents')).toContainText(new RegExp(`${n} Courses still link to it`, 'i'));
+    const deleteButton = confirm.getByRole('button', { name: 'Delete row' });
+    await expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
+    await expect(deleteButton).toHaveAccessibleDescription('Delete or reassign them first.');
+    // A click issues its request in the same task, so every request it could
+    // send is recorded before the later round trip below returns.
+    const deletes: string[] = [];
+    page.on('request', (request) => {
+      const body = request.postData() ?? '';
+      if (/delete\s*:/i.test(body) && !body.includes('DeleteRules')) deletes.push(body);
+    });
+    // force: aria-disabled fails Playwright's enabled check, but a reader can
+    // still press it; the press must send nothing.
+    await deleteButton.click({ force: true });
+    await confirm.getByRole('button', { name: 'Close' }).click();
+    await expect(confirm).toHaveCount(0);
+    const [{ c }] = await sqlRows(page, `SELECT COUNT(*) AS c FROM instructors WHERE instructor_id = ${Number(instructorId)}`);
+    expect(Number(c)).toBe(1);
+    expect(deletes).toEqual([]);
+  });
+});

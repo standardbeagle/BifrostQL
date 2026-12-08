@@ -144,4 +144,9 @@ export {
   quoteSqlIdentifier,
   sqlLiteral,
 } from './row-copy';
-export type { SqlDialectName, SqlValueKind, CopyColumn, InsertTarget } from './row-copy';
+export type {
+  SqlDialectName,
+  SqlValueKind,
+  CopyColumn,
+  InsertTarget,
+} from './row-copy';

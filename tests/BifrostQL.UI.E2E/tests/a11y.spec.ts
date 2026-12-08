@@ -124,9 +124,43 @@ for (const theme of ['dark', 'light'] as const) {
         await expect(page.getByRole('combobox', { name: 'Group grid by column' })).toBeFocused();
       });
 
+      // G-20 / G-08 / G-10: numbered multi-sort headers, a refused Go to page
+      // and the row Copy menu, scanned in the state a power user leaves them.
+      test('multi-sort, page jump error and row copy menu', async ({ page }) => {
+        await openTable(page, 'posts');
+        const head = (label: string) => page.locator('thead th').filter({ has: page.getByRole('button', { name: `${label} column actions` }) });
+        await head('Status').getByRole('button', { name: /^Status/ }).first().click();
+        await head('Title').getByRole('button', { name: /^Title/ }).first().click({ modifiers: ['Shift'] });
+        await expect(head('Title').getByTestId('sort-rank')).toHaveText('2');
+        await gridSettled(page);
+        const jump = page.getByRole('textbox', { name: 'Go to page' });
+        await jump.fill('9999');
+        await jump.press('Enter');
+        await expect(page.getByRole('alert')).toContainText('Enter a page from 1 to');
+        await dataRows(page).first().hover();
+        await page.getByRole('button', { name: 'Copy row' }).click();
+        await expect(page.getByRole('menuitem', { name: 'Copy as SQL INSERT' })).toBeVisible();
+        await expectNoSeriousViolations(page, 'multi-sort, page jump error, row copy menu');
+        await page.keyboard.press('Escape');
+      });
+
+      // N-04: the Go to record dialog, showing its not-found message.
+      test('go to record dialog', async ({ page }) => {
+        await openTable(page, 'post_tags');
+        await page.getByRole('button', { name: 'Go to record' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Go to record' });
+        await dialog.getByLabel('Post Id').fill('99999');
+        await dialog.getByLabel('Tag Id').fill('1');
+        await dialog.getByLabel('Tag Id').press('Enter');
+        await expect(dialog.getByRole('alert')).toContainText('No Post Tags row has');
+        await expectNoSeriousViolations(page, 'go to record dialog');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+      });
+
       test('column header menu', async ({ page }) => {
         await openTable(page, 'posts');
-        await page.getByRole('button', { name: /column actions|title/i }).first().click();
+        await page.getByRole('button', { name: /column actions/i }).first().click();
         await expect(page.getByRole('menu')).toBeVisible();
         await expectNoSeriousViolations(page, 'column header menu');
         await page.keyboard.press('Escape');

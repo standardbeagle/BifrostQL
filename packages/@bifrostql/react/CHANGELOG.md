@@ -10,6 +10,12 @@ the call-site update it requires.
 
 ### Breaking changes
 
+- **A plain `toggleSort(field)` on one key of a multi-column sort makes it the
+  only key.** It used to flip that key's direction and keep the other keys, so
+  a single click could never leave a multi-column sort. It now steps the field
+  (asc, desc, off) and drops the others, as a header click does in
+  spreadsheet grids. To keep the other keys, call `toggleSort(field, true)` (a
+  table with `multiSort: true` already does).
 - **A table name in `invalidateQueries` reaches every data query in the
   provider's scope.** It used to invalidate only queries whose text named
   the table, so a grid of `customers` selecting `billing_address { street }`
@@ -140,6 +146,18 @@ the call-site update it requires.
   both.
 
 ### Added
+
+- **`cycleSort(sort, field, additive)`: the header-click sort cycle.** A plain
+  click makes the field the only key and steps it asc, desc, off; an additive
+  (Shift) click appends it, flips it in place, or removes it. `useBifrostTable`'s
+  `toggleSort` uses it (see Breaking changes).
+- **Row copy text: `cellCopyText`, `rowsToTsv`, `rowToJson`, `rowToInsert`,
+  `quoteSqlIdentifier`, `sqlLiteral`** (types `SqlDialectName`, `CopyColumn`,
+  `SqlValueKind`, `InsertTarget`). `rowToInsert` writes one INSERT quoted as the
+  server's `ISqlDialect` quotes for `sqlserver`, `postgres`, `mysql` or `sqlite`;
+  a number column's value is written bare only when it is a number literal.
+- **`pageSizesUnderCeiling(options, ceiling)`**: the page sizes to offer under the
+  server's `_maxQueryRows`, with the ceiling in place of larger sizes.
 
 - **`formatMeasureForDisplay(value, column)` formats an aggregate as its column's cells.**
   A `sum`, `avg`, `min` or `max` over a `money` or `decimal` column arrives as a JSON

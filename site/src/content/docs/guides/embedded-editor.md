@@ -36,7 +36,7 @@ Open the page hosting `<Editor />`. The component queries `_dbSchema`, lists the
 ## Features
 
 - Forms pick a control per column type and run client-side validation matching BifrostQL's server rules: required, `minlength`, `maxlength`, `min`, `max`, `pattern`, `pattern-message`, `input-type`, and `enum-values` / `enum-labels`. `step` sets the increment of number inputs.
-- Data grids support server-driven sorting, filtering, pagination, inline cell editing, bulk edit and delete, and CSV/JSON export on top of TanStack Table.
+- Data grids support server-driven sorting (single-click and multi-column from the header), filtering, pagination up to 1,000 rows per page with Go to page, inline cell editing, bulk edit and delete, copying a cell or a row (TSV, JSON, SQL INSERT), Go to record by key (Ctrl+G), and CSV/JSON export on top of TanStack Table. See [Grid Sort, Copy & Paging](/BifrostQL/guides/workbench/grid-power-features/).
 - Single-column and composite foreign keys render as links with hover previews and stacked parent/child drill-down panels.
 - Many-to-many relationships support attaching and detaching junction links, including junction tables with payload columns.
 - Date, relative time, number, and percentage values format via `Intl` with the raw value in the hover tooltip. Set the `display-format` column metadata key to `date`, `datetime`, `time`, `relative`, `number`, `percent`, or `raw`.
@@ -70,6 +70,7 @@ If both are provided, `fetcher` takes precedence.
 | `tableActions` | `TableAction[]` | No | — | Extra menu items appended to each table's sidebar kebab menu after the built-in Download CSV/JSON actions. |
 | `saveFile` | `(file: { filename: string; content: string; mime: string }) => Promise<void>` | No | Browser download | Custom file saver for grid and table CSV/JSON exports (for example a native save dialog). |
 | `onUnsavedChange` | `(dirty: boolean) => void` | No | — | Called with `true` when any grid starts holding staged (unsaved) inline edits and `false` when they are saved, discarded or unmounted. Ask the user before you unmount or remount the editor while it last reported `true`; navigation inside the editor already asks. |
+| `sqlDialect` | `'sqlserver' \| 'postgres' \| 'mysql' \| 'sqlite'` | No | Standard SQL quoting | The connected engine. A grid row's **Copy as SQL INSERT** quotes identifiers and values the way this engine reads them. See [Grid Sort, Copy & Paging](/BifrostQL/guides/workbench/grid-power-features/#copy-a-cell-or-a-row). |
 
 `TableAction` has the shape `{ id: string; label: string; icon?: ComponentType<{ className?: string }>; enabled?: (table: Table) => boolean; onSelect: (table: Table) => void | Promise<void> }`.
 

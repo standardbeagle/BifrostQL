@@ -3,6 +3,7 @@ import { useSchema } from './hooks/useSchema';
 import { useColumnNav } from './hooks/useColumnNav';
 import { useEditorConfig } from './hooks/useEditorConfig';
 import { QUICK_SEARCH_INPUT_ATTR } from './hooks/useFilterChipSources';
+import { NARROW_QUERY, useMediaQuery } from './hooks/useMediaQuery';
 import { pickDefaultSearchColumn, quickSearchUrl } from './lib/search-column';
 import { useNavigate, useNavigation, useParams, useSearchParams } from './hooks/usePath';
 import { Table, Column } from './types/schema';
@@ -80,6 +81,11 @@ export function Header() {
         setColumn(pickDefaultSearchColumn(options, configuredSearchColumn, labelColumn));
     }
     const columnLabel = options?.find((o) => o.value === column)?.label ?? 'this column';
+    // On a narrow window the box is ~120 px: "Search Full Name, then Enter" was
+    // cut to "Search Fu" (R2-24). The placeholder is "Search": the column picker
+    // beside it shows the column, the box's name keeps it, and the Filter button
+    // and its hint carry the Enter.
+    const narrow = useMediaQuery(NARROW_QUERY);
     // The quick search can be removed outside this box (its filter chip, "Clear
     // all", history): empty the box then, so it never shows a term that no longer
     // filters anything.
@@ -135,6 +141,9 @@ export function Header() {
     // the bar has nothing to show until there is history to go back to (it used to
     // read "(Select)" beside a disabled back chevron).
     if (!tableName && !hasOpenColumns && !hasBack) return null;
+    // Below sm the search group and its messages come after Home/Add (order-1),
+    // so the name and Home/Add share the first line and the search takes the
+    // second, instead of three lines (R2-24).
     // A named section, not <header>: outside <main> a <header> is a banner
     // landmark, and the host page brings its own (axe landmark-no-duplicate-banner
     // on every grid screen of the desktop UI).
@@ -212,7 +221,7 @@ export function Header() {
                 quick search active) Clear, and overflow-hidden cut Clear off under Home
                 or past the window's edge; now the group wraps to its own line. */}
             {options && options.length > 0 && (
-                <div data-print="hide" className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-min max-w-full">
+                <div data-print="hide" className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-min max-w-full max-sm:order-1">
                     <Select value={column} onValueChange={setColumn}>
                         <SelectTrigger size="sm" aria-label="Search column" className="w-auto min-w-[6rem] max-w-[45%] shrink border-0 rounded-none border-r border-border h-8 text-xs">
                             <SelectValue />
@@ -234,7 +243,7 @@ export function Header() {
                             onKeyDown={(e) => e.key === 'Enter' && filter()}
                             className="h-8 border-0 rounded-none focus-visible:ring-0 focus-visible:ring-offset-0"
                             style={{ paddingLeft: '2.25rem' }}
-                            placeholder={`Search ${columnLabel}, then Enter`}
+                            placeholder={narrow ? 'Search' : `Search ${columnLabel}, then Enter`}
                             aria-label={`Search ${columnLabel}`}
                             aria-invalid={searchError ? true : undefined}
                             aria-describedby={searchError ? 'quick-search-error' : searchHint ? 'quick-search-hint' : undefined}
@@ -248,7 +257,7 @@ export function Header() {
                         className="shrink-0 rounded-none border-l border-border h-8 px-3 text-xs"
                     >
                         <Filter className="size-3.5" />
-                        Filter
+                        <span className="max-sm:sr-only">Filter</span>
                     </Button>
                     {hasFilter && (
                         <Button
@@ -265,12 +274,12 @@ export function Header() {
                 </div>
             )}
             {searchError && (
-                <p id="quick-search-error" role="alert" data-print="hide" className="basis-full text-xs text-destructive">
+                <p id="quick-search-error" role="alert" data-print="hide" className="basis-full text-xs text-destructive max-sm:order-1">
                     {searchError}
                 </p>
             )}
             {searchHint && !searchError && (
-                <p id="quick-search-hint" role="status" data-print="hide" className="basis-full text-xs text-muted-foreground">
+                <p id="quick-search-hint" role="status" data-print="hide" className="basis-full text-xs text-muted-foreground max-sm:order-1">
                     {searchHint}
                 </p>
             )}
@@ -278,7 +287,7 @@ export function Header() {
                 <div data-print="hide" className="flex items-center gap-px border border-border rounded-md overflow-hidden shrink-0">
                     <Button variant="ghost" size="sm" onClick={() => navigate("/")} title="Back to table list" className="text-muted-foreground text-xs h-8 px-3 rounded-none">
                         <Home className="size-3.5" />
-                        Home
+                        <span className="max-sm:sr-only">Home</span>
                     </Button>
                     {access?.canCreate && (
                         <Button variant="default" size="sm" onClick={() => navigate(`edit/`)} className="h-8 text-xs px-4 rounded-none">

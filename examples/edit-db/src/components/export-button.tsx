@@ -144,7 +144,7 @@ export function ExportButton({
             <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm">
                     <Download className="size-3.5" />
-                    Export
+                    <span className="max-sm:sr-only">Export</span>
                     <ChevronDown className="size-3.5" />
                 </Button>
             </DropdownMenuTrigger>

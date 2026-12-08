@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Grid cells format through one compiled formatter per column (`columnFormatter`): no `Intl.NumberFormat` built per number/percent cell, no `toLocaleString` per `DateTime` cell. Number cells go from ~273 to ~7 µs each.
 
 ### Fixed
+- **Below `sm` (640 px) the header and grid toolbar take less height** (R2-24): the search group wraps after Home/Add, Home, Filter, Go to record, Visualize, Export, Stacked and Columns show their icon with the label visually hidden, Group by is narrower, and the search placeholder is `Search` (the column picker beside it shows the column; `useMediaQuery`).
 - **The quick search's Filter button is always enabled** (R2-23): on an empty box with no search to clear it focuses the box and shows a `role="status"` hint, linked by `aria-describedby`.
 - **The grid toolbar is one Tab stop** (`useRovingToolbar`, APG toolbar, R2-22): `role="toolbar"`, named *Grid tools*; arrows, Home and End move along it, and the stop follows the control last focused.
 - **Grid tools together stay whole.** A filtered column that is a later sort key keeps a short label ("Title", was "Ti…") at the default 150 px width: the header's sort button uses `gap-1 px-2`. A filter chip's open button is 24 px tall (axe `target-size`). The header's quick-search group is never narrower than its controls (`min-w-min`), so with a search active its Clear button is no longer clipped under Home or past a narrow window's edge.

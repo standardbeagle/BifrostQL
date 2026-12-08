@@ -233,9 +233,11 @@ test.describe('Narrow window (375px)', () => {
     await expect(link).toBeHidden();
     const main = await box(page.locator('#edit-db-main'));
     expect(main.right - main.left).toBeGreaterThan(330);
-    // No control outside the grid's own scroll box runs past the window's edge.
+    // No control outside a scroll box (the grid's, the pane buttons' sideways
+    // strip, R2-24) runs past the window's edge.
     const overflow = await page.evaluate(() => [...document.querySelectorAll('button, select, input')]
       .filter((el) => !el.closest('table') && (el as HTMLElement).offsetParent !== null && el.getBoundingClientRect().right > window.innerWidth + 1)
+      .filter((el) => { for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return p.getBoundingClientRect().right > window.innerWidth + 1; return true; })
       .map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim()));
     expect(overflow).toEqual([]);
   });

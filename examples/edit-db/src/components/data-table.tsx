@@ -41,6 +41,7 @@ import {
     ChevronRight,
     ChevronsLeft,
     ChevronsRight,
+    ChartColumn,
     Columns3,
     LocateFixed,
     PanelRight,
@@ -677,7 +678,7 @@ export function DataTable<TData extends RowData>({
                         title="Open a row by its key (Ctrl+G)"
                     >
                         <LocateFixed className="size-3.5" aria-hidden="true" />
-                        Go to record
+                        <span className="max-sm:sr-only">Go to record</span>
                     </Button>
                 )}
                 {onRefresh && (
@@ -697,7 +698,8 @@ export function DataTable<TData extends RowData>({
                     onClick={onVisualize}
                     title="Open a chart using this table and its active filters"
                 >
-                    Visualize
+                    <ChartColumn className="size-3.5 sm:hidden" aria-hidden="true" />
+                    <span className="max-sm:sr-only">Visualize</span>
                 </Button>}
                 {exportRows && (
                     <ExportButton
@@ -720,7 +722,7 @@ export function DataTable<TData extends RowData>({
                         {stackingEnabled
                             ? <PanelRight className="size-3.5" />
                             : <Rows3 className="size-3.5" />}
-                        {stackingEnabled ? 'Stacked' : 'Grid'}
+                        <span className="max-sm:sr-only">{stackingEnabled ? 'Stacked' : 'Grid'}</span>
                     </Button>
                 )}
                 {onGroupingChange && groupableColumns && (
@@ -730,7 +732,7 @@ export function DataTable<TData extends RowData>({
                         value={grouping?.column.name ?? ''}
                         onValueChange={(value) => onGroupingChange(value === '__none' || value === '' ? null : value)}
                     >
-                        <SelectTrigger size="sm" className="w-40" aria-label="Group grid by column">
+                        <SelectTrigger size="sm" className="w-40 max-sm:w-28" aria-label="Group grid by column">
                             <SelectValue placeholder="Group by" />
                         </SelectTrigger>
                         <SelectContent>
@@ -756,7 +758,7 @@ export function DataTable<TData extends RowData>({
                     <DropdownMenuTrigger asChild>
                         <Button variant="outline" size="sm">
                             <Columns3 className="size-3.5" />
-                            Columns
+                            <span className="max-sm:sr-only">Columns</span>
                             <ChevronDown className="size-3.5" />
                         </Button>
                     </DropdownMenuTrigger>

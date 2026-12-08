@@ -171,4 +171,36 @@ test.describe('Editor layout fits the window (Blog posts)', () => {
       expect(m.visibleRows).toBeGreaterThanOrEqual(3);
     });
   }
+
+  // R2-24: at 375x667 the header, pane tabs, table tools and grid toolbar took
+  // about 415 px before the column headings, and the quick search read
+  // "Search Fu".
+  test('at 375x667 the chrome above the column headings is compact and the search placeholder whole', async ({ page }) => {
+    await openWidePosts(page);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Posts', level: 2 })).toBeVisible({ timeout: 30_000 });
+    await gridSettled(page);
+    await expect(page.locator('table:has(td[data-col-id]) thead')).toBeVisible({ timeout: 30_000 });
+    const m = await page.evaluate(() => {
+      for (const el of document.querySelectorAll<HTMLElement>('*')) if (el.scrollTop) el.scrollTop = 0;
+      const head = document.querySelector('table:has(td[data-col-id]) thead')!;
+      const box = document.querySelector<HTMLInputElement>('input[type="search"][placeholder^="Search"]')!;
+      const style = getComputedStyle(box);
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const needed = ctx.measureText(box.placeholder).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      return { headTop: head.getBoundingClientRect().top, placeholder: box.placeholder, needed, width: box.clientWidth };
+    });
+    console.log(`[narrow-375] column headings at ${Math.round(m.headTop)} px; placeholder "${m.placeholder}" needs ${Math.round(m.needed)} of ${m.width} px`);
+    expect(m.headTop, 'px of chrome above the column headings').toBeLessThanOrEqual(330);
+    expect(m.needed, `"${m.placeholder}" fits its box`).toBeLessThanOrEqual(m.width);
+    // The narrowed controls keep their names.
+    for (const name of ['Go to record', 'Visualize', 'Export', 'Columns', 'Home', 'Filter']) {
+      await expect(page.getByRole('button', { name, exact: false }).first()).toBeAttached();
+    }
+    // The pane buttons are one row.
+    const tops = await page.locator('.bifrost-pane-button').evaluateAll((els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().top)))]);
+    expect(tops).toHaveLength(1);
+  });
 });

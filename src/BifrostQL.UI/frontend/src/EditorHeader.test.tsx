@@ -41,12 +41,32 @@ function renderHeader(editorPane: 'graphql' | 'sql' = 'graphql') {
     return { paneGroup, bar, header: bar.parentElement! };
 }
 
-/** Declarations of the stylesheet rule whose selector is exactly `.className`. */
-function cssRuleFor(className: string): Map<string, string> {
+/** The body of each `@media <query>` block whose query contains `query`. */
+function mediaBlocks(css: string, query: string): string[] {
+    const blocks: string[] = [];
+    for (const m of css.matchAll(/@media([^{]*)\{/g)) {
+        let depth = 1;
+        let i = m.index! + m[0].length;
+        const start = i;
+        for (; i < css.length && depth > 0; i++) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0;
+        if (m[1].includes(query)) blocks.push(css.slice(start, i - 1));
+    }
+    return blocks;
+}
+
+/**
+ * Declarations of the stylesheet rule whose selector is exactly `.className`:
+ * the base rule, outside @media blocks, or the one inside `@media` blocks
+ * whose query contains `media`.
+ */
+function cssRuleFor(className: string, media?: string): Map<string, string> {
     // Control: the stylesheet text really arrived (vitest blanks CSS imports that
     // its `test.css.include` does not match), so a miss below is a real miss.
     expect(appCss).toContain('.bifrost-header');
-    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    const all = appCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    const css = media !== undefined
+        ? mediaBlocks(all, media).join('\n')
+        : mediaBlocks(all, '').reduce((rest, block) => rest.replace(block, ''), all);
     const escaped = className.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
     const matches = [...css.matchAll(new RegExp(`(?:^|[\\s}])\\.${escaped}\\s*\\{([^}]*)\\}`, 'g'))];
     expect(matches).toHaveLength(1);
@@ -96,6 +116,16 @@ describe('EditorHeader rows', () => {
         expect(top.has('height')).toBe(false);
 
         expect(cssRuleFor(paneGroup.classList[0]).get('flex-wrap')).toBe('wrap');
+    });
+
+    // R2-24: at 375 px the nine pane buttons wrapped to two or three rows above
+    // the grid. Below 640 px they are one row that scrolls sideways.
+    it('keeps the pane buttons on one scrolling row in a narrow window', () => {
+        const { paneGroup } = renderHeader();
+        const narrow = cssRuleFor(paneGroup.classList[0], 'max-width: 639.98px');
+        expect(narrow.get('flex-wrap')).toBe('nowrap');
+        expect(narrow.get('overflow-x')).toBe('auto');
+        expect(cssRuleFor('bifrost-pane-button', 'max-width: 639.98px').get('flex-shrink')).toBe('0');
     });
 
     it('marks the active pane through the stylesheet, not an inline literal colour', () => {

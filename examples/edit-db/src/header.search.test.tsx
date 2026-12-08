@@ -50,6 +50,18 @@ describe('Header on an unknown table', () => {
 });
 
 describe('Header quick search', () => {
+    // R2-24: at 375 px "Search Full Name, then Enter" was cut to "Search Fu".
+    it('gives a narrow window a placeholder that fits and keeps the column in the name', () => {
+        const matchMedia = vi.fn((query: string) => ({ matches: query.includes('max-width'), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+        vi.stubGlobal('matchMedia', matchMedia);
+        try {
+            render(<Header />);
+            expect(screen.getByRole('searchbox', { name: 'Search Name' })).toHaveAttribute('placeholder', 'Search');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('starts on the label column and says so in the box', () => {
         render(<Header />);
         const box = screen.getByRole('searchbox', { name: 'Search Name' });

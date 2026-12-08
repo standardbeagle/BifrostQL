@@ -577,7 +577,8 @@ query {
 
 A client should not discover authorization by trying and failing. Three root fields let it
 ask up front: `_dbSchema` answers per caller — each table carries `allowedActions`
-(`read, create, update, delete`, resolved through the policy evaluator) and each column
+(`read, create, update, delete`, resolved through the policy evaluator, without any write
+the server's database login holds no grant for) and each column
 carries `readable`/`writable`; `_grants` returns the caller's own grant set (the union of
 its roles and permissions); and `_policyGrants` returns the sorted catalogue of every
 grant name the model's policy metadata references, which is what a profile editor lists

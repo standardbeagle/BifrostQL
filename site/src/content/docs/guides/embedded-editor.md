@@ -45,6 +45,7 @@ Open the page hosting `<Editor />`. The component queries `_dbSchema`, lists the
 ### Limits and server boundaries
 
 - **Tables without a primary key:** When `_dbSchema` reports no primary keys (`isEditable: false`), rows remain browsable using synthetic row IDs, while Add, row edit, inline cell edit, bulk edit, and delete controls are disabled.
+- **Limited grants:** The editor reads each table's `allowedActions` from `_dbSchema`. That list is the table policy, minus any write the server's database login holds no grant for. Add, row edit, inline edit, bulk edit, delete and the edit dialog's Save each follow their own action. A table with no write shows a *Read-only* notice, and one with some writes shows *Limited*. Disabled Add and Save stay focusable and carry the reason as their accessible description. See [Logins with limited grants](/BifrostQL/guides/desktop-app/#logins-with-limited-grants).
 - **Authorization:** The editor enforces no access control of its own. It renders the tables and columns returned by `_dbSchema` and sends every read and write through the configured endpoint or `fetcher`. Table, row, and column policies are enforced by the BifrostQL server.
 
 ## Props

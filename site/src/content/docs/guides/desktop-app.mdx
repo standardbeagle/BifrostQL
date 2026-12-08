@@ -166,6 +166,26 @@ The editor shell switches between several panes, each driven by the live schema:
 - **Many-to-many picker** — attach and detach junction-table links directly, with optional payload-column editing on the join row.
 - **Raw SQL console** — arbitrary SQL (including DML/DDL) over the same in-process execution path the builder uses.
 
+### Logins with limited grants
+
+Connect with a login that can only read some tables, and the editor says so before you start typing. It doesn't wait for a refused Save. When the app loads a database, it asks the engine which writes the connected login may make on each table:
+
+| Engine | What it checks |
+|---|---|
+| SQL Server | `HAS_PERMS_BY_NAME` for `INSERT`, `UPDATE` and `DELETE`. This includes role membership, schema and database grants, `DENY` and `sysadmin`. |
+| PostgreSQL | `has_any_column_privilege` for `INSERT` and `UPDATE` (a grant on one column is enough to edit that column) and `has_table_privilege` for `DELETE`. Ownership, roles and superuser count. |
+| MySQL / MariaDB | The account's global, database, table and column grants in `information_schema`. A session with an active role is not checked, because role grants are not listed there; every write stays offered. |
+| SQLite | Whether the file was opened read-only: `Mode=ReadOnly`, a write-protected file, or `PRAGMA query_only`. |
+
+Each write the login lacks is dropped from the table's `allowedActions` in `_dbSchema`, and the grid follows that list one write at a time:
+
+- **No write at all** (a `SELECT`-only login, or a read-only SQLite file): the grid shows *Read-only: your login can't change this table.* Row Edit and Delete, row selection, bulk edit and inline cell editing are gone. **Add** stays visible but does nothing. Its accessible description reads *Your login can't add rows to this table.*, and it stays focusable, so keyboard and screen-reader users hear the reason too.
+- **Some writes**: the grid shows *Limited: your login can't … rows in this table.*, naming what is missing. An insert-only login gets Add and nothing that changes existing rows. A login that can update but not delete edits rows in place and in the dialog, with no Delete.
+- **The edit dialog** opens either way. When the login can't make the dialog's write, **Save** (or **Create**) stays disabled, with the reason beside it as its description. Pressing Enter in a field sends nothing.
+- **Many-to-many links** follow the junction table's own grants: linking needs insert, and unlinking needs delete.
+
+The grants are read once, when the database loads, so a `GRANT` or `REVOKE` takes effect at the next connect. If the check itself fails (an old server, or a catalog the login cannot read), every write stays offered. This is presentation only. The database still refuses a write the login can't make, and the app reports it as a permission refusal.
+
 ### Why these panes are desktop-only
 
 The query builder, form builder, and SQL console run over the Photino bridge, in process, and never touch the HTTP/GraphQL surface. Inside the desktop app the only possible caller is the window the host itself opened, which is what lets them execute arbitrary SQL with no authentication of their own.

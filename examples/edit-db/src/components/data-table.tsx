@@ -573,7 +573,7 @@ export function DataTable<TData extends RowData>({
                     )}
                     {(pendingEdits?.size ?? 0) > 0 && onSaveAllEdits && (
                         <>
-                            <span className="text-xs text-amber-600 dark:text-amber-400">
+                            <span className="text-xs text-amber-800 dark:text-amber-400">
                                 {pendingEdits!.size} unsaved {pendingEdits!.size === 1 ? 'row' : 'rows'}
                             </span>
                             <Button size="sm" onClick={onSaveAllEdits} disabled={savingEdits}>

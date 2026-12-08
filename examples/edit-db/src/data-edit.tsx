@@ -617,7 +617,7 @@ export function CharacterCounter({ current, max }: { current: number; max: numbe
                     isAtLimit
                         ? "text-destructive font-medium"
                         : isNearLimit
-                            ? "text-amber-500"
+                            ? "text-amber-800 dark:text-amber-400"
                             : "text-muted-foreground"
                 }
             >

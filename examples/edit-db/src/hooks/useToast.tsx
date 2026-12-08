@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                     >
                         {t.variant === 'error'
                             ? <AlertCircle className="size-4 shrink-0 mt-0.5" />
-                            : <CheckCircle2 className="size-4 shrink-0 mt-0.5 text-green-600" />}
+                            : <CheckCircle2 className="size-4 shrink-0 mt-0.5 text-green-700 dark:text-green-400" />}
                         <span className="flex-1 break-words">{t.message}</span>
                         <button
                             type="button"

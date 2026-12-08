@@ -44,6 +44,17 @@ function stripComments(text: string): string {
 
 const code = Object.fromEntries(Object.entries(raw).map(([f, t]) => [f, stripComments(t)]));
 
+/**
+ * The string literals in a file, each closed by its own quote character. A
+ * pattern closing on any quote (`["'`][^"'`]*["'`]`) fell out of step at the
+ * first literal holding another quote character, and from there read the gaps
+ * between literals as literals: it missed 69 of the 385 class strings, so the
+ * -fill fact below never looked at those.
+ */
+function stringLiterals(text: string): string[] {
+  return [...text.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g)].map((m) => m[0]);
+}
+
 describe("edit-db accessibility source facts", () => {
   it("every resize separator spreads usePanelSize's separatorProps or carries its value", () => {
     // A focusable role="separator" needs aria-valuenow (axe aria-required-attr,
@@ -76,6 +87,12 @@ describe("edit-db accessibility source facts", () => {
 });
 
 describe("edit-db contrast source facts", () => {
+  it("reads every string literal, each closed by its own quote", () => {
+    // Control for the scans below: a literal holding the other quote characters
+    // does not swallow the next one.
+    expect(stringLiterals(`a("it's", 'say "hi"'); b(\`x\`, "text-amber-500")`)).toEqual([`"it's"`, `'say "hi"'`, "`x`", `"text-amber-500"`]);
+  });
+
   it("filled primary/destructive controls use the -fill tokens", () => {
     // --ui-primary / --ui-destructive double as text colours on the page, so a
     // host keeps them light; a filled control under -foreground text reads the
@@ -83,8 +100,7 @@ describe("edit-db contrast source facts", () => {
     const offenders: string[] = [];
     let fills = 0;
     for (const [file, text] of Object.entries(code)) {
-      for (const m of text.matchAll(/["'`][^"'`]*["'`]/g)) {
-        const cls = m[0];
+      for (const cls of stringLiterals(text)) {
         if (/(^|[\s"'`:])bg-(primary|destructive)(?![-/\w])/.test(cls) && /text-(primary|destructive)-foreground/.test(cls)) {
           offenders.push(`${file}: ${cls.slice(0, 80)}`);
         }
@@ -93,6 +109,28 @@ describe("edit-db contrast source facts", () => {
     }
     expect(offenders).toEqual([]);
     expect(fills).toBeGreaterThan(0);
+  });
+
+  it("a palette text colour is dark enough for a light page, with its own dark: variant", () => {
+    // The editor's light defaults (and the desktop UI's light theme) put text
+    // on white: text-amber-500 was 2.1:1 there and text-amber-600 3.2:1 (the
+    // near-limit character count, the grid's unsaved-rows count). A light-mode
+    // shade below 700 is too pale on white; a 700+ shade is too dark on the
+    // dark theme's surfaces, so it needs a dark: partner.
+    const offenders: string[] = [];
+    let checked = 0;
+    for (const [file, text] of Object.entries(code)) {
+      for (const literal of stringLiterals(text)) {
+        for (const t of literal.matchAll(/(?<![\w:-])text-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(\d{2,3})(?![\w/-])/g)) {
+          checked++;
+          const shade = Number(t[2]);
+          if (shade < 700) offenders.push(`${file}: ${t[0]} (light shade below 700)`);
+          else if (!new RegExp(`dark:text-${t[1]}-\\d`).test(literal)) offenders.push(`${file}: ${t[0]} (no dark: variant)`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(checked).toBeGreaterThan(0);
   });
 
   it("text-bearing elements don't fade muted text with an opacity modifier", () => {

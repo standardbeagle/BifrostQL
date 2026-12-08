@@ -1,4 +1,4 @@
-import { memo, useId, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useId, type ReactNode, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
     flexRender,
     useTable,
@@ -215,6 +215,8 @@ interface DataTableProps<TData extends RowData> {
     filterChips?: readonly FilterChip[];
     /** "Clear all" in one step (column filters and quick search together); defaults to clearing the column filters. */
     onClearAllFilters?: () => void;
+    /** A table-level notice shown first in the toolbar (the "Read-only" access notice). */
+    accessNotice?: ReactNode;
 }
 
 /** Page sizes offered, before the server's row ceiling trims them (G-08). */
@@ -282,6 +284,7 @@ export function DataTable<TData extends RowData>({
     onColumnFiltersChange,
     onPageIndexChange,
     onPageSizeChange,
+    accessNotice,
     onEditRow,
     onDeleteRow,
     onDeleteSelected,
@@ -587,6 +590,7 @@ export function DataTable<TData extends RowData>({
                 ml-auto keeps the right group right-aligned when it drops to its own line. */}
             <div data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 px-2">
                 <div className="flex flex-wrap items-center gap-2">
+                    {accessNotice}
                     {/* Always mounted, so a screen reader announces what lands in it. */}
                     <span role="status" aria-live="polite" data-testid="grid-notice" className="text-xs text-muted-foreground">
                         {notice && <span key={notice.id}>{notice.text}</span>}

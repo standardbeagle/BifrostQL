@@ -184,8 +184,14 @@ export interface Table {
   labelColumn: string;
   /** Primary key column names */
   primaryKeys: string[];
-  /** Whether this table supports mutations */
+  /** Whether this table has a key. Not an authorization answer: read `allowedActions`. */
   isEditable: boolean;
+  /**
+   * What the caller may do (`read`, `create`, `update`, `delete`): the table
+   * policy narrowed by the database login's grants. Absent on hand-built
+   * tables, which allow every write. See `tableWriteAccess`.
+   */
+  allowedActions?: string[];
   /** Custom metadata for the table */
   metadata: TableMetadata;
   /** Column definitions */

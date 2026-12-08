@@ -1171,3 +1171,62 @@ describe('DataEditDialog insert leaves database defaults to the database', () =>
     expect(JSON.parse(JSON.stringify(detail))).not.toHaveProperty('created_at');
   });
 });
+
+// G-05: a login that cannot insert filled the Add form and learned on Create.
+// Create now stays focusable but does nothing, and its description says why;
+// Enter in a field (a form submit) sends nothing either.
+describe('DataEditDialog with the login grants', () => {
+  const column = (name: string, over: Record<string, unknown> = {}) => ({
+    dbName: name, graphQlName: name, name, label: name,
+    paramType: 'String!', dbType: 'nvarchar',
+    isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {},
+    ...over,
+  });
+
+  function renderAdd(allowedActions: string[]) {
+    const table = {
+      name: 'customers', graphQlName: 'customers', dbName: 'customers', label: 'Customer', labelColumn: 'name',
+      primaryKeys: ['id'], singleJoins: [], multiJoins: [], isEditable: true, allowedActions,
+      columns: [column('id', { paramType: 'Int!', dbType: 'int', isPrimaryKey: true, isIdentity: true }), column('name')],
+    };
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    fetcherQuery.mockReset();
+    fetcherQuery.mockResolvedValue({ customers: 1 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="customers" editId="" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+  }
+
+  const inserts = () => fetcherQuery.mock.calls.filter(([q]) => String(q).includes('insertSingle'));
+
+  it('refuses Create with the reason when the login cannot insert', async () => {
+    renderAdd(['read', 'update', 'delete']);
+    const name = await waitFor(() => document.getElementById('name')!);
+    fireEvent.change(name, { target: { value: 'Ada' } });
+
+    const create = screen.getByRole('button', { name: 'Create' });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    expect(create).toHaveAccessibleDescription("Your login can't add rows to this table.");
+    fireEvent.click(create);
+    fireEvent.submit(name.closest('form')!);
+    // Give a submit the time it would take to reach the fetcher.
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(inserts()).toHaveLength(0);
+  });
+
+  it('creates the row when the login can insert', async () => {
+    // Control: the same dialog with the grant sends the insert.
+    renderAdd(['read', 'create']);
+    const name = await waitFor(() => document.getElementById('name')!);
+    fireEvent.change(name, { target: { value: 'Ada' } });
+
+    const create = screen.getByRole('button', { name: 'Create' });
+    expect(create).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(create);
+    await waitFor(() => expect(inserts()).toHaveLength(1));
+  });
+});

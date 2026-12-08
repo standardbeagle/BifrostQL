@@ -13,7 +13,7 @@
  * work without any first-key-only shortcut.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFetcher } from '../common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from '../lib/query-keys';
@@ -21,6 +21,7 @@ import { invalidateAfterTableWrite, refreshTableData } from '../lib/invalidate';
 import { useSchema } from '../hooks/useSchema';
 import { useTableMutation } from '../hooks/useTableMutation';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
+import { tableWriteAccess } from '../lib/table-access';
 import type { Column, Join, SchemaContextValue, Table } from '../types/schema';
 import {
   rowIdOf,
@@ -275,6 +276,10 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   const [total, setTotal] = useState(0);
 
   const isNew = mode === 'new';
+  // What the caller's login may write here: New, Save and Delete follow it.
+  const access = useMemo(() => tableWriteAccess(table), [table]);
+  const saveRefusal = isNew ? access.reason.create : access.reason.update;
+  const saveReasonId = useId();
 
   const bound = useMemo<BoundField[]>(() => {
     return visibleFields(definition)
@@ -537,7 +542,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
           aria-label="Jump to key"
         />
         <button type="button" className={classes.btn} onClick={doJump} aria-label="Go to key">Go</button>
-        <button type="button" className={classes.btn} onClick={startNew} aria-label="New record">New</button>
+        {access.canCreate && <button type="button" className={classes.btn} onClick={startNew} aria-label="New record">New</button>}
         {onClose && <button type="button" className={classes.btn} onClick={onClose} aria-label="Close form">Close</button>}
       </div>
 
@@ -577,10 +582,18 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
       </div>
 
       <div className={classes.footer}>
-        <button type="button" className={classes.primaryBtn} onClick={save} disabled={mutation.isPending || (noRecords && !isNew)}>
+        {saveRefusal && <p id={saveReasonId} className="text-xs text-muted-foreground">{saveRefusal}</p>}
+        <button
+          type="button"
+          className={classes.primaryBtn}
+          onClick={saveRefusal ? undefined : save}
+          disabled={mutation.isPending || (noRecords && !isNew)}
+          aria-disabled={saveRefusal ? true : undefined}
+          aria-describedby={saveRefusal ? saveReasonId : undefined}
+        >
           {isNew ? 'Create' : 'Save'}
         </button>
-        {!isNew && !noRecords && (
+        {!isNew && !noRecords && access.canDelete && (
           <button type="button" className={classes.btn} onClick={() => setConfirmingDelete(true)} disabled={del.isPending}>Delete</button>
         )}
       </div>

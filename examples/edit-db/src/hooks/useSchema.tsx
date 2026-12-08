@@ -43,6 +43,8 @@ interface DbSchemaItem {
     labelColumn: string;
     primaryKeys: string[];
     isEditable: boolean;
+    // Carried onto Table by the `...s` spread below; read through tableWriteAccess.
+    allowedActions?: string[];
     metadata: MetadataItem[];
     columns: DbColumnItem[];
     multiJoins: { name: string; fieldName?: string; sourceColumnNames: string[]; destinationTable: string; destinationColumnNames: string[] }[];

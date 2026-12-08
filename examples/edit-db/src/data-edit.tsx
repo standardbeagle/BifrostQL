@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ComponentProps, ReactElement, ReactNode, useEffect, useMemo, useState } from "react";
+import { ComponentProps, ReactElement, ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useForm, useStore, AnyFieldApi, ReactFormExtendedApi } from "@tanstack/react-form";
 import { useSchema } from "./hooks/useSchema";
 import { useParams, useNavigate } from "./hooks/usePath";
@@ -11,6 +11,7 @@ import { useEditorQueryKey } from './lib/query-keys';
 import { useTableMutation } from "./hooks/useTableMutation";
 import { parsePkRoute, buildPkEqFilter, encodeRouteParts, pkColumnsOf } from "./lib/row-id";
 import { validateFieldValue } from "./lib/field-validation";
+import { tableWriteAccess } from "./lib/table-access";
 import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
 import { dbSuppliesInsertValue, isFieldRequired, offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
@@ -36,7 +37,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { LoaderCircle, Save, X, AlertCircle } from "lucide-react";
+import { LoaderCircle, Lock, Save, X, AlertCircle } from "lucide-react";
 import { ContentEditor } from "@/components/content-editor";
 import { isBinaryDbType, isLongTextDbType, isJsonColumn } from "@/lib/content-detect";
 import { isBooleanScalar, isExactScalar, isIntegerScalar, isNumericScalar } from "@/lib/scalar-types";
@@ -290,12 +291,20 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
     const label = dataTable.label;
 
     const mutation = useTableMutation(dataTable, editColumns, idColumns, editId);
+    // The write this dialog makes, and whether the caller's login may make it. The
+    // form still opens (a read-only login can read the row), but Save says why it
+    // does nothing instead of failing on the server.
+    const access = useMemo(() => tableWriteAccess(dataTable), [dataTable]);
+    const saveRefusal = isInsert ? access.reason.create : access.reason.update;
+    const saveReasonId = useId();
 
     const { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound } = useEditRecord(dataTable, editColumns, editId);
 
     const form = useForm({
         defaultValues,
         onSubmit: async ({ value: formValues }) => {
+            // Enter in a field submits too: a refused write never leaves the client.
+            if (saveRefusal) return;
             // Date inputs hold a lossy projection of the stored value (timezone
             // offset and fractional seconds trimmed). For date fields the user
             // did not edit, send the original raw value so saving an unrelated
@@ -491,10 +500,25 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
 
                     {/* Footer */}
                     <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-border bg-muted/30 shrink-0">
+                        {saveRefusal && (
+                            <p id={saveReasonId} className="mr-auto flex items-center gap-1 text-xs text-muted-foreground">
+                                <Lock className="size-3" aria-hidden="true" />
+                                {saveRefusal}
+                            </p>
+                        )}
                         <Button type="button" variant="outline" size="sm" onClick={requestClose}>
                             Cancel
                         </Button>
-                        <Button type="submit" size="sm" disabled={mutation.isPending}>
+                        <Button
+                            type="submit"
+                            size="sm"
+                            disabled={mutation.isPending}
+                            // aria-disabled, not disabled: Save stays focusable and reads its reason.
+                            aria-disabled={saveRefusal ? true : undefined}
+                            aria-describedby={saveRefusal ? saveReasonId : undefined}
+                            onClick={saveRefusal ? (e) => e.preventDefault() : undefined}
+                            className={saveRefusal ? 'opacity-50 cursor-not-allowed' : undefined}
+                        >
                             {mutation.isPending ? (
                                 <LoaderCircle className="size-3.5 animate-spin" />
                             ) : (

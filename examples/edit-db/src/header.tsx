@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useSchema } from './hooks/useSchema';
 import { useColumnNav } from './hooks/useColumnNav';
 import { useEditorConfig } from './hooks/useEditorConfig';
@@ -19,6 +19,7 @@ import { ChevronLeft, Filter, Plus, Search, X, Loader2, Home } from 'lucide-reac
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { humanizeTableName } from '@bifrostql/react';
 import { isNumericScalar, isStringScalar } from './lib/scalar-types';
+import { tableWriteAccess } from './lib/table-access';
 
 interface HeaderRouteParams {
     table?: string;
@@ -43,6 +44,8 @@ export function Header() {
     const tableName = tableData?.table;
     const hasOpenColumns = columns.length > 0;
     const tableSchema = useMemo(() => schema?.find((t: Table) => t.graphQlName === tableName || t.name === tableName), [schema, tableName]);
+    const access = useMemo(() => (tableSchema ? tableWriteAccess(tableSchema) : null), [tableSchema]);
+    const addReasonId = useId();
     // Quick search only supports the text/number operators built below, so limit
     // the column picker to String and the numeric scalars. DateTime and Boolean
     // still filter via the per-column grid header filters; offering them here would
@@ -251,11 +254,31 @@ export function Header() {
                         <Home className="size-3.5" />
                         Home
                     </Button>
-                    {tableSchema?.isEditable && (
+                    {access?.canCreate && (
                         <Button variant="default" size="sm" onClick={() => navigate(`edit/`)} className="h-8 text-xs px-4 rounded-none">
                             <Plus className="size-3.5" />
                             Add
                         </Button>
+                    )}
+                    {/* The login cannot insert: Add stays in place, focusable, and says why
+                        (aria-disabled rather than disabled, so keyboard and screen-reader
+                        users reach the reason too). */}
+                    {tableSchema.isEditable && access && !access.canCreate && (
+                        <>
+                            <Button
+                                variant="default"
+                                size="sm"
+                                aria-disabled="true"
+                                aria-describedby={addReasonId}
+                                title={access.reason.create ?? undefined}
+                                onClick={(e) => e.preventDefault()}
+                                className="h-8 text-xs px-4 rounded-none opacity-50 cursor-not-allowed"
+                            >
+                                <Plus className="size-3.5" />
+                                Add
+                            </Button>
+                            <span id={addReasonId} className="sr-only">{access.reason.create}</span>
+                        </>
                     )}
                 </div>
             )}

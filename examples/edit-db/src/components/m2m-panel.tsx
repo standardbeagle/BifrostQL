@@ -8,6 +8,7 @@ import { useFetcher } from '../common/fetcher';
 import { useEditorQueryKey } from '../lib/query-keys';
 import { useTableMutation } from '../hooks/useTableMutation';
 import { useDeleteMutation } from '../hooks/useDeleteMutation';
+import { tableWriteAccess } from '../lib/table-access';
 import { useToast } from '../hooks/useToast';
 import { m2mRowsQuery, payloadColumns, targetDisplay, attachJunctionDetail, m2mTargetPickerPlan, m2mTargetIdentityColumns, type M2mTargetPickerPlan } from '../lib/m2m';
 import { pkFilterFor, encodeRouteParts } from '../lib/row-id';
@@ -133,7 +134,9 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
 
     const rows = data?.[junction.name]?.data ?? [];
     const payload = payloadColumns(junction, m2m);
-    const isEditable = junction.isEditable !== false;
+    // Linking inserts a junction row and detaching deletes one: each is gated by
+    // what the caller's login may write on the junction table.
+    const access = tableWriteAccess(junction);
 
     // Raw target-key values already linked to this parent, so the picker can
     // refuse a duplicate: re-linking would silently insert a duplicate junction
@@ -162,7 +165,7 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
                     <Link2 className="size-3" />
                     via {junction.label}
                 </span>
-                {isEditable && (
+                {access.canCreate && (
                     <Button variant="ghost" size="sm" className="h-7 px-2 text-xs ml-auto" onClick={() => setPicking(true)}>
                         <Plus className="size-3 mr-1" /> Add link
                     </Button>
@@ -187,7 +190,7 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
                                 {payload.map((c) => (
                                     <th key={c.name} className="px-2 py-1 font-medium">{c.label}</th>
                                 ))}
-                                {isEditable && <th className="px-2 py-1 w-8" aria-label="actions" />}
+                                {access.canDelete && <th className="px-2 py-1 w-8" aria-label="actions" />}
                             </tr>
                         </thead>
                         <tbody>
@@ -221,7 +224,7 @@ function M2mPanelBody({ m2m, parentRowId, onOpenColumn, junction, target }: M2mP
                                         {payload.map((c) => (
                                             <td key={c.name} className="px-2 py-1">{formatColumnValue(row[c.name], c)}</td>
                                         ))}
-                                        {isEditable && (
+                                        {access.canDelete && (
                                             <td className="px-2 py-1">
                                                 <Button
                                                     variant="ghost"

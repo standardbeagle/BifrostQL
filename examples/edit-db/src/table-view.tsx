@@ -12,6 +12,8 @@ import { GoToRecordDialog } from './components/go-to-record-dialog';
 import { useReportUnsavedEdits } from './hooks/useUnsavedEdits';
 import { DataEditDialog } from './data-edit';
 import { DataTable } from './components/data-table';
+import { TableAccessNotice } from './components/table-access-notice';
+import { tableWriteAccess } from './lib/table-access';
 import { ConfirmDialog } from './components/confirm-dialog';
 import { isUnchangedCellValue } from './lib/cell-commit';
 import { BulkEditDialog } from './components/bulk-edit-dialog';
@@ -254,7 +256,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             .filter((d) => d.count > 0);
     }, [dependentRequest, dependents.data, deleteRules.data, schema]);
 
-    const isEditable = table.isEditable !== false;
+    // What the caller's login may write here (`allowedActions`); each write gates its own controls.
+    const access = useMemo(() => tableWriteAccess(table), [table]);
 
     const panelPkRoute = useMemo(
         () => (panel?.pk ? encodePkRoute(panel.pk, table) : null),
@@ -405,7 +408,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     // Also block while a save is pending. Grid staleness no longer gates saving —
     // the write re-reads the row fresh below — but a concurrent save still must not
     // overlap.
-    const canSaveContent = isEditable && panelPkEq !== null && !contentMutation.isPending;
+    const canSaveContent = access.canUpdate && panelPkEq !== null && !contentMutation.isPending;
     const handlePanelSave = useCallback(async (value: string) => {
         if (!panel || !panelPkEq) return;
         const col = table.columns.find((c: Column) => c.name === panel.columnName);
@@ -637,22 +640,22 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 loading={loading}
                 fetching={fetching}
                 primaryKeys={table.primaryKeys ?? []}
-                selectable={isEditable && !grouping}
+                selectable={(access.canUpdate || access.canDelete) && !grouping}
                 selectedRowId={selectedRowId}
                 onRowSelect={onRowSelect}
                 onSortingChange={onSortingChange}
                 onColumnFiltersChange={onColumnFiltersChange}
                 onPageIndexChange={onPageIndexChange}
                 onPageSizeChange={onPageSizeChange}
-                onEditRow={isEditable && !grouping ? handleEditRow : undefined}
-                onDeleteRow={isEditable && !grouping ? handleDeleteRow : undefined}
-                onDeleteSelected={isEditable && !grouping ? handleDeleteSelected : undefined}
-                onBulkEditSelected={isEditable && !grouping ? handleBulkEditSelected : undefined}
+                onEditRow={access.canUpdate && !grouping ? handleEditRow : undefined}
+                onDeleteRow={access.canDelete && !grouping ? handleDeleteRow : undefined}
+                onDeleteSelected={access.canDelete && !grouping ? handleDeleteSelected : undefined}
+                onBulkEditSelected={access.canUpdate && !grouping ? handleBulkEditSelected : undefined}
                 inlineEditableColumns={inlineEditableColumns}
                 inlineBooleanColumns={inlineBooleanColumns}
                 inlineNullableColumns={inlineNullableColumns}
                 pendingEdits={pendingEdits}
-                onCellCommit={isEditable && !grouping ? handleCellCommit : undefined}
+                onCellCommit={access.canUpdate && !grouping ? handleCellCommit : undefined}
                 validateCell={validateCell}
                 onSaveAllEdits={handleSaveAllEdits}
                 onDiscardAllEdits={handleDiscardAllEdits}
@@ -675,6 +678,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 onGoToRecord={canGoToRecord ? openGoTo : undefined}
                 filterChips={filterChips}
                 onClearAllFilters={onClearAllFilters}
+                accessNotice={<TableAccessNotice access={access} />}
             />
             <ConfirmDialog
                 open={deleteTarget !== null}

@@ -39,7 +39,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoaderCircle, Lock, Save, X, AlertCircle } from "lucide-react";
 import { ContentEditor } from "@/components/content-editor";
-import { isBinaryDbType, isLongTextDbType, isJsonColumn } from "@/lib/content-detect";
+import { detectContentKind, isBinaryDbType, isLongTextDbType, isJsonColumn } from "@/lib/content-detect";
 import { isBooleanScalar, isExactScalar, isIntegerScalar, isNumericScalar } from "@/lib/scalar-types";
 
 
@@ -119,9 +119,19 @@ function fieldA11y(field: AnyFieldApi, errorId: string) {
     };
 }
 
-/** Columns edited through the ContentEditor (textarea) rather than a plain input. */
-function isContentColumn(c: Column): boolean {
-    return isBinaryDbType(c.dbType) || isLongTextDbType(c.dbType) || isJsonColumn(c);
+/**
+ * Columns edited through the ContentEditor (textarea) rather than a plain input.
+ * `text` by name is long text only where the server says it is a large value
+ * (`isLargeValue`): SQLite TEXT and PostgreSQL text are the ordinary string
+ * type, so Name, Slug and Sku took an 80 px textarea each and a 14-column Add
+ * dialog scrolled (R2-02). Such a column still gets the textarea when the value
+ * it holds is long or spans lines, which a one-line input would flatten.
+ */
+export function isContentColumn(c: Column, stored?: unknown): boolean {
+    if (isBinaryDbType(c.dbType) || isJsonColumn(c)) return true;
+    if (!isLongTextDbType(c.dbType)) return false;
+    if (c.isLargeValue !== false) return true;
+    return typeof stored === 'string' && detectContentKind(stored, c.dbType) !== 'text';
 }
 
 const EMPTY_PK_EQ_FILTER = { filterText: "", variables: {} as Record<string, unknown>, params: [] as string[] };
@@ -409,7 +419,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
     // columns and a boolean takes a cell like any other field. Grouping by kind
     // put Price, Stock, Is Active and Category before Name (a SQLite TEXT column
     // is a content field), so the form read in an order no one designed (R1-15).
-    const fieldKind = (c: Column) => isBooleanScalar(c.paramType) ? 'boolean' as const : isContentColumn(c) ? 'content' as const : 'standard' as const;
+    const fieldKind = (c: Column) => isBooleanScalar(c.paramType) ? 'boolean' as const : isContentColumn(c, value?.[c.name]) ? 'content' as const : 'standard' as const;
 
     return (
         <Dialog open onOpenChange={(open) => { if (!open) requestClose(); }}>

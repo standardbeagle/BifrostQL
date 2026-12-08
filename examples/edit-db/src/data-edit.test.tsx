@@ -21,7 +21,7 @@ vi.mock('./common/fetcher', async (importOriginal) => ({
 }));
 import { FetcherProvider, type GraphQLFetcher } from './common/fetcher';
 
-import { selectControlValue, NONE_VALUE, DataEditDialog, isFkOrEnumColumn } from './data-edit';
+import { selectControlValue, NONE_VALUE, DataEditDialog, isFkOrEnumColumn, isContentColumn } from './data-edit';
 
 // Mock the UI components
 vi.mock('@/components/ui/input', () => ({
@@ -1271,5 +1271,31 @@ describe('DataEditDialog required-field message', () => {
     expect([...nameErrors.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Name is required.']);
     expect(document.getElementById(sku.getAttribute('aria-describedby')!)!.textContent).toBe('Stock code is required.');
     expect(document.body.textContent).not.toContain('name is required.');
+  });
+});
+
+// R2-02: SQLite TEXT Name, Slug and Sku each took an 80 px textarea, so the
+// Products Add dialog scrolled at 1440x900.
+describe('isContentColumn', () => {
+  const text = (over: Partial<Column> = {}) => ({ name: 'name', label: 'Name', dbType: 'TEXT', paramType: 'String', ...over }) as Column;
+
+  it('gives an ordinary-string TEXT column a one-line input', () => {
+    expect(isContentColumn(text({ isLargeValue: false }))).toBe(false);
+    expect(isContentColumn(text({ dbType: 'text', isLargeValue: false }), 'Blue mug')).toBe(false);
+  });
+
+  it('keeps the textarea for a large-value text column and for a value that spans lines', () => {
+    expect(isContentColumn(text({ dbType: 'nvarchar(max)', isLargeValue: true }))).toBe(true);
+    expect(isContentColumn(text({ dbType: 'text', isLargeValue: true }))).toBe(true);
+    // A server that predates the flag: the name decides, as before.
+    expect(isContentColumn(text())).toBe(true);
+    expect(isContentColumn(text({ isLargeValue: false }), 'line one\nline two')).toBe(true);
+    expect(isContentColumn(text({ isLargeValue: false }), 'x'.repeat(201))).toBe(true);
+  });
+
+  it('leaves binary and JSON columns on the content editor', () => {
+    expect(isContentColumn(text({ dbType: 'blob', isLargeValue: true }))).toBe(true);
+    expect(isContentColumn(text({ dbType: 'text', paramType: 'JSON', isLargeValue: false }))).toBe(true);
+    expect(isContentColumn(text({ dbType: 'varchar(40)' }))).toBe(false);
   });
 });

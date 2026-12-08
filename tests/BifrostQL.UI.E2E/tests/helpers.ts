@@ -15,7 +15,8 @@ import { Page, Locator, expect } from '@playwright/test';
  *  - Per-row Edit/Delete are floating buttons revealed on row hover, rendered
  *    OUTSIDE the <tr> — so they are located page-wide after hovering the row.
  *  - The create/edit form is a Radix dialog ([role=dialog][data-slot=dialog-content]).
- *    Text fields are <textarea id="<column>">; FK fields are Radix comboboxes.
+ *    Short text fields are <input id="<column>">, long text and JSON a
+ *    <textarea>; FK fields are Radix comboboxes.
  *    Submit is "Create" for insert, "Save" for edit.
  *  - Delete pops a confirm dialog with a "Delete row" button.
  */

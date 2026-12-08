@@ -58,12 +58,10 @@ test.describe('CRUD round-trips (Blog)', () => {
     await expect(dialog.locator('[data-slot=dialog-title]')).toContainText('Tags');
 
     const stamp = Date.now();
-    // Fill every text field; required ones (*) are covered, optionals are harmless.
-    const textareas = dialog.locator('textarea');
-    const count = await textareas.count();
-    for (let i = 0; i < count; i++) {
-      await textareas.nth(i).fill(`e2e_${stamp}_${i}`);
-    }
+    // tags is name + slug, both required and unique. Short TEXT columns are
+    // one-line inputs (R2-02), so they are found by label, not as textareas.
+    await dialog.getByLabel('Name', { exact: true }).fill(`e2e_${stamp}_name`);
+    await dialog.getByLabel('Slug', { exact: true }).fill(`e2e_${stamp}_slug`);
 
     await dialog.getByRole('button', { name: 'Create' }).click();
     await expect(dialog).not.toBeVisible({ timeout: 10_000 });

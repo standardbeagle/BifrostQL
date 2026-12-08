@@ -61,4 +61,26 @@ test.describe('Record dialog writes what was typed (CRM)', () => {
       .poll(async () => Number((await sqlRows(page, `SELECT amount FROM invoices WHERE invoice_id = ${id}`))[0].amount))
       .toBe(6);
   });
+
+  // R1-03: autofill, dictation, assistive tech and fill() focus the field,
+  // select its text and insert the new value in one go. The decimal field
+  // swapped in its edit text after that selection, so the insert appended:
+  // filling 6 over 3,480.50 stored 3480.56.
+  test('filling a decimal field in one go replaces its value', async ({ page }) => {
+    const [first] = await sqlRows(page, 'SELECT invoice_id FROM invoices ORDER BY invoice_id LIMIT 1');
+    const id = Number(first.invoice_id);
+    await sqlRows(page, `UPDATE invoices SET amount = 3480.5 WHERE invoice_id = ${id}`);
+
+    await openTable(page, 'invoices');
+    const dialog = await openEditRow(page, 0);
+    const amount = dialog.locator('#amount');
+    await expect(amount).toHaveValue('3,480.50');
+    await amount.fill('6');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).not.toBeVisible({ timeout: 10_000 });
+
+    await expect
+      .poll(async () => Number((await sqlRows(page, `SELECT amount FROM invoices WHERE invoice_id = ${id}`))[0].amount))
+      .toBe(6);
+  });
 });

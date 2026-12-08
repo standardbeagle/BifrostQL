@@ -765,7 +765,7 @@ function RecordInput({ column, value, onBlur, ...rest }: Omit<ComponentProps<typ
     onBlur?: () => void;
 }) {
     const field = useExactNumberField(value, column, { onBlur: onBlur ? () => onBlur() : undefined });
-    return <Input {...rest} value={field.text} onFocus={field.onFocus} onBlur={field.onBlur} />;
+    return <Input {...rest} value={field.text} onFocus={field.onFocus} onBlur={field.onBlur} onPointerDown={field.onPointerDown} />;
 }
 
 interface EnumFieldProps {

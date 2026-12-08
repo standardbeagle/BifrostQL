@@ -207,6 +207,28 @@ export function exactNumericFieldText(value: unknown, column: Column): string | 
     return scale === null ? null : formatNumberForDisplay(value, { scale });
 }
 
+/**
+ * The text an exact numeric field (`money`, `decimal`) shows while the reader
+ * types in it: the stored value, ungrouped, with the zeros the database padded
+ * it with trimmed back to the places the grid shows (`575.0000` edits as
+ * `575.00`, `12.3450` as `12.345`). Trimming trailing zeros never changes the
+ * value, so editing still starts from the exact number, and focusing a field
+ * no longer turns `575.00` into `575.0000`. `null` when
+ * {@link exactNumericFieldText} would not format the value either.
+ */
+export function exactNumericEditText(value: unknown, column: Column): string | null {
+    if (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(value)) return null;
+    if (resolveDisplayFormat(column) !== null) return null;
+    const scale = exactNumericScale(baseType(column).db, column.scale);
+    if (scale === null) return null;
+    const dot = value.indexOf('.');
+    if (dot < 0) return value;
+    const keep = Math.min(scale, 2);
+    let end = value.length;
+    while (end > dot + 1 + keep && value[end - 1] === '0') end--;
+    return value.slice(0, end === dot + 1 ? dot : end);
+}
+
 function exactNumericFormatter(scale: number): (value: unknown) => ReactNode {
     return (value) => {
         const text = formatNumberForDisplay(value, { scale });

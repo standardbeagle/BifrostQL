@@ -600,7 +600,7 @@ describe('FormRunnerView — foreign key and money fields', () => {
     expect(total).toHaveAttribute('type', 'text');
 
     fireEvent.focus(total);
-    expect(total).toHaveValue('1341.0000');
+    expect(total).toHaveValue('1341.00');
     fireEvent.change(total, { target: { value: '1400.5' } });
     fireEvent.blur(total);
     expect(total).toHaveValue('1,400.50');

@@ -742,6 +742,7 @@ function ExactNumberControl({ common, column, value, required, onChange }: {
       value={field.text}
       onFocus={field.onFocus}
       onBlur={field.onBlur}
+      onPointerDown={field.onPointerDown}
       onChange={(e) => onChange(e.target.value)}
     />
   );

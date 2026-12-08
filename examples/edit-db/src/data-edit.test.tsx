@@ -1007,7 +1007,7 @@ describe('DataEditDialog money field', () => {
     });
     await waitFor(() => expect(total.value).toBe('1,341.00'));
     fireEvent.focus(total);
-    expect(total.value).toBe('1341.0000');
+    expect(total.value).toBe('1341.00');
     fireEvent.change(total, { target: { value: '1400.5' } });
     fireEvent.blur(total);
     expect(total.value).toBe('1,400.50');
@@ -1042,7 +1042,7 @@ describe('DataEditDialog money field', () => {
     // What a browser does on Tab: select the whole text, then focus.
     total.setSelectionRange(0, total.value.length);
     act(() => total.focus());
-    expect(total.value).toBe('1341.0000');
+    expect(total.value).toBe('1341.00');
     // Typing replaces the selection (a caret at the end appends instead).
     const typed = total.value.slice(0, total.selectionStart!) + '600' + total.value.slice(total.selectionEnd!);
     fireEvent.change(total, { target: { value: typed } });

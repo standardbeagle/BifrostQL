@@ -90,11 +90,8 @@ namespace BifrostQL.Model
             var byTable = new Dictionary<(string Schema, string Table), TableWriteGrants>(TupleIgnoreCase.Instance);
             foreach (var grant in grants)
                 byTable[(grant.TableSchema, grant.TableName)] = grant.Grants;
-            foreach (var table in tables)
-            {
-                if (byTable.TryGetValue((table.TableSchema, table.DbName), out var tableGrants))
-                    table.LoginGrants = tableGrants;
-            }
+            foreach (var table in tables.Where(t => byTable.ContainsKey((t.TableSchema, t.DbName))))
+                table.LoginGrants = byTable[(table.TableSchema, table.DbName)];
         }
 
         /// <summary>

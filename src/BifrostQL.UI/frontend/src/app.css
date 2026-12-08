@@ -286,6 +286,17 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
+  .bifrost-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  /* Focus targets for a dismissed banner (tabindex -1): no ring on a mouse click. */
+  .bifrost-welcome-container:focus:not(:focus-visible),
+  .bifrost-connection-container:focus:not(:focus-visible) { outline: none; }
   .bifrost-skip-link:focus {
     top: 4px;
     left: 4px;

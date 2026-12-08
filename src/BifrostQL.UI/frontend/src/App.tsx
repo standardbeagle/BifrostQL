@@ -457,27 +457,59 @@ export default function App() {
     document.title = documentTitle({ screen: currentView, connectionName: connectionInfo?.name, paneLabel, editorPath });
   }, [currentView, connectionInfo?.name, editorPane, editorPath]);
 
+  const [retrying, setRetrying] = useState<{ server: string; message: string } | null>(null);
+  const [retryFailedFor, setRetryFailedFor] = useState<string | null>(null);
+
   const handleDisconnectClick = useCallback(async () => {
     if (!(await confirmLeaveEditor('Disconnect'))) return;
     handleBack();
   }, [confirmLeaveEditor, handleBack]);
 
-  const errorBanner = errorMessage && (
+  // While a Retry runs, the connect flow clears its message; the banner keeps the
+  // failed one on screen so the Retry button (and the keyboard focus on it) is
+  // never unmounted. Focus fell to <body> when the retry failed again.
+  const bannerMessage = errorMessage ?? retrying?.message ?? null;
+  const bannerRetryServer = retryVaultServer ?? retrying?.server ?? null;
+  const errorBanner = bannerMessage && (
     <div className="bifrost-error-banner" role="alert">
       <span className="bifrost-error-banner__icon">!</span>
-      <span className="bifrost-error-banner__message">{errorMessage}</span>
-      {retryVaultServer && (
+      <span className="bifrost-error-banner__message">{bannerMessage}</span>
+      {bannerRetryServer && (
         <button
           type="button"
           className="bifrost-error-banner__retry"
-          onClick={() => { void handleConnectVaultServer(retryVaultServer); }}
+          // aria-disabled, not disabled: a disabled button drops its focus.
+          aria-disabled={retrying ? true : undefined}
+          onClick={() => {
+            if (retrying || !errorMessage) return;
+            const attempt = { server: bannerRetryServer, message: errorMessage };
+            setRetryFailedFor(null);
+            setRetrying(attempt);
+            // The flow reports its own failure (errorMessage); a retry that
+            // ended with this server's failure still showing has failed.
+            void handleConnectVaultServer(attempt.server).finally(() => {
+              setRetrying(null);
+              setRetryFailedFor(attempt.server);
+            });
+          }}
         >
-          Retry
+          {retrying ? 'Retrying…' : 'Retry'}
         </button>
       )}
+      {/* The message is the same after a failed retry, so the alert would not
+          announce again: say that it failed. */}
+      <span role="status" className="bifrost-sr-only">{!retrying && retryVaultServer && retryVaultServer === retryFailedFor ? 'Retry failed.' : ''}</span>
       <button
         className="bifrost-error-banner__dismiss"
-        onClick={() => { setErrorMessage(null); setConnectionState('idle'); }}
+        onClick={(event) => {
+          // The banner unmounts with the button: focus its screen's main
+          // region rather than letting it fall to <body>.
+          const main = event.currentTarget.closest('main');
+          setErrorMessage(null);
+          setConnectionState('idle');
+          setRetryFailedFor(null);
+          main?.focus();
+        }}
         aria-label="Dismiss error"
       >
         &times;
@@ -487,7 +519,7 @@ export default function App() {
 
   if (currentView === 'about') {
     return (
-      <main className="bifrost-connection-container">
+      <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
         <AboutPanel onBack={handleBack} />
       </main>
@@ -496,7 +528,7 @@ export default function App() {
 
   if (currentView === 'quickstart') {
     return (
-      <main className="bifrost-connection-container">
+      <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
         <QuickStart
           onLaunch={handleQuickStartLaunch}
@@ -510,7 +542,7 @@ export default function App() {
 
   if (currentView === 'provider-select') {
     return (
-      <main className="bifrost-connection-container">
+      <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
         <ProviderSelect
           onProviderSelect={handleProviderSelect}
@@ -522,7 +554,7 @@ export default function App() {
 
   if (currentView === 'connect' && selectedProvider) {
     return (
-      <main className="bifrost-connection-container">
+      <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
         <ConnectionForm
           provider={selectedProvider}
@@ -679,7 +711,7 @@ export default function App() {
 
   // Welcome view (default)
   return (
-    <main className="bifrost-welcome-container">
+    <main className="bifrost-welcome-container" tabIndex={-1}>
       {errorBanner}
       <WelcomePanel
         onConnectClick={() => { setErrorMessage(null); setCurrentView('provider-select'); }}

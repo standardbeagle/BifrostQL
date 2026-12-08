@@ -294,3 +294,55 @@ describe('App landmarks', () => {
     }
   });
 });
+
+// R1-19: Retry on a failed saved-server connect cleared the message while it
+// ran, which unmounted the banner and the focused Retry button: when the retry
+// failed again, focus was on <body>. Dismiss dropped focus the same way.
+describe('App connect error banner focus', () => {
+  function installVault(): { release: () => void } {
+    let release: () => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/vault/servers')) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve([{ name: 'offline', provider: 'postgres', host: 'h', port: 1, tags: [], hasSsh: false, hasPassword: true }]) } as Response);
+      }
+      if (url.includes('/api/vault/connect')) {
+        return new Promise<Response>((resolve) => {
+          release = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: false, error: 'Cannot reach the database server.' }) } as Response);
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) } as Response);
+    }));
+    return { release: () => release() };
+  }
+
+  it('keeps focus on Retry while it runs and after it fails again', async () => {
+    const vault = installVault();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect to offline' }));
+    await act(async () => { vault.release(); });
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+
+    retry.focus();
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: 'Retrying…' })).toBe(retry);
+    expect(document.activeElement).toBe(retry);
+
+    await act(async () => { vault.release(); });
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBe(retry);
+    expect(document.activeElement).toBe(retry);
+    expect(document.querySelector('.bifrost-error-banner [role="status"]')?.textContent).toBe('Retry failed.');
+  });
+
+  it('Dismiss moves focus to the screen, not <body>', async () => {
+    const vault = installVault();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect to offline' }));
+    await act(async () => { vault.release(); });
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss error' });
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(document.activeElement?.tagName).toBe('MAIN');
+  });
+});

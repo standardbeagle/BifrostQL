@@ -5,9 +5,10 @@ import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource, type NamedTable } from "../lib/visual-filter";
 import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
-import { randomUuid, humanizeTableName, formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react";
+import { humanizeTableName, formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
+import { chooseSaveSlot } from "../lib/saved-names";
 
 /** A pivot's measured column type: a sum over money reads as its cells do (`2,755.80`). */
 type MeasureColumn = { dbType?: string | null; scale?: number | null };
@@ -101,7 +102,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
     if (!active) throw new Error(resolved.error ?? "Choose a saved query source.");
     return { ...definition, source: { kind: "saved-query", table: active.source.table, savedQueryRef: definition.source.savedQueryRef } };
   };
-  const save = async () => { setStatus(null); try { const object = await savePivot(store, { id: activePivot?.id ?? randomUuid(), name: name || "Untitled pivot", definition: persistable(), version: activePivot?.version ?? 0 }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); setStatus(`Saved "${object.name}".`); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
+  const save = async () => { setStatus(null); try { const pivotName = name || "Untitled pivot"; const choice = await chooseSaveSlot({ objects: saved.filter((item) => openPivot(item) !== null), name: pivotName, active: activePivot, noun: "saved pivot", confirm }); if ("cancelled" in choice) return; if ("refused" in choice) { setError(choice.refused); return; } const object = await savePivot(store, { ...choice.slot, name: pivotName, definition: persistable() }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); setStatus(`Saved "${object.name}".`); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   // Saved pivots had no delete (UI-035).
   const remove = async () => {
     if (!activePivot) return;

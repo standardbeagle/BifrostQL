@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from '@standardbeagle/edit-db';
-import { humanizeTableName, randomUuid } from '@bifrostql/react';
+import { humanizeTableName } from '@bifrostql/react';
 import { ReportRunner } from './report-runner';
 import { usePaneReturn } from '../PaneDeck';
 import { useDialogs } from '../lib/dialogs';
+import { chooseSaveSlot } from '../lib/saved-names';
 import { openReport, reportStore, REPORT_TYPE, saveReport } from './report-store';
 import type { ReportDefinition } from './report-definition';
 
@@ -78,7 +79,11 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
     try {
       // Editing the selected report re-saves it (same id + version); New report cleared the selection.
       const editing = selected;
-      const object = await saveReport(store, { id: editing?.id ?? randomUuid(), name: draft.name.trim(), definition: draftToDefinition({ ...draft, name: draft.name.trim() }), version: editing?.version ?? 0 });
+      const name = draft.name.trim();
+      const choice = await chooseSaveSlot({ objects: reports, name, active: editing, noun: "report", confirm });
+      if ("cancelled" in choice) return;
+      if ("refused" in choice) { setError(choice.refused); return; }
+      const object = await saveReport(store, { ...choice.slot, name, definition: draftToDefinition({ ...draft, name }) });
       setReports((current) => [...current.filter((item) => item.id !== object.id), object]);
       setSelected(object);
       setDraft(null);

@@ -10,6 +10,8 @@ import { openChart } from "../charts/chart-store";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
 import "./dashboard.css";
 import { usePaneReturn } from "../PaneDeck";
+import { useDialogs } from "../lib/dialogs";
+import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { randomUuid, humanizeTableName, formatCellForDisplay, formatNumberForDisplay } from "@bifrostql/react";
 
 type ResolvedTile = { kind: "chart"; config: ChartDefinition } | { kind: "count"; config: CountTileConfig } | { kind: "table"; config: TableTileConfig } | { error: string } | { pending: string };
@@ -69,6 +71,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   // buttons stay disabled until then rather than minting a tile with table "".
   const [schema, setSchema] = useState<SchemaTable[] | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
+  const { confirm, dialogs } = useDialogs();
   const dashboards = useMemo(() => objects.filter((object) => openDashboard(object) !== null), [objects]);
   const savedById = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
   const savedCharts = useMemo(() => objects.filter((object) => openChart(object) !== null), [objects]);
@@ -96,17 +99,26 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   };
   const save = async () => {
     try {
-      const object = await saveDashboard(store, { id: active?.id ?? randomUuid(), name: name || "Untitled dashboard", definition, version: active?.version ?? 0 });
+      const dashboardName = name || "Untitled dashboard";
+      const choice = await chooseSaveSlot({ objects: dashboards, name: dashboardName, active, noun: "dashboard", confirm });
+      if ("cancelled" in choice) return;
+      if ("refused" in choice) { setError(choice.refused); return; }
+      const object = await saveDashboard(store, { ...choice.slot, name: dashboardName, definition });
       setActive(object); setName(object.name); await reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const rename = async () => {
     if (!active) return;
-    try { const object = await saveDashboard(store, { ...active, name: name || "Untitled dashboard", definition }); setActive(object); await reload(); }
+    const dashboardName = name || "Untitled dashboard";
+    const clash = findNameClash(dashboards, dashboardName, active.id);
+    if (clash) { setError(`Another dashboard is already named "${clash.name}". Choose a different name.`); return; }
+    try { const object = await saveDashboard(store, { ...active, name: dashboardName, definition }); setActive(object); await reload(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const removeDashboard = async () => {
     if (!active) return;
+    // Every other pane confirms a delete; this one removed the dashboard on the click.
+    if (!(await confirm({ title: "Delete dashboard?", description: `Delete the saved dashboard "${active.name}"? Its tiles go with it; saved charts it shows are kept. This cannot be undone.`, confirmLabel: "Delete", destructive: true }))) return;
     try { await store.remove(DASHBOARD_SAVED_OBJECT_TYPE, active.id); setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); await reload(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
@@ -130,7 +142,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   const move = (id: string, target: DashboardLayout) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, x: target.x, y: target.y } }));
   const resize = (id: string) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, w: Math.min(definition.grid.cols, tile.layout.w + 1), h: tile.layout.h + 1 } }));
 
-  return <DashboardReload.Provider value={reloadToken}><section className="bifrost-dashboard-pane" aria-label="Dashboards">
+  return <DashboardReload.Provider value={reloadToken}><section className="bifrost-dashboard-pane" aria-label="Dashboards">{dialogs}
     <nav className="bifrost-dashboard-list" aria-label="Dashboards"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => { setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); }}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => open(object)}>{object.name}</button>)}</nav>
     <section className="bifrost-dashboard-main" aria-label="Dashboard"><div className="bifrost-dashboard-toolbar">{editMode
       ? <><label>Name <input aria-label="Dashboard name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save dashboard</button>{active && <button type="button" onClick={() => void rename()}>Rename dashboard</button>}{active && <button type="button" onClick={() => void removeDashboard()}>Delete dashboard</button>}</>

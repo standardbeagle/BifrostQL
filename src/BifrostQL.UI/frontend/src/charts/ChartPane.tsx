@@ -4,9 +4,10 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart,
 import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
-import { randomUuid, humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
+import { humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
+import { chooseSaveSlot } from "../lib/saved-names";
 
 /** Axis ticks and tooltips show measures through the shared number formatter. */
 const showNumber = (value: unknown): string => formatNumberForDisplay(value) ?? String(value);
@@ -68,7 +69,11 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     setStatus(null);
     if (problem) { setError(`The chart can't be saved yet. ${problem}`); return; }
     try {
-      const object = await saveChart(store, { id: activeChart?.id ?? randomUuid(), name: chartName || "Untitled chart", definition, version: activeChart?.version ?? 0 });
+      const name = chartName || "Untitled chart";
+      const choice = await chooseSaveSlot({ objects: savedCharts, name, active: activeChart, noun: "saved chart", confirm });
+      if ("cancelled" in choice) return;
+      if ("refused" in choice) { setError(choice.refused); return; }
+      const object = await saveChart(store, { ...choice.slot, name, definition });
       setActiveChart(object);
       setSavedCharts((current) => [...current.filter((item) => item.id !== object.id), object]);
       setError(null);

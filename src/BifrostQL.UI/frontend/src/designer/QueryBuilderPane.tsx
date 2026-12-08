@@ -49,7 +49,8 @@ import {
   type SavedQueryDefinition,
   type SchemaDrift,
 } from "./saved-query";
-import { savedQueryStore, SAVED_QUERY_TYPE, newQueryId } from "./saved-query-store";
+import { savedQueryStore, SAVED_QUERY_TYPE, listSavedQueries, newQueryId } from "./saved-query-store";
+import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { useDialogs } from "../lib/dialogs";
 import { useReportUnsavedWork } from "../lib/unsaved-work";
 
@@ -273,9 +274,15 @@ export function QueryBuilderPane({
   const onSaveAs = useCallback(async () => {
     const name = await prompt({ title: "Save query as", label: "Query name", initialValue: active ? `${active.name} copy` : "Untitled query", confirmLabel: "Save" });
     if (name === null || name.trim() === "") return;
-    // A new object: fresh id, version 0 (the store assigns the stored version).
-    await persist(newQueryId(), name.trim(), 0, serializeQuery(state));
-  }, [active, state, persist, prompt]);
+    // A new object (fresh id, version 0), unless the name is taken and the
+    // user chooses to replace the query that has it.
+    let existing: SavedObject[];
+    try { existing = await listSavedQueries(); } catch (e) { setError(errMsg(e)); return; }
+    const choice = await chooseSaveSlot({ objects: existing, name, active: null, noun: "saved query", confirm, newId: newQueryId });
+    if ("cancelled" in choice) return;
+    if ("refused" in choice) { setError(choice.refused); return; }
+    await persist(choice.slot.id, name.trim(), choice.slot.version, serializeQuery(state));
+  }, [active, state, persist, prompt, confirm]);
 
   const onSave = useCallback(async () => {
     if (!active) {
@@ -291,6 +298,10 @@ export function QueryBuilderPane({
     if (!active || !savedDefinition) return;
     const name = await prompt({ title: "Rename query", label: "Query name", initialValue: active.name, confirmLabel: "Rename" });
     if (name === null || name.trim() === "" || name.trim() === active.name) return;
+    let existing: SavedObject[];
+    try { existing = await listSavedQueries(); } catch (e) { setError(errMsg(e)); return; }
+    const clash = findNameClash(existing, name, active.id);
+    if (clash) { setError(`Another saved query is already named "${clash.name}". Choose a different name.`); return; }
     await persist(active.id, name.trim(), active.version, savedDefinition);
   }, [active, savedDefinition, persist, prompt]);
 

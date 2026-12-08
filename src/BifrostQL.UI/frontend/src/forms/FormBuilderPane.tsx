@@ -30,7 +30,9 @@ import { parseFormDefinition as parseStoredForm } from "./forms-storage";
 import { createSavedObjectsClient, type SavedObject, type SavedObjectsClient } from "@standardbeagle/edit-db";
 import { usePanelSize } from "../hooks/usePanelSize";
 import { useReportUnsavedWork } from "../lib/unsaved-work";
-import { randomUuid, humanizeTableName } from "@bifrostql/react";
+import { humanizeTableName } from "@bifrostql/react";
+import { useDialogs } from "../lib/dialogs";
+import { chooseSaveSlot } from "../lib/saved-names";
 
 /** A table option: its shared display label, with the schema added only when two tables would read the same. */
 function tableOptionLabel(t: BuilderTable, all: readonly BuilderTable[]): string {
@@ -97,6 +99,7 @@ export function FormBuilderPane({
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [def, setDef] = useState<FormDefinition | null>(null);
   const [forms, setForms] = useState<StoredForm[]>([]);
+  const { confirm, dialogs } = useDialogs();
   const [activeId, setActiveId] = useState<string | null>(null);
   // `error` distinguishes a real failure from a confirmation. A failed save
   // used to be indistinguishable from a successful one, so a form lost to a
@@ -154,11 +157,14 @@ export function FormBuilderPane({
 
   const onSave = useCallback(async () => {
     if (!def) return;
-    const id = activeId ?? randomUuid();
-    const existing = forms.find((f) => f.object.id === id);
+    const current = activeId ? forms.find((f) => f.object.id === activeId)?.object ?? null : null;
+    const choice = await chooseSaveSlot({ objects: forms.map((f) => f.object), name: def.title, active: current ?? (activeId ? { id: activeId, version: 0 } : null), noun: "form", confirm });
+    if ("cancelled" in choice) return;
+    if ("refused" in choice) { setStatus({ text: choice.refused, error: true }); return; }
+    const { id, version } = choice.slot;
     let saved: SavedObject;
     try {
-      saved = await store.put({ id, type: FORM_SAVED_OBJECT_TYPE, name: def.title, definition: def, version: existing?.object.version ?? 0 });
+      saved = await store.put({ id, type: FORM_SAVED_OBJECT_TYPE, name: def.title, definition: def, version });
     } catch (error) {
       // The definition stays on screen so the user can retry or copy it out;
       // what must not happen is reporting success over a write that failed.
@@ -169,7 +175,7 @@ export function FormBuilderPane({
     setForms((current) => [...current.filter((f) => f.object.id !== id), stored]);
     setActiveId(id);
     setStatus({ text: `Saved "${def.title}"` });
-  }, [def, activeId, forms, store]);
+  }, [def, activeId, forms, store, confirm]);
 
   const onLoad = useCallback(
     (id: string) => {
@@ -184,6 +190,9 @@ export function FormBuilderPane({
 
   const onDelete = useCallback(async () => {
     if (!activeId) return;
+    // Every other pane confirms a delete; this one removed the form on the click.
+    const name = forms.find((f) => f.object.id === activeId)?.object.name ?? "this form";
+    if (!(await confirm({ title: "Delete form?", description: `Delete the saved form "${name}"? This cannot be undone.`, confirmLabel: "Delete", destructive: true }))) return;
     try {
       await store.remove(FORM_SAVED_OBJECT_TYPE, activeId);
     } catch (error) {
@@ -193,7 +202,7 @@ export function FormBuilderPane({
     setForms((current) => current.filter((f) => f.object.id !== activeId));
     setActiveId(null);
     setStatus({ text: "Deleted" });
-  }, [activeId, store]);
+  }, [activeId, store, forms, confirm]);
 
   // Launch the live runtime for a definition — from the builder (current def) or
   // from the saved-object list (a saved form's stored definition). Routed through
@@ -223,6 +232,7 @@ export function FormBuilderPane({
   const behindRunner = runningDef && fetcher ? { inert: "", "aria-hidden": true } : {};
   return (
     <div style={styles.root}>
+      {dialogs}
       <div style={styles.builderLayer} {...behindRunner}>
       <div style={styles.toolbar}>
         <label style={styles.toolLabel}>

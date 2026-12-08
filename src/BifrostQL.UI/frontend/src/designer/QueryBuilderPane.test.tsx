@@ -38,6 +38,7 @@ vi.mock("./saved-query-store", () => ({
   savedQueryStore: store,
   SAVED_QUERY_TYPE: "query",
   newQueryId: () => "new-id",
+  listSavedQueries: () => store.list("query"),
 }));
 
 // Imported after the mocks so the pane picks them up.

@@ -174,6 +174,30 @@ describe("ChartPane", () => {
     await waitFor(() => expect(screen.queryByRole("option", { name: "Regional" })).toBeNull());
   });
 
+  // R1-24: saving a new chart under a name already saved added a second entry
+  // with the same name ("Price by product" twice in the open list).
+  it("asks before a new chart takes a saved chart's name, and replaces that one", async () => {
+    const saved: any[] = [{ id: "chart-1", type: "query", name: "Regional", version: 3, definition: initial }];
+    const store = { list: vi.fn().mockImplementation(async () => saved), put: vi.fn(async (object: any) => ({ ...object, version: object.version + 1 })) };
+    const { container } = render(<ChartPane fetcher={fetcher() as never} initialDefinition={initial} store={store as never} />);
+    await screen.findByRole("option", { name: "Regional" });
+    await waitFor(() => expect(container.querySelector(".bifrost-chart-preview")).not.toBeNull());
+    fireEvent.change(screen.getByLabelText("Chart name"), { target: { value: "regional " } });
+
+    // Declined: nothing is written.
+    fireEvent.click(screen.getByRole("button", { name: "Save chart" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: 'Replace "Regional"?' })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(store.put).not.toHaveBeenCalled();
+
+    // Replaced: written over the saved chart's id and version, one entry left.
+    fireEvent.click(screen.getByRole("button", { name: "Save chart" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: 'Replace "Regional"?' })).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
+    expect(store.put.mock.calls[0][0]).toMatchObject({ id: "chart-1", version: 3 });
+    await waitFor(() => expect(screen.getAllByRole("option", { name: /regional/i })).toHaveLength(1));
+  });
+
   it("shows a schema load failure instead of empty pickers", async () => {
     const live = { query: vi.fn(() => Promise.reject(new Error("schema offline"))) };
     render(<ChartPane fetcher={live as never} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);

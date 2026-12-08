@@ -205,3 +205,46 @@ test.describe('Connection error banner', () => {
     }
   });
 });
+
+test.describe('Narrow window (375px)', () => {
+  // Quick Start waits for the table list, which starts closed below md: start
+  // at the default size, then narrow the window and reload (the session and
+  // the route survive a reload), as layout-fit does.
+  async function narrow(page: Page, table?: string) {
+    await runQuickstart(page, 'E-commerce');
+    if (table) await openTable(page, table);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.reload();
+  }
+
+  test('the open table list lies over the grid, and picking a table gives the grid the width back', async ({ page }) => {
+    await narrow(page, 'customers');
+    await expect(dataRows(page).first()).toBeAttached({ timeout: 30_000 });
+    const link = page.locator('a.plain-link[href="/products"]').first();
+    await expect(link).toBeHidden();
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+    await expect(link).toBeVisible();
+    // Open, it covers the grid rather than squeezing it.
+    const mainOpen = await box(page.locator('#edit-db-main'));
+    expect(mainOpen.right - mainOpen.left).toBeGreaterThan(330);
+    expect((await box(page.getByRole('navigation', { name: 'Tables' }))).right).toBeLessThanOrEqual(375);
+    // Picking a table closes the drawer, and the grid has the window's width.
+    await openTable(page, 'products');
+    await expect(link).toBeHidden();
+    const main = await box(page.locator('#edit-db-main'));
+    expect(main.right - main.left).toBeGreaterThan(330);
+    // No control outside the grid's own scroll box runs past the window's edge.
+    const overflow = await page.evaluate(() => [...document.querySelectorAll('button, select, input')]
+      .filter((el) => !el.closest('table') && (el as HTMLElement).offsetParent !== null && el.getBoundingClientRect().right > window.innerWidth + 1)
+      .map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim()));
+    expect(overflow).toEqual([]);
+  });
+
+  test('the SQL history picker stays inside the window', async ({ page }) => {
+    await narrow(page);
+    await openPane(page, 'SQL');
+    const history = page.getByRole('combobox', { name: /Run a previous statement/ });
+    await expect(history).toBeVisible({ timeout: 30_000 });
+    expect((await box(history)).right).toBeLessThanOrEqual(375 + 0.5);
+  });
+});

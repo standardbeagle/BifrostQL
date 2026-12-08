@@ -683,10 +683,13 @@
     overflow: hidden;
   }
 
+  /* Wraps, and the history picker shrinks: at 375px the select (as wide as
+     its longest statement) ran 38px past the window (R1-14). */
   .sql-console__toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
   }
 
   .sql-console__run {
@@ -720,10 +723,14 @@
     gap: 6px;
     font-size: 12px;
     color: var(--text-secondary);
+    min-width: 0;
+    max-width: 100%;
   }
 
   .sql-console__history select {
-    max-width: 28rem;
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: min(28rem, 100%);
     font: inherit;
     color: var(--text-primary);
     background: var(--void-surface);

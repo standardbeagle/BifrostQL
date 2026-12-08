@@ -188,7 +188,7 @@ export function Header() {
             {options && options.length > 0 && (
                 <div data-print="hide" className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-[12rem]">
                     <Select value={column} onValueChange={setColumn}>
-                        <SelectTrigger size="sm" aria-label="Search column" className="w-auto min-w-[120px] shrink-0 border-0 rounded-none border-r border-border h-8 text-xs">
+                        <SelectTrigger size="sm" aria-label="Search column" className="w-auto min-w-[6rem] max-w-[45%] shrink border-0 rounded-none border-r border-border h-8 text-xs">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -197,7 +197,7 @@ export function Header() {
                             ))}
                         </SelectContent>
                     </Select>
-                    <div className="relative flex-1 min-w-[180px]">
+                    <div className="relative flex-1 min-w-[7rem]">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
                         <Input
                             type="search"

@@ -119,8 +119,8 @@ export function SchemaGate({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The closed sidebar keeps its (0px) grid cell. `hidden` (display: none)
- * took the nav out of the grid, so <main> slid into the 0px first column
+ * The closed drawer stays in the grid, invisible. `hidden` (display: none)
+ * once took the nav out of the grid, so <main> slid into the sidebar's column
  * and the data panel vanished whenever the sidebar was toggled closed.
  */
 export function sidebarNavVisibility(open: boolean): string {
@@ -128,15 +128,22 @@ export function sidebarNavVisibility(open: boolean): string {
 }
 
 /**
- * The sidebar's grid track. The toggle exists only below `md`, so a sidebar
- * closed on a narrow window must come back at `md` and wider: a fixed 0px
- * track there left the table list unreachable (no toggle, and the resize
- * handle inside the 0px cell) until the window was narrowed again.
+ * The editor's grid tracks. At `md` and wider the table list is a resizable
+ * column (there is no toggle there, so it is always shown). Below `md` there
+ * is one column: the table list is a drawer laid over the grid in the same
+ * cell ({@link SIDEBAR_DRAWER_CELL}, {@link MAIN_CELL}). Open, it used to be a
+ * 240px column that left a 375px phone's grid 135px wide, its toolbar running
+ * off the right edge (R1-14).
  */
-export function sidebarGridColumns(open: boolean): string {
-    return open
-        ? 'grid-cols-[var(--sidebar-width)_1fr]'
-        : 'grid-cols-[0px_1fr] md:grid-cols-[var(--sidebar-width)_1fr]';
+export const SIDEBAR_GRID_COLUMNS = 'grid-cols-1 md:grid-cols-[var(--sidebar-width)_1fr]';
+/** Below `md`: the drawer's place, over the grid, at most 85% of the width. */
+export const SIDEBAR_DRAWER_CELL = 'max-md:col-start-1 max-md:row-start-2 max-md:z-40 max-md:w-[min(var(--sidebar-width),85%)] max-md:bg-background max-md:shadow-lg';
+/** Below `md`: the grid's place, the whole width, under the drawer. */
+export const MAIN_CELL = 'max-md:col-start-1 max-md:row-start-2';
+
+/** Below `md` a picked table closes the drawer, so the grid it opened is seen. */
+export function isNarrowWindow(win: { matchMedia?: (q: string) => { matches: boolean } } | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+    return !!win?.matchMedia && !win.matchMedia('(min-width: 768px)').matches;
 }
 
 /**
@@ -160,12 +167,21 @@ function Layout() {
     const { skipLink = true } = useEditorConfig();
     const [sidebarOpen, setSidebarOpen] = useState(() => initialSidebarOpen());
     const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
+    const path = usePath();
+    // Picking a table (a route change) closes the drawer on a narrow window.
+    // Adjusted while rendering, not in an effect, so the grid never paints
+    // under an open drawer first.
+    const [drawerPath, setDrawerPath] = useState(path);
+    if (path !== drawerPath) {
+        setDrawerPath(path);
+        if (isNarrowWindow()) setSidebarOpen(false);
+    }
 
     return (
         <SchemaGate>
         <ColumnNavProvider>
             <div
-                className={`grid h-full flex-1 ${REFLOW_MIN_HEIGHT} grid-rows-[auto_1fr] ${sidebarGridColumns(sidebarOpen)}`}
+                className={`grid h-full flex-1 ${REFLOW_MIN_HEIGHT} grid-rows-[auto_1fr] ${SIDEBAR_GRID_COLUMNS}`}
                 style={{ '--sidebar-width': `${sidebar.size}px` } as CSSProperties}
             >
                 {/* Skip link (WCAG 2.4.1): the toolbar and the table list are ~30 Tab
@@ -182,6 +198,7 @@ function Layout() {
                     <Button
                         variant="ghost"
                         size="icon"
+                        data-print="hide"
                         className="md:hidden ml-1 shrink-0"
                         onClick={() => setSidebarOpen(!sidebarOpen)}
                         aria-label="Toggle sidebar"
@@ -191,7 +208,6 @@ function Layout() {
                     </Button>
                     <div className="flex-1 min-w-0">
                         <ErrorBoundary section="Header">
-                        data-print="hide"
                             <Routes>
                                 <Route path='/:table/*' element={<Header />} />
                                 <Route path='/:table' element={<Header />} />
@@ -200,7 +216,7 @@ function Layout() {
                         </ErrorBoundary>
                     </div>
                 </div>
-                <nav aria-label="Tables" data-print="hide" className={`relative border-r border-border overflow-hidden min-h-0 ${sidebarNavVisibility(sidebarOpen)}`}>
+                <nav aria-label="Tables" data-print="hide" className={`relative border-r border-border overflow-hidden min-h-0 ${SIDEBAR_DRAWER_CELL} ${sidebarNavVisibility(sidebarOpen)}`}>
                     <ErrorBoundary section="Table List">
                         <TableList />
                     </ErrorBoundary>
@@ -213,7 +229,7 @@ function Layout() {
                 </nav>
                 {/* tabIndex -1 + data-dialog-focus-fallback: where focus lands when a
                     dialog closes and the element that opened it is gone (ui/dialog.tsx). */}
-                <main id="edit-db-main" tabIndex={-1} data-dialog-focus-fallback className="flex flex-col overflow-hidden min-h-0 px-1 py-0.5 outline-none">
+                <main id="edit-db-main" tabIndex={-1} data-dialog-focus-fallback className={`flex flex-col overflow-hidden min-h-0 min-w-0 px-1 py-0.5 outline-none ${MAIN_CELL}`}>
                     <ErrorBoundary section="Data Panel">
                         <Routes>
                             <Route path='/:table/from/:filterTable/:id/edit/:editId' element={<DataPanel />} />

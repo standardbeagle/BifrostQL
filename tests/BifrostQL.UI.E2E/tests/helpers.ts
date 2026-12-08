@@ -145,6 +145,27 @@ export async function sqlRows(page: Page, sql: string): Promise<Record<string, u
   return result.rows.map((row) => Object.fromEntries(result.columns.map((c, i) => [c.name, row[i]])));
 }
 
+/**
+ * Reopen the bound SQLite database read-only, the way a user would: Disconnect,
+ * Connect, SQLite, a raw connection string with `Mode=ReadOnly`. The server's
+ * model load then reads that the connection can write nothing, so every table
+ * is offered read-only. Call after `runQuickstart`.
+ */
+export async function reconnectReadOnly(page: Page): Promise<void> {
+  const main = (await sqlRows(page, 'PRAGMA database_list')).find((db) => db.name === 'main');
+  const file = String(main?.file ?? '');
+  expect(file, 'the quickstart database is a file').not.toBe('');
+
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('button', { name: /SQLite/ }).first().click();
+  const form = page.getByRole('form');
+  await form.getByRole('checkbox', { name: 'Use connection string' }).check();
+  await form.getByRole('textbox', { name: 'Connection String' }).fill(`Data Source=${file};Mode=ReadOnly`);
+  await form.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.locator('a.plain-link').first()).toBeVisible({ timeout: 30_000 });
+}
+
 /** Pick an option from a Radix select trigger by visible-text pattern. */
 export async function selectOption(page: Page, trigger: Locator, optionPattern: RegExp): Promise<void> {
   await trigger.click();

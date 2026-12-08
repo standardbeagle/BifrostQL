@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { runQuickstart, openTable, dataRows, openEditRow, gridSettled } from './helpers';
+import { runQuickstart, openTable, dataRows, openEditRow, gridSettled, reconnectReadOnly } from './helpers';
 
 /**
  * WCAG 2.2 AA guard: axe-core scans each key screen of the desktop UI and the
@@ -197,6 +197,14 @@ for (const theme of ['dark', 'light'] as const) {
         await expectNoSeriousViolations(page, 'chip filter editor');
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog', { name: 'Filter Title' })).toHaveCount(0);
+      });
+
+      // G-05: the read-only notice and the aria-disabled Add of a connection that cannot write.
+      test('read-only grid', async ({ page }) => {
+        await reconnectReadOnly(page);
+        await openTable(page, 'posts');
+        await expect(page.getByTestId('table-access-notice')).toBeVisible();
+        await expectNoSeriousViolations(page, 'read-only grid');
       });
 
       test('edit dialog', async ({ page }) => {

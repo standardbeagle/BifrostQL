@@ -1,3 +1,4 @@
+import { aggregateLabel } from "../lib/aggregate-label";
 export type ChartType = "bar" | "line" | "pie" | "area" | "sankey";
 export type MeasureOp = "count" | "sum" | "avg" | "min" | "max";
 
@@ -117,6 +118,8 @@ export function chartDefinitionProblem(definition: ChartDefinition): string | nu
 }
 
 export function measureKey(measure: ChartMeasure): string { return measure.op === "count" ? "count" : `${measure.op}:${measure.column}`; }
+/** The legend/tooltip name of a measure ("Sum of total"), never its data key ("sum:total"). */
+export function measureLabel(measure: ChartMeasure): string { return aggregateLabel(measure.op, measure.column); }
 
 function measureValue(row: Record<string, unknown>, measure: ChartMeasure): number | null {
   const value = measure.op === "count" ? row._count : (row[`_${measure.op}`] as Record<string, unknown> | undefined)?.[measure.column!];

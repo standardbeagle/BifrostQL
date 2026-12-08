@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from "recharts";
-import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
+import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, measureLabel, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
@@ -167,7 +167,17 @@ function SankeyLinkShape(props: {
     style={drill ? { cursor: "pointer" } : undefined} onClick={drill} />;
 }
 
-export function ChartPreview({ type, data, measures, dimensions, onDrill }: { type: ChartType; data: ChartData; measures: ChartMeasure[]; dimensions?: string[]; onDrill?: (filters: ChartDrillFilter[]) => void }) {
+/**
+ * The chart box. In the Charts pane it is 320px tall; with `fill` (a dashboard
+ * tile) it takes the box it is given, so a tile narrower than the pane's
+ * 18rem minimum no longer clips the chart's right edge and x-axis (R1-11).
+ */
+function ChartBox({ fill, children }: { fill?: boolean; children: ReactElement }) {
+  if (!fill) return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}>{children}</ResponsiveContainer></div>;
+  return <div className="bifrost-chart-preview bifrost-chart-preview--fill" data-theme-palette="tokens"><div className="bifrost-chart-preview__frame"><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div></div>;
+}
+
+export function ChartPreview({ type, data, measures, dimensions, onDrill, fill }: { type: ChartType; data: ChartData; measures: ChartMeasure[]; dimensions?: string[]; onDrill?: (filters: ChartDrillFilter[]) => void; fill?: boolean }) {
   const [dimension, flowDimension] = dimensions ?? [];
   const drillCategory = onDrill && dimension
     ? (category: unknown) => { if (typeof category === "string") onDrill([drillFilter(dimension, category)]); }
@@ -177,22 +187,23 @@ export function ChartPreview({ type, data, measures, dimensions, onDrill }: { ty
     : undefined;
   if (data.kind === "sankey") {
     // Recharts lays a sankey out itself from nodes+indexed links; no axes apply.
-    return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}>
+    return <ChartBox fill={fill}>
       <Sankey data={{ nodes: data.nodes, links: data.links }} nodePadding={24}
         node={<SankeyNodeShape />}
         link={<SankeyLinkShape onDrillFlow={drillFlow} />}
         margin={{ top: 16, right: 130, bottom: 16, left: 130 }}>
         <Tooltip formatter={showNumber} />
       </Sankey>
-    </ResponsiveContainer></div>;
+    </ChartBox>;
   }
   const points = data.points.map((point) => ({ category: point.category, ...point.values }));
   const series = measures.map(measureKey);
-  const common = series.map((key, index) => ({ key, stroke: palette[index % palette.length] }));
+  const common = measures.map((measure, index) => ({ key: series[index], name: measureLabel(measure), stroke: palette[index % palette.length] }));
   const clickEntry = drillCategory
     ? (entry: { payload?: { category?: unknown }; category?: unknown } | undefined) => drillCategory(entry?.payload?.category ?? entry?.category)
     : undefined;
-  if (type === "pie") return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}><PieChart><Tooltip formatter={showNumber} /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ResponsiveContainer></div>;
+  if (type === "pie") return <ChartBox fill={fill}><PieChart><Tooltip formatter={showNumber} /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ChartBox>;
   const Chart = type === "bar" ? BarChart : type === "line" ? LineChart : AreaChart;
-  return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}><Chart data={points}><CartesianGrid stroke="var(--ui-border)" /><XAxis dataKey="category" stroke="var(--text-secondary)" /><YAxis stroke="var(--text-secondary)" tickFormatter={showNumber} /><Tooltip formatter={showNumber} /><Legend />{common.map((s) => type === "bar" ? <Bar key={s.key} dataKey={s.key} fill={s.stroke} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /> : type === "line" ? <Line key={s.key} dataKey={s.key} stroke={s.stroke} /> : <Area key={s.key} dataKey={s.key} stroke={s.stroke} fill={s.stroke} />)}</Chart></ResponsiveContainer></div>;
+  // The right margin keeps the last x tick's label (centred on the axis end) on the chart.
+  return <ChartBox fill={fill}><Chart data={points} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}><CartesianGrid stroke="var(--ui-border)" /><XAxis dataKey="category" stroke="var(--text-secondary)" /><YAxis stroke="var(--text-secondary)" tickFormatter={showNumber} /><Tooltip formatter={showNumber} /><Legend />{common.map((s) => type === "bar" ? <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.stroke} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /> : type === "line" ? <Line key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} /> : <Area key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} fill={s.stroke} />)}</Chart></ChartBox>;
 }

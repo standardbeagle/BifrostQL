@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSchema, parse, validate } from "graphql";
-import { buildChartAggregateQuery, drillFilter, mapAggregateRows, mapChartData, mapSankeyData, MAX_CHART_CATEGORIES, NULL_CATEGORY_LABEL, type ChartDefinition } from "./chart-model";
+import { buildChartAggregateQuery, drillFilter, mapAggregateRows, mapChartData, mapSankeyData, MAX_CHART_CATEGORIES, measureKey, measureLabel, NULL_CATEGORY_LABEL, type ChartDefinition } from "./chart-model";
 import { openChart, saveChart } from "./chart-store";
 
 const definition = (chartType: ChartDefinition["chartType"] = "bar"): ChartDefinition => ({
@@ -131,5 +131,16 @@ describe("chart aggregate model", () => {
     const stored = await saveChart({ put } as any, { id: "chart-1", name: "Revenue", definition: definition(), version: 0 });
     expect(stored.type).toBe("query");
     expect(openChart(stored)).toEqual(definition());
+  });
+});
+
+// Sibling of R1-08: the legend and tooltip named a series by its data key
+// ("sum:total"), as the report printed "_count.count".
+describe("measureLabel", () => {
+  it("names a measure for a reader and keeps the data key separate", () => {
+    expect(measureLabel({ op: "count" })).toBe("Count");
+    expect(measureLabel({ op: "sum", column: "total" })).toBe("Sum of total");
+    expect(measureLabel({ op: "avg", column: "price" })).toBe("Average of price");
+    expect(measureKey({ op: "sum", column: "total" })).toBe("sum:total");
   });
 });

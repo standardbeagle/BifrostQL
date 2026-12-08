@@ -102,3 +102,42 @@ test.describe('Printing (E-commerce)', () => {
     }
   });
 });
+
+test.describe('Dashboards (E-commerce)', () => {
+  test('tile titles, controls and content do not collide', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await runQuickstart(page, 'E-commerce');
+    await openPane(page, 'Dashboards');
+    for (const name of ['Add chart', 'Add count', 'Add table']) {
+      const add = page.getByRole('button', { name });
+      await expect(add).toBeEnabled({ timeout: 20_000 });
+      await add.click();
+    }
+    const tiles = page.locator('article.bifrost-dashboard-tile');
+    await expect(tiles).toHaveCount(3);
+    await expect(page.locator('.bifrost-dashboard-table tbody tr').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.bifrost-dashboard-tile .recharts-wrapper > .recharts-surface').first()).toBeVisible({ timeout: 20_000 });
+
+    for (let i = 0; i < 3; i++) {
+      const tile = tiles.nth(i);
+      const tileBox = await box(tile);
+      const title = await box(tile.locator('h3'));
+      const controls = tile.locator('.bifrost-dashboard-tile__controls > *');
+      const count = await controls.count();
+      expect(count).toBeGreaterThanOrEqual(3);
+      const boxes: Box[] = [];
+      for (let c = 0; c < count; c++) boxes.push(await box(controls.nth(c)));
+      for (const control of boxes) {
+        expect(overlaps(control, title), `tile ${i}: a control over the title`).toBe(false);
+        expect(control.right).toBeLessThanOrEqual(tileBox.right + 0.5);
+      }
+      for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
+        expect(overlaps(boxes[a], boxes[b]), `tile ${i}: controls ${a} and ${b} overlap`).toBe(false);
+      }
+    }
+    // The chart fits its tile: its drawing ends inside the tile's right edge.
+    const chartTile = tiles.filter({ has: page.locator('.recharts-wrapper') }).first();
+    const surface = await box(chartTile.locator('.recharts-wrapper > .recharts-surface'));
+    expect(surface.right).toBeLessThanOrEqual((await box(chartTile)).right + 0.5);
+  });
+});

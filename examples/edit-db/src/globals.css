@@ -123,3 +123,57 @@
     scroll-behavior: auto !important;
   }
 }
+
+/*
+ * Printing the grid (R1-10). Print used to paint the screen: the table list,
+ * the dark toolbar, checkboxes and pager, and only the part of the grid inside
+ * its one-screen scroll box. Now:
+ *  - data-print="hide" marks editor chrome (table list, toolbars, pager, row
+ *    actions, toasts) and data-print="only" the print-only line saying which
+ *    rows the paper holds;
+ *  - every ancestor of the grid (:has) drops its fixed height and clip, so the
+ *    page's rows flow onto as many sheets as they need, the header repeating;
+ *  - the grid fits the sheet's width and prints dark ink on white, whatever
+ *    theme the host maps the --ui-* tokens to (unlayered, so it beats them).
+ */
+[data-print="only"] { display: none; }
+@media print {
+  :root, .dark {
+    --ui-background: #fff;
+    --ui-foreground: #000;
+    --ui-card: #fff;
+    --ui-card-foreground: #000;
+    --ui-popover: #fff;
+    --ui-popover-foreground: #000;
+    --ui-primary: #000;
+    --ui-secondary: #fff;
+    --ui-secondary-foreground: #000;
+    --ui-muted: #fff;
+    --ui-muted-foreground: #333;
+    --ui-accent: #fff;
+    --ui-accent-foreground: #000;
+    --ui-border: #999;
+    --ui-input: #999;
+  }
+  [data-print="hide"] { display: none !important; }
+  [data-print="only"] { display: block !important; }
+  *:has(table[data-print="grid"]) {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+  table[data-print="grid"] { width: 100% !important; table-layout: auto !important; }
+  table[data-print="grid"] col { width: auto !important; }
+  table[data-print="grid"] thead { display: table-header-group; }
+  table[data-print="grid"] tr { break-inside: avoid; }
+  table[data-print="grid"] :is(th, td) { height: auto !important; white-space: normal !important; overflow-wrap: anywhere; color: #000 !important; background: transparent !important; }
+  table[data-print="grid"] :is(th, td) * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; max-width: none !important; }
+  table[data-print="grid"] [data-col-id="_select"],
+  table[data-print="grid"] [role="separator"],
+  table[data-print="grid"] th svg { display: none !important; }
+}

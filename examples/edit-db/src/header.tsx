@@ -129,6 +129,7 @@ export function Header() {
                     disabled={!hasBack}
                     aria-label="Go back"
                     title="Go back"
+                    data-print="hide"
                     className="shrink-0"
                 >
                     <ChevronLeft className="size-4" />
@@ -185,7 +186,7 @@ export function Header() {
                 ) : null}
             </div>
             {options && options.length > 0 && (
-                <div className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-[12rem]">
+                <div data-print="hide" className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-[12rem]">
                     <Select value={column} onValueChange={setColumn}>
                         <SelectTrigger size="sm" aria-label="Search column" className="w-auto min-w-[120px] shrink-0 border-0 rounded-none border-r border-border h-8 text-xs">
                             <SelectValue />
@@ -230,12 +231,12 @@ export function Header() {
                 </div>
             )}
             {searchError && (
-                <p id="quick-search-error" role="alert" className="basis-full text-xs text-destructive">
+                <p id="quick-search-error" role="alert" data-print="hide" className="basis-full text-xs text-destructive">
                     {searchError}
                 </p>
             )}
             {tableSchema && (
-                <div className="flex items-center gap-px border border-border rounded-md overflow-hidden shrink-0">
+                <div data-print="hide" className="flex items-center gap-px border border-border rounded-md overflow-hidden shrink-0">
                     <Button variant="ghost" size="sm" onClick={() => navigate("/")} title="Back to table list" className="text-muted-foreground text-xs h-8 px-3 rounded-none">
                         <Home className="size-3.5" />
                         Home

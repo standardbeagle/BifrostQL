@@ -69,6 +69,7 @@ export function RowActions({ anchorEl, onEdit, onDelete, onMouseEnter, onDismiss
             ref={ref}
             // @ts-expect-error popover attribute not yet in React types
             popover="manual"
+            data-print="hide"
             className="flex items-center gap-0.5 rounded-md border border-border bg-popover px-1 py-0.5 shadow-md m-0"
             style={{ position: 'fixed' }}
             onClick={(e) => e.stopPropagation()}

@@ -10,14 +10,18 @@ import appCss from '../app.css?raw';
  * paints in print media) is pinned by the Desktop UI E2E saved-objects spec.
  */
 function printBlock(css: string): string {
-  const start = css.indexOf('@media print');
-  expect(start).toBeGreaterThan(-1);
-  let depth = 0;
-  for (let i = css.indexOf('{', start); i < css.length; i++) {
-    if (css[i] === '{') depth++;
-    else if (css[i] === '}' && --depth === 0) return css.slice(start, i + 1).replace(/\/\*[\s\S]*?\*\//g, '');
+  // Every @media print block, joined: the palette's (unlayered, at the top)
+  // and the shell's (in app-shell).
+  const blocks: string[] = [];
+  for (let start = css.indexOf('@media print'); start >= 0; start = css.indexOf('@media print', start + 1)) {
+    let depth = 0;
+    for (let i = css.indexOf('{', start); i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}' && --depth === 0) { blocks.push(css.slice(start, i + 1)); break; }
+    }
   }
-  throw new Error('unterminated @media print block');
+  expect(blocks.length).toBeGreaterThan(0);
+  return blocks.join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
 }
 
 const print = printBlock(appCss);
@@ -55,5 +59,12 @@ describe('report print styles', () => {
     }
     expect(rule('.bifrost-report--numbered-top')).toContain('page: bifrost-report-top');
     expect(rule('.bifrost-report__page-number')).toMatch(/display: none !important/);
+  });
+
+  it('prints every pane ink on white: the palette itself turns light on paper', () => {
+    const palette = /:root\s*\{([^}]*)\}/.exec(print)?.[1] ?? '';
+    expect(palette).toMatch(/--void: #fff/);
+    expect(palette).toMatch(/--text-primary: #000/);
+    expect(palette).toMatch(/--text-bright: #000/);
   });
 });

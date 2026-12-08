@@ -221,6 +221,20 @@ const PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100];
  * @param props - DataTable configuration props
  * @returns React element containing the data table interface
  */
+/**
+ * The line a printed grid opens with: which rows the paper holds. Print covers
+ * the page on screen (the rows the grid has loaded), so the reader of a
+ * printout can tell it is "rows 17-32 of 252" and not the whole table.
+ */
+export function printScopeText(pageIndex: number, pageSize: number, rowCount: number, totalRows: number | undefined, pageCount: number): string {
+    if (rowCount === 0) return 'Printed rows: none (the grid is empty).';
+    const first = pageIndex * pageSize + 1;
+    const last = first + rowCount - 1;
+    const of = totalRows !== undefined ? ` of ${totalRows.toLocaleString()}` : '';
+    const page = pageCount > 1 ? `, page ${pageIndex + 1} of ${pageCount}` : '';
+    return `Printed rows ${first.toLocaleString()}\u2013${last.toLocaleString()}${of}${page}, with the grid's sort and filters.`;
+}
+
 export function DataTable<TData extends RowData>({
     columns,
     data,
@@ -515,7 +529,7 @@ export function DataTable<TData extends RowData>({
             {/* Toolbar: both groups wrap, so a narrow viewport moves controls to a new
                 line instead of pushing them past the right edge (where they were clipped).
                 ml-auto keeps the right group right-aligned when it drops to its own line. */}
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 px-2">
+            <div data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 px-2">
                 <div className="flex flex-wrap items-center gap-2">
                     {columnFilters.length > 0 && (
                         <Button
@@ -714,12 +728,18 @@ export function DataTable<TData extends RowData>({
                     </div>
                 </div>
             )}
+            {/* Print only: which rows the printout covers (the grid prints the page
+                on screen, not every matching row; R1-10). */}
+            <p data-print="only" className="px-2 py-1 text-xs">
+                {printScopeText(pageIndex, pageSize, table.getRowModel().rows.length, totalRows, pageCount)}
+            </p>
             <div ref={scrollRef} className="relative flex-1 overflow-auto min-h-0" aria-busy={fetching || loading}>
                 {/* aria-rowcount/aria-rowindex: a screen reader reports "row 52 of
                     1,251" on a paged grid, not "row 2 of 51". UI-053. */}
                 <Table
                     {...grid.gridProps}
                     aria-label={label}
+                    data-print="grid"
                     style={{ tableLayout: 'fixed', width: table.getTotalSize() }}
                     aria-rowcount={totalRows != null ? totalRows + 1 : undefined}
                 >
@@ -828,7 +848,7 @@ export function DataTable<TData extends RowData>({
                     />
                 )}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1.5 border-t border-border mt-auto shrink-0">
+            <div data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1.5 border-t border-border mt-auto shrink-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>Rows per page</span>
                     <Select

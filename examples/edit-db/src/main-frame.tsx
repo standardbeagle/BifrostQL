@@ -191,6 +191,7 @@ function Layout() {
                     </Button>
                     <div className="flex-1 min-w-0">
                         <ErrorBoundary section="Header">
+                        data-print="hide"
                             <Routes>
                                 <Route path='/:table/*' element={<Header />} />
                                 <Route path='/:table' element={<Header />} />
@@ -199,7 +200,7 @@ function Layout() {
                         </ErrorBoundary>
                     </div>
                 </div>
-                <nav aria-label="Tables" className={`relative border-r border-border overflow-hidden min-h-0 ${sidebarNavVisibility(sidebarOpen)}`}>
+                <nav aria-label="Tables" data-print="hide" className={`relative border-r border-border overflow-hidden min-h-0 ${sidebarNavVisibility(sidebarOpen)}`}>
                     <ErrorBoundary section="Table List">
                         <TableList />
                     </ErrorBoundary>

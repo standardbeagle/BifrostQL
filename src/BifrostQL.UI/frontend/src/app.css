@@ -91,6 +91,26 @@
   --radius: 0.5rem;
 }
 
+/* Paper is white. Print drops background colours, so the dark palette's light
+   text printed near-invisible from any pane; on paper the palette is ink on
+   white, and every surface built on these tokens (and the --ui-* contract
+   mapped from them) follows. */
+@media print {
+  :root {
+    color-scheme: light;
+    --void: #fff;
+    --void-surface: #fff;
+    --void-elevated: #fff;
+    --void-highlight: #fff;
+    --void-border: #999;
+    --void-border-hover: #999;
+    --text-bright: #000;
+    --text-primary: #000;
+    --text-secondary: #333;
+    --text-muted: #444;
+  }
+}
+
 /*
  * edit-db theme overlay — map the --ui-* contract onto the Norse-Industrial palette.
  * These are the tokens every edit-db grid/form utility reads (var(--ui-*)); overriding
@@ -225,7 +245,8 @@
      index.html's unlayered html/body/#root rules beat every layered rule. */
   @media print {
     @page { margin: 12mm; }
-    html, body, #root, .app-container, .bifrost-pane-slot, .bifrost-reports-pane, .bifrost-reports-pane__main {
+    html, body, #root, .app-container, .bifrost-pane-slot, .bifrost-pane, .bifrost-reports-pane, .bifrost-reports-pane__main,
+    .bifrost-chart-pane, .bifrost-pivot-pane, .bifrost-pivot-grid, .bifrost-dashboard-pane, .sql-console, .sql-console__results {
       height: auto !important;
       overflow: visible !important;
       display: block !important;
@@ -233,7 +254,7 @@
       color: #000 !important;
       padding: 0 !important;
     }
-    .bifrost-pane-slot[hidden], .bifrost-header, .bifrost-pane-sidebar, .bifrost-report-actions,
+    .bifrost-pane-slot[hidden], .bifrost-header, .bifrost-pane-sidebar, .bifrost-report-actions, .bifrost-dashboard-list,
     .bifrost-report button, .bifrost-error-banner { display: none !important; }
     .bifrost-report, .bifrost-report * { color: #000 !important; background: transparent !important; }
     .bifrost-report th, .bifrost-report td { border-bottom: 1px solid #999 !important; }

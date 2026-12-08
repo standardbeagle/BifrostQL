@@ -1,5 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
-import { runQuickstart } from './helpers';
+import { dataRows, gridSettled, openTable, runQuickstart } from './helpers';
 import { compact, readPdfText } from './pdf-text';
 
 /**
@@ -74,5 +74,31 @@ test.describe('Printing (E-commerce)', () => {
     // The report alone: no shell, no actions.
     expect(all).not.toContain('Querybuilder');
     expect(all).not.toContain('ExportCSV');
+  });
+
+  test('a printed grid holds every row of its page and none of the shell', async ({ page }) => {
+    await openTable(page, 'products');
+    // 50 rows a page: more than the window shows, so a print clipped to the
+    // grid's scroll box loses rows.
+    await page.getByRole('combobox', { name: 'Rows per page' }).click();
+    await page.getByRole('option', { name: '50', exact: true }).click();
+    await gridSettled(page);
+    await expect(dataRows(page)).toHaveCount(50, { timeout: 10_000 });
+    const skus = await dataRows(page).evaluateAll((rows) =>
+      rows.map((row) => row.querySelector('td[data-col-id="sku"]')?.textContent?.trim() ?? ''));
+    expect(skus.filter(Boolean)).toHaveLength(50);
+    // Control: the window really clips the grid (the last row is below it).
+    const lastRow = await box(dataRows(page).last());
+    expect(lastRow.top).toBeGreaterThan(page.viewportSize()!.height);
+
+    const pdf = readPdfText(await page.pdf({ format: 'A4' }));
+    const all = compact(pdf.pages.join(''));
+    for (const sku of skus) expect(all, `row ${sku}`).toContain(compact(sku));
+    expect(all).toContain('Printedrows1\u201350of');
+    expect(all).toContain('Products');
+    // No shell: table list, toolbar, pager, app header.
+    for (const chrome of ['Searchtables', 'Visualize', 'Rowsperpage', 'Querybuilder', 'Disconnect', 'SearchConversions']) {
+      expect(all, chrome).not.toContain(chrome);
+    }
   });
 });

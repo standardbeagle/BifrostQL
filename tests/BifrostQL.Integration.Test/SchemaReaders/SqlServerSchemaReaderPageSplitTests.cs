@@ -38,9 +38,10 @@ public sealed class SqlServerSchemaReaderPageSplitTests
         await using (var setup = new SqlConnection(db.ConnectionString))
         {
             await setup.OpenAsync();
+            var sql = new StringBuilder();
             for (var start = 0; start < StableTables; start += 100)
             {
-                var sql = new StringBuilder();
+                sql.Clear();
                 for (var t = start; t < Math.Min(StableTables, start + 100); t++)
                     sql.Append(CreateTableSql($"stable_{t}"));
                 await using var create = new SqlCommand(sql.ToString(), setup) { CommandTimeout = 120 };

@@ -188,3 +188,17 @@ test.describe('Keyboard focus', () => {
     await expect(row.locator('td').first()).toHaveAttribute('aria-keyshortcuts', /E Delete/);
   });
 });
+
+// A cold server takes seconds to answer the editor's first GraphQL requests,
+// and the editor mounts its main only once the schema has loaded. The shell
+// stopped looking for that main after 60 animation frames (about a second),
+// so the first spec of a cold run found focus on <body>.
+test('a slow schema still puts focus in the editor after connecting', async ({ page }) => {
+  await page.route('**/graphql', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await route.fallback();
+  });
+  await runQuickstart(page, 'Blog');
+  await expect.poll(() => activeSummary(page), { timeout: 15_000 }).toBe('main#edit-db-main[]');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});

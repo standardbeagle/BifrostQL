@@ -433,6 +433,7 @@ the call-site update it requires.
 
 ### Fixed
 
+- **`formatCellForDisplay` formats ISO 8601 date-time text** (`2025-01-01T14:00:00`, with or without fraction and offset) as a locale date and short time, as edit-db's grid shows a date-time column. A bare date and other text are unchanged. Reports, pivots and dashboards in the desktop UI read timestamps through it.
 - **Long numeric text no longer stalls validation, export or number
   display.** `validateField` / `validateRow` on a numeric enum column,
   `neutralizeFormula` (CSV export) and `exactNumericScale` used regular

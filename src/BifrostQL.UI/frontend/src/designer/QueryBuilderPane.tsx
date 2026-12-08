@@ -17,6 +17,7 @@ import { ResultGrid } from "../ResultGrid";
 import { TablePalette } from "./TablePalette";
 import { DesignCanvas } from "./DesignCanvas";
 import { JoinEditor } from "./JoinEditor";
+import { joinLabel } from "./table-label";
 import { CriteriaGrid } from "./CriteriaGrid";
 import {
   emptyDesignerState,

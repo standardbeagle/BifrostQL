@@ -515,4 +515,22 @@ describe("saved status and join line", () => {
     expect(screen.getByText("Customers.id = Orders.customer_id")).toBeTruthy();
     expect(screen.queryByText(/dbo\.(orders|customers)\./)).toBeNull();
   });
+
+  it("names the join paths to pick from the same way", async () => {
+    const live = schema();
+    live.columns.push({ table: "dbo.orders", name: "billed_to", graphQlName: "billed_to", type: "int", nullable: true, isPrimaryKey: false });
+    live.relationships = [
+      { leftTable: "dbo.orders", leftColumns: ["customer_id"], rightTable: "dbo.customers", rightColumns: ["id"] },
+      { leftTable: "dbo.orders", leftColumns: ["billed_to"], rightTable: "dbo.customers", rightColumns: ["id"] },
+    ];
+    bridge.getBuilderSchema.mockResolvedValue(live);
+    render(<QueryBuilderPane />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add Customers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Orders" }));
+
+    const choices = await screen.findByText("Multiple join paths — pick one:");
+    const alert = choices.closest("[role=alert]") as HTMLElement;
+    expect(within(alert).getByRole("button", { name: "Orders.customer_id = Customers.id" })).toBeTruthy();
+    expect(within(alert).getByRole("button", { name: "Orders.billed_to = Customers.id" })).toBeTruthy();
+  });
 });

@@ -197,8 +197,12 @@ export function Header() {
                     </h2>
                 ) : null}
             </div>
+            {/* min-w-min: never narrower than its controls. With a fixed minimum the
+                box shrank below the column select + input minimums, Filter and (with a
+                quick search active) Clear, and overflow-hidden cut Clear off under Home
+                or past the window's edge; now the group wraps to its own line. */}
             {options && options.length > 0 && (
-                <div data-print="hide" className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-[12rem]">
+                <div data-print="hide" className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-min max-w-full">
                     <Select value={column} onValueChange={setColumn}>
                         <SelectTrigger size="sm" aria-label="Search column" className="w-auto min-w-[6rem] max-w-[45%] shrink border-0 rounded-none border-r border-border h-8 text-xs">
                             <SelectValue />

@@ -12,6 +12,7 @@ namespace BifrostQL.SqlServer;
 public sealed class SqlServerSchemaReader : ISchemaReader, ITableGrantReader
 {
     private readonly string _schemaSql;
+    private readonly string _tableGrantsSql;
 
     /// <summary>Creates a reader over the catalog views (<see cref="SchemaSql"/>).</summary>
     public SqlServerSchemaReader() : this(SchemaSql)
@@ -19,7 +20,11 @@ public sealed class SqlServerSchemaReader : ISchemaReader, ITableGrantReader
     }
 
     /// <summary>A reader over other catalog SQL of the same shape: the parity tests' baseline.</summary>
-    internal SqlServerSchemaReader(string schemaSql) => _schemaSql = schemaSql;
+    internal SqlServerSchemaReader(string schemaSql, string? tableGrantsSql = null)
+    {
+        _schemaSql = schemaSql;
+        _tableGrantsSql = tableGrantsSql ?? TableGrantsSql;
+    }
 
     /// <summary>
     /// Every query reads the sys.* catalog views, joined by id, and calls no per-object metadata
@@ -206,24 +211,34 @@ OPTION (KEEPFIXED PLAN);
     /// The connected login's INSERT, UPDATE and DELETE permission on every table and view, as
     /// HAS_PERMS_BY_NAME answers it (role membership, schema and database grants, DENY and
     /// sysadmin included). A separate statement from <see cref="SchemaSql"/>: HAS_PERMS_BY_NAME
-    /// resolves each name and takes the per-object lock the catalog read avoids, so a failure
-    /// here (a deadlock with concurrent DDL) costs only the grants, never the model.
+    /// resolves each name and takes a per-object lock, so a failure here costs only the grants,
+    /// never the model. Like the schema read it reads no catalog view <c>WITH (NOLOCK)</c>: a
+    /// dirty scan misses rows that concurrent DDL moves, and a missed table's grants silently
+    /// went unknown. A deadlock victim runs again within <see cref="DeadlockRetryBudget"/>.
     /// </summary>
     internal const string TableGrantsSql = @"
 SELECT s.name AS table_schema, o.name AS table_name,
        HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'INSERT') AS can_insert,
        HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE') AS can_update,
        HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'DELETE') AS can_delete
-  FROM sys.objects o WITH (NOLOCK)
-  INNER JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id
+  FROM sys.objects o
+  INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
   WHERE o.type IN ('U', 'V')
 OPTION (KEEPFIXED PLAN);";
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsAsync(DbConnection connection, IReadOnlyList<IDbTable> tables)
+    /// <remarks>
+    /// A read chosen as the deadlock victim runs again, as <see cref="ReadSchemaAsync"/> does;
+    /// one still losing after <see cref="DeadlockRetryBudget"/> throws the driver's exception,
+    /// which leaves the grants unknown.
+    /// </remarks>
+    public Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsAsync(DbConnection connection, IReadOnlyList<IDbTable> tables)
+        => RetryDeadlockedAsync(() => ReadTableGrantsOnceAsync(connection));
+
+    private async Task<IReadOnlyList<DbTableGrant>> ReadTableGrantsOnceAsync(DbConnection connection)
     {
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = TableGrantsSql;
+        cmd.CommandText = _tableGrantsSql;
         await using var reader = await cmd.ExecuteReaderAsync();
         var grants = new List<DbTableGrant>();
         while (await reader.ReadAsync())
@@ -271,24 +286,34 @@ OPTION (KEEPFIXED PLAN);";
     /// </remarks>
     public async Task<SchemaData> ReadSchemaAsync(DbConnection connection)
     {
-        var deadline = DateTime.UtcNow + DeadlockRetryBudget;
         try
         {
-            return await RetryAsync(() => ReadOnceAsync(connection),
-                ex => ex is SqlException { Number: DeadlockVictimError },
-                async failures =>
-                {
-                    var wait = DeadlockBackoff(failures, Random.Shared.NextDouble());
-                    if (DateTime.UtcNow + wait > deadline)
-                        return false;
-                    await Task.Delay(wait);
-                    return true;
-                });
+            return await RetryDeadlockedAsync(() => ReadOnceAsync(connection));
         }
         catch (SqlException ex) when (ex.Number == DeadlockVictimError)
         {
             throw new InvalidOperationException(DeadlockedReadMessage, ex);
         }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="read"/> again while SQL Server picks it as the deadlock victim, after
+    /// <see cref="DeadlockBackoff"/>, until <see cref="DeadlockRetryBudget"/> runs out; then the
+    /// last <see cref="SqlException"/> is rethrown. The one deadlock policy for every catalog read.
+    /// </summary>
+    private static Task<T> RetryDeadlockedAsync<T>(Func<Task<T>> read)
+    {
+        var deadline = DateTime.UtcNow + DeadlockRetryBudget;
+        return RetryAsync(read,
+            ex => ex is SqlException { Number: DeadlockVictimError },
+            async failures =>
+            {
+                var wait = DeadlockBackoff(failures, Random.Shared.NextDouble());
+                if (DateTime.UtcNow + wait > deadline)
+                    return false;
+                await Task.Delay(wait);
+                return true;
+            });
     }
 
     /// <summary>

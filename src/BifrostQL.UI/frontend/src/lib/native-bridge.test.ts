@@ -148,6 +148,28 @@ describe("native-bridge", () => {
     await expect(pending).rejects.toMatchObject({ location: { position: 15, line: 2 } });
   });
 
+  // R2-08: the host's plain sentence for the kind of refusal travels with the
+  // error, and leads the database's text wherever an error shows as text.
+  it("carries the error envelope's summary and leads the text with it", async () => {
+    const fake = installFakeExternal();
+    const { sendBridgeRequest, bridgeErrorText } = await loadBridge();
+
+    const pending = sendBridgeRequest("exec-sql", { sql: "SELECT * FROM nope" });
+    const envelope = lastSentEnvelope(fake);
+    fake.dispatch!(
+      JSON.stringify({
+        id: envelope.id,
+        kind: "error",
+        payload: { message: 'relation "nope" does not exist', summary: "The database has no table or view by that name." },
+      })
+    );
+
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).toMatchObject({ summary: "The database has no table or view by that name." });
+    expect(bridgeErrorText(error)).toBe('The database has no table or view by that name.\nrelation "nope" does not exist');
+    expect(bridgeErrorText(new Error("plain"))).toBe("plain");
+  });
+
   it("rejects sendBridgeRequest with a timeout BridgeError when no response arrives", async () => {
     vi.useFakeTimers();
     installFakeExternal();

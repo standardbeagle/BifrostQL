@@ -6,7 +6,7 @@ import { sql } from '@codemirror/lang-sql';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { closeCompletion } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
-import { BridgeError } from './lib/native-bridge';
+import { bridgeErrorText } from './lib/native-bridge';
 import { execSql, isSqlBridgeAvailable, type SqlResult } from './lib/sql-bridge';
 import { usePanelSize } from './hooks/usePanelSize';
 import { useResolvedTheme } from './hooks/useTheme';
@@ -189,7 +189,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
       // SQL error — those are captured inside runSqlStatements as outcomes.
       setOutcomes([]);
       setSkippedCount(0);
-      setRunError(err instanceof BridgeError || err instanceof Error ? err.message : String(err));
+      setRunError(bridgeErrorText(err));
     } finally {
       setRunning(false);
     }
@@ -320,6 +320,9 @@ function StatementResult({ index, outcome, source }: { index: number; outcome: S
           {time}
         </div>
         <div className="sql-console__error" role="alert">
+          {/* A plain lead, then the database's own words: "42501: permission
+              denied for table customers" alone left the reader to decode it. */}
+          {outcome.errorSummary && <p className="sql-console__error-summary">{outcome.errorSummary}</p>}
           {outcome.error}
         </div>
       </div>

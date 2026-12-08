@@ -28,6 +28,20 @@ namespace BifrostQL.UI.Tests;
 /// </summary>
 public sealed class HttpBridgeSqlErrorTests
 {
+    // R2-08: a refusal the grid already words (here PostgreSQL's 42501 permission denied) takes
+    // the grid's sentence; an engine code of no known kind gets none.
+    [Fact]
+    public void Summary_takes_the_grids_sentence_for_a_refusal_it_already_words()
+    {
+        var denied = new Npgsql.PostgresException("permission denied for table customers", "ERROR", "ERROR", "42501");
+        var summary = BridgeFailure.Summarize(denied);
+        summary.Should().NotBeNullOrWhiteSpace();
+        summary.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.FromDatabaseException(denied).Message);
+        summary.Should().NotContain("42501");
+
+        BridgeFailure.Summarize(new Npgsql.PostgresException("odd", "ERROR", "ERROR", "XX999")).Should().BeNull();
+    }
+
     // As Program.cs registers them. Unregistered, every non-SQLite run is the resolver's own
     // "no factory" fault (a 500 for the wrong reason), not the database's answer.
     static HttpBridgeSqlErrorTests()
@@ -82,6 +96,7 @@ public sealed class HttpBridgeSqlErrorTests
         body.GetProperty("message").GetString().Should().Contain("nope_table");
         body.GetProperty("position").GetInt32().Should().Be(15);
         body.TryGetProperty("line", out _).Should().BeFalse();
+        body.GetProperty("summary").GetString().Should().Be(BridgeFailure.MissingTableSummary);
     }
 
     [SkippableFact]
@@ -107,6 +122,7 @@ public sealed class HttpBridgeSqlErrorTests
 
         status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
         body.GetProperty("message").GetString().Should().Contain("SQL syntax");
+        body.GetProperty("summary").GetString().Should().Be(BridgeFailure.SyntaxSummary);
     }
 
     [Fact]
@@ -119,6 +135,48 @@ public sealed class HttpBridgeSqlErrorTests
 
             status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
             body.GetProperty("message").GetString().Should().Contain("no such table");
+            body.GetProperty("summary").GetString().Should().Be(BridgeFailure.MissingTableSummary);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // R2-08: a write on a database opened read-only answered only "SQLite Error 8: 'attempt to
+    // write a readonly database'". The driver's text stays, led by a plain sentence.
+    [Fact]
+    public async Task Sqlite_write_on_a_read_only_database_says_so_in_plain_words()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
+        try
+        {
+            await ExecSql(Bound($"Data Source={path};Pooling=False", BifrostDbProvider.Sqlite), "CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT)");
+            var (status, body) = await ExecSql(Bound($"Data Source={path};Mode=ReadOnly;Pooling=False", BifrostDbProvider.Sqlite),
+                "UPDATE posts SET title = 'x'");
+
+            status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
+            body.GetProperty("summary").GetString().Should().Be(BridgeFailure.ReadOnlySummary);
+            body.GetProperty("message").GetString().Should().Contain("readonly database");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task A_refusal_of_no_known_kind_carries_no_summary()
+    {
+        // Control: only a known kind gets a sentence; anything else is the driver's text alone.
+        var path = Path.Combine(Path.GetTempPath(), $"bifrost-bridge-{Guid.NewGuid():N}.db");
+        try
+        {
+            var (status, body) = await ExecSql(Bound($"Data Source={path};Pooling=False", BifrostDbProvider.Sqlite),
+                "SELECT json('not json')");
+
+            status.Should().Be(HttpStatusCode.BadRequest, "the bridge answered {0}", body);
+            body.TryGetProperty("summary", out _).Should().BeFalse("the bridge answered {0}", body);
         }
         finally
         {
@@ -137,6 +195,7 @@ public sealed class HttpBridgeSqlErrorTests
 
         status.Should().Be(HttpStatusCode.InternalServerError, "the bridge answered {0}", body);
         body.TryGetProperty("position", out _).Should().BeFalse();
+        body.TryGetProperty("summary", out _).Should().BeFalse();
     }
 
     [Fact]

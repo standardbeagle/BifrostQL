@@ -102,6 +102,26 @@ describe('sqlHighlightStyle', () => {
   });
 });
 
+// R2-08: the console showed only the driver's text ("SQLite Error 8: 'attempt
+// to write a readonly database'"), with no plain sentence to lead it.
+describe('SqlConsole errors', () => {
+  it('leads the database text with the plain sentence the host sends', async () => {
+    const { execSql } = await import('./lib/sql-bridge');
+    const { BridgeError } = await import('./lib/native-bridge');
+    vi.mocked(execSql).mockRejectedValue(new BridgeError('error', "SQLite Error 8: 'attempt to write a readonly database'.",
+      undefined, 'This database is open read-only, so it cannot be changed.'));
+    render(<SqlConsole provider="sqlite" />);
+    editorView().dispatch({ changes: { from: 0, insert: "UPDATE posts SET title = 'x'" } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Run/ }));
+
+    const alert = await screen.findByRole('alert');
+    const lead = alert.querySelector('.sql-console__error-summary');
+    expect(lead?.textContent).toBe('This database is open read-only, so it cannot be changed.');
+    expect(alert.textContent).toContain("SQLite Error 8: 'attempt to write a readonly database'.");
+    expect(alert.firstElementChild).toBe(lead);
+  });
+});
+
 describe('summarize', () => {
   it('says a capped result shows only its first rows and how to narrow it', () => {
     const text = summarize({ columns: [{ name: 'id', type: 'int' }], rows: Array.from({ length: 1000 }, (_, i) => [i]), rowsAffected: -1, truncated: true } as never);

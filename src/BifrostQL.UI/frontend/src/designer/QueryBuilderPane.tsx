@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SavedObject } from "@standardbeagle/edit-db";
 import { SavedObjectConflictError } from "@standardbeagle/edit-db";
-import { BridgeError } from "../lib/native-bridge";
+import { bridgeErrorText } from "../lib/native-bridge";
 import {
   getBuilderSchema,
   buildSql,
@@ -593,7 +593,7 @@ const DEGRADED_SAVE_HINT =
   "Repair the broken references before saving — saving now would store a design the database can no longer run.";
 
 function errMsg(e: unknown): string {
-  return e instanceof BridgeError || e instanceof Error ? e.message : String(e);
+  return bridgeErrorText(e);
 }
 
 const styles: Record<string, React.CSSProperties> = {

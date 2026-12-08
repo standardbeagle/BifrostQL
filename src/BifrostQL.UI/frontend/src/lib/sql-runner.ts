@@ -25,6 +25,8 @@ export interface StatementOutcome {
   error?: string;
   /** Where in the statement the database put the error, when it said. */
   errorLocation?: BridgeErrorLocation;
+  /** A plain sentence for the kind of error, shown before the database's text (R2-08). */
+  errorSummary?: string;
   elapsedMs: number;
 }
 
@@ -83,6 +85,7 @@ export async function runSqlStatements(
         statement,
         error: err instanceof Error ? err.message : String(err),
         errorLocation: err instanceof BridgeError ? err.location : undefined,
+        errorSummary: err instanceof BridgeError ? err.summary : undefined,
         elapsedMs: Math.round(clock() - started),
       });
       return { outcomes, skipped: statements.slice(i + 1) };

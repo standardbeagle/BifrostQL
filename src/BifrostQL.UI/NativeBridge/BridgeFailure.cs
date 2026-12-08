@@ -20,24 +20,104 @@ namespace BifrostQL.UI.NativeBridge
     /// A database that could not be reached, a driver fault, or a bug in a handler stays a
     /// server fault (500, Error).</para>
     /// </summary>
-    public sealed record BridgeFailure(string Message, bool ClientCaused, int? Position, int? Line)
+    public sealed record BridgeFailure(string Message, bool ClientCaused, int? Position, int? Line, string? Summary = null)
     {
         /// <summary>The failure for <paramref name="ex"/>, its message scrubbed of secrets.</summary>
         public static BridgeFailure From(Exception ex)
         {
             var (clientCaused, position, line) = Classify(ex);
-            return new BridgeFailure(ScrubbedMessage(ex), clientCaused, position, line);
+            return new BridgeFailure(ScrubbedMessage(ex), clientCaused, position, line, clientCaused ? Summarize(ex) : null);
         }
 
         /// <summary>
         /// The error envelope's payload: <c>{ message }</c>, plus <c>position</c> (1-based
         /// character index in the statement) and <c>line</c> (1-based line in the statement)
-        /// where the database reported them.
+        /// where the database reported them, and <c>summary</c>, a plain sentence that leads the
+        /// driver's text, when the kind of refusal is known.
         /// </summary>
-        public object ToPayload() => new Dictionary<string, object>(3)
+        public object ToPayload()
         {
-            ["message"] = Message,
-        }.WithOptional("position", Position).WithOptional("line", Line);
+            var payload = new Dictionary<string, object>(4)
+            {
+                ["message"] = Message,
+            }.WithOptional("position", Position).WithOptional("line", Line);
+            if (Summary is not null)
+                payload["summary"] = Summary;
+            return payload;
+        }
+
+        /// <summary>The sentence for a write refused because the database is open read-only (SQLite <c>SQLITE_READONLY</c>).</summary>
+        public const string ReadOnlySummary = "This database is open read-only, so it cannot be changed.";
+        /// <summary>The sentence for a table or view the database does not have.</summary>
+        public const string MissingTableSummary = "The database has no table or view by that name.";
+        /// <summary>The sentence for a column the named table does not have.</summary>
+        public const string MissingColumnSummary = "A column in the statement does not exist on its table.";
+        /// <summary>The sentence for a statement the database could not parse.</summary>
+        public const string SyntaxSummary = "The database could not read the statement. Check the SQL near the place it names.";
+
+        /// <summary>
+        /// A plain sentence for a statement the database refused, to lead its own text (R2-08):
+        /// the console showed only "SQLite Error 8: 'attempt to write a readonly database'" or
+        /// "42501: permission denied for table customers". The refusals the grid already words
+        /// (permission, constraints, a value of the wrong type, a timeout) take the grid's sentence
+        /// through <see cref="BifrostExecutionError.FromDatabaseException"/>; a missing table or
+        /// column and a syntax error are read from each engine's own code. Null when the kind is
+        /// not known: the driver's text is then all there is to say.
+        /// </summary>
+        internal static string? Summarize(Exception ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                switch (current)
+                {
+                    case SqliteException lite when lite.SqliteErrorCode == 8:
+                        return ReadOnlySummary;
+                    case PostgresException pg:
+                        return pg.SqlState switch
+                        {
+                            "42P01" => MissingTableSummary,
+                            "42703" => MissingColumnSummary,
+                            "42601" => SyntaxSummary,
+                            _ => Classified(current),
+                        };
+                    case SqlException sql:
+                        return sql.Number switch
+                        {
+                            208 => MissingTableSummary,
+                            207 => MissingColumnSummary,
+                            102 or 156 => SyntaxSummary,
+                            _ => Classified(current),
+                        };
+                    case MySqlException my:
+                        return (int)my.ErrorCode switch
+                        {
+                            1146 => MissingTableSummary,
+                            1054 => MissingColumnSummary,
+                            1064 => SyntaxSummary,
+                            _ => Classified(current),
+                        };
+                    // SQLite reports these under its generic SQLITE_ERROR code; only the text
+                    // tells them apart.
+                    case SqliteException lite when lite.SqliteErrorCode == 1:
+                        return lite.Message.Contains("no such table", StringComparison.Ordinal) ? MissingTableSummary
+                            : lite.Message.Contains("no such column", StringComparison.Ordinal) ? MissingColumnSummary
+                            : lite.Message.Contains("syntax error", StringComparison.Ordinal) ? SyntaxSummary
+                            : Classified(current);
+                    case DbException:
+                        return Classified(current);
+                }
+            }
+            return null;
+        }
+
+        /// <summary>The grid's sentence for a refusal BifrostQL classifies, or null for one it does not.</summary>
+        private static string? Classified(Exception ex)
+        {
+            if (ex is BifrostExecutionError)
+                return null;
+            var classified = BifrostExecutionError.FromDatabaseException(ex);
+            return classified.ErrorCode is { } code && code != BifrostExecutionError.DatabaseErrorCode ? classified.Message : null;
+        }
 
         private static (bool ClientCaused, int? Position, int? Line) Classify(Exception ex)
         {

@@ -917,6 +917,15 @@
     white-space: pre-wrap;
   }
 
+  /* The plain lead reads as a sentence, above the driver's monospace text (R2-08). */
+  .sql-console__error-summary {
+    margin: 0 0 6px;
+    font-family: var(--font-sans, system-ui, sans-serif);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: normal;
+  }
+
   .sql-console--unavailable {
     padding: 24px;
     color: var(--text-muted);

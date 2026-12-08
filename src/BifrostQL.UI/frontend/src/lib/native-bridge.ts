@@ -60,7 +60,13 @@ export class BridgeError extends Error {
     public readonly kind: string,
     message: string,
     /** Where the database said the statement went wrong, when it said. */
-    public readonly location?: BridgeErrorLocation
+    public readonly location?: BridgeErrorLocation,
+    /**
+     * A plain sentence for the kind of refusal ("This database is open
+     * read-only, so it cannot be changed."), when the host knows it. The
+     * message stays the database's own text.
+     */
+    public readonly summary?: string
   ) {
     super(message);
     this.name = "BridgeError";
@@ -75,6 +81,23 @@ export class BridgeError extends Error {
 export interface BridgeErrorLocation {
   position?: number;
   line?: number;
+}
+
+/**
+ * An error as one block of text: the host's plain summary, when it sent one,
+ * on the line above the database's own words (R2-08). For a surface that shows
+ * an error as text; the SQL console lays the two out itself.
+ */
+export function bridgeErrorText(error: unknown): string {
+  if (error instanceof BridgeError && error.summary) return `${error.summary}\n${error.message}`;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The host's plain `summary` of an error payload, or undefined. */
+function extractErrorSummary(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const { summary } = payload as { summary?: unknown };
+  return typeof summary === "string" && summary.trim() !== "" ? summary : undefined;
 }
 
 /** The `position` / `line` of an error payload, or undefined when it has neither. */
@@ -318,7 +341,7 @@ function dispatchInbound(raw: string): void {
       request.resolve(envelope.payload);
     } else {
       const message = extractErrorMessage(envelope.payload);
-      request.reject(new BridgeError("error", message, extractErrorLocation(envelope.payload)));
+      request.reject(new BridgeError("error", message, extractErrorLocation(envelope.payload), extractErrorSummary(envelope.payload)));
     }
     return;
   }
@@ -437,6 +460,7 @@ async function sendHttpBridgeRequest<T>(
         "error",
         body?.message ?? `Bridge request "${kind}" failed`,
         extractErrorLocation(body),
+        extractErrorSummary(body),
       );
     }
     return body?.result as T;

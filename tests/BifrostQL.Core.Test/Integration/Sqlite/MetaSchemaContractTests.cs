@@ -84,6 +84,42 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
     private static JsonElement Table(JsonElement data, string graphQlName) =>
         data.GetProperty("_dbSchema").EnumerateArray().First(t => t.GetProperty("graphQlName").GetString() == graphQlName);
 
+    // UI review R1-22: the delete confirm needs each link's ON DELETE rule, and an SDL field the
+    // projection omits fails the whole query, so both join lists carry it.
+    [Fact]
+    public async Task Joins_CarryTheForeignKeysDeleteRule_AndALinkWithNoKeyHasNone()
+    {
+        var env = await LoadAsync(Polymorphic);
+
+        var data = await ExecuteAsync(env,
+            "{ _dbSchema { graphQlName singleJoins { fieldName onDelete } multiJoins { fieldName onDelete } } }");
+
+        Table(data, "authors").GetProperty("multiJoins").EnumerateArray()
+            .Single(j => j.GetProperty("fieldName").GetString() == "posts")
+            .GetProperty("onDelete").GetString().Should().Be("NO ACTION");
+        Table(data, "posts").GetProperty("singleJoins").EnumerateArray()
+            .Single(j => j.GetProperty("fieldName").GetString() == "authors")
+            .GetProperty("onDelete").GetString().Should().Be("NO ACTION");
+        // Control: the polymorphic link is not a database key, so it reports no rule.
+        Table(data, "posts").GetProperty("multiJoins").EnumerateArray()
+            .Should().NotBeEmpty().And.OnlyContain(j => j.GetProperty("onDelete").ValueKind == JsonValueKind.Null);
+    }
+
+    [Theory]
+    [InlineData("CASCADE", "CASCADE")]
+    [InlineData("SET_NULL", "SET NULL")]
+    [InlineData("set default", "SET DEFAULT")]
+    [InlineData("r", "RESTRICT")]
+    [InlineData("NO_ACTION", "NO ACTION")]
+    [InlineData("a", "NO ACTION")]
+    [InlineData("c", "CASCADE")]
+    [InlineData("n", "SET NULL")]
+    [InlineData("d", "SET DEFAULT")]
+    [InlineData("SOMETHING", null)]
+    [InlineData(null, null)]
+    public void ForeignKeyDeleteRule_HasOneSpelling(string? raw, string? rule)
+        => ForeignKeyDeleteRule.Normalize(raw).Should().Be(rule);
+
     [Fact]
     public async Task JoinMetadata_IsSelectable_AndEmpty()
     {

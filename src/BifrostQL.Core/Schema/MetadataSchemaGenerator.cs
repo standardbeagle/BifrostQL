@@ -65,6 +65,9 @@ public static class MetadataSchemaGenerator
         // Provenance is deliberately part of the introspection contract: UI
         // consumers must not guess whether a link was inferred by naming.
         sb.AppendLine("\trelationshipKind: String!");
+        // What deleting a parent row does to the child rows, from the database's own key:
+        // the editor's delete confirm says "will be deleted" / "will be unlinked" / "refused".
+        sb.AppendLine("\t\"The foreign key's ON DELETE rule: CASCADE, SET NULL, SET DEFAULT, RESTRICT or NO ACTION. Null for a link that is not a database foreign key, or when the database did not report the rule.\"\n\tonDelete: String");
         sb.AppendLine("\t\"Always an empty list: a join carries no metadata pairs.\"\n\tmetadata: [dbMetadataSchema!]!");
         // Polymorphic child links (e.g. a shared notes table joined via a
         // discriminator). Null on ordinary joins.

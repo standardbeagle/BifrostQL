@@ -68,7 +68,8 @@ namespace BifrostQL.Core.Model.Relationships
                             ParentIds = fk.ParentColumns,
                             ChildTable = fk.ChildTable,
                             ParentTable = fk.ParentTable,
-                            ConstraintName = fk.ConstraintName
+                            ConstraintName = fk.ConstraintName,
+                            OnDelete = fk.OnDelete,
                         });
 
                     // The parent side needs the same treatment: with two FKs an address
@@ -91,7 +92,8 @@ namespace BifrostQL.Core.Model.Relationships
                             ParentIds = fk.ParentColumns,
                             ChildTable = fk.ChildTable,
                             ParentTable = fk.ParentTable,
-                            ConstraintName = fk.ConstraintName
+                            ConstraintName = fk.ConstraintName,
+                            OnDelete = fk.OnDelete,
                         });
                 }
             }
@@ -122,7 +124,7 @@ namespace BifrostQL.Core.Model.Relationships
             }
 
             resolved = new ResolvedForeignKey(
-                fk.ConstraintName ?? string.Empty, childTable, parentTable, childColumns, parentColumns);
+                fk.ConstraintName ?? string.Empty, childTable, parentTable, childColumns, parentColumns, fk.OnDelete);
             return true;
         }
 
@@ -169,6 +171,7 @@ namespace BifrostQL.Core.Model.Relationships
             IDbTable ChildTable,
             IDbTable ParentTable,
             IReadOnlyList<ColumnDto> ChildColumns,
-            IReadOnlyList<ColumnDto> ParentColumns);
+            IReadOnlyList<ColumnDto> ParentColumns,
+            string? OnDelete);
     }
 }

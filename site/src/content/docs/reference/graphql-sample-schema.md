@@ -604,6 +604,8 @@ type dbJoinSchema {
   destinationTable: String!
   destinationColumnNames: [String!]!
   relationshipKind: String!
+  "The foreign key's ON DELETE rule: CASCADE, SET NULL, SET DEFAULT, RESTRICT or NO ACTION. Null for a link that is not a database foreign key, or when the database did not report the rule."
+  onDelete: String
   "Always an empty list: a join carries no metadata pairs."
   metadata: [dbMetadataSchema!]!
   isPolymorphic: Boolean

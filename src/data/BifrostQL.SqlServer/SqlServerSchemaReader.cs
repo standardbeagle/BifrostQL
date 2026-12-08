@@ -165,7 +165,8 @@ SELECT
     rs.name                       AS parent_schema,
     rt.name                       AS parent_table,
     pc.name                       AS parent_column,
-    fkc.constraint_column_id      AS ordinal_position
+    fkc.constraint_column_id      AS ordinal_position,
+    fk.delete_referential_action_desc AS delete_rule
 FROM sys.foreign_keys fk WITH (NOLOCK)
 INNER JOIN sys.schemas fs WITH (NOLOCK) ON fs.schema_id = fk.schema_id
 INNER JOIN sys.foreign_key_columns fkc WITH (NOLOCK) ON fkc.constraint_object_id = fk.object_id
@@ -348,7 +349,7 @@ OPTION (KEEPFIXED PLAN);
     private static async Task<IReadOnlyList<DbForeignKey>> ReadForeignKeysAsync(DbDataReader reader)
     {
         var rows = new List<(string ConstraintName, string ChildSchema, string ChildTable, string ChildCol,
-            string ParentSchema, string ParentTable, string ParentCol)>();
+            string ParentSchema, string ParentTable, string ParentCol, string? DeleteRule)>();
         while (await reader.ReadAsync())
         {
             rows.Add((
@@ -358,7 +359,8 @@ OPTION (KEEPFIXED PLAN);
                 (string)reader["child_column"],
                 (string)reader["parent_schema"],
                 (string)reader["parent_table"],
-                (string)reader["parent_column"]));
+                (string)reader["parent_column"],
+                reader["delete_rule"] as string));
         }
         return rows
             .GroupBy(r => (r.ChildSchema, r.ChildTable, r.ConstraintName))
@@ -371,6 +373,7 @@ OPTION (KEEPFIXED PLAN);
                 ParentTableSchema = g.First().ParentSchema,
                 ParentTableName = g.First().ParentTable,
                 ParentColumnNames = g.Select(r => r.ParentCol).ToArray(),
+                OnDelete = ForeignKeyDeleteRule.Normalize(g.First().DeleteRule),
             })
             .ToList();
     }

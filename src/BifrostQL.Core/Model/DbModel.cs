@@ -885,6 +885,12 @@ namespace BifrostQL.Core.Model
         /// uses it to tell a key's two tables from another table's key of the same name.
         /// </summary>
         public string? ConstraintName { get; init; }
+        /// <summary>
+        /// The foreign key's ON DELETE rule (<see cref="DbForeignKey.OnDelete"/>) for a
+        /// <see cref="TableLinkRelationshipKind.ForeignKey"/> link read from the schema; null for
+        /// other links and when the reader could not tell.
+        /// </summary>
+        public string? OnDelete { get; init; }
         /// <summary>Parent table always refers to the one in one to many relations in database joins</summary>
         public IDbTable ParentTable { get; init; } = null!;
         /// <summary>Child table always refers to the many in one to many relations in database joins</summary>

@@ -53,3 +53,42 @@ export function describeDeleteRows(
 
     return { labels, remaining: Math.max(0, pks.length - labels.length) };
 }
+
+/**
+ * The `_dbSchema` read of each child link's ON DELETE rule, sent when a delete
+ * confirm opens. Its own request, so a server older than `onDelete` fails only
+ * this read and the confirm keeps its counts with the neutral sentence.
+ */
+export const DELETE_RULES_QUERY =
+    'query DeleteRules($table: String!) { _dbSchema(graphQlName: $table) { multiJoins { fieldName onDelete } } }';
+
+/** What a delete does to the rows that link to the deleted row, by the foreign key's ON DELETE rule. */
+export type DependentEffect = 'deleted' | 'unlinked' | 'reset' | 'refused' | 'unknown';
+
+/**
+ * The effect of a `_dbSchema` `onDelete` rule (CASCADE, SET NULL, SET DEFAULT,
+ * RESTRICT, NO ACTION). Anything else, or no rule (an older server, a key
+ * declared in metadata), is `unknown`: the confirm then says the database
+ * decides, as it did before the rule was published.
+ */
+export function dependentEffect(rule: string | null | undefined): DependentEffect {
+    switch (rule) {
+        case 'CASCADE': return 'deleted';
+        case 'SET NULL': return 'unlinked';
+        case 'SET DEFAULT': return 'reset';
+        case 'RESTRICT':
+        case 'NO ACTION': return 'refused';
+        default: return 'unknown';
+    }
+}
+
+/** The words after "4 Orders" in the confirm's list; empty for `unknown`. */
+export function dependentEffectText(effect: DependentEffect): string {
+    switch (effect) {
+        case 'deleted': return 'will be deleted too';
+        case 'unlinked': return 'will be unlinked (their link set to empty)';
+        case 'reset': return 'will be relinked to their default';
+        case 'refused': return 'still link to it, so the database will refuse this delete';
+        default: return '';
+    }
+}

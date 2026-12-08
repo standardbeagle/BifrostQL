@@ -23,7 +23,7 @@ import type { DrillFrame } from './lib/drill-stack';
 import { encodePkRoute, parsePkRoute, pkColumnsOf, pkFilterFor, rowIdOf, buildPkEqFilter, type PkFilter } from './lib/row-id';
 import { buildSingleRowQuery, buildRowsByPkQuery, buildDependentCountsQuery } from './lib/query-builder';
 import { useSchema } from './hooks/useSchema';
-import { describeDeleteRows } from './lib/delete-summary';
+import { describeDeleteRows, dependentEffect, dependentEffectText, DELETE_RULES_QUERY } from './lib/delete-summary';
 import { summableColumns } from './lib/grid-grouping';
 import { gridFilterInput, tableFilterTypeName } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
@@ -216,16 +216,32 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         gcTime: 0,
         staleTime: 0,
     });
+    // What each link's foreign key does on delete (R1-22): the confirm said only
+    // "deleted too, unlinked, or refused" for every link, though the database's
+    // key decides one of them. Its own read, so a server without `onDelete`
+    // fails only this and the counts keep the neutral sentence.
+    const deleteRules = useQuery({
+        queryKey: editorKey('deleteRules', DELETE_RULES_QUERY, { table: table.name }),
+        queryFn: () => fetcher.query<{ _dbSchema?: { multiJoins?: { fieldName?: string | null; onDelete?: string | null }[] }[] | null }>(
+            DELETE_RULES_QUERY, { table: table.name }),
+        enabled: dependentRequest !== null,
+        retry: false,
+    });
     const dependentCounts = useMemo(() => {
         if (!dependentRequest || !dependents.data) return [];
         const rowsRead = dependents.data.value?.data ?? [];
+        const rules = new Map<string, string | null | undefined>();
+        for (const join of deleteRules.data?._dbSchema?.at(0)?.multiJoins ?? []) {
+            if (join.fieldName) rules.set(join.fieldName, join.onDelete);
+        }
         return dependentRequest.links
             .map((link, i) => ({
                 label: schema.findTable(link.destinationTable)?.label ?? link.destinationTable,
                 count: rowsRead.reduce((sum, r) => sum + (r?.[`link${i}`]?.total ?? 0), 0),
+                effect: dependentEffect(rules.get(link.fieldName ?? link.destinationTable)),
             }))
             .filter((d) => d.count > 0);
-    }, [dependentRequest, dependents.data, schema]);
+    }, [dependentRequest, dependents.data, deleteRules.data, schema]);
 
     const isEditable = table.isEditable !== false;
 
@@ -655,13 +671,20 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                                     <p className="font-medium">Other rows link to {deleteCount === 1 ? 'this row' : 'these rows'}:</p>
                                     <ul className="list-disc pl-5">
                                         {dependentCounts.map((d) => (
-                                            <li key={d.label}>{d.count} {d.label}</li>
+                                            <li key={d.label} data-effect={d.effect}>
+                                                {d.count} {d.label}{d.effect === 'unknown' ? '' : ` ${dependentEffectText(d.effect)}`}
+                                            </li>
                                         ))}
                                     </ul>
-                                    <p className="text-muted-foreground">
-                                        The database&apos;s foreign keys decide what happens to them: they are deleted too
-                                        (ON DELETE CASCADE), unlinked (SET NULL), or the delete is refused.
-                                    </p>
+                                    {dependentCounts.some((d) => d.effect === 'refused') && (
+                                        <p className="font-medium text-destructive">Delete or reassign them first.</p>
+                                    )}
+                                    {dependentCounts.some((d) => d.effect === 'unknown') && (
+                                        <p className="text-muted-foreground">
+                                            The database&apos;s foreign keys decide what happens to them: they are deleted too
+                                            (ON DELETE CASCADE), unlinked (SET NULL), or the delete is refused.
+                                        </p>
+                                    )}
                                 </div>
                             )}
                             {dependents.isError && (

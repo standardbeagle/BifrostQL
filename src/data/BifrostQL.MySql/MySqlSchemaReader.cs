@@ -121,8 +121,13 @@ SELECT
     kcu.referenced_table_schema AS parent_schema,
     kcu.referenced_table_name   AS parent_table,
     kcu.referenced_column_name  AS parent_column,
-    kcu.ordinal_position
+    kcu.ordinal_position,
+    rc.delete_rule     AS delete_rule
 FROM information_schema.key_column_usage kcu
+LEFT JOIN information_schema.referential_constraints rc
+  ON rc.constraint_schema = kcu.constraint_schema
+ AND rc.constraint_name = kcu.constraint_name
+ AND rc.table_name = kcu.table_name
 WHERE kcu.table_schema = DATABASE()
   AND kcu.referenced_table_name IS NOT NULL
 ORDER BY kcu.table_schema, kcu.table_name, kcu.constraint_name, kcu.ordinal_position;
@@ -231,7 +236,7 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index;
         // SQL already orders by ordinal_position so columns line up across
         // the composite-key case.
         var rows = new List<(string ConstraintName, string ChildSchema, string ChildTable, string ChildCol,
-            string ParentSchema, string ParentTable, string ParentCol)>();
+            string ParentSchema, string ParentTable, string ParentCol, string? DeleteRule)>();
         while (await reader.ReadAsync())
         {
             rows.Add((
@@ -241,7 +246,8 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index;
                 (string)reader["child_column"],
                 (string)reader["parent_schema"],
                 (string)reader["parent_table"],
-                (string)reader["parent_column"]));
+                (string)reader["parent_column"],
+                reader["delete_rule"] as string));
         }
         return rows
             .GroupBy(r => (r.ChildSchema, r.ChildTable, r.ConstraintName))
@@ -254,6 +260,7 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index;
                 ParentTableSchema = g.First().ParentSchema,
                 ParentTableName = g.First().ParentTable,
                 ParentColumnNames = g.Select(r => r.ParentCol).ToArray(),
+                OnDelete = ForeignKeyDeleteRule.Normalize(g.First().DeleteRule),
             })
             .ToList();
     }

@@ -157,7 +157,8 @@ SELECT
     pns.nspname        AS parent_schema,
     parent.relname     AS parent_table,
     pa.attname         AS parent_column,
-    k.ord              AS ordinal_position
+    k.ord              AS ordinal_position,
+    c.confdeltype::text AS delete_rule
 FROM pg_constraint c
 JOIN pg_class constrained ON constrained.oid = c.conrelid
 JOIN pg_namespace cns ON cns.oid = constrained.relnamespace
@@ -296,7 +297,7 @@ ORDER BY ns.nspname, t.relname, ci.relname, k.ord;
     private static async Task<IReadOnlyList<DbForeignKey>> ReadForeignKeysAsync(DbDataReader reader)
     {
         var rows = new List<(string ConstraintName, string ChildSchema, string ChildTable, string ChildCol,
-            string ParentSchema, string ParentTable, string ParentCol)>();
+            string ParentSchema, string ParentTable, string ParentCol, string? DeleteRule)>();
         while (await reader.ReadAsync())
         {
             rows.Add((
@@ -306,7 +307,8 @@ ORDER BY ns.nspname, t.relname, ci.relname, k.ord;
                 (string)reader["child_column"],
                 (string)reader["parent_schema"],
                 (string)reader["parent_table"],
-                (string)reader["parent_column"]));
+                (string)reader["parent_column"],
+                reader["delete_rule"] as string));
         }
         return rows
             .GroupBy(r => (r.ChildSchema, r.ChildTable, r.ConstraintName))
@@ -319,6 +321,7 @@ ORDER BY ns.nspname, t.relname, ci.relname, k.ord;
                 ParentTableSchema = g.First().ParentSchema,
                 ParentTableName = g.First().ParentTable,
                 ParentColumnNames = g.Select(r => r.ParentCol).ToArray(),
+                OnDelete = ForeignKeyDeleteRule.Normalize(g.First().DeleteRule),
             })
             .ToList();
     }

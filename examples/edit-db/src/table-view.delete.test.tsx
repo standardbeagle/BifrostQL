@@ -85,6 +85,63 @@ describe('TableView delete confirm names what else the delete reaches', () => {
         expect(Object.values(variables as Record<string, unknown>)).toEqual([1]);
     });
 
+    // UI review R1-22: every link read "deleted too, unlinked, or refused" though
+    // the foreign key's ON DELETE rule decides one; the confirm now says which.
+    const withRules = (products: string | null, banners: string | null, bannerCount = 0) => {
+        fetcherQuery.mockReset();
+        fetcherQuery.mockImplementation(async (query: string) => {
+            if (query.includes('GetRowsByPk')) return { value: { data: [{ link0: { total: 6 }, link1: { total: bannerCount } }] } };
+            if (query.includes('DeleteRules')) return { _dbSchema: [{ multiJoins: [
+                { fieldName: 'products', onDelete: products },
+                { fieldName: 'banners', onDelete: banners },
+            ] }] };
+            return {};
+        });
+    };
+    const openConfirm = async () => {
+        renderView();
+        fireEvent.click(screen.getByRole('button', { name: 'delete row' }));
+        const dialog = await screen.findByRole('dialog');
+        return within(dialog).findByTestId('delete-dependents');
+    };
+
+    it('says the linked rows will be deleted when the key cascades', async () => {
+        withRules('CASCADE', null);
+        const dependents = await openConfirm();
+        await within(dependents).findByText('6 products will be deleted too');
+        expect(dependents).not.toHaveTextContent(/ON DELETE CASCADE/);
+        const [, variables] = fetcherQuery.mock.calls.find(([q]) => String(q).includes('DeleteRules'))!;
+        expect(variables).toEqual({ table: 'categories' });
+    });
+
+    it('says the linked rows will be unlinked when the key sets null', async () => {
+        withRules('SET NULL', null);
+        const dependents = await openConfirm();
+        await within(dependents).findByText('6 products will be unlinked (their link set to empty)');
+    });
+
+    it('says the database will refuse the delete when the key restricts', async () => {
+        withRules('NO ACTION', 'CASCADE', 2);
+        const dependents = await openConfirm();
+        await within(dependents).findByText('6 products still link to it, so the database will refuse this delete');
+        expect(dependents).toHaveTextContent('2 banners will be deleted too');
+        expect(dependents).toHaveTextContent('Delete or reassign them first.');
+        expect(dependents).not.toHaveTextContent(/ON DELETE CASCADE/);
+    });
+
+    it('keeps the neutral sentence when the server does not report the rule', async () => {
+        fetcherQuery.mockReset();
+        fetcherQuery.mockImplementation(async (query: string) => {
+            if (query.includes('GetRowsByPk')) return { value: { data: [{ link0: { total: 6 }, link1: { total: 0 } }] } };
+            if (query.includes('DeleteRules')) throw new Error('Cannot query field "onDelete" on type "dbJoinSchema".');
+            return {};
+        });
+        const dependents = await openConfirm();
+        expect(dependents).toHaveTextContent('6 products');
+        expect(dependents).toHaveTextContent(/ON DELETE CASCADE/);
+        expect(dependents).not.toHaveTextContent('will be');
+    });
+
     it('lists nothing when no row links to it', async () => {
         fetcherQuery.mockReset();
         fetcherQuery.mockResolvedValue({ value: { data: [{ link0: { total: 0 }, link1: { total: 0 } }] } });

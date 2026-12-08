@@ -119,6 +119,7 @@ Used for both `multiJoins` and `singleJoins` on `dbTableSchema`:
 | `destinationTable` | `String!` | GraphQL name of the target table. |
 | `destinationColumnNames` | `[String!]!` | GraphQL names of the destination table's key columns participating in the join. |
 | `relationshipKind` | `String!` | How the link was established: `"foreign-key"`, `"name-based"`, or `"polymorphic"`. |
+| `onDelete` | `String` | The database foreign key's ON DELETE rule: `"CASCADE"`, `"SET NULL"`, `"SET DEFAULT"`, `"RESTRICT"` or `"NO ACTION"`, the same spelling on every engine. `null` for a name-based or polymorphic link, a key declared in metadata, or when the database did not report it. |
 | `metadata` | `[dbMetadataSchema!]!` | Always an empty list: a join carries no metadata pairs. |
 | `isPolymorphic` | `Boolean` | `true` when the link carries a polymorphic discriminator predicate, `false` otherwise. |
 | `polymorphicTypeColumn` | `String` | GraphQL name of the discriminator column on polymorphic links; `null` otherwise. |

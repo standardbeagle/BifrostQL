@@ -255,9 +255,9 @@ public sealed class SqliteSchemaReader : ISchemaReader
     private static async Task CollectForeignKeysAsync(DbConnection connection, string tableName,
         Dictionary<ColumnRef, List<ColumnConstraintDto>> columnConstraints, List<DbForeignKey> foreignKeys)
     {
-        var fkRows = new List<(long id, string parentTable, string fromCol, string toCol)>();
+        var fkRows = new List<(long id, string parentTable, string fromCol, string toCol, string? onDelete)>();
         await using (var fkCmd = Command(connection,
-                         "SELECT id, seq, \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(@name) ORDER BY id, seq", tableName))
+                         "SELECT id, seq, \"table\", \"from\", \"to\", on_delete FROM pragma_foreign_key_list(@name) ORDER BY id, seq", tableName))
         await using (var fkReader = await fkCmd.ExecuteReaderAsync())
         {
             while (await fkReader.ReadAsync())
@@ -266,7 +266,7 @@ public sealed class SqliteSchemaReader : ISchemaReader
                 var fkId = (long)fkReader["id"];
                 var colRef = new ColumnRef("main", "main", tableName, columnName);
                 ConstraintsFor(columnConstraints, colRef).Add(Constraint(tableName, columnName, $"FK_{tableName}_{fkId}", "FOREIGN KEY"));
-                fkRows.Add((fkId, (string)fkReader["table"], columnName, (string)fkReader["to"]));
+                fkRows.Add((fkId, (string)fkReader["table"], columnName, (string)fkReader["to"], fkReader["on_delete"] as string));
             }
         }
 
@@ -282,6 +282,7 @@ public sealed class SqliteSchemaReader : ISchemaReader
                 ParentTableSchema = "main",
                 ParentTableName = ordered[0].parentTable,
                 ParentColumnNames = ordered.Select(r => r.toCol).ToArray(),
+                OnDelete = ForeignKeyDeleteRule.Normalize(ordered[0].onDelete),
             });
         }
     }

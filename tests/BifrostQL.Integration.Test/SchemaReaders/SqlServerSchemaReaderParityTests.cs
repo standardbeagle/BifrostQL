@@ -69,7 +69,7 @@ public sealed class SqlServerSchemaReaderParityTests
                 $"{t.TableSchema}.{t.DbName} {((DbTable)t).TableType} gql={t.GraphQlName} cols=[{string.Join(", ", t.Columns.Select(Column))}]")
             .ToList(),
         data.ForeignKeys.Select(f =>
-                $"{f.ConstraintName}: {f.ChildTableSchema}.{f.ChildTableName}({string.Join(",", f.ChildColumnNames)}) -> {f.ParentTableSchema}.{f.ParentTableName}({string.Join(",", f.ParentColumnNames)})")
+                $"{f.ConstraintName}: {f.ChildTableSchema}.{f.ChildTableName}({string.Join(",", f.ChildColumnNames)}) -> {f.ParentTableSchema}.{f.ParentTableName}({string.Join(",", f.ParentColumnNames)}) on delete {f.OnDelete}")
             .ToList(),
         data.Indexes.Select(i =>
                 $"{i.TableSchema}.{i.TableName}.{i.Name} unique={i.IsUnique} clustered={i.IsClustered} pk={i.IsPrimaryKey} ({string.Join(",", i.ColumnNames)})")
@@ -195,7 +195,9 @@ SELECT
     SCHEMA_NAME(rt.schema_id)     AS parent_schema,
     OBJECT_NAME(fkc.referenced_object_id) AS parent_table,
     pc.name                       AS parent_column,
-    fkc.constraint_column_id      AS ordinal_position
+    fkc.constraint_column_id      AS ordinal_position,
+    -- Added with the ON DELETE rule (UI review R1-22): the shared parsing reads it.
+    fk.delete_referential_action_desc AS delete_rule
 FROM sys.foreign_keys fk
 INNER JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
 INNER JOIN sys.columns cc ON cc.object_id = fkc.parent_object_id     AND cc.column_id = fkc.parent_column_id

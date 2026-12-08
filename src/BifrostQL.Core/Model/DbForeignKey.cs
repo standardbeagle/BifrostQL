@@ -27,6 +27,14 @@ namespace BifrostQL.Core.Model
         /// <summary>Column names in the child table, ordered to match <see cref="ParentColumnNames"/>.</summary>
         public IReadOnlyList<string> ChildColumnNames { get; init; } = null!;
 
+        /// <summary>
+        /// What the database does to the child rows when a parent row is deleted:
+        /// <c>CASCADE</c>, <c>SET NULL</c>, <c>SET DEFAULT</c>, <c>RESTRICT</c> or <c>NO ACTION</c>
+        /// (<see cref="ForeignKeyDeleteRule.Normalize"/>), or null when the reader could not tell
+        /// (a synthetic key from metadata).
+        /// </summary>
+        public string? OnDelete { get; init; }
+
         /// <summary>True when <see cref="ParentColumnNames"/> has more than one entry.</summary>
         public bool IsComposite => ParentColumnNames.Count > 1;
 

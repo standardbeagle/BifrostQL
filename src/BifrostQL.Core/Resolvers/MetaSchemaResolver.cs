@@ -230,6 +230,7 @@ namespace BifrostQL.Core.Resolvers
                                 // destinationTable remains the target table/type name.
                                 fieldName = j.ChildFieldName,
                                 relationshipKind = RelationshipKindValue(j.RelationshipKind),
+                                onDelete = j.OnDelete,
                                 sourceColumnNames = j.ParentIds.Select(p => p.GraphQlName).ToArray(),
                                 destinationTable = j.ChildTable.GraphQlName,
                                 destinationColumnNames = j.ChildIds.Select(c => c.GraphQlName).ToArray(),
@@ -255,6 +256,7 @@ namespace BifrostQL.Core.Resolvers
                                 // destinationTable remains the target table/type name.
                                 fieldName = j.ParentFieldName,
                                 relationshipKind = RelationshipKindValue(j.RelationshipKind),
+                                onDelete = j.OnDelete,
                                 sourceColumnNames = j.ChildIds.Select(c => c.GraphQlName).ToArray(),
                                 destinationTable = j.ParentTable.GraphQlName,
                                 destinationColumnNames = j.ParentIds.Select(p => p.GraphQlName).ToArray(),

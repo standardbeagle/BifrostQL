@@ -129,6 +129,34 @@ describe('TableView delete confirm names what else the delete reaches', () => {
         expect(dependents).not.toHaveTextContent(/ON DELETE CASCADE/);
     });
 
+    // R2-05: the confirm predicted the refusal and still offered "Delete row",
+    // which sent the doomed delete and stacked a second error.
+    it('does not offer a delete the database will refuse', async () => {
+        withRules('RESTRICT', null);
+        const dependents = await openConfirm();
+        await within(dependents).findByText('6 products still link to it, so the database will refuse this delete');
+        const dialog = screen.getByRole('dialog');
+        const confirm = within(dialog).getByRole('button', { name: 'Delete row' });
+        expect(confirm).toHaveAttribute('aria-disabled', 'true');
+        expect(confirm).toHaveAccessibleDescription('Delete or reassign them first.');
+        const sent = fetcherQuery.mock.calls.length;
+        fireEvent.click(confirm);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(fetcherQuery.mock.calls.slice(sent).some(([q]) => /delete/i.test(String(q)) && !String(q).includes('DeleteRules'))).toBe(false);
+        expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    });
+
+    it('offers the delete when every linked row cascades', async () => {
+        // Control: the same confirm with no restricting key sends the delete.
+        withRules('CASCADE', null);
+        const dependents = await openConfirm();
+        await within(dependents).findByText('6 products will be deleted too');
+        const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete row' });
+        expect(confirm).not.toHaveAttribute('aria-disabled');
+        fireEvent.click(confirm);
+        await vi.waitFor(() => expect(fetcherQuery.mock.calls.some(([q]) => /\(delete:|delete\w*\(/i.test(String(q)) && !String(q).includes('DeleteRules'))).toBe(true));
+    });
+
     it('keeps the neutral sentence when the server does not report the rule', async () => {
         fetcherQuery.mockReset();
         fetcherQuery.mockImplementation(async (query: string) => {

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useDataTable } from './hooks/useDataTable';
 import { useFilterChipSources } from './hooks/useFilterChipSources';
 import { useDeleteMutation } from './hooks/useDeleteMutation';
@@ -255,6 +255,9 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             }))
             .filter((d) => d.count > 0);
     }, [dependentRequest, dependents.data, deleteRules.data, schema]);
+
+    const deleteRefused = dependentCounts.some((d) => d.effect === 'refused');
+    const deleteRefusedId = useId();
 
     // What the caller's login may write here (`allowedActions`); each write gates its own controls.
     const access = useMemo(() => tableWriteAccess(table), [table]);
@@ -713,8 +716,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                                             </li>
                                         ))}
                                     </ul>
-                                    {dependentCounts.some((d) => d.effect === 'refused') && (
-                                        <p className="font-medium text-destructive">Delete or reassign them first.</p>
+                                    {deleteRefused && (
+                                        <p id={deleteRefusedId} className="font-medium text-destructive">Delete or reassign them first.</p>
                                     )}
                                     {dependentCounts.some((d) => d.effect === 'unknown') && (
                                         <p className="text-muted-foreground">
@@ -737,6 +740,10 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 confirmLabel={`Delete ${deleteCount === 1 ? 'row' : `${deleteCount} rows`}`}
                 variant="destructive"
                 isPending={deleteMutation.isPending}
+                // A foreign key that restricts, with rows still linked: the
+                // database will refuse, so the confirm does not offer it (R2-05).
+                blockedReasonId={deleteRefused ? deleteRefusedId : undefined}
+                cancelLabel={deleteRefused ? 'Close' : undefined}
                 onConfirm={handleConfirmDelete}
             />
             <ContentPanel

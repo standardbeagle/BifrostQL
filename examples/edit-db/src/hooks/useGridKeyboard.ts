@@ -22,10 +22,20 @@ import type React from 'react';
  * render and whenever rows are added or removed, so a control that mounts with
  * tabIndex 0 is pulled out of the Tab order. A control rendered with
  * tabindex -1 stays out of it even when its cell is entered.
+ *
+ * A windowed body (R2-20: a 1000-row page renders only the rows near the
+ * scroll box) works the same: rows are addressed by their place in the whole
+ * page (`data-row-index` on each body row, spacer rows marked
+ * `data-grid-spacer` are skipped), and a move to a row outside the window asks
+ * `revealRow` to render it, then focuses it once it is in the DOM.
  */
 
 const CONTROLS = 'a[href],button,input,select,textarea,[tabindex],[contenteditable="true"]';
 
+/**
+ * A cell's place in the whole grid: `row` counts header rows first, then body
+ * rows by their index in the page, whether or not they are rendered.
+ */
 interface Position { row: number; col: number }
 
 export interface GridKeyboard {
@@ -47,8 +57,35 @@ function cellOf(table: HTMLTableElement, el: EventTarget | null): HTMLTableCellE
     return cell instanceof HTMLTableCellElement && cell.closest('table') === table ? cell : null;
 }
 
+/** The table's rows that hold cells: spacer rows of a windowed body left out. */
+function gridRows(table: HTMLTableElement): HTMLTableRowElement[] {
+    return [...table.rows].filter((r) => !r.hasAttribute('data-grid-spacer'));
+}
+
+function headCount(table: HTMLTableElement): number {
+    return table.tHead ? table.tHead.rows.length : 0;
+}
+
+/** A rendered row's place in the whole grid ({@link Position}.row). */
+function logicalRow(table: HTMLTableElement, row: HTMLTableRowElement, rows = gridRows(table)): number {
+    const index = row.dataset.rowIndex;
+    return index !== undefined ? headCount(table) + Number(index) : rows.indexOf(row);
+}
+
+/** The rendered row at a place in the whole grid, or undefined when it is outside the window. */
+function rowAt(table: HTMLTableElement, logical: number): HTMLTableRowElement | undefined {
+    const rows = gridRows(table);
+    return rows.find((r) => logicalRow(table, r, rows) === logical);
+}
+
 function positionOf(cell: HTMLTableCellElement): Position {
-    return { row: (cell.parentElement as HTMLTableRowElement).rowIndex, col: cell.cellIndex };
+    const row = cell.parentElement as HTMLTableRowElement;
+    return { row: logicalRow(row.closest('table')!, row), col: cell.cellIndex };
+}
+
+function cellAt(row: HTMLTableRowElement | undefined, col: number): HTMLTableCellElement | undefined {
+    if (!row || row.cells.length === 0) return undefined;
+    return row.cells[Math.min(Math.max(col, 0), row.cells.length - 1)];
 }
 
 function controlsOf(cell: HTMLTableCellElement): HTMLElement[] {
@@ -64,13 +101,26 @@ function setTabIndex(el: HTMLElement, value: '0' | '-1') {
 export interface GridKeyboardOptions {
     /** Copy the focused cell (Ctrl+C / Cmd+C on a cell, not on a control inside it). */
     onCopy?: (cell: HTMLTableCellElement) => void;
+    /**
+     * A windowed body: the page's body row count (rendered or not), and how to
+     * bring a body row (0-based in the page) into the DOM. Without it every
+     * row is taken to be rendered.
+     */
+    rowCount?: number;
+    revealRow?: (index: number) => void;
 }
 
 /** @param containerRef an element that contains the grid's `<table role="grid">`. */
 export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null>, options: GridKeyboardOptions = {}): GridKeyboard {
     const onCopy = useRef(options.onCopy);
-    useLayoutEffect(() => { onCopy.current = options.onCopy; });
+    const windowing = useRef({ rowCount: options.rowCount, revealRow: options.revealRow });
+    useLayoutEffect(() => {
+        onCopy.current = options.onCopy;
+        windowing.current = { rowCount: options.rowCount, revealRow: options.revealRow };
+    });
     const position = useRef<Position | null>(null);
+    // A move to a row outside the window: focused once the row renders.
+    const pending = useRef<Position | null>(null);
     const entered = useRef(false);
     const observed = useRef<HTMLTableElement | null>(null);
     const observer = useRef<MutationObserver | null>(null);
@@ -81,13 +131,15 @@ export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null
     );
 
     const activeCell = useCallback((table: HTMLTableElement): HTMLTableCellElement | null => {
-        const rows = table.rows;
+        const rows = gridRows(table);
         if (rows.length === 0) return null;
-        const firstBody = table.tHead ? table.tHead.rows.length : 0;
-        const pos = position.current ?? { row: Math.min(firstBody, rows.length - 1), col: 0 };
-        const row = rows[Math.min(Math.max(pos.row, 0), rows.length - 1)];
-        if (row.cells.length === 0) return null;
-        return row.cells[Math.min(Math.max(pos.col, 0), row.cells.length - 1)];
+        const pos = position.current ?? { row: Math.min(headCount(table), rows.length - 1), col: 0 };
+        // The active row scrolled out of the window: the nearest rendered row
+        // below it (or the last) keeps the grid's one Tab stop.
+        const row = rows.find((r) => logicalRow(table, r, rows) === pos.row)
+            ?? rows.find((r) => logicalRow(table, r, rows) > pos.row && r.dataset.rowIndex !== undefined)
+            ?? rows[rows.length - 1];
+        return cellAt(row, pos.col) ?? null;
     }, []);
 
     const apply = useCallback(() => {
@@ -121,6 +173,15 @@ export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null
             }
         }
         apply();
+        // A row asked for outside the window has rendered: focus it.
+        const want = pending.current;
+        if (want && table) {
+            const cell = cellAt(rowAt(table, want.row), want.col);
+            if (cell) {
+                pending.current = null;
+                cell.focus();
+            }
+        }
     });
     useLayoutEffect(() => () => observer.current?.disconnect(), []);
 
@@ -158,10 +219,22 @@ export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null
         }
         if (e.altKey || e.metaKey) return;
         const { row, col } = positionOf(cell);
-        const rows = table.rows;
-        const at = (r: number, c: number) => {
-            const target = rows[Math.min(Math.max(r, 0), rows.length - 1)];
-            return target?.cells[Math.min(Math.max(c, 0), target.cells.length - 1)];
+        const rows = gridRows(table);
+        // The grid's last row: the page's last body row, rendered or not.
+        const { rowCount, revealRow } = windowing.current;
+        const last = Math.max(
+            logicalRow(table, rows[rows.length - 1], rows),
+            rowCount !== undefined ? headCount(table) + rowCount - 1 : 0,
+        );
+        const at = (r: number, c: number): HTMLTableCellElement | undefined => {
+            const target = Math.min(Math.max(r, 0), last);
+            const found = cellAt(rowAt(table, target), c);
+            if (!found && revealRow && target >= headCount(table)) {
+                // Outside the window: render it, and focus it when it lands.
+                pending.current = { row: target, col: c };
+                revealRow(target - headCount(table));
+            }
+            return found;
         };
         let next: HTMLTableCellElement | undefined;
         switch (e.key) {
@@ -170,11 +243,7 @@ export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null
             case 'ArrowDown': next = at(row + 1, col); break;
             case 'ArrowUp': next = at(row - 1, col); break;
             case 'Home': next = e.ctrlKey ? at(0, 0) : at(row, 0); break;
-            case 'End': {
-                const r = e.ctrlKey ? rows.length - 1 : row;
-                next = at(r, rows[r].cells.length - 1);
-                break;
-            }
+            case 'End': next = at(e.ctrlKey ? last : row, Number.MAX_SAFE_INTEGER); break;
             case 'Enter':
             case 'F2': {
                 if (e.key === 'F2' && cell.hasAttribute('data-inline-edit')) return;
@@ -192,6 +261,7 @@ export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null
         }
         e.preventDefault();
         e.stopPropagation();
+        if (next) pending.current = null;
         focusCell(next);
     }, [apply, focusCell]);
 

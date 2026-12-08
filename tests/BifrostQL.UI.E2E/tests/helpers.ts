@@ -29,9 +29,13 @@ export async function runQuickstart(page: Page, schemaDisplayName: string, dataS
   await expect(card).toBeVisible();
   await card.click();
 
-  const size = page.getByText(dataSize, { exact: false });
-  if (await size.isVisible({ timeout: 2_000 }).catch(() => false)) {
-    await size.click();
+  // A size other than the default must really be picked: isVisible() does not
+  // wait, so it read false before the size radios rendered and the run went
+  // ahead on the sample seed.
+  if (dataSize !== 'Sample') {
+    const size = page.getByRole('radio', { name: new RegExp(dataSize, 'i') });
+    await size.check();
+    await expect(size).toBeChecked();
   }
 
   await page.getByRole('button', { name: /launch|create|start/i }).first().click();
@@ -47,7 +51,8 @@ export function dataGrid(page: Page): Locator {
 
 /** Data rows of the grid (excludes the header row). */
 export function dataRows(page: Page): Locator {
-  return dataGrid(page).locator('tbody tr');
+  // A page over 100 rows renders a window of them; its spacer rows are not rows.
+  return dataGrid(page).locator('tbody tr:not([data-grid-spacer])');
 }
 
 /** A specific column cell within a data row. */

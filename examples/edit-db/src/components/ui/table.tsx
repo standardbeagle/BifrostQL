@@ -35,15 +35,17 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   )
 }
 
-function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
+// forwardRef: the data grid measures its body to window long pages (useRowWindow).
+const TableBody = React.forwardRef<HTMLTableSectionElement, React.ComponentProps<"tbody">>(function TableBody({ className, ...props }, ref) {
   return (
     <tbody
+      ref={ref}
       data-slot="table-body"
       className={cn("[&_tr:last-child]:border-0 [&_tr:nth-child(even)]:bg-muted/25", className)}
       {...props}
     />
   )
-}
+})
 
 function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   return (

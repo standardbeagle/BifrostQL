@@ -1,4 +1,4 @@
-import { memo, useId, type ReactNode, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { forwardRef, memo, useId, type ReactNode, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
     flexRender,
     useTable,
@@ -68,6 +68,8 @@ import {
 } from '@/hooks/useColumnVisibilityPersistence';
 import { useRowHoverActions } from '@/hooks/useRowHoverActions';
 import { useGridKeyboard } from '@/hooks/useGridKeyboard';
+import { useRowWindow } from '@/hooks/useRowWindow';
+import { TABLE_ROW_HEIGHT } from '@/components/ui/table';
 import { useGridNotice } from '@/hooks/useGridNotice';
 import { useGridCopy } from '@/hooks/useGridCopy';
 import type { RowCopyFormat } from '@/lib/grid-copy';
@@ -499,8 +501,23 @@ export function DataTable<TData extends RowData>({
         [table],
     );
     const { copyCell, copyRow } = useGridCopy({ rowOf, schemaColumnOf, announce, rowText: onCopyRow });
-    // One Tab stop for the whole grid; arrows move between cells. UI-053.
-    const grid = useGridKeyboard(scrollRef, { onCopy: copyCell });
+    // A long page renders only the rows near the scroll box (R2-20); spacer
+    // rows hold the height of the rest. The body's first element marks row 0.
+    const bodyRows = table.getRowModel().rows;
+    const bodyStartRef = useRef<HTMLTableSectionElement>(null);
+    const rowWindow = useRowWindow(bodyStartRef, loading ? 0 : bodyRows.length);
+    // One Tab stop for the whole grid; arrows move between cells, and reach
+    // rows outside the window. UI-053.
+    const grid = useGridKeyboard(scrollRef, {
+        onCopy: copyCell,
+        rowCount: rowWindow.windowed ? bodyRows.length : undefined,
+        revealRow: rowWindow.windowed ? rowWindow.revealRow : undefined,
+    });
+    // Rows announce their place in the whole result ("row 52 of 1,251"). A
+    // windowed page needs it even without a total: the DOM holds a slice.
+    const ariaRowCount = totalRows != null
+        ? totalRows + 1
+        : rowWindow.windowed ? (pageCount > 1 ? -1 : bodyRows.length + 1) : undefined;
     const pageSizes = useMemo(() => pageSizesUnderCeiling(PAGE_SIZE_OPTIONS, rowCeiling), [rowCeiling]);
 
     const selectedCount = Object.keys(rowSelection).length;
@@ -818,7 +835,7 @@ export function DataTable<TData extends RowData>({
                     aria-label={label}
                     data-print="grid"
                     style={{ tableLayout: 'fixed', width: table.getTotalSize() }}
-                    aria-rowcount={totalRows != null ? totalRows + 1 : undefined}
+                    aria-rowcount={ariaRowCount}
                 >
                     {/* Column widths live on <colgroup> under table-layout:fixed so
                         body cells don't each carry a width style — that keeps the
@@ -831,7 +848,7 @@ export function DataTable<TData extends RowData>({
                     </colgroup>
                     <TableHeader>
                         {table.getHeaderGroups().map((headerGroup) => (
-                            <TableRow key={headerGroup.id} aria-rowindex={totalRows != null ? 1 : undefined}>
+                            <TableRow key={headerGroup.id} aria-rowindex={ariaRowCount != null ? 1 : undefined}>
                                 {headerGroup.headers.map((header) => (
                                     <TableHead
                                         key={header.id}
@@ -868,25 +885,29 @@ export function DataTable<TData extends RowData>({
                             </TableRow>
                         ))}
                     </TableHeader>
-                    <TableBody>
+                    {rowWindow.windowed && rowWindow.window.start > 0 && (
+                        <GridSpacer ref={bodyStartRef} rows={rowWindow.window.start} colSpan={allColumns.length} />
+                    )}
+                    <TableBody ref={rowWindow.windowed && rowWindow.window.start > 0 ? undefined : bodyStartRef}>
                         {loading ? (
                             <TableRow>
                                 <TableCell colSpan={allColumns.length} className="h-24 text-center">
                                     Loading...
                                 </TableCell>
                             </TableRow>
-                        ) : table.getRowModel().rows.length === 0 ? (
+                        ) : bodyRows.length === 0 ? (
                             <TableRow>
                                 <TableCell colSpan={allColumns.length} className="h-24 text-center">
                                     No results.
                                 </TableCell>
                             </TableRow>
                         ) : (
-                            table.getRowModel().rows.map((row, i) => (
+                            bodyRows.slice(rowWindow.window.start, rowWindow.window.end).map((row, k) => (
                                 <DataTableRow
                                     key={row.id}
                                     row={row}
-                                    rowIndex={totalRows != null ? pageIndex * pageSize + i + 2 : undefined}
+                                    pageRow={rowWindow.window.start + k}
+                                    rowIndex={ariaRowCount != null ? pageIndex * pageSize + rowWindow.window.start + k + 2 : undefined}
                                     isSelected={selectedRowId != null && row.id === selectedRowId}
                                     checked={row.getIsSelected()}
                                     visibleKey={visibleColumnKey}
@@ -912,6 +933,9 @@ export function DataTable<TData extends RowData>({
                             ))
                         )}
                     </TableBody>
+                    {rowWindow.windowed && rowWindow.window.end < bodyRows.length && (
+                        <GridSpacer rows={bodyRows.length - rowWindow.window.end} colSpan={allColumns.length} />
+                    )}
                 </Table>
                 {hoveredRow && (onEditRow || onDeleteRow || onCopyRow) && (
                     <RowActions
@@ -1012,8 +1036,26 @@ export function DataTable<TData extends RowData>({
     );
 }
 
+/**
+ * The height of the rows a windowed grid body leaves out (R2-20), in a body
+ * of its own so the data rows' zebra stripes (nth-child) are not shifted, and
+ * hidden from assistive technology: aria-rowcount/aria-rowindex say where the
+ * rendered rows sit. The grid keyboard skips it (`data-grid-spacer`).
+ */
+const GridSpacer = forwardRef<HTMLTableSectionElement, { rows: number; colSpan: number }>(function GridSpacer({ rows, colSpan }, ref) {
+    return (
+        <tbody ref={ref} aria-hidden="true" data-grid-spacer="">
+            <tr data-grid-spacer="" style={{ height: rows * TABLE_ROW_HEIGHT }}>
+                <td colSpan={colSpan} style={{ padding: 0, border: 0 }} />
+            </tr>
+        </tbody>
+    );
+});
+
 interface DataTableRowProps<TData extends RowData> {
     row: Row<DataTableFeatures, TData>;
+    /** The row's index in the page (0-based), so the grid keyboard can address it when windowed. */
+    pageRow: number;
     /** 1-based aria-rowindex across all pages (the header row is 1). */
     rowIndex?: number;
     isSelected: boolean;
@@ -1055,6 +1097,7 @@ interface DataTableRowProps<TData extends RowData> {
  */
 function DataTableRowInner<TData extends RowData>({
     row,
+    pageRow,
     rowIndex,
     isSelected,
     checked,
@@ -1103,6 +1146,7 @@ function DataTableRowInner<TData extends RowData>({
         <TableRow
             ref={rowRef}
             data-row-id={row.id}
+            data-row-index={pageRow}
             aria-rowindex={rowIndex}
             aria-selected={onRowSelect ? isSelected || checked : undefined}
             data-state={isSelected || checked ? 'selected' : undefined}

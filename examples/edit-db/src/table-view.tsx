@@ -5,7 +5,9 @@ import { useDeltaMutation } from './hooks/useDeltaMutation';
 import { useTableMutation } from './hooks/useTableMutation';
 import { useToast } from './hooks/useToast';
 import { useRowCopyText } from './hooks/useRowCopyText';
-import { tableSegmentOf, useNavigationBlocker, useSearchParams } from './hooks/usePath';
+import { tableSegmentOf, useNavigate, useNavigationBlocker, useSearchParams } from './hooks/usePath';
+import { useGoToRecordShortcut } from './hooks/useGoToRecordShortcut';
+import { GoToRecordDialog } from './components/go-to-record-dialog';
 import { useReportUnsavedEdits } from './hooks/useUnsavedEdits';
 import { DataEditDialog } from './data-edit';
 import { DataTable } from './components/data-table';
@@ -43,6 +45,11 @@ interface TableViewParams {
     stackingEnabled?: boolean;
     /** Toggle stacking mode. When supplied, the grid renders the mode toggle. */
     onToggleStacking?: (next: boolean) => void;
+    /**
+     * Offer "Go to record" (toolbar button and Ctrl+G) on this grid. Only the
+     * page's main grid sets it, so one Ctrl+G opens one dialog.
+     */
+    goToRecord?: boolean;
 }
 
 type DeleteTarget =
@@ -87,7 +94,7 @@ interface PanelState {
 /** TableView's grid fits its page size to its height before the first read (UI-028). */
 const WAIT_FOR_PAGE_SIZE = { waitForPageSize: true } as const;
 
-export function TableView({ table, id, filterTable, filterColumn, selectedRowId, onRowSelect, onOpenColumn, stackingEnabled, onToggleStacking }: TableViewParams): JSX.Element {
+export function TableView({ table, id, filterTable, filterColumn, selectedRowId, onRowSelect, onOpenColumn, stackingEnabled, onToggleStacking, goToRecord = false }: TableViewParams): JSX.Element {
     const deleteMutation = useDeleteMutation(table);
 
     const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
@@ -567,6 +574,18 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
 
     const copyRowText = useRowCopyText(table);
 
+    // Go to record (N-04): a keyed table only; the found row opens in the
+    // by-key view (`/<table>/<key>`), the route a row link uses.
+    const canGoToRecord = goToRecord && (table.primaryKeys?.length ?? 0) > 0;
+    const [goToOpen, setGoToOpen] = useState(false);
+    const openGoTo = useCallback(() => setGoToOpen(true), []);
+    useGoToRecordShortcut(canGoToRecord, openGoTo);
+    const navigate = useNavigate();
+    const handleRecordFound = useCallback(
+        (pk: PkFilter) => navigate(`/${table.name}/${encodePkRoute(pk, table)}`),
+        [navigate, table],
+    );
+
     const queryClient = useQueryClient();
     const cacheScope = useEditorCacheScope();
     const handleRefresh = useCallback(
@@ -648,6 +667,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 onRefresh={handleRefresh}
                 onCopyRow={copyRowText}
                 rowCeiling={schema.maxQueryRows}
+                onGoToRecord={canGoToRecord ? openGoTo : undefined}
             />
             <ConfirmDialog
                 open={deleteTarget !== null}
@@ -721,6 +741,9 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                     pks={bulkEditPks}
                     onClose={() => setBulkEditPks(null)}
                 />
+            )}
+            {canGoToRecord && (
+                <GoToRecordDialog table={table} open={goToOpen} onOpenChange={setGoToOpen} onFound={handleRecordFound} />
             )}
             {editTarget !== null && (
                 <DataEditDialog

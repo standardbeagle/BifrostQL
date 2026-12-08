@@ -19,7 +19,8 @@ import {
 } from './lib/drill-stack';
 import { detailTabs } from './lib/m2m';
 import { usePanelSize } from './hooks/usePanelSize';
-import { decodeRouteParts } from './lib/row-id';
+import { decodeRouteParts, parsePkRoute } from './lib/row-id';
+import { describeRecordKey } from './lib/record-key';
 
 /**
  * The detail region's flex basis: the split height when expanded, the
@@ -52,6 +53,12 @@ function parentKeyText(id: string, parent: Table | undefined): string {
     } catch {
         return id;
     }
+}
+
+/** A by-key route as a person reads it: `Post Id 42`, or the raw id when it does not parse. */
+function recordKeyText(id: string, table: Table): string {
+    const pk = parsePkRoute(id, table);
+    return pk ? describeRecordKey(table, pk) : `#${id}`;
 }
 
 function getTable(data: Table[], tableName: string): Table | undefined {
@@ -189,6 +196,13 @@ export function DataPanel() {
             </span>
             <Link to={`/${table.name}`} className="text-primary underline underline-offset-2">Show all {table.label}</Link>
         </div>
+    ) : id ? (
+        // The by-key view (Go to record, a row link) shows one row: say which,
+        // with the way back to the whole table.
+        <div role="status" data-testid="record-scope" className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+            <span>{table.label} row {recordKeyText(id, table)}</span>
+            <Link to={`/${table.name}`} className="text-primary underline underline-offset-2">Show all {table.label}</Link>
+        </div>
     ) : null;
 
     const mainGrid = (
@@ -201,6 +215,7 @@ export function DataPanel() {
             onOpenColumn={drillHandler}
             stackingEnabled={stackingEnabled}
             onToggleStacking={handleToggleStacking}
+            goToRecord
         />
     );
 

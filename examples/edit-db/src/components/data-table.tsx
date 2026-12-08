@@ -43,6 +43,7 @@ import {
     ChevronsRight,
     Columns3,
     FilterX,
+    LocateFixed,
     PanelRight,
     RefreshCw,
     Rows3,
@@ -205,6 +206,8 @@ interface DataTableProps<TData extends RowData> {
      * offered; the ceiling is, marked as the server's limit.
      */
     rowCeiling?: number;
+    /** Opens "Go to record" (also Ctrl+G); renders the toolbar button when supplied. */
+    onGoToRecord?: () => void;
 }
 
 /** Page sizes offered, before the server's row ceiling trims them (G-08). */
@@ -298,6 +301,7 @@ export function DataTable<TData extends RowData>({
     onGroupingSumChange,
     onCopyRow,
     rowCeiling,
+    onGoToRecord,
 }: DataTableProps<TData>) {
     const {
         hoveredRow,
@@ -630,6 +634,18 @@ export function DataTable<TData extends RowData>({
                     )}
                 </div>
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                {onGoToRecord && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={onGoToRecord}
+                        aria-keyshortcuts="Control+G"
+                        title="Open a row by its key (Ctrl+G)"
+                    >
+                        <LocateFixed className="size-3.5" aria-hidden="true" />
+                        Go to record
+                    </Button>
+                )}
                 {onRefresh && (
                     <Button
                         variant="outline"

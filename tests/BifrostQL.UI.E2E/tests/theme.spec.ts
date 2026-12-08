@@ -121,6 +121,43 @@ test.describe('Theme', () => {
     expect(await page.evaluate(() => localStorage.getItem('bifrost-ui:theme'))).toBe('system');
   });
 
+  test('the switch is on every screen before connecting, and a choice made there carries into the editor', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/');
+    await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
+    const radio = (name: string) => switchGroup(page).getByRole('radio', { name, exact: true });
+
+    // Welcome: keyboard alone. The switch is the page's first Tab stop.
+    await page.locator('main').focus();
+    await page.keyboard.press('Tab');
+    await expect(radio('System')).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(radio('Dark')).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('ArrowLeft');
+    await expect(radio('Light')).toHaveAttribute('aria-checked', 'true');
+    await expect(html(page)).toHaveClass(themeClass('light'));
+
+    // Quick Start, provider select and the connection form show the same choice.
+    await page.getByText('Try it now').click();
+    await expect(page.getByRole('button', { name: /launch|create|start/i }).first()).toBeVisible();
+    await expect(radio('Light')).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('button', { name: /Back/ }).first().click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Select Database Provider' })).toBeVisible();
+    await expect(radio('Light')).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
+    await expect(page.getByRole('form')).toBeVisible();
+    await radio('Dark').click();
+    await expect(html(page)).toHaveClass(themeClass('dark'));
+
+    // Saved: a reload keeps it, and the editor's header switch shows it.
+    await page.reload();
+    await expect(html(page)).toHaveClass(themeClass('dark'));
+    await runQuickstart(page, 'Blog');
+    await expect(page.locator('.bifrost-header').getByRole('radio', { name: 'Dark', exact: true })).toHaveAttribute('aria-checked', 'true');
+    expect(await page.evaluate(() => localStorage.getItem('bifrost-ui:theme'))).toBe('dark');
+  });
+
   test('a report prints black on white from the light theme too', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await runQuickstart(page, 'Blog');

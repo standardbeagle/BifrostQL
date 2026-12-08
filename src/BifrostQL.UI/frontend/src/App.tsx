@@ -45,6 +45,7 @@ import { installNavigationGuard } from './lib/navigation-guard';
 import { useTransport } from './hooks/useTransport';
 import { useConnectionFlows } from './hooks/useConnectionFlows';
 import { useResolvedTheme } from './hooks/useTheme';
+import { ThemeSwitch } from './ThemeSwitch';
 import './connection/connection.css';
 import './app.css';
 
@@ -522,10 +523,19 @@ export default function App() {
     </div>
   );
 
+  // The theme switch on every screen before the editor (the editor's header
+  // has its own), so the theme can be chosen before connecting.
+  const themeBar = (
+    <div className="bifrost-preconnect-bar">
+      <ThemeSwitch />
+    </div>
+  );
+
   if (currentView === 'about') {
     return (
       <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
+        {themeBar}
         <AboutPanel onBack={handleBack} />
       </main>
     );
@@ -535,6 +545,7 @@ export default function App() {
     return (
       <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
+        {themeBar}
         <QuickStart
           onLaunch={handleQuickStartLaunch}
           onBack={handleBack}
@@ -549,6 +560,7 @@ export default function App() {
     return (
       <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
+        {themeBar}
         <ProviderSelect
           onProviderSelect={handleProviderSelect}
           onBack={handleBack}
@@ -561,6 +573,7 @@ export default function App() {
     return (
       <main className="bifrost-connection-container" tabIndex={-1}>
         {errorBanner}
+        {themeBar}
         <ConnectionForm
           provider={selectedProvider}
           onConnect={handleConnect}
@@ -720,6 +733,7 @@ export default function App() {
   return (
     <main className="bifrost-welcome-container" tabIndex={-1}>
       {errorBanner}
+      {themeBar}
       <WelcomePanel
         onConnectClick={() => { setErrorMessage(null); setCurrentView('provider-select'); }}
         onQuickStart={handleTryItNow}

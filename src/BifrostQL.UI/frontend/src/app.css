@@ -719,9 +719,23 @@
     animation: error-slide-in 300ms ease-out;
   }
 
-  .bifrost-connection-container > .bifrost-error-banner { margin: -2rem -2rem auto; }
+  .bifrost-connection-container > .bifrost-error-banner { margin: -2rem -2rem 0; }
   .bifrost-welcome-container > .bifrost-error-banner { margin-bottom: 0; }
-  .bifrost-connection-container:has(> .bifrost-error-banner)::after { content: ''; margin-top: auto; }
+
+  /* The theme switch's row on the screens before the editor (App.tsx themeBar):
+     right-aligned under the error banner, in the flow so the banner never
+     covers it. Its auto bottom margin, with the ::after below, keeps a centred
+     screen centred in the space under it. */
+  .bifrost-preconnect-bar {
+    align-self: stretch;
+    flex-shrink: 0;
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: auto;
+  }
+  .bifrost-connection-container > .bifrost-preconnect-bar { margin: -1.25rem -1.25rem auto; }
+  .bifrost-welcome-container > .bifrost-preconnect-bar { margin-bottom: 0; padding: 0.75rem 0.75rem 0; }
+  .bifrost-connection-container:has(> .bifrost-preconnect-bar)::after { content: ''; margin-top: auto; }
 
   @keyframes error-slide-in {
     from { transform: translateY(-100%); }

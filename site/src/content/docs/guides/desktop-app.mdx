@@ -151,7 +151,7 @@ The desktop app bundles a full BifrostQL server inside a native window:
 | GraphQL playground and editor | Built-in editor at `/graphiql` and the React table editor loaded from the app shell. |
 | SQLite files | `POST /api/sqlite/test` and `POST /api/sqlite/connect` check, open, and bind a file (loopback callers only). The host builds the connection string from the path and opens it read-write; a missing file is an error unless **Create new database at this path** is ticked. A reloaded SQLite session re-binds its file the same way. |
 | SQLite quickstarts | Create local demo databases through `POST /api/database/create-quickstart` and stream progress with Server-Sent Events. |
-| Light and dark themes | Header switch picks System (follows the OS), Light or Dark; the choice persists. See [Light and dark themes](#light-and-dark-themes). |
+| Light and dark themes | A switch in the header (and on the screens before connecting) picks System (follows the OS), Light or Dark; the choice persists. See [Light and dark themes](#light-and-dark-themes). |
 | Transport toggle | Header toggle switches the editor between HTTP and binary WebSocket (`/bifrost-ws`) transports. All editor GraphQL queries — schema, data grid, mutations, stats — route through the selected transport. |
 | Health and diagnostics | `GET /api/health` reports server status and connection state: the bound database's `database` name (never the connection string) and whether it is still the command-line one (`startupConnection`); `GET /api/diagnostics` adds host, engine, and runtime versions. |
 
@@ -176,7 +176,7 @@ In headless mode there is no `window.external` to talk to, so those panes are un
 
 ## Light and dark themes
 
-The app has a dark and a light theme. The **System / Light / Dark** switch in the editor header picks one:
+The app has a dark and a light theme. The **System / Light / Dark** switch picks one. It sits in the editor header and at the top right of the welcome, Quick Start, provider and connection screens, so the theme can be chosen before connecting:
 
 - **System** (the default) follows the operating system's light or dark setting and changes with it while the app is open.
 - **Light** or **Dark** keeps that theme whatever the OS says.

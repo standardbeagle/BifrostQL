@@ -269,6 +269,27 @@ describe('App window title', () => {
   });
 });
 
+// The theme could only be chosen in the editor header; every screen before it
+// carries the same switch (G-06 follow-up).
+describe('App theme switch before connecting', () => {
+  const themeSwitch = () => screen.getByRole('radiogroup', { name: 'Colour theme' });
+
+  it('is on the welcome, Quick Start, provider and connection screens', async () => {
+    render(<App />);
+    expect(themeSwitch()).toBeTruthy();
+    fireEvent.click(screen.getByTestId('try-it-card'));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /launch|create|start/i }).length).toBeGreaterThan(0));
+    expect(themeSwitch()).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /Back/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await screen.findByRole('heading', { name: 'Select Database Provider' });
+    expect(themeSwitch()).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /PostgreSQL/ })[0]);
+    await screen.findByRole('form');
+    expect(themeSwitch()).toBeTruthy();
+  });
+});
+
 // UI-064: no <main> on the start, connection and builder screens (axe
 // landmark-one-main on 15 screens), and the dashboards pane nested its own
 // main/aside. The shell gives every screen exactly one main, except the data

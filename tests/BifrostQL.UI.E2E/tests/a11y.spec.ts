@@ -73,6 +73,12 @@ for (const theme of ['dark', 'light'] as const) {
     });
 
     test.describe('before connecting', () => {
+      // Each screen before the editor carries the theme switch, so every scan
+      // here covers it too; this pins that it was on the page when scanned.
+      test.afterEach(async ({ page }) => {
+        await expect(page.getByRole('radiogroup', { name: 'Colour theme' })).toBeVisible();
+      });
+
       test('welcome', async ({ page }) => {
         await page.goto('/');
         await expect(page.getByText('Try it now')).toBeVisible({ timeout: 15_000 });
@@ -83,6 +89,7 @@ for (const theme of ['dark', 'light'] as const) {
         await page.goto('/');
         await page.getByRole('button', { name: 'Connect', exact: true }).click();
         await expect(page.getByRole('heading', { name: 'Select Database Provider' })).toBeVisible();
+        await expect(page.getByRole('radiogroup', { name: 'Colour theme' })).toBeVisible();
         await expectNoSeriousViolations(page, 'provider select');
         await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
         await expect(page.getByRole('form')).toBeVisible();

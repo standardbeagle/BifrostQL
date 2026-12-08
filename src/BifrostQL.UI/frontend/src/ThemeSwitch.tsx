@@ -10,7 +10,8 @@ const TITLES: Record<ThemePreference, string> = {
 };
 
 /**
- * The header's theme switch: System, Light or Dark. A radio group, so it is one
+ * The theme switch (System, Light or Dark), in the editor header and on every
+ * screen before connecting (App.tsx themeBar). A radio group, so it is one
  * Tab stop (on the checked option) and the arrow keys move and choose, the way
  * a native radio group works. The choice applies at once and persists.
  */

@@ -353,6 +353,27 @@ test.describe('Narrow window (375px)', () => {
     await expect(link).toBeVisible();
   });
 
+  test('narrowing the window with focus in the table list hands focus to the grid', async ({ page }) => {
+    // Desktop-UI film: the table was picked in the list, so focus sat on its
+    // link; narrowing hid the list, and focus fell to <body> with it. It goes
+    // to the grid region, never to the list's search box.
+    await runQuickstart(page, 'E-commerce');
+    const link = page.locator('a.plain-link[href="/customers"]').first();
+    await link.click();
+    await gridSettled(page);
+    await expect(link).toBeFocused();
+    await page.setViewportSize({ width: 700, height: 667 });
+    await expect(link).toBeHidden();
+    await expect(page.locator('#edit-db-main')).toBeFocused();
+
+    // Picking a table in the opened drawer closes it and does the same.
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+    const orders = page.locator('a.plain-link[href="/orders"]').first();
+    await orders.click();
+    await expect(orders).toBeHidden();
+    await expect(page.locator('#edit-db-main')).toBeFocused();
+  });
+
   test('the SQL history picker stays inside the window', async ({ page }) => {
     await narrow(page);
     await openPane(page, 'SQL');

@@ -1,4 +1,4 @@
-import { useState, useEffect, type CSSProperties } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react'
 import { TableList } from './table-list';
 import { DataPanel } from './data-panel';
 import { Route, Routes, usePath } from './hooks/usePath';
@@ -191,11 +191,31 @@ export function useSidebarDrawer(path: string): [boolean, (open: boolean) => voi
     return [sidebarOpen, setSidebarOpen];
 }
 
+/**
+ * When the drawer closes with focus inside it (a table picked there, or the
+ * window narrowed past `md` with focus on a table link or the search box),
+ * focus moves to the grid region. The closed drawer is `visibility: hidden`,
+ * so the browser dropped focus to <body> and the next Tab started at the top
+ * of the window (WCAG 2.4.3). A layout effect: it runs before the browser
+ * restyles the hidden drawer, while focus is still on the element inside it.
+ */
+export function useDrawerFocusHandoff(open: boolean, navRef: RefObject<HTMLElement | null>, mainId = 'edit-db-main'): void {
+    useLayoutEffect(() => {
+        if (open || !isNarrowWindow()) return;
+        const nav = navRef.current;
+        const active = nav?.ownerDocument.activeElement;
+        if (!nav || !active || !nav.contains(active)) return;
+        nav.ownerDocument.getElementById(mainId)?.focus({ preventScroll: true });
+    }, [open, navRef, mainId]);
+}
+
 function Layout() {
     const { skipLink = true } = useEditorConfig();
     const sidebar = usePanelSize({ key: 'sidebar-width', initial: 240, min: 150, max: 560, axis: 'x' });
     const path = usePath();
     const [sidebarOpen, setSidebarOpen] = useSidebarDrawer(path);
+    const navRef = useRef<HTMLElement>(null);
+    useDrawerFocusHandoff(sidebarOpen, navRef);
 
     return (
         <SchemaGate>
@@ -236,7 +256,7 @@ function Layout() {
                         </ErrorBoundary>
                     </div>
                 </div>
-                <nav aria-label="Tables" data-print="hide" className={`relative border-r border-border overflow-hidden min-h-0 ${SIDEBAR_DRAWER_CELL} ${sidebarNavVisibility(sidebarOpen)}`}>
+                <nav aria-label="Tables" data-print="hide" ref={navRef} className={`relative border-r border-border overflow-hidden min-h-0 ${SIDEBAR_DRAWER_CELL} ${sidebarNavVisibility(sidebarOpen)}`}>
                     <ErrorBoundary section="Table List">
                         <TableList />
                     </ErrorBoundary>

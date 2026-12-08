@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { initialSidebarOpen, isNarrowWindow, MAIN_CELL, SIDEBAR_DRAWER_CELL, SIDEBAR_GRID_COLUMNS, sidebarNavVisibility, useSidebarDrawer } from './main-frame';
+import { initialSidebarOpen, isNarrowWindow, MAIN_CELL, SIDEBAR_DRAWER_CELL, SIDEBAR_GRID_COLUMNS, sidebarNavVisibility, useDrawerFocusHandoff, useSidebarDrawer } from './main-frame';
 
 // jsdom has no layout, so this pins the mechanism: a closed sidebar must stay
 // in the grid (visibility), never leave it (display: none), or <main> moves
@@ -89,5 +89,40 @@ describe('useSidebarDrawer', () => {
     expect(result.current[0]).toBe(true);
     rerender({ path: '/customers' });
     expect(result.current[0]).toBe(false);
+  });
+});
+
+describe('useDrawerFocusHandoff', () => {
+  function page(focusInNav: boolean) {
+    document.body.innerHTML = '<nav><input aria-label="Search tables"><a href="/customers">Customers</a></nav><main id="edit-db-main" tabindex="-1"></main><button>Elsewhere</button>';
+    const nav = document.querySelector('nav')!;
+    (focusInNav ? nav.querySelector('a')! : document.querySelector('button')!).focus();
+    return { current: nav };
+  }
+  const narrow = (isNarrow: boolean) => vi.stubGlobal('matchMedia', () => ({ matches: !isNarrow }));
+  afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ''; });
+
+  it('moves focus from the closing drawer to the grid region on a narrow window', () => {
+    narrow(true);
+    const navRef = page(true);
+    const { rerender } = renderHook(({ open }) => useDrawerFocusHandoff(open, navRef), { initialProps: { open: true } });
+    expect(document.activeElement?.textContent).toBe('Customers');
+    rerender({ open: false });
+    expect(document.activeElement?.id).toBe('edit-db-main');
+  });
+
+  it('leaves focus outside the drawer, and a wide window\'s column, alone', () => {
+    narrow(true);
+    const outside = page(false);
+    const a = renderHook(({ open }) => useDrawerFocusHandoff(open, outside), { initialProps: { open: true } });
+    a.rerender({ open: false });
+    expect(document.activeElement?.textContent).toBe('Elsewhere');
+    a.unmount();
+
+    narrow(false);
+    const wide = page(true);
+    const b = renderHook(({ open }) => useDrawerFocusHandoff(open, wide), { initialProps: { open: true } });
+    b.rerender({ open: false });
+    expect(document.activeElement?.textContent).toBe('Customers');
   });
 });

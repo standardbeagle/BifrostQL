@@ -32,7 +32,7 @@ import {
   DEFAULT_PROFILES,
 } from './profiles/api-profiles';
 import type { ApiProfile } from './profiles/types';
-import { EditorHeader, SkipToContent, type EditorPane } from './EditorHeader';
+import { EditorHeader, SkipToContent, paneMainId, type EditorPane } from './EditorHeader';
 import { PaneDeck } from './PaneDeck';
 import { EDITOR_PANES } from './lib/editor-panes';
 import { focusScreen } from './lib/focus-screen';
@@ -596,7 +596,7 @@ export default function App() {
     pane === 'graphql' ? paneContent(pane) : (
       // A closed dialog whose opener is gone (a deleted report's Delete button)
       // returns focus here, not to <body> (edit-db's restoreFocus).
-      <main className="bifrost-pane" tabIndex={-1} data-dialog-focus-fallback>{paneContent(pane)}</main>
+      <main id={paneMainId(pane)} className="bifrost-pane" tabIndex={-1} data-dialog-focus-fallback>{paneContent(pane)}</main>
     );
   const paneContent = (pane: EditorPane) => {
     switch (pane) {
@@ -702,7 +702,7 @@ export default function App() {
         */}
         {flows.connectionState === 'connecting' ? (
           // A restored vault session is still being re-activated on the server.
-          <main className="bifrost-pane">
+          <main id={paneMainId(editorPane)} className="bifrost-pane" tabIndex={-1}>
             <div className="bifrost-editor-loading" role="status" style={{ padding: 24, opacity: 0.7 }}>
               Reconnecting to {connectionInfo?.name ?? 'the saved connection'}…
             </div>

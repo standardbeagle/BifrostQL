@@ -314,6 +314,27 @@ describe('App landmarks', () => {
       expect(screen.queryAllByRole('complementary')).toHaveLength(0);
     }
   });
+
+  // R2-21: the skip link's href was "#main", which named no element, so axe
+  // did not take it for a skip link and reported it as content outside every
+  // landmark on each editor screen. Its href names the visible pane's main.
+  it('the skip link names the visible pane\'s main by id and focuses it', async () => {
+    session.loadSession.mockReturnValue(CONNECTED);
+    installFetch();
+    render(<App />);
+    await waitFor(() => expect(editorMounts.uiPaths.length).toBeGreaterThan(0));
+    // The data editor's main is edit-db's own.
+    expect(screen.getByRole('link', { name: 'Skip to table data' }).getAttribute('href')).toBe('#edit-db-main');
+    for (const pane of ['Reports', 'Dashboards'] as const) {
+      fireEvent.click(screen.getByRole('button', { name: pane }));
+      const main = await screen.findByRole('main');
+      const skip = screen.getByRole('link', { name: 'Skip to main content' });
+      const id = skip.getAttribute('href')!.replace(/^#/, '');
+      expect(document.getElementById(id)).toBe(main);
+      fireEvent.click(skip);
+      expect(document.activeElement).toBe(main);
+    }
+  });
 });
 
 // R1-19: Retry on a failed saved-server connect cleared the message while it

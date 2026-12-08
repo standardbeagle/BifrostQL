@@ -124,20 +124,33 @@ export function EditorHeader({
 }
 
 /**
+ * The id of a pane's main landmark, the skip link's target. The Data pane's is
+ * edit-db's own `<main id="edit-db-main">`; App gives every other pane's
+ * `<main>` this id.
+ */
+export function paneMainId(pane: EditorPane): string {
+  return pane === 'graphql' ? 'edit-db-main' : `bifrost-pane-main-${pane}`;
+}
+
+/**
  * The editor view's skip link, rendered before the header so it is the page's
  * first Tab stop (it was the 13th, behind the profile picker, the transport
  * toggle, About, Disconnect and nine pane buttons). It focuses the visible
  * pane's main region: the data grid's on the Data pane. A click handler, not a
- * fragment link, so the editor's router never sees the hash.
+ * fragment navigation, so the editor's router never sees the hash; the href
+ * still names the target's id, which is what makes it a skip link to axe and
+ * assistive technology (R2-21: `#main` named no element, so axe reported the
+ * link as content outside every landmark on each editor screen).
  */
 export function SkipToContent({ pane }: { pane: EditorPane }) {
+  const target = paneMainId(pane);
   return (
     <a
-      href="#main"
+      href={`#${target}`}
       className="bifrost-skip-link"
       onClick={(event) => {
         event.preventDefault();
-        document.querySelector<HTMLElement>('.bifrost-pane-slot:not([hidden]) main')?.focus();
+        document.getElementById(target)?.focus();
       }}
     >
       {pane === 'graphql' ? 'Skip to table data' : 'Skip to main content'}

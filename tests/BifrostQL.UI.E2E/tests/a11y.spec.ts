@@ -18,7 +18,14 @@ const GATED = new Set(['serious', 'critical']);
  * landmark (edit-db's bar used to be a second <header>), and an h1 on every
  * screen (provider select, connection form and quick start had only h2s).
  */
-const GATED_RULES = new Set(['landmark-no-duplicate-banner', 'page-has-heading-one']);
+const GATED_RULES = new Set(['landmark-no-duplicate-banner', 'page-has-heading-one', 'region']);
+/**
+ * `region` (R2-21: the shell's skip link named `#main`, no element, so axe
+ * took it for stray content outside every landmark on each editor screen) is
+ * gated on every screen except those scanned with a menu or list open: Radix
+ * portals a menu's content to <body>, outside the landmarks, while it is open.
+ */
+const OPEN_POPUP = ['region'] as const;
 
 /**
  * Let entrance transitions finish first: axe samples colours, and a card caught
@@ -123,7 +130,7 @@ for (const theme of ['dark', 'light'] as const) {
         await expect(page.getByRole('listbox')).toBeVisible();
         // The open list is modal: the page behind it, the h1 included, is inert
         // and axe leaves inert content out, so the h1 rule can't apply here.
-        await expectNoSeriousViolations(page, 'group by open', ['page-has-heading-one']);
+        await expectNoSeriousViolations(page, 'group by open', ['page-has-heading-one', ...OPEN_POPUP]);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('listbox')).toHaveCount(0);
         // Closing gives the page back: nothing is left inert and focus is on the trigger.
@@ -147,7 +154,7 @@ for (const theme of ['dark', 'light'] as const) {
         await dataRows(page).first().hover();
         await page.getByRole('button', { name: 'Copy row' }).click();
         await expect(page.getByRole('menuitem', { name: 'Copy as SQL INSERT' })).toBeVisible();
-        await expectNoSeriousViolations(page, 'multi-sort, page jump error, row copy menu');
+        await expectNoSeriousViolations(page, 'multi-sort, page jump error, row copy menu', OPEN_POPUP);
         await page.keyboard.press('Escape');
       });
 
@@ -169,7 +176,7 @@ for (const theme of ['dark', 'light'] as const) {
         await openTable(page, 'posts');
         await page.getByRole('button', { name: /column actions/i }).first().click();
         await expect(page.getByRole('menu')).toBeVisible();
-        await expectNoSeriousViolations(page, 'column header menu');
+        await expectNoSeriousViolations(page, 'column header menu', OPEN_POPUP);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('menu')).toHaveCount(0);
       });
@@ -233,7 +240,10 @@ for (const theme of ['dark', 'light'] as const) {
         await page.setViewportSize({ width: 640, height: 900 });
         await expect(page.getByRole('button', { name: 'Clear filter' })).toBeVisible();
         await expect(page.getByTestId('table-access-notice')).toBeVisible();
-        await expectNoSeriousViolations(page, 'narrow grid toolbar');
+        // The clicks above leave column hover cards open (portalled popups like
+        // a menu; they stayed open on a runner after the pointer and focus left),
+        // so this screen leaves `region` ungated like the menu screens.
+        await expectNoSeriousViolations(page, 'narrow grid toolbar', OPEN_POPUP);
       });
 
       test('edit dialog', async ({ page }) => {

@@ -606,7 +606,7 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
 |---|---|---|
 | `groupBy={{ field, renderGroup? }}` | A full-width group row each time `field`'s value changes from the row before. `renderGroup(value, rows)` receives the group value and the run of rows it heads on this page; it defaults to the value. Rows are not reordered, so sort by the field (`defaultSort`) for one group per value. A dotted `field` must go through to-one relations only: a path through a to-many relation (`contacts.name`) has a list per row, not one value, and throws. | `groupRow` |
 | `selectable` | A checkbox column first, with a select-all checkbox for the page (indeterminate when only some rows are checked). The selection is `useBifrostTable`'s `selection`: it survives paging and sorting, and is cleared whenever a filter (column, compound or the controlled `filter`) or the search term changes, so a bulk action never reaches rows the current filter hides. `renderToolbar` receives `selectedRows` and `clearSelection` for bulk actions. | `selectCell` |
-| `rowActionsMenu` | Each row's `rowActions` in one dropdown instead of inline buttons. `true` labels the button "Actions"; `{ label }` changes it. The menu closes on a choice, on Escape and on a click outside. | `actionMenu`, `actionMenuItem` |
+| `rowActionsMenu` | Each row's `rowActions` in one dropdown instead of inline buttons. `true` labels the button "Actions"; `{ label }` changes it. It is a menu button: opening it moves focus to the first item, the arrow keys, Home and End move between items, and a choice or Escape closes it and returns focus to the button; a click outside closes it too. | `actionMenu`, `actionMenuItem` |
 | `defaultExpanded` | Every row's child rows open when the row first loads, fetched through `childQuery`. Implies `expandable`. A row the user collapses stays collapsed when the data refetches. | (existing expansion keys) |
 
 ```tsx
@@ -633,6 +633,20 @@ Both `useBifrostTable` and `BifrostTable` read the table's `_dbSchema` projectio
   )}
 />
 ```
+
+### Accessibility
+
+`BifrostTable` targets WCAG 2.2 AA. The table has a visually hidden caption and scrolls sideways inside its own focusable region rather than widening the page; a polite status region announces "Loading rows" and then the rows shown after each read; pagination is a `<nav>` landmark; only a sortable column carries `aria-sort`; every control is at least 24 x 24 px; and a clickable row or an editable cell answers Enter as well as the mouse. The default themes meet AA contrast in light and dark.
+
+Three optional props shape the text it gives assistive technology:
+
+| Prop | Default | Use |
+|---|---|---|
+| `tableLabel` | "`<table>` data table" | The caption, which also names the scroll region and the pagination landmark. Give each table on a page its own. |
+| `rowLabel(row)` | The first data column's text, else the row key | The row's name in its controls: "Select Alice", "Expand Alice", "Actions for Alice". |
+| `labels` | `DEFAULT_TABLE_LABELS` (English) | Any string from `TableLabels`, to reword or translate it, such as ``{ selectRow: (name) => `Choisir ${name}` }``. |
+
+A custom `editorComponent` receives `errorId` while its cell has a validation error: set it as the control's `aria-describedby`, with `aria-invalid`, so the error is announced with the field. A theme built with `createBifrostTheme` keeps text at 4.5:1 only if your tokens do; `inputBorderColor` is the border of text inputs, which needs 3:1 against the background.
 
 ### Expanded rows and child queries
 

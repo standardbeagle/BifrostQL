@@ -223,15 +223,20 @@ export function useTableA11y<T = Record<string, unknown>>({
 
   const getHeaderCellProps = useCallback(
     (colIndex: number, field?: string): AriaHeaderCellProps => {
-      let ariaSort: 'ascending' | 'descending' | 'none' = 'none';
+      // Only a sorted or sortable column says how it is sorted: a header the
+      // user cannot sort (a checkbox or actions column, a column not marked
+      // `sortable`) carries no aria-sort, not "none".
+      let ariaSort: 'ascending' | 'descending' | 'none' | undefined;
       if (field) {
         const s = sort.find((so) => so.field === field);
         if (s) ariaSort = s.direction === 'asc' ? 'ascending' : 'descending';
+        else if (columns.find((c) => c.field === field)?.sortable)
+          ariaSort = 'none';
       }
       return {
         role: 'columnheader' as const,
         'aria-colindex': colIndex + 1,
-        'aria-sort': ariaSort,
+        ...(ariaSort ? { 'aria-sort': ariaSort } : {}),
         tabIndex:
           focusedCell?.rowIndex === -1 && focusedCell?.colIndex === colIndex
             ? 0
@@ -240,7 +245,7 @@ export function useTableA11y<T = Record<string, unknown>>({
           registerCell(HEADER_ROW_INDEX, colIndex, element),
       };
     },
-    [sort, focusedCell, registerCell],
+    [sort, columns, focusedCell, registerCell],
   );
 
   const getLiveRegionProps = useCallback(

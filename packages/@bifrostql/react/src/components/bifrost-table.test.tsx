@@ -559,7 +559,9 @@ describe('BifrostTable', () => {
         expect(screen.getByText('Alice')).toBeInTheDocument();
       });
 
-      expect(screen.getAllByLabelText('unsorted').length).toBeGreaterThan(0);
+      expect(
+        document.querySelectorAll('[data-sort-direction="none"]').length,
+      ).toBeGreaterThan(0);
     });
 
     it('toggles sort on header click', async () => {
@@ -573,7 +575,9 @@ describe('BifrostTable', () => {
 
       fireEvent.click(screen.getByRole('button', { name: /^Name/ }));
 
-      expect(screen.getByLabelText('sorted ascending')).toBeInTheDocument();
+      expect(
+        screen.getByRole('columnheader', { name: /^Name/ }),
+      ).toHaveAttribute('aria-sort', 'ascending');
     });
 
     it('sets aria-sort on sortable columns', async () => {
@@ -1694,7 +1698,9 @@ describe('composable sub-components', () => {
           />
         </table>,
       );
-      expect(screen.getByLabelText('sorted ascending')).toBeInTheDocument();
+      expect(
+        document.querySelector('[data-sort-direction="asc"]'),
+      ).toBeInTheDocument();
     });
 
     it('calls onSort when sortable header is clicked', () => {

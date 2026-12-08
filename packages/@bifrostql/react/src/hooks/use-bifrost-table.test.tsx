@@ -8042,6 +8042,33 @@ describe('useBifrostTable', () => {
         expect(idProps['aria-sort']).toBe('none');
       });
 
+      it('omits aria-sort on a header that cannot be sorted', async () => {
+        globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+
+        const { result } = renderHook(
+          () =>
+            useBifrostTable({
+              table: 'users',
+              columns: [
+                { field: 'id', header: 'ID', sortable: true },
+                { field: 'notes', header: 'Notes' },
+              ],
+              urlSync: false,
+            }),
+          { wrapper: createWrapper() },
+        );
+
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        const { a11y } = result.current;
+        expect(a11y.getHeaderCellProps(0, 'id')['aria-sort']).toBe('none');
+        expect(a11y.getHeaderCellProps(1, 'notes')).not.toHaveProperty(
+          'aria-sort',
+        );
+        // A synthetic column (a checkbox, the actions) passes no field.
+        expect(a11y.getHeaderCellProps(2)).not.toHaveProperty('aria-sort');
+      });
+
       it('reflects descending sort', async () => {
         globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
 

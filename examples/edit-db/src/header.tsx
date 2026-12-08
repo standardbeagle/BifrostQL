@@ -115,7 +115,7 @@ export function Header() {
         }
         setSearchError(null);
         navigate(url);
-    }
+    };
     // Clear only the header filter param, preserving the current table/route and
     // any column filters (cf). The adjacent "Clear" button below goes home instead.
     const clearFilter = () => {
@@ -125,7 +125,7 @@ export function Header() {
         params.delete('filter');
         const qs = params.toString();
         navigate(qs ? `?${qs}` : '?');
-    }
+    };
     if (loading) return (
         <div className="flex items-center gap-2 p-2.5">
             <Loader2 className="size-4 animate-spin text-muted-foreground" />
@@ -318,5 +318,5 @@ export function Header() {
                 </div>
             )}
         </section>
-    )
+    );
 }

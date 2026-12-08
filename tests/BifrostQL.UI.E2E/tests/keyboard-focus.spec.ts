@@ -84,6 +84,34 @@ test.describe('Keyboard focus', () => {
     await expect.poll(() => page.evaluate(() => document.activeElement?.closest('nav')?.getAttribute('aria-label'))).toBe('Tables');
   });
 
+  // R2-22: Go to record, Refresh, Visualize, Export, Stacked, Group by and
+  // Columns were seven Tab stops: 13 Tabs from the quick search to the grid.
+  test('the grid toolbar is one Tab stop between quick search and the grid', async ({ page }) => {
+    await openTable(page, 'posts');
+    await page.getByRole('searchbox', { name: 'Search Title', exact: true }).focus();
+    const grid = dataGrid(page);
+    const toolbar = page.getByRole('toolbar', { name: 'Grid tools' });
+    let tabs = 0;
+    let toolbarStops = 0;
+    while (tabs < 30 && !(await grid.evaluate((t) => t.contains(document.activeElement)))) {
+      await page.keyboard.press('Tab');
+      tabs++;
+      if (await toolbar.count() && await toolbar.evaluate((t) => t.contains(document.activeElement))) toolbarStops++;
+    }
+    // Filter, Home, Add, the table search, the table list, the list's resize
+    // handle, the toolbar, then the grid (it was 14: each grid tool a stop).
+    expect(tabs).toBeLessThanOrEqual(8);
+    expect(toolbarStops).toBe(1);
+    // Arrows walk the toolbar; Shift+Tab from the grid comes back to where it was left.
+    await toolbar.getByRole('button', { name: 'Go to record' }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(toolbar.getByRole('button', { name: 'Refresh rows' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect.poll(() => grid.evaluate((t) => t.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    await expect(toolbar.getByRole('button', { name: 'Refresh rows' })).toBeFocused();
+  });
+
   // R1-17: the grid had no accessible name.
   test('the grid is named for its table', async ({ page }) => {
     await openTable(page, 'posts');

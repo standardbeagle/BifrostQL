@@ -69,6 +69,7 @@ import {
 import { useRowHoverActions } from '@/hooks/useRowHoverActions';
 import { useGridKeyboard } from '@/hooks/useGridKeyboard';
 import { useRowWindow } from '@/hooks/useRowWindow';
+import { useRovingToolbar } from '@/hooks/useRovingToolbar';
 import { TABLE_ROW_HEIGHT } from '@/components/ui/table';
 import { useGridNotice } from '@/hooks/useGridNotice';
 import { useGridCopy } from '@/hooks/useGridCopy';
@@ -519,6 +520,8 @@ export function DataTable<TData extends RowData>({
         ? totalRows + 1
         : rowWindow.windowed ? (pageCount > 1 ? -1 : bodyRows.length + 1) : undefined;
     const pageSizes = useMemo(() => pageSizesUnderCeiling(PAGE_SIZE_OPTIONS, rowCeiling), [rowCeiling]);
+    // The toolbar is one Tab stop; arrows move along it (R2-22).
+    const { ref: toolbarRef, toolbarProps } = useRovingToolbar<HTMLDivElement>();
 
     const selectedCount = Object.keys(rowSelection).length;
 
@@ -605,7 +608,14 @@ export function DataTable<TData extends RowData>({
             {/* Toolbar: both groups wrap, so a narrow viewport moves controls to a new
                 line instead of pushing them past the right edge (where they were clipped).
                 ml-auto keeps the right group right-aligned when it drops to its own line. */}
-            <div data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 px-2">
+            <div
+                ref={toolbarRef}
+                {...toolbarProps}
+                role="toolbar"
+                aria-label="Grid tools"
+                data-print="hide"
+                className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1 px-2"
+            >
                 <div className="flex flex-wrap items-center gap-2">
                     {accessNotice}
                     {/* Always mounted, so a screen reader announces what lands in it. */}

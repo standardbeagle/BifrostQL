@@ -83,6 +83,43 @@ describe('sqlLiteral', () => {
     );
   });
 
+  it.each([
+    ['0', true],
+    ['12', true],
+    ['12.', true],
+    ['12.5', true],
+    ['.5', true],
+    ['-.5', true],
+    ['-3', true],
+    ['1e5', true],
+    ['1.E-5', true],
+    ['.5e+10', true],
+    ['', false],
+    ['.', false],
+    ['-', false],
+    ['+1', false],
+    ['1..2', false],
+    ['1e', false],
+    ['e5', false],
+    ['1.2.3', false],
+    [' 1', false],
+    ['1 ', false],
+    ['0x10', false],
+    ['Infinity', false],
+    ['NaN', false],
+  ])('classifies %j as a number literal: %s', (text, bare) => {
+    expect(sqlLiteral(text, 'number', 'postgres')).toBe(
+      bare ? text : `'${text}'`,
+    );
+  });
+
+  it('classifies a long digit run that is not a number in linear time', () => {
+    const text = '0'.repeat(50_000) + 'x';
+    const start = performance.now();
+    expect(sqlLiteral(text, 'number', 'postgres')).toBe(`'${text}'`);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
   it('writes booleans the way each engine stores them', () => {
     expect(sqlLiteral(true, 'boolean', 'postgres')).toBe('TRUE');
     expect(sqlLiteral(false, 'boolean', 'sqlserver')).toBe('0');

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { parse } from 'graphql';
-import { buildReportCsv, formatReportTimestamp, reportBandSort, reportPageClass, ReportRunner, runReport } from './report-runner';
+import { buildReportCsv, formatReportTimestamp, reportBandSort, reportFileBase, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 import { toPaneTables } from '../lib/pane-schema';
 
@@ -245,6 +245,18 @@ describe('runReport', () => {
     // Without a limit the server answers only the first 100 groups.
     expect(totals).toMatch(/band0: ordersAggregate\(limit: \d+, groupBy: \[region\]\)/);
     expect(Number(/band0: ordersAggregate\(limit: (\d+)/.exec(totals)?.[1])).toBeGreaterThan(100);
+  });
+
+  it('names the CSV after the title, edge dashes trimmed, in linear time', () => {
+    expect(reportFileBase({ ...definition, pageHeader: { title: ' Q3 / Orders! ' } })).toBe('Q3-Orders');
+    expect(reportFileBase({ ...definition, pageHeader: { title: '***' } })).toBe('report');
+    expect(reportFileBase({ ...definition, pageHeader: undefined })).toBe(definition.source.table);
+    expect(reportFileBase({ ...definition, pageHeader: { title: '--x--' } })).toBe('x');
+    // An inner dash run that does not reach the end: `/-+$/` retried it from every dash.
+    const title = 'a' + '-'.repeat(50_000) + 'b';
+    const start = performance.now();
+    expect(reportFileBase({ ...definition, pageHeader: { title } })).toBe(title);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 
   it('offers a CSV download of the report from the runner', async () => {

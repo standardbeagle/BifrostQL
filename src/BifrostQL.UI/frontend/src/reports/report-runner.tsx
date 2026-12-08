@@ -286,8 +286,17 @@ export async function buildReportCsv(fetcher: GraphQLFetcher, definitionInput: R
   return (await exportReportCsv(fetcher, definitionInput, pageSize)).content;
 }
 
-const reportFileBase = (definition: ReportDefinition) =>
-  (definition.pageHeader?.title ?? definition.source.table).trim().replace(/[^0-9A-Za-z_-]+/g, '-').replace(/^-+|-+$/g, '') || 'report';
+/** The CSV download's file name, without `.csv`: the title (or table) with anything but `[0-9A-Za-z_-]` turned into `-`. */
+export function reportFileBase(definition: ReportDefinition): string {
+  const slug = (definition.pageHeader?.title ?? definition.source.table).trim().replace(/[^0-9A-Za-z_-]+/g, '-');
+  // Edge dashes trimmed by index: an unanchored `/-+$/` rescans every run of
+  // dashes to its end, quadratic on `---…-x` (CodeQL js/polynomial-redos).
+  let start = 0;
+  let end = slug.length;
+  while (start < end && slug.charCodeAt(start) === 45) start++;
+  while (end > start && slug.charCodeAt(end - 1) === 45) end--;
+  return slug.slice(start, end) || 'report';
+}
 
 export function ReportRunner({ definition, fetcher, now = new Date(), presentation = {} }: { definition: ReportDefinition; fetcher: GraphQLFetcher; now?: Date; presentation?: ReportPresentation }) {
   const foreign = presentation.table?.foreignLabels;

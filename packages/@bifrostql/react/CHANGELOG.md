@@ -453,6 +453,11 @@ the call-site update it requires.
 
 ### Fixed
 
+- **`sqlLiteral` classifies a long digit run in linear time.** Its number
+  check let a run of digits split between two quantifiers, so text such as
+  50,000 zeros followed by `x` in a number column backtracked quadratically
+  (over a second) in `sqlLiteral` and `rowToInsert`. The expression now matches
+  each run one way; the accepted number literals are unchanged.
 - **`formatCellForDisplay` formats ISO 8601 date-time text** (`2025-01-01T14:00:00`, with or without fraction and offset) as a locale date and short time, as edit-db's grid shows a date-time column. A bare date and other text are unchanged. Reports, pivots and dashboards in the desktop UI read timestamps through it.
 - **Long numeric text no longer stalls validation, export or number
   display.** `validateField` / `validateRow` on a numeric enum column,

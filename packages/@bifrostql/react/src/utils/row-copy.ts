@@ -95,7 +95,10 @@ export function quoteSqlIdentifier(
   }
 }
 
-const NUMERIC_LITERAL = /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+// Each digit run has one way to match: `\d+\.?\d*` let a run of digits split
+// between `\d+` and `\d*` in n ways, so a long digit run that fails at the
+// end (`000…0x`) backtracked quadratically.
+const NUMERIC_LITERAL = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function quoteString(text: string, dialect?: SqlDialectName): string {
   // MySQL reads a backslash in a string as an escape unless the server runs

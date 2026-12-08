@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.Json;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Utils;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
@@ -13,7 +14,8 @@ namespace BifrostQL.UI.NativeBridge
     /// the caller caused it, and where in the statement the database says it went wrong.
     ///
     /// <para><see cref="ClientCaused"/> is true when the database answered the statement with
-    /// an error (a syntax error, a missing table, a constraint) or the payload was malformed:
+    /// an error (a syntax error, a missing table, a constraint), BifrostQL refused the request
+    /// itself (a query-builder spec with no table), or the payload was malformed:
     /// the console's user typed it, so the HTTP bridge answers 400 and the log line is Debug.
     /// A database that could not be reached, a driver fault, or a bug in a handler stays a
     /// server fault (500, Error).</para>
@@ -60,6 +62,11 @@ namespace BifrostQL.UI.NativeBridge
                         return (true, null, null);
                     case DbException:
                         return (false, null, null);
+                    // BifrostQL's own refusal of the request (the query builder's "Query must
+                    // include at least one table.", an unknown column): nothing failed under it.
+                    // One that wraps a driver error is decided by that error, further down.
+                    case BifrostExecutionError when current.InnerException is null:
+                        return (true, null, null);
                     case ArgumentException or JsonException or FormatException:
                         return (true, null, null);
                 }

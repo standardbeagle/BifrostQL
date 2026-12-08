@@ -52,3 +52,5 @@ export { useRovingToolbar } from './hooks/useRovingToolbar';
 export type { RovingToolbar } from './hooks/useRovingToolbar';
 export { PromptDialog } from './components/prompt-dialog';
 export type { Table, Column } from './types/schema';
+export { resultCellFormatter } from './lib/format-value';
+export type { CellFormatter } from './lib/format-value';

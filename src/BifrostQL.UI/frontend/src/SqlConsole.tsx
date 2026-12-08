@@ -253,7 +253,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
       <div className="sql-console__toolbar">
         <button
           type="button"
-          className="sql-console__run"
+          className="bifrost-btn bifrost-btn--primary"
           onClick={() => void run()}
           disabled={!canRun}
         >

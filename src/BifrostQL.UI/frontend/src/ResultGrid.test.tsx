@@ -19,7 +19,11 @@ const exportUtil = vi.hoisted(() => ({
     ),
 }));
 
-vi.mock('@standardbeagle/edit-db', () => exportUtil);
+// The real cell formatter (the grid's), the export util stubbed.
+vi.mock('@standardbeagle/edit-db', async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    ...exportUtil,
+}));
 
 import { ResultGrid } from './ResultGrid';
 
@@ -100,6 +104,38 @@ describe('ResultGrid cells', () => {
         );
         const cells = screen.getAllByRole('cell').map((c) => c.textContent);
         expect(cells).toEqual(['1', '575.00', 'Ashgrove School', '8', '1,341.00', '1341']);
+    });
+});
+
+// R2-15: NULL printed as plain "NULL", the same as the string 'NULL'; dates
+// read "2025-01-01T07:00:00" and booleans "true"/"false", unlike the grid.
+describe('ResultGrid formats cells as the grid does', () => {
+    it('marks NULL apart from the text NULL, and formats datetimes and booleans', () => {
+        render(
+            <ResultGrid
+                columns={[{ name: 'note', type: 'nvarchar' }, { name: 'created_at', type: 'datetime2' }, { name: 'is_active', type: 'bit' }]}
+                rows={[[null, '2025-01-01T07:00:00', true], ['NULL', '2025-03-04T15:30:00', false]]}
+            />,
+        );
+        const [nullNote, created, active, textNull, , inactive] = screen.getAllByRole('cell');
+        // Both read NULL; only the database NULL is the grid's muted placeholder.
+        expect(nullNote.textContent).toBe('NULL');
+        expect(textNull.textContent).toBe('NULL');
+        expect(nullNote.querySelector('span.italic')).not.toBeNull();
+        expect(textNull.querySelector('span.italic')).toBeNull();
+        // The grid's date-time text, never the ISO instant.
+        const expected = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date('2025-01-01T07:00:00'));
+        expect(created.textContent).toBe(expected);
+        expect(created.textContent).not.toMatch(/T07:00/);
+        // A check and a cross (with the value as screen-reader text), not bare words.
+        expect(active.querySelector('svg')).not.toBeNull();
+        expect(inactive.querySelector('svg')).not.toBeNull();
+        expect(active.querySelector('.sr-only')?.textContent).toBe('true');
+    });
+
+    it('shows a JSON value as its JSON text', () => {
+        render(<ResultGrid columns={[{ name: 'doc', type: 'jsonb' }]} rows={[[{ a: 1 }]]} />);
+        expect(screen.getByRole('cell').textContent).toBe('{"a":1}');
     });
 });
 

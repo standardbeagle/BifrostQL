@@ -339,6 +339,43 @@ export function columnFormatter(column: Column, formatKey?: string): CellFormatt
     return formatter;
 }
 
+/** Driver type names of a true/false column, lower-cased. */
+const BOOLEAN_DB_TYPES: ReadonlySet<string> = new Set(['bit', 'bool', 'boolean']);
+const resultColumns = new Map<string, Column>();
+
+/**
+ * The cell formatter for one column of a raw SQL result (the desktop SQL
+ * console, the query builder's Run output), where all that is known of the
+ * column is the driver's type name: the grid's own formatter for a column of
+ * that database type. NULL shows the grid's muted NULL (it printed the same
+ * plain "NULL" as the string 'NULL'), a datetime reads "Jan 1, 2025, 7:00 AM"
+ * (not "2025-01-01T07:00:00"), a boolean is the grid's check or cross, money
+ * and decimal drop their scale padding, and a JSON value is its JSON text
+ * (R2-15).
+ */
+export function resultCellFormatter(dbType: string | undefined): CellFormatter {
+    const key = (dbType ?? '').trim();
+    let column = resultColumns.get(key);
+    if (!column) {
+        column = {
+            name: '', dbName: '', graphQlName: '', label: '',
+            paramType: BOOLEAN_DB_TYPES.has(key.toLowerCase()) ? 'Boolean' : '',
+            dbType: key,
+            isPrimaryKey: false, isIdentity: false, isNullable: true, isReadOnly: false,
+            metadata: {},
+        };
+        resultColumns.set(key, column);
+    }
+    const format = columnFormatter(column);
+    const isBoolean = column.paramType === 'Boolean';
+    return (value) => {
+        if (value !== null && typeof value === 'object') return JSON.stringify(value);
+        // SQLite has no boolean storage: a BOOLEAN column's driver value is 0 or 1.
+        if (isBoolean && (value === 0 || value === 1)) return format(value === 1);
+        return format(value);
+    };
+}
+
 /**
  * Format a scalar value for display, given its column. Returns a muted
  * placeholder for null/empty, the enum label for a labelled enum value (with

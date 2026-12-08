@@ -827,6 +827,13 @@
     min-height: 140px;
     overflow: hidden;
   }
+  /* react-codemirror's wrapper sat at its content's height, so the editor's
+     100% resolved to one line: the border wrapped line 1 and the rest of the
+     box was an empty band above Run (R2-15). The wrapper fills the box, so the
+     bordered editor is the whole resizable area. */
+  .sql-console__editor > * {
+    height: 100%;
+  }
 
   /* Wraps, and the history picker shrinks: at 375px the select (as wide as
      its longest statement) ran 38px past the window (R1-14). */
@@ -837,24 +844,8 @@
     gap: 8px 12px;
   }
 
-  .sql-console__run {
-    background: var(--accent-action-fill);
-    color: var(--text-on-fill);
-    border: none;
-    border-radius: 6px;
-    padding: 6px 14px;
-    cursor: pointer;
-    font: inherit;
-  }
-
-  .sql-console__run:hover:not(:disabled) {
-    background: var(--accent-action-fill-hover);
-  }
-
-  .sql-console__run:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
+  /* Run is the shared primary pane button (.bifrost-btn--primary): its own
+     rules left it at the inherited 16px beside 13px controls (R2-14/R2-15). */
 
   .sql-console__hint {
     font-size: 12px;

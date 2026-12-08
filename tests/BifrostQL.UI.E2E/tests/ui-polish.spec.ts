@@ -14,6 +14,26 @@ const box = async (locator: Locator): Promise<Box> => {
 };
 const overlaps = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
 
+test.describe('SQL console layout (E-commerce)', () => {
+  // R2-15: the editor's border wrapped only line 1, and an empty band of about
+  // 200 px sat between it and Run.
+  test('the bordered editor fills its box, with Run right under it', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await runQuickstart(page, 'E-commerce');
+    const button = page.getByRole('button', { name: 'SQL', exact: true });
+    await expect(button).toBeVisible({ timeout: 20_000 });
+    await button.click();
+    await expect(page.locator('.sql-console .cm-content')).toBeVisible({ timeout: 10_000 });
+    const slot = await box(page.locator('.sql-console__editor'));
+    const editor = await box(page.locator('.sql-console .cm-editor'));
+    const run = await box(page.getByRole('button', { name: /^Run/ }));
+    // Control: the editor's box is several lines tall.
+    expect(slot.bottom - slot.top).toBeGreaterThan(120);
+    expect(editor.bottom - editor.top, 'bordered editor height').toBeGreaterThanOrEqual(slot.bottom - slot.top - 1);
+    expect(run.top - editor.bottom, 'gap above Run').toBeLessThan(40);
+  });
+});
+
 test.describe('Grid polish (E-commerce customers)', () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

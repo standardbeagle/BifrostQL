@@ -10,9 +10,9 @@
  * There is no virtualization dependency in this package, so this is a
  * hand-rolled fixed-row-height window rather than e.g. @tanstack/react-virtual.
  */
-import { useRef, useState, useCallback, useLayoutEffect } from "react";
-import { exactNumericScale, formatNumberForDisplay } from "@bifrostql/react";
+import { useRef, useState, useCallback, useLayoutEffect, useMemo } from "react";
 import {
+  resultCellFormatter,
   buildCsv,
   buildJson,
   downloadTextFile,
@@ -105,13 +105,15 @@ export function ResultGrid({
   const bottomSpacerHeight = Math.max(0, totalHeight - lastVisible * ROW_HEIGHT_PX);
 
   const visibleRows = rows.slice(firstVisible, lastVisible);
+  // One formatter per column, from its driver type: the grid's formatting.
+  const formatters = useMemo(() => columns.map((col) => resultCellFormatter(col.type)), [columns]);
 
   return (
     <div style={styles.wrap}>
       <div style={styles.toolbar}>
         <button
           type="button"
-          style={styles.exportBtn}
+          className="bifrost-btn"
           onClick={() => handleExport("csv")}
           disabled={!hasRows}
         >
@@ -119,7 +121,7 @@ export function ResultGrid({
         </button>
         <button
           type="button"
-          style={styles.exportBtn}
+          className="bifrost-btn"
           onClick={() => handleExport("json")}
           disabled={!hasRows}
         >
@@ -158,12 +160,12 @@ export function ResultGrid({
             return (
               <tr key={r}>
                 {row.map((cell, c) => {
-                  const text = renderCell(cell, columns[c]?.type);
+                  const raw = rawText(cell);
                   // Long text is clipped to the cell with its full value in the
                   // tooltip; unclipped it ran the row past every other column.
                   return (
-                    <td key={c} style={styles.td} title={text.length > LONG_CELL_CHARS ? text : undefined}>
-                      {text}
+                    <td key={c} style={styles.td} title={raw.length > LONG_CELL_CHARS ? raw : undefined}>
+                      {(formatters[c] ?? resultCellFormatter(undefined))(cell)}
                     </td>
                   );
                 })}
@@ -182,31 +184,15 @@ export function ResultGrid({
   );
 }
 
-/**
- * A result cell's text. A `money` / `decimal` column (by the driver's type name)
- * reads as the editor grid shows it, through @bifrostql/react's one number
- * formatter (`575.00`, `1,341.00`); exports stay raw (they read `rows`).
- */
-export function renderCell(value: unknown, type?: string): string {
-  if (value === null || value === undefined) return "NULL";
-  if (typeof value === "object") return JSON.stringify(value);
-  const scale = exactNumericScale(type);
-  if (scale !== null) return formatNumberForDisplay(value, { scale }) ?? String(value);
-  return String(value);
+/** A cell's stored value as text: the long-cell tooltip and nothing else. */
+function rawText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
 const styles: Record<string, React.CSSProperties> = {
   wrap: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 },
-  toolbar: { display: "flex", gap: 6, justifyContent: "flex-end", padding: "4px 0" },
-  exportBtn: {
-    fontSize: 12,
-    padding: "3px 10px",
-    borderRadius: 4,
-    border: "1px solid var(--ui-border)",
-    background: "var(--void-surface, transparent)",
-    color: "var(--text-primary, inherit)",
-    cursor: "pointer",
-  },
+  toolbar: { display: "flex", gap: 6, justifyContent: "flex-end", padding: "0 0 6px" },
   gridWrap: { flex: 1, minHeight: 0, overflow: "auto", border: "1px solid var(--ui-border)", borderRadius: 6 },
   table: { borderCollapse: "collapse", width: "100%", fontSize: 13 },
   th: {
@@ -225,7 +211,8 @@ const styles: Record<string, React.CSSProperties> = {
     maxWidth: "32rem",
     overflow: "hidden",
     textOverflow: "ellipsis",
-    fontFamily: "var(--font-mono, monospace)",
+    // Values read as the grid's do (proportional, tabular figures), not a terminal.
+    fontVariantNumeric: "tabular-nums",
   },
   spacer: {
     padding: 0,

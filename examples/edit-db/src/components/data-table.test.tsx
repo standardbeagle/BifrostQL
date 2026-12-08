@@ -69,6 +69,7 @@ interface RenderOverrides {
     fetching?: boolean;
     totalRows?: number;
     pageCount?: number;
+    label?: string;
 }
 
 function renderDataTable(overrides: RenderOverrides = {}) {
@@ -84,6 +85,7 @@ function renderDataTable(overrides: RenderOverrides = {}) {
             primaryKeys={overrides.primaryKeys ?? ['student_id', 'course_id']}
             fetching={overrides.fetching}
             totalRows={overrides.totalRows}
+            label={overrides.label}
             onSortingChange={() => { /* noop */ }}
             onColumnFiltersChange={() => { /* noop */ }}
             onPageIndexChange={() => { /* noop */ }}
@@ -129,6 +131,15 @@ describe('DataTable composite primary key rendering', () => {
         expect(duplicateKeyWarnings).toEqual([]);
         expect(screen.getByTestId('grade-1-cs-101')).toBeInTheDocument();
         expect(screen.getByTestId('grade-1-cs-202')).toBeInTheDocument();
+    });
+});
+
+// R1-17: the grid had no accessible name, so a screen reader entered an
+// unnamed "grid" with nothing saying which table it holds.
+describe('DataTable accessible name', () => {
+    it('names the grid with the table label it is given', () => {
+        renderDataTable({ label: 'Enrollments' });
+        expect(screen.getByRole('grid', { name: 'Enrollments' })).toBeInTheDocument();
     });
 });
 

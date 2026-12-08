@@ -585,6 +585,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 columns={columns}
                 data={rows}
                 tableName={table.name}
+                label={table.label}
                 pageCount={pageCount}
                 pageIndex={pageIndex}
                 pageSize={pageSize}

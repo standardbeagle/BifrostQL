@@ -85,6 +85,11 @@ interface DataTableProps<TData extends RowData> {
     data: TData[];
     /** Table name for persisting column sizing to localStorage */
     tableName?: string;
+    /**
+     * The grid's accessible name (the table's display label): a screen reader
+     * announces "Customers, grid" on entry instead of an unnamed grid.
+     */
+    label?: string;
     /** Total number of pages */
     pageCount: number;
     /** Current page index (0-based) */
@@ -220,6 +225,7 @@ export function DataTable<TData extends RowData>({
     columns,
     data,
     tableName,
+    label,
     pageCount,
     pageIndex,
     pageSize,
@@ -713,6 +719,7 @@ export function DataTable<TData extends RowData>({
                     1,251" on a paged grid, not "row 2 of 51". UI-053. */}
                 <Table
                     {...grid.gridProps}
+                    aria-label={label}
                     style={{ tableLayout: 'fixed', width: table.getTotalSize() }}
                     aria-rowcount={totalRows != null ? totalRows + 1 : undefined}
                 >

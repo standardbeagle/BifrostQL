@@ -23,13 +23,71 @@ test.describe('Keyboard focus', () => {
     await expect.poll(() => activeSummary(page)).not.toBe('BODY');
   });
 
-  test('the skip link moves focus to the grid region', async ({ page }) => {
+  // R1-18: the skip link was the 13th Tab stop, behind the header's profile,
+  // transport, About, Disconnect and nine pane buttons.
+  test('the skip link is the first Tab stop and moves focus to the grid region', async ({ page }) => {
     await openTable(page, 'posts');
+    // Start Tab from the top of the page. blur() alone leaves Chromium's
+    // sequential-focus starting point where focus was, so the next Tab would
+    // continue from there; focusing a throwaway element at the start of <body>
+    // moves the starting point to the document's start.
+    await page.evaluate(() => {
+      const start = document.createElement('span');
+      start.tabIndex = -1;
+      start.id = 'tab-start';
+      document.body.prepend(start);
+      start.focus();
+    });
+    await page.keyboard.press('Tab');
+    await page.evaluate(() => document.getElementById('tab-start')?.remove());
     const skip = page.getByRole('link', { name: 'Skip to table data' });
-    await skip.focus();
+    await expect(skip).toBeFocused();
     await expect(skip).toBeVisible();
+    // One skip link: edit-db's own is off inside the desktop shell.
+    await expect(page.getByRole('link', { name: /^Skip to/ })).toHaveCount(1);
     await page.keyboard.press('Enter');
     await expect.poll(() => activeSummary(page)).toBe('main#edit-db-main[]');
+  });
+
+  test('on another pane the skip link goes to that pane', async ({ page }) => {
+    await page.getByRole('button', { name: 'Reports', exact: true }).click();
+    const skip = page.getByRole('link', { name: 'Skip to main content' });
+    await skip.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(() => {
+      const a = document.activeElement;
+      return a?.tagName === 'MAIN' && !a.closest('[hidden]') && !!a.closest('[data-pane="reports"]');
+    })).toBe(true);
+  });
+
+  // R1-18: every sidebar table was a link plus an "Actions for X" button, so
+  // quick search to the first grid cell took 27 Tabs on the Blog database.
+  test('the table list is one Tab stop between quick search and the grid', async ({ page }) => {
+    await openTable(page, 'posts');
+    await page.getByRole('searchbox', { name: 'Search Title', exact: true }).focus();
+    const grid = dataGrid(page);
+    let tabs = 0;
+    let listStops = 0;
+    while (tabs < 60 && !(await grid.evaluate((t) => t.contains(document.activeElement)))) {
+      await page.keyboard.press('Tab');
+      tabs++;
+      if (await page.evaluate(() => !!document.activeElement?.closest('nav[aria-label="Tables"] [data-rove-key], nav[aria-label="Tables"] [data-rove-actions]'))) listStops++;
+    }
+    expect(listStops).toBe(1);
+    expect(tabs).toBeLessThan(27);
+    // Arrows move through the list from its stop.
+    const nav = page.getByRole('navigation', { name: 'Tables' });
+    const current = nav.locator('a[aria-current="page"]');
+    await current.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(current).not.toBeFocused();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('nav')?.getAttribute('aria-label'))).toBe('Tables');
+  });
+
+  // R1-17: the grid had no accessible name.
+  test('the grid is named for its table', async ({ page }) => {
+    await openTable(page, 'posts');
+    await expect(page.getByRole('grid', { name: 'Posts' })).toBeVisible();
   });
 
   test('Escape from the edit dialog returns focus to the row', async ({ page }) => {

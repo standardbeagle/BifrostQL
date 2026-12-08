@@ -71,4 +71,40 @@ test.describe('Saved objects (E-commerce)', () => {
     await expect(chart.locator('.bifrost-chart-preview')).toBeVisible({ timeout: 20_000 });
     await expect(chart.getByRole('alert')).toHaveCount(0);
   });
+
+  // G-14 (judge claim: saved charts can't be deleted) and R1-24 (a second
+  // save under a taken name added a duplicate entry). Delete shows beside Save
+  // as soon as a chart is saved or opened; a taken name asks to replace.
+  test('a saved chart can be replaced by name and deleted', async ({ page }) => {
+    await openPane(page, 'Charts');
+    const chart = page.getByRole('region', { name: 'Chart panel' });
+    const draw = async () => {
+      await chart.getByLabel('Chart table').selectOption('orders');
+      await chart.getByLabel('Chart dimension').selectOption('status');
+      await expect(chart.locator('.bifrost-chart-preview')).toBeVisible({ timeout: 20_000 });
+      await chart.getByLabel('Chart name').fill('Orders by status');
+    };
+    const saved = chart.getByLabel('Open saved chart').locator('option', { hasText: 'Orders by status' });
+
+    await draw();
+    await chart.getByRole('button', { name: 'Save chart' }).click();
+    await expect(chart.getByText('Saved "Orders by status".')).toBeVisible();
+    await expect(chart.getByRole('button', { name: 'Delete chart' })).toBeVisible();
+    await expect(saved).toHaveCount(1);
+
+    await chart.getByRole('button', { name: 'New chart' }).click();
+    await expect(chart.getByRole('button', { name: 'Delete chart' })).toHaveCount(0);
+    await draw();
+    await chart.getByRole('button', { name: 'Save chart' }).click();
+    const replace = page.getByRole('dialog', { name: 'Replace "Orders by status"?' });
+    await replace.getByRole('button', { name: 'Replace' }).click();
+    await expect(replace).toHaveCount(0);
+    await expect(chart.getByText('Saved "Orders by status".')).toBeVisible();
+    await expect(saved).toHaveCount(1);
+
+    await chart.getByRole('button', { name: 'Delete chart' }).click();
+    await page.getByRole('dialog', { name: 'Delete chart?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(chart.getByText('Deleted "Orders by status".')).toBeVisible();
+    await expect(saved).toHaveCount(0);
+  });
 });

@@ -8,10 +8,10 @@ import { runQuickstart, openTable, dataRows, selectOption, gridSettled } from '.
  */
 
 async function applyFilter(page: Page, columnPattern: RegExp, value: string): Promise<void> {
-  // First combobox in the table-view header is the filter-column selector.
-  const columnSelect = page.locator('header [data-slot="select-trigger"]').first();
+  // First combobox in the table tools bar (a named region, not a <header>) is the filter-column selector.
+  const columnSelect = page.getByRole('region', { name: 'Table tools' }).locator('[data-slot="select-trigger"]').first();
   await selectOption(page, columnSelect, columnPattern);
-  await page.locator('header input[type="search"]').fill(value);
+  await page.getByRole('region', { name: 'Table tools' }).locator('input[type="search"]').fill(value);
   await page.getByRole('button', { name: /^filter$/i }).click();
   // The unfiltered rows stay on screen until the filtered read lands; counting them
   // made "narrows the result set" fail with before == after.

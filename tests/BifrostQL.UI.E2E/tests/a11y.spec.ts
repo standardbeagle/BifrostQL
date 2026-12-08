@@ -13,6 +13,12 @@ import { runQuickstart, openTable, dataRows, openEditRow, gridSettled } from './
  * without a per-component test.
  */
 const GATED = new Set(['serious', 'critical']);
+/**
+ * Moderate rules gated once fixed (R1-20), so they stay fixed: one banner
+ * landmark (edit-db's bar used to be a second <header>), and an h1 on every
+ * screen (provider select, connection form and quick start had only h2s).
+ */
+const GATED_RULES = new Set(['landmark-no-duplicate-banner', 'page-has-heading-one']);
 
 /**
  * Let entrance transitions finish first: axe samples colours, and a card caught
@@ -26,12 +32,14 @@ async function settleAnimations(page: Page): Promise<void> {
   });
 }
 
-async function expectNoSeriousViolations(page: Page, screen: string): Promise<void> {
+async function expectNoSeriousViolations(page: Page, screen: string, ungated: readonly string[] = []): Promise<void> {
   await settleAnimations(page);
   const result = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
     .analyze();
-  const gated = result.violations.filter((v) => GATED.has(v.impact ?? ''));
+  const gated = result.violations
+    .filter((v) => GATED.has(v.impact ?? '') || GATED_RULES.has(v.id))
+    .filter((v) => !ungated.includes(v.id));
   const lines = gated.flatMap((v) =>
     v.nodes.slice(0, 8).map((n) => `${screen}: ${v.id} [${v.impact}] ${n.target.join(' ')} :: ${n.failureSummary?.split('\n').slice(1, 2).join('').trim() ?? ''}`),
   );
@@ -89,6 +97,22 @@ test.describe('Accessibility (axe, serious and critical)', () => {
       await expectNoSeriousViolations(page, 'grid');
     });
 
+    // R1-16: Radix Select set aria-hidden on #root while its list was open and
+    // left the page's controls focusable (aria-hidden-focus, serious).
+    test('group by open', async ({ page }) => {
+      await openTable(page, 'posts');
+      await page.getByRole('combobox', { name: 'Group grid by column' }).click();
+      await expect(page.getByRole('listbox')).toBeVisible();
+      // The open list is modal: the page behind it, the h1 included, is inert
+      // and axe leaves inert content out, so the h1 rule can't apply here.
+      await expectNoSeriousViolations(page, 'group by open', ['page-has-heading-one']);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      // Closing gives the page back: nothing is left inert and focus is on the trigger.
+      await expect(page.locator('[inert]')).toHaveCount(0);
+      await expect(page.getByRole('combobox', { name: 'Group grid by column' })).toBeFocused();
+    });
+
     test('column header menu', async ({ page }) => {
       await openTable(page, 'posts');
       await page.getByRole('button', { name: /column actions|title/i }).first().click();
@@ -131,6 +155,21 @@ test.describe('Accessibility (axe, serious and critical)', () => {
       await page.getByRole('button', { name: /^Run/ }).click();
       await expect(page.getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
       await expectNoSeriousViolations(page, 'sql console');
+    });
+
+    // R1-20: React Flow's attribution link was #999 on a translucent grey.
+    // axe reports that pairing as incomplete (it can't resolve the backdrop),
+    // so the colours are pinned here.
+    test('ER diagram attribution is readable', async ({ page }) => {
+      await openPane(page, 'ER diagram');
+      const link = page.locator('.react-flow__attribution a');
+      await expect(link).toBeVisible({ timeout: 20_000 });
+      const { color, background } = await link.evaluate((a) => ({
+        color: getComputedStyle(a).color,
+        background: getComputedStyle(a.parentElement!).backgroundColor,
+      }));
+      expect(color).not.toBe('rgb(153, 153, 153)');
+      expect(background).toMatch(/^rgb\(/);
     });
 
     for (const pane of ['Query builder', 'Form builder', 'Reports', 'Charts', 'Pivot', 'Dashboards', 'ER diagram'] as const) {

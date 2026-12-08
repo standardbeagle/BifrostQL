@@ -46,5 +46,7 @@ export type {
 export { serializeColumnFilters, deserializeColumnFilters } from './lib/query-builder';
 export type { TableAction } from './lib/table-action';
 export { ConfirmDialog } from './components/confirm-dialog';
+export { useRovingToolbar } from './hooks/useRovingToolbar';
+export type { RovingToolbar } from './hooks/useRovingToolbar';
 export { PromptDialog } from './components/prompt-dialog';
 export type { Table, Column } from './types/schema';

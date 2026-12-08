@@ -318,5 +318,11 @@ describe('runReport', () => {
       expect(toolbar.contains(button)).toBe(true);
       expect(button.className).toContain('bifrost-btn');
     }
+    // R2-22 sibling: one Tab stop, arrows along it (APG toolbar).
+    const print = screen.getByRole('button', { name: 'Print' });
+    expect([...toolbar.querySelectorAll('button')].filter((b) => b.tabIndex === 0)).toEqual([print]);
+    print.focus();
+    fireEvent.keyDown(print, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Re-run report' }));
   });
 });

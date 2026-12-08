@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
+import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { formatCellForDisplay, formatNumberForDisplay } from '@bifrostql/react';
 import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
 
@@ -211,6 +211,8 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  // One Tab stop with arrows along it, as role="toolbar" promises (APG).
+  const { ref: toolbarRef, toolbarProps } = useRovingToolbar<HTMLDivElement>();
   // Bumped by Re-run: the report reads the current data again.
   const [reloadToken, setReloadToken] = useState(0);
   const exportCsv = async () => {
@@ -265,7 +267,7 @@ export function ReportRunner({ definition, fetcher, now = new Date() }: { defini
   const grand = definition.grandTotals ?? [];
   return <section className={['bifrost-report', reportPageClass(definition)].filter(Boolean).join(' ')}>
     <header className="bifrost-report__page-header"><ReportPageFields fields={definition.pageHeader} now={now} heading />
-      <div className="bifrost-pane-toolbar bifrost-report-actions" role="toolbar" aria-label="Report actions">
+      <div ref={toolbarRef} {...toolbarProps} className="bifrost-pane-toolbar bifrost-report-actions" role="toolbar" aria-label="Report actions">
         <button type="button" className="bifrost-btn" onClick={() => window.print()}>Print</button>
         <button type="button" className="bifrost-btn" aria-label="Re-run report" title="Re-run the report over the current data" onClick={() => { setData(null); setError(null); setReloadToken((token) => token + 1); }}>Re-run</button>
         <button type="button" className="bifrost-btn" disabled={exporting} onClick={() => void exportCsv()}>Export CSV</button>

@@ -143,6 +143,28 @@ describe('FormRunnerView — single PK', () => {
     expect(texts.map(([text]) => text).join(' ')).not.toMatch(/[⏮◀▶⏭⟳✕]/u);
   });
 
+  // R2-22 sibling: role="toolbar" promises one Tab stop with arrows along it;
+  // each of the record toolbar's controls was its own Tab stop.
+  it('makes the record toolbar one Tab stop that arrows walk', async () => {
+    const db = makeDb(usersTable, [{ id: 1, name: 'Ada', active: true }, { id: 2, name: 'Grace', active: false }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: usersTable, definition: usersDef, onClose: () => {} }), { wrapper });
+    const toolbar = await screen.findByRole('toolbar', { name: 'Record navigation' });
+    await waitFor(() => expect(within(toolbar).getByRole('button', { name: 'Next record' })).toBeEnabled());
+    const stops = [...toolbar.querySelectorAll<HTMLButtonElement>('button, input')].filter((el) => el.tabIndex === 0 && !el.disabled);
+    expect(stops).toHaveLength(1);
+    stops[0].focus();
+    fireEvent.keyDown(stops[0], { key: 'End' });
+    expect(within(toolbar).getByRole('button', { name: 'Close form' })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(within(toolbar).getByRole('button', { name: 'New record' })).toHaveFocus();
+    // The jump box keeps its arrows for the caret.
+    const jump = within(toolbar).getByRole('textbox', { name: 'Jump to key' });
+    jump.focus();
+    fireEvent.keyDown(jump, { key: 'ArrowLeft' });
+    expect(jump).toHaveFocus();
+  });
+
   it('navigates records and edits + saves a value that persists on re-query', async () => {
     const db = makeDb(usersTable, [
       { id: 1, name: 'Ada', active: true },

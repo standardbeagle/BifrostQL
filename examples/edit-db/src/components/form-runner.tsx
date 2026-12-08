@@ -53,6 +53,7 @@ import {
 import { nextIndex, canNavigate, positionLabel, keyPositionLabel, type NavDirection } from '../lib/form-runner-nav';
 import { FormSubformPanel } from './form-subform';
 import { ConfirmDialog } from './confirm-dialog';
+import { useRovingToolbar } from '../hooks/useRovingToolbar';
 import type { ChildFilterPlan } from '../lib/form-subform';
 
 const EMPTY_VALUES: Record<string, unknown> = {};
@@ -250,6 +251,9 @@ interface FormRunnerViewProps {
  * be exercised directly with a `Table` and a fetcher, without a schema fetch.
  */
 export function FormRunnerView({ table, definition: savedDefinition, fieldMetadata: savedMetadata, onClose, schema, initialValues = EMPTY_VALUES, hiddenFields = [], startInNewMode = false, initialPkRoute, scope }: FormRunnerViewProps) {
+  // The record toolbar is one Tab stop with arrows along it (APG toolbar), as
+  // its role promises; each of its ten controls was a Tab stop.
+  const { ref: toolbarRef, toolbarProps } = useRovingToolbar<HTMLDivElement>();
   const { definition, fieldMetadata } = useMemo(
     () => bindDefinitionToSchema(savedDefinition, table, schema, savedMetadata),
     [savedDefinition, table, schema, savedMetadata],
@@ -524,7 +528,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
 
   return (
     <div className={classes.root}>
-      <div className={classes.toolbar} role="toolbar" aria-label="Record navigation">
+      <div ref={toolbarRef} {...toolbarProps} className={classes.toolbar} role="toolbar" aria-label="Record navigation">
         <button type="button" className={classes.btn} onClick={() => navigate('first')} disabled={isNew || !canNavigate(navPosition, total, 'first')} aria-label="First record">« First</button>
         <button type="button" className={classes.btn} onClick={() => navigate('prev')} disabled={isNew || !canNavigate(navPosition, total, 'prev')} aria-label="Previous record">‹ Previous</button>
         <span className={classes.position} role="status" aria-label="Record position">{isNew ? 'New record' : positionText}</span>

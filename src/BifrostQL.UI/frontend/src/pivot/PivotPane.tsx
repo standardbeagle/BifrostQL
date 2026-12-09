@@ -3,8 +3,8 @@ import { downloadTextFile, exportAllRows, filenameFor, mimeFor, type GraphQLFetc
 import { parseQueryDefinition, type SavedQueryDefinition } from "../designer/saved-query";
 import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource } from "../lib/visual-filter";
-import { PANE_SCHEMA_QUERY, paneColumnLabel, toPaneTables, type PaneTable } from "../lib/pane-schema";
-import { buildPivotQuery, displayPivotColumn, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
+import { foreignKeyTitle, foreignLabelOf, PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneTable } from "../lib/pane-schema";
+import { buildPivotQuery, displayPivotColumn, NULL_PIVOT_LABEL, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
 import { formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
@@ -26,14 +26,44 @@ export function resolveSavedQueryPivotSource(saved: SavedQueryDefinition, tables
   return { table, filter, filterType };
 }
 
+/**
+ * The pivot's linked-row labels: every row key and the pivot column that is a
+ * foreign key with a label, looked up by the keys the matrix holds. Labels
+ * that cannot be read leave the keys showing.
+ */
+export async function labelPivotPayload(fetcher: GraphQLFetcher, payload: PivotPayload, table: Pick<PaneTable, "foreignLabels" | "columns"> | undefined): Promise<PivotPayload> {
+  const columns = [...payload.rowKeys, payload.pivotColumn].filter(Boolean);
+  if (!columns.some((column) => table?.foreignLabels[column]?.lookup)) return payload;
+  const pivotType = table?.columns.find((column) => column.graphQlName === payload.pivotColumn)?.dbType ?? "";
+  const labels = await resolveForeignLabels(fetcher, table, columns, (column) => column === payload.pivotColumn && !payload.rowKeys.includes(column)
+    ? payload.columns.filter((value) => value !== NULL_PIVOT_LABEL && value !== "").map((value) => pivotHeaderKey(value, pivotType))
+    : payload.rows.map((row) => row[column]));
+  return { ...payload, labels };
+}
+
+const SMALL_INTEGER = /^(tinyint|smallint|mediumint|int|integer|int2|int4|serial|smallserial)$/i;
+/**
+ * A pivot column header back as the key it was: the server sends each header
+ * as text, and an Int key column refuses "7" in a filter. BigInt and every
+ * other type accept the text.
+ */
+function pivotHeaderKey(header: string, dbType: string): unknown {
+  return SMALL_INTEGER.test(dbType.trim()) && /^-?\d+$/.test(header) ? Number(header) : header;
+}
+
+/** The text a pivot row-key cell shows: the linked row's label for a foreign key, else the formatted value. */
+function rowKeyText(result: PivotPayload, key: string, value: unknown): string {
+  return foreignLabelOf(result.labels, key, value) ?? formatCellForDisplay(value);
+}
+
 /** Export the displayed server matrix through edit-db's shared 3.3 serializer. */
-export async function buildPivotCsv(result: PivotPayload): Promise<string> {
-  const headers = [...result.rowKeys, ...result.columns.map(displayPivotColumn)];
+export async function buildPivotCsv(result: PivotPayload, label: (column: string) => string = (column) => column): Promise<string> {
+  const headers = [...result.rowKeys.map(label), ...result.columns.map((column) => displayPivotColumn(column, result.labels, result.pivotColumn))];
   const exported = await exportAllRows({
     headers, format: "csv",
     fetchPage: async (offset, limit) => ({
       total: result.rows.length,
-      rows: result.rows.slice(offset, offset + limit).map((row) => [...result.rowKeys.map((key) => row[key]), ...result.columns.map((column) => row.cells[column])]),
+      rows: result.rows.slice(offset, offset + limit).map((row) => [...result.rowKeys.map((key) => foreignLabelOf(result.labels, key, row[key]) ?? row[key]), ...result.columns.map((column) => row.cells[column])]),
     }),
   });
   return exported.content;
@@ -82,13 +112,14 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
       try {
         const { query, variables } = buildPivotQuery(active);
         setError(null);
-        void fetcher.query<Record<string, unknown>>(query, variables).then((data) => {
-          if (live) setResult(parsePivotPayload(data[`${active.source.table}Pivot`]));
+        // Labelled before it is shown, so the matrix never flashes customer ids.
+        void fetcher.query<Record<string, unknown>>(query, variables).then((data) => labelPivotPayload(fetcher, parsePivotPayload(data[`${active.source.table}Pivot`]), selected)).then((payload) => {
+          if (live) setResult(payload);
         }).catch((reason) => { if (live) setError(reason instanceof Error ? reason.message : String(reason)); });
       } catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)); }
     }, 250);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [fetcher, active, ready, reloadToken]);
+  }, [fetcher, active, ready, reloadToken, selected]);
 
   const update = (patch: Partial<PivotDefinition>) => setDefinition((current) => ({ ...current, ...patch }));
   const chooseTable = (table: string) => update({ source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "" });
@@ -117,7 +148,7 @@ export function PivotPane({ fetcher, initialDefinition, store = pivotStore }: { 
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const load = (id: string) => { const object = saved.find((item) => item.id === id); const parsed = object && openPivot(object); if (parsed) { setDefinition(parsed); setName(object.name); setActivePivot(object); setStatus(null); } };
-  const exportMatrix = async () => { if (!result) return; try { downloadTextFile(await buildPivotCsv(result), filenameFor("pivot", "csv"), mimeFor("csv")); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
+  const exportMatrix = async () => { if (!result) return; try { downloadTextFile(await buildPivotCsv(result, (column) => paneColumnLabel(selected, column)), filenameFor("pivot", "csv"), mimeFor("csv")); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const sourceKind = definition.source.kind;
   const visibleError = error ?? resolved.error;
   return <section className="bifrost-pivot-pane bifrost-controls" aria-label="Pivot panel">
@@ -152,5 +183,5 @@ function ValueWell({ fields, value, aggregate, onColumn, onAggregate }: { fields
 }
 
 export function PivotGrid({ result, measure = null, label = (column) => column }: { result: PivotPayload; measure?: MeasureColumn | null; label?: (column: string) => string }) {
-  return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{label(result.pivotColumn)}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{label(key)}</th>)}{result.columns.map((column) => <th key={column}>{displayPivotColumn(column)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key}>{formatCellForDisplay(row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : formatMeasureForDisplay(row.cells[column], measure) ?? String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{label(result.pivotColumn)}</th></tr><tr>{result.rowKeys.map((key) => <th key={key}>{label(key)}</th>)}{result.columns.map((column) => <th key={column} title={foreignKeyTitle(result.labels, result.pivotColumn, column)}>{displayPivotColumn(column, result.labels, result.pivotColumn)}</th>)}</tr></thead><tbody>{result.rows.map((row, index) => <tr key={index}>{result.rowKeys.map((key) => <td key={key} title={foreignKeyTitle(result.labels, key, row[key])}>{rowKeyText(result, key, row[key])}</td>)}{result.columns.map((column) => <td key={column}>{row.cells[column] == null ? "" : formatMeasureForDisplay(row.cells[column], measure) ?? String(row.cells[column])}</td>)}</tr>)}</tbody></table></div>;
 }

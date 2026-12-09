@@ -11,14 +11,20 @@ vi.mock("recharts", async () => {
   const Box = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
   const SankeyBox = ({ children }: { children?: React.ReactNode }) => <div data-testid="sankey">{children}</div>;
   // Bar surfaces its click contract: recharts invokes onClick with the entry
-  // whose payload carries the mapped point ({ category, ...values }).
+  // whose payload carries the mapped point ({ category, key, ...values }); the
+  // mock hands over the first point the BarChart was given.
+  const shown = globalThis as unknown as { chartPoints?: Array<Record<string, unknown>> };
+  const BarChart = ({ data, children }: { data?: Array<Record<string, unknown>>; children?: React.ReactNode }) => { shown.chartPoints = data; return <div>{children}</div>; };
   const Bar = ({ onClick }: { onClick?: (entry: unknown) => void }) =>
-    <button data-testid="bar" onClick={() => onClick?.({ payload: { category: "north" } })} />;
+    <button data-testid="bar" onClick={() => onClick?.({ payload: shown.chartPoints?.[0] })} />;
   // XAxis surfaces its tick contract: the interval it was given, and its tick
-  // element cloned as recharts clones it, here with a long category.
-  const XAxis = ({ interval, tick }: { interval?: unknown; tick?: React.ReactElement }) =>
-    <svg data-testid="x-axis" data-interval={String(interval)}>{tick && cloneElement(tick, { x: 10, y: 10, payload: { value: "Northern Territory warehouse" } } as never)}</svg>;
-  return { Area: Box, AreaChart: Box, Bar, BarChart: Box, CartesianGrid: Box, Legend: Box, Line: Box, LineChart: Box, Pie: Box, PieChart: Box, ResponsiveContainer: Box, Sankey: SankeyBox, Tooltip: Box, XAxis, YAxis: Box };
+  // element cloned as recharts clones it, here with a long category. It also
+  // lists each point's category, as its ticks would.
+  const XAxis = ({ interval, tick }: { interval?: unknown; tick?: React.ReactElement }) => <>
+    <svg data-testid="x-axis" data-interval={String(interval)}>{tick && cloneElement(tick, { x: 10, y: 10, payload: { value: "Northern Territory warehouse" } } as never)}</svg>
+    <ul aria-label="Categories">{(shown.chartPoints ?? []).map((point, index) => <li key={index}>{String(point.category)}</li>)}</ul>
+  </>;
+  return { Area: Box, AreaChart: Box, Bar, BarChart, CartesianGrid: Box, Legend: Box, Line: Box, LineChart: Box, Pie: Box, PieChart: Box, ResponsiveContainer: Box, Sankey: SankeyBox, Tooltip: Box, XAxis, YAxis: Box };
 });
 
 afterEach(cleanup);
@@ -221,5 +227,29 @@ describe("ChartPane", () => {
     const live = { query: vi.fn(() => Promise.reject(new Error("schema offline"))) };
     render(<ChartPane fetcher={live as never} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
     expect((await screen.findByRole("alert")).textContent).toContain("schema offline");
+  });
+
+  // T-02's sibling: a chart on a foreign key drew one bar per customer id.
+  it("names a foreign-key category by its linked row's label, and drills to the key", async () => {
+    const fkSchema = { _dbSchema: [
+      { graphQlName: "orders", primaryKeys: ["id"], labelColumn: "id", columns: [{ graphQlName: "id" }, { graphQlName: "customer_id", dbType: "int" }], singleJoins: [{ fieldName: "customer", sourceColumnNames: ["customer_id"], destinationTable: "customers", destinationColumnNames: ["id"] }] },
+      { graphQlName: "customers", primaryKeys: ["id"], labelColumn: "name", columns: [{ graphQlName: "id" }, { graphQlName: "name" }] },
+    ] };
+    const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {
+      if (text.includes("PaneSchema")) return fkSchema;
+      if (text.includes("ForeignLabels")) {
+        expect(variables).toEqual({ filter: { id: { _in: [7, 9] } }, limit: 2 });
+        return { customers: { data: [{ key: 7, label: "Ada Lovelace" }, { key: 9, label: "Grace Hopper" }] } };
+      }
+      return { ordersAggregate: [{ customer_id: 7, _count: 2 }, { customer_id: 9, _count: 1 }, { customer_id: null, _count: 1 }] };
+    });
+    const onDrill = vi.fn();
+    render(<ChartPane fetcher={{ query } as never} initialDefinition={{ ...initial, dimensions: ["customer_id"], chartType: "bar" }} onDrill={onDrill} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await screen.findByText("Ada Lovelace");
+    expect(within(screen.getByRole("list", { name: "Categories" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Ada Lovelace", "Grace Hopper", "(null)"]);
+    fireEvent.click(screen.getByTestId("bar"));
+    expect(onDrill).toHaveBeenCalledWith("orders", [{ column: "customer_id", operator: "_eq", value: "7" }]);
+    // The schema answers first, so the aggregate runs once.
+    expect(query.mock.calls.filter(([text]) => String(text).includes("Aggregate"))).toHaveLength(1);
   });
 });

@@ -183,4 +183,70 @@ describe("PivotPane", () => {
     const fields = screen.getByLabelText("Pivot fields");
     expect(fields.textContent).toMatch(/^Choose fields in Rows, Columns and Values below/);
   });
+
+  // T-02: pivoting orders by customer listed customer ids where the grid shows names.
+  describe("a foreign key in the pivot", () => {
+    const fkSchema = { _dbSchema: [
+      { schema: "dbo", dbName: "orders", graphQlName: "orders", labelColumn: "order_id", primaryKeys: ["order_id"],
+        columns: [{ dbName: "order_id", graphQlName: "order_id" }, { dbName: "customer_id", graphQlName: "customer_id", dbType: "int" }, { dbName: "status", graphQlName: "status" }, { dbName: "total", graphQlName: "total" }],
+        singleJoins: [{ fieldName: "customer", sourceColumnNames: ["customer_id"], destinationTable: "customers", destinationColumnNames: ["id"] }] },
+      { schema: "dbo", dbName: "customers", graphQlName: "customers", labelColumn: "name", primaryKeys: ["id"],
+        columns: [{ dbName: "id", graphQlName: "id" }, { dbName: "name", graphQlName: "name" }] },
+    ] };
+    // Two customers share a name: each keeps its own row, told apart by key.
+    const customers = [{ key: 1, label: "Ada" }, { key: 2, label: "Grace" }, { key: 3, label: "Grace" }];
+    function fkFetcher(pivot: unknown) {
+      return { query: vi.fn(async (query: string, variables?: Record<string, unknown>) => {
+        if (query.includes("PaneSchema")) return fkSchema;
+        if (query.includes("ForeignLabels")) {
+          const wanted = ((variables?.filter as Record<string, { _in: unknown[] }>).id._in).map(String);
+          return { customers: { data: customers.filter((row) => wanted.includes(String(row.key))) } };
+        }
+        return pivot;
+      }) };
+    }
+    const byCustomer: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "orders" }, rowKeys: ["customer_id"], pivotColumn: "status", valueColumn: "total", aggregate: "sum" };
+    const rowsPayload = { ordersPivot: { pivotColumn: "status", rowKeys: ["customer_id"], columns: ["Open"], rows: [{ customer_id: 1, cells: { Open: 5 } }, { customer_id: 2, cells: { Open: 6 } }, { customer_id: 3, cells: { Open: 7 } }, { customer_id: 4, cells: { Open: 8 } }] } };
+
+    it("names each row by its linked row's label and keeps the key on the cell", async () => {
+      const live = fkFetcher(rowsPayload);
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byCustomer} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await screen.findByText("Ada");
+      const keys = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child"));
+      expect(keys.map((cell) => cell.textContent)).toEqual(["Ada", "Grace (#2)", "Grace (#3)", "4"]);
+      expect(keys.map((cell) => cell.getAttribute("title"))).toEqual(["#1", "#2", "#3", null]);
+      const lookup = live.query.mock.calls.find(([query]) => String(query).includes("ForeignLabels"))!;
+      expect(lookup[0]).toContain("customers(filter: $filter, limit: $limit) { data { key: id label: name } }");
+      expect(lookup[1]).toEqual({ filter: { id: { _in: [1, 2, 3, 4] } }, limit: 4 });
+    });
+
+    it("names the pivot column's headers by label, from the header text back to an Int key", async () => {
+      const byStatus: PivotDefinition = { ...byCustomer, rowKeys: ["status"], pivotColumn: "customer_id" };
+      const payload = { ordersPivot: { pivotColumn: "customer_id", rowKeys: ["status"], columns: ["1", "2", "(null)"], rows: [{ status: "Open", cells: { "1": 5, "2": 6, "(null)": 1 } }] } };
+      const live = fkFetcher(payload);
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byStatus} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await screen.findByText("Ada");
+      expect(Array.from(container.querySelectorAll(".bifrost-pivot-grid thead tr:nth-child(2) th")).map((th) => th.textContent)).toEqual(["Status", "Ada", "Grace", "(null)"]);
+      const lookup = live.query.mock.calls.find(([query]) => String(query).includes("ForeignLabels"))!;
+      expect(lookup[1]).toEqual({ filter: { id: { _in: [1, 2] } }, limit: 2 });
+    });
+
+    it("exports the labels it shows", async () => {
+      const csv = await buildPivotCsv({ ...rowsPayload.ordersPivot, truncated: false, labels: { customer_id: new Map([["1", "Ada"]]) } }, (column) => column === "customer_id" ? "Customer" : column);
+      expect(csv.split("\r\n")).toEqual(["Customer,Open", "Ada,5", "2,6", "3,7", "4,8"]);
+    });
+
+    it("shows the keys when the label lookup fails", async () => {
+      const live = fkFetcher(rowsPayload);
+      live.query.mockImplementation(async (query: string) => {
+        if (query.includes("PaneSchema")) return fkSchema;
+        if (query.includes("ForeignLabels")) throw new Error("customers is not readable");
+        return rowsPayload;
+      });
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byCustomer} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await waitFor(() => expect(live.query.mock.calls.some(([query]) => String(query).includes("ForeignLabels"))).toBe(true));
+      await waitFor(() => expect(Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child")).map((cell) => cell.textContent)).toEqual(["1", "2", "3", "4"]));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
 });

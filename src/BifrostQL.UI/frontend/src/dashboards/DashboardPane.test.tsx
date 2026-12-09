@@ -373,6 +373,32 @@ describe("DashboardPane", () => {
     expect(sources).not.toMatch(/\bfetch\s*\(/);
     expect(sources).not.toMatch(/\bnew\s+(?:XMLHttpRequest|HttpClient|Axios|GraphQLClient)\b/);
   });
+
+  // T-02's siblings: a chart tile and a table tile on a foreign key showed customer ids.
+  it("names a foreign key by its linked row's label in chart and table tiles", async () => {
+    const fkSchema = [
+      { schema: "dbo", dbName: "orders", graphQlName: "orders", labelColumn: "id", primaryKeys: ["id"], columns: [{ dbName: "id", graphQlName: "id" }, { dbName: "customer_id", graphQlName: "customer_id" }],
+        singleJoins: [{ fieldName: "customer", sourceColumnNames: ["customer_id"], destinationTable: "customers", destinationColumnNames: ["id"] }] },
+      { schema: "dbo", dbName: "customers", graphQlName: "customers", labelColumn: "name", primaryKeys: ["id"], columns: [{ dbName: "id", graphQlName: "id" }, { dbName: "name", graphQlName: "name" }] },
+    ];
+    const byCustomer: DashboardDefinition = { kind: "bifrost.dashboard", version: 1, grid: { cols: 12 }, tiles: [
+      { id: "chart", kind: "chart", title: "Orders by customer", layout: { x: 0, y: 0, w: 6, h: 5 }, config: { kind: "bifrost.chart", version: 1, source: { kind: "table", table: "orders" }, dimensions: ["customer_id"], measures: [{ op: "count" }], chartType: "bar" } },
+      { id: "table", kind: "table", title: "Recent orders", layout: { x: 0, y: 5, w: 12, h: 4 }, config: { table: "orders", columns: ["id", "customer_id"], limit: 3 } },
+    ] };
+    const live = { query: vi.fn(async (query: string) => {
+      if (query.includes("PaneSchema")) return { _dbSchema: fkSchema };
+      if (query.includes("ForeignLabels")) return { customers: { data: [{ key: 7, label: "Ada Lovelace" }] } };
+      if (query.includes("ordersAggregate")) return { ordersAggregate: [{ customer_id: 7, _count: 2 }] };
+      if (query.includes("DashboardTable")) return { orders: { data: [{ id: 101, customer_id: 7, customer: { name: "Ada Lovelace" } }] } };
+      return {};
+    }) };
+    await openDashboardPane(memoryStore([dashboard(byCustomer)]), live);
+    const table = await screen.findByRole("table");
+    await waitFor(() => expect([...table.querySelectorAll("tbody td")].map((cell) => cell.textContent)).toEqual(["101", "Ada Lovelace"]));
+    const tableQuery = live.query.mock.calls.map(([query]) => String(query)).find((query) => query.includes("DashboardTable"))!;
+    expect(tableQuery).toContain("data { id customer_id customer { name } }");
+    await waitFor(() => expect(JSON.parse(screen.getByTestId("dashboard-chart-points").textContent ?? "[]")).toEqual([{ category: "Ada Lovelace", key: "7", count: 2 }]));
+  });
 });
 
 // R2-13: new tiles were titled "Chart tile" / "Count tile" / "Table tile", the

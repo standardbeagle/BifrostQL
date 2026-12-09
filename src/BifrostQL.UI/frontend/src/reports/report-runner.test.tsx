@@ -275,8 +275,42 @@ describe('runReport', () => {
       render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
       await waitFor(() => expect(blobs).toHaveLength(1));
-      expect((await blobs[0].text()).split('\r\n')).toEqual(['region,owner,amount', 'east,a,3']);
+      // The headers the report shows, not the GraphQL names.
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['Region,Owner,Amount', 'east,a,3']);
       expect(names).toEqual(['Orders.csv']);
+    } finally {
+      URL.createObjectURL = create;
+      URL.revokeObjectURL = revoke;
+      click.mockRestore();
+    }
+  });
+
+  // T-02's sibling: the screen named a customer, its CSV export printed the id.
+  it('exports a foreign key as the linked row label the report shows', async () => {
+    const report = { source: { kind: 'table' as const, table: 'orders' }, columns: [{ column: 'order_id' }, { column: 'customer_id' }] };
+    const table = toPaneTables([
+      { dbName: 'orders', graphQlName: 'orders', labelColumn: 'order_id', primaryKeys: ['order_id'],
+        columns: [{ dbName: 'order_id', graphQlName: 'order_id' }, { dbName: 'customer_id', graphQlName: 'customer_id', metadata: [{ key: 'label', value: 'Customer' }] }],
+        singleJoins: [{ fieldName: 'customers', sourceColumnNames: ['customer_id'], destinationTable: 'customers' }] },
+      { dbName: 'customers', graphQlName: 'customers', labelColumn: 'email', primaryKeys: ['customer_id'],
+        columns: [{ dbName: 'customer_id', graphQlName: 'customer_id' }, { dbName: 'email', graphQlName: 'email' }] },
+    ])[0];
+    const query = vi.fn(async (_text: string, variables?: Record<string, unknown>) => ({ orders: { total: 2, data: variables?.offset === 0 ? [
+      { order_id: 1, customer_id: 7, customers: { email: 'ada@example.test' } },
+      { order_id: 2, customer_id: 9, customers: null },
+    ] : [] } }));
+    const blobs: Blob[] = [];
+    const create = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:report'; };
+    URL.revokeObjectURL = () => undefined;
+    try {
+      render(<ReportRunner definition={report} fetcher={{ query } as GraphQLFetcher} presentation={{ table }} />);
+      await screen.findByText('ada@example.test', { selector: 'td' });
+      fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+      await waitFor(() => expect(blobs).toHaveLength(1));
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order Id,Customer', '1,ada@example.test', '2,9']);
     } finally {
       URL.createObjectURL = create;
       URL.revokeObjectURL = revoke;

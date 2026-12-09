@@ -1,4 +1,5 @@
 import { aggregateLabel } from "../lib/aggregate-label";
+import { foreignLabelOf, type ForeignLabelMaps } from "../lib/pane-schema";
 export type ChartType = "bar" | "line" | "pie" | "area" | "sankey";
 export type MeasureOp = "count" | "sum" | "avg" | "min" | "max";
 
@@ -23,7 +24,13 @@ export interface ChartDefinition {
 }
 
 export interface ChartPoint extends Record<string, unknown> {
+  /** What the axis, legend and tooltip show: the value, or a foreign key's linked-row label. */
   category: string;
+  /**
+   * The value a labelled category stands for (`7` behind "Ada Lovelace"): a
+   * click drills to it, never to the label. Absent when the category is the value.
+   */
+  key?: string;
   values: Record<string, number | null>;
   /**
    * The first and last value a time bucket covers ("Jan 9, 2025" holds
@@ -34,7 +41,8 @@ export interface ChartPoint extends Record<string, unknown> {
 }
 
 /** Recharts Sankey shape: links index into the node array. */
-export interface SankeyNode { name: string; }
+/** `key` as on ChartPoint: the value behind a labelled node, which a click drills to. */
+export interface SankeyNode { name: string; key?: string; }
 export interface SankeyLink { source: number; target: number; value: number; }
 export type ChartData =
   | { kind: "cartesian"; points: ChartPoint[] }
@@ -135,14 +143,15 @@ function measureValue(row: Record<string, unknown>, measure: ChartMeasure): numb
 const categoryLabel = (value: unknown) => value === null || value === undefined ? NULL_CATEGORY_LABEL : String(value);
 
 /** Maps aggregate rows only; it deliberately has no page-row input or summation. */
-export function mapAggregateRows(rows: readonly Record<string, unknown>[], definition: ChartDefinition): ChartPoint[] {
+export function mapAggregateRows(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps): ChartPoint[] {
   const dimension = definition.dimensions[0];
   if (!dimension) return [];
   if (rows.length > MAX_CHART_CATEGORIES) throw new Error(`Too many categories (maximum ${MAX_CHART_CATEGORIES}). Refine the chart filter.`);
   const points = rows.map((row) => {
     const values: Record<string, number | null> = {};
     for (const measure of definition.measures) values[measureKey(measure)] = measureValue(row, measure);
-    return { category: categoryLabel(row[dimension]), values };
+    const label = foreignLabelOf(labels, dimension, row[dimension]);
+    return label === undefined ? { category: categoryLabel(row[dimension]), values } : { category: label, key: categoryLabel(row[dimension]), values };
   });
   return bucketTimePoints(rows.map((row) => row[dimension]), points, definition.measures) ?? points;
 }
@@ -256,7 +265,7 @@ export function bucketTimePoints(categories: readonly unknown[], points: readonl
  * rendered, since a zero-width band is invisible and a negative one is
  * meaningless flow.
  */
-export function mapSankeyData(rows: readonly Record<string, unknown>[], definition: ChartDefinition): { nodes: SankeyNode[]; links: SankeyLink[] } {
+export function mapSankeyData(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps): { nodes: SankeyNode[]; links: SankeyLink[] } {
   const [sourceDim, targetDim] = definition.dimensions;
   if (!sourceDim || !targetDim) return { nodes: [], links: [] };
   if (rows.length > MAX_CHART_CATEGORIES) throw new Error(`Too many flows (maximum ${MAX_CHART_CATEGORIES}). Refine the chart filter.`);
@@ -264,9 +273,14 @@ export function mapSankeyData(rows: readonly Record<string, unknown>[], definiti
   const nodes: SankeyNode[] = [];
   const sourceIndex = new Map<string, number>();
   const targetIndex = new Map<string, number>();
-  const nodeFor = (index: Map<string, number>, name: string) => {
-    let i = index.get(name);
-    if (i === undefined) { i = nodes.length; nodes.push({ name }); index.set(name, i); }
+  // Nodes are told apart by value, and named by label when the value is a labelled foreign key.
+  const nodeFor = (index: Map<string, number>, dimension: string, value: unknown) => {
+    const key = categoryLabel(value);
+    let i = index.get(key);
+    if (i === undefined) {
+      const label = foreignLabelOf(labels, dimension, value);
+      i = nodes.length; nodes.push(label === undefined ? { name: key } : { name: label, key }); index.set(key, i);
+    }
     return i;
   };
   const links: SankeyLink[] = [];
@@ -274,8 +288,8 @@ export function mapSankeyData(rows: readonly Record<string, unknown>[], definiti
     const value = measureValue(row, measure);
     if (value == null || value <= 0) continue;
     links.push({
-      source: nodeFor(sourceIndex, categoryLabel(row[sourceDim])),
-      target: nodeFor(targetIndex, categoryLabel(row[targetDim])),
+      source: nodeFor(sourceIndex, sourceDim, row[sourceDim]),
+      target: nodeFor(targetIndex, targetDim, row[targetDim]),
       value,
     });
   }
@@ -283,10 +297,10 @@ export function mapSankeyData(rows: readonly Record<string, unknown>[], definiti
 }
 
 /** One entry point per chart render: the type decides the mapped shape. */
-export function mapChartData(rows: readonly Record<string, unknown>[], definition: ChartDefinition): ChartData {
+export function mapChartData(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps): ChartData {
   return definition.chartType === "sankey"
-    ? { kind: "sankey", ...mapSankeyData(rows, definition) }
-    : { kind: "cartesian", points: mapAggregateRows(rows, definition) };
+    ? { kind: "sankey", ...mapSankeyData(rows, definition, labels) }
+    : { kind: "cartesian", points: mapAggregateRows(rows, definition, labels) };
 }
 
 /** One clicked chart element, expressed as a grid column filter. */

@@ -9,12 +9,26 @@ import { formatNumberForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
-import { PANE_SCHEMA_QUERY, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
+import { PANE_SCHEMA_QUERY, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
 
 /** Axis ticks and tooltips show measures through the shared number formatter. */
 const showNumber = (value: unknown): string => formatNumberForDisplay(value) ?? String(value);
 
 const palette = ["var(--accent-action)", "var(--accent-success)", "var(--accent-warning)", "var(--text-secondary)"];
+/**
+ * Run a chart's aggregate and map it, with its foreign-key dimensions named by
+ * their linked rows' labels (a bar per customer reads "Ada Lovelace", not
+ * `7`), as the grid names them. One runner for the Charts pane and a
+ * dashboard's chart tile.
+ */
+export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> | undefined): Promise<ChartData> {
+  const { query, variables } = buildChartAggregateQuery(definition);
+  const result = await fetcher.query<Record<string, Record<string, unknown>[]>>(query, variables);
+  const rows = result[`${definition.source.table}Aggregate`] ?? [];
+  const labels = await resolveForeignLabels(fetcher, table, definition.chartType === "sankey" ? definition.dimensions.slice(0, 2) : definition.dimensions.slice(0, 1), (column) => rows.map((row) => row[column]));
+  return mapChartData(rows, definition, labels);
+}
+
 const emptyDefinition = (table: string): ChartDefinition => ({ kind: "bifrost.chart", version: 1, source: { kind: "table", table }, dimensions: [], measures: [{ op: "count" }], chartType: "bar", limit: 100 });
 
 export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsumed, onDrill, store = chartStore }: { fetcher: GraphQLFetcher; initialDefinition?: ChartDefinition | null; onInitialDefinitionConsumed?: () => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void; store?: SavedObjectsClient }) {
@@ -38,7 +52,10 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // Pickers show column labels (R2-12's sibling: they listed raw GraphQL names);
   // the chart definition keeps the GraphQL names.
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
-  useEffect(() => { void fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((value) => setTables(toPaneTables(value._dbSchema ?? []))).catch(fail); }, [fetcher]);
+  // The chart runs once the schema has answered: its foreign-key labels come
+  // from it, and running before would send every aggregate twice.
+  const [schemaAnswered, setSchemaAnswered] = useState(false);
+  useEffect(() => { void fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((value) => setTables(toPaneTables(value._dbSchema ?? []))).catch(fail).finally(() => setSchemaAnswered(true)); }, [fetcher]);
   const listCharts = () => { void store.list(CHART_SAVED_OBJECT_TYPE).then((objects) => setSavedCharts(objects.filter((object) => openChart(object) !== null))).catch(fail); };
   useEffect(listCharts, [store]);
   // The pane stays mounted across switches; a chart saved from a dashboard or
@@ -54,17 +71,16 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     // no Flow to column drew the last area chart, and a Sum with no column drew
     // a "sum:undefined" series.
     if (chartDefinitionProblem(definition)) { setData(null); setError(null); return; }
-    let built;
-    try { built = buildChartAggregateQuery(definition); }
+    if (!schemaAnswered) return;
+    try { buildChartAggregateQuery(definition); }
     catch (reason) { setData(null); setError(reason instanceof Error ? reason.message : String(reason)); return; }
-    const { query, variables } = built;
     let live = true;
     setData(null); setError(null);
-    void fetcher.query<Record<string, Record<string, unknown>[]>>(query, variables).then((result) => {
-      if (live) setData(mapChartData(result[`${definition.source.table}Aggregate`] ?? [], definition));
+    void runChart(fetcher, definition, selectedTable).then((value) => {
+      if (live) setData(value);
     }).catch((reason) => live && setError(reason instanceof Error ? reason.message : String(reason)));
     return () => { live = false; };
-  }, [fetcher, definition, reloadToken]);
+  }, [fetcher, definition, reloadToken, selectedTable, schemaAnswered]);
   const update = (patch: Partial<ChartDefinition>) => setDefinition((value) => ({ ...value, ...patch }));
   const addMeasure = () => update({ measures: [...definition.measures, { op: "count" }] });
   const save = async () => {
@@ -153,12 +169,13 @@ function SankeyNodeShape(props: {
 function SankeyLinkShape(props: {
   sourceX?: number; targetX?: number; sourceY?: number; targetY?: number;
   sourceControlX?: number; targetControlX?: number; linkWidth?: number;
-  payload?: { source?: { name?: string }; target?: { name?: string } };
+  payload?: { source?: { name?: string; key?: string }; target?: { name?: string; key?: string } };
   onDrillFlow?: (source: string, target: string) => void;
 }) {
   const { sourceX = 0, targetX = 0, sourceY = 0, targetY = 0, sourceControlX = 0, targetControlX = 0, linkWidth = 0, payload, onDrillFlow } = props;
-  const source = payload?.source?.name;
-  const target = payload?.target?.name;
+  // A labelled node drills to the value behind it, not to its label.
+  const source = payload?.source?.key ?? payload?.source?.name;
+  const target = payload?.target?.key ?? payload?.target?.name;
   const drill = onDrillFlow && source !== undefined && target !== undefined
     ? () => onDrillFlow(source, target)
     : undefined;
@@ -217,11 +234,11 @@ export function ChartPreview({ type, data, measures, dimensions, onDrill, fill }
       </Sankey>
     </ChartBox>;
   }
-  const points = data.points.map((point) => ({ category: point.category, range: point.range, ...point.values }));
+  const points = data.points.map((point) => ({ category: point.category, key: point.key, range: point.range, ...point.values }));
   const series = measures.map(measureKey);
   const common = measures.map((measure, index) => ({ key: series[index], name: measureLabel(measure), stroke: palette[index % palette.length] }));
   const clickEntry = drillCategory
-    ? (entry: { payload?: { category?: unknown; range?: [string, string] }; category?: unknown; range?: [string, string] } | undefined) => drillCategory(entry?.payload?.category ?? entry?.category, entry?.payload?.range ?? entry?.range)
+    ? (entry: { payload?: { category?: unknown; key?: unknown; range?: [string, string] }; category?: unknown; key?: unknown; range?: [string, string] } | undefined) => drillCategory(entry?.payload?.key ?? entry?.key ?? entry?.payload?.category ?? entry?.category, entry?.payload?.range ?? entry?.range)
     : undefined;
   if (type === "pie") return <ChartBox fill={fill}><PieChart><Tooltip formatter={showNumber} /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ChartBox>;
   const Chart = type === "bar" ? BarChart : type === "line" ? LineChart : AreaChart;

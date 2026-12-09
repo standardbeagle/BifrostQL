@@ -100,6 +100,18 @@ describe("chart aggregate model", () => {
     expect(links[0].value).toBe(60);
   });
 
+  // T-02's sibling: a sankey between foreign keys drew its nodes as ids.
+  it("names labelled sankey nodes by label, keeps each value its own node, and keeps the value as the key", () => {
+    const rows = [
+      { searched_category: 1, purchased_category: 2, _count: 4 },
+      { searched_category: 3, purchased_category: 2, _count: 2 },
+    ];
+    const labels = { searched_category: new Map([["1", "Books (#1)"], ["3", "Books (#3)"]]), purchased_category: new Map([["2", "Toys"]]) };
+    const { nodes, links } = mapSankeyData(rows, sankeyDefinition(), labels);
+    expect(nodes).toEqual([{ name: "Books (#1)", key: "1" }, { name: "Toys", key: "2" }, { name: "Books (#3)", key: "3" }]);
+    expect(links.map((link) => [link.source, link.target])).toEqual([[0, 1], [2, 1]]);
+  });
+
   it("drops null and non-positive flow values instead of rendering them", () => {
     const rows = [
       { searched_category: "A", purchased_category: "B", _count: 5 },

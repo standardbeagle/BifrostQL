@@ -1,8 +1,8 @@
 /**
  * Plain-fetch GraphQL client, local to this example on purpose.
  *
- * This example does not import @bifrostql/react, fetcher.ts, or
- * QueryTransport. It only needs two queries
+ * The example takes only the chat client from @bifrostql/react
+ * (`@bifrostql/react/chat`, no React Query). Its GraphQL reads are two queries
  * against the demo chat tables, so a ~40-line client is the whole data layer.
  *
  * Table and column names below are constants matching the sample metadata in

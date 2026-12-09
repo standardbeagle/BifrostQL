@@ -7,7 +7,7 @@ import {
   resolveConfirmation,
   streamMessage,
   type ConfirmationRequest,
-} from './lib/chat-api';
+} from '@bifrostql/react/chat';
 import { fetchConversations, fetchMessages, type ConversationRow, type MessageRow } from './lib/graphql';
 
 export function App() {

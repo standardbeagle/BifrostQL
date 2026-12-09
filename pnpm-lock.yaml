@@ -37,6 +37,9 @@ importers:
 
   examples/chat:
     dependencies:
+      '@bifrostql/react':
+        specifier: workspace:*
+        version: link:../../packages/@bifrostql/react
       react:
         specifier: ^18.3.1
         version: 18.3.1

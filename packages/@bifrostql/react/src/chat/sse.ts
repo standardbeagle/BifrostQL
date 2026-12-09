@@ -28,7 +28,8 @@ export async function* parseSseStream(
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      buffer += value !== undefined ? decoder.decode(value, { stream: !done }) : '';
+      buffer +=
+        value !== undefined ? decoder.decode(value, { stream: !done }) : '';
       if (done) buffer += decoder.decode();
 
       for (;;) {
@@ -55,7 +56,10 @@ export async function* parseSseStream(
         if (line === '') {
           // Blank line: dispatch the accumulated frame, if it has data.
           if (dataLines.length > 0) {
-            yield { event: eventName === '' ? 'message' : eventName, data: dataLines.join('\n') };
+            yield {
+              event: eventName === '' ? 'message' : eventName,
+              data: dataLines.join('\n'),
+            };
           }
           eventName = '';
           dataLines = [];

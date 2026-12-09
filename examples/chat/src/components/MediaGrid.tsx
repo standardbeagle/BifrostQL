@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { resolveMediaUrl, type MediaItem } from '../lib/chat-api';
+import { resolveMediaUrl, type MediaItem } from '@bifrostql/react/chat';
 
 /**
  * Inline image grid for one SSE `media` event. Stored URLs render directly;

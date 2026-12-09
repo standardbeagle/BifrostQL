@@ -1,0 +1,14 @@
+{
+  "viewId": "v_0123456789abcdef0123456789abcdef",
+  "toolName": "show_grid",
+  "kind": "grid",
+  "title": "Order lines for product 7",
+  "spec": {
+    "table": "OrderLine",
+    "columns": ["id", "order_date", "product_id", "line_total"],
+    "filter": { "product_id": { "_eq": 7 } },
+    "filterType": "OrderLine_filter",
+    "sort": ["order_date_desc"],
+    "pageSize": 25
+  }
+}

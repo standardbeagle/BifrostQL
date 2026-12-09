@@ -1,0 +1,20 @@
+{
+  "viewId": "v_fedcba9876543210fedcba9876543210",
+  "toolName": "show_pivot",
+  "kind": "pivot",
+  "title": "Revenue by region and quarter",
+  "spec": {
+    "kind": "bifrost.pivot",
+    "version": 1,
+    "source": { "kind": "table", "table": "SalesOrder" },
+    "rowKeys": ["region"],
+    "pivotColumn": "quarter",
+    "valueColumn": "total",
+    "aggregate": "sum"
+  },
+  "preview": {
+    "columns": ["region", "Q1", "Q2"],
+    "rows": [["West", 1200, null], ["East — \"North\" <b>", 800.75, 310]],
+    "truncated": true
+  }
+}

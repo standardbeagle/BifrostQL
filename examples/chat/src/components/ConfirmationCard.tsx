@@ -3,7 +3,7 @@ import {
   ChatHttpError,
   MAX_CONFIRMATION_REASON_LENGTH,
   type ConfirmationRequest,
-} from '../lib/chat-api';
+} from '@bifrostql/react/chat';
 
 export interface ConfirmationCardProps {
   confirmation: ConfirmationRequest;

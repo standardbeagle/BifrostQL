@@ -803,6 +803,25 @@ namespace BifrostQL.Server
                             }, cancellation);
                             break;
 
+                        case ChatToolViewActivity view:
+                            // A live view for the client: model names and filter values only,
+                            // never SQL or GraphQL text. The client fetches the rows itself
+                            // through GraphQL under this caller's identity and profile.
+                            await WriteEventAsync(context, "view", ViewEventPayload(view), cancellation);
+                            break;
+
+                        case ChatToolPinProposalActivity pin:
+                            // A proposal only: nothing was saved. The client asks the user and
+                            // saves the pin on the user's click, under the user's identity.
+                            await WriteEventAsync(context, "pin-proposal", new
+                            {
+                                toolName = pin.ToolName,
+                                viewId = pin.Proposal.ViewId,
+                                dashboard = pin.Proposal.Dashboard,
+                                title = pin.Proposal.Title,
+                            }, cancellation);
+                            break;
+
                         case ChatCompletionResult { StopReason: ChatCompletionStopReason.Refused } refusal:
                             // Refusal contract: nothing is persisted for the
                             // assistant — not even deltas already streamed.
@@ -866,6 +885,24 @@ namespace BifrostQL.Server
                     new { code = "internal-error", message = "An unexpected error occurred." });
             }
         }
+
+        /// <summary>
+        /// The SSE <c>view</c> payload, <c>{ viewId, toolName, kind, title, spec, preview? }</c> in
+        /// that order, serialized by System.Text.Json (the spec is a <c>JsonElement</c>). The
+        /// shared fixtures in <c>tests/Shared/chat-view-spec</c> pin it, and the
+        /// <c>@bifrostql/react</c> chat client parses the same fixtures.
+        /// </summary>
+        private static object ViewEventPayload(ChatToolViewActivity view) => new
+        {
+            viewId = view.View.ViewId,
+            toolName = view.ToolName,
+            kind = view.View.Kind,
+            title = view.View.Title,
+            spec = view.View.Spec,
+            preview = view.View.Preview is { } preview
+                ? new { columns = preview.Columns, rows = preview.Rows, truncated = preview.Truncated }
+                : null,
+        };
 
         private static string StopReasonToken(ChatCompletionStopReason stopReason) => stopReason switch
         {

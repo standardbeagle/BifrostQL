@@ -61,27 +61,35 @@ namespace BifrostQL.Core.Modules.Chat
             foreach (var connector in _connectors)
             {
                 foreach (var binding in bindings)
-                {
-                    foreach (var definition in connector.GetToolDefinitions(model, binding))
-                    {
-                        if (!ValidToolName.IsMatch(definition.Name))
-                            throw new InvalidOperationException(
-                                $"Chat tool '{definition.Name}' from connector '{connector.GetType().Name}' has an " +
-                                "invalid name; tool names must match [a-zA-Z0-9_-] and be at most 64 characters.");
+                    Register(connector, connector.GetToolDefinitions(model, binding));
 
-                        if (tools.TryGetValue(definition.Name, out var existing))
-                            throw new InvalidOperationException(
-                                $"Chat tool name '{definition.Name}' is defined by both " +
-                                $"'{existing.Connector.GetType().Name}' and '{connector.GetType().Name}'; " +
-                                "tool names must be unique across all chat connectors. Rename one of the tools.");
-
-                        tools.Add(definition.Name, new ChatToolSet.RegisteredTool(connector, definition));
-                        order.Add(definition.Name);
-                    }
-                }
+                // Model-scoped tools (view tools): once per model, after the connector's
+                // per-binding tools, under the same name and uniqueness rules.
+                if (connector is IChatModelConnector modelConnector)
+                    Register(connector, modelConnector.GetModelToolDefinitions(model, bindings));
             }
 
             return new ChatToolSet(order.Select(name => tools[name]).ToList());
+
+            void Register(IChatConnector connector, IReadOnlyList<ChatToolDefinition> definitions)
+            {
+                foreach (var definition in definitions)
+                {
+                    if (!ValidToolName.IsMatch(definition.Name))
+                        throw new InvalidOperationException(
+                            $"Chat tool '{definition.Name}' from connector '{connector.GetType().Name}' has an " +
+                            "invalid name; tool names must match [a-zA-Z0-9_-] and be at most 64 characters.");
+
+                    if (tools.TryGetValue(definition.Name, out var existing))
+                        throw new InvalidOperationException(
+                            $"Chat tool name '{definition.Name}' is defined by both " +
+                            $"'{existing.Connector.GetType().Name}' and '{connector.GetType().Name}'; " +
+                            "tool names must be unique across all chat connectors. Rename one of the tools.");
+
+                    tools.Add(definition.Name, new ChatToolSet.RegisteredTool(connector, definition));
+                    order.Add(definition.Name);
+                }
+            }
         }
     }
 

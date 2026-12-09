@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ConfirmationRequest, MediaItem } from '../lib/chat-api';
+import type { ConfirmationRequest, MediaItem } from '@bifrostql/react/chat';
 import type { MessageRow } from '../lib/graphql';
 import { ConfirmationCard } from './ConfirmationCard';
 import { MediaGrid } from './MediaGrid';

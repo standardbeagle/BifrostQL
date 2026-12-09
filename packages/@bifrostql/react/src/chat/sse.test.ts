@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { parseSseStream, type SseFrame } from './sse';
 
@@ -13,7 +14,8 @@ function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
 
 async function collect(chunks: string[]): Promise<SseFrame[]> {
   const frames: SseFrame[] = [];
-  for await (const frame of parseSseStream(streamOf(chunks))) frames.push(frame);
+  for await (const frame of parseSseStream(streamOf(chunks)))
+    frames.push(frame);
   return frames;
 }
 
@@ -26,20 +28,29 @@ describe('parseSseStream', () => {
       'event: done\ndata: {"assistantMessageId":8,"stopReason":"complete"}\n\n',
     ]);
     expect(frames).toEqual([
-      { event: 'message-accepted', data: '{"userMessageId":7,"conversationId":42}' },
+      {
+        event: 'message-accepted',
+        data: '{"userMessageId":7,"conversationId":42}',
+      },
       { event: 'delta', data: '{"text":"Hel"}' },
       { event: 'delta', data: '{"text":"lo"}' },
-      { event: 'done', data: '{"assistantMessageId":8,"stopReason":"complete"}' },
+      {
+        event: 'done',
+        data: '{"assistantMessageId":8,"stopReason":"complete"}',
+      },
     ]);
   });
 
   it('joins multi-line data with newlines', async () => {
-    const frames = await collect(['event: delta\ndata: line one\ndata: line two\n\n']);
+    const frames = await collect([
+      'event: delta\ndata: line one\ndata: line two\n\n',
+    ]);
     expect(frames).toEqual([{ event: 'delta', data: 'line one\nline two' }]);
   });
 
   it('reassembles frames split across arbitrary chunk boundaries', async () => {
-    const wire = 'event: delta\ndata: {"text":"chunked"}\n\nevent: done\ndata: {"x":1}\n\n';
+    const wire =
+      'event: delta\ndata: {"text":"chunked"}\n\nevent: done\ndata: {"x":1}\n\n';
     // Split at every third byte to force partial lines and partial fields.
     const chunks: string[] = [];
     for (let i = 0; i < wire.length; i += 3) chunks.push(wire.slice(i, i + 3));
@@ -51,7 +62,9 @@ describe('parseSseStream', () => {
   });
 
   it('handles CRLF line endings', async () => {
-    const frames = await collect(['event: delta\r\ndata: {"text":"crlf"}\r\n\r\n']);
+    const frames = await collect([
+      'event: delta\r\ndata: {"text":"crlf"}\r\n\r\n',
+    ]);
     expect(frames).toEqual([{ event: 'delta', data: '{"text":"crlf"}' }]);
   });
 
@@ -64,7 +77,10 @@ describe('parseSseStream', () => {
     // The CR arrives as the last byte of one chunk, the LF as the first byte
     // of the next. Treating that trailing CR as a lone terminator would
     // inject a phantom blank line and dispatch the frame early.
-    const frames = await collect(['event: delta\r', '\ndata: {"text":"split"}\r\n\r\n']);
+    const frames = await collect([
+      'event: delta\r',
+      '\ndata: {"text":"split"}\r\n\r\n',
+    ]);
     expect(frames).toEqual([{ event: 'delta', data: '{"text":"split"}' }]);
   });
 
@@ -94,7 +110,9 @@ describe('parseSseStream', () => {
   });
 
   it('discards a trailing frame that never got its terminating blank line', async () => {
-    const frames = await collect(['event: delta\ndata: {"text":"done"}\n\nevent: delta\ndata: partial']);
+    const frames = await collect([
+      'event: delta\ndata: {"text":"done"}\n\nevent: delta\ndata: partial',
+    ]);
     expect(frames).toEqual([{ event: 'delta', data: '{"text":"done"}' }]);
   });
 

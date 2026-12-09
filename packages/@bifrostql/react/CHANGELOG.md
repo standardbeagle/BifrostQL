@@ -147,6 +147,8 @@ the call-site update it requires.
 
 ### Added
 
+- **`@bifrostql/react/chat`: the client for the BifrostQL chat endpoints.** A new entry point with no React and no TanStack Query: `createChatClient({ basePath, fetch, headers, credentials })` returns `createConversation`, `streamMessage` (an async iterator of `ChatStreamEvent`s), `resolveConfirmation`, `mediaFetchPath` and `resolveMediaUrl`; the same functions are also exported bound to the default `/_chat` mount. `parseSseStream` is the SSE parser underneath. `ChatStreamEvent` adds two events: `view` (a live grid, chart, pivot or dashboard a chat tool produced, as a spec of GraphQL names and filter values to fetch through your own GraphQL client) and `pin-proposal` (the model proposes pinning a view to a dashboard; nothing is saved until the user acts). `parseChatView` and `parseChatPinProposal` drop a malformed envelope, so an unknown view kind never reaches a renderer. The client moved here from `examples/chat`, which now imports it.
+
 - **`labelSortTokens(link, direction, members)`: sort a foreign-key column by its label.** The sort tokens for a foreign-key column that shows its linked row's label: the server's `<link>__<label>` member, then the key columns, or the key columns alone when `members` (from `SORT_MEMBERS_QUERY`, read with `readSortMembers`) does not offer it. `sortEnumTypeName(table)` names the enum to read.
 
 - **`cycleSort(sort, field, additive)`: the header-click sort cycle.** A plain

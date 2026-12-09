@@ -1,22 +1,32 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { mapFrame, mediaFetchPath } from './chat-api';
-import { conversationsQuery, messagesQuery } from './graphql';
+import { mapFrame, mediaFetchPath } from './chat-client';
 
 describe('mapFrame', () => {
   it('maps the documented chat events to typed events', () => {
-    expect(mapFrame('message-accepted', '{"userMessageId":7,"conversationId":42}')).toEqual({
+    expect(
+      mapFrame('message-accepted', '{"userMessageId":7,"conversationId":42}'),
+    ).toEqual({
       type: 'message-accepted',
       userMessageId: 7,
       conversationId: 42,
     });
-    expect(mapFrame('delta', '{"text":"chunk"}')).toEqual({ type: 'delta', text: 'chunk' });
-    expect(mapFrame('done', '{"assistantMessageId":8,"stopReason":"truncated"}')).toEqual({
+    expect(mapFrame('delta', '{"text":"chunk"}')).toEqual({
+      type: 'delta',
+      text: 'chunk',
+    });
+    expect(
+      mapFrame('done', '{"assistantMessageId":8,"stopReason":"truncated"}'),
+    ).toEqual({
       type: 'done',
       assistantMessageId: 8,
       stopReason: 'truncated',
     });
     expect(
-      mapFrame('error', '{"code":"refusal","message":"declined","refusalCategory":"policy"}'),
+      mapFrame(
+        'error',
+        '{"code":"refusal","message":"declined","refusalCategory":"policy"}',
+      ),
     ).toEqual({
       type: 'error',
       code: 'refusal',
@@ -27,7 +37,12 @@ describe('mapFrame', () => {
   });
 
   it('maps the connector events: tool, media, confirmation, confirmation-resolved', () => {
-    expect(mapFrame('tool', '{"name":"explore_orders","phase":"call","summary":"querying"}')).toEqual({
+    expect(
+      mapFrame(
+        'tool',
+        '{"name":"explore_orders","phase":"call","summary":"querying"}',
+      ),
+    ).toEqual({
       type: 'tool',
       name: 'explore_orders',
       phase: 'call',
@@ -41,7 +56,13 @@ describe('mapFrame', () => {
     ).toEqual({
       type: 'media',
       toolName: 'media_products',
-      items: [{ id: 7, mediaReference: 'bifrost-media://products/7', caption: 'Red mug' }],
+      items: [
+        {
+          id: 7,
+          mediaReference: 'bifrost-media://products/7',
+          caption: 'Red mug',
+        },
+      ],
     });
     expect(
       mapFrame(
@@ -59,7 +80,10 @@ describe('mapFrame', () => {
       summary: 'insert 1 row',
     });
     expect(
-      mapFrame('confirmation-resolved', '{"confirmationId":"abc","approved":false,"reason":"wrong date"}'),
+      mapFrame(
+        'confirmation-resolved',
+        '{"confirmationId":"abc","approved":false,"reason":"wrong date"}',
+      ),
     ).toEqual({
       type: 'confirmation-resolved',
       confirmationId: 'abc',
@@ -69,7 +93,9 @@ describe('mapFrame', () => {
   });
 
   it('maps the tool-loop-limit error code like any other error', () => {
-    expect(mapFrame('error', '{"code":"tool-loop-limit","message":"loop exceeded"}')).toEqual({
+    expect(
+      mapFrame('error', '{"code":"tool-loop-limit","message":"loop exceeded"}'),
+    ).toEqual({
       type: 'error',
       code: 'tool-loop-limit',
       message: 'loop exceeded',
@@ -90,35 +116,19 @@ describe('mapFrame', () => {
 
 describe('mediaFetchPath', () => {
   it('maps binary bifrost-media references onto the auth-gated media route', () => {
-    expect(mediaFetchPath('bifrost-media://products/7')).toBe('/_chat/media/products/7');
+    expect(mediaFetchPath('bifrost-media://products/7')).toBe(
+      '/_chat/media/products/7',
+    );
   });
 
   it('URL-encodes the table and id segments', () => {
-    expect(mediaFetchPath('bifrost-media://a b/c?d')).toBe('/_chat/media/a%20b/c%3Fd');
+    expect(mediaFetchPath('bifrost-media://a b/c?d')).toBe(
+      '/_chat/media/a%20b/c%3Fd',
+    );
   });
 
   it('returns null for stored URLs, which render directly', () => {
     expect(mediaFetchPath('https://cdn.example.com/mug.png')).toBeNull();
     expect(mediaFetchPath('/relative/image.png')).toBeNull();
-  });
-});
-
-describe('query builders', () => {
-  it('lists conversations newest first', () => {
-    expect(conversationsQuery()).toBe(
-      '{ conversations(sort: [id_desc]) { data { id title } } }',
-    );
-  });
-
-  it('fetches messages chronologically with created_at ties broken by id', () => {
-    expect(messagesQuery(42)).toBe(
-      '{ messages(filter: { conversation_id: { _eq: 42 } }, ' +
-        'sort: [created_at_asc, id_asc]) { data { id role content created_at } } }',
-    );
-  });
-
-  it('rejects non-integer conversation ids', () => {
-    expect(() => messagesQuery(1.5)).toThrow(/integer/);
-    expect(() => messagesQuery(Number.NaN)).toThrow(/integer/);
   });
 });

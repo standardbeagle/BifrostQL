@@ -1,0 +1,30 @@
+{
+  "viewId": "v_aaaaaaaabbbbbbbbccccccccdddddddd",
+  "toolName": "build_dashboard",
+  "kind": "dashboard",
+  "title": "Q2 review",
+  "spec": {
+    "title": "Q2 review",
+    "tiles": [
+      {
+        "id": "t1",
+        "kind": "chart",
+        "spec": {
+          "kind": "bifrost.chart",
+          "version": 2,
+          "source": { "kind": "table", "table": "SalesOrder" },
+          "dimension": { "column": "region" },
+          "measures": [{ "op": "sum", "column": "total" }],
+          "chartType": "bar"
+        },
+        "layout": { "x": 0, "y": 0, "w": 6, "h": 4 }
+      },
+      {
+        "id": "t2",
+        "kind": "table",
+        "spec": { "table": "Customer", "columns": ["id", "name"], "pageSize": 10 },
+        "layout": { "x": 6, "y": 0, "w": 6, "h": 4 }
+      }
+    ]
+  }
+}

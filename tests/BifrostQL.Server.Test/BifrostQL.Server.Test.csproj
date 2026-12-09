@@ -56,6 +56,10 @@
     <None Include="..\..\packages\@bifrostql\react\src\hooks\__fixtures__\delta-wire-contract.json"
           Link="Fixtures\delta-wire-contract.json"
           CopyToOutputDirectory="PreserveNewest" />
+    <!-- The chat `view` / `pin-proposal` SSE payloads; @bifrostql/react's chat client parses the same files. -->
+    <None Include="..\Shared\chat-view-spec\*.json"
+          Link="Fixtures\chat-view-spec\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
     <!-- The error replies the React package's auth decision is tested against. -->
     <None Include="..\..\packages\@bifrostql\react\src\utils\__fixtures__\graphql-error-wire-contract.json"
           Link="Fixtures\graphql-error-wire-contract.json"

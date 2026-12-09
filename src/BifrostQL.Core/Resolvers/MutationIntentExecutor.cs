@@ -146,6 +146,13 @@ public sealed class MutationIntent
     public HiddenTableAccess? HiddenTableAccess { get; init; }
 
     /// <summary>
+    /// Lets the intent write a <c>visibility: hidden</c> column. Only BifrostQL.Core's engine
+    /// writers can produce a value, see <see cref="Resolvers.HiddenColumnWrite"/>; without it a
+    /// write naming a hidden column is refused like a policy-denied column.
+    /// </summary>
+    public HiddenColumnWrite? HiddenColumnWrite { get; init; }
+
+    /// <summary>
     /// The caller's operation id for this write, as the adapter's wire carried it (gRPC
     /// <c>idempotency-key</c> metadata, an MCP write tool's <c>operation_id</c> argument), or null.
     /// On a table that declares <c>operation-id</c> the write runs as a GraphQL write with an id
@@ -318,6 +325,12 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
         // MutationRestoreCapability, so this can only trip on a forged intent.
         var restore = ResolveRestoreCapability(intent);
 
+        // A hidden column is in no published shape, so a client write naming one was not built
+        // from what the caller can see; refused before any shaping. Engine writers replaying
+        // stored rows carry HiddenColumnWrite (or HiddenTableAccess for a hidden table).
+        if (intent.HiddenColumnWrite is null && intent.HiddenTableAccess is null)
+            HiddenColumnWrite.Refuse(table, intent.Data.Keys, intent.Endpoint, nameof(MutationIntentExecutor));
+
         MutationPipelineContext Context(OperationWriteScope? writeScope) => new()
         {
             Model = model,
@@ -451,6 +464,10 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
                 "The mutation intent names a table that is not part of the endpoint's model.",
                 $"Mutation batch intent table miss: '{intent.Table}' on endpoint '{intent.Endpoint}'.",
                 nameof(MutationIntentExecutor));
+
+        // Batches come only from client-facing surfaces (RESP, plan tools): no engine capability.
+        foreach (var action in intent.Actions)
+            HiddenColumnWrite.Refuse(table, action.Data.Keys, intent.Endpoint, nameof(MutationIntentExecutor));
 
         var actions = intent.Actions.Select(action => new BatchMutationPipeline.BatchAction(
             action.Action switch

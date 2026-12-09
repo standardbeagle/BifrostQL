@@ -25,6 +25,9 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
     private const string EndpointPath = "/graphql";
     private const string Profile = "sales";
 
+    // Hides customers.nickname and nothing else, so customers stays writable under it.
+    private const string HiddenOnlyProfile = "hidden-only";
+
     // Every rule lives ONLY in the profile: the base model publishes both tables raw.
     private static readonly string[] ProfileRules =
     {
@@ -50,6 +53,11 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
             "INSERT INTO secrets VALUES (1, 's3cr3t');");
         _registry = new BifrostProfileRegistry();
         _registry.Add(new BifrostProfile { Name = Profile, Modules = Array.Empty<string>(), Metadata = ProfileRules });
+        _registry.Add(new BifrostProfile
+        {
+            Name = HiddenOnlyProfile, Modules = Array.Empty<string>(),
+            Metadata = new[] { "*.customers.nickname { visibility: hidden }" },
+        });
     }
 
     public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
@@ -285,6 +293,87 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
         (await act.Should().ThrowAsync<BifrostExecutionError>())
             .Which.Message.Should().NotContain("secrets");
         (await Scalar("SELECT note FROM secrets WHERE id = 1")).Should().Be("s3cr3t");
+    }
+
+    private Dictionary<string, object?> HiddenOnly() => new()
+    {
+        ["tenant_id"] = "t1",
+        [BifrostProfile.UserContextKey] = _registry.Get(HiddenOnlyProfile),
+    };
+
+    private static MutationIntent NicknameUpdate(IDictionary<string, object?> context, string key, HiddenColumnWrite? capability = null) => new()
+    {
+        Table = "customers", Action = MutationIntentAction.Update,
+        Data = new Dictionary<string, object?> { [key] = "renamed" }, PrimaryKey = new object?[] { 1 },
+        UserContext = context, Endpoint = EndpointPath, HiddenColumnWrite = capability,
+    };
+
+    // The seam refuses a client write naming a hidden column, by either spelling, with the
+    // policy column-write denial and no column name; the table itself stays writable.
+    [Theory]
+    [InlineData("nickname")]
+    [InlineData("NICKNAME")]
+    public async Task StampedWrite_NamingAProfileHiddenColumn_IsRefusedAtTheSeam(string key)
+    {
+        var writes = Writes(Endpoints());
+
+        var act = () => writes.ExecuteAsync(NicknameUpdate(HiddenOnly(), key));
+        var error = (await act.Should().ThrowAsync<BifrostExecutionError>()).Which;
+        error.Message.Should().Be("The mutation writes a field that is not permitted by authorization policy.");
+        error.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await Scalar("SELECT nickname FROM customers WHERE id = 1")).Should().Be("annie");
+
+        // Control: the same profile writes a visible column of the same row.
+        await writes.ExecuteAsync(new MutationIntent
+        {
+            Table = "customers", Action = MutationIntentAction.Update,
+            Data = new Dictionary<string, object?> { ["name"] = "Anne" }, PrimaryKey = new object?[] { 1 },
+            UserContext = HiddenOnly(), Endpoint = EndpointPath,
+        });
+        (await Scalar("SELECT name FROM customers WHERE id = 1")).Should().Be("Anne");
+    }
+
+    [Fact]
+    public async Task StampedBatchWrite_NamingAProfileHiddenColumn_IsRefusedAtTheSeam()
+    {
+        var writes = Writes(Endpoints());
+
+        var act = () => writes.ExecuteBatchAsync(new MutationBatchIntent
+        {
+            Table = "customers",
+            Actions = new[]
+            {
+                new MutationBatchAction(MutationIntentAction.Update,
+                    new Dictionary<string, object?> { ["id"] = 1, ["nickname"] = "renamed" }),
+            },
+            UserContext = HiddenOnly(), Endpoint = EndpointPath,
+        });
+        (await act.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await Scalar("SELECT nickname FROM customers WHERE id = 1")).Should().Be("annie");
+    }
+
+    [Fact]
+    public async Task EngineWrite_CarryingHiddenColumnWrite_WritesTheHiddenColumn()
+    {
+        var writes = Writes(Endpoints());
+
+        await writes.ExecuteAsync(NicknameUpdate(HiddenOnly(), "nickname", HiddenColumnWrite.Granted));
+
+        (await Scalar("SELECT nickname FROM customers WHERE id = 1")).Should().Be("renamed");
+    }
+
+    [Fact]
+    public void HiddenColumnWrite_HasNoPublicWayToMintAValue()
+    {
+        var type = typeof(HiddenColumnWrite);
+        type.IsSealed.Should().BeTrue();
+        type.GetConstructors(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Should().BeEmpty();
+        type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Should().BeEmpty();
+        type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Should().BeEmpty();
+        type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(m => m.ReturnType == type).Should().BeEmpty();
     }
 
     [Fact]

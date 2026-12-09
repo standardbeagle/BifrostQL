@@ -439,6 +439,12 @@ namespace BifrostQL.AdapterConformance
                             Modules = Array.Empty<string>(),
                             Metadata = SanitizedProfileRules,
                         });
+                        o.AddProfile(new BifrostProfile
+                        {
+                            Name = HiddenColumnProfile,
+                            Modules = Array.Empty<string>(),
+                            Metadata = HiddenColumnProfileRules,
+                        });
                         RegisterAdapter(o);
                     });
                     ConfigureAdapterServices(services);
@@ -729,6 +735,25 @@ namespace BifrostQL.AdapterConformance
             "*.documents { visibility: hidden }",
         };
 
+        /// <summary>
+        /// A second profile that only hides <c>orders.notes</c>, leaving orders writable, so a write
+        /// naming the hidden column is refused for that reason alone (not by a read-only table).
+        /// <see cref="HiddenColumnProfileUser"/> runs under it.
+        /// </summary>
+        protected const string HiddenColumnProfile = "conformance-hidden-column";
+
+        /// <summary>The user id the fixture's decorator assigns <see cref="HiddenColumnProfile"/> to.</summary>
+        protected const string HiddenColumnProfileUser = "hidden-column-user";
+
+        private static readonly string[] HiddenColumnProfileRules =
+        {
+            "*.orders.notes { visibility: hidden }",
+        };
+
+        /// <summary>A tenant principal whose user id the fixture assigns <see cref="HiddenColumnProfile"/> to.</summary>
+        protected static ClaimsPrincipal HiddenColumnProfilePrincipal(string tenantId) =>
+            TenantPrincipal(HiddenColumnProfileUser, tenantId);
+
         /// <summary>A tenant principal whose user id the fixture assigns <see cref="SanitizedProfile"/> to.</summary>
         protected static ClaimsPrincipal SanitizedProfilePrincipal(string tenantId) =>
             TenantPrincipal(SanitizedProfileUser, tenantId);
@@ -779,10 +804,17 @@ namespace BifrostQL.AdapterConformance
 
             private IDictionary<string, object?> Stamp(IDictionary<string, object?> userContext)
             {
-                if (userContext.Count > 0
-                    && string.Equals(PolicyIdentity.FromUserContext(userContext).Id, SanitizedProfileUser, StringComparison.Ordinal))
-                    userContext[BifrostProfile.UserContextKey] = _registry.Get(SanitizedProfile)
-                        ?? throw new InvalidOperationException($"The fixture registers no profile '{SanitizedProfile}'.");
+                if (userContext.Count == 0)
+                    return userContext;
+                var profileName = PolicyIdentity.FromUserContext(userContext).Id switch
+                {
+                    SanitizedProfileUser => SanitizedProfile,
+                    HiddenColumnProfileUser => HiddenColumnProfile,
+                    _ => null,
+                };
+                if (profileName is not null)
+                    userContext[BifrostProfile.UserContextKey] = _registry.Get(profileName)
+                        ?? throw new InvalidOperationException($"The fixture registers no profile '{profileName}'.");
                 return userContext;
             }
         }
@@ -921,6 +953,38 @@ namespace BifrostQL.AdapterConformance
             // Control: the same write without the profile runs.
             await ExecuteMutationAsync(Update(TenantPrincipal("user-a", "tenant-a"), "base-write"));
             (await DbScalarAsync("SELECT name FROM orders WHERE id = 1")).Should().Be("base-write");
+        }
+
+        [Fact]
+        public async Task Mutate_UnderAProfile_AColumnTheProfileHides_IsNeverWritten()
+        {
+            if (!AdapterSupportsMutations) return;
+
+            ConformanceMutationRequest Update(ClaimsPrincipal principal, string notes) => new()
+            {
+                Table = "orders",
+                Action = ConformanceMutationAction.Update,
+                Data = new Dictionary<string, object?> { ["notes"] = notes },
+                PrimaryKey = new object?[] { 1 },
+                Principal = principal,
+                Endpoint = EndpointPath,
+            };
+
+            // The profile hides notes and nothing else, so orders stays writable to this caller:
+            // the write is refused (or, on a wire that drops unknown fields, has no effect) only
+            // because it names the hidden column.
+            var ex = await Record.ExceptionAsync(
+                () => ExecuteMutationAsync(Update(HiddenColumnProfilePrincipal("tenant-a"), "profile-write")));
+            (await DbScalarAsync("SELECT notes FROM orders WHERE id = 1"))
+                .Should().Be("internal-note", "a column the caller's profile hides is never written");
+            // The refusal may echo the caller's own field name (GraphQL's input validation answers
+            // "Unknown field", as for a column that does not exist), but never the stored value.
+            if (ex is not null)
+                FlattenMessages(ex).Should().NotContain("internal-note", "the refusal carries no row data");
+
+            // Control: the same write without the profile runs.
+            await ExecuteMutationAsync(Update(TenantPrincipal("user-a", "tenant-a"), "base-write"));
+            (await DbScalarAsync("SELECT notes FROM orders WHERE id = 1")).Should().Be("base-write");
         }
 
         // ---- (c2) table existence is not an oracle (opt-in) -----------------

@@ -48,7 +48,7 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
     private const string ActionDeniedMessage =
         "Access denied by authorization policy.";
 
-    private const string ColumnWriteDeniedMessage =
+    internal const string ColumnWriteDeniedMessage =
         "The mutation writes a field that is not permitted by authorization policy.";
 
     private static readonly PolicyEvaluator Evaluator = new();

@@ -154,6 +154,8 @@ namespace BifrostQL.Core.Modules.Crypto
                     PrimaryKey = primaryKey,
                     UserContext = rowContext,
                     Endpoint = endpoint,
+                    // Rewrites stored ciphertext, which may sit in a hidden column.
+                    HiddenColumnWrite = HiddenColumnWrite.Granted,
                 }, cancellationToken);
 
                 reEncrypted++;

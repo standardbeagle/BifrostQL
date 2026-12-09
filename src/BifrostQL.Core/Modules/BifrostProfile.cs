@@ -100,6 +100,16 @@ public sealed class BifrostProfile
     public string? RequireRole { get; init; }
 
     /// <summary>
+    /// Lets this profile's <see cref="Metadata"/> widen the base rules for tenant isolation, soft
+    /// delete, visibility and authorization policy (un-hide a column, drop or change a tenant
+    /// filter, grant an action the base withholds). Off by default: an overlay that widens any of
+    /// them fails the profile's build, so a caller who selects the profile by header or query
+    /// parameter gets an error instead of the wider schema. Set it only on a profile gated by
+    /// <see cref="RequireRole"/> or assigned by the host's identity.
+    /// </summary>
+    public bool AllowWidening { get; init; }
+
+    /// <summary>
     /// Returns true if the given module should be active under this profile.
     /// Modules that do not implement <see cref="IModuleNamed"/> are always active.
     /// When <see cref="Modules"/> is null, all modules are active (default behavior).

@@ -294,7 +294,7 @@ namespace BifrostQL.Server
 
         /// <summary>
         /// Registers the profiles in a configuration section such as <c>BifrostQL:Profiles</c>. Each child is
-        /// one profile: <c>modules</c>, <c>requireRole</c>, <c>label</c> and <c>metadata</c>. An unknown key
+        /// one profile: <c>modules</c>, <c>requireRole</c>, <c>label</c>, <c>metadata</c> and <c>allowWidening</c>. An unknown key
         /// refuses startup.
         /// </summary>
         public BifrostSetupOptions BindProfiles(IConfigurationSection? section)

@@ -16,6 +16,7 @@ namespace BifrostQL.UI.Web
         public string[]? Modules { get; init; }
         public string[]? Metadata { get; init; }
         public string? RequireRole { get; init; }
+        public bool AllowWidening { get; init; }
     }
 
     /// <summary>Root of a bundled <c>&lt;schema&gt;.bifrost.json</c> profile config.</summary>
@@ -60,6 +61,7 @@ namespace BifrostQL.UI.Web
                 Modules = d.Modules,
                 Metadata = d.Metadata,
                 RequireRole = d.RequireRole,
+                AllowWidening = d.AllowWidening,
             }));
         }
     }

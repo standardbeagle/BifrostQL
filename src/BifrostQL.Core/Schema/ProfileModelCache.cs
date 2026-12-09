@@ -41,6 +41,14 @@ namespace BifrostQL.Core.Schema
         /// <summary>Test hook: invoked with the profile name at the start of each build.</summary>
         internal Action<string>? OnBuilding { get; set; }
 
+        // The base rules' model, built once and without a schema: the reference every overlay is
+        // checked against (ProfileOverlayGuard). It depends only on the read and the base rules.
+        private Lazy<IDbModel>? _baseModel;
+        private IDbModel BaseModel
+            => LazyInitializer.EnsureInitialized(ref _baseModel, () => new Lazy<IDbModel>(
+                () => _loader.BuildModel(_read, new MetadataLoader(_baseMetadataRules), _additionalMetadata),
+                LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
         public ProfileModelCache(
             DbModelLoader loader,
             SchemaData read,
@@ -103,6 +111,36 @@ namespace BifrostQL.Core.Schema
         public void Prebuild(string? profileName) => GetFor(profileName);
 
         /// <summary>
+        /// Builds the model (not the schema) of every registered profile that carries an overlay and
+        /// refuses one that widens the base rules (<see cref="ProfileOverlayGuard"/>), so a widening
+        /// overlay stops the endpoint's load instead of waiting for the first request to select it.
+        /// An overlay that fails to build for another reason is left to <see cref="GetFor"/>, which
+        /// reports it when the profile is selected, as before.
+        /// </summary>
+        public void ValidateOverlays()
+        {
+            if (_registry is null)
+                return;
+            var baseModel = BaseModel;
+            foreach (var profile in _registry.All)
+            {
+                if (profile.Metadata is not { Count: > 0 } || profile.AllowWidening)
+                    continue;
+                IDbModel model;
+                try
+                {
+                    model = _loader.BuildModel(
+                        _read, new MetadataLoader(_baseMetadataRules.Concat(profile.Metadata).ToList()), _additionalMetadata);
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+                ProfileOverlayGuard.EnsureTightensOnly(profile, baseModel, model);
+            }
+        }
+
+        /// <summary>
         /// True when <paramref name="profileName"/> names a profile this cache's registry holds, so
         /// <see cref="GetFor"/> builds that profile's own overlay rather than falling back to the
         /// raw default. The intent executors ask before resolving a stamped profile: a stamp the
@@ -139,6 +177,11 @@ namespace BifrostQL.Core.Schema
                 : (IReadOnlyCollection<string>)_baseMetadataRules;
 
             var model = _loader.BuildModel(_read, new MetadataLoader(rules), _additionalMetadata);
+
+            // An overlay may only tighten tenant, soft-delete, visibility and policy rules unless
+            // the profile opts in.
+            if (profile.Metadata is { Count: > 0 } && !profile.AllowWidening)
+                ProfileOverlayGuard.EnsureTightensOnly(profile, BaseModel, model);
 
             // Attach the pre-loaded enum map BEFORE schema emission so enum-aware
             // schema generation and request-time code can read it off the model.

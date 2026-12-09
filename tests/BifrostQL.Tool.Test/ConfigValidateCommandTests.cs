@@ -454,6 +454,61 @@ public sealed class ConfigValidateCommandTests : IDisposable
         writer.ToString().Should().Contain("model not validated");
     }
 
+    // The server's own widening check runs over BifrostQL:Profiles: a profile overlay that
+    // un-hides a base-hidden column is an error naming the profile, the same overlay with
+    // allowWidening passes, and a tightening overlay passes.
+    [Theory]
+    [InlineData("main.orders.title { visibility: visible }", false, true)]
+    [InlineData("main.orders.title { visibility: visible }", true, false)]
+    [InlineData("main.orders.created_by { visibility: hidden }", false, false)]
+    public async Task WithConnection_ProfileOverlay_WideningIsAnError_UnlessAllowed(
+        string overlay, bool allowWidening, bool expectError)
+    {
+        var connectionString = await CreateDatabaseAsync();
+        var config = JsonSerializer.Serialize(new
+        {
+            BifrostQL = new
+            {
+                Metadata = new[] { "main.orders.title { visibility: hidden }" },
+                Profiles = new Dictionary<string, object>
+                {
+                    ["partner"] = new { metadata = new[] { overlay }, allowWidening },
+                },
+            },
+        });
+
+        var (exit, json) = await RunRawAsync(connectionString, config);
+
+        if (expectError)
+        {
+            exit.Should().Be(1, json.ToString());
+            Messages(json).Should().ContainSingle().Which.Should()
+                .Contain("Profile 'partner' metadata widens the base rules")
+                .And.Contain("main.orders.title is hidden in the base and published by the profile");
+        }
+        else
+        {
+            exit.Should().Be(0, json.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task ProfileWithUnknownSetting_IsRefusedLikeTheHostRefusesIt()
+    {
+        var config = JsonSerializer.Serialize(new
+        {
+            BifrostQL = new
+            {
+                Profiles = new Dictionary<string, object> { ["partner"] = new { allowWidenning = true } },
+            },
+        });
+
+        var (exit, json) = await RunRawAsync(null, config);
+
+        exit.Should().Be(1);
+        Messages(json).Should().ContainSingle().Which.Should().Contain("'allowWidenning'");
+    }
+
     private async Task<string> CreateDatabaseAsync()
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));

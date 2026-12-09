@@ -46,6 +46,9 @@ namespace BifrostQL.Server
                 loader, read, metadataRules, additionalMetadata, registry, enumValues, operations);
             // Default/base build (null → empty default profile) for back-compat extensions.
             var (model, schema) = profileCache.GetFor(null);
+            // A profile whose overlay widens a base tenant, soft-delete, visibility or policy rule
+            // (without allowWidening) refuses the endpoint's load.
+            profileCache.ValidateOverlays();
             return new Inputs(new Dictionary<string, object?>
             {
                 { "model", model },

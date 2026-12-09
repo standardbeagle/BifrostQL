@@ -26,7 +26,12 @@ const serverSchema = buildSchema(`
   type ordersNumbers { id: Float }
   type ordersAggregateRow { id: Int region: String _count: Int _sum: ordersNumbers _avg: ordersNumbers _min: ordersNumbers _max: ordersNumbers }
   type customersAggregateRow { id: Int _count: Int }
+  type order_itemsAggregateRow { _count: Int }
+  type sales_orders { id: Int region: String }
+  type sales_orders_paged { total: Int data: [sales_orders] }
   type Query {
+    order_itemsAggregate(limit: Int): [order_itemsAggregateRow]
+    sales_orders(limit: Int, offset: Int, filter: TableFilterordersInput): sales_orders_paged
     orders(limit: Int, offset: Int, filter: TableFilterordersInput): orders_paged
     ordersAggregate(limit: Int, filter: TableFilterordersInput, groupBy: [ordersColumns!]): [ordersAggregateRow]
     customersAggregate(limit: Int, groupBy: [customersColumns!]): [customersAggregateRow]
@@ -80,6 +85,8 @@ function fetcher({ failOrders = false } = {}) {
     if (query.includes("PaneSchema")) return Promise.resolve({ _dbSchema: dbSchema });
     if (query.includes("ordersAggregate")) return failOrders ? Promise.reject(new Error("orders unavailable")) : Promise.resolve({ ordersAggregate: query.includes("groupBy") ? [{ region: "north", _count: 7 }] : [{ _count: 7 }] });
     if (query.includes("customersAggregate")) return Promise.resolve({ customersAggregate: [{ _count: 3 }] });
+    if (query.includes("order_itemsAggregate")) return Promise.resolve({ order_itemsAggregate: [{ _count: 5 }] });
+    if (query.includes("DashboardTable") && query.includes("sales_orders(")) return Promise.resolve({ sales_orders: { data: [{ id: 901, region: "west" }] } });
     if (query.includes("DashboardTable")) return Promise.resolve({ orders: { data: [{ id: 101, region: "north" }, { id: 102, region: "south" }] } });
     return Promise.resolve({});
   }) };
@@ -412,5 +419,102 @@ describe("new dashboard tiles", () => {
     expect(await screen.findByText("Orders rows")).toBeTruthy();
     const table = await screen.findByRole("article", { name: "Orders tile" });
     await waitFor(() => expect(Array.from(table.querySelectorAll("th")).map((th) => th.textContent)).toEqual(["Id", "Region"]));
+  });
+});
+
+// T-03: "Add count" and "Add table" always showed the first table in the
+// schema, and only a chart tile had a picker, so a count or table tile could
+// never show any other table.
+describe("dashboard tile table choice", () => {
+  const lastStored = (store: ReturnType<typeof memoryStore>) => store.put.mock.calls[store.put.mock.calls.length - 1][0].definition as DashboardDefinition;
+  const northOrders = { id: "north-orders", type: "query", name: "North orders", version: 1, definition: { kind: "bifrost.visual-query", version: 1, state: { tables: [{ table: "dbo.orders", alias: null }], columns: [{ tableRef: "dbo.orders", column: "id", show: true, sort: "none", sortOrder: null, alias: null, criteria: [] }], joins: [], filter: { op: "leaf", children: null, criterion: { table: "dbo.orders", column: "region", operator: "_eq", value: "north" } }, rowLimit: 5 } } };
+
+  it("lets a new count and a new table tile choose their table, from the keyboard, and saves the choice", async () => {
+    const store = memoryStore([]);
+    render(<DashboardPane fetcher={fetcher() as never} store={store as never} />);
+    const addCount = screen.getByRole("button", { name: "Add count" });
+    await waitFor(() => expect((addCount as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(addCount);
+    // Focus lands on the new tile's table picker: the next keys choose the table.
+    const countTable = await screen.findByLabelText("Table for Count of Orders");
+    await waitFor(() => expect(document.activeElement).toBe(countTable));
+    expect([...(countTable as HTMLSelectElement).options].map((option) => option.value)).toEqual(["orders", "sales_orders", "order_items"]);
+    fireEvent.change(countTable, { target: { value: "order_items" } });
+    expect(await screen.findByRole("article", { name: "Count of Order Items tile" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("Order Items rows").textContent).toContain("5"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+    const tableTable = await screen.findByLabelText("Table for Orders");
+    await waitFor(() => expect(document.activeElement).toBe(tableTable));
+    fireEvent.change(tableTable, { target: { value: "sales_orders" } });
+    expect(await screen.findByText("901")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(store.put).toHaveBeenCalled());
+    const stored = lastStored(store);
+    expect(stored.tiles.map((tile) => [tile.kind, (tile.config as { table: string }).table, tile.title])).toEqual([
+      ["count", "order_items", "Count of Order Items"],
+      ["table", "sales_orders", "Orders"],
+    ]);
+    // Retargeting keeps the tile where it was.
+    expect(stored.tiles[1].layout).toEqual({ x: 3, y: 0, w: 6, h: 4 });
+  });
+
+  it("binds a table tile to a saved query on its table, and back to all rows", async () => {
+    const itemsQuery = { ...northOrders, id: "items", name: "Pricey items", definition: { ...northOrders.definition, state: { ...northOrders.definition.state, tables: [{ table: "dbo.order items", alias: null }], columns: [], filter: null } } };
+    const store = memoryStore([dashboard(), northOrders, itemsQuery] as any[]);
+    const live = fetcher();
+    await openDashboardPane(store, live);
+    fireEvent.click(screen.getByRole("button", { name: "Edit dashboard" }));
+
+    const picker = await screen.findByLabelText("Saved query for Recent orders") as HTMLSelectElement;
+    // Only saved queries on the tile's own table are offered.
+    await waitFor(() => expect([...picker.options].map((option) => option.textContent)).toEqual(["All rows", "North orders"]));
+    fireEvent.change(picker, { target: { value: "north-orders" } });
+    expect(await screen.findByLabelText("Saved query for North orders")).toBeTruthy();
+    await waitFor(() => expect((live.query.mock.calls as Array<[string, Record<string, unknown>?]>).some(([query, variables]) => String(query).includes("DashboardTable") && JSON.stringify(variables?.filter) === JSON.stringify({ region: { _eq: "north" } }))).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(store.put).toHaveBeenCalled());
+    expect(lastStored(store).tiles.find((tile) => tile.id === "table")?.ref).toBe("north-orders");
+
+    fireEvent.change(screen.getByLabelText("Saved query for North orders"), { target: { value: "" } });
+    expect(await screen.findByRole("article", { name: "Orders tile" })).toBeTruthy();
+  });
+
+  it("loads a dashboard saved before tiles had a table picker, and lets its tiles move to another table", async () => {
+    // The stored JSON exactly as the pre-T-03 build wrote it: count and table
+    // tiles carry { table, ... } config, and a tile bound to a saved query
+    // carries only its ref (no config at all).
+    const stored = JSON.parse(`{"kind":"bifrost.dashboard","version":1,"grid":{"cols":12},"tiles":[
+      {"id":"c1","kind":"count","title":"Count of Orders","layout":{"x":0,"y":0,"w":3,"h":4},"config":{"table":"orders","label":"Orders rows"}},
+      {"id":"t1","kind":"table","title":"Orders","layout":{"x":3,"y":0,"w":6,"h":4},"config":{"table":"orders","columns":["id","region"],"limit":10}},
+      {"id":"q1","kind":"count","title":"North","ref":"north-orders","layout":{"x":9,"y":0,"w":3,"h":4}}]}`);
+    expect(openDashboard(dashboard(stored) as never)).not.toBeNull();
+    const store = memoryStore([dashboard(stored), northOrders] as any[]);
+    await openDashboardPane(store);
+    await screen.findByText("101");
+    expect(screen.getByLabelText("Orders rows").textContent).toContain("7");
+    fireEvent.click(screen.getByRole("button", { name: "Edit dashboard" }));
+
+    await waitFor(() => expect((screen.getByLabelText("Table for Count of Orders") as HTMLSelectElement).value).toBe("orders"));
+    expect((screen.getByLabelText("Table for Orders") as HTMLSelectElement).value).toBe("orders");
+    expect((screen.getByLabelText("Table for North") as HTMLSelectElement).value).toBe("orders");
+    expect((screen.getByLabelText("Saved query for North") as HTMLSelectElement).value).toBe("north-orders");
+
+    fireEvent.change(screen.getByLabelText("Table for Count of Orders"), { target: { value: "order_items" } });
+    // A ref-only tile has no built-in config; clearing its binding builds one
+    // for its table instead of "Tile has no configuration.".
+    fireEvent.change(screen.getByLabelText("Saved query for North"), { target: { value: "" } });
+    expect(await screen.findByRole("article", { name: "Count of Order Items tile" })).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole("article", { name: "Count of Orders tile" })).toHaveLength(1));
+    expect(screen.queryByText("Tile has no configuration.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(store.put).toHaveBeenCalled());
+    expect(lastStored(store).tiles.map((tile) => [tile.id, tile.ref, (tile.config as { table?: string } | undefined)?.table])).toEqual([
+      ["c1", undefined, "order_items"], ["t1", undefined, "orders"], ["q1", undefined, "orders"],
+    ]);
   });
 });

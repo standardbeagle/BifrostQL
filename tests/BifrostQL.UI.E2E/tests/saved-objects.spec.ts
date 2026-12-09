@@ -64,6 +64,29 @@ test.describe('Saved objects (E-commerce)', () => {
     await expect(tile.getByText(/Table failed/)).toHaveCount(0);
   });
 
+  // T-03: "Add count" and "Add table" always showed the first table in the
+  // schema, with no way to change it.
+  test('a dashboard count tile shows the table the user picks, and keeps it after save', async ({ page }) => {
+    await openPane(page, 'Dashboards');
+    const addCount = page.getByRole('button', { name: 'Add count' });
+    await expect(addCount).toBeEnabled({ timeout: 20_000 });
+    await addCount.click();
+
+    // Focus moves to the new tile's table picker.
+    const picker = page.getByLabel(/^Table for Count of /);
+    await expect(picker).toBeFocused();
+    await picker.selectOption('products');
+    const tile = page.getByRole('article', { name: 'Count of Products tile' });
+    await expect(tile.locator('.bifrost-dashboard-count')).toHaveText(/^\d[\d,]*$/, { timeout: 20_000 });
+
+    await page.getByLabel('Dashboard name').fill('Product count');
+    await page.getByRole('button', { name: 'Save dashboard' }).click();
+    await page.getByRole('button', { name: 'New dashboard' }).click();
+    await expect(tile).toHaveCount(0);
+    await page.getByRole('button', { name: 'Product count', exact: true }).click();
+    await expect(page.getByRole('article', { name: 'Count of Products tile' })).toBeVisible();
+  });
+
   test('Visualize from the grid opens a chart of that table', async ({ page }) => {
     await openTable(page, 'orders');
     await page.getByRole('button', { name: 'Visualize', exact: true }).click();

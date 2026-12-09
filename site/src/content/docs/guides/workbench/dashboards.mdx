@@ -23,8 +23,8 @@ saves as a [saved object](/BifrostQL/concepts/saved-objects/) of
   saved-chart picker: selecting a saved chart points the tile at it by reference
   and updates the tile title to match the chart name. When the dashboard reloads
   after that chart is re-saved, the tile renders the updated definition.
-  Selecting **Built-in config** clears the reference and falls back to the
-  tile's inline configuration.
+  Selecting **Built-in config** clears the reference and rebuilds the tile's
+  inline configuration and title for its table.
 - **Count card** — displays a single row count computed by a server
   [aggregate](/BifrostQL/guides/aggregate-queries/) query
   (`<table>Aggregate { _count }`). A count tile accepts an optional `label` (shown
@@ -38,10 +38,14 @@ saves as a [saved object](/BifrostQL/concepts/saved-objects/) of
   renders an **Open full grid** button that opens the backing table in the data
   grid.
 
-In edit mode, only chart tiles expose a saved-object picker in the UI. Count and
-table tiles added from the toolbar start with inline configurations seeded from
-the first table in the loaded schema; references (`ref`), filters, and per-tile
-refresh intervals are loaded from saved dashboard definitions.
+In edit mode every tile has a **Table** picker, and a new tile starts on the
+first table in the loaded schema with focus on that picker, so you can choose its
+table straight away. Choosing a table rebuilds the tile's inline configuration
+and title for it, keeping the tile's place on the grid. A count or table tile
+also shows a saved-query picker when single-table, join-free saved queries exist
+on its table: choosing one binds the tile to it by `ref` (its filter, and for a
+table tile its shown columns and row limit, apply), and **All rows** clears the
+binding. Per-tile refresh intervals are loaded from saved dashboard definitions.
 
 Each tile queries the server on its own through the shell's configured
 `GraphQLFetcher` transport (following the active HTTP/JSON or binary WebSocket
@@ -56,8 +60,10 @@ setting), with its own loading and error state and an optional per-tile
 3. Enter a dashboard name in the **Name** field.
 4. Once the schema finishes loading and the add buttons enable, click
    **Add chart**, **Add count**, or **Add table** to place tiles on the grid.
-5. For a chart tile, choose a saved chart from the tile's dropdown to bind it by
-   reference, or leave **Built-in config** selected to use the seeded bar chart.
+5. Choose each tile's table in its **Table for …** picker. For a chart tile,
+   choose a saved chart from the tile's dropdown to bind it by reference, or
+   leave **Built-in config** selected to use the seeded bar chart; for a count or
+   table tile, optionally choose a saved query on its table.
 6. Drag a tile onto another tile to move it to that tile's grid position, click
    the resize handle (`↘`) to increase width (up to the grid column count) and
    height by one unit, or click **Remove** to delete a tile.

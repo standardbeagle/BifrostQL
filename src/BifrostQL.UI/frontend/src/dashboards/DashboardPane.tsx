@@ -1,11 +1,11 @@
-import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { ChartPreview } from "../charts/ChartPane";
 import { buildChartAggregateQuery, mapChartData, measureLabel, parseChartDefinition, type ChartData, type ChartDefinition } from "../charts/chart-model";
 import { PANE_SCHEMA_QUERY, paneColumnLabel, toPaneTables, type PaneTable } from "../lib/pane-schema";
 import { toFilter } from "../designer/designer-state";
 import { parseQueryDefinition } from "../designer/saved-query";
-import { resolveDesignerSource } from "../lib/visual-filter";
+import { resolveDesignerSource, resolveDesignerTable } from "../lib/visual-filter";
 import { assertDashboardName, blankDashboard, type CountTileConfig, type DashboardDefinition, type DashboardLayout, type DashboardTile, type TableTileConfig } from "./dashboard-model";
 import { openChart } from "../charts/chart-store";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
@@ -51,6 +51,35 @@ export function newDashboardTile(kind: DashboardTile["kind"], table: PaneTable, 
   }
   if (kind === "count") return { id, kind, layout, title: `Count of ${table.label}`, config: { table: table.graphQlName, label: `${table.label} rows` } };
   return { id, kind, layout, title: table.label, config: { table: table.graphQlName, columns: fields.slice(0, 4), limit: 10 } };
+}
+
+/**
+ * The same tile pointed at another table (T-03): config and title rebuilt as
+ * for a new tile, layout and refresh kept, any saved-object binding dropped
+ * (a binding names its own table). Exported for tests.
+ */
+export function retargetDashboardTile(tile: DashboardTile, table: PaneTable, cols: number): DashboardTile {
+  const fresh = newDashboardTile(tile.kind, table, 0, cols, tile.id);
+  return { ...fresh, layout: tile.layout, ...(tile.refreshSeconds !== undefined ? { refreshSeconds: tile.refreshSeconds } : {}) };
+}
+
+/** The GraphQL table a tile reads, bound or built in; undefined when it cannot be resolved. */
+function shownTable(tile: DashboardTile, resolved: ResolvedTile): string | undefined {
+  if ("kind" in resolved) return resolved.kind === "chart" ? resolved.config.source.table : resolved.config.table;
+  return builtInTable(tile);
+}
+
+function builtInTable(tile: DashboardTile): string | undefined {
+  const config = tile.config as { table?: unknown; source?: { table?: unknown } } | undefined;
+  const table = tile.kind === "chart" ? config?.source?.table : config?.table;
+  return typeof table === "string" ? table : undefined;
+}
+
+/** The GraphQL table of a saved single-table query, the only kind a count or table tile can show. */
+function savedQueryTable(object: SavedObject, schema: readonly SchemaTable[]): string | undefined {
+  const query = object.type === "query" ? parseQueryDefinition(object.definition) : null;
+  if (!query || query.state.tables.length !== 1 || query.state.joins.length !== 0) return undefined;
+  try { return resolveDesignerTable(query.state.tables[0].table, schema).graphQlName; } catch { return undefined; }
 }
 
 function configFromSaved(tile: DashboardTile, object: SavedObject, schema: readonly SchemaTable[] | null): ResolvedTile {
@@ -160,18 +189,46 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
   };
   const updateTile = (id: string, update: (tile: DashboardTile) => DashboardTile) => setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.id === id ? update(tile) : tile) }));
   const removeTile = (id: string) => setDefinition((current) => ({ ...current, tiles: current.tiles.filter((tile) => tile.id !== id) }));
-  const addTile = (kind: DashboardTile["kind"]) => setDefinition((current) => {
+  // A new tile starts on the first table, and focus goes to its table picker
+  // so the next keystrokes choose the table it should show (T-03: count and
+  // table tiles were stuck on the first table, with no way to change it).
+  const [focusTable, setFocusTable] = useState<string | null>(null);
+  const clearFocusTable = useCallback(() => setFocusTable(null), []);
+  const addTile = (kind: DashboardTile["kind"]) => {
     const table = schema?.[0];
-    if (!table) return current;
-    return { ...current, tiles: [...current.tiles, newDashboardTile(kind, table, current.tiles.length, current.grid.cols, randomUuid())] };
-  });
+    if (!table) return;
+    const id = randomUuid();
+    setDefinition((current) => ({ ...current, tiles: [...current.tiles, newDashboardTile(kind, table, current.tiles.length, current.grid.cols, id)] }));
+    setFocusTable(id);
+  };
+  const tableByName = (graphQlName: string | undefined) => schema?.find((table) => table.graphQlName === graphQlName);
+  const retarget = (id: string, graphQlName: string) => {
+    const table = tableByName(graphQlName);
+    if (table) updateTile(id, (tile) => retargetDashboardTile(tile, table, definition.grid.cols));
+  };
+  // Clearing a binding rebuilds the built-in config for the table the tile
+  // shows: an old tile saved with only a ref has no config to fall back on,
+  // and the bound object's name must not stay on as the title.
+  const unbind = (tile: DashboardTile, shown: string | undefined) => {
+    const table = tableByName(builtInTable(tile)) ?? tableByName(shown);
+    updateTile(tile.id, (current) => table ? retargetDashboardTile(current, table, definition.grid.cols) : { ...current, ref: undefined });
+  };
   // Binding sets tile.ref (resolveTile prefers it); the tile keeps its built-in
   // config so clearing the binding falls back instead of erroring. The title
   // follows the chart name on bind — a tile named after a different chart than
   // it renders is a dashboard that lies.
-  const bindChart = (id: string, ref: string) => updateTile(id, (tile) => ref
-    ? { ...tile, ref, title: savedById.get(ref)?.name ?? tile.title }
-    : { ...tile, ref: undefined });
+  const bind = (tile: DashboardTile, ref: string, shown: string | undefined) => ref
+    ? updateTile(tile.id, (current) => ({ ...current, ref, title: savedById.get(ref)?.name ?? current.title }))
+    : unbind(tile, shown);
+  const savedQueriesByTable = useMemo(() => {
+    const byTable = new Map<string, SavedObject[]>();
+    if (!schema) return byTable;
+    for (const object of objects) {
+      const table = savedQueryTable(object, schema);
+      if (table) byTable.set(table, [...(byTable.get(table) ?? []), object]);
+    }
+    return byTable;
+  }, [objects, schema]);
   const move = (id: string, target: DashboardLayout) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, x: target.x, y: target.y } }));
   const resize = (id: string) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, w: Math.min(definition.grid.cols, tile.layout.w + 1), h: tile.layout.h + 1 } }));
 
@@ -184,25 +241,32 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
       {error && <p role="alert">{error}</p>}
       {editMode && schemaError && <p role="alert">Schema failed to load, so new tiles cannot be added: {schemaError}</p>}
       <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} role="group" aria-label="Dashboard tile grid">
-        {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={savedById} schema={schema} fetcher={fetcher} editMode={editMode} savedCharts={savedCharts} onBindChart={bindChart} onMove={move} onResize={resize} onRemove={removeTile} onOpenTable={onOpenTable} />)}
+        {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={savedById} schema={schema} fetcher={fetcher} editMode={editMode} savedCharts={savedCharts} savedQueriesByTable={savedQueriesByTable} focusTable={focusTable === tile.id} onFocused={clearFocusTable} onBind={bind} onRetarget={retarget} onMove={move} onResize={resize} onRemove={removeTile} onOpenTable={onOpenTable} />)}
       </div>
     </section>
   </section></DashboardReload.Provider>;
 }
 
-function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCharts, onBindChart, onMove, onResize, onRemove, onOpenTable }: { tile: DashboardTile; savedById: Map<string, SavedObject>; schema: readonly SchemaTable[] | null; fetcher: GraphQLFetcher; editMode: boolean; savedCharts: SavedObject[]; onBindChart: (id: string, ref: string) => void; onMove: (id: string, target: DashboardLayout) => void; onResize: (id: string) => void; onRemove: (id: string) => void; onOpenTable?: (table: string) => void }) {
+function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCharts, savedQueriesByTable, focusTable, onFocused, onBind, onRetarget, onMove, onResize, onRemove, onOpenTable }: { tile: DashboardTile; savedById: Map<string, SavedObject>; schema: readonly SchemaTable[] | null; fetcher: GraphQLFetcher; editMode: boolean; savedCharts: SavedObject[]; savedQueriesByTable: Map<string, SavedObject[]>; focusTable: boolean; onFocused: () => void; onBind: (tile: DashboardTile, ref: string, shown: string | undefined) => void; onRetarget: (id: string, table: string) => void; onMove: (id: string, target: DashboardLayout) => void; onResize: (id: string) => void; onRemove: (id: string) => void; onOpenTable?: (table: string) => void }) {
   const [dragged, setDragged] = useState<string | null>(null);
   // Memoised on the tile and the saved-object map: resolveTile builds a fresh
   // config object, and a fresh config re-runs the tile's request effect. During
   // render it refetched every saved-query tile on each dashboard-name keystroke.
   const resolved = useMemo(() => resolveTile(tile, savedById, schema), [tile, savedById, schema]);
+  const shown = shownTable(tile, resolved);
+  const tablePicker = useRef<HTMLSelectElement>(null);
+  useEffect(() => { if (focusTable && editMode && tablePicker.current) { tablePicker.current.focus(); onFocused(); } }, [focusTable, editMode, onFocused]);
+  // A chart binds to saved charts; a count or table tile to the saved
+  // single-table queries (the Query Builder's saved views) on its table.
+  const bindable = tile.kind === "chart" ? savedCharts : (shown ? savedQueriesByTable.get(shown) ?? [] : []);
+  const savedLabel = tile.kind === "chart" ? "Saved chart" : "Saved query";
   const style = { gridColumn: `${tile.layout.x + 1} / span ${tile.layout.w}`, gridRow: `${tile.layout.y + 1} / span ${tile.layout.h}` };
   return <article className="bifrost-dashboard-tile" style={style} draggable={editMode} onDragStart={(event) => { event.dataTransfer.setData("text/plain", tile.id); setDragged(tile.id); }} onDragEnd={() => setDragged(null)} onDragOver={(event) => { if (editMode) event.preventDefault(); }} onDrop={(event) => { event.preventDefault(); const id = event.dataTransfer.getData("text/plain") || dragged; if (editMode && id && id !== tile.id) onMove(id, tile.layout); }} aria-label={`${tile.title} tile`}>
     {/* Title and controls share one wrapping header row, and the content gets
         the rest of the tile: the controls used to float absolutely over the
         title ("Chart tiBuilt-in config"), the resize glyph sat on "Remove", and
         content taller than the tile was clipped (R1-11). */}
-    <header className="bifrost-dashboard-tile__header"><h3 title={tile.title}>{tile.title}</h3>{editMode && <div className="bifrost-dashboard-tile__controls">{tile.kind === "chart" && <select aria-label={`Saved chart for ${tile.title}`} value={tile.ref ?? ""} onChange={(event) => onBindChart(tile.id, event.target.value)}><option value="">Built-in config</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select>}<span className="bifrost-dashboard-drag" role="img" aria-label={`Drag ${tile.title}`} title="Drag tile">⠿</span><button type="button" aria-label={`Remove ${tile.title}`} onClick={() => onRemove(tile.id)}>Remove</button><button type="button" className="bifrost-dashboard-resize" aria-label={`Resize ${tile.title}`} onClick={() => onResize(tile.id)}>↘</button></div>}</header>
+    <header className="bifrost-dashboard-tile__header"><h3 title={tile.title}>{tile.title}</h3>{editMode && <div className="bifrost-dashboard-tile__controls">{schema && schema.length > 0 && <select ref={tablePicker} aria-label={`Table for ${tile.title}`} value={shown ?? ""} onChange={(event) => onRetarget(tile.id, event.target.value)}>{!schema.some((table) => table.graphQlName === shown) && <option value="" disabled>Choose a table</option>}{schema.map((table) => <option key={`${table.schema}.${table.dbName}`} value={table.graphQlName}>{table.label}</option>)}</select>}{(tile.kind === "chart" || bindable.length > 0 || tile.ref) && <select aria-label={`${savedLabel} for ${tile.title}`} value={tile.ref ?? ""} onChange={(event) => onBind(tile, event.target.value, shown)}><option value="">{tile.kind === "chart" ? "Built-in config" : "All rows"}</option>{tile.ref && !bindable.some((object) => object.id === tile.ref) && <option value={tile.ref}>{savedById.get(tile.ref)?.name ?? tile.ref}</option>}{bindable.map((object) => <option key={object.id} value={object.id}>{object.name}</option>)}</select>}<span className="bifrost-dashboard-drag" role="img" aria-label={`Drag ${tile.title}`} title="Drag tile">⠿</span><button type="button" aria-label={`Remove ${tile.title}`} onClick={() => onRemove(tile.id)}>Remove</button><button type="button" className="bifrost-dashboard-resize" aria-label={`Resize ${tile.title}`} onClick={() => onResize(tile.id)}>↘</button></div>}</header>
     <div className="bifrost-dashboard-tile__body">{"error" in resolved ? <p className="bifrost-dashboard-error" role="alert">{resolved.error}</p> : "pending" in resolved ? <p>{resolved.pending}</p> : resolved.kind === "chart" ? <ChartTile fetcher={fetcher} definition={resolved.config} refreshSeconds={tile.refreshSeconds} /> : resolved.kind === "count" ? <CountTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} /> : <TableTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} onOpenTable={onOpenTable} table={schema?.find((item) => item.graphQlName === resolved.config.table)} />}</div>
   </article>;
 }

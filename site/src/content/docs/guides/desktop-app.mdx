@@ -214,6 +214,26 @@ The tabs are being filled in. A tab that isn't ready yet says so.
 
 ### Monitor
 
+The **Monitor** tab is a live dashboard. It samples the server every 2 seconds (choose 1 to 30 seconds, or **Pause**). Sampling stops while the tab or window is hidden, and after the window has been in the background for a minute. The server returns raw counters and the pane works out the rates itself, so a counter that resets (a restart, cleared statistics) starts its sparkline over instead of drawing a spike. Sparklines keep the last 15 minutes.
+
+| Tile | SQL Server | PostgreSQL | MySQL 8 | SQLite |
+|---|---|---|---|---|
+| Throughput | Batch requests, compilations, transactions per second | Transactions, rows read and written per second | Statements, selects, writes, slow queries per second | Not applicable |
+| Cache | Buffer cache hit ratio, page life expectancy, spills to tempdb | Buffer hit ratio over the last interval, temp files | InnoDB buffer pool hit ratio, temp tables on disk | The page cache size |
+| Waits | Top 10 by time waited in the last interval, benign waits left out | Sessions waiting at each sample (Postgres keeps no cumulative wait times) | Top 10 by time waited (most wait instruments are off by default, and the tile says how many are on) | Not applicable |
+| Sessions | Active, idle, idle in transaction, blocked, with the full list | The same, from `pg_stat_activity` | The same, from the processlist | Not applicable |
+| Blocking chain | A tree from each head blocker to the sessions waiting on it, with the head's last statement | The same, from `pg_blocking_pids` | The same, from `data_lock_waits` | Not applicable |
+| I/O by file | Bytes read and written per second and average stall per read and write, per database file | Per backend and object (`pg_stat_io`, PostgreSQL 16 and later), else block reads per table | Per data file | Each database file's size, free pages and WAL size |
+| Running now | Requests running, longest first | Active statements | Statements running | Not applicable |
+
+Sessions waiting on each other in a ring show as **Deadlock in progress**. The server normally ends one of them within seconds. The Monitor never ends a session itself. Without `VIEW SERVER STATE` (SQL Server), `pg_read_all_stats` (PostgreSQL) or `PROCESS` (MySQL), the session tiles show only your own sessions and say so. On SQL Server the server-wide tiles also need that permission, and each says so on its own.
+
+Below the tiles, **Flows** draws three sankey diagrams. Each one has **Show as table**, its text equivalent, and **Copy CSV**:
+
+- **Space**: the database through its filegroups or tablespaces to tables and indexes, by reserved or used bytes. A level with more than 12 objects keeps the largest and folds the rest into one "n more" node.
+- **Row flow (foreign keys)**: each referenced table to the tables that reference it. A band's width is the referencing table's estimated row count. A sankey can't draw a loop, so self-references, and the foreign key that closes any cycle, are left out and listed under the diagram. SQLite has row estimates only after `ANALYZE`. Until then every band has the same width.
+- **Workload**: a recording's statements from their source (the API, the SQL console, the builder, or another application) to the tables and indexes they read and how they read them (seek, scan or lookup), by executions or logical reads. **Read plans** explains the 15 busiest statements (estimated plans only, so nothing runs) to find their tables and indexes.
+
 ## Light and dark themes
 
 The app has a dark and a light theme. The **System / Light / Dark** switch picks one. It sits in the editor header and at the top right of the welcome, Quick Start, provider and connection screens, so the theme can be chosen before connecting:

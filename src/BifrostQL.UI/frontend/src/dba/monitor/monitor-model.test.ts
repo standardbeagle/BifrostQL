@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import type { DbaMonitorData, DbaMonitorSnapshot, DbaSection } from '../types';
+import { advance, EMPTY_MONITOR, fileIo, HISTORY_MS, intervalHitPct, rate, topWaits, waitSeries } from './monitor-model';
+
+const ok = (data: Partial<DbaMonitorData>): DbaSection<DbaMonitorData> => ({
+  status: 'ok',
+  data: { columns: [], rows: [], counters: {}, ...data },
+  unavailable: null,
+  partial: [],
+});
+
+const at = (seconds: number) => new Date(Date.UTC(2026, 11, 9, 10, 0, 0) + seconds * 1000).toISOString();
+
+const snap = (seconds: number, sections: DbaMonitorSnapshot['sections']): DbaMonitorSnapshot => ({ sampledAt: at(seconds), sections });
+
+const waitRow = (waitType: string, waitTimeMsTotal: number, waitsTotal: number) =>
+  ({ ref: null, values: { key: waitType, waitType, waitTimeMsTotal, waitsTotal } });
+
+describe('rate', () => {
+  it('is the delta per second', () => {
+    expect(rate(100, 160, 2)).toBe(30);
+  });
+  it('is unknown on the first sample, a reset (the counter went down), or no elapsed time', () => {
+    expect(rate(undefined, 5, 2)).toBeNull();
+    expect(rate(500, 20, 2)).toBeNull();
+    expect(rate(5, 9, 0)).toBeNull();
+  });
+});
+
+describe('advance', () => {
+  it('turns cumulative counters into rates and keeps gauges as they are', () => {
+    let state = advance(EMPTY_MONITOR, snap(0, { throughput: ok({ counters: { batchRequestsTotal: 1000, userConnections: 7 } }) }));
+    expect(state.rates).toEqual({});
+    expect(state.series['throughput.userConnections']).toEqual([{ at: Date.parse(at(0)), value: 7 }]);
+
+    state = advance(state, snap(2, { throughput: ok({ counters: { batchRequestsTotal: 1300, userConnections: 9 } }) }));
+    expect(state.rates['throughput.batchRequestsTotal']).toBe(150);
+    expect(state.rates['throughput.userConnections']).toBeUndefined();
+    expect(state.series['throughput.batchRequestsTotal']).toEqual([{ at: Date.parse(at(2)), value: 150 }]);
+    expect(state.series['throughput.userConnections'].map((p) => p.value)).toEqual([7, 9]);
+  });
+
+  it('restarts a series when its counter resets', () => {
+    let state = advance(EMPTY_MONITOR, snap(0, { throughput: ok({ counters: { transactionsTotal: 100 } }) }));
+    state = advance(state, snap(1, { throughput: ok({ counters: { transactionsTotal: 110 } }) }));
+    state = advance(state, snap(2, { throughput: ok({ counters: { transactionsTotal: 130 } }) }));
+    expect(state.series['throughput.transactionsTotal'].map((p) => p.value)).toEqual([10, 20]);
+
+    // The server restarted: the counter fell to 4. No rate for this sample, and the old points go.
+    state = advance(state, snap(3, { throughput: ok({ counters: { transactionsTotal: 4 } }) }));
+    expect(state.rates['throughput.transactionsTotal']).toBeUndefined();
+    expect(state.series['throughput.transactionsTotal']).toBeUndefined();
+
+    state = advance(state, snap(4, { throughput: ok({ counters: { transactionsTotal: 10 } }) }));
+    expect(state.series['throughput.transactionsTotal'].map((p) => p.value)).toEqual([6]);
+  });
+
+  it('keeps 15 minutes of history', () => {
+    let state = advance(EMPTY_MONITOR, snap(0, { cache: ok({ counters: { bufferHitPct: 99 } }) }));
+    state = advance(state, snap(60, { cache: ok({ counters: { bufferHitPct: 98 } }) }));
+    state = advance(state, snap(HISTORY_MS / 1000 + 30, { cache: ok({ counters: { bufferHitPct: 97 } }) }));
+    expect(state.series['cache.bufferHitPct'].map((p) => p.value)).toEqual([98, 97]);
+  });
+
+  it('computes per-row rates by key and ranks waits by the delta, not the cumulative total', () => {
+    let state = advance(EMPTY_MONITOR, snap(0, { waits: ok({ rows: [waitRow('PAGEIOLATCH_SH', 900_000, 10), waitRow('LCK_M_X', 1_000, 1)] }) }));
+    // Before a second sample there are no rates: rank by cumulative time.
+    expect(topWaits(state).map((w) => w.waitType)).toEqual(['PAGEIOLATCH_SH', 'LCK_M_X']);
+
+    state = advance(state, snap(2, { waits: ok({ rows: [waitRow('PAGEIOLATCH_SH', 900_010, 11), waitRow('LCK_M_X', 9_000, 5)] }) }));
+    const waits = topWaits(state);
+    expect(waits.map((w) => [w.waitType, w.value, w.waitsPerSecond])).toEqual([['LCK_M_X', 4000, 2], ['PAGEIOLATCH_SH', 5, 0.5]]);
+    expect(state.series[waitSeries('LCK_M_X')].map((p) => p.value)).toEqual([4000]);
+  });
+
+  it('leaves out waits that did not wait in the interval and caps the list', () => {
+    const rows = Array.from({ length: 14 }, (_, i) => waitRow(`W${i}`, 100 * i, i));
+    let state = advance(EMPTY_MONITOR, snap(0, { waits: ok({ rows }) }));
+    state = advance(state, snap(1, { waits: ok({ rows: rows.map((r, i) => waitRow(String(r.values.waitType), Number(r.values.waitTimeMsTotal) + (i < 12 ? i * 10 : 0), i)) }) }));
+    const waits = topWaits(state);
+    expect(waits).toHaveLength(10);
+    expect(waits[0].waitType).toBe('W11');
+    expect(waits.some((w) => w.waitType === 'W0' || w.waitType === 'W12')).toBe(false);
+  });
+
+  it('ranks sampled waits (Postgres) by the sessions waiting now', () => {
+    const state = advance(EMPTY_MONITOR, snap(0, {
+      waits: ok({ rows: [
+        { ref: null, values: { key: 'IO:DataFileRead', waitType: 'IO:DataFileRead', sessions: 2 } },
+        { ref: null, values: { key: 'Lock:transactionid', waitType: 'Lock:transactionid', sessions: 5 } },
+      ] }),
+    }));
+    expect(topWaits(state).map((w) => [w.waitType, w.value, w.sampled])).toEqual([['Lock:transactionid', 5, true], ['IO:DataFileRead', 2, true]]);
+    expect(state.series[waitSeries('Lock:transactionid')].map((p) => p.value)).toEqual([5]);
+  });
+
+  it('reports I/O per file as bytes per second and average stall per operation', () => {
+    const file = (reads: number, readBytes: number, stall: number) => ({
+      ref: null,
+      values: { key: '5:1', database: 'shop', file: 'shop_data', readsTotal: reads, writesTotal: 0, readBytesTotal: readBytes, writeBytesTotal: 0, readStallMsTotal: stall, writeStallMsTotal: 0, sizeBytes: 1024 },
+    });
+    let state = advance(EMPTY_MONITOR, snap(0, { io: ok({ rows: [file(100, 8192 * 100, 50)] }) }));
+    state = advance(state, snap(2, { io: ok({ rows: [file(140, 8192 * 140, 130)] }) }));
+    expect(fileIo(state)).toEqual([{
+      key: '5:1', label: 'shop · shop_data', readBytesPerSec: 8192 * 20, writeBytesPerSec: 0,
+      avgReadStallMs: 2, avgWriteStallMs: null, sizeBytes: 1024,
+    }]);
+  });
+
+  it('reads the hit ratio over the interval from hit and read deltas', () => {
+    let state = advance(EMPTY_MONITOR, snap(0, { cache: ok({ counters: { blockHitsTotal: 1000, blockReadsTotal: 10 } }) }));
+    expect(intervalHitPct(state)).toBeNull();
+    state = advance(state, snap(1, { cache: ok({ counters: { blockHitsTotal: 1090, blockReadsTotal: 20 } }) }));
+    expect(intervalHitPct(state)).toBe(90);
+  });
+
+  it('ignores an unavailable section', () => {
+    const state = advance(EMPTY_MONITOR, snap(0, {
+      waits: { status: 'unavailable', data: null, unavailable: { code: 'permission', sentence: 'no', remedy: null, feature: 'monitor' }, partial: [] },
+    }));
+    expect(topWaits(state)).toEqual([]);
+    expect(state.series).toEqual({});
+  });
+});

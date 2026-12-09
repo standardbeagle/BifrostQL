@@ -19,6 +19,7 @@ vi.mock('./dba-bridge', () => {
     dbaCapabilities: track('capabilities', { recording: { serverCapture: notImplemented('recording'), mysqlHistoryLongLeftOn: null } }),
     dbaIndexSuggestions: track('advisor', notImplemented('advisor')),
     dbaMonitorSnapshot: track('monitor', { sampledAt: '2026-12-09T10:00:00Z', sections: { waits: notImplemented('monitor') } }),
+    dbaSpace: track('space', notImplemented('space')),
   };
 });
 
@@ -45,7 +46,10 @@ describe('DbaPane', () => {
       await waitFor(() => expect(panel.querySelector('[role="note"]')).not.toBeNull());
       expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
     }
-    expect(calls).toEqual(['tree', 'indexHealth', 'topQueries', 'capabilities', 'advisor', 'monitor']);
+    // The monitor asks for capabilities (its engine), then polls and loads its first flow
+    // diagram (space) in effect order, so its three calls are compared as a set.
+    expect(calls.slice(0, 5)).toEqual(['tree', 'indexHealth', 'topQueries', 'capabilities', 'advisor']);
+    await waitFor(() => expect([...calls.slice(5)].sort()).toEqual(['capabilities', 'monitor', 'space']));
     expect(document.querySelectorAll('[role="tabpanel"]')).toHaveLength(6);
     expect(screen.queryByRole('alert')).toBeNull();
   });

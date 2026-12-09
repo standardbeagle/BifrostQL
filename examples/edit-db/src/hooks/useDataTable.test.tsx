@@ -325,6 +325,51 @@ describe('getTableColumns: large text reads inline and NULL reads NULL (R1-01)',
     });
 });
 
+describe('getTableColumns: a binary value shows its size and an Expand, never its base64 (T-06)', () => {
+    // The first bytes of a JPEG, base64: what catalog.ProductMedia.Content printed.
+    const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDA==';
+    const bin = (name: string, dbType: string, isLargeValue: boolean): Column => ({
+        dbName: name, graphQlName: name, name, label: name, paramType: 'String', dbType,
+        isPrimaryKey: false, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {}, isLargeValue,
+    });
+    const table: Table = {
+        dbName: 'media', graphQlName: 'media', name: 'media', label: 'Media', labelColumn: 'id',
+        primaryKeys: ['id'], isEditable: true, metadata: {},
+        columns: [
+            // Short binary on every engine that has one: selected with the page.
+            bin('checksum', 'varbinary', false), bin('tag', 'binary', false), bin('hash', 'VARBINARY(16)', false),
+            // SQL Server VARBINARY(MAX) as the server now names it: large, deferred.
+            bin('content', 'varbinary(max)', true),
+        ],
+        multiJoins: [], singleJoins: [],
+    };
+    const onExpand = vi.fn();
+    const columns = getTableColumns(table, {} as SchemaContextValue, onExpand);
+    const cell = (id: string, original: Record<string, unknown>) => render(<>{(columns.find((c) => c.id === id)! as unknown as {
+        cell: (ctx: { row: { original: Record<string, unknown>; index: number } }) => ReactNode;
+    }).cell({ row: { original, index: 0 } })}</>).container;
+
+    it.each(['checksum', 'tag', 'hash'])('%s shows the byte count with an Expand into the viewer', (id) => {
+        const container = cell(id, { [id]: JPEG });
+        expect(container.textContent).toBe('43 bytes');
+        expect(container.textContent).not.toContain('/9j/');
+        const expand = container.querySelector('button[aria-label="Expand content"]');
+        expect(expand).not.toBeNull();
+        fireEvent.click(expand!);
+        expect(onExpand).toHaveBeenLastCalledWith(0, id);
+    });
+
+    it('a large binary value is left out of the read and shows the content badge with an Expand', () => {
+        const container = cell('content', {});
+        expect(container.textContent).toBe('content');
+        expect(container.querySelector('button[aria-label="Expand content"]')).not.toBeNull();
+    });
+
+    it('NULL still reads NULL', () => {
+        expect(cell('checksum', { checksum: null }).textContent).toBe('NULL');
+    });
+});
+
 describe('getTableColumns: FK filter column', () => {
     const col = (name: string, paramType = 'Int'): Column => ({
         dbName: name, graphQlName: name, name, label: name, paramType, dbType: 'int',

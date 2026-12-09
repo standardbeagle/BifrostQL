@@ -158,6 +158,15 @@ export async function sqlRows(page: Page, sql: string): Promise<Record<string, u
  * is offered read-only. Call after `runQuickstart`.
  */
 export async function reconnectReadOnly(page: Page): Promise<void> {
+  await reconnectSqlite(page, ';Mode=ReadOnly');
+}
+
+/**
+ * Reopen the bound SQLite database through Disconnect and Connect, so the server
+ * loads its model again: how a spec gets to see a table it created with
+ * `sqlRows`. `options` is appended to the raw connection string.
+ */
+export async function reconnectSqlite(page: Page, options = ''): Promise<void> {
   const main = (await sqlRows(page, 'PRAGMA database_list')).find((db) => db.name === 'main');
   const file = String(main?.file ?? '');
   expect(file, 'the quickstart database is a file').not.toBe('');
@@ -167,7 +176,7 @@ export async function reconnectReadOnly(page: Page): Promise<void> {
   await page.getByRole('button', { name: /SQLite/ }).first().click();
   const form = page.getByRole('form');
   await form.getByRole('checkbox', { name: 'Use connection string' }).check();
-  await form.getByRole('textbox', { name: 'Connection String' }).fill(`Data Source=${file};Mode=ReadOnly`);
+  await form.getByRole('textbox', { name: 'Connection String' }).fill(`Data Source=${file}${options}`);
   await form.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.locator('a.plain-link').first()).toBeVisible({ timeout: 30_000 });
 }

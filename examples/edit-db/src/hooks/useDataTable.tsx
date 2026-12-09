@@ -18,7 +18,7 @@ import { ContentViewer } from "../components/content-viewer";
 import { EmptyValue, UnmatchedKey } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
 import { defaultColumnWidth } from "./useColumnSizingPersistence";
-import { detectContentKind, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
+import { detectContentKind, isBinaryDbType, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
 import {
     getFilterOperators,
     getRowPkValue,
@@ -322,9 +322,11 @@ function buildScalarColumn(
 
     // Large values render through the content viewer: large text inline, truncated,
     // with an expander; large binary as a fetch-on-demand badge (isDeferredGridColumn).
-    // Ordinary strings (Postgres text / SQLite TEXT, see isLargeValueColumn) render
-    // as plain cells.
-    const useContentViewer = isLargeValueColumn(c) || isJsonColumn(c);
+    // Every binary column does, large or not: its value is base64, which a plain
+    // cell printed as text with no way into the image/file viewer (T-06). Ordinary
+    // strings (Postgres text / SQLite TEXT, see isLargeValueColumn) render as plain
+    // cells.
+    const useContentViewer = isLargeValueColumn(c) || isJsonColumn(c) || isBinaryDbType(c.dbType);
 
     if (useContentViewer) {
         return {

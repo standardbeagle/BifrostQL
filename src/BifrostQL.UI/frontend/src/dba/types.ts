@@ -411,6 +411,29 @@ export interface DbaIndexSuggestion {
   cost: DbaSuggestionCost;
   supersedes: DbaNodeRef[];
   ddlPreviewable: boolean;
+  /** The generated name the DDL uses. */
+  indexName: string;
+  /** Why, in sentences. */
+  rationale: string[];
+  /** Deliberately not covering (writes, width or type limits). */
+  keyOnly: boolean;
+  /** Estimated page reads saved per run of the analysed workload. */
+  readsSaved: number;
+  /** Estimated page writes added per run of the analysed workload. */
+  extraWrites: number;
+}
+
+export interface DbaAdvisorSummary {
+  readMostly: boolean;
+  readMostlyReason: string;
+  statementsAnalyzed: number;
+  statementsServed: number;
+  statementsAlreadyServed: number;
+  writeShare: number | null;
+  totalSizeBytes: number;
+  tablesBytes: number | null;
+  readsSaved: number;
+  extraWrites: number;
 }
 
 export interface DbaDropCandidate {
@@ -424,6 +447,7 @@ export interface DbaIndexSuggestions {
   suggestions: DbaIndexSuggestion[];
   dropCandidates: DbaDropCandidate[];
   notes: string[];
+  summary: DbaAdvisorSummary | null;
 }
 
 // ---- DDL -----------------------------------------------------------------------------

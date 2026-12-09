@@ -278,7 +278,14 @@ public sealed record DbaSuggestionBenefit(
 /// <summary>BuildClass: seconds, minutes, hours.</summary>
 public sealed record DbaSuggestionCost(long EstSizeBytes, double? WriteAmplificationPerHour, string BuildClass);
 
-/// <summary>An index suggestion (spec 2f). Level 1 engine, 2 workload, 3 covering consolidation. Basis: engine, whatif, heuristic.</summary>
+/// <summary>
+/// An index suggestion (spec 2f). Level 1 engine, 2 workload, 3 covering consolidation. Basis:
+/// engine, whatif, workload (a plan confirmed the access), heuristic (statement text only).
+/// <paramref name="IndexName"/> is the generated name the DDL will use; <paramref name="Rationale"/>
+/// says why, in sentences; <paramref name="KeyOnly"/> marks an index that is deliberately not
+/// covering; <paramref name="ReadsSaved"/> and <paramref name="ExtraWrites"/> are the trade-off in
+/// estimated page reads saved and page writes added per run of the analysed workload.
+/// </summary>
 public sealed record DbaIndexSuggestion(
     string Id,
     int Level,
@@ -292,11 +299,38 @@ public sealed record DbaIndexSuggestion(
     DbaSuggestionBenefit Benefit,
     DbaSuggestionCost Cost,
     IReadOnlyList<DbaNodeRef> Supersedes,
-    bool DdlPreviewable);
+    bool DdlPreviewable,
+    string IndexName = "",
+    IReadOnlyList<string>? Rationale = null,
+    bool KeyOnly = false,
+    double ReadsSaved = 0,
+    double ExtraWrites = 0);
 
 public sealed record DbaDropCandidate(DbaNodeRef Index, string IndexName, string Reason, string? SupersededBy);
 
-public sealed record DbaIndexSuggestions(IReadOnlyList<DbaIndexSuggestion> Suggestions, IReadOnlyList<DbaDropCandidate> DropCandidates, IReadOnlyList<string> Notes);
+/// <summary>
+/// The whole set's trade-off (spec 2f level 3): whether read-mostly weighting applied and why, how
+/// many statement families the workload had, how many the suggestions serve and how many existing
+/// indexes already serve, the write share, the total estimated size against the tables' size, and
+/// page reads saved against page writes added per run of the workload.
+/// </summary>
+public sealed record DbaAdvisorSummary(
+    bool ReadMostly,
+    string ReadMostlyReason,
+    int StatementsAnalyzed,
+    int StatementsServed,
+    int StatementsAlreadyServed,
+    double? WriteShare,
+    long TotalSizeBytes,
+    long? TablesBytes,
+    double ReadsSaved,
+    double ExtraWrites);
+
+public sealed record DbaIndexSuggestions(
+    IReadOnlyList<DbaIndexSuggestion> Suggestions,
+    IReadOnlyList<DbaDropCandidate> DropCandidates,
+    IReadOnlyList<string> Notes,
+    DbaAdvisorSummary? Summary = null);
 
 // ---- dba-ddl-preview / dba-ddl-apply ----------------------------------------------------
 

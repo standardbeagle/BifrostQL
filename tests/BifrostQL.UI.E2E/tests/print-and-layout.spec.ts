@@ -254,6 +254,53 @@ test.describe('Dashboards (E-commerce)', () => {
     const surface = await box(chartTile.locator('.recharts-wrapper > .recharts-surface'));
     expect(surface.right).toBeLessThanOrEqual((await box(chartTile)).right + 0.5);
   });
+
+  // T-05: at a dashboard tile's default width the bar chart's x axis culled
+  // overlapping category labels, so orders by status showed some statuses with
+  // no name under their bar. Every category keeps a tick, its full name (in the
+  // text or, when shortened, in its <title>), and ticks never overlap.
+  test('a chart tile names every category on its x axis', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await runQuickstart(page, 'E-commerce');
+    await openPane(page, 'Charts');
+    const chart = page.getByRole('region', { name: 'Chart panel' });
+    await chart.getByLabel('Chart table').selectOption('orders');
+    await chart.getByLabel('Chart dimension').selectOption('status');
+    await expect(chart.locator('.bifrost-chart-preview')).toBeVisible({ timeout: 20_000 });
+    // Saved charts outlive the test on the shared server: a name of its own
+    // keeps it out of saved-objects.spec's "Orders by status" replace flow.
+    const name = `Status axis ${Date.now()}`;
+    await chart.getByLabel('Chart name').fill(name);
+    await chart.getByRole('button', { name: 'Save chart' }).click();
+    await expect(chart.getByText(`Saved "${name}".`)).toBeVisible();
+
+    await openPane(page, 'Dashboards');
+    const add = page.getByRole('button', { name: 'Add chart' });
+    await expect(add).toBeEnabled({ timeout: 20_000 });
+    await add.click();
+    const tile = page.locator('article.bifrost-dashboard-tile').first();
+    await tile.getByLabel(/^Saved chart for /).selectOption({ label: name });
+    const ticks = tile.locator('.recharts-xAxis-tick-labels text');
+    const statuses = ['cancelled', 'delivered', 'pending', 'processing', 'refunded', 'shipped'];
+    await expect(ticks).toHaveCount(statuses.length, { timeout: 20_000 });
+
+    const shown = await ticks.evaluateAll((texts) => texts.map((text) => {
+      const rect = text.getBoundingClientRect();
+      return {
+        name: text.querySelector('title')?.textContent ?? text.textContent ?? '',
+        rotated: /rotate\((?!0[,)])/.test(text.getAttribute('transform') ?? ''),
+        x: Number(text.getAttribute('x')), left: rect.left, right: rect.right,
+        fontSize: parseFloat(getComputedStyle(text).fontSize),
+      };
+    }));
+    expect(shown.map((tick) => tick.name).sort()).toEqual(statuses);
+    shown.sort((a, b) => a.x - b.x);
+    for (let i = 1; i < shown.length; i++) {
+      const [before, after] = [shown[i - 1], shown[i]];
+      if (before.rotated) expect(after.x - before.x, `ticks ${before.name} and ${after.name} are closer than a line`).toBeGreaterThanOrEqual(before.fontSize);
+      else expect(after.left, `ticks ${before.name} and ${after.name} overlap`).toBeGreaterThanOrEqual(before.right - 0.5);
+    }
+  });
 });
 
 test.describe('Connection error banner', () => {

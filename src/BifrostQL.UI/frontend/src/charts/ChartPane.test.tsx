@@ -6,14 +6,19 @@ import { PANE_SCHEMA_QUERY } from "../lib/pane-schema";
 import { ChartPane } from "./ChartPane";
 import type { ChartDefinition } from "./chart-model";
 
-vi.mock("recharts", () => {
+vi.mock("recharts", async () => {
+  const { cloneElement } = await import("react");
   const Box = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
   const SankeyBox = ({ children }: { children?: React.ReactNode }) => <div data-testid="sankey">{children}</div>;
   // Bar surfaces its click contract: recharts invokes onClick with the entry
   // whose payload carries the mapped point ({ category, ...values }).
   const Bar = ({ onClick }: { onClick?: (entry: unknown) => void }) =>
     <button data-testid="bar" onClick={() => onClick?.({ payload: { category: "north" } })} />;
-  return { Area: Box, AreaChart: Box, Bar, BarChart: Box, CartesianGrid: Box, Legend: Box, Line: Box, LineChart: Box, Pie: Box, PieChart: Box, ResponsiveContainer: Box, Sankey: SankeyBox, Tooltip: Box, XAxis: Box, YAxis: Box };
+  // XAxis surfaces its tick contract: the interval it was given, and its tick
+  // element cloned as recharts clones it, here with a long category.
+  const XAxis = ({ interval, tick }: { interval?: unknown; tick?: React.ReactElement }) =>
+    <svg data-testid="x-axis" data-interval={String(interval)}>{tick && cloneElement(tick, { x: 10, y: 10, payload: { value: "Northern Territory warehouse" } } as never)}</svg>;
+  return { Area: Box, AreaChart: Box, Bar, BarChart: Box, CartesianGrid: Box, Legend: Box, Line: Box, LineChart: Box, Pie: Box, PieChart: Box, ResponsiveContainer: Box, Sankey: SankeyBox, Tooltip: Box, XAxis, YAxis: Box };
 });
 
 afterEach(cleanup);
@@ -82,6 +87,17 @@ describe("ChartPane", () => {
     fireEvent.click(await screen.findByTestId("bar"));
 
     expect(onDrill).toHaveBeenCalledWith("orders", [{ column: "region", operator: "_eq", value: "north" }]);
+  });
+
+  // T-05: recharts' default interval culled overlapping category labels, so a
+  // dashboard tile named two of six bars. Every category keeps a tick, and a
+  // label too long for the axis keeps its full name in a <title>.
+  it("keeps a tick for every category and titles a shortened label", async () => {
+    render(<ChartPane fetcher={fetcher() as never} initialDefinition={{ ...initial, chartType: "bar" }} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    const axis = await screen.findByTestId("x-axis");
+    expect(axis.getAttribute("data-interval")).toBe("0");
+    const tick = axis.querySelector("text");
+    expect(tick?.querySelector("title")?.textContent ?? tick?.textContent).toBe("Northern Territory warehouse");
   });
 
   it("saves and visibly reloads the exact chart definition through query saved objects", async () => {

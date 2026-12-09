@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from "recharts";
 import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, measureLabel, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
+import { CATEGORY_TICK_FONT_PX, categoryAxisLayout, shortenLabel } from "./chart-axis";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { formatNumberForDisplay } from "@bifrostql/react";
@@ -173,12 +174,31 @@ function SankeyLinkShape(props: {
  * tile) it takes the box it is given, so a tile narrower than the pane's
  * 18rem minimum no longer clips the chart's right edge and x-axis (R1-11).
  */
-function ChartBox({ fill, children }: { fill?: boolean; children: ReactElement }) {
-  if (!fill) return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320}>{children}</ResponsiveContainer></div>;
-  return <div className="bifrost-chart-preview bifrost-chart-preview--fill" data-theme-palette="tokens"><div className="bifrost-chart-preview__frame"><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div></div>;
+function ChartBox({ fill, onWidth, children }: { fill?: boolean; onWidth?: (width: number) => void; children: ReactElement }) {
+  const onResize = onWidth ? (width: number) => onWidth(width) : undefined;
+  if (!fill) return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320} onResize={onResize}>{children}</ResponsiveContainer></div>;
+  return <div className="bifrost-chart-preview bifrost-chart-preview--fill" data-theme-palette="tokens"><div className="bifrost-chart-preview__frame"><ResponsiveContainer width="100%" height="100%" onResize={onResize}>{children}</ResponsiveContainer></div></div>;
+}
+
+/** The plot's margins and value-axis width, the part of the box the category axis does not get. */
+const CHART_MARGIN = { top: 8, right: 24, bottom: 0, left: 0 };
+const VALUE_AXIS_WIDTH = 60;
+
+/**
+ * One category tick (T-05), laid out by `categoryAxisLayout`: shortened when it
+ * would not fit, with the full name in a <title>.
+ */
+export function CategoryTick({ x = 0, y = 0, payload, angle, maxChars }: { x?: number; y?: number; payload?: { value?: unknown }; angle: number; maxChars: number }) {
+  const full = String(payload?.value ?? "");
+  const shown = shortenLabel(full, maxChars);
+  const top = y + 4;
+  return <text x={x} y={top} dy={angle ? "0.35em" : "0.71em"} textAnchor={angle ? "end" : "middle"}
+    transform={angle ? `rotate(${angle}, ${x}, ${top})` : undefined}
+    fill="var(--text-secondary)" fontSize={CATEGORY_TICK_FONT_PX}>{shown}{shown !== full && <title>{full}</title>}</text>;
 }
 
 export function ChartPreview({ type, data, measures, dimensions, onDrill, fill }: { type: ChartType; data: ChartData; measures: ChartMeasure[]; dimensions?: string[]; onDrill?: (filters: ChartDrillFilter[]) => void; fill?: boolean }) {
+  const [boxWidth, setBoxWidth] = useState(0);
   const [dimension, flowDimension] = dimensions ?? [];
   const drillCategory = onDrill && dimension
     ? (category: unknown, range?: [string, string]) => { if (typeof category === "string") onDrill([drillFilter(dimension, category, range)]); }
@@ -205,6 +225,9 @@ export function ChartPreview({ type, data, measures, dimensions, onDrill, fill }
     : undefined;
   if (type === "pie") return <ChartBox fill={fill}><PieChart><Tooltip formatter={showNumber} /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ChartBox>;
   const Chart = type === "bar" ? BarChart : type === "line" ? LineChart : AreaChart;
+  // Every category keeps a tick (T-05): recharts' default interval culled
+  // labels that would overlap, so a narrow tile left bars unnamed.
+  const axis = categoryAxisLayout(points.map((point) => String(point.category ?? "")), boxWidth - CHART_MARGIN.left - CHART_MARGIN.right - VALUE_AXIS_WIDTH);
   // The right margin keeps the last x tick's label (centred on the axis end) on the chart.
-  return <ChartBox fill={fill}><Chart data={points} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}><CartesianGrid stroke="var(--ui-border)" /><XAxis dataKey="category" stroke="var(--text-secondary)" /><YAxis stroke="var(--text-secondary)" tickFormatter={showNumber} /><Tooltip formatter={showNumber} /><Legend />{common.map((s) => type === "bar" ? <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.stroke} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /> : type === "line" ? <Line key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} /> : <Area key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} fill={s.stroke} />)}</Chart></ChartBox>;
+  return <ChartBox fill={fill} onWidth={setBoxWidth}><Chart data={points} margin={CHART_MARGIN}><CartesianGrid stroke="var(--ui-border)" /><XAxis dataKey="category" stroke="var(--text-secondary)" interval={axis.interval} height={axis.height} tick={<CategoryTick angle={axis.angle} maxChars={axis.maxChars} />} /><YAxis width={VALUE_AXIS_WIDTH} stroke="var(--text-secondary)" tickFormatter={showNumber} /><Tooltip formatter={showNumber} /><Legend />{common.map((s) => type === "bar" ? <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.stroke} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /> : type === "line" ? <Line key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} /> : <Area key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} fill={s.stroke} />)}</Chart></ChartBox>;
 }

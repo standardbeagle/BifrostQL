@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSchema, parse, validate } from "graphql";
-import { buildChartAggregateQuery, drillFilter, mapAggregateRows, mapChartData, mapSankeyData, MAX_CHART_CATEGORIES, measureKey, measureLabel, NULL_CATEGORY_LABEL, runAtTimeGrain, type ChartDefinition, type TimeGrain } from "./chart-model";
+import { buildChartAggregateQuery, drillFilter, mapAggregateRows, mapChartData, mapSankeyData, MAX_CHART_CATEGORIES, measureKey, measureLabel, NULL_CATEGORY_LABEL, runAtTimeGrain, type ChartDefinition, type ChartDefinitionV1, type TimeGrain } from "./chart-model";
 import { openChart, saveChart } from "./chart-store";
 
 const definition = (chartType: ChartDefinition["chartType"] = "bar"): ChartDefinition => ({
@@ -55,7 +55,7 @@ describe("chart aggregate model", () => {
     expect(() => mapAggregateRows(rows, definition())).toThrow("Too many categories");
   });
 
-  const sankeyDefinition = (): ChartDefinition => ({
+  const sankeyDefinition = (): ChartDefinitionV1 => ({
     kind: "bifrost.chart", version: 1, chartType: "sankey", source: { kind: "table", table: "search_conversions" },
     dimensions: ["searched_category", "purchased_category"], measures: [{ op: "count" }], limit: 100,
   });
@@ -142,7 +142,9 @@ describe("chart aggregate model", () => {
     const put = async (value: any) => ({ ...value, version: 1 });
     const stored = await saveChart({ put } as any, { id: "chart-1", name: "Revenue", definition: definition(), version: 0 });
     expect(stored.type).toBe("query");
-    expect(openChart(stored)).toEqual(definition());
+    // Nothing in it needs v2, so it is stored as v1 (an older build still opens it) and opened as v2.
+    expect(stored.definition).toEqual(definition());
+    expect(openChart(stored)).toEqual({ kind: "bifrost.chart", version: 2, chartType: "bar", source: definition().source, dimension: { column: "region" }, measures: [{ op: "sum", column: "amount" }] });
   });
 });
 
@@ -232,7 +234,7 @@ describe("server time grains", () => {
       type orders_aggregate { placed_at: String, _count: Int!, _sum: orders_aggregateFields }
       type orders_aggregateFields { amount: Float }
     `);
-    const { query } = buildChartAggregateQuery(timed, "month");
+    const { query } = buildChartAggregateQuery(timed, { grain: "month" });
     expect(query).toContain("groupByGrain: [{ column: placed_at, grain: month }]");
     expect(query).not.toContain("groupBy:");
     expect(query).toContain(`limit: ${MAX_CHART_CATEGORIES + 1}`);
@@ -242,7 +244,7 @@ describe("server time grains", () => {
   });
 
   it("refuses a grain that is not one of the fixed set", () => {
-    expect(() => buildChartAggregateQuery(timed, "month){ evil" as TimeGrain)).toThrow("Invalid chart time grain");
+    expect(() => buildChartAggregateQuery(timed, { grain: "month){ evil" as TimeGrain })).toThrow("Invalid chart time grain");
   });
 
   it("labels each server bucket as its period and drills to the whole period, for date-time and date columns", () => {

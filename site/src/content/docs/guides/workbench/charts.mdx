@@ -34,17 +34,33 @@ their definition's `kind` (`bifrost.chart`, `bifrost.pivot`, or
 3. Pick a grouping column in **Dimension**. For a sankey chart, set **Type** to
    **Sankey** first so the **Flow to** picker appears, then choose a different
    target column.
-4. Set **Measure** to **Count**, **Sum**, **Average**, **Min**, or **Max** (pick
-   a numeric column for any operation other than **Count**). Click **Add
-   measure** to add more series.
-5. Choose **Type** (**Bar**, **Line**, **Pie**, **Area**, or **Sankey**). The
+4. Set **Measure** to **Count**, **Sum**, **Average**, **Min**, **Max** or, on
+   a server that supports it, **Distinct count** (pick a column for any
+   operation other than **Count**; **Sum** and **Average** need a numeric one).
+   Click **Add measure** to add more series.
+5. For a date or date-time dimension the server can bucket, **Group dates by**
+   picks the period: **Year**, **Quarter**, **Month**, **Week (Monday)**,
+   **Day** or **Hour**, or **Automatic** to let the chart choose from the
+   data's span. The picker appears only when the server offers
+   `groupByGrain` for that column; against an older server it stays hidden.
+6. Choose **Type** (**Bar**, **Line**, **Pie**, **Area**, or **Sankey**). The
    preview runs `<table>Aggregate` automatically once a table and required
    dimension(s) are selected.
-6. Enter a **Chart name** and click **Save chart**. Re-saving an opened chart
+7. Enter a **Chart name** and click **Save chart**. Re-saving an opened chart
    updates the same saved object instead of creating a duplicate; click
    **New chart** to start over,
    or pick a chart from **Open saved chart** to verify that it reloads with the
    same table, dimensions, measures, and chart type.
+
+## The data table
+
+**Data table** (beside **Refresh**) shows the numbers the chart draws, under
+it: one row per category (or per flow, for a sankey) with a column per
+measure, as the server returned them, nothing recomputed. It is what a screen
+reader reads instead of the drawing, and each row's **Show rows** button opens
+the grid filtered to that category (or flow, or period) from the keyboard,
+including for line and area charts, which have no click target. The button's
+state is announced as pressed while the table is shown.
 
 ## How a chart is built
 
@@ -63,17 +79,16 @@ the grid by the key.
 ```json
 {
   "kind": "bifrost.chart",
-  "version": 1,
+  "version": 2,
   "source": {
     "kind": "table",
     "table": "orders",
     "filter": { "status": { "_eq": "paid" } },
     "filterType": "TableFilterordersInput"
   },
-  "dimensions": ["region"],
+  "dimension": { "column": "region" },
   "measures": [{ "op": "sum", "column": "amount" }],
-  "chartType": "bar",
-  "limit": 100
+  "chartType": "bar"
 }
 ```
 
@@ -83,7 +98,7 @@ panel sends it on one line) and variable payload
 
 ```graphql
 query ChartAggregate($filter: TableFilterordersInput) {
-  ordersAggregate(filter: $filter, groupBy: [region]) {
+  ordersAggregate(limit: 101, filter: $filter, groupBy: [region]) {
     region
     _sum {
       amount
@@ -107,31 +122,42 @@ Sample server response:
 
 ### `ChartDefinition` fields
 
+Charts are saved as version 2. A chart saved as version 1 (`dimensions: [...]`)
+still opens: the first dimension becomes `dimension` and a sankey's second
+becomes `series`. A chart that uses nothing version 1 lacks is still saved in
+the version 1 shape, so an older build of the app can open it.
+
 | Field | Type | Required | Valid values and validation behavior |
 |---|---|---|---|
 | `kind` | `"bifrost.chart"` | Yes | Discriminator separating charts from `bifrost.pivot` and `bifrost.visual-query` under `type: query`. Any other value fails validation (`Invalid chart definition.`). |
-| `version` | `1` | Yes | Schema version; any other value fails validation (`Invalid chart definition.`). |
+| `version` | `2` (or `1`) | Yes | Any other value fails validation. |
 | `source.kind` | `"table" \| "saved-query"` | Yes | Source kind accepted by the parser. The **Charts** UI sets `"table"` when you pick a table; `"saved-query"` definitions still require `source.table` (and any pre-resolved `filter`/`filterType`) because query generation targets `<table>Aggregate` directly and does not resolve `savedQueryRef`. |
 | `source.table` | `string` | Yes | Schema-derived GraphQL table name (`/^[_A-Za-z][_0-9A-Za-z]*$/`). |
 | `source.filter` | `object` | No | Table filter object passed as the `$filter` variable. |
 | `source.filterType` | `string` | When `filter` is set | Schema-derived filter input type (for example `TableFilterordersInput`). Missing it with a filter set raises `Chart filter is missing its schema-derived type.`. |
 | `source.savedQueryRef` | `string` | No | Optional saved-object id when `source.kind` is `"saved-query"`. |
-| `dimensions` | `string[]` | Yes | Array of GraphQL column names. Saving allows an empty array, but building a query requires at least one column (two distinct columns for `sankey`). |
-| `measures` | `Array<{ op, column? }>` | Yes | Each `op` is `"count"`, `"sum"`, `"avg"`, `"min"`, or `"max"`. Any `op` other than `"count"` requires a GraphQL `column` name. |
-| `chartType` | `string` | Yes | `"bar"`, `"line"`, `"pie"`, `"area"`, or `"sankey"`. Pie and sankey charts plot only the first measure. |
-| `sort` | `"asc" \| "desc"` | No | Accepted on the definition type; not currently emitted in the aggregate query or applied during mapping. |
-| `limit` | `number` | No | Initialized to `100` on new charts; not currently emitted as a `limit` argument on `<table>Aggregate`. |
+| `dimension` | `{ column, grain? }` | To draw | The category axis. `grain` (`year`, `quarter`, `month`, `week`, `day`, `hour`) sends `groupByGrain` for that column. |
+| `series` | `{ column, grain? }` | Sankey | A sankey's **Flow to** column. Types that do not split by a series ignore it. |
+| `hierarchy` | `Array<{ column, grain? }>` | No | Drill-down levels below `dimension`. |
+| `measures` | `Array<{ op, column? }>` | Yes | Each `op` is `"count"`, `"sum"`, `"avg"`, `"min"`, `"max"` or `"countDistinct"`. Any `op` other than `"count"` requires a GraphQL `column` name. |
+| `chartType` | `string` | Yes | Drawn: `"bar"`, `"line"`, `"pie"`, `"area"`, `"sankey"`. Pie and sankey charts plot only the first measure. Reserved for chart types to come (opened, shown as not drawable yet): `"bar-stacked"`, `"bar-100"`, `"area-stacked"`, `"combo"`, `"treemap"`, `"scatter"`, `"funnel"`, `"waterfall"`, `"kpi"`, `"gauge"`. |
+| `orderBy` | `{ measure, direction }` | No | Orders the groups by a measure (`measure` is an index into `measures`, `direction` is `"asc"` or `"desc"`) instead of by their keys; sent as `orderBy`. |
+| `topN` | `number` | No | 1 to 100; keeps the first N groups of `orderBy` (which it requires). The chart asks for N + 1 to know whether more exist. |
+| `palette` | `"categorical" \| "sequential" \| "diverging"` | No | The palette a visual colours by. |
+
+A grain, `orderBy` and `"countDistinct"` need a server whose `<table>Aggregate`
+has them. The chart asks the server once per connection; against an older
+server it refuses such a chart with `This server can't group dates by quarter.`,
+`This server can't order groups by a measure.` or `This server can't count
+distinct values.` instead of sending a query the server would reject.
 
 ### One dimension per chart — two for a sankey
 
-`dimensions` is an array in the stored JSON. Bar, line, pie, and area charts
-group by one column (`dimensions[0]`; extra slots are ignored, so a saved sankey
-switched to a bar chart degrades cleanly). `saveChart` validates through
-`parseChartDefinition`, which accepts an empty `dimensions` array;
-`buildChartAggregateQuery` raises `Choose a chart dimension.` when `dimensions`
-is empty, and `ChartPane` waits until a table and dimension are selected before
-issuing a query (showing `Choose a table and dimension to preview a server
-aggregate.`).
+Bar, line, pie, and area charts group by one column (`dimension`; a stored
+`series` is ignored, so a saved sankey switched to a bar chart degrades
+cleanly). `buildChartAggregateQuery` raises `Choose a chart dimension.` when
+there is no `dimension`, and the panel waits until a table and dimension are
+selected before issuing a query (showing `Choose a dimension.`).
 
 A sankey chart is the two-dimension exception: it draws the flow between a
 source and a target category (the builder's **Flow to** picker), and the
@@ -175,7 +201,8 @@ filter the grid:
 - **Chart → grid (drill-through).** Click a bar, a pie slice, or a sankey band
   and the data grid opens at `/<table>?cf=…` filtered to what you clicked — the
   same `cf` URL parameter the grid already treats as its filter source of truth.
-  Line and area charts do not have click drill-through handlers. A sankey band
+  Line and area charts have no click target; their data table's **Show rows**
+  buttons drill the same way. A sankey band
   drills to both dimensions at once; the `(null)` node drills to the grid's
   `_null` operator, since it is a label for SQL `NULL`, not a text value.
 
@@ -209,10 +236,21 @@ filter the grid:
 
 ## Theming
 
-Chart series take their colors from CSS theme tokens (`--accent-action`,
-`--accent-success`, `--accent-warning`, and `--text-secondary`), with
-`--ui-border` for cartesian grid lines and `--text-secondary` for axes and
-sankey labels, so charts follow the active light or dark theme.
+Charts take their colours from the theme's chart palette, so they follow the
+active light or dark theme:
+
+- **Categorical** (`--chart-cat-1` to `--chart-cat-8`): each measure's series,
+  and each pie slice, takes the next colour in a fixed order. Every colour is
+  at least 3:1 against the chart background in both themes, and neighbouring
+  colours stay distinguishable with red-green or blue-yellow colour blindness.
+  A ninth series or slice and beyond share `--chart-other` rather than reuse a
+  colour; the legend, tooltip and data table still name each one.
+- **Sequential** (`--chart-seq-1` to `--chart-seq-5`, low to high) and
+  **diverging** (`--chart-div-neg-3` to `--chart-div-pos-3` around
+  `--chart-div-mid`) scales for colouring by magnitude.
+
+`--ui-border` draws cartesian grid lines and `--text-secondary` the axes and
+sankey labels.
 
 ## Related
 

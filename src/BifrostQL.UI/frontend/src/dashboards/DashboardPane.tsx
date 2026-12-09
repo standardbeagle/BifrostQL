@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
-import { ChartPreview, runChart } from "../charts/ChartPane";
+import { runChart } from "../charts/ChartPane";
+import { ChartPreview } from "../charts/ChartPreview";
 import { measureLabel, parseChartDefinition, type ChartData, type ChartDefinition } from "../charts/chart-model";
 import { foreignLinkFields, foreignLinkSelections, PANE_SCHEMA_QUERY, paneCellText, paneColumnLabel, toPaneTables, type PaneTable } from "../lib/pane-schema";
 import { toFilter } from "../designer/designer-state";

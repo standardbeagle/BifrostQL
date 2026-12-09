@@ -362,6 +362,14 @@
   .bifrost-report__page-footer { display: flex; justify-content: space-between; gap: .75rem; padding-top: .75rem; }
   .bifrost-chart-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
   .bifrost-chart-preview { height: 320px; min-width: 18rem; background: var(--ui-card); border: 1px solid var(--ui-border); border-radius: var(--radius); padding: .5rem; }
+  /* The numbers a chart draws, under it: what a screen reader reads, and the keyboard route to a category's rows. */
+  .bifrost-chart-table { margin-top: .75rem; border-collapse: collapse; min-width: 18rem; background: var(--ui-card); color: var(--text-primary); }
+  .bifrost-chart-table caption { text-align: left; padding: 0 0 .25rem; font-weight: 600; color: var(--text-bright); }
+  .bifrost-chart-table th, .bifrost-chart-table td { padding: .3rem .6rem; text-align: left; border-bottom: 1px solid var(--ui-border); }
+  .bifrost-chart-table thead th { color: var(--text-secondary); font-weight: 600; }
+  .bifrost-chart-table .bifrost-chart-table__number { text-align: right; font-variant-numeric: tabular-nums; }
+  .bifrost-chart-placeholder { padding: 1rem; border: 1px dashed var(--ui-border); border-radius: var(--radius); color: var(--text-secondary); }
+  .bifrost-chart-placeholder--fill { flex: 1; margin: 0; }
   .bifrost-pivot-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
   /* Rows of controls: every row is a wrapping flex row with a gap, controls
      sit on one baseline at the foot of their labels (a labelled select beside

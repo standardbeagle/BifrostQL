@@ -302,6 +302,19 @@ for (const theme of ['dark', 'light'] as const) {
         });
       }
 
+      // A drawn pie and the chart's data table, with its Show rows buttons.
+      test('Charts pane with a pie and its data table', async ({ page }) => {
+        await openPane(page, 'Charts');
+        const chart = page.getByRole('region', { name: 'Chart panel' });
+        await chart.getByLabel('Chart table').selectOption('posts');
+        await chart.getByLabel('Chart dimension').selectOption('status');
+        await chart.getByLabel('Chart type').selectOption('pie');
+        await expect(chart.locator('path.recharts-sector').first()).toBeVisible({ timeout: 20_000 });
+        await chart.getByRole('button', { name: 'Data table' }).click();
+        await expect(chart.getByRole('table').getByRole('button', { name: /^Show rows for / }).first()).toBeVisible();
+        await expectNoSeriousViolations(page, 'Charts pane, pie and data table');
+      });
+
       test('shell confirm dialog: scanned, and focus comes back', async ({ page }) => {
         // The panes' confirm/prompt (src/lib/dialogs.tsx) render edit-db's
         // ConfirmDialog/PromptDialog, so they share its focus trap and return.

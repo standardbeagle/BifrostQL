@@ -1,48 +1,48 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useState } from "react";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from "recharts";
-import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, measureLabel, runAtTimeGrain, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType, type TimeGrain } from "./chart-model";
-import { CATEGORY_TICK_FONT_PX, categoryAxisLayout, shortenLabel } from "./chart-axis";
+import { aggregateCapabilitiesFor, ALL_AGGREGATE_CAPABILITIES, buildChartAggregateQuery, chartDefinitionProblem, chartGroupFields, mapChartData, NO_AGGREGATE_CAPABILITIES, runAtTimeGrain, toChartDefinitionV2, IMPLEMENTED_CHART_TYPES, type AggregateCapabilities, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartDrillFilter, type ChartMeasure, type ChartType, type DateGrain, type TimeGrain } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
-import { formatNumberForDisplay } from "@bifrostql/react";
-import { SankeyLinkShape, SankeyNodeShape } from "./sankey-shapes";
+import { ChartPreview } from "./ChartPreview";
+import { ChartDataTable } from "./ChartDataTable";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { PANE_SCHEMA_QUERY, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
 
-/** Axis ticks and tooltips show measures through the shared number formatter. */
-const showNumber = (value: unknown): string => formatNumberForDisplay(value) ?? String(value);
-
-const palette = ["var(--accent-action)", "var(--accent-success)", "var(--accent-warning)", "var(--text-secondary)"];
 /**
  * Run a chart's aggregate and map it, with its foreign-key dimensions named by
  * their linked rows' labels (a bar per customer reads "Ada Lovelace", not
  * `7`), as the grid names them. One runner for the Charts pane and a
- * dashboard's chart tile.
+ * dashboard's chart tile. It asks the server what its aggregates support
+ * (once per fetcher) and refuses a chart that needs more.
  */
 export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns">> | undefined): Promise<ChartData> {
+  const capabilities = await aggregateCapabilitiesFor(fetcher);
   const aggregate = async (grain?: TimeGrain) => {
-    const { query, variables } = buildChartAggregateQuery(definition, grain);
+    const { query, variables } = buildChartAggregateQuery(definition, { capabilities, grain });
     const result = await fetcher.query<Record<string, Record<string, unknown>[]>>(query, variables);
     return result[`${definition.source.table}Aggregate`] ?? [];
   };
-  // A date dimension is bucketed by the server, at the grain its data spans.
-  const dimension = definition.dimensions[0];
-  if (definition.chartType !== "sankey" && table?.columns?.some((column) => column.graphQlName === dimension && column.supportsDateGrain)) {
-    const { grain, rows } = await runAtTimeGrain(dimension, aggregate);
+  // A date dimension saved without a grain ("Automatic") is bucketed by the
+  // server, at the grain its data spans.
+  const dimension = toChartDefinitionV2(definition).dimension;
+  if (dimension && !dimension.grain && definition.chartType !== "sankey" && table?.columns?.some((column) => column.graphQlName === dimension.column && column.supportsDateGrain)) {
+    const { grain, rows } = await runAtTimeGrain(dimension.column, aggregate);
     return mapChartData(rows, definition, undefined, grain);
   }
   const rows = await aggregate();
-  const labels = await resolveForeignLabels(fetcher, table, definition.chartType === "sankey" ? definition.dimensions.slice(0, 2) : definition.dimensions.slice(0, 1), (column) => rows.map((row) => row[column]));
+  const labels = await resolveForeignLabels(fetcher, table, chartGroupFields(definition).filter((field) => !field.grain).map((field) => field.column), (column) => rows.map((row) => row[column]));
   return mapChartData(rows, definition, labels);
 }
 
-const emptyDefinition = (table: string): ChartDefinition => ({ kind: "bifrost.chart", version: 1, source: { kind: "table", table }, dimensions: [], measures: [{ op: "count" }], chartType: "bar", limit: 100 });
+const emptyDefinition = (table: string): ChartDefinitionV2 => ({ kind: "bifrost.chart", version: 2, source: { kind: "table", table }, measures: [{ op: "count" }], chartType: "bar" });
+
+const CHART_TYPE_LABEL: Partial<Record<ChartType, string>> = { bar: "Bar", line: "Line", pie: "Pie", area: "Area", sankey: "Sankey" };
+const GRAIN_LABEL: Record<DateGrain, string> = { year: "Year", quarter: "Quarter", month: "Month", week: "Week (Monday)", day: "Day", hour: "Hour" };
 
 export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsumed, onDrill, store = chartStore }: { fetcher: GraphQLFetcher; initialDefinition?: ChartDefinition | null; onInitialDefinitionConsumed?: () => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void; store?: SavedObjectsClient }) {
-  const [definition, setDefinition] = useState<ChartDefinition>(() => initialDefinition ?? emptyDefinition(""));
+  const [definition, setDefinition] = useState<ChartDefinitionV2>(() => initialDefinition ? toChartDefinitionV2(initialDefinition) : emptyDefinition(""));
   const [tables, setTables] = useState<PaneTable[]>([]);
   const [savedCharts, setSavedCharts] = useState<SavedObject[]>([]);
   const [chartName, setChartName] = useState("Untitled chart");
@@ -54,11 +54,17 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // Bumped by Refresh: the chart re-runs its aggregate over data changed elsewhere.
   const [reloadToken, setReloadToken] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
+  const [showTable, setShowTable] = useState(false);
+  // What this server's aggregates support beyond groupBy; pickers that need more stay hidden.
+  const [capabilities, setCapabilities] = useState<AggregateCapabilities>(NO_AGGREGATE_CAPABILITIES);
   const { confirm, dialogs } = useDialogs();
   // What the chart still needs; while it needs anything there is no preview.
   const problem = chartDefinitionProblem(definition);
-  const columns = useMemo(() => definition.dimensions, [definition.dimensions]);
+  const columns = chartGroupFields(definition).map((field) => field.column);
   const selectedTable = tables.find((table) => table.graphQlName === definition.source.table);
+  const dimensionColumn = selectedTable?.columns.find((column) => column.graphQlName === definition.dimension?.column);
+  // The server reports, per column, whether `groupByGrain` can bucket it.
+  const grains = dimensionColumn?.supportsDateGrain ? capabilities.dateGrains : [];
   // Pickers show column labels (R2-12's sibling: they listed raw GraphQL names);
   // the chart definition keeps the GraphQL names.
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
@@ -66,6 +72,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // from it, and running before would send every aggregate twice.
   const [schemaAnswered, setSchemaAnswered] = useState(false);
   useEffect(() => { void fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((value) => setTables(toPaneTables(value._dbSchema ?? []))).catch(fail).finally(() => setSchemaAnswered(true)); }, [fetcher]);
+  useEffect(() => { let live = true; void aggregateCapabilitiesFor(fetcher).then((value) => { if (live) setCapabilities(value); }); return () => { live = false; }; }, [fetcher]);
   const listCharts = () => { void store.list(CHART_SAVED_OBJECT_TYPE).then((objects) => setSavedCharts(objects.filter((object) => openChart(object) !== null))).catch(fail); };
   useEffect(listCharts, [store]);
   // The pane stays mounted across switches; a chart saved from a dashboard or
@@ -74,7 +81,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // Consuming the seed lets the shell clear it (mirrors the query builder's
   // onOpenHandled) — otherwise a later visit to the Charts pane re-seeds the
   // stale definition from the last Visualize.
-  useEffect(() => { if (initialDefinition) { setDefinition(initialDefinition); setActiveChart(null); onInitialDefinitionConsumed?.(); } }, [initialDefinition]);
+  useEffect(() => { if (initialDefinition) { setDefinition(toChartDefinitionV2(initialDefinition)); setActiveChart(null); onInitialDefinitionConsumed?.(); } }, [initialDefinition]);
   useEffect(() => {
     // An incomplete chart clears the preview. Returning early with the old data
     // left the previous chart on screen under the new settings: a sankey with
@@ -82,7 +89,8 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     // a "sum:undefined" series.
     if (chartDefinitionProblem(definition)) { setData(null); setError(null); return; }
     if (!schemaAnswered) return;
-    try { buildChartAggregateQuery(definition); }
+    // The definition's own shape is checked here; what the server supports, by the runner.
+    try { buildChartAggregateQuery(definition, { capabilities: ALL_AGGREGATE_CAPABILITIES }); }
     catch (reason) { setData(null); setError(reason instanceof Error ? reason.message : String(reason)); return; }
     let live = true;
     setData(null); setError(null);
@@ -91,7 +99,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     }).catch((reason) => live && setError(reason instanceof Error ? reason.message : String(reason)));
     return () => { live = false; };
   }, [fetcher, definition, reloadToken, selectedTable, schemaAnswered]);
-  const update = (patch: Partial<ChartDefinition>) => setDefinition((value) => ({ ...value, ...patch }));
+  const update = (patch: Partial<ChartDefinitionV2>) => setDefinition((value) => ({ ...value, ...patch }));
   const addMeasure = () => update({ measures: [...definition.measures, { op: "count" }] });
   const save = async () => {
     setStatus(null);
@@ -124,23 +132,28 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     const parsed = chart && openChart(chart);
     if (parsed) { setDefinition(parsed); setChartName(chart.name); setActiveChart(chart); setStatus(null); }
   };
+  // A type this build can't draw (saved by a newer one) stays selectable as itself.
+  const typeChoices = IMPLEMENTED_CHART_TYPES.includes(definition.chartType) ? IMPLEMENTED_CHART_TYPES : [...IMPLEMENTED_CHART_TYPES, definition.chartType];
+  const drill = onDrill && definition.source.table ? (filters: ChartDrillFilter[]) => onDrill(definition.source.table, filters) : undefined;
   return <section className="bifrost-chart-pane bifrost-controls" aria-label="Chart panel">
     {dialogs}
-    <header><h2>Chart</h2><label>Table <select aria-label="Chart table" value={definition.source.table} onChange={(e) => update({ source: { kind: "table", table: e.target.value }, dimensions: [], measures: [{ op: "count" }] })}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{table.label}</option>)}</select></label>
-      <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [e.target.value, ...columns.slice(1)] : [] })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>
-      {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={columns[1] ?? ""} onChange={(e) => update({ dimensions: e.target.value ? [columns[0] ?? "", e.target.value] : columns.slice(0, 1) })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>}
-      <label>Type <select aria-label="Chart type" value={definition.chartType} onChange={(e) => update({ chartType: e.target.value as ChartType })}><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option><option value="area">Area</option><option value="sankey">Sankey</option></select></label>
+    <header><h2>Chart</h2><label>Table <select aria-label="Chart table" value={definition.source.table} onChange={(e) => update({ source: { kind: "table", table: e.target.value }, dimension: undefined, series: undefined, hierarchy: undefined, orderBy: undefined, topN: undefined, measures: [{ op: "count" }] })}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{table.label}</option>)}</select></label>
+      <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update(e.target.value ? { dimension: { column: e.target.value } } : { dimension: undefined, series: undefined })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>
+      {grains.length > 0 && definition.chartType !== "sankey" && <label>Group dates by <select aria-label="Date grain" value={definition.dimension?.grain ?? ""} onChange={(e) => definition.dimension && update({ dimension: { column: definition.dimension.column, ...(e.target.value ? { grain: e.target.value as DateGrain } : {}) } })}><option value="">Automatic</option>{grains.map((grain) => <option key={grain} value={grain}>{GRAIN_LABEL[grain]}</option>)}</select></label>}
+      {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={definition.series?.column ?? ""} onChange={(e) => update({ series: e.target.value ? { column: e.target.value } : undefined })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>}
+      <label>Type <select aria-label="Chart type" value={definition.chartType} onChange={(e) => update({ chartType: e.target.value as ChartType })}>{typeChoices.map((type) => <option key={type} value={type}>{CHART_TYPE_LABEL[type] ?? type}</option>)}</select></label>
       <button type="button" onClick={addMeasure}>Add measure</button>
-      <button type="button" aria-label="Refresh chart data" title="Re-run the aggregate over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button></header>
+      <button type="button" aria-label="Refresh chart data" title="Re-run the aggregate over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button>
+      <button type="button" aria-pressed={showTable} onClick={() => setShowTable((value) => !value)}>Data table</button></header>
     <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => { setDefinition(emptyDefinition("")); setChartName("Untitled chart"); setActiveChart(null); setStatus(null); }}>New chart</button>{activeChart && <button type="button" onClick={() => void remove()}>Delete chart</button>}<label>Open saved chart <select aria-label="Open saved chart" value="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
-    <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} index={index} measure={measure} columns={selectedTable?.columns ?? []} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} onRemove={definition.measures.length > 1 ? () => update({ measures: definition.measures.filter((_, i) => i !== index) }) : undefined} />)}</div>
+    <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} index={index} measure={measure} columns={selectedTable?.columns ?? []} countDistinct={capabilities.countDistinct} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} onRemove={definition.measures.length > 1 ? () => update({ measures: definition.measures.filter((_, i) => i !== index) }) : undefined} />)}</div>
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {!error && problem && <p role="status" className="bifrost-pane-hint">{problem}</p>}
     {!error && !problem && data === null && <p role="status" className="bifrost-pane-hint">Loading the chart…</p>}
     {!error && data && isEmptyChartData(data) && <p role="status">No data matches this chart.</p>}
-    {data && !isEmptyChartData(data) && <ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={definition.dimensions}
-      onDrill={onDrill && definition.source.table ? (filters) => onDrill(definition.source.table, filters) : undefined} />}
+    {data && !isEmptyChartData(data) && <ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={columns} definition={definition} onDrill={drill} />}
+    {showTable && data && !isEmptyChartData(data) && <ChartDataTable data={data} measures={definition.measures} dimensions={columns} caption={chartName || "Chart data"} onDrill={drill} />}
   </section>;
 }
 
@@ -148,69 +161,6 @@ function isEmptyChartData(data: ChartData): boolean {
   return data.kind === "sankey" ? data.links.length === 0 : data.points.length === 0;
 }
 
-function MeasureEditor({ index, measure, columns, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: PaneColumn[]; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
-  return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</fieldset>;
-}
-
-/**
- * The chart box. In the Charts pane it is 320px tall; with `fill` (a dashboard
- * tile) it takes the box it is given, so a tile narrower than the pane's
- * 18rem minimum no longer clips the chart's right edge and x-axis (R1-11).
- */
-function ChartBox({ fill, onWidth, children }: { fill?: boolean; onWidth?: (width: number) => void; children: ReactElement }) {
-  const onResize = onWidth ? (width: number) => onWidth(width) : undefined;
-  if (!fill) return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320} onResize={onResize}>{children}</ResponsiveContainer></div>;
-  return <div className="bifrost-chart-preview bifrost-chart-preview--fill" data-theme-palette="tokens"><div className="bifrost-chart-preview__frame"><ResponsiveContainer width="100%" height="100%" onResize={onResize}>{children}</ResponsiveContainer></div></div>;
-}
-
-/** The plot's margins and value-axis width, the part of the box the category axis does not get. */
-const CHART_MARGIN = { top: 8, right: 24, bottom: 0, left: 0 };
-const VALUE_AXIS_WIDTH = 60;
-
-/**
- * One category tick (T-05), laid out by `categoryAxisLayout`: shortened when it
- * would not fit, with the full name in a <title>.
- */
-export function CategoryTick({ x = 0, y = 0, payload, angle, maxChars }: { x?: number; y?: number; payload?: { value?: unknown }; angle: number; maxChars: number }) {
-  const full = String(payload?.value ?? "");
-  const shown = shortenLabel(full, maxChars);
-  const top = y + 4;
-  return <text x={x} y={top} dy={angle ? "0.35em" : "0.71em"} textAnchor={angle ? "end" : "middle"}
-    transform={angle ? `rotate(${angle}, ${x}, ${top})` : undefined}
-    fill="var(--text-secondary)" fontSize={CATEGORY_TICK_FONT_PX}>{shown}{shown !== full && <title>{full}</title>}</text>;
-}
-
-export function ChartPreview({ type, data, measures, dimensions, onDrill, fill }: { type: ChartType; data: ChartData; measures: ChartMeasure[]; dimensions?: string[]; onDrill?: (filters: ChartDrillFilter[]) => void; fill?: boolean }) {
-  const [boxWidth, setBoxWidth] = useState(0);
-  const [dimension, flowDimension] = dimensions ?? [];
-  const drillCategory = onDrill && dimension
-    ? (category: unknown, range?: [string, string]) => { if (typeof category === "string") onDrill([drillFilter(dimension, category, range)]); }
-    : undefined;
-  const drillFlow = onDrill && dimension && flowDimension
-    ? (source: string, target: string) => onDrill([drillFilter(dimension, source), drillFilter(flowDimension, target)])
-    : undefined;
-  if (data.kind === "sankey") {
-    // Recharts lays a sankey out itself from nodes+indexed links; no axes apply.
-    return <ChartBox fill={fill}>
-      <Sankey data={{ nodes: data.nodes, links: data.links }} nodePadding={24}
-        node={<SankeyNodeShape />}
-        link={<SankeyLinkShape onDrillFlow={drillFlow} />}
-        margin={{ top: 16, right: 130, bottom: 16, left: 130 }}>
-        <Tooltip formatter={showNumber} />
-      </Sankey>
-    </ChartBox>;
-  }
-  const points = data.points.map((point) => ({ category: point.category, key: point.key, range: point.range, ...point.values }));
-  const series = measures.map(measureKey);
-  const common = measures.map((measure, index) => ({ key: series[index], name: measureLabel(measure), stroke: palette[index % palette.length] }));
-  const clickEntry = drillCategory
-    ? (entry: { payload?: { category?: unknown; key?: unknown; range?: [string, string] }; category?: unknown; key?: unknown; range?: [string, string] } | undefined) => drillCategory(entry?.payload?.key ?? entry?.key ?? entry?.payload?.category ?? entry?.category, entry?.payload?.range ?? entry?.range)
-    : undefined;
-  if (type === "pie") return <ChartBox fill={fill}><PieChart><Tooltip formatter={showNumber} /><Legend /><Pie data={points} dataKey={series[0]} nameKey="category" fill={palette[0]} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /></PieChart></ChartBox>;
-  const Chart = type === "bar" ? BarChart : type === "line" ? LineChart : AreaChart;
-  // Every category keeps a tick (T-05): recharts' default interval culled
-  // labels that would overlap, so a narrow tile left bars unnamed.
-  const axis = categoryAxisLayout(points.map((point) => String(point.category ?? "")), boxWidth - CHART_MARGIN.left - CHART_MARGIN.right - VALUE_AXIS_WIDTH);
-  // The right margin keeps the last x tick's label (centred on the axis end) on the chart.
-  return <ChartBox fill={fill} onWidth={setBoxWidth}><Chart data={points} margin={CHART_MARGIN}><CartesianGrid stroke="var(--ui-border)" /><XAxis dataKey="category" stroke="var(--text-secondary)" interval={axis.interval} height={axis.height} tick={<CategoryTick angle={axis.angle} maxChars={axis.maxChars} />} /><YAxis width={VALUE_AXIS_WIDTH} stroke="var(--text-secondary)" tickFormatter={showNumber} /><Tooltip formatter={showNumber} /><Legend />{common.map((s) => type === "bar" ? <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.stroke} onClick={clickEntry} cursor={clickEntry ? "pointer" : undefined} /> : type === "line" ? <Line key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} /> : <Area key={s.key} dataKey={s.key} name={s.name} stroke={s.stroke} fill={s.stroke} />)}</Chart></ChartBox>;
+function MeasureEditor({ index, measure, columns, countDistinct, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: PaneColumn[]; countDistinct: boolean; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
+  return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option>{(countDistinct || measure.op === "countDistinct") && <option value="countDistinct">Distinct count</option>}</select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</fieldset>;
 }

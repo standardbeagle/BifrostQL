@@ -112,6 +112,34 @@
 
   --bifrost-gradient: linear-gradient(135deg, var(--bifrost-gradient-start) 0%, var(--bifrost-gradient-end) 100%);
 
+  /* Chart palettes (charts/palette.ts), drawn on --void-surface (#1e293b).
+     Categorical: eight hues in a fixed order, never cycled; every one is
+     3:1 on the chart surface, and adjacent slots stay apart for
+     protanopia, deuteranopia and tritanopia (CVD Delta E >= 10). A ninth
+     series takes --chart-other. Sequential: one hue, from near the surface
+     to the most contrast. Diverging: blue and red arms around a neutral. */
+  --chart-cat-1: #338ced;
+  --chart-cat-2: #e76624;
+  --chart-cat-3: #00a888;
+  --chart-cat-4: #d28e05;
+  --chart-cat-5: #e24d8b;
+  --chart-cat-6: #0aac23;
+  --chart-cat-7: #9887ef;
+  --chart-cat-8: #eb6263;
+  --chart-other: #94a3b8;
+  --chart-seq-1: #1757ac;
+  --chart-seq-2: #2370cd;
+  --chart-seq-3: #338ced;
+  --chart-seq-4: #6aabf1;
+  --chart-seq-5: #9dc8f7;
+  --chart-div-neg-3: #9dc8f7;
+  --chart-div-neg-2: #519ced;
+  --chart-div-neg-1: #1f5aa3;
+  --chart-div-mid: #475569;
+  --chart-div-pos-1: #a33a3b;
+  --chart-div-pos-2: #eb6263;
+  --chart-div-pos-3: #f5a5a5;
+
   --radius: 0.5rem;
 }
 
@@ -175,6 +203,30 @@
   --bifrost-gradient-end: #8b5cf6;
   --bifrost-accent-pink: #ec4899;
   --bifrost-accent-amber: #f59e0b;
+
+  /* Chart palettes on white: the same hues stepped darker where the dark
+     theme's step was under 3:1 on white (orange, aqua, yellow, magenta, red). */
+  --chart-cat-1: #257de0;
+  --chart-cat-2: #d9601c;
+  --chart-cat-3: #00987a;
+  --chart-cat-4: #b07800;
+  --chart-cat-5: #d4477f;
+  --chart-cat-6: #008a17;
+  --chart-cat-7: #6a4ce2;
+  --chart-cat-8: #e03b3c;
+  --chart-other: #64748b;
+  --chart-seq-1: #b6d5f8;
+  --chart-seq-2: #84b9f3;
+  --chart-seq-3: #338ced;
+  --chart-seq-4: #1b64be;
+  --chart-seq-5: #0e3d7e;
+  --chart-div-neg-3: #0f4a96;
+  --chart-div-neg-2: #519ced;
+  --chart-div-neg-1: #b6d5f8;
+  --chart-div-mid: #e2e8f0;
+  --chart-div-pos-1: #f7c0c0;
+  --chart-div-pos-2: #eb6263;
+  --chart-div-pos-3: #a51f20;
 }
 
 /* Paper is white. Print drops background colours, so the dark palette's light

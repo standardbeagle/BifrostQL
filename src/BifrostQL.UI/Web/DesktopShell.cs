@@ -66,6 +66,7 @@ namespace BifrostQL.UI.Web
                     new VisualQueryBridgeHandlers(state, app.Services).Register(nativeBridge);
                     new SchemaDdlBridgeHandler(state, app.Services).Register(nativeBridge);
                     new DbaBridgeHandlers(state, app.Services.GetRequiredService<DbaServices>()).Register(nativeBridge);
+                    new DataToolsBridgeHandlers(state, app.Services.GetRequiredService<DbaServices>(), app.Services).Register(nativeBridge);
                     new FileBridgeHandlers(window, bridgeLogger).Register(nativeBridge);
 
                     window.WaitForClose();

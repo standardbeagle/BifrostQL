@@ -1,0 +1,85 @@
+{
+  "status": "partial",
+  "data": {
+    "table": {
+      "schema": "dbo",
+      "name": "orders"
+    },
+    "rows": 20000,
+    "sampled": false,
+    "sampleNote": null,
+    "columns": [
+      {
+        "column": "total",
+        "dataType": "decimal",
+        "family": "number",
+        "rows": 20000,
+        "nulls": 12,
+        "distinct": 18211,
+        "distinctApprox": false,
+        "min": 0.5,
+        "max": 9999,
+        "mean": 512.25,
+        "stddev": 120.5,
+        "p25": 200,
+        "p50": 480,
+        "p75": 800,
+        "outliers": 31,
+        "minLength": null,
+        "avgLength": null,
+        "maxLength": null,
+        "blanks": null,
+        "futureCount": null,
+        "epochZeroCount": null,
+        "topValues": [],
+        "histogram": [
+          10,
+          40,
+          7
+        ],
+        "note": null
+      },
+      {
+        "column": "status",
+        "dataType": "nvarchar",
+        "family": "text",
+        "rows": 20000,
+        "nulls": 0,
+        "distinct": 4,
+        "distinctApprox": false,
+        "min": "new",
+        "max": "shipped",
+        "mean": null,
+        "stddev": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "outliers": null,
+        "minLength": 3,
+        "avgLength": 5.5,
+        "maxLength": 7,
+        "blanks": 0,
+        "futureCount": null,
+        "epochZeroCount": null,
+        "topValues": [
+          {
+            "value": "new",
+            "count": 9000
+          }
+        ],
+        "histogram": [],
+        "note": null
+      }
+    ],
+    "truncated": false
+  },
+  "unavailable": null,
+  "partial": [
+    {
+      "code": "version",
+      "sentence": "Percentiles need SQL Server 2012 or later.",
+      "remedy": null,
+      "feature": "dataFinders"
+    }
+  ]
+}

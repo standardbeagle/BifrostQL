@@ -19,4 +19,6 @@ public sealed record DbaProvider(
     IDbaRecorderFactory Recorders,
     IDbaMonitor Monitor,
     IDbaIndexAdvisorSource AdvisorSource,
-    IDbaDdlRenderer Ddl);
+    IDbaDdlRenderer Ddl,
+    IDbaColumnSearch ColumnSearch,
+    IDbaDataFinders Finders);

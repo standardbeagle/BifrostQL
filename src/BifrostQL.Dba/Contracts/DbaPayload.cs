@@ -122,6 +122,27 @@ public sealed class DbaPayload
         return set;
     }
 
+    /// <summary>
+    /// An array of 1..<paramref name="max"/> distinct non-blank strings of at most
+    /// <paramref name="maxLength"/> characters, or null when absent.
+    /// </summary>
+    public IReadOnlyList<string>? OptionalStringList(string name, int max, int maxLength)
+    {
+        if (!TryGet(name, out var v)) return null;
+        if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() is 0 || v.GetArrayLength() > max)
+            throw Bad(name, $"an array of 1 to {max} names");
+        var list = new List<string>();
+        foreach (var item in v.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()) || item.GetString()!.Length > maxLength)
+                throw Bad(name, $"an array of names of at most {maxLength} characters");
+            if (list.Contains(item.GetString()!, StringComparer.Ordinal))
+                throw Bad(name, "an array of distinct names");
+            list.Add(item.GetString()!);
+        }
+        return list;
+    }
+
     /// <summary>A <c>{ kind, id }</c> node ref, shape-checked only: the codec parses the id against the session's engine.</summary>
     public DbaNodeRef? OptionalNode(string name)
     {
@@ -292,6 +313,57 @@ public sealed class DbaPayload
                 throw new ArgumentException("dba-ddl-apply requires 'confirm': true.");
             return new DbaDdlApplyRequest(token);
         });
+
+    // ---- data tools (slice G) ---------------------------------------------------------------
+
+    /// <summary>The longest schema, table or column name a data-tools payload may carry.</summary>
+    public const int MaxNameLength = 256;
+
+    public static DbaColumnSearchRequest ColumnSearch(JsonElement payload) =>
+        Read("dba-column-search", payload, p =>
+        {
+            var term = p.RequiredString("term", DbaColumnSearchRequest.MaxTermLength);
+            var match = p.Choice("match", DbaColumnSearchRequest.Matches, "contains");
+            var families = p.TryGet("typeFamilies", out _)
+                ? p.ChoiceSet("typeFamilies", DbaColumnSearchRequest.Families)
+                : new HashSet<string>(StringComparer.Ordinal);
+            var schema = p.Object("scope", s => s.OptionalString("schema", MaxNameLength));
+            return new DbaColumnSearchRequest(term, match, families, schema, p.Bool("includeHidden", true),
+                p.Int("limit", DbaColumnSearchRequest.DefaultLimit, 1, DbaColumnSearchRequest.MaxLimit));
+        });
+
+    public static DbaViewDiffRequest ViewDiff(JsonElement payload) =>
+        Read("dba-view-diff", payload, p => new DbaViewDiffRequest(
+            p.RequiredString("schema", MaxNameLength),
+            p.RequiredString("table", MaxNameLength),
+            p.OptionalString("profile", MaxNameLength),
+            p.Int("limit", DbaViewDiffRequest.DefaultLimit, 1, DbaViewDiffRequest.MaxLimit),
+            p.Int("offset", 0, 0, 10_000_000)));
+
+    public static DbaFindOrphansRequest FindOrphans(JsonElement payload) =>
+        Read("dba-find-orphans", payload, p => new DbaFindOrphansRequest(
+            p.RequiredString("schema", MaxNameLength),
+            p.OptionalString("table", MaxNameLength),
+            p.Choice("include", DbaFindOrphansRequest.Includes, "both"),
+            p.Bool("includeEnforced"),
+            p.Int("limit", DbaFindOrphansRequest.DefaultLimit, 1, DbaFindOrphansRequest.MaxLimit)));
+
+    public static DbaFindDuplicatesRequest FindDuplicates(JsonElement payload) =>
+        Read("dba-find-duplicates", payload, p => new DbaFindDuplicatesRequest(
+            p.RequiredString("schema", MaxNameLength),
+            p.RequiredString("table", MaxNameLength),
+            p.OptionalStringList("columns", DbaFindDuplicatesRequest.MaxColumns, MaxNameLength)
+                ?? throw new ArgumentException("dba-find-duplicates requires 'columns'."),
+            p.Bool("nullsEqual"),
+            p.Int("limit", DbaFindDuplicatesRequest.DefaultLimit, 1, DbaFindDuplicatesRequest.MaxLimit)));
+
+    public static DbaProfileColumnsRequest ProfileColumns(JsonElement payload) =>
+        Read("dba-profile-columns", payload, p => new DbaProfileColumnsRequest(
+            p.RequiredString("schema", MaxNameLength),
+            p.RequiredString("table", MaxNameLength),
+            p.OptionalStringList("columns", DbaProfileColumnsRequest.MaxLimit, MaxNameLength),
+            p.Choice("sample", DbaProfileColumnsRequest.Samples, "auto"),
+            p.Int("limit", DbaProfileColumnsRequest.DefaultLimit, 1, DbaProfileColumnsRequest.MaxLimit)));
 
     private static T Read<T>(string kind, JsonElement payload, Func<DbaPayload, T> read)
     {

@@ -1,0 +1,44 @@
+{
+  "status": "ok",
+  "data": {
+    "rows": [
+      {
+        "schema": "dbo",
+        "table": "customers",
+        "column": "email",
+        "dataType": "nvarchar",
+        "family": "text",
+        "nullable": false,
+        "isPk": false,
+        "fkTo": null,
+        "inModel": true,
+        "hiddenInApi": false,
+        "label": "E-mail",
+        "graphQlTable": "customers",
+        "isView": false
+      },
+      {
+        "schema": "dbo",
+        "table": "orders",
+        "column": "customer_id",
+        "dataType": "int",
+        "family": "number",
+        "nullable": false,
+        "isPk": false,
+        "fkTo": {
+          "schema": "dbo",
+          "table": "customers",
+          "column": "id"
+        },
+        "inModel": true,
+        "hiddenInApi": true,
+        "label": null,
+        "graphQlTable": "orders",
+        "isView": false
+      }
+    ],
+    "truncated": true
+  },
+  "unavailable": null,
+  "partial": []
+}

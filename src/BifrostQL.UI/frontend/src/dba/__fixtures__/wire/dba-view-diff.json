@@ -1,0 +1,87 @@
+{
+  "status": "ok",
+  "data": {
+    "table": {
+      "schema": "dbo",
+      "name": "customers"
+    },
+    "profile": "default",
+    "columns": [
+      {
+        "name": "id",
+        "dataType": "int",
+        "isKey": true,
+        "api": {
+          "graphQlName": "id",
+          "label": null
+        },
+        "reason": null
+      },
+      {
+        "name": "secret",
+        "dataType": "nvarchar",
+        "isKey": false,
+        "api": null,
+        "reason": "hidden"
+      },
+      {
+        "name": "deleted_at",
+        "dataType": "datetime2",
+        "isKey": false,
+        "api": {
+          "graphQlName": "deletedAt",
+          "label": "Deleted"
+        },
+        "reason": "renamed"
+      }
+    ],
+    "rows": [
+      {
+        "key": "1",
+        "inRaw": true,
+        "inApi": true,
+        "reason": null,
+        "diffCells": [],
+        "raw": {
+          "id": 1,
+          "deleted_at": null
+        },
+        "api": {
+          "id": 1,
+          "deleted_at": null
+        }
+      },
+      {
+        "key": "2",
+        "inRaw": true,
+        "inApi": false,
+        "reason": "soft-deleted",
+        "diffCells": [],
+        "raw": {
+          "id": 2,
+          "deleted_at": "2026-12-01T10:00:00Z"
+        },
+        "api": null
+      }
+    ],
+    "graphQl": {
+      "raw": "SELECT [id], [secret], [deleted_at] FROM [dbo].[customers] ORDER BY [id]",
+      "api": "query { customers(limit: 101, sort: [id_asc]) { data { id deletedAt } } }"
+    },
+    "sql": {
+      "raw": "SELECT [id], [secret], [deleted_at] FROM [dbo].[customers] ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 101 ROWS ONLY",
+      "api": "SELECT [id], [deleted_at] FROM [dbo].[customers] WHERE [deleted_at] IS NULL"
+    },
+    "appliedRules": [
+      {
+        "key": "soft-delete",
+        "value": "deleted_at",
+        "effect": "Rows with a deleted_at value are left out of the API."
+      }
+    ],
+    "apiRefusal": null,
+    "truncated": false
+  },
+  "unavailable": null,
+  "partial": []
+}

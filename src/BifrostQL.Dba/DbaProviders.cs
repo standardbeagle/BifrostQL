@@ -1,6 +1,8 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Dba.Advisor;
 using BifrostQL.Dba.Catalog;
+using BifrostQL.Dba.DataTools.ColumnSearch;
+using BifrostQL.Dba.DataTools.Finders;
 using BifrostQL.Dba.Ddl;
 using BifrostQL.Dba.IndexHealth;
 using BifrostQL.Dba.Maintenance;
@@ -35,7 +37,9 @@ public static class DbaProviders
             new SqlServerRecorderFactory(),
             new SqlServerMonitor(),
             new SqlServerAdvisorSource(),
-            new DbaDdlRenderer(new SqlServerMaintenanceDdl(), new SqlServerIndexDdl(), new SqlServerRecordingDdl())),
+            new DbaDdlRenderer(new SqlServerMaintenanceDdl(), new SqlServerIndexDdl(), new SqlServerRecordingDdl()),
+            new SqlServerColumnSearch(),
+            new SqlServerFinders()),
         BifrostDbProvider.PostgreSql => new DbaProvider(
             engine,
             PostgresDialect.Instance,
@@ -47,7 +51,9 @@ public static class DbaProviders
             new PostgresRecorderFactory(),
             new PostgresMonitor(),
             new PostgresAdvisorSource(),
-            new DbaDdlRenderer(new PostgresMaintenanceDdl(), new PostgresIndexDdl(), new PostgresRecordingDdl())),
+            new DbaDdlRenderer(new PostgresMaintenanceDdl(), new PostgresIndexDdl(), new PostgresRecordingDdl()),
+            new PostgresColumnSearch(),
+            new PostgresFinders()),
         BifrostDbProvider.MySql => new DbaProvider(
             engine,
             MySqlDialect.Instance,
@@ -59,7 +65,9 @@ public static class DbaProviders
             new MySqlRecorderFactory(),
             new MySqlMonitor(),
             new MySqlAdvisorSource(),
-            new DbaDdlRenderer(new MySqlMaintenanceDdl(), new MySqlIndexDdl(), new MySqlRecordingDdl())),
+            new DbaDdlRenderer(new MySqlMaintenanceDdl(), new MySqlIndexDdl(), new MySqlRecordingDdl()),
+            new MySqlColumnSearch(),
+            new MySqlFinders()),
         BifrostDbProvider.Sqlite => new DbaProvider(
             engine,
             SqliteDialect.Instance,
@@ -71,7 +79,9 @@ public static class DbaProviders
             new SqliteRecorderFactory(),
             new SqliteMonitor(),
             new SqliteAdvisorSource(),
-            new DbaDdlRenderer(new SqliteMaintenanceDdl(), new SqliteIndexDdl(), new SqliteRecordingDdl())),
+            new DbaDdlRenderer(new SqliteMaintenanceDdl(), new SqliteIndexDdl(), new SqliteRecordingDdl()),
+            new SqliteColumnSearch(),
+            new SqliteFinders()),
         _ => throw new ArgumentOutOfRangeException(nameof(engine), engine, null),
     };
 }

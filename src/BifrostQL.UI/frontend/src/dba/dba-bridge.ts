@@ -27,6 +27,10 @@ export const SERVER_TIMEOUT_S = {
   suggestions: 120,
   preview: 30,
   apply: 3600,
+  columnSearch: 30,
+  viewDiff: 60,
+  finders: 120,
+  profile: 120,
 } as const;
 
 /** The client waits the host's timeout plus this much. */
@@ -125,3 +129,37 @@ export const dbaDdlPreview = (
 
 export const dbaDdlApply = (req: { previewToken: string }, o?: DbaCallOptions) =>
   call('dba-ddl-apply', { previewToken: req.previewToken, confirm: true }, SERVER_TIMEOUT_S.apply, o);
+
+// ---- data tools (slice G) ---------------------------------------------------------------
+
+export const dbaColumnSearch = (
+  req: {
+    term: string;
+    match?: T.DbaColumnMatch;
+    typeFamilies?: T.DbaTypeFamily[];
+    scope?: { schema?: string };
+    includeHidden?: boolean;
+    limit?: number;
+  },
+  o?: DbaCallOptions,
+) => call('dba-column-search', req, SERVER_TIMEOUT_S.columnSearch, o);
+
+export const dbaViewDiff = (
+  req: { schema: string; table: string; profile?: string; limit?: number; offset?: number },
+  o?: DbaCallOptions,
+) => call('dba-view-diff', req, SERVER_TIMEOUT_S.viewDiff, o);
+
+export const dbaFindOrphans = (
+  req: { schema: string; table?: string; include?: 'constraints' | 'inferred' | 'both'; includeEnforced?: boolean; limit?: number },
+  o?: DbaCallOptions,
+) => call('dba-find-orphans', req, SERVER_TIMEOUT_S.finders, o);
+
+export const dbaFindDuplicates = (
+  req: { schema: string; table: string; columns: string[]; nullsEqual?: boolean; limit?: number },
+  o?: DbaCallOptions,
+) => call('dba-find-duplicates', req, SERVER_TIMEOUT_S.finders, o);
+
+export const dbaProfileColumns = (
+  req: { schema: string; table: string; columns?: string[]; sample?: 'auto' | 'full'; limit?: number },
+  o?: DbaCallOptions,
+) => call('dba-profile-columns', req, SERVER_TIMEOUT_S.profile, o);

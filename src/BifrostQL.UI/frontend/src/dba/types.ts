@@ -502,3 +502,167 @@ export interface DbaDdlOptions {
   compression?: 'none' | 'row' | 'page';
   concurrently?: boolean;
 }
+
+// ---- data tools (slice G) ----------------------------------------------------------------
+
+export type DbaTypeFamily = 'text' | 'number' | 'date' | 'binary' | 'bool' | 'json' | 'uuid' | 'other';
+export type DbaColumnMatch = 'contains' | 'prefix' | 'exact';
+
+export interface DbaColumnRef {
+  schema: string;
+  table: string;
+  column: string;
+}
+
+export interface DbaColumnHit {
+  schema: string;
+  table: string;
+  column: string;
+  dataType: string;
+  family: DbaTypeFamily;
+  nullable: boolean;
+  isPk: boolean;
+  fkTo: DbaColumnRef | null;
+  inModel: boolean;
+  hiddenInApi: boolean;
+  label: string | null;
+  graphQlTable: string | null;
+  isView: boolean;
+}
+
+export interface DbaColumnSearchResult {
+  rows: DbaColumnHit[];
+  truncated: boolean;
+}
+
+export type DbaViewDiffColumnReason = 'hidden' | 'renamed' | 'label';
+export type DbaViewDiffRowReason = 'soft-deleted' | 'tenant-filter' | 'policy-filter' | 'unknown';
+
+export interface DbaViewDiffApiColumn {
+  graphQlName: string;
+  label: string | null;
+}
+
+export interface DbaViewDiffColumn {
+  name: string;
+  dataType: string;
+  isKey: boolean;
+  api: DbaViewDiffApiColumn | null;
+  reason: DbaViewDiffColumnReason | null;
+}
+
+export interface DbaViewDiffRow {
+  key: string;
+  inRaw: boolean;
+  inApi: boolean;
+  reason: DbaViewDiffRowReason | null;
+  diffCells: string[];
+  raw: Record<string, DbaValue>;
+  api: Record<string, DbaValue> | null;
+}
+
+export interface DbaViewDiffTexts {
+  raw: string;
+  api: string;
+}
+
+export interface DbaAppliedRule {
+  key: string;
+  value: string;
+  effect: string;
+}
+
+export interface DbaViewDiff {
+  table: DbaTableName;
+  profile: string;
+  columns: DbaViewDiffColumn[];
+  rows: DbaViewDiffRow[];
+  graphQl: DbaViewDiffTexts;
+  sql: DbaViewDiffTexts;
+  appliedRules: DbaAppliedRule[];
+  apiRefusal: string | null;
+  truncated: boolean;
+}
+
+export interface DbaOrphanValue {
+  values: DbaValue[];
+  count: number;
+}
+
+export type DbaLinkSource = 'constraint' | 'inferred';
+
+export interface DbaOrphanLink {
+  child: DbaTableName;
+  parent: DbaTableName;
+  childColumns: string[];
+  parentColumns: string[];
+  source: DbaLinkSource;
+  enforced: boolean;
+  skipped: string | null;
+  orphanValues: DbaOrphanValue[];
+  orphanRows: number;
+  distinctValues: number;
+  truncated: boolean;
+}
+
+export interface DbaOrphans {
+  links: DbaOrphanLink[];
+  linksChecked: number;
+}
+
+export interface DbaDuplicateGroup {
+  values: DbaValue[];
+  count: number;
+  sampleKeys: string[];
+}
+
+export interface DbaDuplicates {
+  table: DbaTableName;
+  columns: string[];
+  keyColumns: string[];
+  groups: DbaDuplicateGroup[];
+  totalGroups: number;
+  totalRows: number;
+  truncated: boolean;
+}
+
+export interface DbaTopValue {
+  value: DbaValue;
+  count: number;
+}
+
+export interface DbaColumnProfile {
+  column: string;
+  dataType: string;
+  family: DbaTypeFamily;
+  rows: number;
+  nulls: number;
+  distinct: number | null;
+  distinctApprox: boolean;
+  min: DbaValue;
+  max: DbaValue;
+  mean: number | null;
+  stddev: number | null;
+  p25: number | null;
+  p50: number | null;
+  p75: number | null;
+  outliers: number | null;
+  minLength: number | null;
+  avgLength: number | null;
+  maxLength: number | null;
+  blanks: number | null;
+  futureCount: number | null;
+  epochZeroCount: number | null;
+  topValues: DbaTopValue[];
+  histogram: number[];
+  note: string | null;
+}
+
+export interface DbaTableProfile {
+  table: DbaTableName;
+  rows: number;
+  sampled: boolean;
+  sampleNote: string | null;
+  columns: DbaColumnProfile[];
+  truncated: boolean;
+}

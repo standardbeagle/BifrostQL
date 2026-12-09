@@ -1,0 +1,63 @@
+{
+  "status": "ok",
+  "data": {
+    "links": [
+      {
+        "child": {
+          "schema": "dbo",
+          "name": "order_lines"
+        },
+        "parent": {
+          "schema": "dbo",
+          "name": "products"
+        },
+        "childColumns": [
+          "product_id"
+        ],
+        "parentColumns": [
+          "id"
+        ],
+        "source": "inferred",
+        "enforced": false,
+        "skipped": null,
+        "orphanValues": [
+          {
+            "values": [
+              17
+            ],
+            "count": 3
+          }
+        ],
+        "orphanRows": 3,
+        "distinctValues": 1,
+        "truncated": false
+      },
+      {
+        "child": {
+          "schema": "dbo",
+          "name": "orders"
+        },
+        "parent": {
+          "schema": "dbo",
+          "name": "customers"
+        },
+        "childColumns": [
+          "customer_id"
+        ],
+        "parentColumns": [
+          "id"
+        ],
+        "source": "constraint",
+        "enforced": true,
+        "skipped": "The database enforces this foreign key.",
+        "orphanValues": [],
+        "orphanRows": 0,
+        "distinctValues": 0,
+        "truncated": false
+      }
+    ],
+    "linksChecked": 2
+  },
+  "unavailable": null,
+  "partial": []
+}

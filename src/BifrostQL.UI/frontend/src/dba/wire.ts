@@ -426,6 +426,120 @@ export const ddlApply: Decoder<T.DbaDdlApplyResponse> = obj<T.DbaDdlApplyRespons
 });
 
 /** The decoder for each dba-* kind's response, keyed like the wire fixtures. */
+// ---- data tools (slice G) ---------------------------------------------------------------
+
+const family = oneOf('text', 'number', 'date', 'binary', 'bool', 'json', 'uuid', 'other');
+
+export const columnRef: Decoder<T.DbaColumnRef> = obj<T.DbaColumnRef>({ schema: str, table: str, column: str });
+
+export const columnSearch: Decoder<T.DbaSection<T.DbaColumnSearchResult>> = section(obj<T.DbaColumnSearchResult>({
+  rows: arr(obj<T.DbaColumnHit>({
+    schema: str,
+    table: str,
+    column: str,
+    dataType: str,
+    family,
+    nullable: bool,
+    isPk: bool,
+    fkTo: nullable(columnRef),
+    inModel: bool,
+    hiddenInApi: bool,
+    label: nullable(str),
+    graphQlTable: nullable(str),
+    isView: bool,
+  })),
+  truncated: bool,
+}));
+
+const diffTexts: Decoder<T.DbaViewDiffTexts> = obj<T.DbaViewDiffTexts>({ raw: str, api: str });
+
+export const viewDiff: Decoder<T.DbaSection<T.DbaViewDiff>> = section(obj<T.DbaViewDiff>({
+  table: tableName,
+  profile: str,
+  columns: arr(obj<T.DbaViewDiffColumn>({
+    name: str,
+    dataType: str,
+    isKey: bool,
+    api: nullable(obj<T.DbaViewDiffApiColumn>({ graphQlName: str, label: nullable(str) })),
+    reason: nullable(oneOf('hidden', 'renamed', 'label')),
+  })),
+  rows: arr(obj<T.DbaViewDiffRow>({
+    key: str,
+    inRaw: bool,
+    inApi: bool,
+    reason: nullable(oneOf('soft-deleted', 'tenant-filter', 'policy-filter', 'unknown')),
+    diffCells: arr(str),
+    raw: record(value),
+    api: nullable(record(value)),
+  })),
+  graphQl: diffTexts,
+  sql: diffTexts,
+  appliedRules: arr(obj<T.DbaAppliedRule>({ key: str, value: str, effect: str })),
+  apiRefusal: nullable(str),
+  truncated: bool,
+}));
+
+export const orphans: Decoder<T.DbaSection<T.DbaOrphans>> = section(obj<T.DbaOrphans>({
+  links: arr(obj<T.DbaOrphanLink>({
+    child: tableName,
+    parent: tableName,
+    childColumns: arr(str),
+    parentColumns: arr(str),
+    source: oneOf('constraint', 'inferred'),
+    enforced: bool,
+    skipped: nullable(str),
+    orphanValues: arr(obj<T.DbaOrphanValue>({ values: arr(value), count: num })),
+    orphanRows: num,
+    distinctValues: num,
+    truncated: bool,
+  })),
+  linksChecked: num,
+}));
+
+export const duplicates: Decoder<T.DbaSection<T.DbaDuplicates>> = section(obj<T.DbaDuplicates>({
+  table: tableName,
+  columns: arr(str),
+  keyColumns: arr(str),
+  groups: arr(obj<T.DbaDuplicateGroup>({ values: arr(value), count: num, sampleKeys: arr(str) })),
+  totalGroups: num,
+  totalRows: num,
+  truncated: bool,
+}));
+
+export const profileColumns: Decoder<T.DbaSection<T.DbaTableProfile>> = section(obj<T.DbaTableProfile>({
+  table: tableName,
+  rows: num,
+  sampled: bool,
+  sampleNote: nullable(str),
+  columns: arr(obj<T.DbaColumnProfile>({
+    column: str,
+    dataType: str,
+    family,
+    rows: num,
+    nulls: num,
+    distinct: nullable(num),
+    distinctApprox: bool,
+    min: value,
+    max: value,
+    mean: nullable(num),
+    stddev: nullable(num),
+    p25: nullable(num),
+    p50: nullable(num),
+    p75: nullable(num),
+    outliers: nullable(num),
+    minLength: nullable(num),
+    avgLength: nullable(num),
+    maxLength: nullable(num),
+    blanks: nullable(num),
+    futureCount: nullable(num),
+    epochZeroCount: nullable(num),
+    topValues: arr(obj<T.DbaTopValue>({ value, count: num })),
+    histogram: arr(num),
+    note: nullable(str),
+  })),
+  truncated: bool,
+}));
+
 export const KIND_DECODERS = {
   'dba-capabilities': capabilities,
   'dba-tree-children': section(treePage),
@@ -444,6 +558,11 @@ export const KIND_DECODERS = {
   'dba-index-suggestions': indexSuggestions,
   'dba-ddl-preview': ddlPreview,
   'dba-ddl-apply': ddlApply,
+  'dba-column-search': columnSearch,
+  'dba-view-diff': viewDiff,
+  'dba-find-orphans': orphans,
+  'dba-find-duplicates': duplicates,
+  'dba-profile-columns': profileColumns,
 } as const;
 
 export type DbaKind = keyof typeof KIND_DECODERS;

@@ -129,3 +129,27 @@ public interface IDbaPlanSource
 {
     Task<DbaSection<DbaPlan>> GetPlanAsync(DbaSession session, string statement, CancellationToken ct);
 }
+
+/// <summary>
+/// Column-name search over the current database's catalog (slice G1). The term is only ever a
+/// parameter; the loaded model (<paramref name="model"/> in the call) adds whether the API
+/// serves or hides each hit, its label and its foreign-key target.
+/// </summary>
+public interface IDbaColumnSearch
+{
+    Task<DbaSection<DbaColumnSearchResult>> SearchAsync(DbaSession session, BifrostQL.Core.Model.IDbModel model, DbaColumnSearchRequest request, CancellationToken ct);
+}
+
+/// <summary>
+/// The data-issue finders (slice G4) over model tables. The handler has resolved the table
+/// schema-qualified and validated every named column against its <c>Columns</c>; only the
+/// model's DB names reach SQL text, quoted by the dialect.
+/// </summary>
+public interface IDbaDataFinders
+{
+    Task<DbaSection<DbaOrphans>> FindOrphansAsync(DbaSession session, IReadOnlyList<BifrostQL.Core.Model.TableLinkDto> links, DbaFindOrphansRequest request, CancellationToken ct);
+
+    Task<DbaSection<DbaDuplicates>> FindDuplicatesAsync(DbaSession session, BifrostQL.Core.Model.IDbTable table, IReadOnlyList<BifrostQL.Core.Model.ColumnDto> columns, DbaFindDuplicatesRequest request, CancellationToken ct);
+
+    Task<DbaSection<DbaTableProfile>> ProfileAsync(DbaSession session, BifrostQL.Core.Model.IDbTable table, IReadOnlyList<BifrostQL.Core.Model.ColumnDto> columns, DbaProfileColumnsRequest request, CancellationToken ct);
+}

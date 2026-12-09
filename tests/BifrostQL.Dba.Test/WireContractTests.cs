@@ -158,6 +158,58 @@ public sealed class WireContractTests
             null,
             new DbaDdlEstimate(917_504, "seconds"))),
         ["dba-ddl-apply"] = new DbaDdlApplyResponse(1830, ["Index rebuilt."], null),
+        ["dba-column-search"] = DbaSection<DbaColumnSearchResult>.Ok(new DbaColumnSearchResult(
+            [
+                new DbaColumnHit("dbo", "customers", "email", "nvarchar", "text", false, false, null, true, false, "E-mail", "customers", false),
+                new DbaColumnHit("dbo", "orders", "customer_id", "int", "number", false, false, new DbaColumnRef("dbo", "customers", "id"), true, true, null, "orders", false),
+            ],
+            true)),
+        ["dba-view-diff"] = DbaSection<DbaViewDiff>.Ok(new DbaViewDiff(
+            new DbaTableName("dbo", "customers"),
+            "default",
+            [
+                new DbaViewDiffColumn("id", "int", true, new DbaViewDiffApiColumn("id", null), null),
+                new DbaViewDiffColumn("secret", "nvarchar", false, null, "hidden"),
+                new DbaViewDiffColumn("deleted_at", "datetime2", false, new DbaViewDiffApiColumn("deletedAt", "Deleted"), "renamed"),
+            ],
+            [
+                new DbaViewDiffRow("1", true, true, null, [], new Dictionary<string, object?> { ["id"] = 1L, ["deleted_at"] = null }, new Dictionary<string, object?> { ["id"] = 1L, ["deleted_at"] = null }),
+                new DbaViewDiffRow("2", true, false, "soft-deleted", [], new Dictionary<string, object?> { ["id"] = 2L, ["deleted_at"] = "2026-12-01T10:00:00Z" }, null),
+            ],
+            new DbaViewDiffTexts("SELECT [id], [secret], [deleted_at] FROM [dbo].[customers] ORDER BY [id]", "query { customers(limit: 101, sort: [id_asc]) { data { id deletedAt } } }"),
+            new DbaViewDiffTexts("SELECT [id], [secret], [deleted_at] FROM [dbo].[customers] ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 101 ROWS ONLY", "SELECT [id], [deleted_at] FROM [dbo].[customers] WHERE [deleted_at] IS NULL"),
+            [new DbaAppliedRule("soft-delete", "deleted_at", "Rows with a deleted_at value are left out of the API.")],
+            null,
+            false)),
+        ["dba-find-orphans"] = DbaSection<DbaOrphans>.Ok(new DbaOrphans(
+            [
+                new DbaOrphanLink(new DbaTableName("dbo", "order_lines"), new DbaTableName("dbo", "products"), ["product_id"], ["id"], "inferred", false, null,
+                    [new DbaOrphanValue([17L], 3)], 3, 1, false),
+                new DbaOrphanLink(new DbaTableName("dbo", "orders"), new DbaTableName("dbo", "customers"), ["customer_id"], ["id"], "constraint", true,
+                    "The database enforces this foreign key.", [], 0, 0, false),
+            ],
+            2)),
+        ["dba-find-duplicates"] = DbaSection<DbaDuplicates>.Ok(new DbaDuplicates(
+            new DbaTableName("dbo", "customers"),
+            ["email"],
+            ["id"],
+            [new DbaDuplicateGroup(["dup@example.com"], 2, ["4", "9"])],
+            1,
+            2,
+            false)),
+        ["dba-profile-columns"] = DbaSection<DbaTableProfile>.PartialOf(new DbaTableProfile(
+            new DbaTableName("dbo", "orders"),
+            20000,
+            false,
+            null,
+            [
+                new DbaColumnProfile("total", "decimal", "number", 20000, 12, 18211, false, 0.5, 9999.0, 512.25, 120.5, 200.0, 480.0, 800.0, 31,
+                    null, null, null, null, null, null, [], [10L, 40L, 7L], null),
+                new DbaColumnProfile("status", "nvarchar", "text", 20000, 0, 4, false, "new", "shipped", null, null, null, null, null, null,
+                    3, 5.5, 7, 0, null, null, [new DbaTopValue("new", 9000)], [], null),
+            ],
+            false),
+            [new DbaUnavailable(DbaReasonCode.Version, "Percentiles need SQL Server 2012 or later.", null, DbaFeatures.DataFinders)]),
     };
 
     private static string FixtureDirectory()
@@ -178,6 +230,7 @@ public sealed class WireContractTests
     public void Every_bridge_kind_has_a_fixture()
     {
         Fixtures().Keys.Should().Contain(DbaBridgeHandlers.Kinds);
+        Fixtures().Keys.Should().Contain(DataToolsBridgeHandlers.Kinds);
     }
 
     [Fact]

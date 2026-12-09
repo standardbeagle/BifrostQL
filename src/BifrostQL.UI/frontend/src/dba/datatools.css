@@ -1,0 +1,28 @@
+/* The data-tools views of the Performance pane (slice G): Find column, View diff, Data issues.
+   Theme tokens only, under the dba-dt- prefix. */
+
+.dba-dt-button {
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+  cursor: pointer;
+  font: inherit;
+}
+
+.dba-dt-button:hover:not(:disabled) {
+  background: var(--ui-muted);
+}
+
+.dba-dt-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.dba-dt-button:focus-visible,
+.dba-dt-input:focus-visible,
+.dba-dt-hit:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}

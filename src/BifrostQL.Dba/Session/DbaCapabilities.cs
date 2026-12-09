@@ -20,6 +20,11 @@ public static class DbaFeatures
     public const string Advisor = "advisor";
     public const string Maintenance = "maintenance";
 
+    // Data tools (slice G): on every engine, so not probed and not in All.
+    public const string ColumnSearch = "columnSearch";
+    public const string ViewDiff = "viewDiff";
+    public const string DataFinders = "dataFinders";
+
     public static readonly IReadOnlyList<string> All =
     [
         Tree, Space, ExactCount, IndexHealth, IndexUsage, TopQueries, QueryStore, Plans, ActualPlans,

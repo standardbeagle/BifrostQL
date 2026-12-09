@@ -141,6 +141,16 @@ public sealed class DbaBridgeEndpointTests : IAsyncLifetime
     [InlineData("dba-ddl-preview", """{"action":"drop-database"}""")]
     [InlineData("dba-ddl-apply", """{"previewToken":"x"}""")]
     [InlineData("dba-monitor-snapshot", "[]")]
+    [InlineData("dba-column-search", "{}")]
+    [InlineData("dba-column-search", """{"term":"email","match":"regex"}""")]
+    [InlineData("dba-column-search", """{"term":"email","typeFamilies":["text","blob"]}""")]
+    [InlineData("dba-view-diff", """{"schema":"main"}""")]
+    [InlineData("dba-view-diff", """{"schema":"main","table":"orders","limit":501}""")]
+    [InlineData("dba-find-orphans", """{"schema":"main","include":"all"}""")]
+    [InlineData("dba-find-duplicates", """{"schema":"main","table":"orders","columns":[]}""")]
+    [InlineData("dba-find-duplicates", """{"schema":"main","table":"orders","columns":["a","b","c","d","e","f","g","h","i"]}""")]
+    [InlineData("dba-find-duplicates", """{"schema":"main","table":"orders","columns":["a","a"]}""")]
+    [InlineData("dba-profile-columns", """{"schema":"main","table":"orders","sample":"some"}""")]
     public async Task A_malformed_payload_is_the_callers_400(string kind, string json)
     {
         var (status, body) = await PostAsync(kind, json);
@@ -174,6 +184,7 @@ public sealed class DbaBridgeEndpointTests : IAsyncLifetime
         {
             var text = File.ReadAllText(Path.Combine(root, file));
             text.Should().MatchRegex(@"new\s+DbaBridgeHandlers\s*\([^;]*\)\s*\.\s*Register\s*\(", file);
+            text.Should().MatchRegex(@"new\s+DataToolsBridgeHandlers\s*\([^;]*\)\s*\.\s*Register\s*\(", file);
         }
     }
 

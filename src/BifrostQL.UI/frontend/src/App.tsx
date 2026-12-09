@@ -48,6 +48,7 @@ import { useResolvedTheme } from './hooks/useTheme';
 import { ThemeSwitch } from './ThemeSwitch';
 import { ShellNotice } from './ShellNotice';
 import { DbaPane } from './dba/DbaPane';
+import type { DbaTableFocus } from './dba/dba-navigation';
 import './connection/connection.css';
 import './app.css';
 
@@ -113,6 +114,8 @@ export default function App() {
   const [builderSeedTable, setBuilderSeedTable] = useState<string | null>(null);
   // "Open in ERD": one-shot focus request for the diagram pane.
   const [erdFocusTable, setErdFocusTable] = useState<string | null>(null);
+  // A table the Data pane's menu asked the Performance pane's data tools to show.
+  const [dbaFocus, setDbaFocus] = useState<DbaTableFocus | null>(null);
   // Transient shell notice (bottom-right, auto-dismissing): feedback for shell
   // actions that have no pane of their own — Copy DDL, native saves.
   const [shellNotice, setShellNotice] = useState<string | null>(null);
@@ -225,6 +228,14 @@ export default function App() {
     setEditorRouteToken((token) => token + 1);
   }), [guardEditorRemount]);
   const handleOpenDiagramTable = useCallback((tableName: string) => handleOpenTableView(tableName), [handleOpenTableView]);
+  // The Performance pane's jumps out: a table (filtered) in the Data pane, or the ER diagram on it.
+  const dbaNavigation = useMemo(() => ({
+    openTable: (graphQlTable: string, filters?: ChartDrillFilter[]) => handleOpenTableView(graphQlTable, filters),
+    openDiagram: (graphQlTable: string) => {
+      setErdFocusTable(graphQlTable);
+      setEditorPane('erd');
+    },
+  }), [handleOpenTableView]);
 
   // The shell's contribution to edit-db's navigation kebab: "Edit as query"
   // opens the visual query builder seeded with the table. The builder rides the
@@ -249,6 +260,15 @@ export default function App() {
           // GraphQL name is unique, and the builder schema carries it.
           setBuilderSeedTable(table.graphQlName);
           setEditorPane('builder');
+        },
+      });
+      actions.push({
+        id: 'view-diff',
+        label: 'Raw vs API view',
+        onSelect: (table: EditDbTable) => {
+          if (!table.schema) return;
+          setDbaFocus((current) => ({ tab: 'viewdiff', schema: table.schema!, table: table.dbName, nonce: (current?.nonce ?? 0) + 1 }));
+          setEditorPane('dba');
         },
       });
       actions.push({
@@ -605,7 +625,7 @@ export default function App() {
       case 'sql':
         return <SqlConsole provider={connectionInfo?.provider} />;
       case 'dba':
-        return <DbaPane />;
+        return <DbaPane navigation={dbaNavigation} focus={dbaFocus} />;
       case 'builder':
         return (
           <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>

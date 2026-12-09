@@ -63,7 +63,12 @@ public sealed record DbaRecordingIdRequest(string RecordingId);
 
 public sealed record DbaMonitorRequest(IReadOnlySet<string> Include)
 {
-    public static readonly IReadOnlyList<string> Parts = ["waits", "sessions", "blocking", "io", "cache", "throughput", "running"];
+    /// <summary>
+    /// The tiles a snapshot can carry. <c>fkflow</c> (foreign-key edges with child row estimates,
+    /// for the row-flow sankey) is sent only when asked for by name: an empty include means every
+    /// live tile, not the flow.
+    /// </summary>
+    public static readonly IReadOnlyList<string> Parts = ["waits", "sessions", "blocking", "io", "cache", "throughput", "running", "fkflow"];
 }
 
 public sealed record DbaIndexSuggestionsRequest(int Level, DbaNodeRef? Scope, string? RecordingId, bool TopQueries, bool? ReadMostly);

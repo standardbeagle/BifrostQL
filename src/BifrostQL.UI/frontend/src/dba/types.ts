@@ -465,7 +465,8 @@ export type DbaIndexHealthPart = 'physical' | 'usage' | 'overlap';
 export type DbaTopQuerySource = 'cache' | 'querystore' | 'statements' | 'digest' | 'recording';
 export type DbaTopQueryOrder = 'cpu' | 'duration' | 'reads' | 'physicalReads' | 'writes' | 'executions' | 'rows' | 'spills';
 export type DbaTopQueryWindow = '1h' | '24h' | '7d';
-export type DbaMonitorPart = 'waits' | 'sessions' | 'blocking' | 'io' | 'cache' | 'throughput' | 'running';
+/** `fkflow` (foreign-key edges with child row estimates) comes only when named; an empty include is every live tile. */
+export type DbaMonitorPart = 'waits' | 'sessions' | 'blocking' | 'io' | 'cache' | 'throughput' | 'running' | 'fkflow';
 
 export interface DbaDdlOptions {
   online?: boolean;

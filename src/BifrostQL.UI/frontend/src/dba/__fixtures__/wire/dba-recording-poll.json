@@ -19,7 +19,10 @@
       "fingerprint": null,
       "graphQlPath": null,
       "error": null,
-      "sampled": null
+      "sampled": null,
+      "correlatedSeq": null,
+      "rowsExamined": null,
+      "noIndexUsed": null
     },
     {
       "seq": 2,
@@ -40,7 +43,10 @@
       "fingerprint": "f:9c1d",
       "graphQlPath": null,
       "error": null,
-      "sampled": false
+      "sampled": false,
+      "correlatedSeq": 1,
+      "rowsExamined": 412,
+      "noIndexUsed": false
     }
   ],
   "aggregates": [

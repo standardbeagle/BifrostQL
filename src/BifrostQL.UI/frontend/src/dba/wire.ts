@@ -310,6 +310,9 @@ export const capturedStatement: Decoder<T.DbaCapturedStatement> = obj<T.DbaCaptu
   graphQlPath: nullable(str),
   error: nullable(str),
   sampled: nullable(bool),
+  correlatedSeq: nullable(num),
+  rowsExamined: nullable(num),
+  noIndexUsed: nullable(bool),
 });
 
 export const recordingStart: Decoder<T.DbaRecordingStartResponse> = obj<T.DbaRecordingStartResponse>({

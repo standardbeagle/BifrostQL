@@ -303,6 +303,10 @@ export interface DbaCapturedStatement {
   graphQlPath: string | null;
   error: string | null;
   sampled: boolean | null;
+  /** The seq of the other half of an own-source/server pair (the UI merges the two into one row). */
+  correlatedSeq: number | null;
+  rowsExamined: number | null;
+  noIndexUsed: boolean | null;
 }
 
 export interface DbaAggregateDelta {

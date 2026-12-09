@@ -163,6 +163,11 @@ public sealed record DbaPlanResult(DbaPlan Plan, string Raw, string RawFormat);
 /// <summary>
 /// One captured statement. Source: <c>api</c> (BifrostQL's own generated SQL), <c>console</c>,
 /// <c>builder</c>, <c>server</c>. Durations are microseconds. Captured text is never logged.
+/// <para><paramref name="CorrelatedSeq"/> is the <see cref="Seq"/> of the event this one is the
+/// other half of: a <c>server</c> event and the <c>api</c>/<c>console</c>/<c>builder</c> event that
+/// sent the same statement (same fingerprint, same database, within 2 s). The UI merges the
+/// pair into one row. <paramref name="RowsExamined"/> and <paramref name="NoIndexUsed"/> come
+/// from MySQL's statement history.</para>
 /// </summary>
 public sealed record DbaCapturedStatement(
     long Seq,
@@ -183,7 +188,10 @@ public sealed record DbaCapturedStatement(
     string? Fingerprint = null,
     string? GraphQlPath = null,
     string? Error = null,
-    bool? Sampled = null);
+    bool? Sampled = null,
+    long? CorrelatedSeq = null,
+    long? RowsExamined = null,
+    bool? NoIndexUsed = null);
 
 /// <summary>A per-normalized-statement counter delta (pg_stat_statements, MySQL digest summary).</summary>
 public sealed record DbaAggregateDelta(

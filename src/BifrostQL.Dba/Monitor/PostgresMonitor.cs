@@ -242,8 +242,11 @@ public sealed class PostgresMonitor : DbaMonitorBase
                 var pairs = rows.Where(r => r["blockedBy"] is not null).Select(r => (Text(r["sessionId"])!, Text(r["blockedBy"])!)).ToList();
                 var detail = rows.GroupBy(r => Text(r["sessionId"])!).ToDictionary(g => g.Key, g =>
                 {
-                    var first = new Dictionary<string, object?>(g.First(), StringComparer.Ordinal);
-                    first.Remove("blockedBy"); // several blockers arrive as several rows; the chain joins them
+                    // Several blockers arrive as several rows; the chain joins them, so the detail drops blockedBy.
+                    var first = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    foreach (var (column, value) in g.First())
+                        if (column != "blockedBy")
+                            first[column] = value;
                     return first;
                 });
                 return BlockingSection(session, pairs, detail);

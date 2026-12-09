@@ -32,6 +32,24 @@ namespace BifrostQL.Core.Schema
     /// </summary>
     internal static class GeneratedSchemaNames
     {
+        /// <summary>
+        /// Types the schema defines once, whatever its tables: the root types, the
+        /// <c>_dbSchema</c> metadata types, the fixed result types, and the enums every table's
+        /// aggregate and pivot fields share. A table whose generated type takes one of these
+        /// names (a table named <c>DateGrain</c> or <c>database</c>) would define it twice, and
+        /// the schema build would fail naming no table.
+        /// </summary>
+        public static readonly IReadOnlySet<string> SharedTypes = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "database", "databaseInput",
+            "dbTableSchema", "dbColumnSchema", "dbIndexSchema", "dbJoinSchema", "dbManyToManyJoinSchema", "dbMetadataSchema",
+            "AggregateOperations", "RowCapabilities", "GenericTableResult", "GenericColumnMetadata",
+            "DeferredReviewItem", "DeferredUndoConflict", "DeferredUndoResult", "bifrost_save_op",
+            PivotSurface.AggregateEnumName,
+            AggregateSurface.MeasureEnumName,
+            AggregateSurface.DirectionEnumName,
+            QueryModel.DateGrains.EnumName,
+        };
 
         public static IEnumerable<GeneratedName> For(IDbModel model, IDbTable table, IReadOnlySet<IDbTable> historyTargets)
         {

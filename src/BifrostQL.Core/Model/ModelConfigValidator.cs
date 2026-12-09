@@ -220,6 +220,15 @@ namespace BifrostQL.Core.Model
             {
                 foreach (var name in Schema.GeneratedSchemaNames.For(model, table, historyTargets))
                 {
+                    if (name.Space == Schema.GeneratedNameSpace.Type
+                        && Schema.GeneratedSchemaNames.SharedTypes.Contains(name.Name)
+                        && reported.Add(name))
+                    {
+                        errors.Add($"  generated GraphQL type '{name.Name}' of {table.TableSchema}.{table.DbName} " +
+                            "is also the name of a type the schema defines once for every table; the schema cannot define " +
+                            "it twice. Rename the table.");
+                        continue;
+                    }
                     if (owners.TryAdd(name, table) || ReferenceEquals(owners[name], table) || !reported.Add(name))
                         continue;
                     var first = owners[name];

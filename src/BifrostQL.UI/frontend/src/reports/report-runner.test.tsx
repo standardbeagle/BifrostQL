@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { parse } from 'graphql';
 import { buildReportCsv, formatReportTimestamp, reportBandSort, reportFileBase, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
-import { toPaneTables } from '../lib/pane-schema';
+import { paneCellText, toPaneTables } from '../lib/pane-schema';
 
 const definition = {
   source: { kind: 'table' as const, table: 'orders' },
@@ -393,18 +393,24 @@ describe('runReport', () => {
     expect(reportBandSort(report, foreign, new Set(['people__name_asc']))).toEqual(['people__name_desc', 'owner_desc', 'region_asc']);
   });
 
-  it('keeps a raw key for a composite foreign key and for a target labelled by its key', () => {
+  it('keeps a raw key for a composite foreign key, and marks a key no row has on a target labelled by its key', () => {
     const [orders] = toPaneTables([
       { dbName: 'lines', graphQlName: 'lines', primaryKeys: ['id'],
         columns: [{ dbName: 'id', graphQlName: 'id' }, { dbName: 'a', graphQlName: 'a' }, { dbName: 'b', graphQlName: 'b' }, { dbName: 'tag_id', graphQlName: 'tag_id' }],
         singleJoins: [
           { fieldName: 'pair', sourceColumnNames: ['a', 'b'], destinationTable: 'pairs' },
-          { fieldName: 'tags', sourceColumnNames: ['tag_id'], destinationTable: 'tags' },
+          { fieldName: 'tags', sourceColumnNames: ['tag_id'], destinationTable: 'tags', destinationColumnNames: ['tag_id'] },
         ] },
       { dbName: 'pairs', graphQlName: 'pairs', labelColumn: 'name', primaryKeys: ['a', 'b'], columns: [{ dbName: 'name', graphQlName: 'name' }] },
       { dbName: 'tags', graphQlName: 'tags', labelColumn: 'tag_id', primaryKeys: ['tag_id'], columns: [{ dbName: 'tag_id', graphQlName: 'tag_id' }] },
     ]);
-    expect(orders.foreignLabels).toEqual({});
+    // A composite key has no link; a target labelled by its key links through
+    // the key (T-07: a key no row has then reads marked, not bare).
+    expect(orders.foreignLabels).toEqual({ tag_id: { field: 'tags', labelColumn: 'tag_id', lookup: { table: 'tags', keyColumn: 'tag_id', tableLabel: 'Tags' } } });
+    const tags = orders.foreignLabels;
+    expect(paneCellText({ tag_id: 4, tags: { tag_id: 4 } }, 'tag_id', tags)).toBe('4');
+    expect(paneCellText({ tag_id: 9, tags: null }, 'tag_id', tags)).toBe('9 (no matching Tags row)');
+    expect(paneCellText({ tag_id: null, tags: null }, 'tag_id', tags)).not.toContain('no matching');
   });
 
   // R1-07: counter(pages) resolves only in a page margin box, so the report

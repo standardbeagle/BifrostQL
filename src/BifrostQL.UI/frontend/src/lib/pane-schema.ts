@@ -20,8 +20,9 @@ interface WireTable { schema?: string; dbName?: string; graphQlName: string; lab
 export interface PaneColumn { dbName: string; graphQlName: string; label: string; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean; isUnique?: boolean }
 /**
  * How a foreign-key column shows its linked row: select `field { labelColumn }`
- * and print that. Only for a single-column key whose target has a label of its
- * own; a composite key or a target labelled by its key keeps the raw value.
+ * and print that. Only for a single-column key; a composite key keeps the raw
+ * value. A target labelled by its key links through that key (`labelColumn`
+ * is the key), so the key prints as itself and one no row has reads as matching nothing.
  */
 export interface PaneForeignLabel {
   field: string;
@@ -52,13 +53,18 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
     for (const join of table.singleJoins ?? []) {
       if (join.sourceColumnNames.length !== 1) continue; // composite: no single label column to show
       const target = byName.get(join.destinationTable);
-      const labelColumn = target?.labelColumn;
-      if (!target || !labelColumn || (target.primaryKeys ?? []).includes(labelColumn)) continue;
-      if (!target.columns.some((column) => column.graphQlName === labelColumn)) continue;
+      if (!target) continue;
+      const hasColumn = (name: string | null | undefined) => !!name && target.columns.some((item) => item.graphQlName === name);
       const [source] = join.sourceColumnNames; // the one column of a single-column FK (checked above)
       const column = table.columns.find((item) => item.graphQlName === source || item.dbName === source);
       const [keyColumn] = join.destinationColumnNames ?? []; // the paired target column of that one-column FK
-      const lookup = keyColumn && target.columns.some((item) => item.graphQlName === keyColumn) ? { table: target.graphQlName, keyColumn, tableLabel: labelOf(target) } : undefined;
+      const ownLabel = target.labelColumn && !(target.primaryKeys ?? []).includes(target.labelColumn) && hasColumn(target.labelColumn) ? target.labelColumn : undefined;
+      // A target labelled by its key prints the key, as the grid does, but is
+      // still linked: a key no row has then reads marked (T-07), not bare.
+      const linkedKey = keyColumn && hasColumn(keyColumn) ? keyColumn : undefined;
+      const labelColumn = ownLabel ?? linkedKey;
+      if (!labelColumn) continue;
+      const lookup = linkedKey ? { table: target.graphQlName, keyColumn: linkedKey, tableLabel: labelOf(target) } : undefined;
       if (column && !foreignLabels[column.graphQlName]) foreignLabels[column.graphQlName] = { field: join.fieldName, labelColumn, ...(lookup ? { lookup } : {}) };
     }
     return {

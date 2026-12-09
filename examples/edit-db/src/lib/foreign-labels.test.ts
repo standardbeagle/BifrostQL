@@ -29,11 +29,16 @@ describe('gridForeignLabelLookup', () => {
         expect(gridForeignLabelLookup(tickets, schema, 'owner_id')).toEqual({ field: 'people', filterType: 'TableFilterpeopleInput', keyColumn: 'id', labelColumn: 'name', tableLabel: 'T' });
     });
 
-    it('has none for a composite FK, a link labelled by its key, or a plain column', () => {
+    it('has none for a composite FK or a plain column', () => {
         expect(gridForeignLabelLookup(tickets, schema, 'pair_a')).toBeNull();
         expect(gridForeignLabelLookup(tickets, schema, 'pair_b')).toBeNull();
-        expect(gridForeignLabelLookup(tickets, schema, 'code')).toBeNull();
         expect(gridForeignLabelLookup(tickets, schema, 'id')).toBeNull();
+    });
+
+    // T-07: a link labelled by its key had no lookup, so a grouped bucket on a
+    // key no row has read as a bare key.
+    it('reads a link labelled by its key through the key itself', () => {
+        expect(gridForeignLabelLookup(tickets, schema, 'code')).toEqual({ field: 'codes', filterType: 'TableFiltercodesInput', keyColumn: 'code', labelColumn: 'code', tableLabel: 'T' });
     });
 });
 
@@ -69,6 +74,12 @@ describe('fetchForeignLabels', () => {
     it('matches a key in another case (a GUID, a case-insensitive collation), and names the field without a table label', async () => {
         const live = { query: vi.fn(async (): Promise<never> => ({ people: { data: [{ key: 'ABC', label: 'Ada' }] } }) as never) };
         expect([...await fetchForeignLabels(live, lookup, ['abc', 'xyz'])]).toEqual([['ABC', 'Ada'], ['xyz', 'xyz (no matching people row)']]);
+    });
+
+    it('labels no found key when the label is the key, and still marks a key no row has', async () => {
+        const live = { query: vi.fn(async (): Promise<never> => ({ codes: { data: [{ key: 'A', label: 'A' }] } }) as never) };
+        const labels = await fetchForeignLabels(live, { field: 'codes', filterType: 'TableFiltercodesInput', keyColumn: 'code', labelColumn: 'code', tableLabel: 'Codes' }, ['A', 'Z']);
+        expect([...labels]).toEqual([['Z', 'Z (no matching Codes row)']]);
     });
 
     it('marks nothing when the answer carries no rows list (a refused read)', async () => {

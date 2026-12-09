@@ -138,8 +138,10 @@ shape:
   shows each linked row's label, read by key from that table after the pivot
   returns. The key stays on the cell as its tooltip (`#3`), two linked rows that
   share a label each show their key (`Grace (#2)`, `Grace (#3)`), and **Export
-  CSV** writes the labels. Rows keep the server's order, by key. When the
-  linked table can't be read, the keys show.
+  CSV** writes the labels. Rows keep the server's order, by key. A key that
+  no row of the linked table has shows as `17 (no matching Product row)`,
+  including for a linked table labelled by its own key, whose other keys show
+  as themselves. When the linked table can't be read, the keys show.
 - **Cardinality guard.** The server caps distinct pivot values at
   `PivotSurface.DefaultMaxPivotColumns` (100) and rejects a column with more
   than 100 values in scope with:

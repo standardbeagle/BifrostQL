@@ -237,6 +237,26 @@ describe("PivotPane", () => {
       expect(csv.split("\r\n")).toEqual(["Customer,Open", "Ada,5", "2,6", "3,7", "4,8"]);
     });
 
+    // T-07: a target labelled by its own key had no lookup, so customer 4,
+    // which does not exist, read as a bare 4 like the rest.
+    it("marks a key no row has when the target is labelled by its key, and leaves the others bare", async () => {
+      const keySchema = { _dbSchema: fkSchema._dbSchema.map((table) => table.graphQlName === "customers" ? { ...table, labelColumn: "id" } : table) };
+      const live = { query: vi.fn(async (query: string, variables?: Record<string, unknown>) => {
+        if (query.includes("PaneSchema")) return keySchema;
+        if (query.includes("ForeignLabels")) {
+          const wanted = ((variables?.filter as Record<string, { _in: unknown[] }>).id._in).map(String);
+          return { customers: { data: customers.filter((row) => wanted.includes(String(row.key))).map((row) => ({ key: row.key, label: row.key })) } };
+        }
+        return rowsPayload;
+      }) };
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byCustomer} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await screen.findByText("4 (no matching Customers row)");
+      const keys = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child"));
+      expect(keys.map((cell) => cell.textContent)).toEqual(["1", "2", "3", "4 (no matching Customers row)"]);
+      const lookup = live.query.mock.calls.find(([query]) => String(query).includes("ForeignLabels"))!;
+      expect(lookup[0]).toContain("data { key: id label: id }");
+    });
+
     it("shows the keys when the label lookup fails", async () => {
       const live = fkFetcher(rowsPayload);
       live.query.mockImplementation(async (query: string) => {

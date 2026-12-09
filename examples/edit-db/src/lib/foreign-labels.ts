@@ -35,18 +35,21 @@ export const FOREIGN_LABEL_BATCH = 500;
 const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
 
 /**
- * The lookup for a grid column that shows a linked row's label: the column
- * anchors a single-column to-one join (anchorJoinFor, the cell's own rule)
- * and the linked table has a label of its own (hasOwnLabel). Null for any
- * other column, including a composite FK's, whose value alone names no row.
+ * The lookup for a grid column that shows a linked row: the column anchors a
+ * single-column to-one join (anchorJoinFor, the cell's own rule). It reads the
+ * linked table's own label (hasOwnLabel), else the key itself, which only
+ * tells a key no row has apart. Null for any other column, including a
+ * composite FK's, whose value alone names no row.
  */
 export function gridForeignLabelLookup(table: Table | null | undefined, schema: Pick<SchemaContextValue, 'findTable'>, columnName: string): ForeignLabelLookup | null {
     const join = anchorJoinFor(table?.singleJoins, columnName);
     if (!join || isComposite(join)) return null;
     const destination = schema.findTable(join.destinationTable);
-    if (!destination || !hasOwnLabel(destination)) return null;
+    if (!destination) return null;
     const keyColumn = fkDestinationColumnFor(join, columnName);
-    const labelColumn = labelColumnOf(destination);
+    // A target labelled by its key looks up the key itself: buckets keep
+    // showing keys, and a key no row has reads marked (T-07).
+    const labelColumn = hasOwnLabel(destination) ? labelColumnOf(destination) : keyColumn;
     if (!keyColumn || !labelColumn) return null;
     return { field: destination.name, filterType: tableFilterTypeName(destination), keyColumn, labelColumn, tableLabel: destination.label };
 }
@@ -58,7 +61,9 @@ export function gridForeignLabelLookup(table: Table | null | undefined, schema: 
  * pivot row, bar or node never merges two linked rows under one name. A key
  * no row has (an orphan, T-07) maps to the key marked as matching nothing
  * (unmatchedKeyText), so it never passes for a linked row; a key whose row
- * leaves its label empty is left out: the caller shows the key.
+ * leaves its label empty is left out: the caller shows the key, as it does
+ * for every found key when `labelColumn` is the key column itself (a target
+ * labelled by its key: the lookup only tells orphans apart).
  */
 export async function fetchForeignLabels(fetcher: GraphQLFetcher, lookup: ForeignLabelLookup, keys: readonly unknown[], signal?: AbortSignal): Promise<Map<string, string>> {
     const { field, filterType, keyColumn, labelColumn } = lookup;
@@ -80,6 +85,9 @@ export async function fetchForeignLabels(fetcher: GraphQLFetcher, lookup: Foreig
         for (const row of rows ?? []) {
             // Case-folded: a GUID or a case-insensitive collation matches the key in another case.
             if (row.key !== null && row.key !== undefined) matched.add(String(row.key).toLowerCase());
+            // A target labelled by its key (labelColumn is the key) names
+            // nothing new: the caller shows the key; only orphans are marked.
+            if (keyColumn === labelColumn) continue;
             if (row.key === null || row.key === undefined || row.label === null || row.label === undefined || row.label === '') continue;
             found.set(String(row.key), formatCellForDisplay(row.label));
         }

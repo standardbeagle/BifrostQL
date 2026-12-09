@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable, headerAriaSort, rowShortcuts } from './data-table';
@@ -267,6 +267,83 @@ describe('DataTable action callback payloads', () => {
             { student_id: 1, course_id: 'cs-202' },
             { student_id: 2, course_id: 'cs-101' },
         ]);
+    });
+});
+
+// T-01: the hovered row's toolbar floated over the row's last cell, and its
+// Delete sat on that cell's "Open in side column" button. It now renders in
+// the row's own actions cell, which no data cell shares.
+describe('DataTable row actions column', () => {
+    function renderWithActions(actions: { edit?: boolean; del?: boolean; copy?: boolean }) {
+        return render(
+            <DataTable<EnrollmentRow>
+                columns={makeColumns()}
+                data={enrollmentRows}
+                pageCount={1}
+                pageIndex={0}
+                pageSize={50}
+                sorting={[]}
+                columnFilters={[]}
+                primaryKeys={['student_id', 'course_id']}
+                onEditRow={actions.edit ? () => { /* noop */ } : undefined}
+                onDeleteRow={actions.del ? () => { /* noop */ } : undefined}
+                onCopyRow={actions.copy ? async () => '' : undefined}
+                onSortingChange={() => { /* noop */ }}
+                onColumnFiltersChange={() => { /* noop */ }}
+                onPageIndexChange={() => { /* noop */ }}
+                onPageSizeChange={() => { /* noop */ }}
+            />,
+        );
+    }
+
+    it("renders the hovered row's toolbar inside that row's last cell, the actions cell", () => {
+        const { container } = renderWithActions({ edit: true, del: true, copy: true });
+        const rows = container.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row-id]');
+        fireEvent.pointerEnter(rows[1], { pointerType: 'mouse' });
+        const del = screen.getByRole('button', { name: 'Delete row' });
+        const cell = del.closest('td');
+        expect(cell).not.toBeNull();
+        expect(cell!.dataset.colId).toBe('_actions');
+        expect(cell!.parentElement).toBe(rows[1]);
+        expect(rows[1].cells[rows[1].cells.length - 1]).toBe(cell);
+        // The data cells hold no toolbar.
+        for (const td of rows[1].querySelectorAll('td[data-col-id]:not([data-col-id="_actions"])')) {
+            expect(td.querySelector('[aria-label="Delete row"]')).toBeNull();
+        }
+        // Inside the grid's keyboard model (one Tab stop, UI-053): reached by
+        // End and Enter on the row, not by Tab.
+        for (const name of ['Copy row', 'Edit row', 'Delete row']) {
+            expect(screen.getByRole('button', { name })).toHaveAttribute('tabindex', '-1');
+        }
+        // One header for the column, named for screen readers.
+        expect(container.querySelector('th[data-col-id="_actions"]')).toHaveTextContent('Row actions');
+    });
+
+    // A mouse click in the hovered row (double-click to edit, a click to select)
+    // dismissed the toolbar, and with the pointer still on the row nothing
+    // brought it back (read-only-login.spec: Copy row gone after a dblclick).
+    it('keeps the toolbar up across a mouse click in the hovered row, and drops it on a click elsewhere', () => {
+        vi.useFakeTimers();
+        try {
+            const { container } = renderWithActions({ copy: true });
+            const rows = container.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row-id]');
+            fireEvent.pointerEnter(rows[0], { pointerType: 'mouse' });
+            fireEvent.pointerDown(rows[0].cells[1], { pointerType: 'mouse' });
+            act(() => { vi.advanceTimersByTime(500); });
+            expect(screen.queryByRole('button', { name: 'Copy row' })).not.toBeNull();
+            // Control: a click outside the row still dismisses it.
+            fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
+            act(() => { vi.advanceTimersByTime(500); });
+            expect(screen.queryByRole('button', { name: 'Copy row' })).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('has no actions column when the grid has no row actions', () => {
+        // Control: a read-only grid keeps only its data columns.
+        const { container } = renderWithActions({});
+        expect(container.querySelector('[data-col-id="_actions"]')).toBeNull();
     });
 });
 

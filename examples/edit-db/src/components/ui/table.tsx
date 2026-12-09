@@ -22,11 +22,17 @@ export const TABLE_HEADER_HEIGHT = 32;
 export const GRID_BODY_MIN_ROWS = 3;
 export const GRID_BODY_MIN_HEIGHT = (GRID_BODY_MIN_ROWS + 1) * TABLE_ROW_HEIGHT;
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+/**
+ * `containerStyle` styles the box that scrolls the table sideways, e.g. a
+ * `scrollPaddingRight` so a cell scrolled into view (focus, scrollIntoView)
+ * stops short of a column pinned to the right edge rather than under it.
+ */
+function Table({ className, containerStyle, ...props }: React.ComponentProps<"table"> & { containerStyle?: React.CSSProperties }) {
   return (
     <div
       data-slot="table-container"
       className="relative w-full h-full overflow-x-auto"
+      style={containerStyle}
     >
       <table
         data-slot="table"

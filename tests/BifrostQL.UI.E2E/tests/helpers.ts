@@ -12,8 +12,9 @@ import { Page, Locator, expect } from '@playwright/test';
  *    (edit-db useSchema sets `label: humanizeName(dbName)`, and the header
  *    renders `tableSchema?.label` — e.g. `deal_stages` shows as "Deal Stages"
  *    since commit 5927ef80). `humanizeTableName` below mirrors that transform.
- *  - Per-row Edit/Delete are floating buttons revealed on row hover, rendered
- *    OUTSIDE the <tr> — so they are located page-wide after hovering the row.
+ *  - Per-row Copy/Edit/Delete are revealed on row hover (or focus) in the
+ *    row's own trailing actions cell (td[data-col-id="_actions"]), so they are
+ *    located within the hovered row.
  *  - The create/edit form is a Radix dialog ([role=dialog][data-slot=dialog-content]).
  *    Short text fields are <input id="<column>">, long text and JSON a
  *    <textarea>; FK fields are Radix comboboxes.
@@ -97,14 +98,13 @@ export async function gridSettled(page: Page): Promise<void> {
 /**
  * Hover a row and open its Edit dialog. Returns the dialog locator.
  *
- * Contract: the Edit/Delete action buttons render OUTSIDE the <tr> and are
- * located page-wide with .first() after hover, so this reliably targets the
- * top acted-on row only (rowIndex 0 in practice). Acting on an arbitrary row
- * would require scoping the revealed buttons to that specific hovered row.
+ * The Edit button renders in the hovered row's actions cell, so it is
+ * located within that row.
  */
 export async function openEditRow(page: Page, rowIndex = 0): Promise<Locator> {
-  await dataRows(page).nth(rowIndex).hover();
-  const editBtn = page.locator('button[aria-label="Edit row"]').first();
+  const row = dataRows(page).nth(rowIndex);
+  await row.hover();
+  const editBtn = row.locator('button[aria-label="Edit row"]');
   await expect(editBtn).toBeVisible({ timeout: 5_000 });
   await editBtn.click();
   const dialog = page.locator('[role=dialog][data-slot=dialog-content]').first();
@@ -120,11 +120,11 @@ export async function openAddRow(page: Page): Promise<Locator> {
   return dialog;
 }
 
-/** Delete the row at rowIndex via the hover action + confirm dialog.
- *  Same row-0 contract as openEditRow (page-wide .first() after hover). */
+/** Delete the row at rowIndex via the hover action + confirm dialog. */
 export async function deleteRow(page: Page, rowIndex = 0): Promise<void> {
-  await dataRows(page).nth(rowIndex).hover();
-  const delBtn = page.locator('button[aria-label="Delete row"]').first();
+  const row = dataRows(page).nth(rowIndex);
+  await row.hover();
+  const delBtn = row.locator('button[aria-label="Delete row"]');
   await expect(delBtn).toBeVisible({ timeout: 5_000 });
   await delBtn.click();
   const confirm = page.locator('[role=dialog]').filter({ hasText: /Delete \d+ row/ });

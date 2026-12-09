@@ -104,8 +104,11 @@ test.describe('Power-user grid features (Blog)', () => {
     const first = dataRows(page).first();
     const postId = Number((await cell(first, 'post_id').innerText()).trim());
     await cell(first, 'title').focus();
-    // The row's actions follow the grid's one Tab stop.
-    await page.keyboard.press('Tab');
+    // The row's actions are its last cell (the grid stays one Tab stop):
+    // End reaches the cell and Enter goes into it.
+    await page.keyboard.press('End');
+    await expect(first.locator('td[data-col-id="_actions"]')).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Copy row' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('menuitem', { name: 'Copy as TSV' })).toBeFocused();

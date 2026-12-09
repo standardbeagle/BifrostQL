@@ -28,5 +28,44 @@ namespace BifrostQL.Mcp.Test
             message.Should().Contain("No tables are available");
             message.Should().NotContain("Did you mean");
         }
+
+        [Fact]
+        public void BuildTableDescription_CarriesTheTableAndColumnDescriptions_AndOmitsThemWhenUnset()
+        {
+            static ColumnDto Column(string name, int position, Dictionary<string, object?> metadata) => new()
+            {
+                ColumnName = name, GraphQlName = name, DataType = "nvarchar", OrdinalPosition = position,
+                IsPrimaryKey = position == 1, Metadata = metadata,
+            };
+            var columns = new[]
+            {
+                Column("id", 1, new()),
+                Column("order_date", 2, new()
+                {
+                    [MetadataKeys.Ui.Label] = "Order date",
+                    [MetadataKeys.Ui.Description] = "When the customer placed the order",
+                }),
+                Column("total", 3, new() { [MetadataKeys.Ui.Description] = "Revenue in USD" }),
+            };
+            var table = new DbTable
+            {
+                DbName = "orders", GraphQlName = "orders", NormalizedName = "orders", TableSchema = "main",
+                TableType = "BASE TABLE",
+                ColumnLookup = columns.ToDictionary(c => c.DbName, StringComparer.OrdinalIgnoreCase),
+                GraphQlLookup = columns.ToDictionary(c => c.GraphQlName, StringComparer.OrdinalIgnoreCase),
+                Metadata = new Dictionary<string, object?> { [MetadataKeys.Ui.Description] = "One row per order" },
+            };
+            var model = new DbModel { Tables = [table], Metadata = new Dictionary<string, object?>() };
+            var visible = SchemaReadVisibility.Project(model, new Dictionary<string, object?>());
+
+            var payload = SchemaDescriber.BuildTableDescription(visible.Single(), visible);
+
+            payload["description"]!.GetValue<string>().Should().Be("One row per order");
+            var byName = payload["columns"]!.AsArray().ToDictionary(c => c!["name"]!.GetValue<string>());
+            byName["order_date"]!["description"]!.GetValue<string>()
+                .Should().Be("Order date — When the customer placed the order");
+            byName["total"]!["description"]!.GetValue<string>().Should().Be("Revenue in USD");
+            byName["id"]!.AsObject().ContainsKey("description").Should().BeFalse();
+        }
     }
 }

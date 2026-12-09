@@ -102,6 +102,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Ui.Hidden,
             MetadataKeys.Relationships.ManyToMany,
             MetadataKeys.Ui.Label,
+            MetadataKeys.Ui.Description,
             MetadataKeys.FileStorage.Folder,
             MetadataKeys.Relationships.Join,
             MetadataKeys.Batch.MaxSize,
@@ -287,6 +288,7 @@ namespace BifrostQL.Core.Model
             // TableSchemaGenerator/AggregateSurface ('visibility: hidden' omits the
             // column from every read surface), so the gate must allow it here too.
             MetadataKeys.Ui.Label,
+            MetadataKeys.Ui.Description,
             MetadataKeys.Ui.Visibility,
             MetadataKeys.Ui.Hidden,
             MetadataKeys.Ui.ReadOnly,

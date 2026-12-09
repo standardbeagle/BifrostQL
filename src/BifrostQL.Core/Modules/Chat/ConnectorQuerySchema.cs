@@ -88,7 +88,7 @@ namespace BifrostQL.Core.Modules.Chat
         {
             var filterProperties = new JsonObject();
             foreach (var column in predicateColumns)
-                filterProperties[column.GraphQlName] = ColumnFilterSchema(column);
+                filterProperties[column.GraphQlName] = Described(ColumnFilterSchema(column), column);
             return new JsonObject
             {
                 ["type"] = "object",
@@ -117,6 +117,45 @@ namespace BifrostQL.Core.Modules.Chat
             },
             ["required"] = new JsonArray("column"),
         };
+
+        /// <summary>
+        /// Adds the column's <see cref="MetadataDescriptions.ForColumn"/> text (<c>label — description</c>)
+        /// to its property schema, so the model reads what the column means where it uses it.
+        /// A column with neither key keeps a schema without a description.
+        /// </summary>
+        internal static JsonObject Described(JsonObject schema, ColumnDto column)
+        {
+            if (MetadataDescriptions.ForColumn(column) is { } description)
+                schema["description"] = description;
+            return schema;
+        }
+
+        /// <summary>
+        /// A connector tool's description: the connector's own sentence, then the table's
+        /// <c>description</c>, then a note for each described column in <paramref name="columns"/>
+        /// (<c>order_date: Order date — when the order was placed</c>), then the table's
+        /// <c>chat-tool-description</c>, which the schema author writes to steer the model and so
+        /// comes last.
+        /// </summary>
+        internal static string ToolDescription(
+            string connectorSentence, IDbTable table, ChatConnectorConfig config, IEnumerable<ColumnDto>? columns = null)
+        {
+            var parts = new List<string> { connectorSentence };
+            if (MetadataDescriptions.Of(table) is { } tableDescription)
+                parts.Add(tableDescription);
+            if (columns is not null)
+            {
+                var notes = columns
+                    .Select(c => MetadataDescriptions.ForColumn(c) is { } d ? $"{c.GraphQlName}: {d}" : null)
+                    .Where(n => n is not null)
+                    .ToList();
+                if (notes.Count > 0)
+                    parts.Add("Columns: " + string.Join("; ", notes) + ".");
+            }
+            if (config.ToolDescription is { } toolDescription)
+                parts.Add(toolDescription);
+            return string.Join(" ", parts);
+        }
 
         internal static JsonObject LimitSchema() =>
             new() { ["type"] = "integer", ["minimum"] = 1 };
@@ -161,7 +200,7 @@ namespace BifrostQL.Core.Modules.Chat
             _ => new[] { FilterOperators.Eq },
         };
 
-        internal static JsonNode ValueSchema(ColumnFamily family) => family switch
+        internal static JsonObject ValueSchema(ColumnFamily family) => family switch
         {
             ColumnFamily.Text or ColumnFamily.Temporal => new JsonObject { ["type"] = "string" },
             ColumnFamily.Numeric => new JsonObject { ["type"] = "number" },

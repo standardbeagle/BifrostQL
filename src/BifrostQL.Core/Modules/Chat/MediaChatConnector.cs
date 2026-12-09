@@ -174,7 +174,7 @@ namespace BifrostQL.Core.Modules.Chat
                 description +=
                     $" To LOOK AT one image yourself, call it again with only '{ViewImageArgument}' set to " +
                     "that row's id; the image is attached to the tool result as vision input.";
-            return config.ToolDescription is null ? description : $"{description} {config.ToolDescription}";
+            return ConnectorQuerySchema.ToolDescription(description, table, config);
         }
 
         private static string BuildInputSchema(IDbTable table, ChatConnectorConfig config)

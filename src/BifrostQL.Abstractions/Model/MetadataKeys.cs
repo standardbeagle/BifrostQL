@@ -124,8 +124,22 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public static class Ui
         {
-            /// <summary>Column label for display.</summary>
+            /// <summary>
+            /// On a column, the heading people see for it in place of its database name. On a
+            /// table, the name of the column whose value labels each row (a foreign key to the
+            /// table shows that column's value).
+            /// </summary>
             public const string Label = "label";
+
+            /// <summary>
+            /// One or two sentences on what a table or column holds, for people and for the
+            /// LLM chat. The chat tools put a column's description in their input schema (after
+            /// its <c>label</c>: <c>Order date — when the customer placed the order</c>) and a
+            /// table's description in the tool's own description, so the model knows what a
+            /// column means before it filters or sums it. MCP's <c>bifrost_describe_table</c>
+            /// returns both. A key that is present but blank is refused at model load.
+            /// </summary>
+            public const string Description = "description";
 
             /// <summary>Visibility marker for tables, columns, and schema artifacts.</summary>
             public const string Visibility = "visibility";

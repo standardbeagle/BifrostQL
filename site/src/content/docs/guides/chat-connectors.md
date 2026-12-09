@@ -125,6 +125,30 @@ before persisting the user message.
 Each generated description is prescriptive about *when* to call the tool and
 ends with your `chat-tool-description` text when present.
 
+### Describing tables and columns
+
+The `description` key tells the model what a table or column holds, so it
+picks the right column before it filters or sums one:
+
+```text
+main.order_lines { chat-connector: explore; description: One row per product on an order }
+main.order_lines.order_date { label: Order date; description: When the customer placed the order }
+main.order_lines.line_total { description: Revenue for the line in USD }
+```
+
+- A table's `description` follows the connector's own sentence in every tool
+  description for the table, before your `chat-tool-description` text.
+- A column's `label` and `description` become the `description` of its
+  property in the input schema (each filter of an explore or media tool, each
+  row field of a plan tool): `Order date — When the customer placed the order`,
+  or whichever of the two is set.
+- The explore tool's description also lists the described columns
+  (`Columns: order_date: Order date — When the customer placed the order; line_total: Revenue for the line in USD.`).
+- A `visibility: hidden` column's description reaches no tool. A `description`
+  that is present but blank fails model load.
+
+MCP's `bifrost_describe_table` returns the same descriptions.
+
 ### Input schema derivation
 
 The explore tool's input schema is derived from the table's columns:

@@ -108,7 +108,8 @@ namespace BifrostQL.Core.Modules.Chat
                 $"(table {table.TableSchema}.{table.DbName}). Runs a read-only query and returns " +
                 "matching rows as JSON; supports per-column filters, sorting, limit/offset paging, " +
                 "and a columns projection.";
-            return config.ToolDescription is null ? description : $"{description} {config.ToolDescription}";
+            return ConnectorQuerySchema.ToolDescription(
+                description, table, config, ConnectorQuerySchema.VisibleColumns(table));
         }
 
         private static string BuildInputSchema(IDbTable table)

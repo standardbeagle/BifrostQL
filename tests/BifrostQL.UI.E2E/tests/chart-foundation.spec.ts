@@ -94,4 +94,44 @@ test.describe('Chart data table (E-commerce)', () => {
     expect(statuses.some((row) => row.status !== target.status)).toBe(true);
     await expect(cell(dataRows(page).first(), 'status')).toHaveText(String(target.status));
   });
+
+  test('groups dates by the chosen quarter and counts distinct customers, as SQL does', async ({ page }) => {
+    // Three quarters of 2025, by order id: each quarter's count and distinct customers come from SQL.
+    await sqlRows(page, `UPDATE orders SET ordered_at = CASE order_id % 3
+      WHEN 0 THEN '2025-02-10 10:00:00' WHEN 1 THEN '2025-05-20 09:30:00' ELSE '2025-08-01 12:00:00' END`);
+    const expected = await sqlRows(page, `SELECT CASE order_id % 3 WHEN 0 THEN 'Q1 2025' WHEN 1 THEN 'Q2 2025' ELSE 'Q3 2025' END AS quarter,
+      COUNT(*) AS n, COUNT(DISTINCT customer_id) AS customers FROM orders GROUP BY order_id % 3 ORDER BY order_id % 3`);
+    expect(expected.map((row) => row.quarter)).toEqual(['Q1 2025', 'Q2 2025', 'Q3 2025']);
+
+    const sent: string[] = [];
+    page.on('request', (request) => {
+      const body = request.postData();
+      if (body?.includes('ordersAggregate')) sent.push(body);
+    });
+    const open = page.getByRole('button', { name: 'Charts', exact: true });
+    await expect(open).toBeVisible({ timeout: 20_000 });
+    await open.click();
+    const chart = page.getByRole('region', { name: 'Chart panel' });
+    await chart.getByLabel('Chart table').selectOption('orders');
+    await chart.getByLabel('Chart dimension').selectOption('ordered_at');
+    const grain = chart.getByLabel('Date grain');
+    await expect(grain).toBeVisible({ timeout: 20_000 });
+    await grain.selectOption('quarter');
+    await chart.getByLabel('Measure operation').selectOption('countDistinct');
+    await chart.getByLabel('Measure column').selectOption('customer_id');
+    await chart.getByRole('button', { name: 'Add measure' }).click();
+    await chart.getByRole('button', { name: 'Data table' }).click();
+
+    const table = chart.getByRole('table', { name: 'Untitled chart' });
+    await expect(table.getByRole('columnheader')).toHaveText(['Category', 'Distinct count of customer_id', 'Count', 'Rows']);
+    const rows = table.locator('tbody tr');
+    await expect(rows).toHaveCount(3, { timeout: 20_000 });
+    for (const [index, row] of expected.entries()) {
+      await expect(rows.nth(index).getByRole('rowheader')).toHaveText(String(row.quarter));
+      await expect(rows.nth(index).getByRole('cell').nth(0)).toHaveText(String(row.customers));
+      await expect(rows.nth(index).getByRole('cell').nth(1)).toHaveText(String(row.n));
+    }
+    // The server bucketed and counted: the request named the grain and the distinct count.
+    expect(sent.some((body) => /grain: quarter/.test(body) && /_countDistinct \{ customer_id \}/.test(body))).toBe(true);
+  });
 });

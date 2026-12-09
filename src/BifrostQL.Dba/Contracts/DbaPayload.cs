@@ -1,0 +1,303 @@
+using System.Text.Json;
+
+namespace BifrostQL.Dba.Contracts;
+
+/// <summary>
+/// Strict parsing of a dba-* bridge payload into its request record (spec 3.4). Every failure is
+/// an <see cref="ArgumentException"/> (the bridge answers 400) whose text names only the field,
+/// never the client's value: an unknown property, a wrong JSON type, an out-of-range number and a
+/// value outside a closed set are all refused rather than defaulted.
+/// </summary>
+public sealed class DbaPayload
+{
+    private readonly string _kind;
+    private readonly JsonElement _root;
+    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+
+    private DbaPayload(string kind, JsonElement root)
+    {
+        _kind = kind;
+        _root = root;
+    }
+
+    /// <summary>Opens <paramref name="payload"/>; an absent or null payload reads as <c>{}</c>.</summary>
+    public static DbaPayload Open(string kind, JsonElement payload)
+    {
+        if (payload.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+            return new DbaPayload(kind, default);
+        if (payload.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException($"{kind} payload must be a JSON object.");
+        return new DbaPayload(kind, payload);
+    }
+
+    private bool TryGet(string name, out JsonElement value)
+    {
+        _seen.Add(name);
+        if (_root.ValueKind == JsonValueKind.Object && _root.TryGetProperty(name, out value) && value.ValueKind != JsonValueKind.Null)
+            return true;
+        value = default;
+        return false;
+    }
+
+    private ArgumentException Bad(string name, string expected) => new($"{_kind}: '{name}' must be {expected}.");
+
+    public bool Bool(string name, bool fallback = false)
+    {
+        if (!TryGet(name, out var v)) return fallback;
+        return v.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw Bad(name, "true or false"),
+        };
+    }
+
+    public bool? OptionalBool(string name) => TryGet(name, out _) ? Bool(name) : null;
+
+    public int Int(string name, int fallback, int min, int max)
+    {
+        if (!TryGet(name, out var v)) return fallback;
+        if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var i) || i < min || i > max)
+            throw Bad(name, $"a whole number from {min} to {max}");
+        return i;
+    }
+
+    public int? OptionalInt(string name, int min, int max) => TryGet(name, out _) ? Int(name, 0, min, max) : null;
+
+    public long Long(string name, long fallback, long min, long max)
+    {
+        if (!TryGet(name, out var v)) return fallback;
+        if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out var i) || i < min || i > max)
+            throw Bad(name, $"a whole number from {min} to {max}");
+        return i;
+    }
+
+    public string? OptionalString(string name, int maxLength)
+    {
+        if (!TryGet(name, out var v)) return null;
+        if (v.ValueKind != JsonValueKind.String)
+            throw Bad(name, "a string");
+        var s = v.GetString()!;
+        if (s.Length > maxLength)
+            throw Bad(name, $"at most {maxLength} characters");
+        return s;
+    }
+
+    public string RequiredString(string name, int maxLength)
+    {
+        var s = OptionalString(name, maxLength);
+        if (string.IsNullOrWhiteSpace(s))
+            throw new ArgumentException($"{_kind} requires '{name}'.");
+        return s;
+    }
+
+    /// <summary>One of <paramref name="allowed"/> (ordinal), or <paramref name="fallback"/> when absent (null fallback = required).</summary>
+    public string Choice(string name, IReadOnlyList<string> allowed, string? fallback = null)
+    {
+        var s = OptionalString(name, 64);
+        if (s is null)
+            return fallback ?? throw new ArgumentException($"{_kind} requires '{name}'.");
+        if (!allowed.Contains(s, StringComparer.Ordinal))
+            throw Bad(name, "one of " + string.Join(", ", allowed));
+        return s;
+    }
+
+    public string? OptionalChoice(string name, IReadOnlyList<string> allowed) =>
+        TryGet(name, out _) ? Choice(name, allowed) : null;
+
+    /// <summary>A set drawn from <paramref name="allowed"/>; absent means all of them.</summary>
+    public IReadOnlySet<string> ChoiceSet(string name, IReadOnlyList<string> allowed)
+    {
+        if (!TryGet(name, out var v))
+            return new HashSet<string>(allowed, StringComparer.Ordinal);
+        if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() > allowed.Count * 2)
+            throw Bad(name, "an array");
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in v.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || !allowed.Contains(item.GetString()!, StringComparer.Ordinal))
+                throw Bad(name, "an array of " + string.Join(", ", allowed));
+            set.Add(item.GetString()!);
+        }
+        return set;
+    }
+
+    /// <summary>A <c>{ kind, id }</c> node ref, shape-checked only: the codec parses the id against the session's engine.</summary>
+    public DbaNodeRef? OptionalNode(string name)
+    {
+        if (!TryGet(name, out var v)) return null;
+        return ReadNode(name, v);
+    }
+
+    public DbaNodeRef RequiredNode(string name) =>
+        OptionalNode(name) ?? throw new ArgumentException($"{_kind} requires '{name}'.");
+
+    /// <summary>A node ref or an array of 1..<paramref name="max"/> of them.</summary>
+    public IReadOnlyList<DbaNodeRef> NodeList(string name, int max)
+    {
+        if (!TryGet(name, out var v))
+            throw new ArgumentException($"{_kind} requires '{name}'.");
+        if (v.ValueKind == JsonValueKind.Object)
+            return [ReadNode(name, v)];
+        if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() is 0 || v.GetArrayLength() > max)
+            throw Bad(name, $"a node or an array of 1 to {max} nodes");
+        return v.EnumerateArray().Select(e => ReadNode(name, e)).ToArray();
+    }
+
+    private DbaNodeRef ReadNode(string name, JsonElement v)
+    {
+        if (v.ValueKind != JsonValueKind.Object)
+            throw Bad(name, "a node reference");
+        string? kind = null, id = null;
+        foreach (var p in v.EnumerateObject())
+        {
+            switch (p.Name)
+            {
+                case "kind" when p.Value.ValueKind == JsonValueKind.String: kind = p.Value.GetString(); break;
+                case "id" when p.Value.ValueKind == JsonValueKind.String: id = p.Value.GetString(); break;
+                default: throw Bad(name, "a node reference");
+            }
+        }
+        if (kind is null || id is null || !DbaNodeKinds.All.Contains(kind) || id.Length > Safety.DbaNodeRefCodec.MaxIdLength)
+            throw Bad(name, "a node reference");
+        return new DbaNodeRef(kind, id);
+    }
+
+    /// <summary>A nested object, strictly read by <paramref name="read"/>; absent gives <c>{}</c>.</summary>
+    public T Object<T>(string name, Func<DbaPayload, T> read)
+    {
+        TryGet(name, out var v);
+        if (v.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object))
+            throw Bad(name, "an object");
+        var inner = new DbaPayload($"{_kind}.{name}", v);
+        var result = read(inner);
+        inner.End();
+        return result;
+    }
+
+    /// <summary>Refuses any property this parse did not read. Call last.</summary>
+    public void End()
+    {
+        if (_root.ValueKind != JsonValueKind.Object) return;
+        foreach (var p in _root.EnumerateObject())
+        {
+            if (!_seen.Contains(p.Name))
+                throw new ArgumentException($"{_kind}: unknown property in the payload.");
+        }
+    }
+
+    // ---- one parser per kind -------------------------------------------------------------
+
+    public static DbaCapabilitiesRequest Capabilities(JsonElement payload) =>
+        Read("dba-capabilities", payload, p => new DbaCapabilitiesRequest(p.Bool("refresh")));
+
+    public static DbaTreeChildrenRequest TreeChildren(JsonElement payload) =>
+        Read("dba-tree-children", payload, p => new DbaTreeChildrenRequest(
+            p.OptionalNode("parent"),
+            p.Int("offset", 0, 0, int.MaxValue),
+            p.Int("limit", DbaTreeChildrenRequest.DefaultLimit, 1, DbaTreeChildrenRequest.MaxLimit)));
+
+    public static DbaNodeRequest Node(string kind, JsonElement payload) =>
+        Read(kind, payload, p => new DbaNodeRequest(p.RequiredNode("node")));
+
+    public static DbaSpaceRequest Space(JsonElement payload) =>
+        Read("dba-space", payload, p => new DbaSpaceRequest(p.OptionalNode("root"), p.Int("depth", 2, 1, 4)));
+
+    public static DbaIndexHealthRequest IndexHealth(JsonElement payload) =>
+        Read("dba-index-health", payload, p => new DbaIndexHealthRequest(
+            p.OptionalNode("scope"),
+            p.Choice("mode", ["quick", "sampled", "detailed"], "quick") switch
+            {
+                "sampled" => DbaScanMode.Sampled,
+                "detailed" => DbaScanMode.Detailed,
+                _ => DbaScanMode.Quick,
+            },
+            p.ChoiceSet("include", DbaIndexHealthRequest.Parts)));
+
+    public static DbaTopQueriesRequest TopQueries(JsonElement payload) =>
+        Read("dba-top-queries", payload, p => new DbaTopQueriesRequest(
+            p.Choice("source", DbaTopQueriesRequest.Sources),
+            p.Choice("orderBy", DbaTopQueriesRequest.Orders, "cpu"),
+            p.Bool("perExecution"),
+            p.OptionalChoice("window", DbaTopQueriesRequest.Windows),
+            p.Int("limit", DbaTopQueriesRequest.DefaultLimit, 1, DbaTopQueriesRequest.MaxLimit),
+            p.OptionalString("recordingId", 64)));
+
+    public static DbaQueryDetailRequest QueryDetail(JsonElement payload) =>
+        Read("dba-query-detail", payload, p => new DbaQueryDetailRequest(p.RequiredString("queryRef", 512)));
+
+    /// <summary>The longest statement dba-plan accepts (1 MiB of text).</summary>
+    public const int MaxStatementLength = 1 << 20;
+
+    public static DbaPlanRequest Plan(JsonElement payload) =>
+        Read("dba-plan", payload, p =>
+        {
+            var planRef = p.OptionalString("planRef", 512);
+            var statement = p.OptionalString("statement", MaxStatementLength);
+            var mode = p.OptionalChoice("mode", ["estimated", "actual"]);
+            var confirm = p.Bool("confirmExecute");
+            if ((planRef is null) == string.IsNullOrWhiteSpace(statement))
+                throw new ArgumentException("dba-plan requires either 'planRef' or 'statement'.");
+            if (planRef is not null && (mode is not null || confirm))
+                throw new ArgumentException("dba-plan: 'mode' and 'confirmExecute' go with 'statement' only.");
+            return new DbaPlanRequest(planRef, statement, mode == "actual", confirm);
+        });
+
+    public static DbaRecordingStartRequest RecordingStart(JsonElement payload) =>
+        Read("dba-recording-start", payload, p => new DbaRecordingStartRequest(
+            p.Int("minDurationMs", 0, 0, 60_000),
+            p.Choice("databaseScope", ["current", "all"], "current") == "all",
+            p.Bool("includeServer", true),
+            p.Bool("includeOwn", true),
+            p.Int("sampleIntervalMs", DbaRecordingStartRequest.DefaultSampleIntervalMs, 100, 2000)));
+
+    public static DbaRecordingPollRequest RecordingPoll(JsonElement payload) =>
+        Read("dba-recording-poll", payload, p => new DbaRecordingPollRequest(
+            p.RequiredString("recordingId", 64),
+            p.Long("afterSeq", 0, 0, long.MaxValue),
+            p.Int("max", DbaRecordingPollRequest.DefaultMax, 1, DbaRecordingPollRequest.MaxMax)));
+
+    public static DbaRecordingIdRequest RecordingId(string kind, JsonElement payload) =>
+        Read(kind, payload, p => new DbaRecordingIdRequest(p.RequiredString("recordingId", 64)));
+
+    public static void Empty(string kind, JsonElement payload) => Read(kind, payload, _ => 0);
+
+    public static DbaMonitorRequest Monitor(JsonElement payload) =>
+        Read("dba-monitor-snapshot", payload, p => new DbaMonitorRequest(p.ChoiceSet("include", DbaMonitorRequest.Parts)));
+
+    public static DbaIndexSuggestionsRequest IndexSuggestions(JsonElement payload) =>
+        Read("dba-index-suggestions", payload, p => new DbaIndexSuggestionsRequest(
+            p.Int("level", 1, 1, 3),
+            p.OptionalNode("scope"),
+            p.OptionalString("recordingId", 64),
+            p.Bool("topQueries"),
+            p.OptionalBool("readMostly")));
+
+    public static DbaDdlPreviewRequest DdlPreview(JsonElement payload) =>
+        Read("dba-ddl-preview", payload, p => new DbaDdlPreviewRequest(
+            p.Choice("action", DbaDdlPreviewRequest.Actions),
+            p.NodeList("target", 100),
+            p.OptionalString("suggestionId", 128),
+            p.Object("options", o => new DbaDdlOptions(
+                o.OptionalBool("online"),
+                o.OptionalInt("fillFactor", 50, 100),
+                o.OptionalChoice("compression", ["none", "row", "page"]),
+                o.OptionalBool("concurrently")))));
+
+    public static DbaDdlApplyRequest DdlApply(JsonElement payload) =>
+        Read("dba-ddl-apply", payload, p =>
+        {
+            var token = p.RequiredString("previewToken", 128);
+            if (!p.Bool("confirm"))
+                throw new ArgumentException("dba-ddl-apply requires 'confirm': true.");
+            return new DbaDdlApplyRequest(token);
+        });
+
+    private static T Read<T>(string kind, JsonElement payload, Func<DbaPayload, T> read)
+    {
+        var p = Open(kind, payload);
+        var result = read(p);
+        p.End();
+        return result;
+    }
+}

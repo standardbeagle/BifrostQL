@@ -6,6 +6,7 @@ import { CATEGORY_TICK_FONT_PX, categoryAxisLayout, shortenLabel } from "./chart
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { formatNumberForDisplay } from "@bifrostql/react";
+import { SankeyLinkShape, SankeyNodeShape } from "./sankey-shapes";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
@@ -140,50 +141,6 @@ function isEmptyChartData(data: ChartData): boolean {
 
 function MeasureEditor({ index, measure, columns, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: PaneColumn[]; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
   return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option></select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</fieldset>;
-}
-
-// Recharts draws sankey node RECTANGLES only; the label is the custom shape's
-// job. Labels sit INWARD (source column labels right of its bar, target column
-// labels left of its bar) — the conventional sankey look, verified against the
-// recorded demo. Column detection: recharts' `payload.sourceLinks` holds the
-// links ARRIVING at a node (despite the name), so an empty list marks the
-// source column. Exact for the two-column flows this chart type builds.
-function SankeyNodeShape(props: {
-  x?: number; y?: number; width?: number; height?: number;
-  payload?: { name?: string; sourceLinks?: unknown[] };
-}) {
-  const { x = 0, y = 0, width = 0, height = 0, payload } = props;
-  const isSourceColumn = (payload?.sourceLinks?.length ?? 0) === 0;
-  return <g>
-    <rect x={x} y={y} width={width} height={height} fill={palette[0]} fillOpacity={0.9} />
-    <text x={isSourceColumn ? x + width + 6 : x - 6} y={y + height / 2}
-      textAnchor={isSourceColumn ? "start" : "end"} dominantBaseline="middle"
-      fill="var(--text-secondary)" fontSize={12}>{payload?.name ?? ""}</text>
-  </g>;
-}
-
-// Recharts computes the ribbon geometry and clones this element with it; the
-// shape only draws the default bezier — it exists so a band can take a CLICK
-// (the stock link object cannot), which is what makes a sankey navigable:
-// clicking a flow drills to the grid filtered to that source/target pair.
-function SankeyLinkShape(props: {
-  sourceX?: number; targetX?: number; sourceY?: number; targetY?: number;
-  sourceControlX?: number; targetControlX?: number; linkWidth?: number;
-  payload?: { source?: { name?: string; key?: string }; target?: { name?: string; key?: string } };
-  onDrillFlow?: (source: string, target: string) => void;
-}) {
-  const { sourceX = 0, targetX = 0, sourceY = 0, targetY = 0, sourceControlX = 0, targetControlX = 0, linkWidth = 0, payload, onDrillFlow } = props;
-  // A labelled node drills to the value behind it, not to its label.
-  const source = payload?.source?.key ?? payload?.source?.name;
-  const target = payload?.target?.key ?? payload?.target?.name;
-  const drill = onDrillFlow && source !== undefined && target !== undefined
-    ? () => onDrillFlow(source, target)
-    : undefined;
-  return <path
-    className="bifrost-sankey-link"
-    d={`M${sourceX},${sourceY}C${sourceControlX},${sourceY} ${targetControlX},${targetY} ${targetX},${targetY}`}
-    fill="none" stroke="var(--accent-action)" strokeOpacity={0.35} strokeWidth={linkWidth}
-    style={drill ? { cursor: "pointer" } : undefined} onClick={drill} />;
 }
 
 /**

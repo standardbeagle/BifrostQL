@@ -53,7 +53,7 @@ public sealed class BinaryColumnSchemaTests
         columns["legacy"].Should().Be(new ColumnFacts("image", true));
         columns["checksum"].Should().Be(new ColumnFacts("varbinary", false));
         columns["tag"].Should().Be(new ColumnFacts("binary", false));
-        columns["notes"].Should().Be(new ColumnFacts("nvarchar(max)", true));
+        columns["notes"].Should().Be(new ColumnFacts("nvarchar(max)", false));
         columns["title"].Should().Be(new ColumnFacts("nvarchar", false));
     }
 

@@ -103,7 +103,7 @@ public sealed class MetaSchemaResolverLargeValueTests
         var types = ResolveColumnTypes(model, "Media");
 
         flags["Content"].Should().BeTrue("varbinary(max) is a LOB");
-        flags["Notes"].Should().BeTrue("nvarchar(max) is a LOB");
+        flags["Notes"].Should().BeFalse("text MAX columns are often ordinary short text; grids keep them sortable and editable");
         flags["Checksum"].Should().BeFalse("a varbinary(16) is a short value");
         flags["Title"].Should().BeFalse();
         types["Content"].Should().Be("varbinary(max)");

@@ -22,7 +22,7 @@ namespace BifrostQL.Dba.Test.BridgeTests;
 /// </summary>
 public sealed class DbaBridgeEndpointTests : IAsyncLifetime
 {
-    private static readonly string OrdersRef = DbaNodeRefCodec.For(BifrostDbProvider.Sqlite).Name('t', "orders").Build();
+    private static readonly string OrdersRef = DbaNodeRefCodec.For(BifrostDbProvider.Sqlite).Name('s', "main").Name('t', "orders").Build();
 
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"bifrost-dba-bridge-{Guid.NewGuid():N}.db");
     private WebApplication? _app;
@@ -30,6 +30,13 @@ public sealed class DbaBridgeEndpointTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        await using (var seed = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_file};Pooling=False"))
+        {
+            await seed.OpenAsync();
+            await using var cmd = seed.CreateCommand();
+            cmd.CommandText = "CREATE TABLE orders (id INTEGER PRIMARY KEY); INSERT INTO orders VALUES (1), (2), (3);";
+            await cmd.ExecuteNonQueryAsync();
+        }
         var state = new ConnectionState();
         state.SetInitial($"Data Source={_file}", BifrostDbProvider.Sqlite);
         var builder = WebApplication.CreateBuilder();
@@ -93,7 +100,7 @@ public sealed class DbaBridgeEndpointTests : IAsyncLifetime
         await Ok("dba-capabilities", """{"refresh":true}""");
         await Ok("dba-tree-children", "{}");
         await Ok("dba-node-detail", $$"""{"node":{{node}}}""");
-        (await Ok("dba-exact-count", $$"""{"node":{{node}}}""")).GetProperty("status").GetString().Should().Be("unavailable");
+        (await Ok("dba-exact-count", $$"""{"node":{{node}}}""")).GetProperty("data").GetProperty("rows").GetInt64().Should().Be(3);
         await Ok("dba-space", "{}");
         await Ok("dba-index-health", """{"mode":"quick"}""");
         (await Ok("dba-top-queries", $$"""{"source":"{{DbaTopQueriesRequest.Sources[0]}}"}"""))

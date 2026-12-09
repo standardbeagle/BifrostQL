@@ -204,6 +204,19 @@ The tabs are being filled in. A tab that isn't ready yet says so.
 
 ### Explorer and space
 
+**Objects** is a tree of the server down to partitions, one level loaded at a time as you open it: server, databases, then filegroups and files (SQL Server), tablespaces (PostgreSQL, MySQL) and schemas, then tables, their indexes, and each index's or table's partitions. Every row shows its row count and its size (reserved, used, data, index, free) where the engine reports them, and a bar of its share of its parent. A row count marked `≈` is the engine's estimate; **Count rows** in the detail panel runs an exact count over the table or one partition, and **Cancel count** stops it. Badges flag heaps, columnstores, partitioned tables, disabled or filtered indexes, and indexes with no reads since the last restart (`unused`).
+
+| Engine | Sizes from | Row counts | Partitions |
+|---|---|---|---|
+| SQL Server | `sys.dm_db_partition_stats` (needs `VIEW DATABASE STATE`; without it, row counts still show and sizes say why) | exact | per index, with each range's bounds |
+| PostgreSQL | `pg_relation_size` per fork | estimate (`reltuples`, after `ANALYZE`) | declarative partitions and their indexes |
+| MySQL | `information_schema` (stats expiry off for the session); per index from `mysql.innodb_index_stats` | estimate | per table, with each range or list |
+| SQLite | `dbstat` (when the build has it) | `sqlite_stat1` after `ANALYZE`; tables up to 4 MB without one are counted exactly | none |
+
+Select a row (click, or Enter) to see its properties and definition: an index's `CREATE INDEX`, a table's DDL on **Show DDL**, with **Copy**. A table of the loaded schema has **Open in grid** and **Open in ER diagram**. Databases your login can't open are listed greyed with the reason. The tree is a keyboard tree grid: arrow keys move and open, Home and End jump, Enter selects, and `*` opens every sibling. A level with more than 500 objects ends in **Load more**.
+
+**Space map** draws the database's space as a treemap, by reserved or used bytes, coloured by the share that is allocated but unused (or by fragmentation where the engine measures it). Click a rectangle to go into a schema, table or index; the breadcrumb goes back up. **Show in space map** on a database, schema or table roots the map there. **Show data table** lists the same level as a table (the accessible equivalent), and **Export CSV** saves it.
+
 ### Index health and maintenance
 
 **Index health** lists every index in the database with its size, pages, fragmentation, page density and usage, joined into one table. A quick scan runs when the tab opens; it reads allocation metadata only, so it takes seconds on a large database. **Sampled** reads a sample of leaf pages and measures page density. **Detailed** reads every page of every index and asks first, naming how many bytes and pages it will read. **Rescan** on a row rescans just that table in Sampled mode. Values the engine only estimates are marked `≈`.

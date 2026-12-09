@@ -32,7 +32,8 @@ test('the Performance pane opens and every sub-tab renders its view', async ({ p
     const panel = page.getByRole('tabpanel', { name: label });
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('heading', { name: label, level: 3 })).toBeVisible();
-    await expect(panel.getByRole('note').first()).toBeVisible({ timeout: 20_000 });
+    // A landed slice shows its view (the Explorer's object tree); the rest still show the note.
+    await expect(panel.locator('[role="note"], [role="treegrid"]').first()).toBeVisible({ timeout: 20_000 });
     await expect(panel.getByRole('alert')).toHaveCount(0);
   }
 
@@ -52,7 +53,7 @@ test('the Performance pane opens and every sub-tab renders its view', async ({ p
 test('the Performance pane has no serious axe violations', async ({ page }) => {
   await runQuickstart(page, 'E-commerce');
   await page.getByRole('button', { name: 'Performance', exact: true }).click();
-  await expect(page.getByRole('tabpanel', { name: 'Explorer' }).getByRole('note')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' }).locator('[role="note"], [role="treegrid"]').first()).toBeVisible({ timeout: 20_000 });
   const result = await new AxeBuilder({ page })
     .include('.dba-pane')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])

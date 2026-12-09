@@ -1,0 +1,257 @@
+/* The Explorer sub-tab (slice A): object tree, detail panel, space map. Theme tokens only. */
+
+.dba-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.dba-explorer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.dba-explorer-toggle {
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.dba-explorer-toggle__btn {
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-card);
+  color: var(--ui-muted-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dba-explorer-toggle__btn:first-of-type { border-radius: 6px 0 0 6px; }
+.dba-explorer-toggle__btn:last-of-type { border-radius: 0 6px 6px 0; }
+.dba-explorer-toggle__btn:only-of-type { border-radius: 6px; }
+
+.dba-explorer-toggle__btn[aria-pressed="true"] {
+  background: var(--status-selected-surface);
+  color: var(--status-selected-text);
+  font-weight: 600;
+}
+
+.dba-explorer-toggle__btn:focus-visible,
+.dba-tree__row:focus-visible,
+.dba-tree__sort:focus-visible,
+.dba-explorer-detail pre:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: -2px;
+}
+
+.dba-explorer-split {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.dba-explorer-tree {
+  overflow: auto;
+  max-height: 70vh;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+
+.dba-tree {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.dba-tree thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 8px;
+  background: var(--ui-card);
+  border-bottom: 1px solid var(--ui-border);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.dba-tree__sort {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ui-card-foreground);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dba-tree__row td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--ui-border);
+  white-space: nowrap;
+}
+
+.dba-tree__row { cursor: default; }
+.dba-tree__row:hover td { background: var(--ui-muted); }
+
+.dba-tree__row--selected td {
+  background: var(--status-selected-surface);
+  color: var(--status-selected-text);
+}
+
+.dba-tree__row--disabled td { color: var(--ui-muted-foreground); }
+
+.dba-tree__num { text-align: end; font-variant-numeric: tabular-nums; }
+
+.dba-tree__twisty {
+  display: inline-block;
+  width: 14px;
+  cursor: pointer;
+  color: var(--ui-muted-foreground);
+}
+
+.dba-tree__kind {
+  margin-inline-end: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--ui-muted);
+  color: var(--ui-muted-foreground);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.dba-tree__label { font-weight: 500; }
+
+.dba-badge {
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  color: var(--ui-muted-foreground);
+  font-size: 11px;
+}
+
+.dba-badge--warn {
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-text);
+}
+
+.dba-tree__reason,
+.dba-tree__notice {
+  margin-inline-start: 8px;
+  color: var(--ui-muted-foreground);
+  font-style: italic;
+}
+
+.dba-tree__error { color: var(--status-danger-text); margin-inline-end: 8px; }
+
+.dba-tree__remedy {
+  margin-inline-start: 8px;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.dba-tree__share-col,
+.dba-tree__share { min-width: 110px; }
+
+.dba-share {
+  position: relative;
+  display: inline-block;
+  width: 100px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--ui-muted);
+  vertical-align: middle;
+}
+
+.dba-share__bar {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent-action) 55%, transparent);
+}
+
+.dba-share__text {
+  position: relative;
+  padding-inline-start: 4px;
+  font-size: 11px;
+  color: var(--ui-foreground);
+}
+
+.dba-explorer-side {
+  position: sticky;
+  top: 0;
+}
+
+.dba-explorer-detail {
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+}
+
+.dba-explorer-detail__title { margin: 0 0 8px; font-size: 14px; overflow-wrap: anywhere; }
+.dba-explorer-detail__reason { color: var(--ui-muted-foreground); }
+
+.dba-explorer-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dba-explorer-count { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.dba-props {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.dba-props th,
+.dba-props td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--ui-border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.dba-props th[scope="row"] { color: var(--ui-muted-foreground); font-weight: 500; white-space: nowrap; }
+.dba-props caption { text-align: start; font-weight: 600; padding: 4px 0; }
+
+.dba-explorer-detail__ddl { margin-top: 8px; }
+.dba-explorer-detail__ddl-head { display: flex; justify-content: space-between; font-weight: 600; }
+
+.dba-explorer-space { display: flex; flex-direction: column; gap: 8px; }
+.dba-explorer-space__root { color: var(--ui-muted-foreground); }
+
+.dba-explorer-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.dba-explorer-crumbs ol { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.dba-explorer-crumbs li + li::before { content: "›"; margin-inline-end: 4px; color: var(--ui-muted-foreground); }
+.dba-explorer-crumbs [aria-current] { font-weight: 600; }
+
+.dba-treemap { width: 100%; }
+.dba-treemap__svg { display: block; max-width: 100%; }
+.dba-treemap__cell--drill { cursor: pointer; }
+.dba-treemap__cell--drill:hover rect { stroke: var(--ui-ring); stroke-width: 2; }
+.dba-treemap__label { fill: var(--text-bright); font-size: 12px; pointer-events: none; }
+.dba-treemap__size { fill: var(--text-bright); font-size: 11px; opacity: 0.85; }
+
+.dba-explorer-legend { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ui-muted-foreground); font-size: 12px; }
+.dba-explorer-legend__swatch { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.dba-explorer-legend__swatch--low { background: var(--accent-action); }
+.dba-explorer-legend__swatch--high { background: var(--accent-danger); margin-inline-start: 10px; }
+
+@media (max-width: 900px) {
+  .dba-explorer-split { grid-template-columns: minmax(0, 1fr); }
+}

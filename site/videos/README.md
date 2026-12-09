@@ -330,8 +330,8 @@ Traps the pilot hit, all caught by the dry run:
   stops animation frames: wait on it with the driver's
   `d.waitFor(fn, arg, {frame})`, which polls in child frames. Load a Vite app
   once early in the take, so the shown load is fast.
-- The engine is pinned. `remote.sh` exports `AGNT_REF` (default `a0ab56bc`,
-  agnt's `main`; it retries transient TTS failures with backoff) from `~/work/core/agnt` with
+- The engine is pinned. `remote.sh` exports `AGNT_REF` (default `dc230ac3`,
+  agnt's `main`; it voices "ID" as its letters) from `~/work/core/agnt` with
   `git archive`, runs `voice` on that copy and syncs it to the runner, so a
   render never picks up agnt's working tree. Every voice and render log
   starts with `agnt engine <sha>`. Bump `AGNT_REF` in `remote.sh` when you
@@ -356,7 +356,9 @@ Traps the pilot hit, all caught by the dry run:
 
 MiniMax `speech-2.8-hd`, voice `English_captivating_female1`, `speed` 1.15,
 `pitch` -1, `timbre` -10. Pauses are written inline (`<#0.15#>`). Say
-"BifrostQL" as written; it comes out "BY-frost-Q-L". Run `voice` first to see
+"BifrostQL" as written; it comes out "BY-frost-Q-L". Write "ID" the way the
+script means it (`TenantId`, "tenant id"): the engine voices it as the letters
+("Tenant I D") and the captions keep the script's spelling. Run `voice` first to see
 each line's length. The key stays local:
 
 ```bash

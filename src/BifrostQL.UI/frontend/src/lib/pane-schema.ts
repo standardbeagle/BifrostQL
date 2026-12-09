@@ -26,6 +26,16 @@ export interface PaneTable { schema: string; dbName: string; graphQlName: string
 
 export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
   const byName = new Map(wire.map((table) => [table.graphQlName, table]));
+  // One table name in two schemas (dbo.orders, sales.orders) humanizes to the
+  // same "Orders": every pane's table picker then offered two identical
+  // options. A shared label carries its schema: "Orders (sales)".
+  const baseLabel = (table: WireTable) => humanizeTableName(table.dbName ?? table.graphQlName);
+  const uses = new Map<string, number>();
+  for (const table of wire) uses.set(baseLabel(table), (uses.get(baseLabel(table)) ?? 0) + 1);
+  const labelOf = (table: WireTable) => {
+    const label = baseLabel(table);
+    return (uses.get(label) ?? 0) > 1 && table.schema ? `${label} (${table.schema})` : label;
+  };
   return wire.map((table) => {
     const foreignLabels: Record<string, PaneForeignLabel> = {};
     for (const join of table.singleJoins ?? []) {
@@ -42,7 +52,7 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
       schema: table.schema ?? '',
       dbName: table.dbName ?? table.graphQlName,
       graphQlName: table.graphQlName,
-      label: humanizeTableName(table.dbName ?? table.graphQlName),
+      label: labelOf(table),
       columns: table.columns.map((column) => {
         const dbName = column.dbName ?? column.graphQlName;
         return { dbName, graphQlName: column.graphQlName, label: columnLabel({ dbName, metadata: column.metadata }), dbType: column.dbType, scale: column.scale, isPrimaryKey: column.isPrimaryKey === true, isUnique: column.isUnique === true };

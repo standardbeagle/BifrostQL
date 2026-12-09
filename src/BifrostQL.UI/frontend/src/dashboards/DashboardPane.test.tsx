@@ -415,9 +415,9 @@ describe("new dashboard tiles", () => {
     await waitFor(() => expect((addCount as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(addCount);
     fireEvent.click(screen.getByRole("button", { name: "Add table" }));
-    expect(await screen.findByRole("article", { name: "Count of Orders tile" })).toBeTruthy();
-    expect(await screen.findByText("Orders rows")).toBeTruthy();
-    const table = await screen.findByRole("article", { name: "Orders tile" });
+    expect(await screen.findByRole("article", { name: "Count of Orders (dbo) tile" })).toBeTruthy();
+    expect(await screen.findByText("Orders (dbo) rows")).toBeTruthy();
+    const table = await screen.findByRole("article", { name: "Orders (dbo) tile" });
     await waitFor(() => expect(Array.from(table.querySelectorAll("th")).map((th) => th.textContent)).toEqual(["Id", "Region"]));
   });
 });
@@ -437,7 +437,7 @@ describe("dashboard tile table choice", () => {
 
     fireEvent.click(addCount);
     // Focus lands on the new tile's table picker: the next keys choose the table.
-    const countTable = await screen.findByLabelText("Table for Count of Orders");
+    const countTable = await screen.findByLabelText("Table for Count of Orders (dbo)");
     await waitFor(() => expect(document.activeElement).toBe(countTable));
     expect([...(countTable as HTMLSelectElement).options].map((option) => option.value)).toEqual(["orders", "sales_orders", "order_items"]);
     fireEvent.change(countTable, { target: { value: "order_items" } });
@@ -445,7 +445,7 @@ describe("dashboard tile table choice", () => {
     await waitFor(() => expect(screen.getByLabelText("Order Items rows").textContent).toContain("5"));
 
     fireEvent.click(screen.getByRole("button", { name: "Add table" }));
-    const tableTable = await screen.findByLabelText("Table for Orders");
+    const tableTable = await screen.findByLabelText("Table for Orders (dbo)");
     await waitFor(() => expect(document.activeElement).toBe(tableTable));
     fireEvent.change(tableTable, { target: { value: "sales_orders" } });
     expect(await screen.findByText("901")).toBeTruthy();
@@ -455,7 +455,7 @@ describe("dashboard tile table choice", () => {
     const stored = lastStored(store);
     expect(stored.tiles.map((tile) => [tile.kind, (tile.config as { table: string }).table, tile.title])).toEqual([
       ["count", "order_items", "Count of Order Items"],
-      ["table", "sales_orders", "Orders"],
+      ["table", "sales_orders", "Orders (sales)"],
     ]);
     // Retargeting keeps the tile where it was.
     expect(stored.tiles[1].layout).toEqual({ x: 3, y: 0, w: 6, h: 4 });
@@ -480,7 +480,7 @@ describe("dashboard tile table choice", () => {
     expect(lastStored(store).tiles.find((tile) => tile.id === "table")?.ref).toBe("north-orders");
 
     fireEvent.change(screen.getByLabelText("Saved query for North orders"), { target: { value: "" } });
-    expect(await screen.findByRole("article", { name: "Orders tile" })).toBeTruthy();
+    expect(await screen.findByRole("article", { name: "Orders (dbo) tile" })).toBeTruthy();
   });
 
   it("loads a dashboard saved before tiles had a table picker, and lets its tiles move to another table", async () => {
@@ -508,7 +508,7 @@ describe("dashboard tile table choice", () => {
     // for its table instead of "Tile has no configuration.".
     fireEvent.change(screen.getByLabelText("Saved query for North"), { target: { value: "" } });
     expect(await screen.findByRole("article", { name: "Count of Order Items tile" })).toBeTruthy();
-    await waitFor(() => expect(screen.getAllByRole("article", { name: "Count of Orders tile" })).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole("article", { name: "Count of Orders (dbo) tile" })).toHaveLength(1));
     expect(screen.queryByText("Tile has no configuration.")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Save dashboard" }));

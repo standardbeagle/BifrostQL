@@ -3,12 +3,22 @@ import { HoverCard as HoverCardPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
-/** The trigger a card belongs to, and whether the pointer is over it now. */
-type TriggerState = { element: HTMLElement | null; pointerInside: boolean }
+/**
+ * The trigger a card belongs to, whether the pointer is over it now, and
+ * whether it was pressed since the pointer entered it.
+ */
+type TriggerState = {
+  element: HTMLElement | null
+  pointerInside: boolean
+  pressed: boolean
+  dismissOnPress: boolean
+  close: () => void
+}
 const TriggerStateContext = React.createContext<React.MutableRefObject<TriggerState> | null>(null)
 
 /** Hovered or focused right now (`:hover` where the browser tracks it, the pointer events otherwise). */
-function isEngaged({ element, pointerInside }: TriggerState): boolean {
+function isEngaged({ element, pointerInside, pressed, dismissOnPress }: TriggerState): boolean {
+  if (dismissOnPress && pressed) return false
   if (!element) return true
   return pointerInside || element.matches(":hover") || element.contains(document.activeElement)
 }
@@ -19,12 +29,19 @@ function isEngaged({ element, pointerInside }: TriggerState): boolean {
  * on one column header's label and then straight on the next left the first
  * header's open pending, and both cards stayed up over the grid's first rows
  * after the pointer had gone.
+ *
+ * A press on the trigger (a click on a header's sort label, a link) closes the
+ * card and keeps it shut until the pointer leaves the trigger and comes back:
+ * the card's open delay ran out after the click and it popped over the rows
+ * the click had just sorted (T-04). `dismissOnPress={false}` keeps a card
+ * whose trigger does nothing but show it.
  */
 const HoverCard = React.forwardRef<
   React.ElementRef<typeof HoverCardPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Root>
->(({ open, defaultOpen, onOpenChange, ...props }, _ref) => {
-  const trigger = React.useRef<TriggerState>({ element: null, pointerInside: false })
+  React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Root> & { dismissOnPress?: boolean }
+>(({ open, defaultOpen, onOpenChange, dismissOnPress = true, ...props }, _ref) => {
+  const trigger = React.useRef<TriggerState>({ element: null, pointerInside: false, pressed: false, dismissOnPress, close: () => {} })
+  trigger.current.dismissOnPress = dismissOnPress
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
   const controlled = open !== undefined
   const handleOpenChange = React.useCallback((next: boolean) => {
@@ -32,6 +49,10 @@ const HoverCard = React.forwardRef<
     if (!controlled) setUncontrolledOpen(next)
     onOpenChange?.(next)
   }, [controlled, onOpenChange])
+  trigger.current.close = () => {
+    if (!controlled) setUncontrolledOpen(false)
+    onOpenChange?.(false)
+  }
   return (
     <TriggerStateContext.Provider value={trigger}>
       <HoverCardPrimitive.Root
@@ -48,7 +69,7 @@ HoverCard.displayName = "HoverCard"
 const HoverCardTrigger = React.forwardRef<
   React.ElementRef<typeof HoverCardPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Trigger>
->(({ onPointerEnter, onPointerLeave, ...props }, ref) => {
+>(({ onPointerEnter, onPointerLeave, onPointerDown, ...props }, ref) => {
   const trigger = React.useContext(TriggerStateContext)
   const setRef = React.useCallback((node: HTMLAnchorElement | null) => {
     if (trigger) trigger.current.element = node
@@ -64,8 +85,18 @@ const HoverCardTrigger = React.forwardRef<
         onPointerEnter?.(event)
       }}
       onPointerLeave={(event) => {
-        if (trigger) trigger.current.pointerInside = false
+        if (trigger) {
+          trigger.current.pointerInside = false
+          trigger.current.pressed = false
+        }
         onPointerLeave?.(event)
+      }}
+      onPointerDown={(event) => {
+        if (trigger?.current.dismissOnPress) {
+          trigger.current.pressed = true
+          trigger.current.close()
+        }
+        onPointerDown?.(event)
       }}
       {...props}
     />

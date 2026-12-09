@@ -58,4 +58,50 @@ describe('DataTableColumnHeader hover card', () => {
         wait(1000);
         expect(card()).not.toBeNull();
     });
+
+    // T-04: a click on the sort label with the pointer resting there let the
+    // card's open delay run out, and the card popped over the sorted rows.
+    const enter = (el: Element) => {
+        fireEvent.pointerOver(el, { pointerType: 'mouse' });
+        fireEvent.pointerEnter(el, { pointerType: 'mouse' });
+        fireEvent.pointerMove(el, { pointerType: 'mouse' });
+    };
+    const leave = (el: Element) => {
+        fireEvent.pointerOut(el, { pointerType: 'mouse' });
+        fireEvent.pointerLeave(el, { pointerType: 'mouse' });
+    };
+    const press = (el: Element) => {
+        fireEvent.pointerDown(el, { pointerType: 'mouse' });
+        act(() => (el as HTMLElement).focus());
+        fireEvent.pointerUp(el, { pointerType: 'mouse' });
+        fireEvent.click(el);
+    };
+
+    it('stays shut after a click on the sort label until the pointer leaves and comes back', () => {
+        render(<DataTableColumnHeader column={column} table={table} title="Title" />);
+        const label = screen.getByRole('button', { name: 'Title' });
+        const header = label.parentElement!;
+        enter(header);
+        wait(100);
+        press(label);
+        wait(1000);
+        expect(card()).toBeNull();
+        // Control: the same pointer, back after leaving, opens it.
+        leave(header);
+        wait(500);
+        enter(header);
+        wait(1000);
+        expect(card()).not.toBeNull();
+    });
+
+    it('closes an open card on a click on the sort label', () => {
+        render(<DataTableColumnHeader column={column} table={table} title="Title" />);
+        const label = screen.getByRole('button', { name: 'Title' });
+        enter(label.parentElement!);
+        wait(1000);
+        expect(card()).not.toBeNull();
+        press(label);
+        wait(1000);
+        expect(card()).toBeNull();
+    });
 });

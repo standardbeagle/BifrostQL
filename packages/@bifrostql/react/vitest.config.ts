@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react-swc';
 import path from 'node:path';
+import os from 'node:os';
 
 export default defineConfig({
   plugins: [react()],
@@ -14,6 +15,11 @@ export default defineConfig({
     },
   },
   test: {
+    // One worker per booked core under fleet-run (FLEET_RUN_CORES), else at most 8:
+    // vitest's default of one per host CPU overruns a shared runner.
+    maxWorkers:
+      Number(process.env.FLEET_RUN_CORES) ||
+      Math.max(1, Math.min(8, os.availableParallelism())),
     globals: true,
     environment: 'jsdom',
     // Node 25+ defines its own global localStorage, undefined without --localstorage-file,

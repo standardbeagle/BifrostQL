@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 
 // SPA build version, surfaced to the app via __APP_VERSION__ so the About page
 // can flag a stale SPA. The SPA ships inside the desktop host (wwwroot), so it
@@ -65,6 +66,11 @@ export default defineConfig({
     },
   },
   test: {
+    // One worker per booked core under fleet-run (FLEET_RUN_CORES), else at most 8:
+    // vitest's default of one per host CPU overruns a shared runner.
+    maxWorkers:
+      Number(process.env.FLEET_RUN_CORES) ||
+      Math.max(1, Math.min(8, os.availableParallelism())),
     // Node 25+ defines its own global localStorage, undefined without --localstorage-file,
     // and jsdom's window.localStorage is not copied over an existing global.
     execArgv: ['--no-experimental-webstorage'],

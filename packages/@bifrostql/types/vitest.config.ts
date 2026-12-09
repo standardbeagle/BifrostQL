@@ -1,7 +1,13 @@
 import { defineConfig } from 'vitest/config';
+import os from 'node:os';
 
 export default defineConfig({
   test: {
+    // One worker per booked core under fleet-run (FLEET_RUN_CORES), else at most 8:
+    // vitest's default of one per host CPU overruns a shared runner.
+    maxWorkers:
+      Number(process.env.FLEET_RUN_CORES) ||
+      Math.max(1, Math.min(8, os.availableParallelism())),
     globals: true,
     environment: 'node',
     // The barrel has no runtime exports (types only), so the contract test in

@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react-swc';
+import os from 'node:os';
 
 // Build output goes straight into the ASP.NET host's wwwroot so the sample runs
 // with a single `dotnet run`. `dev` proxies /graphql and /_app-metadata to the
@@ -26,6 +27,11 @@ export default defineConfig({
     },
   },
   test: {
+    // One worker per booked core under fleet-run (FLEET_RUN_CORES), else at most 8:
+    // vitest's default of one per host CPU overruns a shared runner.
+    maxWorkers:
+      Number(process.env.FLEET_RUN_CORES) ||
+      Math.max(1, Math.min(8, os.availableParallelism())),
     environment: 'jsdom',
     // Node 25+ defines its own global localStorage, undefined without --localstorage-file,
     // and jsdom's window.localStorage is not copied over an existing global.

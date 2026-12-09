@@ -33,6 +33,9 @@ namespace BifrostQL.UI.Web
             new RawSqlBridgeHandler(state).Register(bridge);
             new VisualQueryBridgeHandlers(state, app.Services).Register(bridge);
             new SchemaDdlBridgeHandler(state, app.Services).Register(bridge);
+            // The host's one DbaServices (BifrostUiWebHost), so both transports share recordings,
+            // preview tokens and the capability cache; a bare test app gets its own.
+            new DbaBridgeHandlers(state, app.Services.GetService<DbaServices>() ?? DbaServices.Create(state)).Register(bridge);
 
             app.MapGet(HttpBridgeHost.RoutePrefix, () => Results.Ok(new { enabled = true }));
 

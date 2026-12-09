@@ -31,6 +31,7 @@ namespace BifrostQL.UI.Web
         private ActiveConnection? _active;
         private ActiveConnection? _initial;
         private readonly SemaphoreSlim _activation = new(1, 1);
+        private readonly List<Func<Task>> _onActivated = [];
 
         /// <summary>The active connection, or null when nothing is connected. Read once per use.</summary>
         public ActiveConnection? Active => Volatile.Read(ref _active);
@@ -44,6 +45,18 @@ namespace BifrostQL.UI.Web
 
         /// <summary>Path to the encrypted vault file (from <c>--vault</c>), or null for the default.</summary>
         public string? VaultPath { get; set; }
+
+        /// <summary>
+        /// Registers <paramref name="callback"/> to run after every <see cref="ActivateAsync"/> swaps
+        /// the connection (the Performance pane stops its recordings and forgets its capability cache
+        /// and preview tokens). A callback that throws is logged and does not fail the activation.
+        /// </summary>
+        public void OnActivated(Func<Task> callback)
+        {
+            ArgumentNullException.ThrowIfNull(callback);
+            lock (_onActivated)
+                _onActivated.Add(callback);
+        }
 
         /// <summary>The active connection, or the bridge's "connect first" error.</summary>
         public ActiveConnection RequireActive() =>
@@ -86,6 +99,20 @@ namespace BifrostQL.UI.Web
                 // the new profile set.
                 await ProfileActivation.RebindProfilesAsync(services, profileSchema);
                 Options?.ResetSchema(services);
+                Func<Task>[] callbacks;
+                lock (_onActivated)
+                    callbacks = _onActivated.ToArray();
+                foreach (var callback in callbacks)
+                {
+                    try
+                    {
+                        await callback();
+                    }
+                    catch (Exception ex)
+                    {
+                        BifrostQL.Core.Resolvers.BifrostErrorSink.Handled(nameof(ConnectionState), "an activation callback failed.", ex);
+                    }
+                }
             }
             finally
             {

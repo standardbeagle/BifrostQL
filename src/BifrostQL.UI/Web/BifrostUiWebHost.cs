@@ -1,6 +1,9 @@
 using System.Reflection;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.SavedObjects;
+using BifrostQL.Dba;
+using BifrostQL.Dba.Recording;
+using BifrostQL.UI.NativeBridge;
 using BifrostQL.Server;
 using BifrostQL.UI.Vault;
 using Microsoft.AspNetCore.HostFiltering;
@@ -83,6 +86,16 @@ namespace BifrostQL.UI.Web
                            new TenantFilterTransformer(),
                        });
             });
+
+            // The Performance pane's shared state (recordings, preview tokens, capability cache),
+            // reset on every activation. Its recording observer sees BifrostQL's own generated SQL
+            // (the "api" source; one volatile read while nothing records), and the hosted service
+            // stops every recording on shutdown within the registry's 5 s budget.
+            var dba = DbaServices.Create(state);
+            builder.Services.AddSingleton(dba);
+            builder.Services.AddSingleton<IDbaWorkloadSink>(dba.Registry);
+            builder.Services.AddSingleton<IQueryObserver>(sp => new DbaRecordingObserver(sp.GetRequiredService<IDbaWorkloadSink>()));
+            builder.Services.AddHostedService(_ => new DbaShutdownService(dba.Registry));
 
             // Binary WebSocket transport engine — required by UseBifrostBinary below.
             builder.Services.AddBifrostEngine();

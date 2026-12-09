@@ -29,6 +29,9 @@ namespace BifrostQL.UI.NativeBridge
         /// <summary>Handlers that may run at once; later requests wait for a slot.</summary>
         public const int DefaultMaxConcurrentRequests = 16;
 
+        /// <summary>The envelope serializer options both transports' handlers are written against (the DBA wire-contract fixtures use them).</summary>
+        internal static JsonSerializerOptions JsonOptions => DefaultJsonOptions;
+
         private static readonly JsonSerializerOptions DefaultJsonOptions = new()
         {
             PropertyNameCaseInsensitive = true,

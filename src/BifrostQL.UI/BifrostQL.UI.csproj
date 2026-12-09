@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BifrostQL.UI.Tests" />
+    <InternalsVisibleTo Include="BifrostQL.Dba.Test" />
     <PackageReference Include="Photino.NET" Version="4.0.16" />
     <PackageReference Include="System.CommandLine" Version="3.0.0" />
     <!-- Windows ACL APIs (FileSecurity/FileSystemAccessRule) to lock down the vault master key. -->
@@ -25,6 +26,7 @@
   <ItemGroup>
     <ProjectReference Include="..\BifrostQL.Server\BifrostQL.Server.csproj" />
     <ProjectReference Include="..\BifrostQL.Aws\BifrostQL.Aws.csproj" />
+    <ProjectReference Include="..\BifrostQL.Dba\BifrostQL.Dba.csproj" />
     <ProjectReference Include="..\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
     <ProjectReference Include="..\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
     <ProjectReference Include="..\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />

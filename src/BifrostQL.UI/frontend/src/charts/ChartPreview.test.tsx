@@ -19,6 +19,16 @@ afterEach(cleanup);
 const points = (...categories: string[]): ChartData => ({ kind: "cartesian", points: categories.map((category, index) => ({ category, values: { count: index + 1 } })) });
 
 describe("ChartPreview", () => {
+  // The pie painted every slice in the first palette colour, so its legend
+  // could not tell slices apart.
+  it("paints each pie slice its own categorical colour, in order, and the ninth onward the other colour", () => {
+    render(<ChartPreview type="pie" data={points("north", "south", "east", "a", "b", "c", "d", "e", "ninth")} measures={[{ op: "count" }]} />);
+    const fills = within(screen.getByRole("list", { name: "Slices" })).getAllByRole("listitem").map((slice) => slice.getAttribute("data-fill"));
+    expect(fills.slice(0, 3)).toEqual(["var(--chart-cat-1)", "var(--chart-cat-2)", "var(--chart-cat-3)"]);
+    expect(new Set(fills.slice(0, 8)).size).toBe(8);
+    expect(fills[8]).toBe("var(--chart-other)");
+  });
+
   it("colours each measure's series from the chart palette in order", () => {
     render(<ChartPreview type="bar" data={points("north")} measures={[{ op: "count" }, { op: "sum", column: "amount" }]} />);
     expect(screen.getAllByTestId("series").map((series) => [series.textContent, series.getAttribute("data-fill")])).toEqual([["Count", "var(--chart-cat-1)"], ["Sum of amount", "var(--chart-cat-2)"]]);

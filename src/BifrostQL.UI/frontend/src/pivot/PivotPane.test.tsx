@@ -213,8 +213,9 @@ describe("PivotPane", () => {
       const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byCustomer} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
       await screen.findByText("Ada");
       const keys = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child"));
-      expect(keys.map((cell) => cell.textContent)).toEqual(["Ada", "Grace (#2)", "Grace (#3)", "4"]);
-      expect(keys.map((cell) => cell.getAttribute("title"))).toEqual(["#1", "#2", "#3", null]);
+      // Customer 4 does not exist (T-07): its key reads marked, never as a real row.
+      expect(keys.map((cell) => cell.textContent)).toEqual(["Ada", "Grace (#2)", "Grace (#3)", "4 (no matching Customers row)"]);
+      expect(keys.map((cell) => cell.getAttribute("title"))).toEqual(["#1", "#2", "#3", "#4"]);
       const lookup = live.query.mock.calls.find(([query]) => String(query).includes("ForeignLabels"))!;
       expect(lookup[0]).toContain("customers(filter: $filter, limit: $limit) { data { key: id label: name } }");
       expect(lookup[1]).toEqual({ filter: { id: { _in: [1, 2, 3, 4] } }, limit: 4 });

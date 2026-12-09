@@ -15,7 +15,7 @@ import type { DrillFrame } from "../lib/drill-stack";
 import { Button } from "../components/ui/button";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "../components/ui/hover-card";
 import { ContentViewer } from "../components/content-viewer";
-import { EmptyValue } from "../components/empty-value";
+import { EmptyValue, UnmatchedKey } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
 import { defaultColumnWidth } from "./useColumnSizingPersistence";
 import { detectContentKind, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
@@ -35,6 +35,7 @@ import {
     unwrapDrillDownPage,
     canFlatFilterDrill,
     joinLabelColumn as joinLabelColumnOf,
+    singleJoinSelection,
 } from "../lib/query-builder";
 import { rowIdOf, encodeRouteParts } from "../lib/row-id";
 import { joinedRowLabel, ownRowLabel, hasOwnLabel } from "../lib/row-label";
@@ -177,6 +178,10 @@ function buildJoinColumn(
     const joinSchema = schema.findTable(anchorJoin.destinationTable);
     const joinLabelColumn = joinLabelColumnOf(schema, anchorJoin);
     const composite = isComposite(anchorJoin);
+    const format = columnFormatter(c);
+    // Whether the grid query selects this key's linked row (buildDataColumns
+    // selects the key alone when the target has no key columns).
+    const linkSelected = singleJoinSelection(anchorJoin, joinSchema) !== null;
     // The destination column this FK column points at. A composite FK has no
     // single one: a single-column dropdown would filter on that column alone,
     // matching rows of other tuples. Its anchor gets the tuple filter instead
@@ -204,8 +209,21 @@ function buildJoinColumn(
         }),
         cell: ({ row }) => {
             const joined = getSingleJoinRow(row.original, anchorJoin);
-            // No joined row means the FK column itself is null/unset.
-            if (!joined) return <EmptyValue kind="null" />;
+            if (!joined) {
+                // The grid selects the key beside its link (buildDataColumns),
+                // so a missing link is one of three things, told apart here:
+                // the key is NULL; the key names no linked row (an orphan, T-07:
+                // it read NULL, hiding the data issue); or the grid selected no
+                // link at all (a target with no key columns) and the key is all
+                // there is to show.
+                const value = row.original[c.name];
+                if (value === null || value === undefined) return <EmptyValue kind="null" />;
+                if (!linkSelected) return format(value);
+                const keyParts = (anchorJoin.sourceColumnNames ?? [c.name]).map((name) => row.original[name]);
+                // A composite key with a NULL part references no row (MATCH SIMPLE).
+                if (keyParts.some((part) => part === null || part === undefined)) return format(value);
+                return <UnmatchedKey tableLabel={joinSchema?.label ?? anchorJoin.destinationTable}>{format(value)}</UnmatchedKey>;
+            }
             const joinedPk = getJoinedRowPkValue(joined, joinSchema);
             // The destination table is not in the schema (or the row carries no
             // key), so there is no route to link to. Show the label as plain text

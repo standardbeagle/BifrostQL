@@ -1,5 +1,5 @@
 import { columnLabel, formatCellForDisplay, humanizeTableName } from '@bifrostql/react';
-import { fetchForeignLabels as fetchEditorForeignLabels, type ForeignLabelMap, type GraphQLFetcher } from '@standardbeagle/edit-db';
+import { fetchForeignLabels as fetchEditorForeignLabels, unmatchedKeyText, type ForeignLabelMap, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { tableFilterTypeName } from './visual-filter';
 
 /**
@@ -31,7 +31,7 @@ export interface PaneForeignLabel {
    * only the key (a pivot row key, a chart category): they look the labels up
    * by key through fetchForeignLabels. Absent when the schema did not say.
    */
-  lookup?: { table: string; keyColumn: string };
+  lookup?: { table: string; keyColumn: string; tableLabel?: string };
 }
 export interface PaneTable { schema: string; dbName: string; graphQlName: string; label: string; columns: PaneColumn[]; foreignLabels: Record<string, PaneForeignLabel> }
 
@@ -58,7 +58,7 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
       const [source] = join.sourceColumnNames; // the one column of a single-column FK (checked above)
       const column = table.columns.find((item) => item.graphQlName === source || item.dbName === source);
       const [keyColumn] = join.destinationColumnNames ?? []; // the paired target column of that one-column FK
-      const lookup = keyColumn && target.columns.some((item) => item.graphQlName === keyColumn) ? { table: target.graphQlName, keyColumn } : undefined;
+      const lookup = keyColumn && target.columns.some((item) => item.graphQlName === keyColumn) ? { table: target.graphQlName, keyColumn, tableLabel: labelOf(target) } : undefined;
       if (column && !foreignLabels[column.graphQlName]) foreignLabels[column.graphQlName] = { field: join.fieldName, labelColumn, ...(lookup ? { lookup } : {}) };
     }
     return {
@@ -112,11 +112,21 @@ export function paneCellText(row: Record<string, unknown>, column: string, forei
   return formatCellForDisplay(paneCellValue(row, column, foreign));
 }
 
-/** {@link paneCellText}'s value before formatting, for an export: the linked row's label, else the cell's own value. */
+/**
+ * {@link paneCellText}'s value before formatting, for an export: the linked
+ * row's label, else the cell's own value. A key whose link came back empty
+ * names no row (an orphan, T-07): it reads as the key marked as matching
+ * nothing (edit-db's unmatchedKeyText), never as a bare key.
+ */
 export function paneCellValue(row: Record<string, unknown>, column: string, foreign?: ForeignLabels): unknown {
   const link = foreign?.[column];
-  const linked = link ? (row[link.field] as Record<string, unknown> | null | undefined)?.[link.labelColumn] : undefined;
-  return linked === null || linked === undefined || linked === '' ? row[column] : linked;
+  const linkedRow = link ? row[link.field] as Record<string, unknown> | null | undefined : undefined;
+  const value = row[column];
+  if (link && linkedRow === null && value !== null && value !== undefined && value !== '') {
+    return unmatchedKeyText(value, link.lookup?.tableLabel ?? humanizeTableName(link.lookup?.table ?? link.field));
+  }
+  const linked = link ? linkedRow?.[link.labelColumn] : undefined;
+  return linked === null || linked === undefined || linked === '' ? value : linked;
 }
 
 /** {@link ForeignLabelMap}s per column GraphQL name. */
@@ -132,7 +142,7 @@ export type ForeignLabelMaps = Readonly<Record<string, ForeignLabelMap>>;
 export async function fetchForeignLabels(fetcher: GraphQLFetcher, link: PaneForeignLabel, keys: readonly unknown[], signal?: AbortSignal): Promise<Map<string, string>> {
   const lookup = link.lookup;
   if (!lookup || !GRAPHQL_NAME.test(lookup.table)) return new Map();
-  return fetchEditorForeignLabels(fetcher, { field: lookup.table, filterType: tableFilterTypeName(lookup.table), keyColumn: lookup.keyColumn, labelColumn: link.labelColumn }, keys, signal);
+  return fetchEditorForeignLabels(fetcher, { field: lookup.table, filterType: tableFilterTypeName(lookup.table), keyColumn: lookup.keyColumn, labelColumn: link.labelColumn, tableLabel: lookup.tableLabel }, keys, signal);
 }
 
 /**

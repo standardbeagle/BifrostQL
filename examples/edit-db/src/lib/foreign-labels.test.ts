@@ -26,7 +26,7 @@ const schema = { findTable: (name: string) => [people, codes].find((table) => ta
 
 describe('gridForeignLabelLookup', () => {
     it('reads a labelled single-column FK through its linked table, by the column it references', () => {
-        expect(gridForeignLabelLookup(tickets, schema, 'owner_id')).toEqual({ field: 'people', filterType: 'TableFilterpeopleInput', keyColumn: 'id', labelColumn: 'name' });
+        expect(gridForeignLabelLookup(tickets, schema, 'owner_id')).toEqual({ field: 'people', filterType: 'TableFilterpeopleInput', keyColumn: 'id', labelColumn: 'name', tableLabel: 'T' });
     });
 
     it('has none for a composite FK, a link labelled by its key, or a plain column', () => {
@@ -54,9 +54,26 @@ describe('fetchForeignLabels', () => {
         expect(variables).toEqual({ filter: { id: { _in: [1, 2] } }, limit: 2 });
     });
 
-    it('tells two rows with one label apart by key, and leaves out a key with no label', async () => {
-        const labels = await fetchForeignLabels(fetcher(), lookup, [1, 2, 3, 4, 5]);
+    it('tells two rows with one label apart by key, and leaves out a row with no label', async () => {
+        const labels = await fetchForeignLabels(fetcher(), lookup, [1, 2, 3, 4]);
         expect([...labels]).toEqual([['1', 'Ada'], ['2', 'Grace (#2)'], ['3', 'Grace (#3)']]);
+    });
+
+    // T-07: a key no row has (5) was left out like a row with an empty label
+    // (4), so a bucket, pivot row or bar showed a bare 5 that read as a real row.
+    it('marks a key no row has as matching nothing, apart from a row with no label', async () => {
+        const labels = await fetchForeignLabels(fetcher(), { ...lookup, tableLabel: 'People' }, [1, 4, 5]);
+        expect([...labels]).toEqual([['1', 'Ada'], ['5', '5 (no matching People row)']]);
+    });
+
+    it('matches a key in another case (a GUID, a case-insensitive collation), and names the field without a table label', async () => {
+        const live = { query: vi.fn(async (): Promise<never> => ({ people: { data: [{ key: 'ABC', label: 'Ada' }] } }) as never) };
+        expect([...await fetchForeignLabels(live, lookup, ['abc', 'xyz'])]).toEqual([['ABC', 'Ada'], ['xyz', 'xyz (no matching people row)']]);
+    });
+
+    it('marks nothing when the answer carries no rows list (a refused read)', async () => {
+        const live = { query: vi.fn(async (): Promise<never> => ({ people: null }) as never) };
+        expect((await fetchForeignLabels(live, lookup, [5])).size).toBe(0);
     });
 
     it('batches past the parameter budget', async () => {

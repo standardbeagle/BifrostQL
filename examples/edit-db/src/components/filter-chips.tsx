@@ -8,6 +8,7 @@ import { ColumnFilterEditor, columnFilterKind, getFkMeta } from '@/components/fi
 import { useSchema } from '@/hooks/useSchema';
 import { useTableRefValue } from '@/hooks/useTableRef';
 import { useCompositeTableRef } from '@/hooks/useCompositeTableRef';
+import { UnmatchedKey } from '@/components/empty-value';
 import { activeColumnFilters } from '@/lib/filter-chips';
 import { operatorPhrase } from '@/lib/filter-operators';
 import { columnFormatter, DISPLAY_FORMAT_KEY } from '@/lib/format-value';
@@ -131,7 +132,10 @@ function FkValue({ joinTable, joinFkColumn, value, column }: { joinTable: string
     const schema = useSchema();
     const lookup = useTableRefValue(schema, joinTable, joinFkColumn, value);
     const label = lookup.value?.label;
-    return <>{label !== null && label !== undefined && String(label) !== '' ? String(label) : formatFilterValue(column, value)}</>;
+    if (label !== null && label !== undefined && String(label) !== '') return <>{String(label)}</>;
+    // A key with no linked row (T-07) says so rather than passing for a row.
+    if (lookup.unmatched) return <UnmatchedKey tableLabel={schema.findTable(joinTable)?.label ?? joinTable}>{formatFilterValue(column, value)}</UnmatchedKey>;
+    return <>{formatFilterValue(column, value)}</>;
 }
 
 /** A composite-FK tuple filter's value as the parent row's label; its key parts until then. */
@@ -152,7 +156,11 @@ function FkTupleValue({ joinTable, sourceColumns, destinationColumns, tuple }: {
     }, [tuple, sourceColumns, destinationColumns]);
     const ref = useCompositeTableRef(schema, joinTable, destinationColumns, { enabled: false, currentValues });
     const label = ref.data.at(0)?.label;
-    return <>{label ?? tuple.map(([, part]) => String(part)).join(' · ')}</>;
+    if (label !== undefined) return <>{label}</>;
+    const parts = tuple.map(([, part]) => String(part)).join(' · ');
+    return ref.unmatched
+        ? <UnmatchedKey tableLabel={schema.findTable(joinTable)?.label ?? joinTable}>{parts}</UnmatchedKey>
+        : <>{parts}</>;
 }
 
 interface ColumnChipProps<TData extends RowData> {

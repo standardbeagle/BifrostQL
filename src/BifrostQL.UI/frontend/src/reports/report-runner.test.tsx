@@ -310,7 +310,7 @@ describe('runReport', () => {
       await screen.findByText('ada@example.test', { selector: 'td' });
       fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
       await waitFor(() => expect(blobs).toHaveLength(1));
-      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order Id,Customer', '1,ada@example.test', '2,9']);
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order Id,Customer', '1,ada@example.test', '2,9 (no matching Customers row)']);
     } finally {
       URL.createObjectURL = create;
       URL.revokeObjectURL = revoke;
@@ -380,8 +380,9 @@ describe('runReport', () => {
     expect(screen.getAllByText('ada@example.test', { selector: 'td' })).toHaveLength(2);
     expect(screen.getByText('Customer Id: ada@example.test')).toBeTruthy();
     expect(screen.getByText('Customer Id: ada@example.test subtotal Count: 2')).toBeTruthy();
-    // A row whose linked row is missing keeps its key rather than going blank.
-    expect(screen.getByText('9', { selector: 'td' })).toBeTruthy();
+    // A row whose key names no linked row keeps its key rather than going
+    // blank, marked as matching nothing so it never reads as a real row (T-07).
+    expect(screen.getByText('9 (no matching Customers row)', { selector: 'td' })).toBeTruthy();
     expect(container.textContent).not.toMatch(/customer_id|ordered_at/);
   });
 

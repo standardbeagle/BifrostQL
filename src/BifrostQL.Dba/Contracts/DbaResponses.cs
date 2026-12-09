@@ -104,7 +104,22 @@ public sealed record DbaIndexHealthResponse(
 /// <summary>One top-query row. <paramref name="QueryRef"/> is opaque and server-issued.</summary>
 public sealed record DbaQueryStat(string QueryRef, string TextPreview, string? Database, IReadOnlyDictionary<string, object?> Values);
 
-public sealed record DbaTopQueries(IReadOnlyList<DbaQueryStat> Rows, IReadOnlyList<DbaColumnSpec> Columns, string? Since, bool Truncated);
+/// <summary>A choice the server offers (a top-query source or sort order), with this engine's own label.</summary>
+public sealed record DbaChoice(string Key, string Label);
+
+/// <summary>
+/// Top queries. <paramref name="Source"/> is the source that answered (an engine without the
+/// requested one answers from its own statement statistics); <paramref name="Sources"/> and
+/// <paramref name="Orders"/> are what this engine offers, so the UI never branches on engine.
+/// </summary>
+public sealed record DbaTopQueries(
+    IReadOnlyList<DbaQueryStat> Rows,
+    IReadOnlyList<DbaColumnSpec> Columns,
+    string? Since,
+    bool Truncated,
+    string Source,
+    IReadOnlyList<DbaChoice> Sources,
+    IReadOnlyList<DbaChoice> Orders);
 
 public sealed record DbaPlanListItem(string PlanRef, string Label, bool? Forced);
 
@@ -112,9 +127,11 @@ public sealed record DbaSeriesPoint(string At, double Value);
 
 public sealed record DbaRuntimeSeries(string PlanRef, string Metric, IReadOnlyList<DbaSeriesPoint> Points);
 
+/// <summary>One query's detail. <paramref name="StatColumns"/> labels and units the <paramref name="Stats"/> keys.</summary>
 public sealed record DbaQueryDetail(
     string Text,
     IReadOnlyDictionary<string, object?> Stats,
+    IReadOnlyList<DbaColumnSpec> StatColumns,
     IReadOnlyList<DbaPlanListItem> Plans,
     IReadOnlyList<DbaRuntimeSeries>? RuntimeSeries);
 

@@ -6,6 +6,20 @@
       "executions": 912,
       "lastExecution": "2026-12-09T09:58:00Z"
     },
+    "statColumns": [
+      {
+        "key": "executions",
+        "label": "Executions",
+        "unit": "count",
+        "estimated": null
+      },
+      {
+        "key": "lastExecution",
+        "label": "Last run",
+        "unit": "time",
+        "estimated": null
+      }
+    ],
     "plans": [
       {
         "planRef": "qsp:41",

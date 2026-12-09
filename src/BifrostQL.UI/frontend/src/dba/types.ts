@@ -198,11 +198,22 @@ export interface DbaQueryStat {
   values: Record<string, DbaValue>;
 }
 
+/** A choice the server offers (top-query source or sort order), labelled for this engine. */
+export interface DbaChoice {
+  key: string;
+  label: string;
+}
+
 export interface DbaTopQueries {
   rows: DbaQueryStat[];
   columns: DbaColumnSpec[];
   since: string | null;
   truncated: boolean;
+  /** The source that answered. */
+  source: string;
+  /** The sources and sort orders this engine offers. */
+  sources: DbaChoice[];
+  orders: DbaChoice[];
 }
 
 export interface DbaPlanListItem {
@@ -225,6 +236,7 @@ export interface DbaRuntimeSeries {
 export interface DbaQueryDetail {
   text: string;
   stats: Record<string, DbaValue>;
+  statColumns: DbaColumnSpec[];
   plans: DbaPlanListItem[];
   runtimeSeries: DbaRuntimeSeries[] | null;
 }

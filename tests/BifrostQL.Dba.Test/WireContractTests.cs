@@ -87,10 +87,14 @@ public sealed class WireContractTests
                 new Dictionary<string, object?> { ["executions"] = 912L, ["totalCpuUs"] = 1_250_000L, ["avgDurationUs"] = 1_800.5 })],
             [new DbaColumnSpec("executions", "Executions", DbaUnit.Count), new DbaColumnSpec("totalCpuUs", "CPU", DbaUnit.Microseconds)],
             "2026-12-08T22:00:00Z",
-            false)),
+            false,
+            "cache",
+            [new DbaChoice("cache", "Plan cache"), new DbaChoice("querystore", "Query Store")],
+            [new DbaChoice("cpu", "CPU"), new DbaChoice("executions", "Executions")])),
         ["dba-query-detail"] = DbaSection<DbaQueryDetail>.Ok(new DbaQueryDetail(
             "SELECT * FROM orders WHERE customer_id = @p0",
             new Dictionary<string, object?> { ["executions"] = 912L, ["lastExecution"] = "2026-12-09T09:58:00Z" },
+            [new DbaColumnSpec("executions", "Executions", DbaUnit.Count), new DbaColumnSpec("lastExecution", "Last run", DbaUnit.Time)],
             [new DbaPlanListItem("qsp:41", "Plan 41", false)],
             [new DbaRuntimeSeries("qsp:41", "avgDurationUs", [new DbaSeriesPoint("2026-12-09T09:00:00Z", 1800.5)])])),
         ["dba-plan"] = DbaSection<DbaPlanResult>.Ok(new DbaPlanResult(

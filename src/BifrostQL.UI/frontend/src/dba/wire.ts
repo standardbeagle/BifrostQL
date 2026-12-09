@@ -218,12 +218,17 @@ export const indexHealth: Decoder<T.DbaIndexHealthResponse> = obj<T.DbaIndexHeal
 
 // ---- queries / plans -----------------------------------------------------------------
 
+export const choice: Decoder<T.DbaChoice> = obj<T.DbaChoice>({ key: str, label: str });
+
 export const topQueries: Decoder<T.DbaSection<T.DbaTopQueries>> = section(
   obj<T.DbaTopQueries>({
     rows: arr(obj<T.DbaQueryStat>({ queryRef: str, textPreview: str, database: nullable(str), values: record(value) })),
     columns: arr(columnSpec),
     since: nullable(str),
     truncated: bool,
+    source: str,
+    sources: arr(choice),
+    orders: arr(choice),
   }),
 );
 
@@ -231,6 +236,7 @@ export const queryDetail: Decoder<T.DbaSection<T.DbaQueryDetail>> = section(
   obj<T.DbaQueryDetail>({
     text: str,
     stats: record(value),
+    statColumns: arr(columnSpec),
     plans: arr(obj<T.DbaPlanListItem>({ planRef: str, label: str, forced: nullable(bool) })),
     runtimeSeries: nullable(arr(obj<T.DbaRuntimeSeries>({
       planRef: str,

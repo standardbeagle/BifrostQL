@@ -28,7 +28,28 @@
       }
     ],
     "since": "2026-12-08T22:00:00Z",
-    "truncated": false
+    "truncated": false,
+    "source": "cache",
+    "sources": [
+      {
+        "key": "cache",
+        "label": "Plan cache"
+      },
+      {
+        "key": "querystore",
+        "label": "Query Store"
+      }
+    ],
+    "orders": [
+      {
+        "key": "cpu",
+        "label": "CPU"
+      },
+      {
+        "key": "executions",
+        "label": "Executions"
+      }
+    ]
   },
   "unavailable": null,
   "partial": []

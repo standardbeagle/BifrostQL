@@ -5,12 +5,13 @@ namespace BifrostQL.Dba.Recording;
 /// <summary>
 /// The in-process <c>api</c> source of a recording (spec 2e): BifrostQL's own generated SQL at
 /// <see cref="QueryPhase.AfterExecute"/>, registered as a DI <see cref="IQueryObserver"/>
-/// singleton by the UI host. While nothing records, it costs one volatile read.
-/// <para>Foundation stub: slice D fills the body (report Sql, Duration, RowCount, Table and Path
-/// to the sink).</para>
+/// singleton by the UI host. It reports the SQL batch, its duration, the rows it returned, the
+/// table and the GraphQL path. While nothing records, it costs one volatile read.
 /// </summary>
 public sealed class DbaRecordingObserver : IQueryObserver
 {
+    public const string Source = "api";
+
     private static readonly QueryPhase[] AfterExecuteOnly = [QueryPhase.AfterExecute];
     private readonly IDbaWorkloadSink _sink;
 
@@ -20,9 +21,15 @@ public sealed class DbaRecordingObserver : IQueryObserver
 
     public ValueTask OnQueryPhaseAsync(QueryPhase phase, QueryObserverContext context)
     {
-        if (!_sink.IsRecording)
+        if (!_sink.IsRecording || phase != QueryPhase.AfterExecute || string.IsNullOrEmpty(context.Sql))
             return ValueTask.CompletedTask;
-        // Slice D: _sink.Report(new DbaWorkloadEvent("api", context.Sql, context.Duration, ...)).
+        _sink.Report(new DbaWorkloadEvent(
+            Source,
+            context.Sql,
+            context.Duration ?? TimeSpan.Zero,
+            context.RowCount,
+            GraphQlPath: context.Path,
+            Table: context.Table?.DbName));
         return ValueTask.CompletedTask;
     }
 }

@@ -1,0 +1,405 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Net.Http;
+using System.Text;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+using BifrostQL.Dba.Contracts;
+using BifrostQL.Dba.Ddl;
+using BifrostQL.Dba.Recording;
+using BifrostQL.Dba.Session;
+using BifrostQL.MySql;
+using BifrostQL.Ngsql;
+using BifrostQL.Server;
+using BifrostQL.Sqlite;
+using BifrostQL.SqlServer;
+using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace BifrostQL.Dba.Test.Recording;
+
+/// <summary>
+/// Live recording against real engines (spec 4, slice D): marker statements run on a plain
+/// connection come back as <c>server</c> events, the pane's own (<c>bifrostui-dba</c>) queries
+/// never do, every stop path removes what the recorder put on the server, and BifrostQL's own
+/// generated SQL comes back as <c>api</c> events paired with the server's measurement. Each SQL
+/// Server fixture uses its own host tag, so one test's sweep never touches another's session.
+/// </summary>
+[Collection(RecordingCollection.Name)]
+public sealed class RecordingIntegrationTests
+{
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
+
+    private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
+        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+
+    private static string TestHostTag() => Convert.ToHexStringLower(Guid.NewGuid().ToByteArray())[..8];
+
+    /// <summary>A session whose SQL Server recorder factory carries <paramref name="hostTag"/>.</summary>
+    private static Task<DbaSession> SessionAsync(DbaTestDb db, DbaRecorderRegistry registry, string? hostTag = null, object? key = null)
+    {
+        var factory = new DbaSessionFactory(registry, e => hostTag is null || e != BifrostDbProvider.SqlServer
+            ? DbaProviders.For(e)
+            : DbaProviders.For(e) with { Recorders = new SqlServerRecorderFactory(hostTag) });
+        return factory.CreateAsync(key ?? db, db.ConnectionString, db.Engine, 60, false, CancellationToken.None);
+    }
+
+    private static DbaRecordingStartRequest Start(int sampleMs = 100) => new(0, false, true, true, sampleMs);
+
+    /// <summary>Polls until <paramref name="done"/> holds for everything read so far, or the deadline.</summary>
+    private static async Task<List<DbaCapturedStatement>> PollUntilAsync(
+        DbaRecorderRegistry registry, string id, Func<IReadOnlyList<DbaCapturedStatement>, bool> done, List<DbaAggregateDelta>? aggregates = null)
+    {
+        var all = new List<DbaCapturedStatement>();
+        long cursor = 0;
+        var until = DateTime.UtcNow + Deadline;
+        while (DateTime.UtcNow < until)
+        {
+            var poll = registry.Poll(id, cursor, 2000);
+            all.AddRange(poll.Events);
+            aggregates?.AddRange(poll.Aggregates);
+            cursor = poll.NextSeq;
+            if (done(all))
+                return all;
+            await Task.Delay(250);
+        }
+        return all;
+    }
+
+    private static async Task RunPlainAsync(DbaTestDb db, string sql)
+    {
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static string Marker(BifrostDbProvider engine, string tag, int n) => engine switch
+    {
+        BifrostDbProvider.PostgreSql => $"/* {tag}-{n} */ SELECT pg_sleep(0.6), {n}",
+        // total has no index: a full scan, which MySQL reports as examined rows with no index used.
+        BifrostDbProvider.MySql => $"/* {tag}-{n} */ SELECT id, {n} FROM orders WHERE total > 999.4",
+        _ => $"/* {tag}-{n} */ SELECT COUNT(*), {n} FROM orders WHERE status = N'open'",
+    };
+
+    [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer)]
+    [InlineData(BifrostDbProvider.PostgreSql)]
+    [InlineData(BifrostDbProvider.MySql)]
+    public async Task Marker_statements_are_captured_from_the_server_and_the_panes_own_queries_are_not(BifrostDbProvider engine)
+    {
+        SkipUnlessConfigured(engine);
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-recording");
+        await using var registry = new DbaRecorderRegistry();
+        var session = await SessionAsync(db, registry, TestHostTag());
+        var started = await registry.StartAsync(session, Start(), CancellationToken.None);
+        started.ServerCapture.Status.Should().NotBe(DbaStatus.Unavailable, started.ServerCapture.Unavailable?.Sentence);
+
+        var tag = "dba-rec-" + Guid.NewGuid().ToString("N")[..12];
+        var probeTag = "dba-probe-" + Guid.NewGuid().ToString("N")[..12];
+        for (var n = 1; n <= 3; n++)
+            await RunPlainAsync(db, Marker(engine, tag, n));
+        // The pane's own connection (application name bifrostui-dba) runs a query too.
+        await using (var own = await session.OpenAsync(CancellationToken.None))
+        await using (var cmd = session.Command(own, engine == BifrostDbProvider.PostgreSql
+                         ? $"/* {probeTag} */ SELECT pg_sleep(0.6)" : $"/* {probeTag} */ SELECT COUNT(*) FROM orders"))
+            await cmd.ExecuteScalarAsync();
+        // One more marker after the probe: once it is captured, the probe would have been too.
+        await RunPlainAsync(db, Marker(engine, tag, 4));
+
+        var events = await PollUntilAsync(registry, started.RecordingId,
+            all => Enumerable.Range(1, 4).All(n => all.Any(e => e.Source == "server" && e.Text.Contains($"{tag}-{n} ", StringComparison.Ordinal))));
+
+        for (var n = 1; n <= 4; n++)
+        {
+            var hit = events.Where(e => e.Source == "server" && e.Text.Contains($"{tag}-{n} ", StringComparison.Ordinal)).ToArray();
+            hit.Should().ContainSingle($"marker {n} is captured once (got {events.Count} events)");
+            hit[0].DurationUs.Should().BeGreaterThan(0);
+            hit[0].Database.Should().Be(db.Name);
+            hit[0].Fingerprint.Should().MatchRegex("^f:[0-9a-f]{16}$");
+        }
+        events.Should().NotContain(e => e.Text.Contains(probeTag, StringComparison.Ordinal), "DBA connections are excluded");
+        if (engine == BifrostDbProvider.PostgreSql)
+            events.Where(e => e.Text.Contains(tag, StringComparison.Ordinal)).Should().AllSatisfy(e => e.Sampled.Should().BeTrue());
+        if (engine == BifrostDbProvider.MySql)
+        {
+            var first = events.First(e => e.Text.Contains($"{tag}-1 ", StringComparison.Ordinal));
+            first.RowsExamined.Should().Be(20000, "the scan reads every order");
+            first.NoIndexUsed.Should().BeTrue();
+            first.Rows.Should().Be(20, "20 of the 20000 orders have total 999.5");
+        }
+
+        var stop = await registry.StopAsync(started.RecordingId);
+        if (engine == BifrostDbProvider.SqlServer)
+        {
+            stop.Cleanup.Should().Be(DbaCleanupOutcome.Dropped);
+            (await CountSessionsAsync(db, started.RecordingId)).Should().Be(0);
+        }
+    }
+
+    private static async Task<int> CountSessionsAsync(DbaTestDb db, string recordingId) =>
+        Convert.ToInt32(await db.ScalarAsync(
+            $"SELECT COUNT(*) FROM sys.server_event_sessions WHERE name LIKE N'bifrostui[_]rec[_]%[_]{recordingId[..8]}'"), CultureInfo.InvariantCulture);
+
+    [SkippableFact]
+    public async Task SqlServer_a_lease_without_polls_stops_the_recording_and_drops_its_session()
+    {
+        SkipUnlessConfigured(BifrostDbProvider.SqlServer);
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-rec-lease");
+        await using var registry = new DbaRecorderRegistry(new DbaRecorderRegistryOptions
+        {
+            Lease = TimeSpan.FromSeconds(2),
+            TickInterval = TimeSpan.FromMilliseconds(250),
+        });
+        var session = await SessionAsync(db, registry, TestHostTag());
+        var started = await registry.StartAsync(session, Start(), CancellationToken.None);
+        (await CountSessionsAsync(db, started.RecordingId)).Should().Be(1, "the recording created its session");
+
+        var until = DateTime.UtcNow + Deadline;
+        while (registry.List().Recordings.Single().State == DbaRecordingState.Running && DateTime.UtcNow < until)
+            await Task.Delay(250);
+
+        var poll = registry.Poll(started.RecordingId, 0, 10);
+        poll.State.Should().Be(DbaRecordingState.Stopped);
+        poll.StopReason.Should().Be(DbaStopReason.Lease);
+        (await CountSessionsAsync(db, started.RecordingId)).Should().Be(0);
+    }
+
+    [SkippableFact]
+    public async Task SqlServer_the_capability_sweep_drops_a_leaked_session_of_this_host_and_keeps_owned_ones()
+    {
+        SkipUnlessConfigured(BifrostDbProvider.SqlServer);
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-rec-sweep");
+        var host = TestHostTag();
+        var otherHost = TestHostTag();
+        var leaked = SqlServerXeSql.SessionName(host, "aaaaaaaa00000001");
+        var owned = SqlServerXeSql.SessionName(host, "bbbbbbbb00000002");
+        var otherRunning = SqlServerXeSql.SessionName(otherHost, "cccccccc00000003");
+        var otherStopped = SqlServerXeSql.SessionName(otherHost, "dddddddd00000004");
+        try
+        {
+            // A crashed bifrostui left these: sessions created and never dropped.
+            foreach (var name in new[] { leaked, owned, otherRunning, otherStopped })
+                await db.ExecuteAsync(SqlServerXeSql.CreateAndStart(name, 0, 1, 1, false, false));
+            await db.ExecuteAsync($"ALTER EVENT SESSION [{otherStopped}] ON SERVER STATE = STOP");
+
+            var factory = new SqlServerRecorderFactory(host);
+            await using var registry = new DbaRecorderRegistry();
+            var session = await SessionAsync(db, registry, host);
+            var swept = await factory.SweepAsync(session, [owned], CancellationToken.None);
+
+            var left = await NamesAsync(db, host, otherHost);
+            left.Should().BeEquivalentTo([owned, otherRunning],
+                "this host's unowned session and any stopped one are dropped; an owned one and another host's young running one stay");
+            swept.DroppedSessions.Should().Be(2);
+        }
+        finally
+        {
+            foreach (var name in new[] { leaked, owned, otherRunning, otherStopped })
+                await db.ExecuteAsync($"IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'{name}') DROP EVENT SESSION [{name}] ON SERVER");
+        }
+    }
+
+    [SkippableFact]
+    public async Task SqlServer_a_recording_left_running_by_a_registry_is_dropped_by_the_next_registrys_sweep()
+    {
+        SkipUnlessConfigured(BifrostDbProvider.SqlServer);
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-rec-crash");
+        var host = TestHostTag();
+        var first = new DbaRecorderRegistry();
+        var started = await first.StartAsync(await SessionAsync(db, first, host), Start(), CancellationToken.None);
+        (await CountSessionsAsync(db, started.RecordingId)).Should().Be(1);
+        // A crash: the process dies and nothing stops the recorder (the registry is abandoned, not disposed).
+
+        await using var second = new DbaRecorderRegistry();
+        var swept = await new SqlServerRecorderFactory(host).SweepAsync(await SessionAsync(db, second, host), second.OwnedServerSessions(), CancellationToken.None);
+        swept.DroppedSessions.Should().Be(1);
+        (await CountSessionsAsync(db, started.RecordingId)).Should().Be(0);
+        await first.DisposeAsync();
+    }
+
+    private static async Task<List<string>> NamesAsync(DbaTestDb db, params string[] hosts)
+    {
+        var names = new List<string>();
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT name FROM sys.server_event_sessions WHERE name LIKE N'bifrostui[_]rec[_]%'";
+        await using var r = await cmd.ExecuteReaderAsync();
+        while (await r.ReadAsync())
+        {
+            var name = r.GetString(0);
+            if (hosts.Any(h => SqlServerXeSql.IsHost(name, h)))
+                names.Add(name);
+        }
+        return names;
+    }
+
+    [SkippableFact]
+    public async Task Postgres_statements_deltas_count_a_fast_marker_when_pg_stat_statements_is_loaded()
+    {
+        SkipUnlessConfigured(BifrostDbProvider.PostgreSql);
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.PostgreSql, "dba-rec-pgss");
+        try { await db.ExecuteAsync("CREATE EXTENSION IF NOT EXISTS pg_stat_statements"); }
+        catch (DbException) { /* not installable here: the probe below takes the other branch */ }
+        await using var registry = new DbaRecorderRegistry();
+        var session = await SessionAsync(db, registry);
+        var started = await registry.StartAsync(session, Start(), CancellationToken.None);
+
+        var loaded = session.Capabilities.Has(DbaCapabilityFlags.PgStatStatements) && session.Capabilities.Has(DbaCapabilityFlags.PgStatStatementsPreloaded);
+        if (!loaded)
+        {
+            started.ServerCapture.Partial.Should().Contain(p => p.Code == DbaReasonCode.ExtensionMissing && p.Sentence == PostgresRecorder.NoStatementsSentence);
+            return;
+        }
+
+        var tag = "dba-fast-" + Guid.NewGuid().ToString("N")[..12];
+        for (var i = 0; i < 5; i++)
+            await RunPlainAsync(db, $"/* {tag} */ SELECT id FROM customers WHERE id = {i + 1}");
+        var aggregates = new List<DbaAggregateDelta>();
+        await PollUntilAsync(registry, started.RecordingId, _ => aggregates.Any(a => a.Text.Contains(tag, StringComparison.Ordinal)), aggregates);
+        var hit = aggregates.Where(a => a.Text.Contains(tag, StringComparison.Ordinal)).ToArray();
+        hit.Should().NotBeEmpty("pg_stat_statements counts statements sampling can miss");
+        hit.Sum(a => a.Calls).Should().Be(5);
+        aggregates.Should().NotContain(a => a.Text.Contains("pg_stat_activity", StringComparison.Ordinal), "the recorder's own reads are left out");
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MySql_full_history_turned_on_for_a_recording_is_turned_off_again_when_it_ends(bool byDispose)
+    {
+        SkipUnlessConfigured(BifrostDbProvider.MySql);
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.MySql, "dba-rec-history");
+        var original = (string?)await db.ScalarAsync(MySqlHistoryLong.ReadSql);
+        try
+        {
+            await db.ExecuteAsync(MySqlHistoryLong.OffSql);
+            var registry = new DbaRecorderRegistry();
+            var key = new object();
+            var session = await SessionAsync(db, registry, key: key);
+
+            var preview = await session.Provider.Ddl.RenderAsync(session,
+                new DbaDdlPreviewRequest("mysql-history-long-on", [], null, new DbaDdlOptions(null, null, null, null)), CancellationToken.None);
+            preview.Data!.Statements.Should().Equal(MySqlHistoryLong.OnSql);
+            preview.Data.CanApply.Should().BeTrue(preview.Data.CannotApplyReason);
+            await DbaDdlExecutor.ExecuteAsync(session, preview.Data, CancellationToken.None);
+            ((string?)await db.ScalarAsync(MySqlHistoryLong.ReadSql)).Should().Be("YES");
+
+            var started = await registry.StartAsync(session, Start(), CancellationToken.None);
+            var sweep = await session.Provider.Recorders.SweepAsync(session, registry.OwnedServerSessions(), CancellationToken.None);
+            sweep.MysqlHistoryLongLeftOn.Should().BeFalse("a live recording will turn it off");
+
+            if (byDispose)
+                await registry.DisposeAsync();
+            else
+                (await registry.StopAsync(started.RecordingId)).Cleanup.Should().Be(DbaCleanupOutcome.Dropped);
+
+            ((string?)await db.ScalarAsync(MySqlHistoryLong.ReadSql)).Should().Be("NO");
+            if (!byDispose)
+                await registry.DisposeAsync();
+        }
+        finally
+        {
+            await db.ExecuteAsync(original == "YES" ? MySqlHistoryLong.OnSql : MySqlHistoryLong.OffSql);
+        }
+    }
+
+    [SkippableFact]
+    public async Task MySql_the_sweep_reports_full_history_left_on_with_no_recording()
+    {
+        SkipUnlessConfigured(BifrostDbProvider.MySql);
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.MySql, "dba-rec-lefton");
+        var original = (string?)await db.ScalarAsync(MySqlHistoryLong.ReadSql);
+        try
+        {
+            await using var registry = new DbaRecorderRegistry();
+            var session = await SessionAsync(db, registry);
+            await db.ExecuteAsync(MySqlHistoryLong.OnSql);
+            (await session.Provider.Recorders.SweepAsync(session, [], CancellationToken.None)).MysqlHistoryLongLeftOn.Should().BeTrue();
+            await db.ExecuteAsync(MySqlHistoryLong.OffSql);
+            (await session.Provider.Recorders.SweepAsync(session, [], CancellationToken.None)).MysqlHistoryLongLeftOn.Should().BeFalse();
+        }
+        finally
+        {
+            await db.ExecuteAsync(original == "YES" ? MySqlHistoryLong.OnSql : MySqlHistoryLong.OffSql);
+        }
+    }
+
+    [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer)]
+    [InlineData(BifrostDbProvider.PostgreSql)]
+    [InlineData(BifrostDbProvider.MySql)]
+    [InlineData(BifrostDbProvider.Sqlite)]
+    public async Task BifrostQL_reads_during_a_recording_come_back_as_api_events_paired_with_the_server(BifrostDbProvider engine)
+    {
+        SkipUnlessConfigured(engine);
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-rec-api");
+        await using var registry = new DbaRecorderRegistry();
+        var session = await SessionAsync(db, registry, TestHostTag());
+        var started = await registry.StartAsync(session, Start(), CancellationToken.None);
+
+        await using var app = await GraphQlHostAsync(db, registry);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        const string query = """{"query":"query { orders(filter: { customer_id: { _eq: 7 } }) { data { id total } } }"}""";
+        using var response = await client.PostAsync("/graphql", new StringContent(query, Encoding.UTF8, "application/json"));
+        var body = await response.Content.ReadAsStringAsync();
+        response.IsSuccessStatusCode.Should().BeTrue(body);
+        body.Should().NotContain("\"errors\"");
+
+        var server = engine != BifrostDbProvider.Sqlite;
+        var events = await PollUntilAsync(registry, started.RecordingId, all =>
+            all.Any(e => e.Source == "api") && (!server || all.Any(e => e.Source == "server" && e.CorrelatedSeq is not null)));
+
+        var api = events.Where(e => e.Source == "api").ToArray();
+        api.Should().NotBeEmpty();
+        api[0].GraphQlPath.Should().Be("orders");
+        api[0].Text.Should().Contain("orders");
+        api[0].Rows.Should().BeGreaterThan(0);
+        api[0].Database.Should().NotBeNull();
+        if (server)
+        {
+            var paired = events.Where(e => e.Source == "server" && e.CorrelatedSeq is not null).ToArray();
+            paired.Should().NotBeEmpty($"a server event pairs with the api event (got {string.Join(" | ", events.Select(e => e.Source + ":" + e.Text[..Math.Min(80, e.Text.Length)]))})");
+            api.Select(e => e.Seq).Should().Contain(paired[0].CorrelatedSeq!.Value);
+        }
+    }
+
+    private static async Task<WebApplication> GraphQlHostAsync(DbaTestDb db, DbaRecorderRegistry registry)
+    {
+        DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+        DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
+        DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
+        DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Bifrost:DisableAuth"] = "true",
+            ["Bifrost:Path"] = "/graphql",
+        }).Build();
+        builder.Services.AddRouting();
+        builder.Services.AddBifrostQL(o => o
+            .BindConfiguration(config.GetSection("Bifrost"))
+            .BindConnectionString(db.ConnectionString)
+            .BindProvider(DbaCapabilities.EngineName(db.Engine)));
+        // The UI host's registration (BifrostUiWebHost): the observer feeds the registry.
+        builder.Services.AddSingleton<IDbaWorkloadSink>(registry);
+        builder.Services.AddSingleton<IQueryObserver>(sp => new DbaRecordingObserver(sp.GetRequiredService<IDbaWorkloadSink>()));
+        var app = builder.Build();
+        app.UseBifrostQL();
+        await app.StartAsync();
+        return app;
+    }
+}
+
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class RecordingCollection
+{
+    public const string Name = "dba-recording";
+}

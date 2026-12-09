@@ -1,9 +1,12 @@
+using System.Diagnostics;
 using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.QueryModel.VisualQuery;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
+using BifrostQL.Dba;
+using BifrostQL.Dba.Recording;
 using BifrostQL.UI.Web;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -67,9 +70,23 @@ namespace BifrostQL.UI.NativeBridge
             var built = VisualQueryBuilder.Build(spec, model, dialect);
 
             var factory = DbConnFactoryResolver.Create(active.ConnectionString, active.Provider);
-            var result = await RawSqlExecutor.ExecuteAsync(
-                factory, built.Sql, built.Parameters,
-                RawSqlQueryResolver.DefaultTimeoutSeconds, VisualQueryBuilder.MaxRows, ct);
+            // The Performance pane's recording sees the builder's SQL as the "builder" source.
+            var workload = _services.GetService<IDbaWorkloadSink>();
+            var started = Stopwatch.GetTimestamp();
+            RawSqlResult result;
+            try
+            {
+                result = await RawSqlExecutor.ExecuteAsync(
+                    factory, built.Sql, built.Parameters,
+                    RawSqlQueryResolver.DefaultTimeoutSeconds, VisualQueryBuilder.MaxRows, ct);
+            }
+            catch (Exception) when (workload is { IsRecording: true })
+            {
+                workload.Report(new DbaWorkloadEvent("builder", built.Sql, Stopwatch.GetElapsedTime(started), null, WorkloadReport.Failed));
+                throw;
+            }
+            if (workload is { IsRecording: true })
+                workload.Report(new DbaWorkloadEvent("builder", built.Sql, Stopwatch.GetElapsedTime(started), WorkloadReport.Rows(result)));
 
             return new
             {

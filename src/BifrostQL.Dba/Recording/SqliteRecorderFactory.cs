@@ -3,11 +3,16 @@ using BifrostQL.Dba.Session;
 
 namespace BifrostQL.Dba.Recording;
 
-// Foundation stub: every method answers DbaUnavailable.NotImplemented until slice D
-// replaces this file with the SQLite implementation (spec 4).
+/// <summary>
+/// SQLite has no server: it runs inside bifrostui, so a recording captures bifrostui's own
+/// statements (api, console, builder) and nothing else. No server recorder is ever created.
+/// </summary>
 public sealed class SqliteRecorderFactory : IDbaRecorderFactory
 {
-    public DbaSection<object> Availability(DbaSession session) => DbaSection<object>.NotImplemented(DbaFeatures.Recording);
+    public const string InProcessOnlySentence = "SQLite runs inside bifrostui, so only bifrostui's own statements are recorded.";
+
+    public DbaSection<object> Availability(DbaSession session) =>
+        DbaFlag.Missing(DbaUnavailable.NotApplicable(DbaFeatures.Recording, InProcessOnlySentence));
 
     public IDbaRecorder? Create(DbaSession session, DbaRecordingStartRequest request, string recordingId) => null;
 

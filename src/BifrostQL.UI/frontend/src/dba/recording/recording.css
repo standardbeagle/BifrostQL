@@ -1,0 +1,174 @@
+/* The Recording view (slice D). Theme tokens only (theme-tokens.test.ts). */
+
+.dba-recording__heading {
+  margin: 4px 0;
+  font-size: 13px;
+}
+
+.dba-recording__form,
+.dba-recording__saved,
+.dba-recording__results,
+.dba-recording__plan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dba-recording__fields,
+.dba-recording__filters,
+.dba-recording__actions,
+.dba-recording__save,
+.dba-recording__display {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.dba-recording__display {
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+
+.dba-recording__fields label,
+.dba-recording__filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dba-recording input[type="number"] {
+  width: 7em;
+}
+
+.dba-recording input,
+.dba-recording select {
+  padding: 2px 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+  font: inherit;
+}
+
+.dba-recording__button {
+  padding: 4px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--accent-action-fill);
+  color: var(--text-on-fill);
+  cursor: pointer;
+  font: inherit;
+}
+
+.dba-recording__button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dba-recording__button:focus-visible,
+.dba-recording input:focus-visible,
+.dba-recording select:focus-visible,
+.dba-recording__table-wrap:focus-visible,
+.dba-recording__plan h4:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.dba-recording__status,
+.dba-recording__privacy,
+.dba-recording__count,
+.dba-recording__sub {
+  color: var(--ui-muted-foreground);
+}
+
+.dba-recording__privacy,
+.dba-recording__count,
+.dba-recording__dropped {
+  margin: 0;
+}
+
+.dba-recording__dropped,
+.dba-recording__flag {
+  color: var(--status-warning-text);
+}
+
+.dba-recording__error {
+  color: var(--status-danger-text);
+}
+
+.dba-recording__table-wrap {
+  max-height: 50vh;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+
+.dba-recording__table,
+.dba-recording__heatmap {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dba-recording__table th,
+.dba-recording__table td,
+.dba-recording__heatmap th,
+.dba-recording__heatmap td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--ui-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.dba-recording__table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+}
+
+.dba-recording__text code {
+  font-family: var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dba-recording__path {
+  display: block;
+  color: var(--accent-action-text);
+}
+
+.dba-recording__heatmap caption {
+  padding: 4px;
+  text-align: left;
+  color: var(--ui-muted-foreground);
+}
+
+.dba-recording__heatmap td {
+  text-align: right;
+}
+
+.dba-recording__heatmap td[data-level="1"] { background: color-mix(in srgb, var(--accent-action-fill) 12%, transparent); }
+.dba-recording__heatmap td[data-level="2"] { background: color-mix(in srgb, var(--accent-action-fill) 22%, transparent); }
+.dba-recording__heatmap td[data-level="3"] { background: color-mix(in srgb, var(--accent-action-fill) 32%, transparent); }
+.dba-recording__heatmap td[data-level="4"] { background: color-mix(in srgb, var(--accent-action-fill) 42%, transparent); }
+
+.dba-recording__saved-list,
+.dba-recording__plan-tree,
+.dba-recording__plan-tree ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.dba-recording__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

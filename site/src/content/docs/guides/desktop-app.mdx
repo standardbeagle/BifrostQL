@@ -210,6 +210,26 @@ The tabs are being filled in. A tab that isn't ready yet says so.
 
 ### Recording
 
+**Recording** captures statements as they run. Pick the slowest-first threshold (**Slower than**), whether to cover this database or every database on the server, and which sources to include, then **Start recording**. The table fills once a second:
+
+- **bifrostui's own statements**: the SQL the editor's GraphQL reads generate (source `api`, with the GraphQL field), the SQL console (`console`) and the query builder (`builder`).
+- **Server capture**: statements from every other application on the server (`server`), with the server's duration, CPU, reads and rows where the engine reports them.
+
+When an own statement and the server's measurement of it arrive within 2 seconds of each other, with the same normalized text and the same database, they're merged into one row: the generated SQL and GraphQL field, with the server's numbers and the time bifrostui spent on it. Untick **Merge** to see both halves. The pane's own catalog and monitoring queries are left out: it connects as `bifrostui-dba` and every engine's capture filters that name out.
+
+Filter the table by text, application or minimum duration without touching the server, or switch to **Statement families** (statements grouped by normalized text, ranked by total time, with the 95th percentile) or **Latency over time** (a count of statements per time slice and duration band). **Plan** shows a statement's estimated plan. A stopped recording can be saved by name with your saved queries and opened again later. Statements are saved with the values in them, so treat a saved recording like the data it came from. A saved recording holds up to about 240 KB: a longer one keeps its newest statements and says how many.
+
+How each engine captures:
+
+| Engine | Capture | What it needs | Limits |
+|---|---|---|---|
+| SQL Server | An Extended Events session (`bifrostui_rec_…`) on `sql_batch_completed` and `rpc_completed`, into a 1 MB ring buffer | `ALTER ANY EVENT SESSION` (or `CREATE ANY EVENT SESSION` on 2022 and later); on Azure SQL Database a database-scoped session | Statements that complete while the ring buffer is full are reported as lost. |
+| PostgreSQL | Samples `pg_stat_activity` (every 200 ms by default) plus `pg_stat_statements` counts every 5 seconds | `pg_read_all_stats` to see other users' statements; `pg_stat_statements` in `shared_preload_libraries` for exact counts | Sampling misses statements shorter than the interval and marks durations it only bounds as **sampled**; `pg_stat_statements` counts them. |
+| MySQL | `performance_schema.events_statements_history` per connection, plus digest counts | `SELECT` on `performance_schema` | The per-connection history keeps 10 statements. **Enable full history** turns on `events_statements_history_long` through the same preview and confirm step as any other change; the recording turns it off again when it ends. If a crash left it on, the tab offers to turn it off. |
+| SQLite | None: an in-process engine has no server to watch | | Only bifrostui's own statements are recorded. |
+
+Nothing a recording puts on the server outlives it. Stopping drops the SQL Server session or restores the MySQL setting. A recording also stops when no view reads it for 30 seconds (the pane closed or hidden), when you switch connections, after 60 minutes, and when bifrostui closes. It holds the newest 50,000 statements (64 MB); older ones are dropped and counted. On SQL Server 2025 and Azure SQL the session also carries `MAX_DURATION = 70 MINUTES`, so the server stops it even if bifrostui is killed. A session left by a crash is dropped the next time the pane opens on that server.
+
 ### Index advisor
 
 ### Monitor

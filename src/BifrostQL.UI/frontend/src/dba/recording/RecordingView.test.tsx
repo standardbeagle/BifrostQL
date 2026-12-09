@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PaneActiveScope } from '../../PaneDeck';
+import type { DbaCapturedStatement, DbaRecordingPollResponse } from '../types';
+
+const ok = { status: 'ok', data: {}, unavailable: null, partial: [] };
+
+function ev(seq: number, over: Partial<DbaCapturedStatement> = {}): DbaCapturedStatement {
+  return {
+    seq, at: '2026-12-09T10:00:00Z', source: 'server', durationUs: 1500, text: `SELECT ${seq}`, textTruncated: false, cpuUs: null,
+    logicalReads: null, physicalReads: null, writes: null, rows: null, database: 'shop', user: null, app: null, sessionId: null,
+    fingerprint: `f:${seq}`, graphQlPath: null, error: null, sampled: null, correlatedSeq: null, rowsExamined: null, noIndexUsed: null, ...over,
+  };
+}
+
+const poll = (events: DbaCapturedStatement[], state: 'running' | 'stopped' = 'running'): DbaRecordingPollResponse => ({
+  events, aggregates: [], nextSeq: events.length ? events[events.length - 1].seq : 0, state, stopReason: state === 'stopped' ? 'lease' : null, dropped: 0, warnings: [],
+});
+
+const { bridge, store } = vi.hoisted(() => ({
+  bridge: {
+    dbaCapabilities: vi.fn(),
+    dbaRecordingList: vi.fn(),
+    dbaRecordingStart: vi.fn(),
+    dbaRecordingPoll: vi.fn(),
+    dbaRecordingStop: vi.fn(),
+    dbaDdlPreview: vi.fn(),
+    dbaDdlApply: vi.fn(),
+    dbaPlan: vi.fn(),
+  },
+  store: { list: vi.fn(), put: vi.fn(), get: vi.fn(), remove: vi.fn() },
+}));
+vi.mock('../dba-bridge', () => bridge);
+
+vi.mock('./recording-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./recording-store')>();
+  return { ...actual, recordingStore: store };
+});
+
+const { RecordingView, POLL_INTERVAL_MS } = await import('./RecordingView');
+
+function caps(engine: string, leftOn: boolean | null = null) {
+  return { engine, version: '', edition: null, features: {}, canWriteDdl: 'yes', readOnlyReason: null, recording: { serverCapture: ok, mysqlHistoryLongLeftOn: leftOn } };
+}
+
+beforeEach(() => {
+  for (const fn of Object.values(bridge)) fn.mockReset();
+  for (const fn of Object.values(store)) fn.mockReset();
+  bridge.dbaCapabilities.mockResolvedValue(caps('sqlserver'));
+  bridge.dbaRecordingList.mockResolvedValue({ recordings: [] });
+  bridge.dbaRecordingStart.mockResolvedValue({ recordingId: 'r1', serverCapture: ok, startedAt: '2026-12-09T10:00:00Z' });
+  bridge.dbaRecordingStop.mockResolvedValue({ stopped: true, cleanup: 'dropped', cleanupDetail: null });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('RecordingView', () => {
+  it('starts with the form values, shows own statements merged with the server measurement, and stops', async () => {
+    bridge.dbaRecordingPoll
+      .mockResolvedValueOnce(poll([
+        ev(1, { source: 'api', text: 'SELECT id FROM orders', graphQlPath: 'orders', correlatedSeq: 2, durationUs: 9000 }),
+        ev(2, { text: "exec sp_executesql N'SELECT id FROM orders'", correlatedSeq: 1, durationUs: 4000, logicalReads: 7 }),
+        ev(3, { text: 'UPDATE stock SET n = n - 1', app: 'billing-worker' }),
+      ]))
+      .mockResolvedValue(poll([]));
+    render(<RecordingView />);
+    await screen.findByRole('button', { name: 'Start recording' });
+    fireEvent.change(screen.getByLabelText('Slower than (ms)'), { target: { value: '25' } });
+    fireEvent.change(screen.getByLabelText('Databases'), { target: { value: 'all' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }));
+
+    await waitFor(() => expect(bridge.dbaRecordingStart).toHaveBeenCalledWith(
+      expect.objectContaining({ minDurationMs: 25, databaseScope: 'all', includeServer: true, includeOwn: true })));
+    const table = await screen.findByRole('region', { name: 'Statement table' });
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3));
+    const merged = within(table).getByText('api + server').closest('tr')!;
+    expect(merged.textContent).toContain('SELECT id FROM orders');
+    expect(merged.textContent).toContain('orders');
+    expect(merged.textContent).toContain('4.00 ms');
+    expect(merged.textContent).toContain('in bifrostui');
+    expect(within(table).getByText('billing-worker')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
+    await waitFor(() => expect(bridge.dbaRecordingStop).toHaveBeenCalledWith({ recordingId: 'r1' }));
+    await screen.findByText(/Stopped: you stopped it\. What the recording put on the server was removed\./);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not poll while its pane is hidden, and resumes when shown', async () => {
+    bridge.dbaRecordingPoll.mockResolvedValue(poll([]));
+    const { rerender } = render(<PaneActiveScope active><RecordingView /></PaneActiveScope>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start recording' }));
+    await waitFor(() => expect(bridge.dbaRecordingPoll).toHaveBeenCalledTimes(1));
+
+    vi.useFakeTimers();
+    rerender(<PaneActiveScope active={false}><RecordingView /></PaneActiveScope>);
+    await act(async () => { vi.advanceTimersByTime(POLL_INTERVAL_MS * 10); });
+    expect(bridge.dbaRecordingPoll).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/paused while the pane is hidden/)).toBeTruthy();
+
+    rerender(<PaneActiveScope active><RecordingView /></PaneActiveScope>);
+    await act(async () => { await Promise.resolve(); });
+    expect(bridge.dbaRecordingPoll).toHaveBeenCalledTimes(2);
+  });
+
+  it('picks up a recording that is already running', async () => {
+    bridge.dbaRecordingList.mockResolvedValue({ recordings: [{ recordingId: 'r9', state: 'running', startedAt: '2026-12-09T09:00:00Z', eventCount: 1 }] });
+    bridge.dbaRecordingPoll.mockResolvedValue(poll([ev(1)]));
+    render(<RecordingView />);
+    await waitFor(() => expect(bridge.dbaRecordingPoll).toHaveBeenCalledWith(expect.objectContaining({ recordingId: 'r9', afterSeq: 0 }), expect.anything()));
+    expect(await screen.findByRole('button', { name: 'Stop recording' })).toBeTruthy();
+  });
+
+  it('says why a recording stopped on its own', async () => {
+    bridge.dbaRecordingPoll.mockResolvedValue(poll([ev(1)], 'stopped'));
+    render(<RecordingView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start recording' }));
+    await screen.findByText(/nothing read it for 30 s/);
+    expect(bridge.dbaRecordingStop).not.toHaveBeenCalled();
+  });
+
+  it('offers full history on MySQL through the DDL preview, and turning it off when it was left on', async () => {
+    bridge.dbaCapabilities.mockResolvedValue(caps('mysql', true));
+    bridge.dbaDdlPreview.mockResolvedValue({
+      status: 'ok', unavailable: null, partial: [],
+      data: { previewToken: 't', action: 'mysql-history-long-restore', statements: ["UPDATE performance_schema.setup_consumers SET ENABLED = 'NO' WHERE NAME = 'events_statements_history_long'"], runsInTransaction: false, warnings: [], canApply: true, cannotApplyReason: null, estimate: { sizeBytes: null, buildClass: 'seconds' } },
+    });
+    render(<RecordingView />);
+    const note = await screen.findByRole('note', { name: 'Full statement history left on' });
+    expect(screen.getByRole('button', { name: 'Enable full history…' })).toBeTruthy();
+    expect(screen.queryByLabelText('Sample every (ms)')).toBeNull();
+    fireEvent.click(within(note).getByRole('button', { name: 'Turn it off…' }));
+    await waitFor(() => expect(bridge.dbaDdlPreview).toHaveBeenCalledWith({ action: 'mysql-history-long-restore', target: [], options: {} }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(screen.getByLabelText('Statements to run').textContent).toContain("SET ENABLED = 'NO'");
+  });
+
+  it('saves a stopped recording as a query saved object with its own kind', async () => {
+    bridge.dbaRecordingPoll.mockResolvedValueOnce(poll([ev(1), ev(2)])).mockResolvedValue(poll([]));
+    store.put.mockImplementation(async (o: unknown) => o);
+    render(<RecordingView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start recording' }));
+    await screen.findByText('SELECT 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
+    const name = await screen.findByLabelText('Save this recording as');
+    fireEvent.change(name, { target: { value: 'Lunch peak' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
+    const saved = store.put.mock.calls[0][0];
+    expect(saved).toMatchObject({ type: 'query', name: 'Lunch peak', version: 0, definition: { kind: 'bifrost.dba-recording', version: 1, totalEvents: 2 } });
+    expect(await screen.findByText('Saved 2 statements.')).toBeTruthy();
+  });
+
+  it('opens an estimated plan for a statement', async () => {
+    bridge.dbaRecordingPoll.mockResolvedValueOnce(poll([ev(1, { text: 'SELECT * FROM orders WHERE total > 5' })])).mockResolvedValue(poll([]));
+    bridge.dbaPlan.mockResolvedValue({
+      status: 'ok', unavailable: null, partial: [],
+      data: { raw: '', rawFormat: 'xml', plan: { hasCostModel: true, isActual: false, warnings: [], missingIndexes: [], root: {
+        id: '0', operator: 'Clustered Index Scan', logicalOperator: null, object: { database: null, schema: 'dbo', table: 'orders', index: null }, estimatedRows: 20,
+        actualRows: null, actualExecutions: null, estimatedSubtreeCost: 1, selfCostPct: 100, actualTimeMs: null, predicates: [], outputColumns: [], warnings: [], properties: {}, children: [],
+      } } },
+    });
+    render(<RecordingView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start recording' }));
+    const table = await screen.findByRole('region', { name: 'Statement table' });
+    fireEvent.click(await within(table).findByRole('button', { name: /^Plan for statement/ }));
+    await waitFor(() => expect(bridge.dbaPlan).toHaveBeenCalledWith({ statement: 'SELECT * FROM orders WHERE total > 5', mode: 'estimated' }, expect.anything()));
+    expect(await screen.findByText(/Clustered Index Scan on dbo\.orders, about 20 rows, 100% of the cost/)).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('Estimated plan');
+  });
+});

@@ -17,6 +17,8 @@ vi.mock('./dba-bridge', () => {
     dbaIndexHealth: track('indexHealth', { physical: notImplemented('indexHealth'), usage: notImplemented('indexUsage'), overlap: notImplemented('indexHealth'), countersSince: null, columns: [] }),
     dbaTopQueries: track('topQueries', notImplemented('topQueries')),
     dbaCapabilities: track('capabilities', { recording: { serverCapture: notImplemented('recording'), mysqlHistoryLongLeftOn: null } }),
+    // The Recording view also asks whether a recording is already running (not a data read).
+    dbaRecordingList: () => Promise.resolve({ recordings: [] }),
     dbaIndexSuggestions: track('advisor', notImplemented('advisor')),
     dbaMonitorSnapshot: track('monitor', { sampledAt: '2026-12-09T10:00:00Z', sections: { waits: notImplemented('monitor') } }),
     dbaSpace: track('space', notImplemented('space')),

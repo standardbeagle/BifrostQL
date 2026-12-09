@@ -92,7 +92,8 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
     public async Task<DbaRecordingStartResponse> StartAsync(DbaSession session, DbaRecordingStartRequest request, CancellationToken ct)
     {
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
-        var recording = new Recording(this, id, session.ConnectionKey, _clock.GetUtcNow(), request);
+        var recording = new Recording(this, id, session.ConnectionKey, _clock.GetUtcNow(), request,
+            session.Engine, DbaSessionDatabase.Of(session));
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -147,6 +148,20 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
         var recording = Find(recordingId);
         var cleanup = await StopRecordingAsync(recording, DbaStopReason.User);
         return new DbaRecordingStopResponse(true, cleanup.Outcome, cleanup.Detail);
+    }
+
+    /// <summary>
+    /// Everything a recording still holds (statements and aggregate deltas), without renewing its
+    /// lease: the advisor's workload input (<see cref="DbaWorkloadSource"/>). Only the connection
+    /// that recorded it may read it.
+    /// </summary>
+    public DbaRecordingPollResponse Snapshot(string recordingId, object connectionKey)
+    {
+        var recording = Find(recordingId);
+        if (!ReferenceEquals(recording.ConnectionKey, connectionKey))
+            throw BifrostErrorSink.LookupMiss(UnknownRecordingMessage,
+                $"dba-recording: recording {LogText.Escape(recordingId)} belongs to another connection.", nameof(DbaRecorderRegistry));
+        return recording.Snapshot();
     }
 
     public DbaRecordingListResponse List()
@@ -238,7 +253,7 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
                 continue;
             r.Add(new DbaCapturedStatement(
                 0, Iso(_clock.GetUtcNow()), statement.Source, durationUs, statement.Sql, false,
-                Rows: statement.Rows, Error: statement.Error, GraphQlPath: statement.GraphQlPath));
+                Rows: statement.Rows, Database: r.Database, Error: statement.Error, GraphQlPath: statement.GraphQlPath));
         }
     }
 
@@ -324,9 +339,14 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
 
         private readonly record struct Entry(long Seq, DbaCapturedStatement? Statement, DbaAggregateDelta? Aggregate, long Bytes);
 
-        public Recording(DbaRecorderRegistry owner, string id, object connectionKey, DateTimeOffset startedAt, DbaRecordingStartRequest request)
+        private readonly WorkloadCorrelator _correlator;
+
+        public Recording(DbaRecorderRegistry owner, string id, object connectionKey, DateTimeOffset startedAt, DbaRecordingStartRequest request,
+            BifrostQL.Core.Model.BifrostDbProvider engine, string? database)
         {
             _owner = owner;
+            _correlator = new WorkloadCorrelator(engine);
+            Database = database;
             Id = id;
             ConnectionKey = connectionKey;
             StartedAt = startedAt;
@@ -338,6 +358,9 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
         public object ConnectionKey { get; }
         public DateTimeOffset StartedAt { get; }
         public DbaRecordingStartRequest Request { get; }
+
+        /// <summary>The database the recording's connection is on: bifrostui's own statements run there.</summary>
+        public string? Database { get; }
         public IDbaRecorder? Recorder { get; set; }
         public DbaRecorderCleanup? Cleanup { get; set; }
         public DbaRecordingState State { get; private set; } = DbaRecordingState.Running;
@@ -372,8 +395,10 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
 
         public void Add(DbaCapturedStatement statement)
         {
+            // Fingerprinted over the whole text, before the cap cuts it.
+            var fingerprint = statement.Fingerprint ?? DbaFingerprint.Of(statement.Text);
             var (text, truncated) = Cap(statement.Text, _owner._options.MaxTextBytes);
-            Append(statement with { Text = text, TextTruncated = statement.TextTruncated || truncated }, null,
+            Append(statement with { Text = text, TextTruncated = statement.TextTruncated || truncated, Fingerprint = fingerprint }, null,
                 256 + (long)text.Length * 2 + (statement.GraphQlPath?.Length ?? 0) * 2L);
         }
 
@@ -399,7 +424,15 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
                 if (State != DbaRecordingState.Running)
                     return;
                 var seq = ++_nextSeq;
-                _entries.AddLast(new Entry(seq, statement is null ? null : statement with { Seq = seq }, aggregate, bytes));
+                if (statement is not null)
+                {
+                    statement = statement with { Seq = seq };
+                    var at = DateTimeOffset.TryParse(statement.At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+                        ? parsed : _owner._clock.GetUtcNow();
+                    if (_correlator.Offer(statement, at) is { } partner)
+                        statement = statement with { CorrelatedSeq = partner };
+                }
+                _entries.AddLast(new Entry(seq, statement, aggregate, bytes));
                 _bytes += bytes;
                 _total++;
                 while (_entries.Count > _owner._options.MaxEvents || (_bytes > _owner._options.MaxBytes && _entries.Count > 1))
@@ -432,6 +465,21 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
                     taken++;
                 }
                 return new DbaRecordingPollResponse(events, aggregates, next, State, StopReason, _dropped, _warnings.ToArray());
+            }
+        }
+
+        public DbaRecordingPollResponse Snapshot()
+        {
+            lock (_lock)
+            {
+                var events = new List<DbaCapturedStatement>(_entries.Count);
+                var aggregates = new List<DbaAggregateDelta>();
+                foreach (var entry in _entries)
+                {
+                    if (entry.Statement is not null) events.Add(entry.Statement);
+                    if (entry.Aggregate is not null) aggregates.Add(entry.Aggregate);
+                }
+                return new DbaRecordingPollResponse(events, aggregates, _nextSeq, State, StopReason, _dropped, _warnings.ToArray());
             }
         }
 

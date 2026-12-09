@@ -1,25 +1,552 @@
-import { dbaCapabilities } from '../dba-bridge';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { bridgeErrorText } from '../../lib/native-bridge';
+import {
+  dbaCapabilities, dbaDdlPreview, dbaPlan, dbaRecordingList, dbaRecordingPoll, dbaRecordingStart, dbaRecordingStop,
+} from '../dba-bridge';
 import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
+import { DdlPreviewDialog } from '../ddl/DdlPreviewDialog';
+import type {
+  DbaAggregateDelta, DbaCapturedStatement, DbaDdlPreviewResponse, DbaFlag, DbaPlanNode, DbaPlanResult, DbaRecordingStopResponse,
+  DbaStopReason, DbaUnavailable,
+} from '../types';
 import { useDbaRequest } from '../useDbaRequest';
+import { usePolling } from '../usePolling';
+import {
+  buildRows, filterRows, formatDuration, groupFamilies, LATENCY_BUCKETS, latencyGrid, NO_FILTER, STOP_REASON_TEXT,
+  toSavedRecording, type RecordingFilter, type RecordingRow, type SavedRecording,
+} from './recording-model';
+import { listRecordings, recordingStore, saveRecording, type SavedRecordingEntry } from './recording-store';
+import './recording.css';
+
+/** The newest rows the live table renders; the rest stay in memory for families, the heatmap and saving. */
+export const TABLE_ROW_LIMIT = 500;
+/** Events the view keeps (the host caps a recording at 50 000 too). */
+export const CLIENT_EVENT_LIMIT = 50_000;
+export const POLL_INTERVAL_MS = 1_000;
+
+type Display = 'statements' | 'families' | 'latency';
+
+interface Active {
+  recordingId: string;
+  startedAt: string;
+  serverCapture: DbaFlag | null;
+}
+
+interface Captured {
+  events: DbaCapturedStatement[];
+  aggregates: DbaAggregateDelta[];
+  nextSeq: number;
+  dropped: number;
+  warnings: DbaUnavailable[];
+  running: boolean;
+  stopReason: DbaStopReason | null;
+}
+
+const EMPTY: Captured = { events: [], aggregates: [], nextSeq: 0, dropped: 0, warnings: [], running: false, stopReason: null };
+
+const CLEANUP_TEXT: Record<DbaRecordingStopResponse['cleanup'], string> = {
+  dropped: 'What the recording put on the server was removed.',
+  'nothing-to-drop': 'Nothing was left on the server.',
+  failed: 'Removing the server session failed; it is removed the next time the pane checks this server.',
+};
 
 /**
- * Foundation placeholder for slice D (live recording). The registry already captures
- * bifrostui's own statements; until the slice lands this view only says whether the
- * server side of a recording is available on this connection.
+ * Live recording (spec 2e): a start form, the live statement table (own statements merged with
+ * the server's measurement of them), statement families, a latency heatmap, a plan per
+ * statement, and saved recordings. Polling runs only while a recording runs and the pane is
+ * showing; a hidden pane stops reading, and the host stops a recording nobody reads for 30 s.
  */
 export function RecordingView() {
-  const { data, error, loading, reload } = useDbaRequest((signal) => dbaCapabilities({}, { signal }), []);
-  const capture = data?.recording.serverCapture;
+  const caps = useDbaRequest((signal) => dbaCapabilities({}, { signal }), []);
+  const [minDurationMs, setMinDurationMs] = useState(0);
+  const [scope, setScope] = useState<'current' | 'all'>('current');
+  const [includeServer, setIncludeServer] = useState(true);
+  const [includeOwn, setIncludeOwn] = useState(true);
+  const [sampleIntervalMs, setSampleIntervalMs] = useState(200);
+
+  const [active, setActive] = useState<Active | null>(null);
+  const [captured, setCaptured] = useState<Captured>(EMPTY);
+  const [opened, setOpened] = useState<SavedRecordingEntry | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [stopNote, setStopNote] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ response: DbaDdlPreviewResponse; label: string } | null>(null);
+
+  const cursor = useRef(0);
+  const ids = { form: useId(), filter: useId(), table: useId() };
+
+  // A recording survives the view unmounting (a pane switch): pick it up again.
+  useEffect(() => {
+    const controller = new AbortController();
+    dbaRecordingList({ signal: controller.signal }).then((list) => {
+      const running = list.recordings.find((r) => r.state === 'running');
+      if (!running) return;
+      setActive((current) => current ?? { recordingId: running.recordingId, startedAt: running.startedAt, serverCapture: null });
+      setCaptured((c) => ({ ...c, running: true }));
+    }, () => { /* a failed list only means nothing is picked up */ });
+    return () => controller.abort();
+  }, []);
+
+  // Reads run one at a time (the stop's last read waits for a polling tick in flight), so the
+  // aggregates, which carry no seq, are never added twice.
+  const reading = useRef<Promise<unknown>>(Promise.resolve());
+  const tick = (signal: AbortSignal): Promise<void> => {
+    const next = reading.current.catch(() => undefined).then(() => readOnce(signal));
+    reading.current = next;
+    return next;
+  };
+
+  const readOnce = async (signal: AbortSignal) => {
+    if (!active || signal.aborted) return;
+    const poll = await dbaRecordingPoll({ recordingId: active.recordingId, afterSeq: cursor.current, max: 2000 }, { signal });
+    cursor.current = poll.nextSeq;
+    setCaptured((c) => {
+      const last = c.events.length ? c.events[c.events.length - 1].seq : 0;
+      const fresh = poll.events.filter((e) => e.seq > last);
+      const events = fresh.length ? [...c.events, ...fresh] : c.events;
+      const aggregates = poll.aggregates.length ? [...c.aggregates, ...poll.aggregates] : c.aggregates;
+      return {
+        events: events.length > CLIENT_EVENT_LIMIT ? events.slice(events.length - CLIENT_EVENT_LIMIT) : events,
+        aggregates: aggregates.length > CLIENT_EVENT_LIMIT ? aggregates.slice(aggregates.length - CLIENT_EVENT_LIMIT) : aggregates,
+        nextSeq: poll.nextSeq,
+        dropped: poll.dropped,
+        warnings: poll.warnings,
+        running: poll.state === 'running',
+        stopReason: poll.stopReason,
+      };
+    });
+  };
+
+  const polling = usePolling(tick, { intervalMs: POLL_INTERVAL_MS, enabled: active !== null && captured.running });
+
+  const start = async () => {
+    setBusy(true);
+    setActionError(null);
+    setStopNote(null);
+    setOpened(null);
+    try {
+      const started = await dbaRecordingStart({
+        minDurationMs, databaseScope: scope, includeServer, includeOwn, sampleIntervalMs,
+      });
+      cursor.current = 0;
+      setCaptured({ ...EMPTY, running: true });
+      setActive({ recordingId: started.recordingId, startedAt: started.startedAt, serverCapture: started.serverCapture });
+    } catch (err) {
+      setActionError(bridgeErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stop = async () => {
+    if (!active) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      // One last read first, so statements captured just before the stop are kept.
+      await tick(new AbortController().signal).catch(() => undefined);
+      const result = await dbaRecordingStop({ recordingId: active.recordingId });
+      setCaptured((c) => ({ ...c, running: false, stopReason: c.stopReason ?? 'user' }));
+      setStopNote(CLEANUP_TEXT[result.cleanup]);
+    } catch (err) {
+      setActionError(bridgeErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const askHistoryLong = async (action: 'mysql-history-long-on' | 'mysql-history-long-restore') => {
+    setActionError(null);
+    try {
+      const section = await dbaDdlPreview({ action, target: [], options: {} });
+      if (section.data) setPreview({ response: section.data, label: action === 'mysql-history-long-on' ? 'Turn on full history' : 'Turn off full history' });
+      else if (section.unavailable) setActionError(section.unavailable.sentence);
+    } catch (err) {
+      setActionError(bridgeErrorText(err));
+    }
+  };
+
+  const shown: { events: DbaCapturedStatement[]; aggregates: DbaAggregateDelta[]; warnings: DbaUnavailable[]; dropped: number; stopReason: DbaStopReason | null; startedAt: string | null } =
+    opened
+      ? { ...opened.recording, startedAt: opened.recording.startedAt }
+      : { ...captured, startedAt: active?.startedAt ?? null };
+
+  const engine = caps.data?.engine ?? null;
+  const capture = active?.serverCapture ?? caps.data?.recording.serverCapture ?? null;
+  const running = active !== null && captured.running;
+
   return (
-    <div className="dba-view">
-      <DbaRequestStatus loading={loading} error={error} onRetry={reload} />
-      {capture && (capture.unavailable
-        ? <DbaUnavailableCard reason={capture.unavailable} title="Server capture" />
-        : <p>Server capture is available on this connection.</p>)}
-      <DbaUnavailableCard
-        title="Recording"
-        reason={{ code: 'notImplemented', sentence: 'Recording is not available yet in this build.', remedy: null, feature: 'recording' }}
+    <div className="dba-view dba-recording">
+      <DbaRequestStatus loading={caps.loading} error={caps.error} onRetry={caps.reload} />
+      {capture?.unavailable && <DbaUnavailableCard reason={capture.unavailable} title="Server capture" />}
+      {capture && capture.partial.length > 0 && (
+        <ul className="dba-partial" aria-label="Server capture limits">
+          {capture.partial.map((p, i) => <li key={`${p.code}-${i}`}>{p.sentence}{p.remedy ? ` ${p.remedy}` : ''}</li>)}
+        </ul>
+      )}
+      {engine === 'mysql' && caps.data?.recording.mysqlHistoryLongLeftOn && !running && (
+        <section role="note" className="dba-unavailable" aria-label="Full statement history left on">
+          <p className="dba-unavailable__heading">Full statement history is still on</p>
+          <p className="dba-unavailable__sentence">
+            The events_statements_history_long consumer is on and no recording uses it. It costs memory and a little time on every statement.
+          </p>
+          <button type="button" className="dba-link-button" onClick={() => void askHistoryLong('mysql-history-long-restore')}>Turn it off…</button>
+        </section>
+      )}
+
+      <form
+        className="dba-recording__form"
+        aria-labelledby={`${ids.form}-title`}
+        onSubmit={(e) => { e.preventDefault(); if (!running && !busy) void start(); }}
+      >
+        <h4 id={`${ids.form}-title`} className="dba-recording__heading">New recording</h4>
+        <div className="dba-recording__fields">
+          <label>
+            Slower than (ms)
+            <input type="number" min={0} max={600000} value={minDurationMs} disabled={running}
+              onChange={(e) => setMinDurationMs(Math.max(0, Number(e.target.value) || 0))} />
+          </label>
+          <label>
+            Databases
+            <select value={scope} disabled={running} onChange={(e) => setScope(e.target.value as 'current' | 'all')}>
+              <option value="current">This database</option>
+              <option value="all">Every database on the server</option>
+            </select>
+          </label>
+          <label>
+            <input type="checkbox" checked={includeServer} disabled={running} onChange={(e) => setIncludeServer(e.target.checked)} />
+            Statements from other applications (server capture)
+          </label>
+          <label>
+            <input type="checkbox" checked={includeOwn} disabled={running} onChange={(e) => setIncludeOwn(e.target.checked)} />
+            bifrostui's own statements (API, SQL console, query builder)
+          </label>
+          {engine === 'postgres' && (
+            <label>
+              Sample every (ms)
+              <input type="number" min={100} max={5000} step={50} value={sampleIntervalMs} disabled={running}
+                onChange={(e) => setSampleIntervalMs(Math.min(5000, Math.max(100, Number(e.target.value) || 200)))} />
+            </label>
+          )}
+        </div>
+        <div className="dba-recording__actions">
+          {running
+            ? <button type="button" className="dba-recording__button" onClick={() => void stop()} disabled={busy}>Stop recording</button>
+            : <button type="submit" className="dba-recording__button" disabled={busy}>Start recording</button>}
+          {engine === 'mysql' && !running && (
+            <button type="button" className="dba-link-button" onClick={() => void askHistoryLong('mysql-history-long-on')}>
+              Enable full history…
+            </button>
+          )}
+          <span role="status" className="dba-recording__status">
+            {running
+              ? `Recording${polling.paused ? ' (paused while the pane is hidden)' : ''}: ${shown.events.length} statements`
+              : active && !opened
+                ? `Stopped: ${STOP_REASON_TEXT[captured.stopReason ?? 'user']}. ${stopNote ?? ''}`
+                : ''}
+          </span>
+        </div>
+        {polling.error && <p className="dba-request-error">Reading the recording failed: {polling.error}. Retrying.</p>}
+        {actionError && <p className="dba-request-error" role="alert">{actionError}</p>}
+      </form>
+
+      <p className="dba-recording__privacy">
+        Recorded statements include the values in them. A saved recording is stored on this machine with your other saved queries.
+      </p>
+
+      {shown.warnings.length > 0 && (
+        <ul className="dba-partial" aria-label="Recording warnings">
+          {shown.warnings.map((w, i) => <li key={`${w.code}-${i}`}>{w.sentence}{w.remedy ? ` ${w.remedy}` : ''}</li>)}
+        </ul>
+      )}
+      {shown.dropped > 0 && (
+        <p className="dba-recording__dropped">The {shown.dropped} oldest statements were dropped: a recording holds the newest 50,000.</p>
+      )}
+
+      <SavedRecordings
+        current={!running && captured.events.length > 0 && !opened ? { ...captured, startedAt: active?.startedAt ?? new Date().toISOString() } : null}
+        opened={opened}
+        onOpen={setOpened}
+      />
+
+      {(shown.events.length > 0 || shown.aggregates.length > 0) && (
+        <RecordingResults events={shown.events} aggregates={shown.aggregates} live={running} labelId={ids.table} />
+      )}
+
+      <DdlPreviewDialog
+        preview={preview?.response ?? null}
+        actionLabel={preview?.label ?? ''}
+        onClose={() => setPreview(null)}
+        onApplied={() => caps.reload()}
       />
     </div>
+  );
+}
+
+function SavedRecordings({ current, opened, onOpen }: {
+  current: (Omit<SavedRecording, 'kind' | 'version' | 'totalEvents'> & { events: DbaCapturedStatement[] }) | null;
+  opened: SavedRecordingEntry | null;
+  onOpen: (entry: SavedRecordingEntry | null) => void;
+}) {
+  const [name, setName] = useState('');
+  const [list, setList] = useState<SavedRecordingEntry[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const nameId = useId();
+
+  const load = async () => {
+    setError(null);
+    try { setList(await listRecordings(recordingStore)); } catch (err) { setError(bridgeErrorText(err)); }
+  };
+
+  const save = async () => {
+    if (!current || !name.trim()) return;
+    setError(null);
+    try {
+      const saved = toSavedRecording(current);
+      await saveRecording(recordingStore, name.trim(), saved);
+      setNote(saved.events.length < saved.totalEvents
+        ? `Saved the newest ${saved.events.length} of ${saved.totalEvents} statements (a saved recording holds up to 240 KB).`
+        : `Saved ${saved.events.length} statements.`);
+      setName('');
+      if (list) void load();
+    } catch (err) {
+      setError(bridgeErrorText(err));
+    }
+  };
+
+  return (
+    <section className="dba-recording__saved" aria-label="Saved recordings">
+      {current && (
+        <form className="dba-recording__save" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <label htmlFor={nameId}>Save this recording as</label>
+          <input id={nameId} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+          <button type="submit" className="dba-recording__button" disabled={!name.trim()}>Save</button>
+        </form>
+      )}
+      <div className="dba-recording__actions">
+        <button type="button" className="dba-link-button" onClick={() => void load()}>
+          {list ? 'Refresh saved recordings' : 'Show saved recordings'}
+        </button>
+        {opened && (
+          <button type="button" className="dba-link-button" onClick={() => onOpen(null)}>Close “{opened.name}”</button>
+        )}
+      </div>
+      {note && <p role="status">{note}</p>}
+      {error && <p className="dba-request-error" role="alert">{error}</p>}
+      {list && (list.length === 0
+        ? <p>No saved recordings yet.</p>
+        : (
+          <ul className="dba-recording__saved-list">
+            {list.map((entry) => (
+              <li key={entry.id}>
+                <button type="button" className="dba-link-button" aria-current={opened?.id === entry.id ? 'true' : undefined} onClick={() => onOpen(entry)}>
+                  {entry.name}
+                </button>
+                {` ${new Date(entry.recording.startedAt).toLocaleString()} · ${entry.recording.events.length} statements`}
+              </li>
+            ))}
+          </ul>
+        ))}
+    </section>
+  );
+}
+
+function RecordingResults({ events, aggregates, live, labelId }: {
+  events: DbaCapturedStatement[];
+  aggregates: DbaAggregateDelta[];
+  live: boolean;
+  labelId: string;
+}) {
+  const [display, setDisplay] = useState<Display>('statements');
+  const [filter, setFilter] = useState<RecordingFilter>(NO_FILTER);
+  const [merge, setMerge] = useState(true);
+  const [follow, setFollow] = useState(true);
+  const [planFor, setPlanFor] = useState<RecordingRow | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  const rows = useMemo(() => buildRows(events, merge), [events, merge]);
+  const filtered = useMemo(() => filterRows(rows, filter), [rows, filter]);
+  const families = useMemo(() => (display === 'families' ? groupFamilies(filtered, aggregates) : []), [display, filtered, aggregates]);
+  const grid = useMemo(() => (display === 'latency' ? latencyGrid(filtered) : null), [display, filtered]);
+  const visible = filtered.length > TABLE_ROW_LIMIT ? filtered.slice(filtered.length - TABLE_ROW_LIMIT) : filtered;
+
+  useEffect(() => {
+    if (live && follow && display === 'statements' && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [visible, live, follow, display]);
+
+  const set = <K extends keyof RecordingFilter>(key: K, value: RecordingFilter[K]) => setFilter((f) => ({ ...f, [key]: value }));
+
+  return (
+    <section className="dba-recording__results" aria-labelledby={labelId}>
+      <h4 id={labelId} className="dba-recording__heading">Captured statements</h4>
+      <div className="dba-recording__filters" role="group" aria-label="Filter statements">
+        <label>Text contains <input type="search" value={filter.text} onChange={(e) => set('text', e.target.value)} /></label>
+        <label>Application or user <input type="search" value={filter.app} onChange={(e) => set('app', e.target.value)} /></label>
+        <label>At least (ms) <input type="number" min={0} value={filter.minDurationMs} onChange={(e) => set('minDurationMs', Math.max(0, Number(e.target.value) || 0))} /></label>
+        <label><input type="checkbox" checked={filter.own} onChange={(e) => set('own', e.target.checked)} /> bifrostui's own</label>
+        <label><input type="checkbox" checked={filter.server} onChange={(e) => set('server', e.target.checked)} /> Server</label>
+        <label><input type="checkbox" checked={merge} onChange={(e) => setMerge(e.target.checked)} /> Merge own statements with the server's measurement</label>
+        {live && <label><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow new statements</label>}
+      </div>
+      <fieldset className="dba-recording__display">
+        <legend>Show</legend>
+        {([['statements', 'Statements'], ['families', 'Statement families'], ['latency', 'Latency over time']] as const).map(([value, label]) => (
+          <label key={value}>
+            <input type="radio" name={`${labelId}-display`} value={value} checked={display === value} onChange={() => setDisplay(value)} /> {label}
+          </label>
+        ))}
+      </fieldset>
+
+      {display === 'statements' && (
+        <>
+          <p className="dba-recording__count">
+            {filtered.length > visible.length ? `Showing the newest ${visible.length} of ${filtered.length} statements.` : `${filtered.length} statements.`}
+          </p>
+          <div ref={scroller} className="dba-recording__table-wrap" tabIndex={0} role="region" aria-label="Statement table">
+            <table className="dba-recording__table">
+              <thead>
+                <tr>
+                  <th scope="col">Time</th><th scope="col">Source</th><th scope="col">Duration</th><th scope="col">Rows</th>
+                  <th scope="col">Reads</th><th scope="col">Database</th><th scope="col">Application</th><th scope="col">Statement</th><th scope="col"><span className="dba-recording__sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((r) => (
+                  <tr key={r.key} data-source={r.source} data-error={r.error ? 'true' : undefined}>
+                    <td>{new Date(r.at).toLocaleTimeString()}</td>
+                    <td>{r.source}{r.sampled ? ' (sampled)' : ''}</td>
+                    <td>
+                      {formatDuration(r.durationUs)}
+                      {r.ownDurationUs !== null && <span className="dba-recording__sub"> ({formatDuration(r.ownDurationUs)} in bifrostui)</span>}
+                    </td>
+                    <td>{r.rows ?? ''}{r.rowsExamined !== null ? <span className="dba-recording__sub"> / {r.rowsExamined} read</span> : null}</td>
+                    <td>{r.logicalReads ?? ''}</td>
+                    <td>{r.database ?? ''}</td>
+                    <td>{r.app ?? r.user ?? ''}</td>
+                    <td className="dba-recording__text">
+                      {r.graphQlPath && <span className="dba-recording__path">{r.graphQlPath}</span>}
+                      <code>{r.text}</code>
+                      {r.textTruncated && <span className="dba-recording__sub"> (cut)</span>}
+                      {r.noIndexUsed && <span className="dba-recording__flag"> no index used</span>}
+                      {r.error && <span className="dba-recording__error"> {r.error}</span>}
+                    </td>
+                    <td>
+                      <button type="button" className="dba-link-button" disabled={r.textTruncated}
+                        aria-label={`Plan for statement at ${new Date(r.at).toLocaleTimeString()}`} onClick={() => setPlanFor(r)}>
+                        Plan
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {planFor && <StatementPlan row={planFor} onClose={() => setPlanFor(null)} />}
+        </>
+      )}
+
+      {display === 'families' && (
+        <div className="dba-recording__table-wrap" tabIndex={0} role="region" aria-label="Statement families">
+          <table className="dba-recording__table">
+            <thead>
+              <tr>
+                <th scope="col">Statement</th><th scope="col">Executions</th><th scope="col">Total</th><th scope="col">Average</th>
+                <th scope="col">95th percentile</th><th scope="col">Max</th><th scope="col">Reads</th><th scope="col">Errors</th><th scope="col">Sources</th>
+              </tr>
+            </thead>
+            <tbody>
+              {families.map((f) => (
+                <tr key={f.fingerprint}>
+                  <td className="dba-recording__text"><code>{f.text}</code></td>
+                  <td>{f.exactExecutions !== null && f.exactExecutions !== f.executions ? `${f.exactExecutions} (${f.executions} seen)` : f.executions}</td>
+                  <td>{formatDuration(f.totalUs)}</td>
+                  <td>{formatDuration(f.avgUs)}</td>
+                  <td>{formatDuration(f.p95Us)}</td>
+                  <td>{formatDuration(f.maxUs)}</td>
+                  <td>{f.logicalReads ?? ''}</td>
+                  <td>{f.errors || ''}</td>
+                  <td>{f.sources.join(', ')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {display === 'latency' && grid && <LatencyHeatmap grid={grid} />}
+    </section>
+  );
+}
+
+/**
+ * Statement count per time bucket (rows) and duration bucket (columns), as a table whose cell
+ * shading carries the count; the number is in every cell, so nothing depends on colour.
+ */
+function LatencyHeatmap({ grid }: { grid: ReturnType<typeof latencyGrid> }) {
+  if (grid.times.length === 0) return <p>No timed statements yet.</p>;
+  return (
+    <div className="dba-recording__table-wrap" tabIndex={0} role="region" aria-label="Latency over time">
+      <table className="dba-recording__heatmap">
+        <caption>Statements by time since the first one (rows) and duration (columns)</caption>
+        <thead>
+          <tr><th scope="col">Since start</th>{LATENCY_BUCKETS.map((b) => <th key={b.label} scope="col">{b.label}</th>)}</tr>
+        </thead>
+        <tbody>
+          {grid.times.map((t, i) => (
+            <tr key={t}>
+              <th scope="row">{t}</th>
+              {grid.counts[i].map((count, j) => (
+                <td key={LATENCY_BUCKETS[j].label} data-level={count === 0 ? 0 : Math.min(4, Math.ceil((count / Math.max(1, grid.max)) * 4))}>
+                  {count || ''}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StatementPlan({ row, onClose }: { row: RecordingRow; onClose: () => void }) {
+  const statement = row.text;
+  const plan = useDbaRequest((signal) => dbaPlan({ statement, mode: 'estimated' }, { signal }), [statement]);
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, [row]);
+  return (
+    <section className="dba-recording__plan" aria-labelledby={headingId}>
+      <h4 id={headingId} ref={heading} tabIndex={-1} className="dba-recording__heading">Estimated plan</h4>
+      <pre className="dba-ddl-preview__sql"><code>{statement}</code></pre>
+      <DbaRequestStatus loading={plan.loading} error={plan.error} onRetry={plan.reload} />
+      {plan.data && (plan.data.data
+        ? <PlanSummary result={plan.data.data} />
+        : plan.data.unavailable && <DbaUnavailableCard reason={plan.data.unavailable} title="Plan" />)}
+      <button type="button" className="dba-link-button" onClick={onClose}>Close plan</button>
+    </section>
+  );
+}
+
+function PlanSummary({ result }: { result: DbaPlanResult }) {
+  return (
+    <>
+      {result.plan.warnings.length > 0 && (
+        <ul className="dba-partial" aria-label="Plan warnings">{result.plan.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+      )}
+      <ul className="dba-recording__plan-tree" aria-label="Plan operators"><PlanNodeItem node={result.plan.root} /></ul>
+    </>
+  );
+}
+
+function PlanNodeItem({ node }: { node: DbaPlanNode }) {
+  const object = node.object?.table ? ` on ${[node.object.schema, node.object.table].filter(Boolean).join('.')}` : '';
+  const rows = node.estimatedRows !== null ? `, about ${Math.round(node.estimatedRows)} rows` : '';
+  const cost = node.selfCostPct !== null ? `, ${Math.round(node.selfCostPct)}% of the cost` : '';
+  return (
+    <li>
+      {node.operator}{object}{rows}{cost}
+      {node.children.length > 0 && <ul>{node.children.map((c) => <PlanNodeItem key={c.id} node={c} />)}</ul>}
+    </li>
   );
 }

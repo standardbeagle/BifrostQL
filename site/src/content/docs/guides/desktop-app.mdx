@@ -194,6 +194,26 @@ In headless mode there is no `window.external` to talk to, so those panes are un
 
 `--enable-http-bridge` is for automated testing. Enabling it puts a surface that runs arbitrary SQL against the active connection onto a socket, removing the assumption the bridge's design rests on. It is off by default, is refused outright in combination with `--expose` (startup exits with code `2`: loopback binding is the bridge's only safeguard, and `--expose` removes it), and logs a warning at startup. Bridge POSTs additionally require `Content-Type: application/json` and the preflight-forcing `X-Bifrost-Bridge: 1` header, so no cross-origin `no-cors` request can reach a handler. Do not enable it on a host anyone else can reach.
 
+## Performance pane
+
+The **Performance** pane is a DBA view of the connected database, on SQL Server, PostgreSQL, MySQL and SQLite. Like the SQL console, it runs over the desktop bridge and is shown only when a bridge is available. It has six tabs: Explorer, Index health, Queries, Recording, Advisor and Monitor.
+
+A view the database can't provide (a missing permission, an extension that isn't installed, a feature the engine doesn't have) shows a note saying why, and the statement that would enable it when there is one, for example `GRANT VIEW SERVER STATE TO <your login>;`. The rest of the pane keeps working. The pane never changes server configuration on its own. Every change it can make (creating, dropping or rebuilding an index, updating statistics) is shown as the exact statements first, and runs only after you confirm. On a read-only connection the statements are still shown, and the confirm button says why it can't apply them.
+
+The tabs are being filled in. A tab that isn't ready yet says so.
+
+### Explorer and space
+
+### Index health and maintenance
+
+### Queries and plans
+
+### Recording
+
+### Index advisor
+
+### Monitor
+
 ## Light and dark themes
 
 The app has a dark and a light theme. The **System / Light / Dark** switch picks one. It sits in the editor header and at the top right of the welcome, Quick Start, provider and connection screens, so the theme can be chosen before connecting:

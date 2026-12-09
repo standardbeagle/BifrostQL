@@ -194,6 +194,15 @@ filter the grid:
   [`max-query-rows`](/BifrostQL/reference/metadata-keys/) ceiling is 100 or
   lower clamps the request, and the chart then shows at most that many groups
   without the error.
+- **Date and time dimensions.** A dimension on a date or date-time column
+  charts by period, and the server does the bucketing
+  ([`groupByGrain`](/BifrostQL/guides/aggregate-queries/#grouping-by-a-date-period)),
+  so a table with thousands of distinct timestamps still draws. The chart asks
+  for the coarsest grain first and refines while the data's span allows: hours
+  within one day, days within two months, months within three years, years
+  beyond that. Each point is labelled as its period (`Apr 2025`), and clicking
+  it opens the grid filtered to the whole period. A text column holding dates
+  is bucketed on the client, within the 100-category cap.
 - **NULL dimensions.** `NULL` group keys render with the `(null)` label,
   distinct from the empty string (`""`).
 - **Empty result.** Displays `No data matches this chart.`

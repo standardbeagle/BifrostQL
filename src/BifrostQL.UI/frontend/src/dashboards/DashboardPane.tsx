@@ -26,7 +26,7 @@ const TEXT = /char|text|string|enum|clob/i;
  * The column a new chart tile groups by. The first column was the default:
  * usually the key (one bar per row) or a timestamp. A chart reads best on a
  * repeated value, so the order is: a yes/no column, a date or time (charted
- * by period, see bucketTimePoints), a text column, then any column that is
+ * by period, see runAtTimeGrain), a text column, then any column that is
  * not a key or unique. Exported for tests.
  */
 export function chartDimensionFor(table: Pick<PaneTable, "columns">): string | undefined {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from "recharts";
-import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, measureLabel, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType } from "./chart-model";
+import { buildChartAggregateQuery, chartDefinitionProblem, drillFilter, mapChartData, measureKey, measureLabel, runAtTimeGrain, type ChartData, type ChartDefinition, type ChartDrillFilter, type ChartMeasure, type ChartType, type TimeGrain } from "./chart-model";
 import { CATEGORY_TICK_FONT_PX, categoryAxisLayout, shortenLabel } from "./chart-axis";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
@@ -22,10 +22,19 @@ const palette = ["var(--accent-action)", "var(--accent-success)", "var(--accent-
  * `7`), as the grid names them. One runner for the Charts pane and a
  * dashboard's chart tile.
  */
-export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> | undefined): Promise<ChartData> {
-  const { query, variables } = buildChartAggregateQuery(definition);
-  const result = await fetcher.query<Record<string, Record<string, unknown>[]>>(query, variables);
-  const rows = result[`${definition.source.table}Aggregate`] ?? [];
+export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns">> | undefined): Promise<ChartData> {
+  const aggregate = async (grain?: TimeGrain) => {
+    const { query, variables } = buildChartAggregateQuery(definition, grain);
+    const result = await fetcher.query<Record<string, Record<string, unknown>[]>>(query, variables);
+    return result[`${definition.source.table}Aggregate`] ?? [];
+  };
+  // A date dimension is bucketed by the server, at the grain its data spans.
+  const dimension = definition.dimensions[0];
+  if (definition.chartType !== "sankey" && table?.columns?.some((column) => column.graphQlName === dimension && column.supportsDateGrain)) {
+    const { grain, rows } = await runAtTimeGrain(dimension, aggregate);
+    return mapChartData(rows, definition, undefined, grain);
+  }
+  const rows = await aggregate();
   const labels = await resolveForeignLabels(fetcher, table, definition.chartType === "sankey" ? definition.dimensions.slice(0, 2) : definition.dimensions.slice(0, 1), (column) => rows.map((row) => row[column]));
   return mapChartData(rows, definition, labels);
 }

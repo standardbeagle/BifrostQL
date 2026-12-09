@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSchema, parse, validate } from "graphql";
-import { buildChartAggregateQuery, drillFilter, mapAggregateRows, mapChartData, mapSankeyData, MAX_CHART_CATEGORIES, measureKey, measureLabel, NULL_CATEGORY_LABEL, type ChartDefinition } from "./chart-model";
+import { buildChartAggregateQuery, drillFilter, mapAggregateRows, mapChartData, mapSankeyData, MAX_CHART_CATEGORIES, measureKey, measureLabel, NULL_CATEGORY_LABEL, runAtTimeGrain, type ChartDefinition, type TimeGrain } from "./chart-model";
 import { openChart, saveChart } from "./chart-store";
 
 const definition = (chartType: ChartDefinition["chartType"] = "bar"): ChartDefinition => ({
@@ -209,5 +209,95 @@ describe("time dimensions", () => {
     const points = mapAggregateRows([{ code: "2025-01-01", _count: 1 }, { code: "A-7", _count: 1 }], timed([{ op: "count" }], "code"));
     expect(points.map((p) => p.category)).toEqual(["2025-01-01", "A-7"]);
     expect(points.every((p) => p.range === undefined)).toBe(true);
+  });
+});
+
+// A chart over a timestamp grouped by each instant, so past 100 distinct
+// instants it failed with "Too many categories" before it could bucket them.
+// A date dimension is now bucketed by the server (groupByGrain).
+describe("server time grains", () => {
+  const timed: ChartDefinition = {
+    kind: "bifrost.chart", version: 1, chartType: "line", source: { kind: "table", table: "orders" },
+    dimensions: ["placed_at"], measures: [{ op: "count" }, { op: "sum", column: "amount" }], limit: 100,
+  };
+
+  it("asks the server for the grain instead of each instant, and the query validates against the aggregate SDL", () => {
+    // Mirrors TableSchemaGenerator: groupByGrain names the table's date-column enum and the shared DateGrain enum.
+    const schema = buildSchema(`
+      type Query { ordersAggregate(limit: Int, offset: Int, groupBy: [ordersEnum!], groupByGrain: [orders_groupByGrain!]): [orders_aggregate!]! }
+      enum ordersEnum { placed_at amount }
+      enum orders_dateColumnEnum { placed_at }
+      enum DateGrain { year quarter month week day hour }
+      input orders_groupByGrain { column: orders_dateColumnEnum!, grain: DateGrain! }
+      type orders_aggregate { placed_at: String, _count: Int!, _sum: orders_aggregateFields }
+      type orders_aggregateFields { amount: Float }
+    `);
+    const { query } = buildChartAggregateQuery(timed, "month");
+    expect(query).toContain("groupByGrain: [{ column: placed_at, grain: month }]");
+    expect(query).not.toContain("groupBy:");
+    expect(query).toContain(`limit: ${MAX_CHART_CATEGORIES + 1}`);
+    expect(validate(schema, parse(query)).map((error) => error.message)).toEqual([]);
+    // Without a grain the chart still groups by the column itself.
+    expect(buildChartAggregateQuery(timed).query).toContain("groupBy: [placed_at]");
+  });
+
+  it("refuses a grain that is not one of the fixed set", () => {
+    expect(() => buildChartAggregateQuery(timed, "month){ evil" as TimeGrain)).toThrow("Invalid chart time grain");
+  });
+
+  it("labels each server bucket as its period and drills to the whole period, for date-time and date columns", () => {
+    const months = mapAggregateRows([
+      { placed_at: "2025-04-01T00:00:00", _count: 3, _sum: { amount: 30 } },
+      { placed_at: "2025-02-01T00:00:00", _count: 1, _sum: { amount: 5 } },
+      { placed_at: null, _count: 2, _sum: { amount: 1 } },
+    ], timed, undefined, "month");
+    const month = (m: number) => new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(2025, m - 1, 1)));
+    expect(months.map((p) => p.category)).toEqual([month(2), month(4), NULL_CATEGORY_LABEL]);
+    expect(months[1].values).toEqual({ count: 3, "sum:amount": 30 });
+    expect(months[1].range).toEqual(["2025-04-01T00:00:00", "2025-04-30T23:59:59.999"]);
+    const dates = mapAggregateRows([{ placed_at: "2024-01-01", _count: 1 }], timed, undefined, "year");
+    expect(dates[0]).toMatchObject({ category: "2024", range: ["2024-01-01", "2024-12-31"] });
+  });
+
+  const server = (byGrain: Partial<Record<TimeGrain, Record<string, unknown>[]>>) => {
+    const asked: TimeGrain[] = [];
+    const run = async (grain: TimeGrain) => { asked.push(grain); return byGrain[grain] ?? []; };
+    return { asked, run };
+  };
+  const at = (...values: string[]) => values.map((placed_at) => ({ placed_at, _count: 1 }));
+
+  it("keeps years when the data spans more than three years, after one query", async () => {
+    const { asked, run } = server({ year: at("2019-01-01T00:00:00", "2025-01-01T00:00:00") });
+    expect((await runAtTimeGrain("placed_at", run)).grain).toBe("year");
+    expect(asked).toEqual(["year"]);
+  });
+
+  it("charts months when the data spans more than two months", async () => {
+    const { asked, run } = server({ year: at("2024-01-01T00:00:00", "2025-01-01T00:00:00"), month: at("2024-11-01T00:00:00", "2025-03-01T00:00:00") });
+    const chosen = await runAtTimeGrain("placed_at", run);
+    expect(chosen.grain).toBe("month");
+    expect(chosen.rows).toEqual(at("2024-11-01T00:00:00", "2025-03-01T00:00:00"));
+    expect(asked).toEqual(["year", "month"]);
+  });
+
+  it("charts days within two months, and hours within one day of a date-time column", async () => {
+    const days = server({ year: at("2025-01-01T00:00:00"), month: at("2025-01-01T00:00:00"), day: at("2025-01-03T00:00:00", "2025-01-20T00:00:00") });
+    expect((await runAtTimeGrain("placed_at", days.run)).grain).toBe("day");
+    expect(days.asked).toEqual(["year", "month", "day"]);
+    const hours = server({ year: at("2025-01-01T00:00:00"), month: at("2025-01-01T00:00:00"), day: at("2025-01-03T00:00:00"), hour: at("2025-01-03T09:00:00", "2025-01-03T11:00:00") });
+    expect((await runAtTimeGrain("placed_at", hours.run)).grain).toBe("hour");
+    // A date column has no hours: one day stays a day.
+    const dateOnly = server({ year: at("2025-01-01"), month: at("2025-01-01"), day: at("2025-01-03") });
+    expect((await runAtTimeGrain("placed_at", dateOnly.run)).grain).toBe("day");
+    expect(dateOnly.asked).not.toContain("hour");
+  });
+
+  it("stays at months when the days would pass the category cap", async () => {
+    const manyDays = Array.from({ length: MAX_CHART_CATEGORIES + 1 }, (_, i) => new Date(Date.UTC(2025, 0, 1 + (i % 59))).toISOString().slice(0, 19));
+    const { asked, run } = server({ year: at("2025-01-01T00:00:00"), month: at("2025-01-01T00:00:00", "2025-02-01T00:00:00"), day: at(...manyDays) });
+    const chosen = await runAtTimeGrain("placed_at", run);
+    expect(chosen.grain).toBe("month");
+    expect(chosen.rows).toHaveLength(2);
+    expect(asked).toEqual(["year", "month", "day"]);
   });
 });

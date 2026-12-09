@@ -11,13 +11,13 @@ import { tableFilterTypeName } from './visual-filter';
  * `@bifrostql/react`'s columnLabel (a column's `label` metadata, else its
  * humanized name), the same function edit-db's grid headers use.
  */
-export const PANE_SCHEMA_QUERY = 'query PaneSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys columns { dbName graphQlName dbType scale isPrimaryKey isUnique metadata { key value } } singleJoins { fieldName sourceColumnNames destinationTable destinationColumnNames } } }';
+export const PANE_SCHEMA_QUERY = 'query PaneSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys columns { dbName graphQlName dbType scale isPrimaryKey isUnique supportsDateGrain metadata { key value } } singleJoins { fieldName sourceColumnNames destinationTable destinationColumnNames } } }';
 
-interface WireColumn { dbName?: string; graphQlName: string; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean | null; isUnique?: boolean | null; metadata?: ReadonlyArray<{ key: string; value: string }> | null }
+interface WireColumn { dbName?: string; graphQlName: string; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean | null; isUnique?: boolean | null; supportsDateGrain?: boolean | null; metadata?: ReadonlyArray<{ key: string; value: string }> | null }
 interface WireJoin { fieldName: string; sourceColumnNames: string[]; destinationTable: string; destinationColumnNames?: string[] | null }
 interface WireTable { schema?: string; dbName?: string; graphQlName: string; labelColumn?: string | null; primaryKeys?: string[] | null; columns: WireColumn[]; singleJoins?: WireJoin[] | null }
 
-export interface PaneColumn { dbName: string; graphQlName: string; label: string; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean; isUnique?: boolean }
+export interface PaneColumn { dbName: string; graphQlName: string; label: string; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean; isUnique?: boolean; /** The server can bucket it by a date grain (`<table>Aggregate(groupByGrain:)`). */ supportsDateGrain?: boolean }
 /**
  * How a foreign-key column shows its linked row: select `field { labelColumn }`
  * and print that. Only for a single-column key; a composite key keeps the raw
@@ -74,7 +74,7 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
       label: labelOf(table),
       columns: table.columns.map((column) => {
         const dbName = column.dbName ?? column.graphQlName;
-        return { dbName, graphQlName: column.graphQlName, label: columnLabel({ dbName, metadata: column.metadata }), dbType: column.dbType, scale: column.scale, isPrimaryKey: column.isPrimaryKey === true, isUnique: column.isUnique === true };
+        return { dbName, graphQlName: column.graphQlName, label: columnLabel({ dbName, metadata: column.metadata }), dbType: column.dbType, scale: column.scale, isPrimaryKey: column.isPrimaryKey === true, isUnique: column.isUnique === true, supportsDateGrain: column.supportsDateGrain === true };
       }),
       foreignLabels,
     };

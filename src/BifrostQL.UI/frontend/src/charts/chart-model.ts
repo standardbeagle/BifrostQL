@@ -80,8 +80,13 @@ function selectionFor(measure: ChartMeasure): string {
   return `_${measure.op} { ${measure.column} }`;
 }
 
-/** Builds only from previously schema-validated references. Filter values travel as variables. */
-export function buildChartAggregateQuery(definition: ChartDefinition): { query: string; variables: Record<string, unknown> } {
+/**
+ * Builds only from previously schema-validated references. Filter values travel as variables.
+ * With a `grain` (a date dimension the schema reports `supportsDateGrain` for), the server
+ * buckets the dimension into periods; the grain is one of a fixed set, never user text.
+ */
+export function buildChartAggregateQuery(definition: ChartDefinition, grain?: TimeGrain): { query: string; variables: Record<string, unknown> } {
+  if (grain !== undefined && !TIME_GRAINS.includes(grain)) throw new Error("Invalid chart time grain.");
   const parsed = parseChartDefinition(definition);
   if (!parsed) throw new Error("Invalid chart definition.");
   // A sankey is a FLOW between two categorical dimensions; every other type
@@ -103,7 +108,12 @@ export function buildChartAggregateQuery(definition: ChartDefinition): { query: 
   // server returns at most 100 groups, silently. Ask for one group past the
   // category cap so the guard at the result boundary below sees the overflow
   // (cap+1 sentinel) instead of a truncated chart.
-  const args = [`limit: ${MAX_CHART_CATEGORIES + 1}`, filter ? "filter: $filter" : "", `groupBy: [${dimensions.join(", ")}]`].filter(Boolean).join(", ");
+  // A time grain groups by the period start the server computes, not by each
+  // instant: past 100 distinct timestamps the instants never fit the cap.
+  const grouping = grain && parsed.chartType !== "sankey"
+    ? `groupByGrain: [{ column: ${dimension}, grain: ${grain} }]`
+    : `groupBy: [${dimensions.join(", ")}]`;
+  const args = [`limit: ${MAX_CHART_CATEGORIES + 1}`, filter ? "filter: $filter" : "", grouping].filter(Boolean).join(", ");
   return {
     query: `query ChartAggregate${vars ? `(${vars})` : ""} { ${parsed.source.table}Aggregate(${args}) { ${dimensions.join(" ")} ${parsed.measures.map(selectionFor).join(" ")} } }`,
     variables: filter ? { filter } : {},
@@ -143,7 +153,7 @@ function measureValue(row: Record<string, unknown>, measure: ChartMeasure): numb
 const categoryLabel = (value: unknown) => value === null || value === undefined ? NULL_CATEGORY_LABEL : String(value);
 
 /** Maps aggregate rows only; it deliberately has no page-row input or summation. */
-export function mapAggregateRows(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps): ChartPoint[] {
+export function mapAggregateRows(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps, grain?: TimeGrain): ChartPoint[] {
   const dimension = definition.dimensions[0];
   if (!dimension) return [];
   if (rows.length > MAX_CHART_CATEGORIES) throw new Error(`Too many categories (maximum ${MAX_CHART_CATEGORIES}). Refine the chart filter.`);
@@ -153,7 +163,49 @@ export function mapAggregateRows(rows: readonly Record<string, unknown>[], defin
     const label = foreignLabelOf(labels, dimension, row[dimension]);
     return label === undefined ? { category: categoryLabel(row[dimension]), values } : { category: label, key: categoryLabel(row[dimension]), values };
   });
+  if (grain) {
+    // The server already bucketed each group to its period start: label it and
+    // drill to the period it covers. Nothing is merged here.
+    const timed = points.map((point, index): ChartPoint => {
+      const parts = timeParts(rows[index][dimension]);
+      if (!parts) return point;
+      const bucket = bucketOf(parts, grain);
+      return { ...point, category: bucket.label, range: bucket.range };
+    });
+    return [...timed.filter((point) => point.range).sort((a, b) => a.range![0].localeCompare(b.range![0])), ...timed.filter((point) => !point.range)];
+  }
+  // A text column holding dates still buckets here, within the category cap.
   return bucketTimePoints(rows.map((row) => row[dimension]), points, definition.measures) ?? points;
+}
+
+/**
+ * Runs a time chart at the grain chooseTimeGrain would pick for its data
+ * (hours within one day, days within two months, months within three years,
+ * else years), asking the server for each coarser grain first: a year query
+ * is a handful of groups whatever the table holds, so the chart never sees one
+ * group per instant. Two or three queries per render; `run` executes one
+ * grain's aggregate and returns its rows. A grain past the category cap stops
+ * the descent at the grain above it.
+ */
+export async function runAtTimeGrain(dimension: string, run: (grain: TimeGrain) => Promise<Record<string, unknown>[]>): Promise<{ grain: TimeGrain; rows: Record<string, unknown>[] }> {
+  const present = (rows: Record<string, unknown>[]) => rows.map((row) => timeParts(row[dimension])).filter((item): item is TimeParts => item !== null);
+  const span = (parts: TimeParts[]) => parts.length === 0 ? 0 : Math.max(...parts.map(dayNumber)) - Math.min(...parts.map(dayNumber));
+  const years = await run("year");
+  const yearParts = present(years);
+  if (years.length > MAX_CHART_CATEGORIES || yearParts.length === 0 || span(yearParts) > 3 * 366) return { grain: "year", rows: years };
+  const months = await run("month");
+  // Month starts understate the span by under a month: past three years of
+  // month starts the data spans more, and past 62 days of them it still does.
+  if (months.length > MAX_CHART_CATEGORIES || span(present(months)) > 3 * 366) return { grain: "year", rows: years };
+  if (span(present(months)) > 62) return { grain: "month", rows: months };
+  const days = await run("day");
+  const dayParts = present(days);
+  if (days.length > MAX_CHART_CATEGORIES || chooseTimeGrain(dayParts) === "month") return { grain: "month", rows: months };
+  if (span(dayParts) < 1 && dayParts.some((parts) => parts.hasTime)) {
+    const hours = await run("hour");
+    if (hours.length <= MAX_CHART_CATEGORIES) return { grain: "hour", rows: hours };
+  }
+  return { grain: "day", rows: days };
 }
 
 /**
@@ -171,6 +223,7 @@ function timeParts(value: unknown): TimeParts | null {
 }
 
 export type TimeGrain = "hour" | "day" | "month" | "year";
+const TIME_GRAINS: readonly TimeGrain[] = ["hour", "day", "month", "year"];
 const pad = (value: number) => String(value).padStart(2, "0");
 const dayNumber = (parts: TimeParts) => Date.UTC(parts.year, parts.month - 1, parts.day) / 86_400_000;
 
@@ -297,10 +350,10 @@ export function mapSankeyData(rows: readonly Record<string, unknown>[], definiti
 }
 
 /** One entry point per chart render: the type decides the mapped shape. */
-export function mapChartData(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps): ChartData {
+export function mapChartData(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps, grain?: TimeGrain): ChartData {
   return definition.chartType === "sankey"
     ? { kind: "sankey", ...mapSankeyData(rows, definition, labels) }
-    : { kind: "cartesian", points: mapAggregateRows(rows, definition, labels) };
+    : { kind: "cartesian", points: mapAggregateRows(rows, definition, labels, grain) };
 }
 
 /** One clicked chart element, expressed as a grid column filter. */

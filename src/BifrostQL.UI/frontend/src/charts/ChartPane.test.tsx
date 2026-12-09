@@ -252,4 +252,28 @@ describe("ChartPane", () => {
     // The schema answers first, so the aggregate runs once.
     expect(query.mock.calls.filter(([text]) => String(text).includes("Aggregate"))).toHaveLength(1);
   });
+
+  // A chart over a timestamp grouped by each distinct instant: past 100 of them
+  // it said "Too many categories" before the client could bucket them by month.
+  it("charts a timestamp with more than 100 distinct instants by month, bucketed by the server", async () => {
+    const timeSchema = { _dbSchema: [{ graphQlName: "orders", columns: [{ graphQlName: "placed_at", dbType: "datetime2", supportsDateGrain: true }, { graphQlName: "amount" }] }] };
+    // 150 distinct instants through 2025: what a groupBy on the column returns (cap+1 of them).
+    const instants = Array.from({ length: 150 }, (_, i) => ({ placed_at: new Date(Date.UTC(2025, 0, 1) + i * 2 * 86_400_000 + i * 60_000).toISOString().slice(0, 19), _count: 1 }));
+    const query = vi.fn(async (text: string) => {
+      if (text.includes("PaneSchema")) return timeSchema;
+      if (text.includes("grain: year")) return { ordersAggregate: [{ placed_at: "2025-01-01T00:00:00", _count: 150 }] };
+      if (text.includes("grain: month")) return { ordersAggregate: Array.from({ length: 10 }, (_, m) => ({ placed_at: `2025-${String(m + 1).padStart(2, "0")}-01T00:00:00`, _count: 15 })) };
+      return { ordersAggregate: instants.slice(0, 101) };
+    });
+    const onDrill = vi.fn();
+    render(<ChartPane fetcher={{ query } as never} initialDefinition={{ ...initial, dimensions: ["placed_at"], chartType: "bar" }} onDrill={onDrill} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    const month = (m: number) => new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(2025, m, 1)));
+    await screen.findByText(month(0));
+    expect(screen.queryByText(/Too many categories/)).toBeNull();
+    expect(within(screen.getByRole("list", { name: "Categories" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(Array.from({ length: 10 }, (_, m) => month(m)));
+    // The chart never asked for one group per instant.
+    expect(query.mock.calls.some(([text]) => String(text).includes("groupBy:"))).toBe(false);
+    fireEvent.click(screen.getByTestId("bar"));
+    expect(onDrill).toHaveBeenCalledWith("orders", [{ column: "placed_at", operator: "_between", value: ["2025-01-01T00:00:00", "2025-01-31T23:59:59.999"] }]);
+  });
 });

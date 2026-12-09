@@ -82,6 +82,98 @@ namespace BifrostQL.Core.Schema
         public static string ValueScalar(string columnGraphQlType) =>
             columnGraphQlType is "Decimal" or "BigInt" ? "Decimal" : "Float";
 
+        /// <summary>GraphQL field selecting distinct-value counts (<c>COUNT(DISTINCT col)</c>) per column.</summary>
+        public const string CountDistinctField = "_countDistinct";
+
+        /// <summary>GraphQL type name for a table's <c>_countDistinct</c> payload: every groupable column, as <c>Int</c>.</summary>
+        public static string CountDistinctTypeName(IDbTable table) => $"{table.GraphQlName}_countDistinctFields";
+
+        /// <summary>GraphQL input type name for one <c>orderBy</c> entry of a table's aggregate.</summary>
+        public static string OrderInputTypeName(IDbTable table) => $"{table.GraphQlName}_aggregateOrder";
+
+        /// <summary>GraphQL input type name for one <c>groupByGrain</c> entry of a table's aggregate.</summary>
+        public static string GrainInputTypeName(IDbTable table) => $"{table.GraphQlName}_groupByGrain";
+
+        /// <summary>GraphQL enum of the table's columns that <c>groupByGrain</c> can bucket.</summary>
+        public static string DateColumnEnumName(IDbTable table) => $"{table.GraphQlName}_dateColumnEnum";
+
+        /// <summary>The global enum naming the measure an <c>orderBy</c> entry orders by.</summary>
+        public const string MeasureEnumName = "AggregateMeasure";
+
+        /// <summary>The global enum of an <c>orderBy</c> entry's direction.</summary>
+        public const string DirectionEnumName = "AggregateDirection";
+
+        /// <summary>
+        /// The <c>AggregateMeasure</c> values and the operation each orders by. <c>countDistinct</c>
+        /// is a distinct <c>count</c>.
+        /// </summary>
+        public static readonly IReadOnlyList<(string Name, AggregateOperationType Operation, bool Distinct)> Measures =
+            new (string, AggregateOperationType, bool)[]
+            {
+                ("count", AggregateOperationType.Count, false),
+                ("countDistinct", AggregateOperationType.Count, true),
+                ("sum", AggregateOperationType.Sum, false),
+                ("avg", AggregateOperationType.Avg, false),
+                ("min", AggregateOperationType.Min, false),
+                ("max", AggregateOperationType.Max, false),
+            };
+
+        /// <summary>The SDL of the global enums every table's aggregate <c>orderBy</c> and <c>groupByGrain</c> name.</summary>
+        public static string SharedTypeDefinitions() =>
+            $"enum {MeasureEnumName} {{ {string.Join(" ", Measures.Select(m => m.Name))} }}\n"
+            + $"enum {DirectionEnumName} {{ asc desc }}\n"
+            + QueryModel.DateGrains.EnumDefinition();
+
+        /// <summary>
+        /// Visible columns the model's dialect can bucket by a date grain, in model order —
+        /// the members of the table's <c>groupByGrain</c> column enum. Empty when the model has
+        /// no dialect or the table has no date or date-time column, in which case neither the
+        /// enum, the input, nor the <c>groupByGrain</c> argument is emitted.
+        /// </summary>
+        public static IEnumerable<ColumnDto> DateGrainColumns(IDbTable table, QueryModel.ISqlDialect? dialect) =>
+            table.Columns.Where(c => SupportsDateGrain(c, dialect));
+
+        /// <summary>
+        /// True when <c>groupByGrain</c> offers <paramref name="column"/>: it is visible and
+        /// the dialect can bucket its type. Also what <c>_dbSchema</c> reports as
+        /// <c>supportsDateGrain</c>, so a client asks for a grain only where the schema has one.
+        /// </summary>
+        public static bool SupportsDateGrain(ColumnDto column, QueryModel.ISqlDialect? dialect) =>
+            dialect is not null && IsVisible(column) && dialect.SupportsDateGrain(column.EffectiveDataType);
+
+        /// <summary>
+        /// The wire form of a date-grain group key: the period start the dialect's
+        /// <see cref="QueryModel.ISqlDialect.DateBucket"/> returned (a <see cref="DateTime"/>,
+        /// or SQLite's <c>yyyy-MM-dd HH:mm:ss</c> text), shaped for the column's own field
+        /// scalar. A <c>DateTime</c> field gets the instant, a <c>DateTimeOffset</c> field the
+        /// UTC instant the bucket was taken on, and a string-typed field (PostgreSQL temporal
+        /// types, SQL Server and MySQL <c>date</c>) ISO text: <c>2025-04-01</c> for a date-only
+        /// column, <c>2025-04-01T00:00:00</c> otherwise, so a client can tell which.
+        /// </summary>
+        public static object? DateBucketValue(object? raw, ColumnDto column, ITypeMapper typeMapper)
+        {
+            if (raw is null)
+                return null;
+            var start = raw switch
+            {
+                DateTime value => value,
+                DateTimeOffset value => value.UtcDateTime,
+                DateOnly value => value.ToDateTime(TimeOnly.MinValue),
+                string text when DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var parsed) => parsed,
+                _ => throw new InvalidOperationException(
+                    $"A date-grain group key read back as {raw.GetType().Name}, not a date."),
+            };
+            start = DateTime.SpecifyKind(start, DateTimeKind.Unspecified);
+            return typeMapper.GetGraphQlType(column.EffectiveDataType) switch
+            {
+                "DateTime" => start,
+                "DateTimeOffset" => new DateTimeOffset(start, TimeSpan.Zero),
+                _ => start.ToString(QueryModel.DateGrains.IsDateOnly(column.EffectiveDataType) ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm:ss",
+                    System.Globalization.CultureInfo.InvariantCulture),
+            };
+        }
+
         /// <summary>
         /// The wire form of one per-row <c>_agg</c> result, by the same rule as the
         /// grouped surface: COUNT is <c>Int</c> (the grouped <c>_count</c>), and

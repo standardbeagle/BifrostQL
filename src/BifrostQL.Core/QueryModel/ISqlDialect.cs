@@ -61,6 +61,24 @@ public interface ISqlDialect
     string? ListenStatement(string channel) => null;
 
     /// <summary>
+    /// True when a column of <paramref name="dataType"/> can be bucketed by
+    /// <see cref="DateBucket"/>: a date or date-time type of this engine. False by default,
+    /// so a dialect that does not implement bucketing offers no <c>groupByGrain</c> column.
+    /// </summary>
+    bool SupportsDateGrain(string dataType) => false;
+
+    /// <summary>
+    /// The expression that maps <paramref name="columnSql"/> (an already escaped column
+    /// reference of <paramref name="dataType"/>) to the first instant of its
+    /// <paramref name="grain"/> period: a quarter of 2025-05-14 10:30 is 2025-04-01 00:00,
+    /// a week starts on the ISO Monday. The value is bucketed as stored, never shifted through
+    /// the session time zone; an offset-carrying type is bucketed on its UTC instant. Null when
+    /// <see cref="SupportsDateGrain"/> is false. The grain is an enum and the column a model
+    /// column, so no client text reaches the expression.
+    /// </summary>
+    string? DateBucket(string columnSql, string dataType, DateGrain grain) => null;
+
+    /// <summary>
     /// Generates the ORDER BY, OFFSET, and LIMIT/FETCH clauses for pagination.
     /// SQL Server uses OFFSET/FETCH NEXT syntax (requires ORDER BY).
     /// PostgreSQL, MySQL, and SQLite use LIMIT/OFFSET syntax.

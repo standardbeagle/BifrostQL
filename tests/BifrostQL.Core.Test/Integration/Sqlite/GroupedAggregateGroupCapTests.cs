@@ -113,6 +113,21 @@ public sealed class GroupedAggregateGroupCapTests : IAsyncLifetime
         Ids(sentinel).Should().HaveCount(Ceiling);
     }
 
+    // Ordering by a measure is a top-N, not a way around the ceiling: the window still
+    // holds at most max-query-rows groups, and they are the highest totals.
+    [Fact]
+    public async Task OrderByMeasure_TakesTheTopGroups_WithinTheCeiling()
+    {
+        using var unbounded = await RunAsync("{ eventsAggregate(groupBy: [id], orderBy: [{ measure: sum, column: amount, direction: desc }]) { id } }");
+        Ids(unbounded).Should().Equal(40, 39, 38, 37, 36);
+
+        using var raised = await RunAsync($"{{ eventsAggregate(groupBy: [id], orderBy: [{{ measure: sum, column: amount, direction: desc }}], limit: {RowCount}) {{ id }} }}");
+        Ids(raised).Should().HaveCount(Ceiling);
+
+        using var top3 = await RunAsync("{ eventsAggregate(groupBy: [id], orderBy: [{ measure: sum, column: amount, direction: desc }], limit: 3) { id } }");
+        Ids(top3).Should().Equal(40, 39, 38);
+    }
+
     [Fact]
     public async Task OffsetPagesDeterministicallyByGroupKey()
     {

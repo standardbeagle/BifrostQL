@@ -270,7 +270,7 @@ namespace BifrostQL.Core.Resolvers
             if (!data.TryGetValue(query.KeyName, out var tableData))
                 return Array.Empty<AggregateResultRow>();
 
-            return BuildAggregateRows(grouped, tableData.index, tableData.data);
+            return BuildAggregateRows(grouped, tableData.index, tableData.data, _dbModel.TypeMapper);
         }
 
         public async ValueTask<object?> ResolveHistoryTrailAsync(
@@ -1090,7 +1090,8 @@ namespace BifrostQL.Core.Resolvers
         private static IReadOnlyList<AggregateResultRow> BuildAggregateRows(
             GroupedAggregate grouped,
             IDictionary<string, int> index,
-            IList<object?[]> rows)
+            IList<object?[]> rows,
+            ITypeMapper typeMapper)
         {
             var valuesByOp = grouped.ValueColumns
                 .GroupBy(v => v.OpGroup)
@@ -1101,33 +1102,49 @@ namespace BifrostQL.Core.Resolvers
             {
                 var groupValues = new Dictionary<string, object?>(StringComparer.Ordinal);
                 foreach (var group in grouped.GroupColumns)
-                    groupValues[group.GraphQlName] = ReadCell(index, row, group.GraphQlName);
+                {
+                    var key = ReadCell(index, row, group.GraphQlName);
+                    groupValues[group.GraphQlName] = group.Grain is null
+                        ? key
+                        : Schema.AggregateSurface.DateBucketValue(key, group.Column, typeMapper);
+                }
 
                 int? count = null;
                 if (grouped.IncludeCount && ReadCell(index, row, GroupedAggregate.CountAlias) is { } countValue)
-                {
-                    // _count is a GraphQL Int (Int32). A group exceeding Int range is
-                    // implausible but must surface as a clean execution error, not a
-                    // raw OverflowException, to match this layer's error contract.
-                    var countLong = Convert.ToInt64(countValue);
-                    if (countLong > int.MaxValue)
-                        throw new BifrostExecutionError(
-                            $"Aggregate group count {countLong} exceeds the Int range of the _count field.");
-                    count = (int)countLong;
-                }
+                    count = CountToInt(countValue, Schema.AggregateSurface.CountField);
 
                 var ops = new Dictionary<string, AggregateFields>(StringComparer.Ordinal);
                 foreach (var opGroup in valuesByOp)
                 {
                     var opValues = new Dictionary<string, object?>(StringComparer.Ordinal);
                     foreach (var value in opGroup)
-                        opValues[value.Column.GraphQlName] = ReadCell(index, row, value.SqlAlias);
+                    {
+                        var cell = ReadCell(index, row, value.SqlAlias);
+                        opValues[value.Column.GraphQlName] = value.Operation == Schema.AggregateOperationType.Count && cell is not null
+                            ? CountToInt(cell, opGroup.Key)
+                            : cell;
+                    }
                     ops[opGroup.Key] = new AggregateFields { Values = opValues };
                 }
 
                 result.Add(new AggregateResultRow { GroupValues = groupValues, Count = count, Ops = ops });
             }
             return result;
+        }
+
+        /// <summary>
+        /// A COUNT read back as the GraphQL <c>Int</c> (Int32) its field declares
+        /// (<c>_count</c>, <c>_countDistinct</c>). A count past the Int range is
+        /// implausible but must surface as a clean execution error, not a raw
+        /// <see cref="OverflowException"/>, to match this layer's error contract.
+        /// </summary>
+        private static int CountToInt(object value, string field)
+        {
+            var count = Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
+            if (count > int.MaxValue)
+                throw new BifrostExecutionError(
+                    $"Aggregate count {count} exceeds the Int range of the {field} field.");
+            return (int)count;
         }
 
         /// <summary>

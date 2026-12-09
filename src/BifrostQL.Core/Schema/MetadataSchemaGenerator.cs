@@ -97,6 +97,7 @@ public static class MetadataSchemaGenerator
         // Dialect-decided LOB semantics: true when the value may be arbitrarily large
         // (fetch on demand). Postgres text / SQLite TEXT are ordinary strings -> false.
         sb.AppendLine("\tisLargeValue: Boolean!");
+        sb.AppendLine("\t\"True when <table>Aggregate(groupByGrain:) can bucket this column by year, quarter, month, week, day or hour.\"\n\tsupportsDateGrain: Boolean!");
         sb.AppendLine("\tmaxLength: Int");
         sb.AppendLine("\tminLength: Int");
         // min/max/step are strings: bounds may be numeric ("0.01") or dates ("2020-01-01")

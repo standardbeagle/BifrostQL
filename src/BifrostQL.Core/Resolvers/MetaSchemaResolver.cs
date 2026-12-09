@@ -182,6 +182,7 @@ namespace BifrostQL.Core.Resolvers
                                     isDeletedOnColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedOn),
                                     isDeletedColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedBy),
                                     isLargeValue = _dbModel.TypeMapper.IsLargeValue(c.DataType),
+                                    supportsDateGrain = Schema.AggregateSurface.SupportsDateGrain(c, _dbModel.Dialect),
                                     maxLength = rules.MaxLength,
                                     minLength = rules.MinLength,
                                     min = effectiveMin,

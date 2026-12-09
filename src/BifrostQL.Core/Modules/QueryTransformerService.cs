@@ -727,6 +727,11 @@ public sealed class QueryTransformerService : IQueryTransformerService
                 AddFiltered(query.DbTable, g.Column.DbName);
             foreach (var v in grouped.ValueColumns)
                 AddFiltered(query.DbTable, v.Column.DbName);
+            // An orderBy measure need not be selected, but its order still reveals the
+            // column's values (top-N by SUM(salary)), so it clears the same guards.
+            foreach (var o in grouped.OrderBy)
+                if (o.Column is not null)
+                    AddFiltered(query.DbTable, o.Column.DbName);
         }
     }
 

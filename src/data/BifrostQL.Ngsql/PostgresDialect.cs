@@ -23,6 +23,28 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override string? ListenStatement(string channel) => $"LISTEN {EscapeIdentifier(channel)}";
 
     /// <inheritdoc />
+    /// <remarks>PostgreSQL: <c>date</c>, <c>timestamp</c> and <c>timestamptz</c> in any spelling.</remarks>
+    public override bool SupportsDateGrain(string dataType)
+        => StringNormalizer.NormalizeType(dataType) is "date" or "timestamp" or "timestamptz"
+            or "timestamp with time zone" or "timestamp without time zone";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <c>date_trunc</c> over a <c>timestamp</c> (whose <c>week</c> is the ISO Monday week). A
+    /// <c>timestamptz</c> is first read <c>AT TIME ZONE 'UTC'</c>, so the session's
+    /// <c>TimeZone</c> setting never moves a value into another period.
+    /// </remarks>
+    public override string? DateBucket(string columnSql, string dataType, DateGrain grain)
+    {
+        if (!SupportsDateGrain(dataType))
+            return null;
+        var value = StringNormalizer.NormalizeType(dataType) is "timestamptz" or "timestamp with time zone"
+            ? $"({columnSql} AT TIME ZONE 'UTC')"
+            : $"CAST({columnSql} AS timestamp)";
+        return $"date_trunc('{DateGrains.GraphQlName(grain)}', {value})";
+    }
+
+    /// <inheritdoc />
     public override RawSqlValidationResult ValidateReadOnlySql(string sql) => RawSqlValidator.Validate(sql);
 
     /// <inheritdoc />

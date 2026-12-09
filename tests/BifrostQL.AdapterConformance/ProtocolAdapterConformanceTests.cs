@@ -839,6 +839,38 @@ namespace BifrostQL.AdapterConformance
         }
 
         [Fact]
+        public async Task Read_UnderAProfile_FilteringOnAColumnTheProfileHides_IsNoOracle()
+        {
+            if (!AdapterSendsColumnFilters) return;
+
+            ConformanceReadRequest Probe(ClaimsPrincipal principal) => new()
+            {
+                Table = "orders",
+                Columns = new[] { "id" },
+                Filter = new Dictionary<string, object?>
+                {
+                    ["notes"] = new Dictionary<string, object?> { ["_eq"] = "internal-note" },
+                },
+                Principal = principal,
+                Endpoint = EndpointPath,
+            };
+            // Control: the base model publishes notes, so the probe matches exactly row 1.
+            (await ExecuteReadAsync(Probe(TenantPrincipal("user-a", "tenant-a"))))
+                .Should().ContainSingle("control: the probe value matches one row");
+
+            // Under the profile the filter is refused, or (a wire where an unknown attribute is
+            // undefined, as LDAP) matches nothing. A row back would confirm the hidden value.
+            IReadOnlyList<IReadOnlyDictionary<string, object?>>? rows = null;
+            var ex = await Record.ExceptionAsync(async () => rows = await ExecuteReadAsync(Probe(SanitizedProfilePrincipal("tenant-a"))));
+            if (ex is not null)
+            {
+                FlattenMessages(ex).Should().NotContain("internal-note");
+                return;
+            }
+            rows.Should().BeEmpty("a filter on a column the caller's profile hides is never an oracle for its value");
+        }
+
+        [Fact]
         public async Task Read_UnderAProfile_ATableTheProfileHides_IsRefused()
         {
             var request = new ConformanceReadRequest

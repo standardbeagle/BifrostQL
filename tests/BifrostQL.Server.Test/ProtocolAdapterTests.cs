@@ -119,16 +119,10 @@ namespace BifrostQL.Server.Test
                 GraphQlName = table.GraphQlName,
                 Path = table.GraphQlName,
             };
+            // No column projection on purpose: this adapter stands for one that skips
+            // SchemaReadVisibility, so the hidden/denied-column facts prove the seam refuses.
             foreach (var column in request.Columns)
-            {
-                // Schema shape, as every shipped adapter takes it from SchemaReadVisibility: a
-                // `visibility: hidden` column is not part of the table's published shape, so it is
-                // an unknown column here. Policy denials still go to the pipeline (invariant 10).
-                if (table.ColumnLookup.TryGetValue(column, out var dto)
-                    && dto.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
-                    throw new InvalidOperationException("Unknown column.");
                 query.ScalarColumns.Add(new GqlObjectColumn(column));
-            }
             if (request.Filter is not null)
                 query.Filter = TableFilter.FromObject(
                     request.Filter.ToDictionary(kv => kv.Key, kv => kv.Value), table);

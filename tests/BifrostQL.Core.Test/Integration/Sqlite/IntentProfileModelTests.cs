@@ -30,6 +30,7 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
     {
         "*.customers { policy-actions: read; policy-read-deny: email; tenant-filter: tenant_id; soft-delete: deleted_at }",
         "*.secrets { visibility: hidden }",
+        "*.customers.nickname { visibility: hidden }",
     };
 
     private SqliteConnection _keepAlive = null!;
@@ -42,9 +43,9 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
         await Exec(
             "DROP TABLE IF EXISTS customers; DROP TABLE IF EXISTS secrets;" +
             "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, " +
-            "tenant_id TEXT NOT NULL, deleted_at TEXT NULL);" +
-            "INSERT INTO customers VALUES (1, 'Ann', 'ann@example.test', 't1', NULL), " +
-            "(2, 'Bob', 'bob@example.test', 't2', NULL), (3, 'Cat', 'cat@example.test', 't1', '2026-01-01');" +
+            "tenant_id TEXT NOT NULL, deleted_at TEXT NULL, nickname TEXT NULL);" +
+            "INSERT INTO customers VALUES (1, 'Ann', 'ann@example.test', 't1', NULL, 'annie'), " +
+            "(2, 'Bob', 'bob@example.test', 't2', NULL, NULL), (3, 'Cat', 'cat@example.test', 't1', '2026-01-01', NULL);" +
             "CREATE TABLE secrets (id INTEGER PRIMARY KEY, note TEXT NOT NULL);" +
             "INSERT INTO secrets VALUES (1, 's3cr3t');");
         _registry = new BifrostProfileRegistry();
@@ -170,6 +171,48 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
         });
         (await act.Should().ThrowAsync<BifrostExecutionError>())
             .Which.Message.Should().Contain("not permitted by authorization policy");
+    }
+
+    // The seam itself refuses a `visibility: hidden` column a caller names, in every position, so
+    // an adapter that skips SchemaReadVisibility cannot read it or use it as a predicate oracle.
+    [Theory]
+    [InlineData("select")]
+    [InlineData("filter")]
+    [InlineData("sort")]
+    public async Task StampedRead_NamingAProfileHiddenColumn_IsRefusedAtTheSeam(string position)
+    {
+        var endpoints = Endpoints();
+        var reads = Reads(endpoints);
+
+        GqlObjectQuery Shape(IDbModel model)
+        {
+            var query = Select(model, "customers", "id", "name");
+            var table = query.DbTable;
+            switch (position)
+            {
+                case "select": query.ScalarColumns.Add(new GqlObjectColumn("nickname")); break;
+                case "filter": query.Filter = TableFilterFactory.Equals(table, "nickname", "annie"); break;
+                default: query.Sort.Add("nickname_asc"); break;
+            }
+            return query;
+        }
+
+        // Control: the base model publishes nickname, and the same shape runs.
+        var control = await reads.ExecuteAsync(new QueryIntent
+        {
+            Query = Shape(await reads.GetModelAsync(EndpointPath, Unstamped())), UserContext = Unstamped(), Endpoint = EndpointPath,
+        });
+        control.Rows.Should().NotBeEmpty();
+
+        var stamped = Stamped();
+        var act = async () => await reads.ExecuteAsync(new QueryIntent
+        {
+            Query = Shape(await reads.GetModelAsync(EndpointPath, stamped)), UserContext = stamped, Endpoint = EndpointPath,
+        });
+        var error = (await act.Should().ThrowAsync<BifrostExecutionError>()).Which;
+        error.Message.Should().Be("The query references a field that is not permitted by authorization policy.");
+        error.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        error.Message.Should().NotContain("nickname").And.NotContain("annie");
     }
 
     [Fact]

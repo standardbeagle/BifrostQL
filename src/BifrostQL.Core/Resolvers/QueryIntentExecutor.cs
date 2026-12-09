@@ -238,6 +238,15 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
                 StaleModelCode);
         }
 
+        // A `visibility: hidden` column is not part of any published shape (GraphQL types, _dbSchema,
+        // SchemaReadVisibility), so a query that names one was not built from what the caller can
+        // see. It is refused here, at the seam, so an adapter that skips the read projection cannot
+        // read, filter, sort or aggregate it; the answer is the pipeline's column-denial answer
+        // (invariant 9). Engine reads of hidden tables carry HiddenTableAccess and are exempt.
+        // Runs before the transformers, so the columns they add (tenant, soft-delete) are not checked.
+        if (intent.HiddenTableAccess is null)
+            RefuseHiddenColumns(query, intent.Endpoint);
+
         // Engine self-metrics (Prometheus slice-5): resolve the singleton when a scrape surface is
         // registered so intent (adapter) reads record their outcome + transformer duration; null
         // otherwise (no scrape surface configured) and the manager records nothing.
@@ -252,4 +261,29 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
         return await manager.ExecuteIntentAsync(query, intent.UserContext, connFactory, cancellationToken, _keyManager.Value);
     }
 
+    // Every node of the caller's tree (nested links and joins included), through the column
+    // walker the read guards use, so the two cannot disagree about what a query references.
+    private static void RefuseHiddenColumns(GqlObjectQuery node, string? endpoint)
+    {
+        void Check(IDbTable table, string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return;
+            if (!table.ColumnLookup.TryGetValue(name, out var column)
+                && !table.GraphQlLookup.TryGetValue(name, out column))
+                return;
+            if (column.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                throw BifrostErrorSink.Sanitized(
+                    PolicyFilterTransformer.ColumnReadDeniedMessage,
+                    $"Query intent on endpoint '{endpoint}' names hidden column '{table.DbName}.{column.DbName}'.",
+                    nameof(QueryIntentExecutor),
+                    BifrostExecutionError.AccessDeniedCode);
+        }
+
+        QueryTransformerService.CollectNodeColumns(node, Check, Check);
+        foreach (var link in node.Links)
+            RefuseHiddenColumns(link, endpoint);
+        foreach (var join in node.Joins)
+            RefuseHiddenColumns(join.ConnectedTable, endpoint);
+    }
 }

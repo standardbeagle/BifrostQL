@@ -234,4 +234,28 @@ public class SchemaReadVisibilityTests
         SchemaReadVisibility.IsLinkVisible(link, visible).Should().BeFalse(
             "the edge would name a column the data path refuses to return");
     }
+
+    [Theory]
+    [InlineData("member")]
+    [InlineData("admin")]
+    public void A_visibility_hidden_column_is_withheld_for_every_caller(string role)
+    {
+        // GraphQL never publishes a `visibility: hidden` column and _dbSchema omits it for admins
+        // too; every adapter reads this projection, so it must withhold the column the same way.
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            .WithTable("orders", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("id")
+                .WithColumn("total", "decimal")
+                .WithColumn("internal_note", "nvarchar", graphQlName: "internalNote")
+                .WithColumnMetadata("internal_note", MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+            .Build();
+
+        var orders = Table(SchemaReadVisibility.Project(model, Ctx("u1", role)), "orders");
+
+        orders.HasColumn("total").Should().BeTrue("control: an unhidden column is projected");
+        orders.HasColumn("internal_note").Should().BeFalse();
+        orders.HasColumn("internalNote").Should().BeFalse("either spelling");
+    }
 }

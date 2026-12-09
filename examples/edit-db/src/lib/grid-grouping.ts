@@ -26,6 +26,12 @@ export interface GroupingRow {
     value: unknown;
     count: number;
     sum: unknown;
+    /**
+     * The linked row's label when the grouped column is a foreign key the grid
+     * shows by label (foreign-labels.ts): the bucket reads "Ada Lovelace" as
+     * the cells do, not `7`. Absent for any other column or an unlabelled key.
+     */
+    label?: string;
 }
 
 /**
@@ -184,6 +190,8 @@ export function buildGridGroupingRequest(
  */
 export function compareGroupingRowsByKey(left: GroupingRow, right: GroupingRow, exactKeys = false): number {
     if (left.value === right.value) return 0;
+    // Labelled buckets order by the label they show, then by key.
+    if (left.label !== undefined && right.label !== undefined && left.label !== right.label) return left.label.localeCompare(right.label);
     if (left.value === null || left.value === undefined) return -1;
     if (right.value === null || right.value === undefined) return 1;
     if (typeof left.value === 'number' && typeof right.value === 'number') return left.value - right.value;
@@ -212,7 +220,7 @@ export function compareGroupingRows(left: GroupingRow, right: GroupingRow, sort:
  * `truncated`. The server windows buckets in key order, so a truncated count
  * sort ranks only the buckets shown; the summary says so.
  */
-export function readGroupingResult(data: Record<string, unknown> | undefined, table: Table, request: Pick<GridGroupingRequest, 'groupBy' | 'sumBy' | 'sort' | 'page'>): GroupingResult {
+export function readGroupingResult(data: Record<string, unknown> | undefined, table: Table, request: Pick<GridGroupingRequest, 'groupBy' | 'sumBy' | 'sort' | 'page'>, labels?: ReadonlyMap<string, string>): GroupingResult {
     const { groupBy, sumBy, sort, page } = request;
     const raw = data?.[`${table.name}Aggregate`];
     if (!Array.isArray(raw)) return { rows: [], truncated: false };
@@ -222,10 +230,13 @@ export function readGroupingResult(data: Record<string, unknown> | undefined, ta
     // calculate a measure from the current flat page.
     const rows = raw.slice(0, page).map((source) => {
         const record = source as Record<string, unknown>;
+        const value = record[groupBy.graphQlName];
+        const label = value === null || value === undefined ? undefined : labels?.get(String(value));
         return {
-            value: record[groupBy.graphQlName],
+            value,
             count: Number(record._count ?? 0),
             sum: sumBy ? (record._sum as Record<string, unknown> | undefined)?.[sumBy.graphQlName] : undefined,
+            ...(label === undefined ? {} : { label }),
         };
     }).sort((left, right) => compareGroupingRows(left, right, sort, exactKeys));
     return { rows, truncated };

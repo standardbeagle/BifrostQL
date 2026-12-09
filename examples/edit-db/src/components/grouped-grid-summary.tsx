@@ -78,7 +78,7 @@ export function GroupedGridSummary({ label, rows, truncated, loading, error, sum
         {truncated && <p role="note" className="mb-1 text-xs text-muted-foreground">More than {rows.length} groups match. Only the first {rows.length} by {label} are shown and ordered; narrow the filter to see the rest.</p>}
         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 gap-y-1 text-sm">
             {visible.map((row, index) => <div key={`${String(row.value)}-${index}`} className="contents">
-                <button type="button" className="text-left underline-offset-2 hover:underline" aria-expanded={expanded === row} onClick={() => setExpanded(expanded === row ? null : row)}>{row.value === null || row.value === undefined ? '(null)' : formatCellForDisplay(row.value)}</button>
+                <button type="button" className="text-left underline-offset-2 hover:underline" aria-expanded={expanded === row} title={row.label !== undefined ? `#${String(row.value)}` : undefined} onClick={() => setExpanded(expanded === row ? null : row)}>{row.label ?? (row.value === null || row.value === undefined ? '(null)' : formatCellForDisplay(row.value))}</button>
                 <span className="tabular-nums text-muted-foreground">{row.count}</span>
                 <span className="tabular-nums text-muted-foreground">{sumLabel ? (formatMeasureForDisplay(row.sum, sumColumn) ?? String(row.sum ?? '—')) : ''}</span>
             </div>)}

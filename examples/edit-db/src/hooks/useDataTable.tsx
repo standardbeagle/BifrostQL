@@ -42,6 +42,7 @@ import { isComposite, fkDestinationColumnFor, anchorJoinFor } from "../lib/fk";
 import { exportAllRows, type ExportRunner } from "../lib/export";
 import { GRID_SORT_PARAM, gridLabelSortLink, gridSortTokens, parseGridSort, serializeGridSort, type GridLabelSort } from "../lib/grid-sort";
 import { readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from "@bifrostql/react";
+import { fetchForeignLabels, gridForeignLabelLookup } from "../lib/foreign-labels";
 import { buildGridGroupingRequest, buildGridGroupMemberRequest, DEFAULT_GROUPING_SORT, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, groupingColumnFromUrl, groupingSumColumnFromUrl, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from "../lib/grid-grouping";
 
 // Re-export for existing filter component imports.
@@ -802,13 +803,25 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
             : null,
         [table, groupingColumn, groupingSumColumn, effectiveColumnFilters, filterString, groupingSort, filterError, schema.maxQueryRows],
     );
+    // A bucket of a foreign key the grid shows by label is named by that label.
+    const groupingLabelLookup = useMemo(
+        () => groupingRequest && table ? gridForeignLabelLookup(table, schema, groupingRequest.groupBy.name) : null,
+        [groupingRequest, table, schema],
+    );
     const groupingQuery = useQuery({
-        queryKey: editorKey('tableGrouping', groupingRequest?.query, groupingRequest?.variables),
-        queryFn: ({ signal }) => fetcher.query<Record<string, unknown>>(
-            groupingRequest!.query,
-            groupingRequest!.variables,
-            { signal },
-        ),
+        queryKey: editorKey('tableGrouping', groupingRequest?.query, groupingRequest ? { ...groupingRequest.variables, labelLookup: groupingLabelLookup } : null),
+        queryFn: async ({ signal }) => {
+            const data = await fetcher.query<Record<string, unknown>>(groupingRequest!.query, groupingRequest!.variables, { signal });
+            if (!groupingLabelLookup || !table) return { data, labels: undefined };
+            const buckets = data?.[`${table.name}Aggregate`];
+            const keys = Array.isArray(buckets) ? buckets.map((bucket) => (bucket as Record<string, unknown>)[groupingRequest!.groupBy.graphQlName]) : [];
+            // Labels are presentation: a lookup the server refuses leaves the keys showing.
+            const labels = await fetchForeignLabels(fetcher, groupingLabelLookup, keys, signal).catch((reason) => {
+                if (signal?.aborted) throw reason;
+                return undefined;
+            });
+            return { data, labels };
+        },
         enabled: groupingRequest !== null,
         // Do not carry old groups into a new table; a summary labelled with the
         // new schema but counted from the old one is worse than a short loading state.
@@ -1009,7 +1022,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
             ? {
                 column: groupingRequest.groupBy,
                 sumColumn: groupingRequest.sumBy,
-                ...readGroupingResult(groupingData, table, groupingRequest),
+                ...readGroupingResult(groupingData?.data, table, groupingRequest, groupingData?.labels),
                 loading: groupingLoading,
                 error: groupingError,
                 sort: groupingRequest.sort,

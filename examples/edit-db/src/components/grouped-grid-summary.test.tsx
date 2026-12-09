@@ -44,6 +44,18 @@ describe('GroupedGridSummary', () => {
         expect(screen.getByText(/"status": null/)).toBeInTheDocument();
     });
 
+    // T-02's sibling: a bucket of a foreign key read as the customer's id.
+    it("names a labelled bucket by its linked row's label, keeps the key on it, and expands by the key", async () => {
+        const query = vi.fn(async () => ({ orders: { total: 1, data: [{ status: 7 }] } }));
+        renderSummary({ query: query as GraphQLFetcher['query'] }, [{ value: 7, label: 'Ada Lovelace', count: 1, sum: undefined }]);
+
+        const bucket = screen.getByRole('button', { name: 'Ada Lovelace' });
+        expect(bucket).toHaveAttribute('title', '#7');
+        expect(screen.queryByRole('button', { name: '7' })).toBeNull();
+        fireEvent.click(bucket);
+        await waitFor(() => expect(query).toHaveBeenCalledWith(expect.any(String), { filter: { status: { _eq: 7 } } }, expect.anything()));
+    });
+
     it('pages aggregate headers by the active grid page size rather than a hard-coded group limit', () => {
         const rows = Array.from({ length: 11 }, (_, index) => ({ value: `status-${index}`, count: 1, sum: undefined }));
         renderSummary({ query: vi.fn() }, rows, 10);

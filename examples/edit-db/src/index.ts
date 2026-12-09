@@ -54,3 +54,6 @@ export { PromptDialog } from './components/prompt-dialog';
 export type { Table, Column } from './types/schema';
 export { resultCellFormatter } from './lib/format-value';
 export type { CellFormatter } from './lib/format-value';
+// Linked-row labels by key, for surfaces that hold only an FK value (pivot, charts).
+export { fetchForeignLabels, FOREIGN_LABEL_BATCH } from './lib/foreign-labels';
+export type { ForeignLabelLookup, ForeignLabelMap } from './lib/foreign-labels';

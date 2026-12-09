@@ -91,6 +91,23 @@ namespace BifrostQL.Core.Model
         public int? CharacterMaxLength { get; init; }
 
         /// <summary>
+        /// True for a SQL Server <c>varchar(max)</c>, <c>nvarchar(max)</c> or <c>varbinary(max)</c>
+        /// column. The catalog reports such a column's type as the bare <c>varchar</c> /
+        /// <c>nvarchar</c> / <c>varbinary</c> with a length of -1, which
+        /// <see cref="CharacterMaxLength"/> keeps as null (no bound), so without this flag the MAX
+        /// is lost and the column reads like a short one.
+        /// </summary>
+        public bool IsMaxLength { get; init; }
+
+        /// <summary>
+        /// The column type as it was declared, as far as the type mappers and clients need it:
+        /// <see cref="DataType"/>, with <c>(max)</c> appended for an <see cref="IsMaxLength"/>
+        /// column (<c>varbinary(max)</c>). Pass it wherever a decision depends on the column being
+        /// a MAX type, such as <see cref="ITypeMapper.IsLargeValue"/>.
+        /// </summary>
+        public string DeclaredDataType => IsMaxLength && !DataType.Contains('(') ? $"{DataType}(max)" : DataType;
+
+        /// <summary>
         /// Declared precision for exact numeric types (decimal/numeric), from
         /// INFORMATION_SCHEMA NUMERIC_PRECISION or the SQLite declared type. Null
         /// for non-numeric columns. Deliberately not captured for approximate or
@@ -170,6 +187,7 @@ namespace BifrostQL.Core.Model
                 // reports -1 for MAX types and MySQL reports lengths beyond
                 // int.MaxValue for LONGTEXT/LONGBLOB; both mean "unbounded" → null.
                 CharacterMaxLength = ReadBoundedInt(reader, "CHARACTER_MAXIMUM_LENGTH", minimum: 1),
+                IsMaxLength = ReportsMaxLength(reader),
                 NumericPrecision = IsExactNumeric((string)reader["DATA_TYPE"])
                     ? ReadBoundedInt(reader, "NUMERIC_PRECISION", minimum: 1) : null,
                 // Scale 0 is a real declaration (DECIMAL(10,0) stores whole numbers).
@@ -247,6 +265,18 @@ namespace BifrostQL.Core.Model
             if (paren >= 0)
                 normalized = normalized[..paren].TrimEnd();
             return normalized is "decimal" or "numeric" or "dec" or "money" or "smallmoney";
+        }
+
+        /// <summary>
+        /// SQL Server reports -1 as the length of a MAX type (and of xml, which takes no length).
+        /// Only the types that are declared with <c>(max)</c> count.
+        /// </summary>
+        private static bool ReportsMaxLength(IDataReader reader)
+        {
+            var ordinal = reader.GetOrdinal("CHARACTER_MAXIMUM_LENGTH");
+            if (reader.IsDBNull(ordinal) || Convert.ToInt64(reader.GetValue(ordinal)) != -1)
+                return false;
+            return StringNormalizer.NormalizeType((string)reader["DATA_TYPE"]) is "varchar" or "nvarchar" or "varbinary";
         }
 
         private static int? ReadBoundedInt(IDataReader reader, string columnName, int minimum)

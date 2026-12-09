@@ -79,6 +79,51 @@ public sealed class MetaSchemaResolverLargeValueTests
         flags["Payload"].Should().BeTrue("blob is an unambiguous LOB in every dialect");
     }
 
+    /// <summary>
+    /// SQL Server's catalog reports <c>varbinary(max)</c> as DATA_TYPE <c>varbinary</c> with
+    /// length -1, the same name a <c>varbinary(16)</c> carries. Judged on the bare name, a
+    /// VARBINARY(MAX) image column was not a large value: the grid selected it and printed its
+    /// base64 text in the cell, with no Expand into the image viewer (T-06). The projection
+    /// reads the declared type, and sends it as <c>dbType</c> so clients see the MAX too.
+    /// </summary>
+    [Fact]
+    public void SqlServerMapper_ProjectsMaxTypesAsLargeAndNamesTheMax()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("Media", t => t
+                .WithPrimaryKey("Id")
+                .WithColumn("Content", "varbinary", isMaxLength: true)
+                .WithColumn("Notes", "nvarchar", isMaxLength: true)
+                .WithColumn("Checksum", "varbinary", characterMaxLength: 16)
+                .WithColumn("Title", "nvarchar", characterMaxLength: 80))
+            .WithTypeMapper(SqlServerTypeMapper.Instance)
+            .Build();
+
+        var flags = ResolveColumnFlags(model, "Media");
+        var types = ResolveColumnTypes(model, "Media");
+
+        flags["Content"].Should().BeTrue("varbinary(max) is a LOB");
+        flags["Notes"].Should().BeTrue("nvarchar(max) is a LOB");
+        flags["Checksum"].Should().BeFalse("a varbinary(16) is a short value");
+        flags["Title"].Should().BeFalse();
+        types["Content"].Should().Be("varbinary(max)");
+        types["Notes"].Should().Be("nvarchar(max)");
+        types["Checksum"].Should().Be("varbinary");
+        types["Title"].Should().Be("nvarchar");
+    }
+
+    private static Dictionary<string, string> ResolveColumnTypes(IDbModel model, string tableName)
+    {
+        var resolver = new MetaSchemaResolver(model);
+        var result = resolver.ResolveAsync(new NullArgContext()).AsTask().GetAwaiter().GetResult();
+        var json = JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray()
+            .First(t => t.GetProperty("graphQlName").GetString() == tableName)
+            .GetProperty("columns").EnumerateArray()
+            .ToDictionary(c => c.GetProperty("graphQlName").GetString()!, c => c.GetProperty("dbType").GetString()!);
+    }
+
     /// <summary>Minimal context: the resolver only reads the graphQlName argument.</summary>
     private sealed class NullArgContext : IBifrostFieldContext
     {

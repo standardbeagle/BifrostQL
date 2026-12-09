@@ -85,7 +85,7 @@ namespace BifrostQL.Mcp
                 .Select(c => (JsonNode?)new JsonObject
                 {
                     ["name"] = c.ColumnName,
-                    ["type"] = c.DataType,
+                    ["type"] = c.DeclaredDataType,
                     ["nullable"] = c.IsNullable,
                     ["primaryKey"] = c.IsPrimaryKey,
                     ["identity"] = c.IsIdentity,

@@ -85,7 +85,7 @@ public sealed class ExportCommand : ICommand
                 {
                     name = c.ColumnName,
                     graphqlName = c.GraphQlName,
-                    type = c.DataType,
+                    type = DeclaredTypeFacts.Render(c),
                     isNullable = c.IsNullable,
                     isPrimaryKey = c.IsPrimaryKey,
                     isIdentity = c.IsIdentity,
@@ -144,7 +144,7 @@ public sealed class ExportCommand : ICommand
                 var identity = col.IsIdentity ? " IDENTITY(1,1)" : "";
                 var comma = i < columns.Count - 1 ? "," : "";
                 
-                sql.AppendLine($"    [{col.ColumnName}] {col.DataType}{identity} {nullable}{pk}{comma}");
+                sql.AppendLine($"    [{col.ColumnName}] {DeclaredTypeFacts.Render(col)}{identity} {nullable}{pk}{comma}");
             }
             
             sql.AppendLine(");");
@@ -201,7 +201,7 @@ public sealed class ExportCommand : ICommand
                 var nullable = col.IsNullable ? "Yes" : "No";
                 var pk = col.IsPrimaryKey ? "✓" : "";
                 var identity = col.IsIdentity ? "✓" : "";
-                md.AppendLine($"| {col.ColumnName} | {col.GraphQlName} | {col.DataType} | {nullable} | {pk} | {identity} |");
+                md.AppendLine($"| {col.ColumnName} | {col.GraphQlName} | {DeclaredTypeFacts.Render(col)} | {nullable} | {pk} | {identity} |");
             }
 
             md.AppendLine();

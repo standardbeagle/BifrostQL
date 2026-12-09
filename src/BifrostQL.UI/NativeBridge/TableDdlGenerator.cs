@@ -1,7 +1,6 @@
 using System.Text;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
-using BifrostQL.Core.Utils;
 
 namespace BifrostQL.UI.NativeBridge
 {
@@ -49,39 +48,9 @@ namespace BifrostQL.UI.NativeBridge
             return sb.ToString();
         }
 
-        /// <summary>
-        /// The column's declared type with its real length/precision facts: `varchar(80)`,
-        /// `decimal(18,2)`, `nvarchar(max)` (-1 length). A type whose declaration already
-        /// carries parentheses is passed through untouched.
-        /// </summary>
+        /// <summary>The column's declared type (<see cref="DeclaredTypeFacts.Render"/>), or
+        /// <c>sql_variant</c> for a column the reader could not type.</summary>
         private static string RenderType(ColumnDto column)
-        {
-            var type = column.DataType;
-            if (string.IsNullOrWhiteSpace(type))
-                return "sql_variant";
-            if (type.Contains('('))
-                return type;
-
-            if (column.CharacterMaxLength is { } length && IsLengthType(type))
-                return length < 0 ? $"{type}(max)" : $"{type}({length})";
-            if (column.NumericPrecision is { } precision && IsPrecisionType(type))
-                return column.NumericScale is { } scale && scale > 0
-                    ? $"{type}({precision},{scale})"
-                    : $"{type}({precision})";
-            return type;
-        }
-
-        private static bool IsLengthType(string type)
-        {
-            var t = StringNormalizer.NormalizeType(type);
-            return t is "char" or "nchar" or "varchar" or "nvarchar" or "binary" or "varbinary"
-                or "character" or "character varying" or "bit varying";
-        }
-
-        private static bool IsPrecisionType(string type)
-        {
-            var t = StringNormalizer.NormalizeType(type);
-            return t is "decimal" or "numeric";
-        }
+            => string.IsNullOrWhiteSpace(column.DataType) ? "sql_variant" : DeclaredTypeFacts.Render(column);
     }
 }

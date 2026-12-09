@@ -233,7 +233,7 @@ public sealed class DbModelTestFixture
 
         public TableBuilder WithColumn(string name, string dataType = "nvarchar", bool isPrimaryKey = false, bool isNullable = false, string? graphQlName = null,
             int? characterMaxLength = null, int? numericPrecision = null, int? numericScale = null, bool hasDefault = false,
-            bool isComputed = false, bool isIdentity = false)
+            bool isComputed = false, bool isIdentity = false, bool isMaxLength = false)
         {
             _columns[name] = new ColumnDto
             {
@@ -242,6 +242,7 @@ public sealed class DbModelTestFixture
                 NormalizedName = ColumnDto.NormalizeColumn(name),
                 DataType = dataType,
                 CharacterMaxLength = characterMaxLength,
+                IsMaxLength = isMaxLength,
                 NumericPrecision = numericPrecision,
                 NumericScale = numericScale,
                 IsPrimaryKey = isPrimaryKey,

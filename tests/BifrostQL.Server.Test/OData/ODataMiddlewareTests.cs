@@ -38,6 +38,7 @@ namespace BifrostQL.Server.Test.OData
             var model = Substitute.For<IDbModel>();
             model.Tables.Returns(Array.Empty<IDbTable>());
             reads.GetModelAsync(Arg.Any<string?>()).Returns(Task.FromResult(model));
+            reads.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(Task.FromResult(model));
             return reads;
         }
 
@@ -230,6 +231,8 @@ namespace BifrostQL.Server.Test.OData
         {
             var reads = Substitute.For<IQueryIntentExecutor>();
             reads.GetModelAsync(Arg.Any<string?>()).Returns<Task<IDbModel>>(_ => throw BifrostErrorSink.Sanitized(
+                QueryIntentExecutor.StaleModelMessage, "test", "test", tagged ? QueryIntentExecutor.StaleModelCode : null));
+            reads.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns<Task<IDbModel>>(_ => throw BifrostErrorSink.Sanitized(
                 QueryIntentExecutor.StaleModelMessage, "test", "test", tagged ? QueryIntentExecutor.StaleModelCode : null));
             var ctx = new DefaultHttpContext { User = ODataTestAuth.Principal() };
             ctx.Request.Method = "GET";

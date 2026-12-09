@@ -109,7 +109,7 @@ namespace BifrostQL.Core.Modules.Chat
             if (authContext is null)
                 throw new ArgumentNullException(nameof(authContext));
 
-            var model = await _reads.GetModelAsync(endpoint);
+            var model = await _reads.GetModelAsync(endpoint, authContext);
             var binding = ResolveMediaBinding(model, toolName);
             var (table, config) = RequireServableBinding(binding);
             var input = ParseInput(table, config, inputJson ?? "{}");

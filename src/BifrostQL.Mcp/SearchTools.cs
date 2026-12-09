@@ -135,8 +135,8 @@ namespace BifrostQL.Mcp
                 throw new ToolPromptException(
                     $"term must be at least {MinTermLength} characters — a shorter term would match nearly every row.");
 
-            var model = await executor.GetModelAsync(endpoint);
             var userContext = await userContextProvider(cancellationToken).ConfigureAwait(false);
+            var model = await executor.GetModelAsync(endpoint, userContext);
             // Search only sweeps tables this caller may READ: the automatic all-tables
             // sweep must not iterate — nor name in its per-table totals — a table the
             // caller cannot SELECT (protocol-adapter-security invariant 4).

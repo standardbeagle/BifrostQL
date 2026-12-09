@@ -109,7 +109,7 @@ namespace BifrostQL.Server.Test
 
             // Codec: translate the echo request into a programmatic query tree built
             // against the endpoint's cached model.
-            var model = await _executor.GetModelAsync(request.Endpoint);
+            var model = await _executor.GetModelAsync(request.Endpoint, userContext);
             var table = model.GetTableFromDbName(request.Table);
             var query = new GqlObjectQuery
             {
@@ -120,7 +120,15 @@ namespace BifrostQL.Server.Test
                 Path = table.GraphQlName,
             };
             foreach (var column in request.Columns)
+            {
+                // Schema shape, as every shipped adapter takes it from SchemaReadVisibility: a
+                // `visibility: hidden` column is not part of the table's published shape, so it is
+                // an unknown column here. Policy denials still go to the pipeline (invariant 10).
+                if (table.ColumnLookup.TryGetValue(column, out var dto)
+                    && dto.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                    throw new InvalidOperationException("Unknown column.");
                 query.ScalarColumns.Add(new GqlObjectColumn(column));
+            }
             if (request.Filter is not null)
                 query.Filter = TableFilter.FromObject(
                     request.Filter.ToDictionary(kv => kv.Key, kv => kv.Value), table);

@@ -109,7 +109,7 @@ namespace BifrostQL.Server.Test.Resp
             await connectTask;
 
             var handler = new RespConnectionHandler(
-                store, BifrostAuthContextFactory.Instance, services, options,
+                store, services.GetService<IBifrostAuthContextFactory>() ?? BifrostAuthContextFactory.Instance, services, options,
                 dataHandlers.Length > 0 ? dataHandlers : null, logger: null, connectionLimiter: null, timeProvider: timeProvider,
                 passwordHasher: passwordHasher);
             // Close the server socket when the handler returns (QUIT / protocol-error / EOF), exactly

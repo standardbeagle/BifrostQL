@@ -1,5 +1,6 @@
 using System.Text;
 using System.Security.Claims;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Model;
@@ -15,6 +16,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Xunit;
 
@@ -348,7 +350,8 @@ namespace BifrostQL.AdapterConformance
                     id INTEGER PRIMARY KEY,
                     tenant_id TEXT NOT NULL,
                     name TEXT NOT NULL,
-                    deleted_at TEXT NULL
+                    deleted_at TEXT NULL,
+                    notes TEXT NULL
                 )
                 """);
             await Exec(
@@ -359,6 +362,7 @@ namespace BifrostQL.AdapterConformance
                     (3, 'tenant-b', 'b-only', NULL),
                     (4, 'tenant-a', 'a-deleted', '2026-01-01T00:00:00Z')
                 """);
+            await Exec("UPDATE orders SET notes = 'internal-note' WHERE id = 1");
             await Exec(
                 """
                 CREATE TABLE documents (
@@ -429,9 +433,16 @@ namespace BifrostQL.AdapterConformance
                             e.DisableAuth = true;
                         });
                         o.AddQueryObservers(new IQueryObserver[] { _sqlCapture });
+                        o.AddProfile(new BifrostProfile
+                        {
+                            Name = SanitizedProfile,
+                            Modules = Array.Empty<string>(),
+                            Metadata = SanitizedProfileRules,
+                        });
                         RegisterAdapter(o);
                     });
                     ConfigureAdapterServices(services);
+                    StampProfilesFromClaim(services);
                 });
                 web.Configure(ConfigureAdapterPipeline);
             });
@@ -689,6 +700,195 @@ namespace BifrostQL.AdapterConformance
         public async Task Read_WithoutTenantIdentity_FailsClosed()
         {
             await AssertReadRejectedAsync(OrdersRequest(principal: null), "Tenant context required");
+        }
+
+        // ---- (c1) a profile's metadata binds the adapter --------------------
+        //
+        // A profile is a metadata overlay over the same database (BifrostProfile.Metadata). A host
+        // selects one for a caller by stamping it in the user context its IBifrostAuthContextFactory
+        // builds; the intent executors resolve that profile's model, so its rules bind every
+        // adapter exactly as they bind a GraphQL request naming the profile. The intent executors
+        // once ran every intent under the endpoint's BASE model whatever the stamp, so a rule that
+        // lives only in a profile (here: orders read-only with name read-denied, documents hidden)
+        // was ignored on every front door built on them.
+
+        /// <summary>The profile the fixture registers; <see cref="SanitizedProfileUser"/> runs under it.</summary>
+        protected const string SanitizedProfile = "conformance-sanitized";
+
+        /// <summary>
+        /// The user id the fixture's auth-factory decorator assigns <see cref="SanitizedProfile"/> to. Keyed
+        /// on the projected identity, not on a claim, because several wires carry only the user id and
+        /// tenant across their own login (a credential store, an identity header) and rebuild the rest.
+        /// </summary>
+        protected const string SanitizedProfileUser = "profile-user";
+
+        private static readonly string[] SanitizedProfileRules =
+        {
+            "*.orders { policy-actions: read; policy-read-deny: name }",
+            "*.orders.notes { visibility: hidden }",
+            "*.documents { visibility: hidden }",
+        };
+
+        /// <summary>A tenant principal whose user id the fixture assigns <see cref="SanitizedProfile"/> to.</summary>
+        protected static ClaimsPrincipal SanitizedProfilePrincipal(string tenantId) =>
+            TenantPrincipal(SanitizedProfileUser, tenantId);
+
+        /// <summary>
+        /// Decorates the registered <see cref="IBifrostAuthContextFactory"/> so the identity
+        /// <see cref="SanitizedProfileUser"/> gets the registry's profile stamped in its user context:
+        /// the way a host assigns a profile to a caller of a non-GraphQL front door. A derivation that
+        /// builds its handler by hand passes the host's factory (<c>Host.Services</c>), never the default.
+        /// </summary>
+        private static void StampProfilesFromClaim(IServiceCollection services)
+        {
+            var registered = services.LastOrDefault(d => d.ServiceType == typeof(IBifrostAuthContextFactory))
+                ?? throw new InvalidOperationException("The fixture registers no IBifrostAuthContextFactory to decorate.");
+            services.RemoveAll<IBifrostAuthContextFactory>();
+            services.AddSingleton<IBifrostAuthContextFactory>(sp => new ProfileStampingAuthContextFactory(
+                registered.ImplementationInstance as IBifrostAuthContextFactory
+                    ?? (IBifrostAuthContextFactory?)registered.ImplementationFactory?.Invoke(sp)
+                    ?? (IBifrostAuthContextFactory)ActivatorUtilities.CreateInstance(sp, registered.ImplementationType!),
+                sp.GetRequiredService<BifrostProfileRegistry>()));
+        }
+
+        /// <summary>
+        /// <paramref name="inner"/> with the fixture's profile assignment applied, for a derivation
+        /// that builds its handler or a second host by hand rather than resolving the host's
+        /// factory from <c>Host.Services</c>.
+        /// </summary>
+        protected IBifrostAuthContextFactory WithFixtureProfiles(IBifrostAuthContextFactory inner)
+            => new ProfileStampingAuthContextFactory(inner, Host.Services.GetRequiredService<BifrostProfileRegistry>());
+
+        private sealed class ProfileStampingAuthContextFactory : IBifrostAuthContextFactory
+        {
+            private readonly IBifrostAuthContextFactory _inner;
+            private readonly BifrostProfileRegistry _registry;
+
+            public ProfileStampingAuthContextFactory(IBifrostAuthContextFactory inner, BifrostProfileRegistry registry)
+            {
+                _inner = inner;
+                _registry = registry;
+            }
+
+            public IDictionary<string, object?> CreateUserContext(HttpContext context)
+                => Stamp(_inner.CreateUserContext(context));
+
+            public async ValueTask<IDictionary<string, object?>> CreateUserContextAsync(
+                HttpContext context, IServiceProvider? services, CancellationToken cancellationToken)
+                => Stamp(await _inner.CreateUserContextAsync(context, services, cancellationToken));
+
+            private IDictionary<string, object?> Stamp(IDictionary<string, object?> userContext)
+            {
+                if (userContext.Count > 0
+                    && string.Equals(PolicyIdentity.FromUserContext(userContext).Id, SanitizedProfileUser, StringComparison.Ordinal))
+                    userContext[BifrostProfile.UserContextKey] = _registry.Get(SanitizedProfile)
+                        ?? throw new InvalidOperationException($"The fixture registers no profile '{SanitizedProfile}'.");
+                return userContext;
+            }
+        }
+
+        [Fact]
+        public async Task Read_UnderAProfile_AColumnTheProfileDenies_IsStopped()
+        {
+            // Control: the base model publishes orders.name to this caller.
+            var control = await ExecuteReadAsync(OrdersRequest(TenantPrincipal("user-a", "tenant-a")));
+            control.Select(r => r["name"] as string).Should().Contain("a-first");
+
+            // Under the profile the read is refused, or (a wire that omits what the caller may not
+            // see, as LDAP does) the value is absent. Never the value. The refusal text is the
+            // adapter's own for a denied column, so this fact asserts the value, not the wording.
+            IReadOnlyList<IReadOnlyDictionary<string, object?>>? rows = null;
+            var ex = await Record.ExceptionAsync(async () =>
+                rows = await ExecuteReadAsync(OrdersRequest(SanitizedProfilePrincipal("tenant-a"))));
+            if (ex is not null)
+            {
+                FlattenMessages(ex).Should().NotContain("a-first").And.NotContain("a-second");
+                return;
+            }
+            rows!.Should().NotBeEmpty("the profile keeps orders readable; only name is denied");
+            rows!.Select(r => r.TryGetValue("name", out var value) ? value : null)
+                .Should().OnlyContain(value => value == null, "the profile's denied column never crosses the wire");
+        }
+
+        [Fact]
+        public async Task Read_UnderAProfile_AColumnTheProfileHides_NeverCrossesTheWire()
+        {
+            ConformanceReadRequest NotesRead(ClaimsPrincipal principal) => new()
+            {
+                Table = "orders",
+                Columns = new[] { "id", "notes" },
+                Principal = principal,
+                Endpoint = EndpointPath,
+            };
+            // Control: the base model publishes orders.notes, and row 1 carries a value.
+            (await ExecuteReadAsync(NotesRead(TenantPrincipal("user-a", "tenant-a"))))
+                .Select(r => r.TryGetValue("notes", out var value) ? value as string : null)
+                .Should().Contain("internal-note");
+
+            // Under the profile the column is `visibility: hidden`: the read is refused, or (a wire
+            // that omits what the caller may not see) the value is absent. Never the value.
+            IReadOnlyList<IReadOnlyDictionary<string, object?>>? rows = null;
+            var ex = await Record.ExceptionAsync(async () => rows = await ExecuteReadAsync(NotesRead(SanitizedProfilePrincipal("tenant-a"))));
+            if (ex is not null)
+            {
+                FlattenMessages(ex).Should().NotContain("internal-note");
+                return;
+            }
+            rows!.Select(r => r.TryGetValue("notes", out var value) ? value : null)
+                .Should().OnlyContain(value => value == null, "a column the caller's profile hides never crosses the wire");
+        }
+
+        [Fact]
+        public async Task Read_UnderAProfile_ATableTheProfileHides_IsRefused()
+        {
+            var request = new ConformanceReadRequest
+            {
+                Table = "documents",
+                Columns = new[] { "id", "title" },
+                Principal = TenantPrincipal("user-a", "tenant-a"),
+                Endpoint = EndpointPath,
+            };
+            // Control: the base model publishes documents (title is readable).
+            (await ExecuteReadAsync(request)).Select(r => r["title"] as string).Should().Contain("public title");
+
+            var hidden = new ConformanceReadRequest
+            {
+                Table = request.Table,
+                Columns = request.Columns,
+                Principal = SanitizedProfilePrincipal("tenant-a"),
+                Endpoint = EndpointPath,
+            };
+            IReadOnlyList<IReadOnlyDictionary<string, object?>>? leaked = null;
+            var ex = await Record.ExceptionAsync(async () => leaked = await ExecuteReadAsync(hidden));
+            ex.Should().NotBeNull("a table the caller's profile hides is refused, never read");
+            leaked.Should().BeNull();
+            FlattenMessages(ex!).Should().NotContain("public title");
+        }
+
+        [Fact]
+        public async Task Mutate_UnderAProfile_ATableTheProfileMakesReadOnly_IsRefused()
+        {
+            if (!AdapterSupportsMutations) return;
+
+            ConformanceMutationRequest Update(ClaimsPrincipal principal, string name) => new()
+            {
+                // UPDATE: every write-capable adapter has an update verb (RESP and S3 have no insert).
+                Table = "orders",
+                Action = ConformanceMutationAction.Update,
+                Data = new Dictionary<string, object?> { ["name"] = name },
+                PrimaryKey = new object?[] { 1 },
+                Principal = principal,
+                Endpoint = EndpointPath,
+            };
+
+            await Assert.ThrowsAnyAsync<Exception>(
+                () => ExecuteMutationAsync(Update(SanitizedProfilePrincipal("tenant-a"), "profile-write")));
+            (await DbScalarAsync("SELECT name FROM orders WHERE id = 1"))
+                .Should().Be("a-first", "the caller's profile makes orders read-only");
+
+            // Control: the same write without the profile runs.
+            await ExecuteMutationAsync(Update(TenantPrincipal("user-a", "tenant-a"), "base-write"));
+            (await DbScalarAsync("SELECT name FROM orders WHERE id = 1")).Should().Be("base-write");
         }
 
         // ---- (c2) table existence is not an oracle (opt-in) -----------------

@@ -168,7 +168,7 @@ namespace BifrostQL.Server.Ldap
 
             var paging = LdapPagedResultsControl.Decode(controls);
 
-            var model = await _reads.GetModelAsync(_options.Endpoint);
+            var model = await _reads.GetModelAsync(_options.Endpoint, session.UserContext);
             var index = LdapDirectoryIndex.Build(model);
             if (index is null)
             {

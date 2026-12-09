@@ -14,7 +14,7 @@ namespace BifrostQL.Mcp
     /// Builds the <see cref="McpServerOptions"/> for a BifrostQL MCP server:
     /// two read-only schema tools plus schema resources, all backed by the
     /// endpoint's cached <see cref="Core.Model.IDbModel"/> resolved through
-    /// <see cref="IQueryIntentExecutor.GetModelAsync"/> — never a private model
+    /// <see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?}?)"/> — never a private model
     /// loader, so the MCP surface always sees exactly the model the query
     /// pipeline executes against.
     ///
@@ -249,7 +249,7 @@ namespace BifrostQL.Mcp
                     ListToolsHandler = (_, ct) => MapProtocolConditionsAsync(logger: logger, operation: async () =>
                     {
                         if (beforeRequestAsync is not null) await beforeRequestAsync(ct);
-                        var tools = await BuildListedToolsAsync(executor, endpoint, declaredTools, declarativeTools, writesActive, ct);
+                        var tools = await BuildListedToolsAsync(executor, endpoint, contextProvider, declaredTools, declarativeTools, writesActive, ct);
                         return new ListToolsResult
                         {
                             Tools = gate.GatesAnything
@@ -315,6 +315,7 @@ namespace BifrostQL.Mcp
         /// </summary>
         private static async ValueTask<List<Tool>> BuildListedToolsAsync(
             IQueryIntentExecutor executor, string? endpoint,
+            Func<CancellationToken, ValueTask<IDictionary<string, object?>>> userContextProvider,
             List<Tool> declaredTools, DeclarativeToolDocument? declarativeTools, bool writesActive,
             CancellationToken cancellationToken)
         {
@@ -323,7 +324,8 @@ namespace BifrostQL.Mcp
                 return declaredTools;
 
             var tools = new List<Tool>(declaredTools);
-            var model = await executor.GetModelAsync(endpoint);
+            // The caller's profile model: a declarative tool its profile breaks is withheld from its list.
+            var model = await executor.GetModelAsync(endpoint, await userContextProvider(cancellationToken));
             foreach (var definition in declarativeTools.Tools)
             {
                 // A tool the current model breaks (loaded after a reset, which no startup or reload
@@ -659,7 +661,9 @@ namespace BifrostQL.Mcp
                 return DisabledWriteSurfaceResult(parameters.Name);
             // One model for the check and the run: a reload between them could not slip a model
             // the check never saw under the call.
-            var declarativeModel = declarative is null ? null : await executor.GetModelAsync(endpoint);
+            var declarativeModel = declarative is null
+                ? null
+                : await executor.GetModelAsync(endpoint, await userContextProvider(cancellationToken));
             if (declarative is not null && !DeclarativeToolAvailability.IsAvailable(declarative, declarativeModel!))
                 return ErrorResult(DeclarativeToolAvailability.UnavailableMessage(declarative.Name));
             if (declarative is { IsMutation: true })
@@ -687,13 +691,14 @@ namespace BifrostQL.Mcp
                     arguments, await userContextProvider(cancellationToken), cancellationToken));
             }
 
-            var model = await executor.GetModelAsync(endpoint);
+            var callerContext = await userContextProvider(cancellationToken);
+            var model = await executor.GetModelAsync(endpoint, callerContext);
             // Introspection is filtered by the SAME evaluator the data path calls, under
             // the SAME identity projection, fail-closed (protocol-adapter-security
             // invariant 4). The schema tools previously read the raw model, so an
             // unauthenticated caller in the default FailClosed mode enumerated every
             // table, key, FK edge and column it could not read a single row of.
-            var visible = SchemaReadVisibility.Project(model, await userContextProvider(cancellationToken));
+            var visible = SchemaReadVisibility.Project(model, callerContext);
             switch (parameters.Name)
             {
                 case SchemaOverviewToolName:
@@ -726,10 +731,11 @@ namespace BifrostQL.Mcp
             Func<CancellationToken, ValueTask<IDictionary<string, object?>>> userContextProvider, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var model = await executor.GetModelAsync(endpoint);
+            var callerContext = await userContextProvider(cancellationToken);
+            var model = await executor.GetModelAsync(endpoint, callerContext);
             // Same gate as the schema tools: a resource per table the caller may READ,
             // never one per table in the model (invariant 4).
-            var visible = SchemaReadVisibility.Project(model, await userContextProvider(cancellationToken));
+            var visible = SchemaReadVisibility.Project(model, callerContext);
             var resources = new List<Resource>
             {
                 new()
@@ -769,8 +775,9 @@ namespace BifrostQL.Mcp
                     $"Unknown resource '{uri}'. Schema resources live under {TableResourceUriPrefix}: {OverviewResourceUri} or {TableResourceUriPrefix}{{table}}.",
                     McpErrorCode.ResourceNotFound);
 
-            var model = await executor.GetModelAsync(endpoint);
-            var visible = SchemaReadVisibility.Project(model, await userContextProvider(cancellationToken));
+            var callerContext = await userContextProvider(cancellationToken);
+            var model = await executor.GetModelAsync(endpoint, callerContext);
+            var visible = SchemaReadVisibility.Project(model, callerContext);
             if (string.Equals(uri, OverviewResourceUri, StringComparison.Ordinal))
                 return JsonResource(uri, SchemaDescriber.BuildOverview(visible, fullDetail: true));
 

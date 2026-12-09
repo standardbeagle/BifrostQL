@@ -447,7 +447,7 @@ namespace BifrostQL.Server
         {
             try
             {
-                var model = await _reads.GetModelAsync(_options.GraphQlEndpoint);
+                var model = await _reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
                 var binding = ChatConnectorConfig.FromModel(model).FirstOrDefault(b =>
                     b.Config.Media && string.Equals(b.Table.GraphQlName, tableName, StringComparison.Ordinal));
                 if (binding is null
@@ -623,7 +623,7 @@ namespace BifrostQL.Server
         private async Task<ChatCompletionRequestOptions?> BuildToolRequestOptionsAsync(
             IDictionary<string, object?> userContext, object conversationId, LocalSessionStreamGuard session)
         {
-            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint);
+            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
             var toolSet = _connectors.BuildToolSet(model);
             if (toolSet.IsEmpty)
                 return null;
@@ -680,7 +680,7 @@ namespace BifrostQL.Server
             // The identity is keyed by the same model's tenant claim the plan connector bound the
             // proposal under. A multi-valued tenant claim names no single tenant, so the caller has
             // no stable identity key: the mount's identity refusal, like an unprojectable caller.
-            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint);
+            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
             string identityKey;
             try
             {

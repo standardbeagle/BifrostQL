@@ -17,8 +17,9 @@ public sealed class QueryIntent
 {
     /// <summary>
     /// The programmatic query tree to execute. Build it against the model
-    /// returned by <see cref="IQueryIntentExecutor.GetModelAsync"/> for the same
-    /// endpoint, so <see cref="GqlObjectQuery.DbTable"/> references the cached
+    /// returned by <see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?}?)"/> for the same
+    /// endpoint and the same <see cref="UserContext"/> (its profile picks the model),
+    /// so <see cref="GqlObjectQuery.DbTable"/> references the cached
     /// model the intent executes against.
     /// </summary>
     public required GqlObjectQuery Query { get; init; }
@@ -86,11 +87,23 @@ public interface IQueryIntentExecutor
     Task<IDbModel> GetModelAsync(string? endpoint = null);
 
     /// <summary>
+    /// Resolves the model an intent carrying <paramref name="userContext"/> executes against: the
+    /// model of the profile stamped in it (<see cref="BifrostProfile.UserContextKey"/>), or the
+    /// endpoint's base model when none is stamped. Build the query for
+    /// <see cref="ExecuteAsync"/> against this model with the same user context: a query built
+    /// against a different profile's model is refused, never run under the wrong profile's
+    /// metadata. A stamped profile the endpoint cannot serve throws a
+    /// <see cref="BifrostExecutionError"/> with constant text.
+    /// </summary>
+    Task<IDbModel> GetModelAsync(string? endpoint, IDictionary<string, object?>? userContext)
+        => GetModelAsync(endpoint);
+
+    /// <summary>
     /// Executes a read intent: resolves the endpoint's cached model/connection,
     /// applies all registered filter transformers and column read guards, then
     /// runs the parameterized SQL. Unknown endpoint or table throws; there is no
     /// fallback. A query built against a model the endpoint no longer serves (a schema
-    /// reload or reset landed after <see cref="GetModelAsync"/>) throws a
+    /// reload or reset landed after <see cref="GetModelAsync(string?, IDictionary{string, object?}?)"/>) throws a
     /// <see cref="BifrostExecutionError"/> with <see cref="QueryIntentExecutor.StaleModelMessage"/>
     /// rather than run under the replaced model's rules; build the query again and resend it.
     /// </summary>
@@ -109,7 +122,7 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
 {
     /// <summary>
     /// Client-safe text of a read whose query was built against a model the endpoint replaced
-    /// (a schema reload or reset landed between <see cref="GetModelAsync"/> and
+    /// (a schema reload or reset landed between <see cref="GetModelAsync(string?, IDictionary{string, object?}?)"/> and
     /// <see cref="ExecuteAsync"/>). Sending the request again builds it against the current model.
     /// </summary>
     public const string StaleModelMessage =
@@ -156,10 +169,12 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
                 typeof(BifrostQL.Core.Crypto.EnvelopeKeyManager)));
     }
 
-    public async Task<IDbModel> GetModelAsync(string? endpoint = null)
+    public Task<IDbModel> GetModelAsync(string? endpoint = null) => GetModelAsync(endpoint, null);
+
+    public async Task<IDbModel> GetModelAsync(string? endpoint, IDictionary<string, object?>? userContext)
     {
         var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, endpoint);
-        return IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", endpoint);
+        return IntentEndpointResolver.ResolveModel(inputs, userContext, endpoint, nameof(QueryIntentExecutor)).Model;
     }
 
     public async Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default)
@@ -167,8 +182,11 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
         var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
-        var model = IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", intent.Endpoint);
-        var schema = IntentEndpointResolver.GetRequired<ISchema>(inputs, "dbSchema", intent.Endpoint);
+        // The stamped profile's model, as the GraphQL path resolves it: its metadata (hidden
+        // tables, policy, tenant and soft-delete keys) is the metadata the transformers read.
+        var (model, resolvedSchema) = IntentEndpointResolver.ResolveModel(
+            inputs, intent.UserContext, intent.Endpoint, nameof(QueryIntentExecutor));
+        var schema = resolvedSchema ?? IntentEndpointResolver.GetRequired<ISchema>(inputs, "dbSchema", intent.Endpoint);
         var connFactory = IntentEndpointResolver.GetRequired<IDbConnFactory>(inputs, "connFactory", intent.Endpoint);
 
         var query = intent.Query;
@@ -197,12 +215,28 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
         // read query.DbTable) to a request served after a tightening reload, so the stale query is
         // refused and the caller builds it again against the current model.
         if (!ReferenceEquals(liveTable, query.DbTable))
+        {
+            // A query built against the endpoint's base model while the intent carries a profile
+            // with a model of its own is a caller bug (GetModelAsync without the user context), not
+            // a reload: resending cannot fix it, so it is a server fault rather than the retryable
+            // refusal. Either way the query never runs under the base model's metadata.
+            var baseModel = IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", intent.Endpoint);
+            if (!ReferenceEquals(model, baseModel)
+                && baseModel.TryGetTableFromDbName(query.DbTable.TableSchema, query.DbTable.DbName, out var baseTable)
+                && ReferenceEquals(baseTable, query.DbTable))
+                throw BifrostErrorSink.ServerFault(
+                    IntentEndpointResolver.ProfileUnavailableMessage,
+                    $"Query intent for '{query.DbTable.TableSchema}.{query.DbTable.DbName}' on endpoint " +
+                    $"'{intent.Endpoint}' was built against the base model, and the intent carries a profile " +
+                    "with a model of its own: resolve the model with GetModelAsync(endpoint, userContext).",
+                    nameof(QueryIntentExecutor));
             throw BifrostErrorSink.Sanitized(
                 StaleModelMessage,
                 $"Query intent for '{query.DbTable.TableSchema}.{query.DbTable.DbName}' on endpoint " +
                 $"'{intent.Endpoint}' was built against a model the endpoint no longer serves (schema reload or reset).",
                 nameof(QueryIntentExecutor),
                 StaleModelCode);
+        }
 
         // Engine self-metrics (Prometheus slice-5): resolve the singleton when a scrape surface is
         // registered so intent (adapter) reads record their outcome + transformer duration; null

@@ -59,7 +59,7 @@ namespace BifrostQL.Server.Test.Ldap
             $":root {{ {Core.Model.MetadataKeys.Ldap.BaseDn}: {BaseDn} }}",
             "*.orders { tenant-filter: tenant_id; soft-delete: deleted_at; "
                 + "ldap-object-class: bifrostOrder; ldap-dn-template: cn={name},ou=orders; "
-                + "ldap-attributes: cn=name,orderId=id,orderTenant=tenant_id }",
+                + "ldap-attributes: cn=name,orderId=id,orderTenant=tenant_id,orderNotes=notes }",
             "*.documents { policy-actions: read; policy-read-deny: body; "
                 + "ldap-object-class: bifrostDocument; ldap-dn-template: cn={title},ou=documents; "
                 + "ldap-attributes: cn=title,docId=id,docBody=body }",
@@ -100,6 +100,7 @@ namespace BifrostQL.Server.Test.Ldap
                 ["name"] = "cn",
                 ["id"] = "orderId",
                 ["tenant_id"] = "orderTenant",
+                ["notes"] = "orderNotes",
                 ["title"] = "cn",
                 ["body"] = "docBody",
             };
@@ -138,7 +139,7 @@ namespace BifrostQL.Server.Test.Ldap
             var authenticator = new LdapBindAuthenticator(
                 new ConformanceCredentialStore(principal),
                 new ConformanceHasher(),
-                BifrostAuthContextFactory.Instance,
+                Host.Services.GetRequiredService<IBifrostAuthContextFactory>(),
                 options,
                 services: Host.Services);
 
@@ -207,7 +208,7 @@ namespace BifrostQL.Server.Test.Ldap
             var search = new LdapSearchExecutor(Host.Services.GetRequiredService<IQueryIntentExecutor>(), options);
             var authenticator = new LdapBindAuthenticator(
                 new ConformanceCredentialStore(principal), new ConformanceHasher(),
-                BifrostAuthContextFactory.Instance, options, services: Host.Services);
+                Host.Services.GetRequiredService<IBifrostAuthContextFactory>(), options, services: Host.Services);
             await using var fixture = await LdapFixture.StartAsync(
                 options, authenticator: authenticator, tls: true, search: search);
 

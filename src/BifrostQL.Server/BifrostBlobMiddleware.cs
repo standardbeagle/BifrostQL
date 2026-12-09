@@ -137,7 +137,7 @@ namespace BifrostQL.Server
             IDbModel model;
             try
             {
-                model = await executor.GetModelAsync(_options.Endpoint);
+                model = await executor.GetModelAsync(_options.Endpoint, userContext);
             }
             catch (Exception ex)
             {

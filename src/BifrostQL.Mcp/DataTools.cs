@@ -189,11 +189,11 @@ namespace BifrostQL.Mcp
             var page = GetArgument(args, "page");
             var cursorText = page is { } p ? GetString(p, "cursor") : null;
 
-            var model = await executor.GetModelAsync(endpoint);
             // One identity snapshot per call: it resolves the caller's visible tables AND
             // scopes the intent, so the table a caller may NAME and the rows it may READ
             // can never come from two different identities.
             var userContext = await userContextProvider(cancellationToken).ConfigureAwait(false);
+            var model = await executor.GetModelAsync(endpoint, userContext);
             ValidatedQuery validated;
 
             if (cursorText is not null)
@@ -425,8 +425,8 @@ namespace BifrostQL.Mcp
             var idElement = GetArgument(args, "id")
                 ?? throw new ToolPromptException("Missing required argument 'id' (the row's primary-key value).");
 
-            var model = await executor.GetModelAsync(endpoint);
             var userContext = await userContextProvider(cancellationToken).ConfigureAwait(false);
+            var model = await executor.GetModelAsync(endpoint, userContext);
             // Resolve through the caller's readable projection so a read-denied table is
             // "Unknown table" — its key shape is not disclosed by the prompt below (invariant 4),
             // matching bifrost_describe_table.

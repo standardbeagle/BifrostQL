@@ -102,6 +102,15 @@ namespace BifrostQL.Core.Schema
         /// </summary>
         public void Prebuild(string? profileName) => GetFor(profileName);
 
+        /// <summary>
+        /// True when <paramref name="profileName"/> names a profile this cache's registry holds, so
+        /// <see cref="GetFor"/> builds that profile's own overlay rather than falling back to the
+        /// raw default. The intent executors ask before resolving a stamped profile: a stamp the
+        /// registry no longer holds is refused, never served the raw schema.
+        /// </summary>
+        public bool IsRegistered(string? profileName)
+            => !string.IsNullOrEmpty(profileName) && _registry?.Get(profileName) != null;
+
         /// <summary>Clears the per-profile memo (called on reconnect).</summary>
         public void Reset()
         {

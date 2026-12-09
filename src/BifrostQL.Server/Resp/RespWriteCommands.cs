@@ -32,7 +32,7 @@ namespace BifrostQL.Server.Resp
     ///
     /// <para>Writes route ONLY through <see cref="IMutationIntentExecutor"/> (which delegates the full
     /// <c>TableMutationPipeline</c> chain); the model needed to validate the table/columns/PK is
-    /// resolved through <see cref="IQueryIntentExecutor.GetModelAsync"/> — the adapter's model seam,
+    /// resolved through <see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?}?)"/> — the adapter's model seam,
     /// backed by the same endpoint cache — so table/column names are validated against the schema and
     /// never concatenated into SQL, and values bind as mutation parameters.</para>
     /// </summary>
@@ -60,7 +60,7 @@ namespace BifrostQL.Server.Resp
                 // through the mutation seam. Both key off the same endpoint, so the model the keys are
                 // validated against is the model the mutation executes against.
                 var model = await context.Services.GetRequiredService<IQueryIntentExecutor>()
-                    .GetModelAsync(context.Endpoint);
+                    .GetModelAsync(context.Endpoint, context.Session.UserContext);
                 var executor = context.Services.GetRequiredService<IMutationIntentExecutor>();
 
                 return await ExecuteAsync(context, model, executor, cancellationToken);

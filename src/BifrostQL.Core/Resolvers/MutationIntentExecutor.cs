@@ -295,7 +295,9 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
         var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
-        var model = IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", intent.Endpoint);
+        // The stamped profile's model, as the GraphQL write path resolves it (IntentEndpointResolver.ResolveModel).
+        var model = IntentEndpointResolver.ResolveModel(
+            inputs, intent.UserContext, intent.Endpoint, nameof(MutationIntentExecutor)).Model;
         var connFactory = IntentEndpointResolver.GetRequired<IDbConnFactory>(inputs, "connFactory", intent.Endpoint);
 
         // Fail fast on a table outside the resolved endpoint's model (wrong
@@ -440,7 +442,9 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
         var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
-        var model = IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", intent.Endpoint);
+        // The stamped profile's model, as the GraphQL write path resolves it (IntentEndpointResolver.ResolveModel).
+        var model = IntentEndpointResolver.ResolveModel(
+            inputs, intent.UserContext, intent.Endpoint, nameof(MutationIntentExecutor)).Model;
         var connFactory = IntentEndpointResolver.GetRequired<IDbConnFactory>(inputs, "connFactory", intent.Endpoint);
         if (!model.TryGetTableFromClientName(intent.Table, out var table))
             throw BifrostErrorSink.LookupMiss(

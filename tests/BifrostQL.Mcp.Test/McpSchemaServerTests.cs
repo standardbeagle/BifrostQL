@@ -25,7 +25,7 @@ namespace BifrostQL.Mcp.Test
     /// tools/call, resources/list, and resources/read over the wire. The fixture
     /// database is the same in-memory SQLite + AddBifrostEndpoints host the
     /// protocol-adapter conformance kit uses, so the model comes from the real
-    /// cached-model path (<see cref="IQueryIntentExecutor.GetModelAsync"/>).
+    /// cached-model path (<see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?}?)"/>).
     /// </summary>
     public sealed class McpSchemaServerTests : IAsyncLifetime
     {

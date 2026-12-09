@@ -111,7 +111,7 @@ namespace BifrostQL.Server.Pgwire
             var describe = DescribeRelationsPattern.Match(sql.Text);
             if (describe.Success)
             {
-                var describeModel = await executor.GetModelAsync(endpoint);
+                var describeModel = await executor.GetModelAsync(endpoint, userContext);
                 var describeVisible = PgCatalogVisibility.Project(describeModel, userContext);
                 return BuildDescribeRelations(describeVisible, describe);
             }
@@ -150,7 +150,7 @@ namespace BifrostQL.Server.Pgwire
                     "pgwire: joins over catalog relations are not emulated.",
                     PgWireProtocol.SqlStateFeatureNotSupported);
 
-            var model = await executor.GetModelAsync(endpoint);
+            var model = await executor.GetModelAsync(endpoint, userContext);
             var visible = PgCatalogVisibility.Project(model, userContext);
             var built = PgCatalog.Build(relation.Value, visible);
 

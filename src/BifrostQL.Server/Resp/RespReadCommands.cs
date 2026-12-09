@@ -31,7 +31,7 @@ namespace BifrostQL.Server.Resp
             try
             {
                 var executor = context.Services.GetRequiredService<IQueryIntentExecutor>();
-                var model = await executor.GetModelAsync(context.Endpoint);
+                var model = await executor.GetModelAsync(context.Endpoint, context.Session.UserContext);
 
                 var keys = ParseKeys(model, context.Arguments, TrailingNonKeyArgumentCount, context.Session.UserContext, out var parseError);
                 if (parseError is not null)

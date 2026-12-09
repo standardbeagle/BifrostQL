@@ -28,6 +28,7 @@ namespace BifrostQL.Server.Test.Grpc
             var coldLoad = new TaskCompletionSource<IDbModel>(TaskCreationOptions.RunContinuationsAsynchronously);
             var executor = Substitute.For<IQueryIntentExecutor>();
             executor.GetModelAsync(Arg.Any<string?>()).Returns(coldLoad.Task);
+            executor.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(coldLoad.Task);
 
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();

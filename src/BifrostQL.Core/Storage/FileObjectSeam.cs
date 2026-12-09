@@ -393,7 +393,7 @@ public sealed class FileObjectSeam
     private async Task<LocatedObject> LocateAsync(
         string bucket, string key, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
     {
-        var model = await _reads.GetModelAsync(_options.Endpoint);
+        var model = await _reads.GetModelAsync(_options.Endpoint, userContext);
         IDbTable table;
         FileObjectAddress address;
         try

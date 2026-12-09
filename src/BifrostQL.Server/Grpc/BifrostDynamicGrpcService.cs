@@ -243,7 +243,7 @@ namespace BifrostQL.Server.Grpc
             IDbTable registered, ServerCallContext context)
         {
             var userContext = await ResolveIdentityAsync(context);
-            var model = await _executor.GetModelAsync(_options.Endpoint);
+            var model = await _executor.GetModelAsync(_options.Endpoint, userContext);
             if (!model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
                 || SchemaReadVisibility.ProjectTable(live, userContext) is null)
                 throw new RpcException(new Status(StatusCode.Unimplemented, GrpcStatusMapper.UnimplementedMethodMessage));

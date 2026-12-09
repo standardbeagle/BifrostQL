@@ -1,0 +1,31 @@
+{
+  "status": "ok",
+  "data": {
+    "text": "SELECT * FROM orders WHERE customer_id = @p0",
+    "stats": {
+      "executions": 912,
+      "lastExecution": "2026-12-09T09:58:00Z"
+    },
+    "plans": [
+      {
+        "planRef": "qsp:41",
+        "label": "Plan 41",
+        "forced": false
+      }
+    ],
+    "runtimeSeries": [
+      {
+        "planRef": "qsp:41",
+        "metric": "avgDurationUs",
+        "points": [
+          {
+            "at": "2026-12-09T09:00:00Z",
+            "value": 1800.5
+          }
+        ]
+      }
+    ]
+  },
+  "unavailable": null,
+  "partial": []
+}

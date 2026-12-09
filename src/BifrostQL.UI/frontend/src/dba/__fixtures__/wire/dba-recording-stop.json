@@ -1,0 +1,5 @@
+{
+  "stopped": true,
+  "cleanup": "failed",
+  "cleanupDetail": "The capture session could not be removed; it is swept at the next start."
+}

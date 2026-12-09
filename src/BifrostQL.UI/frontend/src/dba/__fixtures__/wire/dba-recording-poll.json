@@ -1,0 +1,71 @@
+{
+  "events": [
+    {
+      "seq": 1,
+      "at": "2026-12-09T10:00:01Z",
+      "source": "console",
+      "durationUs": 1500,
+      "text": "SELECT 1",
+      "textTruncated": false,
+      "cpuUs": null,
+      "logicalReads": null,
+      "physicalReads": null,
+      "writes": null,
+      "rows": null,
+      "database": null,
+      "user": null,
+      "app": null,
+      "sessionId": null,
+      "fingerprint": null,
+      "graphQlPath": null,
+      "error": null,
+      "sampled": null
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-09T10:00:02Z",
+      "source": "server",
+      "durationUs": 82000,
+      "text": "UPDATE orders SET status = @p0",
+      "textTruncated": true,
+      "cpuUs": 60000,
+      "logicalReads": 412,
+      "physicalReads": 3,
+      "writes": 2,
+      "rows": 1,
+      "database": "shop",
+      "user": "app",
+      "app": "web",
+      "sessionId": "57",
+      "fingerprint": "f:9c1d",
+      "graphQlPath": null,
+      "error": null,
+      "sampled": false
+    }
+  ],
+  "aggregates": [
+    {
+      "at": "2026-12-09T10:00:02Z",
+      "fingerprint": "f:9c1d",
+      "text": "UPDATE orders SET status = $1",
+      "calls": 3,
+      "totalTimeUs": 120000,
+      "rows": 3,
+      "blocksHit": 40,
+      "blocksRead": 1,
+      "database": "shop"
+    }
+  ],
+  "nextSeq": 2,
+  "state": "stopped",
+  "stopReason": "lease",
+  "dropped": 7,
+  "warnings": [
+    {
+      "code": "featureOff",
+      "sentence": "The server dropped some events under load.",
+      "remedy": null,
+      "feature": "recording"
+    }
+  ]
+}

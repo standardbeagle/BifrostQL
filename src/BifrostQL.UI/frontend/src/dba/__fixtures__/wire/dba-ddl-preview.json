@@ -1,0 +1,21 @@
+{
+  "status": "ok",
+  "data": {
+    "previewToken": "tok_3Jq9xR2wVb8LmN4pQ7sT1uY6zA0cE5fH",
+    "statements": [
+      "ALTER INDEX [ix_orders_customer] ON [dbo].[orders] REBUILD WITH (ONLINE = ON)"
+    ],
+    "runsInTransaction": false,
+    "warnings": [
+      "BifrostQL could not check your permissions; the database will decide."
+    ],
+    "canApply": true,
+    "cannotApplyReason": null,
+    "estimate": {
+      "sizeBytes": 917504,
+      "buildClass": "seconds"
+    }
+  },
+  "unavailable": null,
+  "partial": []
+}

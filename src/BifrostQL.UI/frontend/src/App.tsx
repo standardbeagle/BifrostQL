@@ -47,6 +47,7 @@ import { useConnectionFlows } from './hooks/useConnectionFlows';
 import { useResolvedTheme } from './hooks/useTheme';
 import { ThemeSwitch } from './ThemeSwitch';
 import { ShellNotice } from './ShellNotice';
+import { DbaPane } from './dba/DbaPane';
 import './connection/connection.css';
 import './app.css';
 
@@ -603,6 +604,8 @@ export default function App() {
     switch (pane) {
       case 'sql':
         return <SqlConsole provider={connectionInfo?.provider} />;
+      case 'dba':
+        return <DbaPane />;
       case 'builder':
         return (
           <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>

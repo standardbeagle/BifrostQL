@@ -1,0 +1,86 @@
+{
+  "status": "ok",
+  "data": {
+    "plan": {
+      "root": {
+        "id": "0",
+        "operator": "Nested Loops",
+        "logicalOperator": "Inner Join",
+        "object": null,
+        "estimatedRows": 4.2,
+        "actualRows": null,
+        "actualExecutions": null,
+        "estimatedSubtreeCost": 0.032,
+        "selfCostPct": 10,
+        "actualTimeMs": null,
+        "predicates": [],
+        "outputColumns": [
+          "orders.id"
+        ],
+        "warnings": [],
+        "properties": {},
+        "children": [
+          {
+            "id": "1",
+            "operator": "Index Seek",
+            "logicalOperator": "Index Seek",
+            "object": {
+              "database": "shop",
+              "schema": "dbo",
+              "table": "orders",
+              "index": "ix_orders_customer"
+            },
+            "estimatedRows": 40,
+            "actualRows": 38,
+            "actualExecutions": 1,
+            "estimatedSubtreeCost": 0.003,
+            "selfCostPct": 90,
+            "actualTimeMs": 0.4,
+            "predicates": [
+              {
+                "kind": "seek",
+                "text": "customer_id = @p0"
+              }
+            ],
+            "outputColumns": [
+              "orders.id",
+              "orders.customer_id"
+            ],
+            "warnings": [
+              "Type conversion may affect cardinality estimate"
+            ],
+            "properties": {
+              "Ordered": "True"
+            },
+            "children": []
+          }
+        ]
+      },
+      "hasCostModel": true,
+      "isActual": true,
+      "warnings": [],
+      "missingIndexes": [
+        {
+          "table": {
+            "database": "shop",
+            "schema": "dbo",
+            "table": "order_lines",
+            "index": null
+          },
+          "equalityColumns": [
+            "order_id"
+          ],
+          "inequalityColumns": [],
+          "includeColumns": [
+            "qty"
+          ],
+          "impact": 81.4
+        }
+      ]
+    },
+    "raw": "\u003CShowPlanXML/\u003E",
+    "rawFormat": "xml"
+  },
+  "unavailable": null,
+  "partial": []
+}

@@ -1,0 +1,35 @@
+{
+  "status": "ok",
+  "data": {
+    "rows": [
+      {
+        "queryRef": "qs:0x5F3A",
+        "textPreview": "SELECT * FROM orders WHERE customer_id = @p0",
+        "database": "shop",
+        "values": {
+          "executions": 912,
+          "totalCpuUs": 1250000,
+          "avgDurationUs": 1800.5
+        }
+      }
+    ],
+    "columns": [
+      {
+        "key": "executions",
+        "label": "Executions",
+        "unit": "count",
+        "estimated": null
+      },
+      {
+        "key": "totalCpuUs",
+        "label": "CPU",
+        "unit": "\u00B5s",
+        "estimated": null
+      }
+    ],
+    "since": "2026-12-08T22:00:00Z",
+    "truncated": false
+  },
+  "unavailable": null,
+  "partial": []
+}

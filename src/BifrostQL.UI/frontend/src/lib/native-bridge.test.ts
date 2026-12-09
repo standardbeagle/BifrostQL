@@ -219,6 +219,42 @@ describe("native-bridge", () => {
     expect(fake.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("cancels on the host and rejects as aborted when the caller's signal aborts", async () => {
+    const fake = installFakeExternal();
+    const { sendBridgeRequest, BridgeError } = await loadBridge();
+    const controller = new AbortController();
+
+    const settled = sendBridgeRequest("dba-space", {}, { timeoutMs: 60_000, signal: controller.signal }).catch((e: unknown) => e);
+    const request = lastSentEnvelope(fake);
+    controller.abort();
+    const error = (await settled) as InstanceType<typeof BridgeError>;
+
+    expect(error).toBeInstanceOf(BridgeError);
+    expect(error.kind).toBe("aborted");
+    const cancel = lastSentEnvelope(fake);
+    expect(cancel.kind).toBe("cancel");
+    expect(cancel.payload).toEqual({ id: request.id });
+    // A late answer for the aborted id is dropped, not delivered.
+    fake.dispatch!(JSON.stringify({ id: request.id, kind: "result", payload: 1 }));
+  });
+
+  it("sends nothing for a signal that was already aborted, and no cancel after an answer", async () => {
+    const fake = installFakeExternal();
+    const { sendBridgeRequest } = await loadBridge();
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(sendBridgeRequest("ping", undefined, { signal: aborted.signal })).rejects.toMatchObject({ kind: "aborted" });
+    expect(fake.sendMessage).not.toHaveBeenCalled();
+
+    const controller = new AbortController();
+    const pending = sendBridgeRequest("ping", undefined, { signal: controller.signal });
+    const request = lastSentEnvelope(fake);
+    fake.dispatch!(JSON.stringify({ id: request.id, kind: "result", payload: "pong" }));
+    await pending;
+    controller.abort();
+    expect(fake.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("delivers unsolicited host events to onBridgeEvent subscribers", async () => {
     const fake = installFakeExternal();
     const { onBridgeEvent } = await loadBridge();

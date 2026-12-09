@@ -1,0 +1,85 @@
+{
+  "status": "ok",
+  "data": {
+    "nodes": [
+      {
+        "ref": {
+          "kind": "table",
+          "id": "mssql:d5:o901578250"
+        },
+        "name": "dbo.orders",
+        "hasChildren": true,
+        "metrics": {
+          "rows": 20000,
+          "rowsEstimated": true,
+          "reservedBytes": 2359296,
+          "usedBytes": 2228224,
+          "dataBytes": 1310720,
+          "indexBytes": 917504,
+          "lobBytes": 0,
+          "freeBytes": 131072,
+          "fragmentationPct": 1.5,
+          "compression": "none",
+          "lastUsed": "2026-12-09T09:58:00Z"
+        },
+        "badges": [
+          "partitioned"
+        ],
+        "disabledReason": null
+      },
+      {
+        "ref": {
+          "kind": "table",
+          "id": "mssql:d5:o12"
+        },
+        "name": "dbo.locked",
+        "hasChildren": false,
+        "metrics": {
+          "rows": null,
+          "rowsEstimated": false,
+          "reservedBytes": null,
+          "usedBytes": null,
+          "dataBytes": null,
+          "indexBytes": null,
+          "lobBytes": null,
+          "freeBytes": null,
+          "fragmentationPct": null,
+          "compression": null,
+          "lastUsed": null
+        },
+        "badges": [],
+        "disabledReason": "Your login cannot see this table\u0027s size."
+      }
+    ],
+    "columns": [
+      {
+        "key": "rows",
+        "label": "Rows",
+        "unit": "count",
+        "estimated": true
+      },
+      {
+        "key": "reservedBytes",
+        "label": "Reserved",
+        "unit": "bytes",
+        "estimated": null
+      },
+      {
+        "key": "fragmentationPct",
+        "label": "Fragmentation",
+        "unit": "pct",
+        "estimated": null
+      },
+      {
+        "key": "lastUsed",
+        "label": "Last used",
+        "unit": "time",
+        "estimated": null
+      }
+    ],
+    "truncated": true,
+    "nextOffset": 500
+  },
+  "unavailable": null,
+  "partial": []
+}

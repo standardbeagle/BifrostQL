@@ -1,0 +1,10 @@
+{
+  "recordings": [
+    {
+      "recordingId": "rec_7f3a",
+      "state": "running",
+      "startedAt": "2026-12-09T10:00:00Z",
+      "eventCount": 42
+    }
+  ]
+}

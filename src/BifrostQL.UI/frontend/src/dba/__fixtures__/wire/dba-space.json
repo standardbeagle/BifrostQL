@@ -1,0 +1,31 @@
+{
+  "status": "ok",
+  "data": {
+    "tree": {
+      "ref": null,
+      "name": "shop",
+      "kind": "database",
+      "reservedBytes": 10485760,
+      "usedBytes": 8388608,
+      "fragmentationPct": null,
+      "unusedPct": 20,
+      "children": [
+        {
+          "ref": {
+            "kind": "table",
+            "id": "mssql:d5:o901578250"
+          },
+          "name": "dbo.orders",
+          "kind": "table",
+          "reservedBytes": 2359296,
+          "usedBytes": 2228224,
+          "fragmentationPct": 1.5,
+          "unusedPct": 5.6,
+          "children": []
+        }
+      ]
+    }
+  },
+  "unavailable": null,
+  "partial": []
+}

@@ -1,0 +1,77 @@
+{
+  "physical": {
+    "status": "ok",
+    "data": {
+      "rows": [
+        {
+          "ref": {
+            "kind": "index",
+            "id": "mssql:d5:o901578250:i2"
+          },
+          "values": {
+            "fragmentationPct": 31.2,
+            "pageCount": 112
+          }
+        }
+      ],
+      "truncated": false
+    },
+    "unavailable": null,
+    "partial": []
+  },
+  "usage": {
+    "status": "unavailable",
+    "data": null,
+    "unavailable": {
+      "code": "permission",
+      "sentence": "Your login cannot read server-level statistics.",
+      "remedy": "GRANT VIEW SERVER STATE TO \u003Cyour login\u003E;",
+      "feature": "topQueries"
+    },
+    "partial": []
+  },
+  "overlap": {
+    "status": "ok",
+    "data": [
+      {
+        "kind": "exact-duplicate",
+        "table": {
+          "kind": "table",
+          "id": "mssql:d5:o901578250"
+        },
+        "indexes": [
+          {
+            "kind": "index",
+            "id": "mssql:d5:o901578250:i2"
+          },
+          {
+            "kind": "index",
+            "id": "mssql:d5:o901578250:i3"
+          }
+        ],
+        "indexNames": [
+          "ix_orders_customer",
+          "ix_orders_customer_dup"
+        ],
+        "suggestion": "Drop ix_orders_customer_dup."
+      }
+    ],
+    "unavailable": null,
+    "partial": []
+  },
+  "countersSince": "2026-12-08T22:00:00Z",
+  "columns": [
+    {
+      "key": "fragmentationPct",
+      "label": "Fragmentation",
+      "unit": "pct",
+      "estimated": null
+    },
+    {
+      "key": "pageCount",
+      "label": "Pages",
+      "unit": "count",
+      "estimated": null
+    }
+  ]
+}

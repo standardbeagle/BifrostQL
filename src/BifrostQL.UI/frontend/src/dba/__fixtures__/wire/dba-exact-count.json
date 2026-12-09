@@ -1,0 +1,9 @@
+{
+  "status": "ok",
+  "data": {
+    "rows": 20000,
+    "elapsedMs": 41
+  },
+  "unavailable": null,
+  "partial": []
+}

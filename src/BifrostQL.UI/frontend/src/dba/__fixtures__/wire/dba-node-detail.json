@@ -1,0 +1,50 @@
+{
+  "status": "ok",
+  "data": {
+    "properties": [
+      {
+        "label": "Created",
+        "value": "2026-12-01T10:00:00Z",
+        "unit": "time"
+      },
+      {
+        "label": "Compression",
+        "value": "none",
+        "unit": null
+      }
+    ],
+    "ddl": "CREATE TABLE [dbo].[orders] (...)",
+    "openTable": {
+      "schema": "dbo",
+      "name": "orders"
+    },
+    "children": [
+      {
+        "key": "rows",
+        "label": "Rows",
+        "unit": "count",
+        "estimated": true
+      },
+      {
+        "key": "reservedBytes",
+        "label": "Reserved",
+        "unit": "bytes",
+        "estimated": null
+      },
+      {
+        "key": "fragmentationPct",
+        "label": "Fragmentation",
+        "unit": "pct",
+        "estimated": null
+      },
+      {
+        "key": "lastUsed",
+        "label": "Last used",
+        "unit": "time",
+        "estimated": null
+      }
+    ]
+  },
+  "unavailable": null,
+  "partial": []
+}

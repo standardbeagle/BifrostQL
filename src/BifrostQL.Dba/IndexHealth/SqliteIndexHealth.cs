@@ -38,7 +38,6 @@ public sealed class SqliteIndexHealth : IndexHealthBase<SqliteIndexHealth.Scope>
 
     public const string LargeFileSentence = "This file is large, so Quick mode reads no pages. Sampled reads every page for fragmentation and density.";
     public const string NoFileSentence = "This database has no file to read pages from (an in-memory or temporary database, or an encrypted file).";
-    public const string WalSentence = "Pages still in the write-ahead log are not counted until the next checkpoint.";
     public const string ChangedSentence = "Some indexes changed while they were read and are left out. Scan again.";
     public const string NoUsageSentence =
         "SQLite keeps no usage counters. Record a workload on the Recording tab and index usage is read from the plans of what bifrostui ran.";
@@ -228,12 +227,6 @@ public sealed class SqliteIndexHealth : IndexHealthBase<SqliteIndexHealth.Scope>
         if (reader is null)
             return DbaSection<IReadOnlyList<IndexPhysical>>.Missing(
                 new DbaUnavailable(DbaReasonCode.NotApplicable, NoFileSentence, null, DbaFeatures.IndexHealth));
-
-        string? journal;
-        await using (var cmd = session.Command(conn, $"PRAGMA {quoted}.journal_mode"))
-            journal = await cmd.ExecuteScalarAsync(ct) as string;
-        if (string.Equals(journal, "wal", StringComparison.OrdinalIgnoreCase) && new FileInfo(file + "-wal") is { Exists: true, Length: > 32 })
-            notes.Add(new DbaUnavailable(DbaReasonCode.NotApplicable, WalSentence, null, DbaFeatures.IndexHealth));
 
         var byName = indexes.ToDictionary(i => i.Name, StringComparer.Ordinal);
         var roots = new List<(string Name, long Root)>();

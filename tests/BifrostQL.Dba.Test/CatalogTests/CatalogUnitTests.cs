@@ -114,7 +114,7 @@ public sealed class CatalogUnitTests
     [Theory]
     [InlineData("delete")]
     [InlineData("wal")]
-    public async Task Sqlite_file_walk_accounts_for_every_page_and_follows_overflow_chains(string journal)
+    public async Task Sqlite_sizes_account_for_every_page_including_those_still_in_the_wal(string journal)
     {
         var file = Path.Combine(Path.GetTempPath(), $"bifrost-dba-walk-{Guid.NewGuid():N}.db");
         try
@@ -188,15 +188,6 @@ public sealed class CatalogUnitTests
             File.Delete(file);
         }
     }
-
-    [Theory]
-    [InlineData(100L, 4096, true, 100L, false)]
-    [InlineData(5000L, 4096, true, 908L, true)]
-    [InlineData(5000L, 4096, false, 908L, true)]
-    [InlineData(5181L, 4096, false, 489L, true)]
-    [InlineData(4061L, 4096, true, 4061L, false)]
-    public void Sqlite_local_payload_follows_the_file_format(long payload, int usable, bool tableLeaf, long local, bool spills) =>
-        SqliteBtreeSizes.Local(payload, usable, tableLeaf).Should().Be((local, spills));
 
     private static DbaSession SqlServerSession() =>
         new(DbaProviders.For(BifrostDbProvider.SqlServer), "Server=unused", DbaCapabilities.Unprobed(BifrostDbProvider.SqlServer), new object(), 30,

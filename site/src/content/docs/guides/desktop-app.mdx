@@ -211,7 +211,7 @@ The tabs are being filled in. A tab that isn't ready yet says so.
 | SQL Server | `sys.dm_db_partition_stats` (needs `VIEW DATABASE STATE`; without it, row counts still show and sizes say why) | exact | per index, with each range's bounds |
 | PostgreSQL | `pg_relation_size` per fork | estimate (`reltuples`, after `ANALYZE`) | declarative partitions and their indexes |
 | MySQL | `information_schema` (stats expiry off for the session); per index from `mysql.innodb_index_stats` | estimate | per table, with each range or list |
-| SQLite | `dbstat` (when the build has it) | `sqlite_stat1` after `ANALYZE`; tables up to 4 MB without one are counted exactly | none |
+| SQLite | `dbstat` when the build has it; otherwise read from the database file and its committed WAL frames (files up to 1 GB) | `sqlite_stat1` after `ANALYZE`; tables up to 4 MB without one are counted exactly | none |
 
 Select a row (click, or Enter) to see its properties and definition: an index's `CREATE INDEX`, a table's DDL on **Show DDL**, with **Copy**. A table of the loaded schema has **Open in grid** and **Open in ER diagram**. Databases your login can't open are listed greyed with the reason. The tree is a keyboard tree grid: arrow keys move and open, Home and End jump, Enter selects, and `*` opens every sibling. A level with more than 500 objects ends in **Load more**.
 

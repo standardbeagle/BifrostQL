@@ -12,8 +12,11 @@ namespace BifrostQL.Dba.IndexHealth;
 /// <para>
 /// The file is opened read-only and shared, so the database stays open for everyone else. The
 /// reader trusts nothing it reads: every offset is bounds-checked, a page is visited once, and a
-/// malformed page stops that tree's walk with <see cref="InvalidDataException"/>. In WAL mode,
-/// pages still in the log are not in the file yet; the caller says so.
+/// malformed page stops that tree's walk with <see cref="InvalidDataException"/>. In WAL mode
+/// the log's committed frames overlay the file (the newest frame of each page up to the last
+/// commit wins, and that commit's size is the page count), so pages not yet checkpointed are
+/// read where SQLite itself would read them; frames of a transaction still being written are
+/// ignored.
 /// </para>
 /// </summary>
 internal sealed class SqliteBTreeReader : IDisposable
@@ -21,15 +24,22 @@ internal sealed class SqliteBTreeReader : IDisposable
     private static ReadOnlySpan<byte> Magic => "SQLite format 3\0"u8;
 
     private readonly SafeFileHandle _file;
+    private readonly SafeFileHandle? _wal;
+    private readonly IReadOnlyDictionary<long, long> _walFrames;
     private readonly byte[] _page;
 
     public int PageSize { get; }
     public int Usable { get; }
     public long PageCount { get; }
 
-    private SqliteBTreeReader(SafeFileHandle file, int pageSize, int reserved, long pageCount)
+    /// <summary>Pages the reader takes from the write-ahead log instead of the file.</summary>
+    public int WalPages => _walFrames.Count;
+
+    private SqliteBTreeReader(SafeFileHandle file, SafeFileHandle? wal, IReadOnlyDictionary<long, long> walFrames, int pageSize, int reserved, long pageCount)
     {
         _file = file;
+        _wal = wal;
+        _walFrames = walFrames;
         PageSize = pageSize;
         Usable = pageSize - reserved;
         PageCount = pageCount;
@@ -65,11 +75,70 @@ internal sealed class SqliteBTreeReader : IDisposable
             var valid = BinaryPrimitives.ReadUInt32BigEndian(header[24..]) == BinaryPrimitives.ReadUInt32BigEndian(header[92..]);
             var byLength = RandomAccess.GetLength(file) / pageSize;
             var pageCount = valid && inHeader > 0 ? Math.Min(inHeader, byLength) : byLength;
-            return new SqliteBTreeReader(file, pageSize, reserved, pageCount);
+            var (wal, frames, committed) = await OpenWalAsync(path + "-wal", pageSize, ct);
+            return new SqliteBTreeReader(file, wal, frames, pageSize, reserved, committed > 0 ? committed : pageCount);
         }
         catch
         {
             file.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The log's committed frames: for each page, the offset of its newest frame at or before the
+    /// last commit frame, and the database size in pages that commit recorded (0 for no log or no
+    /// commit). Frames stop at the first whose salts differ from the header's (a log restarted
+    /// over older frames).
+    /// </summary>
+    private static async Task<(SafeFileHandle? Wal, IReadOnlyDictionary<long, long> Frames, long Committed)> OpenWalAsync(string path, int pageSize, CancellationToken ct)
+    {
+        var none = (default(SafeFileHandle), (IReadOnlyDictionary<long, long>)new Dictionary<long, long>(), 0L);
+        if (!File.Exists(path))
+            return none;
+        var wal = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous);
+        try
+        {
+            var header = new byte[32];
+            if (await RandomAccess.ReadAsync(wal, header, 0, ct) < 32
+                || BinaryPrimitives.ReadUInt32BigEndian(header) is not (0x377f0682 or 0x377f0683)
+                || BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(8)) != (uint)pageSize)
+            {
+                wal.Dispose();
+                return none;
+            }
+            var salt1 = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(16));
+            var salt2 = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(20));
+            var length = RandomAccess.GetLength(wal);
+            var frames = new Dictionary<long, long>();
+            var pending = new Dictionary<long, long>();
+            long committed = 0;
+            var frame = new byte[24];
+            for (long offset = 32; offset + 24 + pageSize <= length; offset += 24 + pageSize)
+            {
+                if (await RandomAccess.ReadAsync(wal, frame, offset, ct) < 24
+                    || BinaryPrimitives.ReadUInt32BigEndian(frame.AsSpan(8)) != salt1
+                    || BinaryPrimitives.ReadUInt32BigEndian(frame.AsSpan(12)) != salt2)
+                    break;
+                pending[BinaryPrimitives.ReadUInt32BigEndian(frame)] = offset + 24;
+                var size = BinaryPrimitives.ReadUInt32BigEndian(frame.AsSpan(4));
+                if (size == 0)
+                    continue;
+                foreach (var (page, at) in pending)
+                    frames[page] = at;
+                pending.Clear();
+                committed = size;
+            }
+            if (frames.Count == 0)
+            {
+                wal.Dispose();
+                return none;
+            }
+            return (wal, frames, committed);
+        }
+        catch
+        {
+            wal.Dispose();
             throw;
         }
     }
@@ -90,7 +159,10 @@ internal sealed class SqliteBTreeReader : IDisposable
             var (page, depth) = stack.Pop();
             if (page < 1 || page > PageCount || depth > 64 || !visited.Add(page))
                 throw new InvalidDataException($"b-tree page {page} is out of range or repeated.");
-            if (await RandomAccess.ReadAsync(_file, _page, (page - 1) * PageSize, ct) < PageSize)
+            var read = _wal is not null && _walFrames.TryGetValue(page, out var at)
+                ? await RandomAccess.ReadAsync(_wal, _page, at, ct)
+                : await RandomAccess.ReadAsync(_file, _page, (page - 1) * PageSize, ct);
+            if (read < PageSize)
                 throw new InvalidDataException($"page {page} is past the end of the file.");
             var (children, spilled) = ParsePage(page, measure);
             overflow += spilled;
@@ -187,5 +259,9 @@ internal sealed class SqliteBTreeReader : IDisposable
         return value;
     }
 
-    public void Dispose() => _file.Dispose();
+    public void Dispose()
+    {
+        _file.Dispose();
+        _wal?.Dispose();
+    }
 }

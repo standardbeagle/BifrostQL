@@ -1508,6 +1508,18 @@ namespace BifrostQL.Core.Model
             public const string OutboxTable = "outbox-table";
 
             /// <summary>
+            /// Model-level notification channel (PostgreSQL <c>LISTEN</c>) that wakes the outbox
+            /// dispatcher as soon as a row commits, instead of at its next idle poll (5 s). The
+            /// database sends it: add a trigger on the outbox that runs
+            /// <c>pg_notify('&lt;channel&gt;', '')</c> after insert. A lowercase plain identifier;
+            /// model load refuses another value, and the key on a database without notifications.
+            /// A notification only ends an idle wait: a dispatcher backing off after a failure keeps
+            /// its back-off.
+            /// <para>Parsed by <c>OutboxWakeChannel.Parse</c> (model load and the dispatcher).</para>
+            /// </summary>
+            public const string OutboxWakeChannel = "outbox-wake-channel";
+
+            /// <summary>
             /// Model-level shared secret that signs webhook deliveries of outbox events. Each
             /// delivery carries an <c>X-Bifrost-Signature</c> header of the form
             /// <c>sha256=&lt;hex&gt;</c>, the HMAC-SHA256 of the request body keyed on the secret. For

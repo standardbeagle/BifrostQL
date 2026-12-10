@@ -374,6 +374,7 @@ namespace BifrostQL.Core.Model
             // Change Data Capture / outbound events (model-level). outbox-table names
             // the transactional outbox; webhook-secret signs drained deliveries.
             MetadataKeys.Cdc.OutboxTable,
+            MetadataKeys.Cdc.OutboxWakeChannel,
             MetadataKeys.Cdc.WebhookSecret,
             // Caller operation ids (model-level): the hidden table the records live in.
             MetadataKeys.OperationId.Store,

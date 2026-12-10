@@ -3,7 +3,7 @@ title: "BifrostQL Configuration & Metadata Syntax Reference"
 description: "Configure BifrostQL via appsettings.json: connection strings, provider detection, query limits, HTTP/3, and CSS-like metadata selector syntax."
 ---
 
-This page covers the core `appsettings.json` keys and the metadata rule syntax. BifrostQL reads configuration from `appsettings.json` or any ASP.NET Core configuration source, mostly under the `BifrostQL` section alongside root sections such as `ConnectionStrings`, `JwtSettings`, `Cors`, and `Cdc`. For all 171 built-in metadata keys see [Metadata Key Reference](/BifrostQL/reference/metadata-keys/); for C# registration methods, multi-database hosting (`AddBifrostEndpoints`), and protocol adapter options classes see [Host Options Reference](/BifrostQL/reference/host-options/).
+This page covers the core `appsettings.json` keys and the metadata rule syntax. BifrostQL reads configuration from `appsettings.json` or any ASP.NET Core configuration source, mostly under the `BifrostQL` section alongside root sections such as `ConnectionStrings`, `JwtSettings`, `Cors`, and `Cdc`. For every built-in metadata key see [Metadata Key Reference](/BifrostQL/reference/metadata-keys/); for C# registration methods, multi-database hosting (`AddBifrostEndpoints`), and protocol adapter options classes see [Host Options Reference](/BifrostQL/reference/host-options/).
 
 ## Full example
 
@@ -80,6 +80,14 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
 | `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |
 | `Cdc:Postmark:MessageStream` | string | Postmark default | Message stream used when the row's payload names none |
+| `Cdc:Http:ResultFunction` | string | none | `schema.function` called with `(payload jsonb, status int, headers jsonb, body text)` for every final outcome; turns on the HTTP connector sink for outbox rows whose `aggregate` starts with `Cdc:Http:AggregatePrefix`. See [HTTP connector sink](/BifrostQL/guides/cdc-events/#http-connector-sink) |
+| `Cdc:Http:AggregatePrefix` | string | `http.` | Outbox `aggregate` prefix sent as HTTP requests |
+| `Cdc:Http:TimeoutSeconds` | int | `30` | Per-request timeout, 1 to 300 |
+| `Cdc:Http:AllowedHosts` | string or array | any public host | Hosts a request with an absolute `url` may reach (`*.example.com` for subdomains) |
+| `Cdc:Http:AllowPrivateNetworks` | bool | `false` | Lets a request with an absolute `url` connect to loopback, private and link-local addresses |
+| `Connectors:ConnectionsTable` | string | none | `schema.table` of connection rows (`id`, `provider`, `access_token`, `refresh_token`, `token_expires_at`, `external_account_id`, `api_key`, `api_secret`) the HTTP connector sink reads credentials from |
+| `Connectors:Providers:<name>:BaseUrl` | string | none | A provider's https base address; requests name a `path` under it |
+| `Connectors:Providers:<name>:Auth` | string | `none` | `oauth2`, `platform-bearer`, `client-credentials`, `credentials` or `none`, with `TokenUrl`/`TokenPath`, `ClientId`, `ClientSecret`, `ApiKey`, `AccountHeader` and `TenantHeader` as the mode needs. See [Authentication modes](/BifrostQL/guides/cdc-events/#authentication-modes) |
 
 ### Environment variables
 
@@ -315,6 +323,7 @@ key below is defined in `MetadataKeys.Cdc`.
 | `event-sink` | `outbox` | table | Durable sink. Only `outbox` is recognized; defaults to `outbox` when omitted |
 | `event-payload` | `full`/`changed`/`keys` | table | How much of the row is captured in `payload`. Defaults to `full` |
 | `outbox-table` | qualified table name | model | The transactional outbox table events are written to. Required once any table sets `emit-events`; the table must exist and carry the outbox column contract |
+| `outbox-wake-channel` | channel name | model | PostgreSQL notification channel that wakes the dispatcher when an outbox row commits, instead of its 5-second idle poll. The database sends it from a trigger on the outbox. See [Waking the dispatcher on commit](/BifrostQL/guides/cdc-events/#waking-the-dispatcher-on-commit) |
 | `webhook-secret` | comma list of secrets | model | HMAC signing secret(s) for the webhook sink. Multiple values enable zero-downtime secret rotation |
 | `subscription-tables` | comma list of qualified tables | model | Fail-closed delivery allow-list: an event delivers only if its `aggregate` is listed. Presence of any `subscription-*` key activates the subscription; an empty allow-list delivers nothing |
 | `subscription-tenant` | tenant id | model | Binds the subscription to one tenant — only outbox rows whose `tenant` equals it are delivered; null/unknown-tenant rows never are |
@@ -323,7 +332,7 @@ key below is defined in `MetadataKeys.Cdc`.
 With no `subscription-*` key every event is delivered (deliver-all). Unknown
 `subscription-*` keys and a `subscription-tables` entry naming a non-existent
 table fail at model load. The delivery-sink host settings (`Cdc:WebhookUrl`,
-`Cdc:NatsUrl`, `Cdc:Postmark`) live in application configuration, not metadata — see the
+`Cdc:NatsUrl`, `Cdc:Postmark`, `Cdc:Http`, `Connectors`) live in application configuration, not metadata — see the
 [guide](/BifrostQL/guides/cdc-events/#delivery).
 
 ```json

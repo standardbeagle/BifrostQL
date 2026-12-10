@@ -1,0 +1,82 @@
+using System;
+using System.Data.Common;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using BifrostQL.Core.Model;
+
+namespace BifrostQL.Core.Modules.Cdc
+{
+    /// <summary>
+    /// What the <see cref="OutboxDispatcher"/> tells an <see cref="IOutcomeEventSink"/> about one
+    /// delivery: the endpoint's model and connection (a sink that reads a row of its own, such as
+    /// a connection's credentials, reads it here) and where the row stands in its attempt budget.
+    /// </summary>
+    public sealed class EventDeliveryContext
+    {
+        /// <param name="model">The model of the endpoint whose outbox is drained.</param>
+        /// <param name="connectionFactory">That endpoint's connection factory.</param>
+        /// <param name="attempt">This attempt, counted from 1.</param>
+        /// <param name="maxAttempts">The attempt budget; the attempt equal to it is the last.</param>
+        public EventDeliveryContext(IDbModel model, IDbConnFactory connectionFactory, int attempt, int maxAttempts)
+        {
+            Model = model ?? throw new ArgumentNullException(nameof(model));
+            ConnectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
+            Attempt = attempt;
+            MaxAttempts = maxAttempts;
+        }
+
+        /// <summary>The model of the endpoint whose outbox is drained.</summary>
+        public IDbModel Model { get; }
+
+        /// <summary>That endpoint's connection factory.</summary>
+        public IDbConnFactory ConnectionFactory { get; }
+
+        /// <summary>This attempt, counted from 1.</summary>
+        public int Attempt { get; }
+
+        /// <summary>The attempt budget.</summary>
+        public int MaxAttempts { get; }
+    }
+
+    /// <summary>
+    /// The result of one delivery by an <see cref="IOutcomeEventSink"/>: the
+    /// <see cref="EventDeliveryResult"/>, plus an optional <see cref="Complete"/> step the
+    /// dispatcher runs when this outcome is final, and an optional <see cref="RetryAfter"/> the
+    /// downstream asked for.
+    /// </summary>
+    public readonly record struct EventDelivery(EventDeliveryResult Result)
+    {
+        /// <summary>
+        /// Runs on the dispatcher's connection, inside the transaction that also stamps the
+        /// outbox row, when the outcome is final: <see cref="EventDeliveryResult.Delivered"/>,
+        /// <see cref="EventDeliveryResult.PermanentFailure"/>, or a
+        /// <see cref="EventDeliveryResult.TransientFailure"/> on the last attempt. The step and
+        /// the stamp commit together. When the step throws, the transaction rolls back and the
+        /// row is retried like a transient failure (the request is sent again). A completed
+        /// permanent failure is stamped dispatched, not dead-lettered: the step has handled it.
+        /// Not run for a transient failure with attempts left.
+        /// </summary>
+        public Func<DbConnection, DbTransaction, CancellationToken, Task>? Complete { get; init; }
+
+        /// <summary>
+        /// For a transient failure: the wait the downstream asked for (an HTTP <c>Retry-After</c>).
+        /// The dispatcher waits at least this long, up to its back-off ceiling, before the next pass.
+        /// </summary>
+        public TimeSpan? RetryAfter { get; init; }
+    }
+
+    /// <summary>
+    /// An <see cref="IEventSink"/> whose delivery has an outcome to apply in the database (the
+    /// response of an HTTP request a SQL function records) and that needs the endpoint's model and
+    /// connection to deliver. The dispatcher calls this overload instead of
+    /// <see cref="IEventSink.DeliverAsync"/>. The sink contract is unchanged: it never retries and
+    /// never touches the outbox table; the dispatcher runs <see cref="EventDelivery.Complete"/>.
+    /// </summary>
+    public interface IOutcomeEventSink : IEventSink
+    {
+        /// <summary>Delivers <paramref name="envelope"/>, as <see cref="IEventSink.DeliverAsync"/> does.</summary>
+        ValueTask<EventDelivery> DeliverAsync(
+            JsonObject envelope, string idempotencyKey, EventDeliveryContext context, CancellationToken cancellationToken);
+    }
+}

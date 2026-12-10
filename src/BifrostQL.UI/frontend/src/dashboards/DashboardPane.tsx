@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { runChart } from "../charts/ChartPane";
 import { ChartPreview } from "../charts/ChartPreview";
-import { measureLabel, parseChartDefinition, type ChartData, type ChartDefinition } from "../charts/chart-model";
+import { chartGroupFields, measureLabel, parseChartDefinition, toChartDefinitionV2, type ChartData, type ChartDefinition } from "../charts/chart-model";
 import { foreignLinkFields, foreignLinkSelections, PANE_SCHEMA_QUERY, paneCellText, paneColumnLabel, toPaneTables, type PaneTable } from "../lib/pane-schema";
 import { toFilter } from "../designer/designer-state";
 import { parseQueryDefinition } from "../designer/saved-query";
@@ -11,6 +11,7 @@ import { assertDashboardName, blankDashboard, type CountTileConfig, type Dashboa
 import { openChart } from "../charts/chart-store";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
 import "./dashboard.css";
+import { DashboardExportActions } from "./DashboardExportActions";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
@@ -238,7 +239,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable }: 
     <section className="bifrost-dashboard-main" aria-label="Dashboard"><div className="bifrost-dashboard-toolbar">{editMode
       ? <><label>Name <input aria-label="Dashboard name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save dashboard</button>{active && <button type="button" onClick={() => void rename()}>Rename dashboard</button>}{active && <button type="button" onClick={() => void removeDashboard()}>Delete dashboard</button>}</>
       : <h2 className="bifrost-dashboard-title">{name}</h2>}
-      <button type="button" aria-pressed={editMode} onClick={() => setEditMode((value) => !value)}>{editMode ? "View dashboard" : "Edit dashboard"}</button><button type="button" aria-label="Refresh dashboard data" title="Re-run every tile over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button>{editMode && <><button type="button" disabled={!canAddTiles} onClick={() => addTile("chart")}>Add chart</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("count")}>Add count</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("table")}>Add table</button></>}</div>
+      <button type="button" aria-pressed={editMode} onClick={() => setEditMode((value) => !value)}>{editMode ? "View dashboard" : "Edit dashboard"}</button><button type="button" aria-label="Refresh dashboard data" title="Re-run every tile over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button><DashboardExportActions name={name} definition={definition} objects={objects} store={store} onError={setError} onImported={(object) => { void reload().then(() => open(object)); }} />{editMode && <><button type="button" disabled={!canAddTiles} onClick={() => addTile("chart")}>Add chart</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("count")}>Add count</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("table")}>Add table</button></>}</div>
       {error && <p role="alert">{error}</p>}
       {editMode && schemaError && <p role="alert">Schema failed to load, so new tiles cannot be added: {schemaError}</p>}
       <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} role="group" aria-label="Dashboard tile grid">
@@ -303,7 +304,8 @@ function ChartTile({ fetcher, definition, refreshSeconds, table }: { fetcher: Gr
   const request = useMemo(() => () => runChart(fetcher, definition, table), [fetcher, definition, table]);
   const { value, error } = useTileRequest<ChartData>(request, refreshSeconds);
   if (error) return <p className="bifrost-dashboard-error" role="alert">Chart failed: {error}</p>;
-  return value ? <ChartPreview type={definition.chartType} data={value} measures={definition.measures} fill /> : <p>Loading chart…</p>;
+  // The whole definition reaches the visual: a KPI card's or gauge's target, a stack's series.
+  return value ? <ChartPreview type={definition.chartType} data={value} measures={toChartDefinitionV2(definition).measures} dimensions={chartGroupFields(definition).map((field) => field.column)} definition={toChartDefinitionV2(definition)} fill /> : <p>Loading chart…</p>;
 }
 
 // `<table>Aggregate` returns a list; with no groupBy it is one row holding the count.

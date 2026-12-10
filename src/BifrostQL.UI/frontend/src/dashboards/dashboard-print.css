@@ -1,0 +1,20 @@
+/* Print to PDF for a dashboard: a landscape page holding the tiles at their
+   grid positions, with no toolbar, list or tile controls. Print starts by
+   giving the pane the page's width (PRINTING_CLASS, DashboardExportActions),
+   so each chart lays out for the page before the print dialog opens. The
+   shell's print rules (app.css) already hide the header and the sidebar. */
+.bifrost-dashboard-pane--printing .bifrost-dashboard-main { flex: 0 0 auto; width: 1040px; }
+
+@media print {
+  @page bifrost-dashboard { size: A4 landscape; margin: 10mm; }
+  .bifrost-dashboard-pane { page: bifrost-dashboard; padding: 0 !important; }
+  .bifrost-dashboard-pane .bifrost-dashboard-toolbar > :not(.bifrost-dashboard-title),
+  .bifrost-dashboard-pane .bifrost-dashboard-tile__controls,
+  .bifrost-dashboard-pane .bifrost-dashboard-tile__body > button,
+  .bifrost-dashboard-pane .bifrost-dashboard-list { display: none !important; }
+  .bifrost-dashboard-pane .bifrost-dashboard-main { width: 1040px !important; }
+  .bifrost-dashboard-pane .bifrost-dashboard-grid { display: grid !important; }
+  .bifrost-dashboard-pane .bifrost-dashboard-tile { break-inside: avoid; page-break-inside: avoid; background: #fff !important; border-color: #999 !important; }
+  .bifrost-dashboard-pane .bifrost-dashboard-tile__body { overflow: visible !important; }
+  .bifrost-dashboard-pane .bifrost-dashboard-tile h3, .bifrost-dashboard-pane .bifrost-dashboard-title { color: #000 !important; }
+}

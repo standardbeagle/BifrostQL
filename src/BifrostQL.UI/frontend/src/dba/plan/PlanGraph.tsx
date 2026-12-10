@@ -24,11 +24,9 @@ function PlanOpNode({ data, selected }: NodeProps<PlanFlowNode>) {
   const object = objectLabel(node);
   const rows = rowsOut(node);
   const select = (data as { onSelect?: (id: string) => void }).onSelect;
-  const description = [
-    node.operator,
-    object ? `on ${object}` : null,
-    costPct !== null ? `${formatPct(costPct)} of the cost` : null,
-    rows !== null ? formatRows(rows) : null,
+  // The button is named by its own text (WCAG 2.5.3: the name contains what is shown), with
+  // screen-reader-only connectors so it reads "Seek, on dbo.orders, 40% of the cost, 12 rows".
+  const extras = [
     misestimate ? 'row estimate off by more than 10 times' : null,
     node.warnings.length > 0 ? `${node.warnings.length} warning${node.warnings.length > 1 ? 's' : ''}` : null,
   ].filter(Boolean).join(', ');
@@ -41,16 +39,17 @@ function PlanOpNode({ data, selected }: NodeProps<PlanFlowNode>) {
       style={heatStyle(costPct)}
     >
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <button type="button" className="dba-plan-node__button" aria-label={description} aria-pressed={selected} onClick={() => select?.(node.id)}>
+      <button type="button" className="dba-plan-node__button" aria-pressed={selected} onClick={() => select?.(node.id)}>
         <span className="dba-plan-node__op">
           {node.warnings.length > 0 && <WarningIcon className="dba-plan-node__warn" size={12} aria-hidden="true" />}
           {node.operator}
         </span>
-        {object && <span className="dba-plan-node__object">{object}</span>}
+        {object && <span className="dba-plan-node__object"><span className="bifrost-sr-only">, on </span>{object}</span>}
         <span className="dba-plan-node__meta">
-          {costPct !== null && <span className="dba-plan-node__cost">{formatPct(costPct)}</span>}
-          {rows !== null && <span>{formatRows(rows)}</span>}
+          {costPct !== null && <span className="dba-plan-node__cost"><span className="bifrost-sr-only">, </span>{formatPct(costPct)}<span className="bifrost-sr-only"> of the cost</span></span>}
+          {rows !== null && <span><span className="bifrost-sr-only">, </span>{formatRows(rows)}</span>}
         </span>
+        {extras && <span className="bifrost-sr-only">, {extras}</span>}
       </button>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>

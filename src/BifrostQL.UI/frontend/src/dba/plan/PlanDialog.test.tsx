@@ -28,6 +28,12 @@ describe('PlanDialog', () => {
     expect(plan).toHaveBeenCalledWith({ statement: 'SELECT * FROM o WHERE customer_id = 1', mode: 'estimated' }, expect.anything());
     const search = within(dialog).getByRole('button', { name: /^SEARCH \(index\), on o \(ix_orders_customer\)/ });
     expect(search.tabIndex).not.toBe(-1);
+    // Named by its own text, never an aria-label: axe label-content-name-mismatch (WCAG 2.5.3)
+    // failed when the visible spans ran together differently from a separate label.
+    for (const node of dialog.querySelectorAll('.dba-plan-node__button')) {
+      expect(node.hasAttribute('aria-label'), node.textContent ?? '').toBe(false);
+    }
+    expect(search.querySelector('.dba-plan-node__object')?.textContent).toBe(', on o (ix_orders_customer)');
     expect(dialog.textContent).toContain('no cost model');
   });
 

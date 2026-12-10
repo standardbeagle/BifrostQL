@@ -53,7 +53,7 @@ async function expectNoSeriousViolations(page: Page, screen: string, ungated: re
   expect.soft(lines, `${screen}: serious/critical axe violations`).toEqual([]);
 }
 
-type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder' | 'Reports' | 'Charts' | 'Pivot' | 'Dashboards' | 'ER diagram' | 'Metadata';
+type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder' | 'Reports' | 'Charts' | 'Pivot' | 'Dashboards' | 'ER diagram' | 'Metadata' | 'Assistant';
 
 async function openPane(page: Page, name: PaneName): Promise<void> {
   const button = page.getByRole('button', { name, exact: true });
@@ -295,7 +295,7 @@ for (const theme of ['dark', 'light'] as const) {
         expect(background).toMatch(/^rgb\(/);
       });
 
-      for (const pane of ['Query builder', 'Form builder', 'Reports', 'Charts', 'Pivot', 'Dashboards', 'ER diagram'] as const) {
+      for (const pane of ['Query builder', 'Form builder', 'Reports', 'Charts', 'Pivot', 'Dashboards', 'ER diagram', 'Assistant'] as const) {
         test(`${pane} pane`, async ({ page }) => {
           await openPane(page, pane);
           await expectNoSeriousViolations(page, pane);

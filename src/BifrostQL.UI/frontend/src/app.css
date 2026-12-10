@@ -525,7 +525,7 @@
   .bifrost-pane-slot[hidden] { display: none; }
 
   /* The editor's skip link (WCAG 2.4.1): the page's first Tab stop, visible
-     only while focused, ahead of the header's profile, transport and eleven pane
+     only while focused, ahead of the header's profile, transport and twelve pane
      buttons. */
   .bifrost-skip-link {
     position: absolute;
@@ -562,7 +562,7 @@
   }
 
   /* BifrostQL header when connected */
-  /* Wraps rather than clipping: brand, profile, transport, eleven pane buttons and
+  /* Wraps rather than clipping: brand, profile, transport, twelve pane buttons and
      About/Disconnect are wider than a 1280px window. min-height (not height) lets
      a wrapped header grow instead of overlapping the editor below it. */
   /* Two rows: .bifrost-header__bar (brand, connection, profile, transport,
@@ -592,7 +592,7 @@
     gap: 0.25rem;
     padding: 0 0.75rem 0.375rem;
   }
-  /* A phone or a 200%-zoomed window: the eleven pane buttons are one row that
+  /* A phone or a 200%-zoomed window: the twelve pane buttons are one row that
      scrolls sideways (focus scrolls a button into view) instead of two or
      three wrapped rows above the grid (R2-24: at 375 px the header, pane tabs
      and toolbars took 415 of 667 px). */

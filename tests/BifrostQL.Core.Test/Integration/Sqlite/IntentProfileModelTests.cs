@@ -75,15 +75,17 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
     }
 
     /// <summary>The endpoint shape the server bootstraps (ProfileCacheBootstrapper): a base build plus a per-profile cache.</summary>
-    private PathCache<Inputs> Endpoints()
+    private PathCache<Inputs> Endpoints() => Endpoints(Array.Empty<string>(), _registry);
+
+    private static PathCache<Inputs> Endpoints(string[] baseRules, BifrostProfileRegistry registry)
     {
         var pathCache = new PathCache<Inputs>();
         pathCache.AddLoader(EndpointPath, async () =>
         {
             var factory = new SqliteDbConnFactory(ConnString);
-            var loader = new DbModelLoader(factory, new MetadataLoader(Array.Empty<string>()));
+            var loader = new DbModelLoader(factory, new MetadataLoader(baseRules));
             var read = await loader.ReadAsync();
-            var cache = new ProfileModelCache(loader, read, Array.Empty<string>(), null, _registry);
+            var cache = new ProfileModelCache(loader, read, baseRules, null, registry);
             var (model, schema) = cache.GetFor(null);
             return new Inputs(new Dictionary<string, object?>
             {
@@ -187,6 +189,8 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
     [InlineData("select")]
     [InlineData("filter")]
     [InlineData("sort")]
+    [InlineData("group")]
+    [InlineData("aggregate")]
     public async Task StampedRead_NamingAProfileHiddenColumn_IsRefusedAtTheSeam(string position)
     {
         var endpoints = Endpoints();
@@ -194,13 +198,37 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
 
         GqlObjectQuery Shape(IDbModel model)
         {
-            var query = Select(model, "customers", "id", "name");
+            var grouped = position is "group" or "aggregate";
+            var query = grouped ? Select(model, "customers") : Select(model, "customers", "id", "name");
             var table = query.DbTable;
+            var nickname = table.ColumnLookup["nickname"];
+            var name = table.ColumnLookup["name"];
             switch (position)
             {
                 case "select": query.ScalarColumns.Add(new GqlObjectColumn("nickname")); break;
                 case "filter": query.Filter = TableFilterFactory.Equals(table, "nickname", "annie"); break;
-                default: query.Sort.Add("nickname_asc"); break;
+                case "sort": query.Sort.Add("nickname_asc"); break;
+                // The grouped-aggregate surface (MCP bifrost_aggregate, chat aggregate tools): a
+                // hidden column as a group key, or as the measure under a visible group key.
+                case "group":
+                    query.GroupedAggregate = new GroupedAggregate
+                    {
+                        GroupColumns = new[] { new AggregateGroupColumn(nickname, nickname.GraphQlName) },
+                        IncludeCount = true,
+                        ValueColumns = Array.Empty<AggregateValueColumn>(),
+                    };
+                    break;
+                default:
+                    query.GroupedAggregate = new GroupedAggregate
+                    {
+                        GroupColumns = new[] { new AggregateGroupColumn(name, name.GraphQlName) },
+                        IncludeCount = false,
+                        ValueColumns = new[]
+                        {
+                            new AggregateValueColumn(AggregateOperationType.Max, nickname, "_max", "_max_nickname"),
+                        },
+                    };
+                    break;
             }
             return query;
         }
@@ -392,5 +420,104 @@ public sealed class IntentProfileModelTests : IAsyncLifetime
         var act = () => reads.GetModelAsync(EndpointPath, rogue);
         (await act.Should().ThrowAsync<BifrostExecutionError>())
             .Which.Message.Should().Be("The request's profile is not available.");
+    }
+
+    // A profile cache reset (reconnect, the desktop's profile rebind) rebuilds each profile's model
+    // as new instances. A stamped query built against the profile model from before the reset is
+    // refused as stale (retryable), never run under the old instance's rules; rebuilt, it runs.
+    [Fact]
+    public async Task StampedIntent_BuiltBeforeAProfileCacheReset_IsRefusedAsStale()
+    {
+        var endpoints = Endpoints();
+        var reads = Reads(endpoints);
+        var stamped = Stamped();
+        var before = await reads.GetModelAsync(EndpointPath, stamped);
+        (await Names(reads, before, stamped)).Should().Equal("Ann");
+
+        (await endpoints.GetValueAsync(EndpointPath)).TryGetValue("profileModelCache", out var cache).Should().BeTrue();
+        ((ProfileModelCache)cache!).Reset();
+
+        var act = () => Names(reads, before, stamped);
+        var error = (await act.Should().ThrowAsync<BifrostExecutionError>()).Which;
+        error.Message.Should().Be(QueryIntentExecutor.StaleModelMessage);
+        error.ErrorCode.Should().Be(QueryIntentExecutor.StaleModelCode);
+
+        var after = await reads.GetModelAsync(EndpointPath, stamped);
+        after.Should().NotBeSameAs(before);
+        // Rebuilt, the read runs under the profile's rules.
+        (await Names(reads, after, stamped)).Should().Equal("Ann");
+    }
+
+    // Base rules every overlay below tries to relax: tenant isolation on customers, and a hidden
+    // nickname. Seeded so a relaxed rule would show: t1 holds Ann (nickname 'annie') and Cat.
+    private static readonly string[] GuardedBaseRules =
+    {
+        "*.customers { tenant-filter: tenant_id }",
+        "*.customers.nickname { visibility: hidden }",
+    };
+
+    public static TheoryData<string> RelaxingOverlays => new()
+    {
+        "*.customers.nickname { visibility: visible }",
+        "*.customers { tenant-filter: name }",
+        "*.customers { tenant-filter: id }",
+    };
+
+    // An overlay may not un-hide a base-hidden column or replace the base tenant filter: a stamped
+    // intent under such a profile is refused (the build fails ProfileOverlayGuard), and it is never
+    // served the relaxed model or the base model in its place. The base rules still bind an
+    // unstamped intent on the same endpoint.
+    [Theory]
+    [MemberData(nameof(RelaxingOverlays))]
+    public async Task StampedIntent_UnderAnOverlayThatRelaxesABaseRule_IsRefused(string overlay)
+    {
+        var registry = new BifrostProfileRegistry();
+        registry.Add(new BifrostProfile { Name = "relaxed", Modules = Array.Empty<string>(), Metadata = new[] { overlay } });
+        var endpoints = Endpoints(GuardedBaseRules, registry);
+        var reads = Reads(endpoints);
+        var stamped = new Dictionary<string, object?>
+        {
+            ["tenant_id"] = "t1",
+            [BifrostProfile.UserContextKey] = registry.Get("relaxed"),
+        };
+
+        var resolve = () => reads.GetModelAsync(EndpointPath, stamped);
+        (await resolve.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.Message.Should().Be("The request's profile is not available.");
+
+        var baseModel = await reads.GetModelAsync(EndpointPath, Unstamped());
+        var run = () => Names(reads, baseModel, stamped);
+        (await run.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.Message.Should().Be("The request's profile is not available.");
+
+        // Control: the base rules hold for an unstamped intent: tenant t1 only, nickname refused.
+        (await Names(reads, baseModel, Unstamped())).Should().Equal("Ann", "Cat");
+        var hidden = async () => await reads.ExecuteAsync(new QueryIntent
+        {
+            Query = Select(baseModel, "customers", "id", "nickname"), UserContext = Unstamped(), Endpoint = EndpointPath,
+        });
+        (await hidden.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
+
+    // The same overlays with allowWidening: the operator's explicit opt-in is honoured, which is
+    // what makes the refusal above the guard's doing and not a broken profile build.
+    [Theory]
+    [MemberData(nameof(RelaxingOverlays))]
+    public async Task StampedIntent_UnderARelaxingOverlay_WithAllowWidening_Builds(string overlay)
+    {
+        var registry = new BifrostProfileRegistry();
+        registry.Add(new BifrostProfile
+        {
+            Name = "relaxed", Modules = Array.Empty<string>(), Metadata = new[] { overlay }, AllowWidening = true,
+        });
+        var reads = Reads(Endpoints(GuardedBaseRules, registry));
+        var stamped = new Dictionary<string, object?>
+        {
+            ["tenant_id"] = "t1",
+            [BifrostProfile.UserContextKey] = registry.Get("relaxed"),
+        };
+
+        (await reads.GetModelAsync(EndpointPath, stamped)).Tables.Select(t => t.DbName).Should().Contain("customers");
     }
 }

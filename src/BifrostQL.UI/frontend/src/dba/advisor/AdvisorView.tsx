@@ -11,6 +11,7 @@ import type {
   DbaDropCandidate,
   DbaIndexSuggestion,
   DbaIndexSuggestions,
+  DbaNodeRef,
   DbaRecordingSummary,
 } from '../types';
 import './advisor.css';
@@ -56,6 +57,7 @@ export function AdvisorView() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [applied, setApplied] = useState<string | null>(null);
+  const [leftover, setLeftover] = useState<{ index: DbaNodeRef; message: string } | null>(null);
 
   const { data, error, loading, reload } = useDbaRequest(
     (signal) =>
@@ -97,7 +99,14 @@ export function AdvisorView() {
 
   const onApplied = (result: DbaDdlApplyResponse) => {
     const what = pending?.label ?? 'Change';
-    setApplied(`${what} done in ${result.elapsedMs} ms.${result.leftInvalid ? ' The build left an invalid index; analyze again to drop it.' : ''}`);
+    if (result.leftInvalid) {
+      // A stopped build left its index (Postgres CONCURRENTLY: INVALID): say so and offer the drop.
+      setApplied(null);
+      setLeftover({ index: result.leftInvalid, message: result.messages[result.messages.length - 1] ?? 'The build left an invalid index.' });
+    } else {
+      setLeftover(null);
+      setApplied(`${what} done in ${result.elapsedMs} ms.`);
+    }
     reload();
   };
 
@@ -153,6 +162,18 @@ export function AdvisorView() {
       <DbaRequestStatus loading={loading} error={error} onRetry={reload} />
       {actionError && <p className="dba-request-error" role="alert">{actionError}</p>}
       <p className="dba-status-line" role="status">{applied ?? ''}</p>
+      {leftover && (
+        <div className="dba-request-error" role="alert">
+          <p>{leftover.message}</p>
+          <button
+            type="button"
+            className="dba-link-button"
+            onClick={() => void preview('Drop index', true, { action: 'drop-index', target: leftover.index })}
+          >
+            Preview drop of the invalid index
+          </button>
+        </div>
+      )}
 
       {data && (
         <DbaSectionView section={data} title="Index suggestions">

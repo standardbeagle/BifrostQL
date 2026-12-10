@@ -62,7 +62,7 @@ public abstract class IndexDdlBase : IDbaDdlActions
                 ? $"An index named {stored.IndexName} already exists on this table."
                 : await ObjectPermissionAsync(session, conn, table, ct);
             return DbaSection<DbaDdlPlan>.Ok(new DbaDdlPlan("create-index", statements, inTx, warnings, reason is null, reason,
-                new DbaDdlEstimate(stored.EstSizeBytes, stored.BuildClass)));
+                new DbaDdlEstimate(stored.EstSizeBytes, stored.BuildClass), new DbaIndexBuild(table.Ref, stored.IndexName)));
         }
 
         // drop-index: every target an index ref, resolved through its table.

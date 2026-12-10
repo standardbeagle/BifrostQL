@@ -6,11 +6,12 @@ import type { DbaIndexSuggestions, DbaNodeRef, DbaSection } from '../types';
 const suggestions = vi.fn();
 const preview = vi.fn();
 const recordings = vi.fn();
+const apply = vi.fn();
 vi.mock('../dba-bridge', () => ({
   dbaIndexSuggestions: (...args: unknown[]) => suggestions(...args),
   dbaDdlPreview: (...args: unknown[]) => preview(...args),
   dbaRecordingList: (...args: unknown[]) => recordings(...args),
-  dbaDdlApply: vi.fn(),
+  dbaDdlApply: (...args: unknown[]) => apply(...args),
 }));
 
 const { AdvisorView } = await import('./AdvisorView');
@@ -70,6 +71,7 @@ beforeEach(() => {
   suggestions.mockReset();
   preview.mockReset();
   recordings.mockReset();
+  apply.mockReset();
   suggestions.mockResolvedValue(ok(result));
   recordings.mockResolvedValue({ recordings: [{ recordingId: 'rec_1', state: 'stopped', startedAt: '2026-12-09T10:00:00Z', eventCount: 12 }] });
 });
@@ -111,8 +113,8 @@ describe('AdvisorView', () => {
     const dialog = await screen.findByRole('dialog');
     expect(preview).toHaveBeenCalledWith({ action: 'create-index', target: table, suggestionId: 'sg_0123456789abcdef' });
     expect(within(dialog).getByLabelText('Statements to run').textContent).toContain('CREATE INDEX "main"."ix_orders_customer_id_created_at_cov"');
-    const apply = within(dialog).getByRole('button', { name: 'Create index' });
-    expect(apply.getAttribute('aria-disabled')).toBe('true');
+    const applyButton = within(dialog).getByRole('button', { name: 'Create index' });
+    expect(applyButton.getAttribute('aria-disabled')).toBe('true');
     expect(dialog.textContent).toContain('This connection is read-only.');
   });
 
@@ -133,5 +135,22 @@ describe('AdvisorView', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Preview CREATE INDEX/ }));
     expect((await screen.findByRole('alert')).textContent).toContain('The table changed');
     expect(screen.getByText('ix_orders_customer_id_created_at_cov')).toBeTruthy();
+  });
+
+  it('says when a stopped build left an INVALID index and offers its drop', async () => {
+    const left: DbaNodeRef = { kind: 'index', id: 'pg:d5:r10:i99' };
+    const message = 'The build was cancelled and left the index ix_orders_customer_id_created_at_cov INVALID: it is kept up to date on every write and never used. Drop it, then build it again.';
+    preview.mockResolvedValueOnce(okPreview(ddl(true))).mockResolvedValueOnce(okPreview({ ...ddl(true), statements: ['DROP INDEX CONCURRENTLY "public"."ix_orders_customer_id_created_at_cov"'] }));
+    apply.mockResolvedValue({ elapsedMs: 40, messages: [message], leftInvalid: left });
+    render(<AdvisorView />);
+    fireEvent.click(await screen.findByRole('button', { name: /Preview CREATE INDEX/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Create index' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(message);
+    expect(screen.queryByText(/done in/)).toBeNull();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Preview drop of the invalid index' }));
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith({ action: 'drop-index', target: left }));
+    expect(await screen.findByRole('button', { name: 'Drop index' })).toBeTruthy();
   });
 });

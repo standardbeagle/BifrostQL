@@ -23,6 +23,16 @@ public interface IAdvisorCatalog
 internal static class AdvisorCatalogs
 {
     public const string ObjectGoneMessage = "This object no longer exists. Refresh the tree.";
+
+    /// <summary>The advisor's catalog reader for <paramref name="engine"/>.</summary>
+    public static IAdvisorCatalog For(Core.Model.BifrostDbProvider engine) => engine switch
+    {
+        Core.Model.BifrostDbProvider.SqlServer => new SqlServerAdvisorCatalog(),
+        Core.Model.BifrostDbProvider.PostgreSql => new PostgresAdvisorCatalog(),
+        Core.Model.BifrostDbProvider.MySql => new MySqlAdvisorCatalog(),
+        Core.Model.BifrostDbProvider.Sqlite => new SqliteAdvisorCatalog(),
+        _ => throw new ArgumentOutOfRangeException(nameof(engine), engine, "No advisor catalog for this engine."),
+    };
     public const string OtherDatabaseMessage = "The advisor works on the database you are connected to. Connect to that database to analyze it.";
 
     /// <summary>The most tables one analysis reads (a cap+1 sentinel tells the caller it was cut).</summary>

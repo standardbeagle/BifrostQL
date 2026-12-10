@@ -137,14 +137,41 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
             Skip.If(true, "The concurrent build finished before it could be cancelled.");
         }
         await cts.CancelAsync();
-        var act = async () => await apply;
-        await act.Should().ThrowAsync<Exception>();
+        // The cancel comes back as a result naming what the build left, not as a bare failure.
+        var result = await apply;
         await tx.RollbackAsync();
 
         var valid = await db.ScalarAsync($"SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = '{paid.IndexName}'");
         valid.Should().Be(false, "a cancelled CONCURRENTLY build leaves its index INVALID");
         var after = (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(2, null, null, true, null), CancellationToken.None)).Data!;
-        after.DropCandidates.Should().ContainSingle(d => d.IndexName == paid.IndexName && d.Reason == "invalid");
+        var invalid = after.DropCandidates.Should().ContainSingle(d => d.IndexName == paid.IndexName && d.Reason == "invalid").Subject;
+        result.LeftInvalid.Should().Be(invalid.Index, "apply names the INVALID index by the ref the drop takes");
+        result.Messages.Should().Contain(m => m.Contains("was cancelled", StringComparison.Ordinal) && m.Contains(paid.IndexName + " INVALID", StringComparison.Ordinal));
+
+        // The drop it offers previews and applies, and the index is gone.
+        var drop = (await session.Provider.Ddl.RenderAsync(session, new DbaDdlPreviewRequest("drop-index", [result.LeftInvalid!], null, new DbaDdlOptions(null, null, null, null)), CancellationToken.None)).Data!;
+        drop.Statements.Should().ContainSingle().Which.Should().Contain(paid.IndexName);
+        await DbaDdlExecutor.ExecuteAsync(session, drop, CancellationToken.None);
+        (await IndexExistsAsync(db, paid.IndexName)).Should().BeFalse();
+    }
+
+    [SkippableFact]
+    public async Task A_failed_index_build_that_leaves_nothing_still_fails()
+    {
+        // Control for the leftover report: a concurrent build that fails before it creates anything
+        // (its name is taken by an index on another table) is still the caller's failure.
+        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.PostgreSql), DbaTestDb.NotConfiguredReason(BifrostDbProvider.PostgreSql));
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.PostgreSql, "dba-advisor-fail");
+        var session = WithWorkload(await db.SessionAsync(), FixtureWorkload.Load("orders-read-mostly"));
+        var paid = (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(2, null, null, true, null), CancellationToken.None))
+            .Data!.Suggestions.Single(s => s.Benefit.Queries.Contains("orders-paid-day"));
+        var plan = await PreviewAsync(session, paid);
+        plan.RunsInTransaction.Should().BeFalse();
+        await db.ExecuteAsync($"CREATE INDEX \"{paid.IndexName}\" ON customers (name)");
+
+        var act = async () => await DbaDdlExecutor.ExecuteAsync(session, plan, CancellationToken.None);
+
+        await act.Should().ThrowAsync<PostgresException>();
     }
 
     [SkippableTheory]

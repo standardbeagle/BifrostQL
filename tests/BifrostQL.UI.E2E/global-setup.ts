@@ -8,7 +8,11 @@ import { reapStaleServer, stopProcessGroup } from './server-process';
 const SERVER_URL_FILE = path.join(__dirname, '.server-url');
 const PID_FILE = path.join(__dirname, '.server-pid');
 const CONFIG_DIR_FILE = path.join(__dirname, '.server-config-dir');
-const PROJECT_PATH = path.join(__dirname, '../../src/BifrostQL.UI/BifrostQL.UI.csproj');
+// bifrostui itself, run through the suite's host project: the product's command line and web
+// host with a scripted chat model registered (tests/BifrostQL.UI.E2E.Host), so the Assistant
+// pane is driven with no network and no api key. The scripted model lives only in that test
+// project; the shipped bifrostui has no switch that selects it.
+const PROJECT_PATH = path.join(__dirname, '../BifrostQL.UI.E2E.Host/BifrostQL.UI.E2E.Host.csproj');
 // Headless server readiness budget. The server itself binds in a few seconds
 // once built (see the explicit build step below), so this only needs to cover
 // runtime startup — not a cold compile.

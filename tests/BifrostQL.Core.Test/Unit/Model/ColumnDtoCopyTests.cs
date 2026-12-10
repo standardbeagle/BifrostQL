@@ -31,6 +31,7 @@ public sealed class ColumnDtoCopyTests
         DataType = "nvarchar",
         NativeDataType = "int unsigned",
         UserDefinedTypeName = "\"dbo\".\"label_kind\"",
+        Collation = "SQL_Latin1_General_CP1_CI_AS",
         CharacterMaxLength = 7,
         IsMaxLength = true,
         NumericPrecision = 11,

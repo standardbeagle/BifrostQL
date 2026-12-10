@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { runChart } from "../charts/ChartPane";
 import { ChartPreview } from "../charts/ChartPreview";
@@ -151,19 +151,10 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable, on
   const [error, setError] = useState<string | null>(null);
   // null until _dbSchema answers: new tiles are seeded from it, so the add
   // buttons stay disabled until then rather than minting a tile with table "".
-  const [schema, setSchema] = useState<SchemaTable[] | null>(null);
-  const [schemaError, setSchemaError] = useState<string | null>(null);
+  const { schema, schemaError } = useDashboardSchema(fetcher);
   const { confirm, dialogs } = useDialogs();
-  // What clicks on visuals selected. Never saved: a dashboard opens with only its slicers' values.
-  const [selections, setSelections] = useState<ActiveFilter[]>([]);
-  const [orderByCount, setOrderByCount] = useState(false);
-  useEffect(() => { let live = true; void aggregateCapabilitiesFor(fetcher).then((value) => { if (live) setOrderByCount(value.orderBy); }); return () => { live = false; }; }, [fetcher]);
-  // The filter context: every slicer's value, then the click selections of tiles still on the dashboard.
-  const activeFilters = useMemo(() => {
-    const ids = new Set(definition.tiles.map((tile) => tile.id));
-    return [...definition.tiles.flatMap((tile) => slicerFilter(tile) ?? []), ...selections.filter((filter) => ids.has(filter.origin))];
-  }, [definition.tiles, selections]);
-  const crossFilter = definition.interactions?.crossFilter ?? true;
+  const filtering = useDashboardFilters(fetcher, definition, setDefinition, schema, onDrill);
+  const { setSelections, crossFilter, filterContext } = filtering;
   const dashboards = useMemo(() => objects.filter((object) => openDashboard(object) !== null), [objects]);
   const savedById = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
   const savedCharts = useMemo(() => objects.filter((object) => openChart(object) !== null), [objects]);
@@ -175,14 +166,6 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable, on
   useEffect(() => { void reload(); }, [store]);
   // Kept mounted across pane switches: pick up charts and queries saved elsewhere meanwhile.
   usePaneReturn(() => { void reload(); });
-  useEffect(() => {
-    let live = true;
-    setSchema(null); setSchemaError(null);
-    fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
-      .then((result) => { if (live) setSchema(toPaneTables(result._dbSchema ?? [])); })
-      .catch((reason) => { if (live) setSchemaError(reason instanceof Error ? reason.message : String(reason)); });
-    return () => { live = false; };
-  }, [fetcher]);
   const canAddTiles = schema !== null && schema.length > 0;
   const open = (object: SavedObject) => {
     const parsed = openDashboard(object);
@@ -216,16 +199,6 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable, on
   };
   const updateTile = (id: string, update: (tile: DashboardTile) => DashboardTile) => setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.id === id ? update(tile) : tile) }));
   const removeTile = (id: string) => setDefinition((current) => ({ ...current, tiles: current.tiles.filter((tile) => tile.id !== id) }));
-  const setSlicerValue = useCallback((id: string, value: SlicerValue) => setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.id === id && tile.kind === "slicer" && tile.config ? { ...tile, config: withSlicerValue(tile.config as SlicerTileConfig, value) } : tile) })), []);
-  const select = useCallback((filter: ActiveFilter, additive: boolean) => setSelections((current) => toggleSelection(current, filter, additive)), []);
-  const removeFilter = (filter: ActiveFilter) => {
-    if (definition.tiles.some((tile) => tile.id === filter.origin && tile.kind === "slicer")) setSlicerValue(filter.origin, null);
-    else setSelections((current) => current.filter((item) => item !== filter));
-  };
-  // Clear all: every click selection and every slicer's value.
-  const clearFilters = () => { setSelections([]); setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.kind === "slicer" && tile.config ? { ...tile, config: withSlicerValue(tile.config as SlicerTileConfig, null) } : tile) })); };
-  const originName = (origin: string) => { const tile = definition.tiles.find((item) => item.id === origin); return tile ? (tile.kind === "slicer" ? `${tile.title} slicer` : tile.title) : ""; };
-  const filterContext = useMemo<DashboardFilterContext>(() => ({ filters: activeFilters, schema: schema ?? [], select, crossFilter, onDrill, orderByCount, setSlicerValue }), [activeFilters, schema, select, crossFilter, onDrill, orderByCount, setSlicerValue]);
   // A new tile starts on the first table, and focus goes to its table picker
   // so the next keystrokes choose the table it should show (T-03: count and
   // table tiles were stuck on the first table, with no way to change it).
@@ -270,26 +243,106 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable, on
   const move = (id: string, target: DashboardLayout) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, x: target.x, y: target.y } }));
   const resize = (id: string) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, w: Math.min(definition.grid.cols, tile.layout.w + 1), h: tile.layout.h + 1 } }));
 
-  return <DashboardFilters.Provider value={filterContext}><DashboardReload.Provider value={reloadToken}><DashboardSchemaAnswered.Provider value={schema !== null || schemaError !== null}><section className="bifrost-dashboard-pane bifrost-controls" aria-label="Dashboards">{dialogs}
+  return <DashboardProviders filterContext={filterContext} reloadToken={reloadToken} schemaAnswered={schema !== null || schemaError !== null}><section className="bifrost-dashboard-pane bifrost-controls" aria-label="Dashboards">{dialogs}
     <nav className="bifrost-dashboard-list" aria-label="Dashboards"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => { setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); setSelections([]); }}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => open(object)}>{object.name}</button>)}</nav>
     <section className="bifrost-dashboard-main" aria-label="Dashboard"><div className="bifrost-dashboard-toolbar">{editMode
       ? <><label>Name <input aria-label="Dashboard name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save dashboard</button>{active && <button type="button" onClick={() => void rename()}>Rename dashboard</button>}{active && <button type="button" onClick={() => void removeDashboard()}>Delete dashboard</button>}</>
       : <h2 className="bifrost-dashboard-title">{name}</h2>}
       <button type="button" aria-pressed={editMode} onClick={() => setEditMode((value) => !value)}>{editMode ? "View dashboard" : "Edit dashboard"}</button><button type="button" aria-label="Refresh dashboard data" title="Re-run every tile over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button><DashboardExportActions name={name} definition={definition} objects={objects} store={store} onError={setError} onImported={(object) => { void reload().then(() => open(object)); }} />{editMode && <><button type="button" disabled={!canAddTiles} onClick={() => addTile("chart")}>Add chart</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("count")}>Add count</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("table")}>Add table</button><button type="button" disabled={!canAddTiles} onClick={() => addTile("slicer")}>Add slicer</button><label className="bifrost-dashboard-toggle"><input type="checkbox" checked={crossFilter} onChange={(event) => setDefinition((current) => ({ ...current, interactions: { crossFilter: event.target.checked } }))} />Click filters other tiles</label></>}</div>
-      <section className="bifrost-dashboard-filters" aria-label="Dashboard filters">
-        <h3>Filters</h3>
-        {activeFilters.length === 0
-          ? <p role="status">None: every tile shows all its rows.</p>
-          : <><p role="status" className="bifrost-sr-only">{activeFilters.length === 1 ? "1 filter applies" : `${activeFilters.length} filters apply`}</p><ul>{activeFilters.map((filter, index) => { const text = describeFilter(filter, schema ?? undefined); return <li key={`${filter.origin}-${index}`}><span>{text}</span><span className="bifrost-dashboard-filters__origin">from {originName(filter.origin)}</span><button type="button" aria-label={`Remove filter ${text}`} onClick={() => removeFilter(filter)}>×</button></li>; })}</ul></>}
-        <button type="button" disabled={activeFilters.length === 0} onClick={clearFilters}>Clear all filters</button>
-      </section>
+      <DashboardFilterBar filtering={filtering} schema={schema} tiles={definition.tiles} />
       {error && <p role="alert">{error}</p>}
       {editMode && schemaError && <p role="alert">Schema failed to load, so new tiles cannot be added: {schemaError}</p>}
       <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} role="group" aria-label="Dashboard tile grid">
         {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={savedById} schema={schema} fetcher={fetcher} editMode={editMode} savedCharts={savedCharts} savedQueriesByTable={savedQueriesByTable} focusTable={focusTable === tile.id} onFocused={clearFocusTable} onConfig={setTileConfig} onBind={bind} onRetarget={retarget} onMove={move} onResize={resize} onRemove={removeTile} onOpenTable={onOpenTable} />)}
       </div>
     </section>
-  </section></DashboardSchemaAnswered.Provider></DashboardReload.Provider></DashboardFilters.Provider>;
+  </section></DashboardProviders>;
+}
+
+/** The pane schema for a fetcher: null until `_dbSchema` answers, or its error. */
+function useDashboardSchema(fetcher: GraphQLFetcher): { schema: SchemaTable[] | null; schemaError: string | null } {
+  const [schema, setSchema] = useState<SchemaTable[] | null>(null);
+  const [schemaError, setSchemaError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setSchema(null); setSchemaError(null);
+    fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
+      .then((result) => { if (live) setSchema(toPaneTables(result._dbSchema ?? [])); })
+      .catch((reason) => { if (live) setSchemaError(reason instanceof Error ? reason.message : String(reason)); });
+    return () => { live = false; };
+  }, [fetcher]);
+  return { schema, schemaError };
+}
+
+type DashboardFiltering = ReturnType<typeof useDashboardFilters>;
+
+/**
+ * A dashboard's filter context: every slicer's value, then the click
+ * selections of tiles still on it, and the moves that change them. One home
+ * for the Dashboards pane and an embedded dashboard (the Assistant's).
+ */
+function useDashboardFilters(fetcher: GraphQLFetcher, definition: DashboardDefinition, setDefinition: (update: (current: DashboardDefinition) => DashboardDefinition) => void, schema: readonly SchemaTable[] | null, onDrill?: (table: string, filters: ChartDrillFilter[]) => void) {
+  // What clicks on visuals selected. Never saved: a dashboard opens with only its slicers' values.
+  const [selections, setSelections] = useState<ActiveFilter[]>([]);
+  const [orderByCount, setOrderByCount] = useState(false);
+  useEffect(() => { let live = true; void aggregateCapabilitiesFor(fetcher).then((value) => { if (live) setOrderByCount(value.orderBy); }); return () => { live = false; }; }, [fetcher]);
+  const activeFilters = useMemo(() => {
+    const ids = new Set(definition.tiles.map((tile) => tile.id));
+    return [...definition.tiles.flatMap((tile) => slicerFilter(tile) ?? []), ...selections.filter((filter) => ids.has(filter.origin))];
+  }, [definition.tiles, selections]);
+  const crossFilter = definition.interactions?.crossFilter ?? true;
+  const setSlicerValue = useCallback((id: string, value: SlicerValue) => setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.id === id && tile.kind === "slicer" && tile.config ? { ...tile, config: withSlicerValue(tile.config as SlicerTileConfig, value) } : tile) })), [setDefinition]);
+  const select = useCallback((filter: ActiveFilter, additive: boolean) => setSelections((current) => toggleSelection(current, filter, additive)), []);
+  const removeFilter = (filter: ActiveFilter) => {
+    if (definition.tiles.some((tile) => tile.id === filter.origin && tile.kind === "slicer")) setSlicerValue(filter.origin, null);
+    else setSelections((current) => current.filter((item) => item !== filter));
+  };
+  // Clear all: every click selection and every slicer's value.
+  const clearFilters = () => { setSelections([]); setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.kind === "slicer" && tile.config ? { ...tile, config: withSlicerValue(tile.config as SlicerTileConfig, null) } : tile) })); };
+  const filterContext = useMemo<DashboardFilterContext>(() => ({ filters: activeFilters, schema: schema ?? [], select, crossFilter, onDrill, orderByCount, setSlicerValue }), [activeFilters, schema, select, crossFilter, onDrill, orderByCount, setSlicerValue]);
+  return { setSelections, activeFilters, crossFilter, filterContext, removeFilter, clearFilters };
+}
+
+function DashboardProviders({ filterContext, reloadToken, schemaAnswered, children }: { filterContext: DashboardFilterContext; reloadToken: number; schemaAnswered: boolean; children: ReactNode }) {
+  return <DashboardFilters.Provider value={filterContext}><DashboardReload.Provider value={reloadToken}><DashboardSchemaAnswered.Provider value={schemaAnswered}>{children}</DashboardSchemaAnswered.Provider></DashboardReload.Provider></DashboardFilters.Provider>;
+}
+
+/** Every filter that applies, each removable and named by the tile it came from, then Clear all. */
+function DashboardFilterBar({ filtering, schema, tiles }: { filtering: DashboardFiltering; schema: readonly SchemaTable[] | null; tiles: readonly DashboardTile[] }) {
+  const { activeFilters, removeFilter, clearFilters } = filtering;
+  const originName = (origin: string) => { const tile = tiles.find((item) => item.id === origin); return tile ? (tile.kind === "slicer" ? `${tile.title} slicer` : tile.title) : ""; };
+  return <section className="bifrost-dashboard-filters" aria-label="Dashboard filters">
+    <h3>Filters</h3>
+    {activeFilters.length === 0
+      ? <p role="status">None: every tile shows all its rows.</p>
+      : <><p role="status" className="bifrost-sr-only">{activeFilters.length === 1 ? "1 filter applies" : `${activeFilters.length} filters apply`}</p><ul>{activeFilters.map((filter, index) => { const text = describeFilter(filter, schema ?? undefined); return <li key={`${filter.origin}-${index}`}><span>{text}</span><span className="bifrost-dashboard-filters__origin">from {originName(filter.origin)}</span><button type="button" aria-label={`Remove filter ${text}`} onClick={() => removeFilter(filter)}>×</button></li>; })}</ul></>}
+    <button type="button" disabled={activeFilters.length === 0} onClick={clearFilters}>Clear all filters</button>
+  </section>;
+}
+
+const NO_SAVED_OBJECTS = new Map<string, SavedObject>();
+const NO_SAVED_QUERIES = new Map<string, SavedObject[]>();
+const ignore = () => {};
+
+/**
+ * A dashboard shown read-only inside another pane (the Assistant's dashboard
+ * card): the Dashboards pane's own tiles, filter context and cross-filter,
+ * with no list, toolbar or edit controls. Slicer values and click selections
+ * live here and are never saved. `label` names the region.
+ */
+export function EmbeddedDashboard({ fetcher, definition: initial, label, onDrill, onOpenTable }: { fetcher: GraphQLFetcher; definition: DashboardDefinition; label: string; onDrill?: (table: string, filters: ChartDrillFilter[]) => void; onOpenTable?: (table: string) => void }) {
+  const [definition, setDefinition] = useState(initial);
+  useEffect(() => setDefinition(initial), [initial]);
+  const { schema, schemaError } = useDashboardSchema(fetcher);
+  const filtering = useDashboardFilters(fetcher, definition, setDefinition, schema, onDrill);
+  return <DashboardProviders filterContext={filtering.filterContext} reloadToken={0} schemaAnswered={schema !== null || schemaError !== null}>
+    <section className="bifrost-dashboard-embedded" aria-label={label}>
+      <DashboardFilterBar filtering={filtering} schema={schema} tiles={definition.tiles} />
+      <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} role="group" aria-label={`${label} tiles`}>
+        {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={NO_SAVED_OBJECTS} schema={schema} fetcher={fetcher} editMode={false} savedCharts={[]} savedQueriesByTable={NO_SAVED_QUERIES} focusTable={false} onFocused={ignore} onConfig={ignore} onBind={ignore} onRetarget={ignore} onMove={ignore} onResize={ignore} onRemove={ignore} onOpenTable={onOpenTable} />)}
+      </div>
+    </section>
+  </DashboardProviders>;
 }
 
 function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCharts, savedQueriesByTable, focusTable, onFocused, onConfig, onBind, onRetarget, onMove, onResize, onRemove, onOpenTable }: { tile: DashboardTile; savedById: Map<string, SavedObject>; schema: readonly SchemaTable[] | null; fetcher: GraphQLFetcher; editMode: boolean; savedCharts: SavedObject[]; savedQueriesByTable: Map<string, SavedObject[]>; focusTable: boolean; onFocused: () => void; onConfig: (id: string, config: SlicerTileConfig) => void; onBind: (tile: DashboardTile, ref: string, shown: string | undefined) => void; onRetarget: (id: string, table: string) => void; onMove: (id: string, target: DashboardLayout) => void; onResize: (id: string) => void; onRemove: (id: string) => void; onOpenTable?: (table: string) => void }) {

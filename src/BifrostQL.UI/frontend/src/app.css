@@ -409,6 +409,13 @@
   .bifrost-report__page-footer { display: flex; justify-content: space-between; gap: .75rem; padding-top: .75rem; }
   .bifrost-chart-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
   .bifrost-chart-preview { height: 320px; min-width: 18rem; background: var(--ui-card); border: 1px solid var(--ui-border); border-radius: var(--radius); padding: .5rem; }
+  /* recharts paints its hover tooltip white inline, leaves the label to inherit the theme's text
+     colour (in the dark theme a light label on white), and writes each row in its series colour
+     (a 3:1 graphics colour, under the 4.5:1 text needs): axe color-contrast on both. The theme
+     paints them instead; !important because recharts' colours are inline styles. */
+  .recharts-default-tooltip { background: var(--ui-card) !important; border-color: var(--ui-border) !important; color: var(--text-primary); }
+  .recharts-default-tooltip .recharts-tooltip-label { color: var(--text-bright); }
+  .recharts-default-tooltip .recharts-tooltip-item { color: var(--text-primary) !important; }
   /* The numbers a chart draws, under it: what a screen reader reads, and the keyboard route to a category's rows. */
   .bifrost-chart-table { margin-top: .75rem; border-collapse: collapse; min-width: 18rem; background: var(--ui-card); color: var(--text-primary); }
   .bifrost-chart-table caption { text-align: left; padding: 0 0 .25rem; font-weight: 600; color: var(--text-bright); }
@@ -518,7 +525,7 @@
   .bifrost-pane-slot[hidden] { display: none; }
 
   /* The editor's skip link (WCAG 2.4.1): the page's first Tab stop, visible
-     only while focused, ahead of the header's profile, transport and eleven pane
+     only while focused, ahead of the header's profile, transport and twelve pane
      buttons. */
   .bifrost-skip-link {
     position: absolute;
@@ -555,7 +562,7 @@
   }
 
   /* BifrostQL header when connected */
-  /* Wraps rather than clipping: brand, profile, transport, eleven pane buttons and
+  /* Wraps rather than clipping: brand, profile, transport, twelve pane buttons and
      About/Disconnect are wider than a 1280px window. min-height (not height) lets
      a wrapped header grow instead of overlapping the editor below it. */
   /* Two rows: .bifrost-header__bar (brand, connection, profile, transport,
@@ -585,7 +592,7 @@
     gap: 0.25rem;
     padding: 0 0.75rem 0.375rem;
   }
-  /* A phone or a 200%-zoomed window: the eleven pane buttons are one row that
+  /* A phone or a 200%-zoomed window: the twelve pane buttons are one row that
      scrolls sideways (focus scrolls a button into view) instead of two or
      three wrapped rows above the grid (R2-24: at 375 px the header, pane tabs
      and toolbars took 415 of 667 px). */

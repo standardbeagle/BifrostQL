@@ -283,6 +283,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string Average(string operand, string? dataType) => $"AVG({operand})";
 
     /// <inheritdoc />
+    public virtual string? ChangedRowCountSql => null;
+
+    /// <inheritdoc />
     public virtual bool RequiresTextCast(string dataType) => false;
 
     /// <inheritdoc />

@@ -417,6 +417,15 @@ public interface ISqlDialect
     string Average(string operand, string? dataType) => $"AVG({operand})";
 
     /// <summary>
+    /// A query returning one integer: the rows the connection's INSERT, UPDATE and DELETE
+    /// statements have changed so far. Null (the default) when the provider's
+    /// <c>DbDataReader.RecordsAffected</c> is already right after a statement that changes no
+    /// rows. SQLite's is not: after DDL it repeats the count of the connection's last DML
+    /// statement, so a raw-SQL run reads this before and after and reports the difference.
+    /// </summary>
+    string? ChangedRowCountSql => null;
+
+    /// <summary>
     /// Whether a column of the given database type cannot be materialized directly by
     /// the provider (read as a CLR object) and must be cast to text in the SELECT.
     /// Defaults to false. PostgreSQL returns true for 'USER-DEFINED' types such as

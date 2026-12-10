@@ -132,6 +132,39 @@ public sealed class RawSqlExecutorTests : IDisposable
         result.Rows[0][1].Should().Be("alpha");
     }
 
+    /// <summary>
+    /// H-45: Microsoft.Data.Sqlite adds <c>sqlite3_changes()</c> to RecordsAffected after DDL,
+    /// and that still holds the last DML statement's count, so the SQL console said
+    /// "60 row(s) affected" for a CREATE TABLE run after a 60-row seed. The seed's three-row
+    /// insert is that last DML here (the pool hands the same connection back).
+    /// </summary>
+    [Fact]
+    public async Task Ddl_after_an_insert_reports_no_rows_affected()
+    {
+        await SeedAsync();
+
+        var create = await RawSqlExecutor.ExecuteAsync(_factory, "CREATE TABLE gadget (id INTEGER PRIMARY KEY)", null, 30, 1000);
+        var drop = await RawSqlExecutor.ExecuteAsync(_factory, "DROP TABLE gadget", null, 30, 1000);
+
+        create.RowsAffected.Should().Be(0);
+        drop.RowsAffected.Should().Be(0);
+    }
+
+    /// <summary>
+    /// One batch with DML then DDL: the batch changed two rows, and the DDL after them adds
+    /// nothing (it added the stale two again, reporting four).
+    /// </summary>
+    [Fact]
+    public async Task Batch_of_dml_then_ddl_reports_the_rows_the_dml_changed()
+    {
+        await SeedAsync();
+
+        var result = await RawSqlExecutor.ExecuteAsync(_factory,
+            "UPDATE widget SET qty = 1 WHERE id IN (1, 2); CREATE TABLE gadget (id INTEGER PRIMARY KEY)", null, 30, 1000);
+
+        result.RowsAffected.Should().Be(2);
+    }
+
     [Fact]
     public async Task InvalidSql_ThrowsDbException()
     {

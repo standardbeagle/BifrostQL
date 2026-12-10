@@ -49,7 +49,7 @@ namespace BifrostQL.Core.Resolvers
         {
             await using var conn = connFactory.GetConnection();
             await conn.OpenAsync(ct);
-            return await RunAsync(conn, null, sql, parameters, timeoutSeconds, maxRows, ct, logger);
+            return await RunAsync(conn, null, connFactory.Dialect, sql, parameters, timeoutSeconds, maxRows, ct, logger);
         }
 
         /// <summary>
@@ -75,12 +75,13 @@ namespace BifrostQL.Core.Resolvers
             await using var conn = connFactory.GetConnection();
             await conn.OpenAsync(ct);
             await using var scope = await connFactory.Dialect.BeginReadOnlyScopeAsync(conn, ct);
-            return await RunAsync(conn, scope.Transaction, sql, parameters, timeoutSeconds, maxRows, ct, logger);
+            return await RunAsync(conn, scope.Transaction, connFactory.Dialect, sql, parameters, timeoutSeconds, maxRows, ct, logger);
         }
 
         private static async Task<RawSqlResult> RunAsync(
             DbConnection conn,
             DbTransaction? transaction,
+            QueryModel.ISqlDialect dialect,
             string sql,
             IReadOnlyDictionary<string, object?>? parameters,
             int timeoutSeconds,
@@ -104,12 +105,25 @@ namespace BifrostQL.Core.Resolvers
                 }
             }
 
+            // Where the provider's RecordsAffected is stale after DDL (SQLite), the count is the
+            // change in the connection's own changed-row total across the run.
+            var changedRowCountSql = dialect.ChangedRowCountSql;
+            var changedBefore = changedRowCountSql is null ? 0L : await ChangedRowCountAsync(conn, transaction, changedRowCountSql, ct);
+
             await using var reader = await cmd.ExecuteReaderAsync(ct);
 
             // Non-result statement (INSERT/UPDATE/DELETE/DDL): no columns to read,
             // just report the affected-row count.
             if (reader.FieldCount == 0)
-                return new RawSqlResult(Array.Empty<RawSqlColumn>(), Array.Empty<object?[]>(), reader.RecordsAffected, false);
+            {
+                var affected = reader.RecordsAffected;
+                if (changedRowCountSql is not null)
+                {
+                    await reader.DisposeAsync();
+                    affected = (int)(await ChangedRowCountAsync(conn, transaction, changedRowCountSql, ct) - changedBefore);
+                }
+                return new RawSqlResult(Array.Empty<RawSqlColumn>(), Array.Empty<object?[]>(), affected, false);
+            }
 
             var columns = new RawSqlColumn[reader.FieldCount];
             for (var i = 0; i < reader.FieldCount; i++)
@@ -142,6 +156,14 @@ namespace BifrostQL.Core.Resolvers
             }
 
             return new RawSqlResult(columns, rows, reader.RecordsAffected, truncated);
+        }
+
+        private static async Task<long> ChangedRowCountAsync(DbConnection conn, DbTransaction? transaction, string sql, CancellationToken ct)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = sql;
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // Some providers throw from GetDataTypeName for computed/expression columns.

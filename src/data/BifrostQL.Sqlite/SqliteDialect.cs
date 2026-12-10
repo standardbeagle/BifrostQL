@@ -45,6 +45,16 @@ public sealed class SqliteDialect : StandardConcatDialectBase
     public override RawSqlValidationResult ValidateReadOnlySql(string sql) => RawSqlValidator.Validate(sql);
 
     /// <inheritdoc />
+    /// <remarks>
+    /// <c>total_changes()</c>: the rows every INSERT, UPDATE and DELETE on this connection has
+    /// changed. Microsoft.Data.Sqlite adds <c>sqlite3_changes()</c> to <c>RecordsAffected</c> after
+    /// any statement that may write, DDL included, and <c>sqlite3_changes()</c> still holds the
+    /// count of the connection's last DML statement (a pooled connection's, too): a
+    /// <c>CREATE TABLE</c> after a 60-row insert reported 60 rows affected.
+    /// </remarks>
+    public override string? ChangedRowCountSql => "SELECT total_changes()";
+
+    /// <inheritdoc />
     /// <remarks>Text <c>YYYY-MM-DD HH:MM:SS</c> in UTC, which orders correctly as text.</remarks>
     public override string UtcNowSql => "datetime('now')";
 

@@ -53,22 +53,6 @@
   font: inherit;
 }
 
-.dba-recording__button {
-  padding: 4px 12px;
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  background: var(--accent-action-fill);
-  color: var(--text-on-fill);
-  cursor: pointer;
-  font: inherit;
-}
-
-.dba-recording__button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.dba-recording__button:focus-visible,
 .dba-recording input:focus-visible,
 .dba-recording select:focus-visible,
 .dba-recording__table-wrap:focus-visible,

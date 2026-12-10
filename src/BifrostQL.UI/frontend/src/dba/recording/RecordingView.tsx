@@ -231,8 +231,8 @@ export function RecordingView() {
         </div>
         <div className="dba-recording__actions">
           {running
-            ? <button type="button" className="dba-recording__button" onClick={() => void stop()} disabled={busy}>Stop recording</button>
-            : <button type="submit" className="dba-recording__button" disabled={busy}>Start recording</button>}
+            ? <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={() => void stop()} disabled={busy}>Stop recording</button>
+            : <button type="submit" className="bifrost-btn bifrost-btn--primary" disabled={busy}>Start recording</button>}
           {engine === 'mysql' && !running && (
             <button type="button" className="dba-link-button" onClick={() => void askHistoryLong('mysql-history-long-on')}>
               Enable full history…
@@ -321,7 +321,7 @@ function SavedRecordings({ current, opened, onOpen }: {
         <form className="dba-recording__save" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <label htmlFor={nameId}>Save this recording as</label>
           <input id={nameId} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
-          <button type="submit" className="dba-recording__button" disabled={!name.trim()}>Save</button>
+          <button type="submit" className="bifrost-btn bifrost-btn--primary" disabled={!name.trim()}>Save</button>
         </form>
       )}
       <div className="dba-recording__actions">

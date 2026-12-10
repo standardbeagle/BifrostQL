@@ -82,4 +82,24 @@ public sealed class PgActivitySamplerTests
         s.Sample([Row(12, "idle", -1, 0.4, "SELECT running", 0.5)]).Should().ContainSingle()
             .Which.Duration.Should().Be(TimeSpan.FromMilliseconds(1400));
     }
+
+    // A backend missing from one sample used to lose its "already reported" mark in the same
+    // sample, so the statement was reported again when the backend came back with the same
+    // query_start (seen as a duplicated marker in the Postgres integration test).
+    [Fact]
+    public void A_backend_missing_from_one_sample_is_not_reported_twice_when_it_returns()
+    {
+        var s = new PgActivitySampler();
+        s.Sample([]);
+        s.Sample([Row(10, "active", 1.0, 1.0, "SELECT pg_sleep(0.6)", 1.2)]).Should().BeEmpty();
+        s.Sample([]).Should().ContainSingle("it vanished while active: a lower bound")
+            .Which.Exact.Should().BeFalse();
+        s.Sample([Row(10, "idle", 1.0, 1.6, "SELECT pg_sleep(0.6)", 1.8)]).Should().BeEmpty("the same statement was already reported");
+
+        s.Sample([Row(11, "active", 2.0, 2.0, "SELECT b", 2.1)]);
+        s.Sample([Row(11, "idle", 2.0, 2.3, "SELECT b", 2.4)]).Should().ContainSingle();
+        s.Sample([]).Should().BeEmpty();
+        s.Sample([Row(11, "idle", 2.0, 2.3, "SELECT b", 2.6)]).Should().BeEmpty("an idle backend that comes back is not a new statement");
+        s.Sample([Row(11, "idle", 3.0, 3.1, "SELECT c", 3.2)]).Should().ContainSingle("a new query_start is");
+    }
 }

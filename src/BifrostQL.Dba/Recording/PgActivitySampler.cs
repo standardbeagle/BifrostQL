@@ -37,7 +37,15 @@ public sealed class PgActivitySampler
 
     private readonly Dictionary<int, Watch> _active = new();
     private readonly Dictionary<int, DateTimeOffset> _reported = new();
+    private readonly Dictionary<int, int> _missed = new();
     private bool _primed;
+
+    /// <summary>
+    /// Samples a backend may be missing from before its "already reported" mark is forgotten. A
+    /// mark dropped on the first miss re-reported the statement when the backend came back with
+    /// the same query_start; keeping it costs one entry per departed backend for this long.
+    /// </summary>
+    public const int ForgetAfterMissedSamples = 50;
 
     public IReadOnlyList<PgFinishedStatement> Sample(IReadOnlyList<PgActivityRow> rows)
     {
@@ -78,8 +86,22 @@ public sealed class PgActivitySampler
             ReportUnobserved(_active[pid], finished);
             _active.Remove(pid);
         }
-        foreach (var pid in _reported.Keys.Where(p => !seen.Contains(p)).ToArray())
+        foreach (var pid in _reported.Keys.ToArray())
+        {
+            if (seen.Contains(pid))
+            {
+                _missed.Remove(pid);
+                continue;
+            }
+            var missed = _missed.GetValueOrDefault(pid) + 1;
+            if (missed < ForgetAfterMissedSamples)
+            {
+                _missed[pid] = missed;
+                continue;
+            }
             _reported.Remove(pid);
+            _missed.Remove(pid);
+        }
 
         _primed = true;
         return finished;

@@ -118,7 +118,8 @@ public sealed class RecordingIntegrationTests
         for (var n = 1; n <= 4; n++)
         {
             var hit = events.Where(e => e.Source == "server" && e.Text.Contains($"{tag}-{n} ", StringComparison.Ordinal)).ToArray();
-            hit.Should().ContainSingle($"marker {n} is captured once (got {events.Count} events)");
+            hit.Should().ContainSingle($"marker {n} is captured once (got: {string.Join(" | ", events.Select(e =>
+                $"{e.Seq} {e.Source} {e.At} {e.DurationUs}us sampled={e.Sampled} session={e.SessionId} {e.Text[..Math.Min(60, e.Text.Length)]}"))})");
             hit[0].DurationUs.Should().BeGreaterThan(0);
             hit[0].Database.Should().Be(db.Name);
             hit[0].Fingerprint.Should().MatchRegex("^f:[0-9a-f]{16}$");

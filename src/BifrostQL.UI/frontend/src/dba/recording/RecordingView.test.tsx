@@ -43,6 +43,14 @@ vi.mock('./recording-store', async (importOriginal) => {
 
 const { RecordingView, POLL_INTERVAL_MS } = await import('./RecordingView');
 
+/** A saved recording as the saved-objects endpoint returns it. */
+function savedObject(id: string, name: string, version = 1) {
+  return {
+    id, type: 'query', name, version,
+    definition: { kind: 'bifrost.dba-recording', version: 1, startedAt: '2026-12-09T10:00:00Z', stoppedAt: null, engine: 'sqlserver', totalEvents: 1, events: [ev(1)], aggregates: [] },
+  };
+}
+
 function caps(engine: string, leftOn: boolean | null = null) {
   return { engine, version: '', edition: null, features: {}, canWriteDdl: 'yes', readOnlyReason: null, recording: { serverCapture: ok, mysqlHistoryLongLeftOn: leftOn } };
 }
@@ -54,6 +62,7 @@ beforeEach(() => {
   bridge.dbaRecordingList.mockResolvedValue({ recordings: [] });
   bridge.dbaRecordingStart.mockResolvedValue({ recordingId: 'r1', serverCapture: ok, startedAt: '2026-12-09T10:00:00Z' });
   bridge.dbaRecordingStop.mockResolvedValue({ stopped: true, cleanup: 'dropped', cleanupDetail: null });
+  store.list.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -156,6 +165,43 @@ describe('RecordingView', () => {
     const saved = store.put.mock.calls[0][0];
     expect(saved).toMatchObject({ type: 'query', name: 'Lunch peak', version: 0, definition: { kind: 'bifrost.dba-recording', version: 1, totalEvents: 2 } });
     expect(await screen.findByText('Saved 2 statements.')).toBeTruthy();
+  });
+
+  it('refuses to save a second recording under a name already taken (H-10)', async () => {
+    store.list.mockResolvedValue([savedObject('a', 'Lunch peak')]);
+    bridge.dbaRecordingPoll.mockResolvedValueOnce(poll([ev(1)])).mockResolvedValue(poll([]));
+    render(<RecordingView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start recording' }));
+    await screen.findByText('SELECT 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
+    fireEvent.change(await screen.findByLabelText('Save this recording as'), { target: { value: ' lunch PEAK ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('A saved recording is already called “lunch PEAK”. Choose another name, or rename or delete that one.');
+    expect(store.put).not.toHaveBeenCalled();
+  });
+
+  it('renames and deletes a saved recording, the delete only after a confirmation (H-10)', async () => {
+    store.list.mockResolvedValue([savedObject('a', 'Lunch peak', 3), savedObject('b', 'Night batch')]);
+    store.put.mockImplementation(async (o: unknown) => o);
+    store.remove.mockResolvedValue(undefined);
+    render(<RecordingView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show saved recordings' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename Lunch peak' }));
+    fireEvent.change(screen.getByLabelText('New name for Lunch peak'), { target: { value: 'Night batch' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('already called “Night batch”');
+    expect(store.put).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('New name for Lunch peak'), { target: { value: 'Lunch rush' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(store.put).toHaveBeenCalledTimes(1));
+    expect(store.put.mock.calls[0][0]).toMatchObject({ id: 'a', type: 'query', name: 'Lunch rush', version: 3, definition: { kind: 'bifrost.dba-recording' } });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Night batch' }));
+    expect(store.remove).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('group', { name: 'Delete Night batch?' })).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(store.remove).toHaveBeenCalledWith('query', 'b'));
+    expect(await screen.findByText('Deleted “Night batch”.')).toBeTruthy();
   });
 
   it('opens an estimated plan for a statement', async () => {

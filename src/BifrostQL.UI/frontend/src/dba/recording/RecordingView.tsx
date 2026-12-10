@@ -17,8 +17,9 @@ import {
   buildRows, filterRows, formatDuration, groupFamilies, LATENCY_BUCKETS, latencyGrid, NO_FILTER, STOP_REASON_TEXT,
   toSavedRecording, type RecordingFilter, type RecordingRow, type SavedRecording,
 } from './recording-model';
-import { listRecordings, recordingStore, saveRecording, type SavedRecordingEntry } from './recording-store';
+import { deleteRecording, duplicateNameText, listRecordings, recordingStore, renameRecording, sameName, saveRecording, type SavedRecordingEntry } from './recording-store';
 import './recording.css';
+import { formatTimeOfDay, formatTimestamp } from '../time';
 
 /** The newest rows the live table renders; the rest stay in memory for families, the heatmap and saving. */
 export const TABLE_ROW_LIMIT = 500;
@@ -325,6 +326,13 @@ function SavedRecordings({ current, opened, onOpen }: {
     if (!current || !name.trim()) return;
     setError(null);
     try {
+      // Names are how the list and the Advisor's picker tell recordings apart: one name, one recording.
+      const existing = await listRecordings(recordingStore);
+      setList(existing);
+      if (sameName(existing, name)) {
+        setError(duplicateNameText(name));
+        return;
+      }
       const saved = toSavedRecording(current);
       await saveRecording(recordingStore, name.trim(), saved);
       setNote(saved.events.length < saved.totalEvents
@@ -361,16 +369,94 @@ function SavedRecordings({ current, opened, onOpen }: {
         : (
           <ul className="dba-recording__saved-list">
             {list.map((entry) => (
-              <li key={entry.id}>
-                <button type="button" className="dba-link-button" aria-current={opened?.id === entry.id ? 'true' : undefined} onClick={() => onOpen(entry)}>
-                  {entry.name}
-                </button>
-                {` ${new Date(entry.recording.startedAt).toLocaleString()} · ${entry.recording.events.length} statements`}
-              </li>
+              <SavedRecordingItem
+                key={entry.id}
+                entry={entry}
+                list={list}
+                opened={opened?.id === entry.id}
+                onOpen={() => onOpen(entry)}
+                onChanged={(message, closed) => {
+                  setNote(message);
+                  if (closed && opened?.id === entry.id) onOpen(null);
+                  void load();
+                }}
+                onError={setError}
+              />
             ))}
           </ul>
         ))}
     </section>
+  );
+}
+
+/** One saved recording: open it, rename it (names stay unique), or delete it after a confirmation. */
+function SavedRecordingItem({ entry, list, opened, onOpen, onChanged, onError }: {
+  entry: SavedRecordingEntry;
+  list: readonly SavedRecordingEntry[];
+  opened: boolean;
+  onOpen: () => void;
+  onChanged: (message: string, closed: boolean) => void;
+  onError: (message: string | null) => void;
+}) {
+  const [mode, setMode] = useState<'view' | 'rename' | 'confirm-delete'>('view');
+  const [draft, setDraft] = useState(entry.name);
+  const renameId = useId();
+
+  const rename = async () => {
+    const next = draft.trim();
+    if (!next || next === entry.name) { setMode('view'); return; }
+    if (sameName(list, next, entry.id)) { onError(duplicateNameText(next)); return; }
+    onError(null);
+    try {
+      await renameRecording(recordingStore, entry, next);
+      setMode('view');
+      onChanged(`Renamed “${entry.name}” to “${next}”.`, false);
+    } catch (err) {
+      onError(bridgeErrorText(err));
+    }
+  };
+  const remove = async () => {
+    onError(null);
+    try {
+      await deleteRecording(recordingStore, entry);
+      onChanged(`Deleted “${entry.name}”.`, true);
+    } catch (err) {
+      onError(bridgeErrorText(err));
+      setMode('view');
+    }
+  };
+
+  return (
+    <li>
+      {mode === 'rename' ? (
+        <form className="dba-recording__rename" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
+          <label htmlFor={renameId} className="dba-visually-hidden">New name for {entry.name}</label>
+          <input id={renameId} value={draft} maxLength={120} autoFocus onChange={(e) => setDraft(e.target.value)} />
+          <button type="submit" className="bifrost-btn bifrost-btn--primary" disabled={!draft.trim()}>Rename</button>
+          <button type="button" className="bifrost-btn" onClick={() => { setDraft(entry.name); setMode('view'); onError(null); }}>Cancel</button>
+        </form>
+      ) : (
+        <>
+          <button type="button" className="dba-link-button" aria-current={opened ? 'true' : undefined} onClick={onOpen}>
+            {entry.name}
+          </button>
+          {` ${formatTimestamp(entry.recording.startedAt)} · ${entry.recording.events.length} statements `}
+          {mode === 'confirm-delete' ? (
+            <span role="group" aria-label={`Delete ${entry.name}?`}>
+              {`Delete “${entry.name}”? `}
+              <button type="button" className="bifrost-btn bifrost-btn--danger" onClick={() => void remove()}>Delete</button>
+              <button type="button" className="bifrost-btn" onClick={() => setMode('view')}>Keep</button>
+            </span>
+          ) : (
+            <>
+              <button type="button" className="dba-link-button" aria-label={`Rename ${entry.name}`} onClick={() => { setDraft(entry.name); setMode('rename'); }}>Rename</button>
+              {' '}
+              <button type="button" className="dba-link-button" aria-label={`Delete ${entry.name}`} onClick={() => setMode('confirm-delete')}>Delete</button>
+            </>
+          )}
+        </>
+      )}
+    </li>
   );
 }
 
@@ -436,7 +522,7 @@ function RecordingResults({ events, aggregates, live, labelId }: {
               <tbody>
                 {visible.map((r) => (
                   <tr key={r.key} data-source={r.source} data-error={r.error ? 'true' : undefined}>
-                    <td>{new Date(r.at).toLocaleTimeString()}</td>
+                    <td>{formatTimeOfDay(r.at)}</td>
                     <td>{r.source}{r.sampled ? ' (sampled)' : ''}</td>
                     <td>
                       {formatDuration(r.durationUs)}
@@ -455,7 +541,7 @@ function RecordingResults({ events, aggregates, live, labelId }: {
                     </td>
                     <td>
                       <button type="button" className="dba-link-button" disabled={r.textTruncated}
-                        aria-label={`Plan for statement at ${new Date(r.at).toLocaleTimeString()}`} onClick={() => setPlanFor(r)}>
+                        aria-label={`Plan for statement at ${formatTimeOfDay(r.at)}`} onClick={() => setPlanFor(r)}>
                         Plan
                       </button>
                     </td>

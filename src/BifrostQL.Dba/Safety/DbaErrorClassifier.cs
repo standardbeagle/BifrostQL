@@ -104,6 +104,9 @@ public static class DbaErrorClassifier
     private static DbaUnavailable? FromPostgres(PostgresException ex, string? feature) => ex.SqlState switch
     {
         "42501" => new DbaUnavailable(DbaReasonCode.Permission, PermissionSentence, null, feature),
+        // "could not identify an equality/ordering operator for type json" is also 42883, but it is a
+        // type the statement cannot compare, not a missing extension: the caller words it.
+        "42883" when ex.MessageText.Contains("operator for type", StringComparison.Ordinal) => null,
         "42883" => new DbaUnavailable(DbaReasonCode.ExtensionMissing, ExtensionSentence, null, feature),
         "55000" when ex.MessageText.Contains("shared_preload_libraries", StringComparison.Ordinal) =>
             new DbaUnavailable(DbaReasonCode.ExtensionMissing, PreloadSentence, PreloadRemedy, feature),

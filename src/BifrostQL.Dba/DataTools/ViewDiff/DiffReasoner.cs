@@ -47,7 +47,9 @@ public static class DiffReasoner
             return (null, Hidden);
         var label = DataToolsModel.Label(api);
         var shown = new DbaViewDiffApiColumn(api.GraphQlName, label);
-        if (!string.Equals(api.GraphQlName, rawColumn.DbName, StringComparison.Ordinal))
+        // Case alone is not a rename: the API camel-cases PascalCase columns (ProductId → productId),
+        // which put "Renamed in API" on nearly every column of a PascalCase schema.
+        if (!string.Equals(api.GraphQlName, rawColumn.DbName, StringComparison.OrdinalIgnoreCase))
             return (shown, Renamed);
         return (shown, label is null ? null : Label);
     }

@@ -54,6 +54,16 @@ public sealed class DbaErrorClassifierTests
         why.Sentence.Should().NotContain("alice");
     }
 
+    [Theory]
+    [InlineData("could not identify an ordering operator for type json")]
+    [InlineData("could not identify an equality operator for type json")]
+    public void A_type_postgres_cannot_compare_is_not_a_missing_extension(string message)
+    {
+        // Both are 42883, as a missing extension function is; the finder words them itself.
+        DbaErrorClassifier.TryUnavailable(new PostgresException(message, "ERROR", "ERROR", "42883"), BifrostDbProvider.PostgreSql, "data-finders", out _)
+            .Should().BeFalse();
+    }
+
     [Fact]
     public void Postgres_preload_refusal_carries_the_two_step_remedy()
     {

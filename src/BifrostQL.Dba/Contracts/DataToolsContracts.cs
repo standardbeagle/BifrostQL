@@ -181,7 +181,8 @@ public sealed record DbaTopValue(object? Value, long Count);
 /// <summary>
 /// One column's statistics. Every value an engine or a type cannot give is null:
 /// numeric columns carry mean to outliers and the histogram, text columns lengths, blanks and
-/// top values, date columns future and epoch-zero counts, binary columns lengths.
+/// top values, date columns future and placeholder counts (EpochZeroCount: dates on or before
+/// 1970-01-01, so 0001-01-01 and 1900-01-01 sentinels count too), binary columns lengths.
 /// </summary>
 public sealed record DbaColumnProfile(
     string Column,

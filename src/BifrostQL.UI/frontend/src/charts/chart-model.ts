@@ -9,7 +9,7 @@ import { foreignLabelOf, type ForeignLabelMaps } from "../lib/pane-schema";
 export const CHART_TYPES = ["bar", "bar-stacked", "bar-100", "line", "area", "area-stacked", "combo", "pie", "sankey", "treemap", "scatter", "funnel", "waterfall", "kpi", "gauge"] as const;
 export type ChartType = typeof CHART_TYPES[number];
 /** The types the chart preview draws today, in picker order. */
-export const IMPLEMENTED_CHART_TYPES: readonly ChartType[] = ["bar", "line", "pie", "area", "sankey"];
+export const IMPLEMENTED_CHART_TYPES: readonly ChartType[] = ["bar", "bar-stacked", "bar-100", "line", "area", "area-stacked", "combo", "pie", "sankey", "treemap", "scatter", "funnel", "waterfall", "kpi", "gauge"];
 /** Types that split each category by a second column (`series`): a sankey's flow target, a stack's segments. */
 const SERIES_CHART_TYPES: ReadonlySet<ChartType> = new Set(["sankey", "bar-stacked", "bar-100", "area-stacked"]);
 export const chartUsesSeries = (type: ChartType) => SERIES_CHART_TYPES.has(type);
@@ -79,6 +79,8 @@ export interface ChartDefinitionV2 {
   /** Keep only the first N groups of `orderBy`; at most MAX_CHART_CATEGORIES. */
   topN?: number;
   palette?: ChartPaletteKind;
+  /** The goal a KPI card or gauge measures its first measure against. */
+  target?: number;
 }
 export type ChartPaletteKind = "categorical" | "sequential" | "diverging";
 /** A stored chart in either format. Every function here accepts it and reads it as v2. */
@@ -101,6 +103,9 @@ export interface ChartPoint extends Record<string, unknown> {
   range?: [string, string];
 }
 
+/** One segment of a stacked chart: `key` is the point's value key, `value` the series column's value a click drills to. */
+export interface ChartSeries { key: string; label: string; value: string }
+
 /** Recharts Sankey shape: links index into the node array. */
 /** `key` as on ChartPoint: the value behind a labelled node, which a click drills to. */
 export interface SankeyNode { name: string; key?: string; }
@@ -112,7 +117,18 @@ export interface SankeyLink { source: number; target: number; value: number; }
  * the visible part.
  */
 export type ChartData =
-  | { kind: "cartesian"; points: ChartPoint[]; truncated?: boolean }
+  | {
+    kind: "cartesian"; points: ChartPoint[]; truncated?: boolean;
+    /**
+     * A stacked chart's segments, one per value of the series column. Each
+     * point holds the first measure per segment under the segment's `key`.
+     */
+    series?: ChartSeries[];
+    /** The whole result's measures (one aggregate with no groupBy), by measureKey: never a sum of the points. */
+    totals?: Record<string, number | null>;
+    /** Why a derived measure shows no values (a top-N cut, no time order), for the user. */
+    derivedNotice?: string;
+  }
   | { kind: "sankey"; nodes: SankeyNode[]; links: SankeyLink[] };
 
 export const NULL_CATEGORY_LABEL = "(null)";
@@ -235,6 +251,7 @@ export function parseChartDefinition(value: unknown): ChartDefinitionV2 | null {
   }
   if (value.topN !== undefined && !(Number.isInteger(value.topN) && (value.topN as number) >= 1 && (value.topN as number) <= MAX_CHART_CATEGORIES)) return null;
   if (value.palette !== undefined && !includes(["categorical", "sequential", "diverging"] as const, value.palette)) return null;
+  if (value.target !== undefined && !(typeof value.target === "number" && Number.isFinite(value.target))) return null;
   return value as unknown as ChartDefinitionV2;
 }
 
@@ -247,7 +264,7 @@ export function storedChartDefinition(definition: ChartDefinition): ChartDefinit
   const v1Type = (["bar", "line", "pie", "area", "sankey"] as const).includes(v2.chartType as "bar");
   const v1Fields = [v2.dimension, v2.series].every((field) => !field || field.grain === undefined);
   const v1Measures = v2.measures.every((measure) => measure.op !== "countDistinct" && measure.as === undefined && measure.axis === undefined && measure.derived === undefined);
-  const v2Only = v2.hierarchy !== undefined || v2.orderBy !== undefined || v2.topN !== undefined || v2.palette !== undefined;
+  const v2Only = v2.hierarchy !== undefined || v2.orderBy !== undefined || v2.topN !== undefined || v2.palette !== undefined || v2.target !== undefined;
   if (!v1Type || !v1Fields || !v1Measures || v2Only) return v2;
   const dimensions = v2.dimension ? [v2.dimension.column, ...(v2.series ? [v2.series.column] : [])] : [];
   return { kind: "bifrost.chart", version: 1, source: v2.source, dimensions, measures: v2.measures, chartType: v2.chartType, limit: MAX_CHART_CATEGORIES };

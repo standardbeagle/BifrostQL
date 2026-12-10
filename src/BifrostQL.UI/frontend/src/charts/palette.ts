@@ -51,3 +51,13 @@ export function divergingColor(value: number, min: number, max: number, mid = 0)
   const steps = Math.min(center, Math.ceil((Math.abs(value - mid) / reach) * center));
   return DIVERGING_COLORS[value < mid ? center - steps : center + steps];
 }
+
+/**
+ * The text colour for a label drawn on a palette colour: `var(--chart-x)`
+ * becomes `var(--chart-x-ink)`, black or white, whichever reads 4.5:1 on it
+ * in the current theme. Any other colour gets the theme's bright text.
+ */
+export function inkFor(color: string): string {
+  const match = /^var\((--chart-[\w-]+)\)$/.exec(color);
+  return match ? `var(${match[1]}-ink)` : "var(--text-bright)";
+}

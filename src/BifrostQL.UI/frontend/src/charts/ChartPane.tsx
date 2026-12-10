@@ -1,14 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { mimeFor } from "@standardbeagle/edit-db";
+import { chartCsv } from "./chart-export";
+import { renderElementPng } from "./export-image";
+import { exportFileBase, saveBlobFile, saveTextFile } from "../lib/save-file";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
-import { aggregateCapabilitiesFor, ALL_AGGREGATE_CAPABILITIES, buildChartAggregateQuery, chartDefinitionProblem, chartGroupFields, mapChartData, NO_AGGREGATE_CAPABILITIES, runAtTimeGrain, toChartDefinitionV2, IMPLEMENTED_CHART_TYPES, type AggregateCapabilities, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartDrillFilter, type ChartMeasure, type ChartType, type DateGrain, type TimeGrain } from "./chart-model";
+import { aggregateCapabilitiesFor, ALL_AGGREGATE_CAPABILITIES, buildChartAggregateQuery, chartGroupFields, chartUsesSeries, MAX_CHART_CATEGORIES, NO_AGGREGATE_CAPABILITIES, runAtTimeGrain, toChartDefinitionV2, IMPLEMENTED_CHART_TYPES, type AggregateCapabilities, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartDrillFilter, type ChartMeasure, type ChartType, type DateGrain, type TimeGrain } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { ChartPreview } from "./ChartPreview";
+import { buildChartTotalsQuery, chartIsTotalOnly, chartNeedsTotals, chartProblem, finishChartData, mapChartRows, readTotals, withTotals } from "./chart-run";
 import { ChartDataTable } from "./ChartDataTable";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
-import { PANE_SCHEMA_QUERY, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
+import { PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
 
 /**
  * Run a chart's aggregate and map it, with its foreign-key dimensions named by
@@ -19,26 +24,41 @@ import { PANE_SCHEMA_QUERY, resolveForeignLabels, toPaneTables, type PaneColumn,
  */
 export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns">> | undefined): Promise<ChartData> {
   const capabilities = await aggregateCapabilitiesFor(fetcher);
+  // A KPI card or gauge with no dimension is one aggregate with no groupBy.
+  if (chartIsTotalOnly(definition)) {
+    const { query, variables } = buildChartTotalsQuery(definition, capabilities);
+    const totals = readTotals(await fetcher.query<Record<string, unknown>>(query, variables), definition);
+    return finishChartData({ kind: "cartesian", points: [] }, definition, totals);
+  }
+  // The grand totals (a KPI card, a gauge, a percent of total) come in the same document.
+  const needsTotals = chartNeedsTotals(definition);
+  let totals: Record<string, number | null> | undefined;
   const aggregate = async (grain?: TimeGrain) => {
     const { query, variables } = buildChartAggregateQuery(definition, { capabilities, grain });
-    const result = await fetcher.query<Record<string, Record<string, unknown>[]>>(query, variables);
-    return result[`${definition.source.table}Aggregate`] ?? [];
+    const result = await fetcher.query<Record<string, unknown>>(needsTotals ? withTotals(query, definition) : query, variables);
+    if (needsTotals) totals = readTotals(result, definition);
+    return (result[`${definition.source.table}Aggregate`] as Record<string, unknown>[] | undefined) ?? [];
   };
   // A date dimension saved without a grain ("Automatic") is bucketed by the
   // server, at the grain its data spans.
   const dimension = toChartDefinitionV2(definition).dimension;
   if (dimension && !dimension.grain && definition.chartType !== "sankey" && table?.columns?.some((column) => column.graphQlName === dimension.column && column.supportsDateGrain)) {
     const { grain, rows } = await runAtTimeGrain(dimension.column, aggregate);
-    return mapChartData(rows, definition, undefined, grain);
+    const seriesColumns = chartGroupFields(definition).slice(1).filter((field) => !field.grain).map((field) => field.column);
+    const labels = seriesColumns.length ? await resolveForeignLabels(fetcher, table, seriesColumns, (column) => rows.map((row) => row[column])) : undefined;
+    return finishChartData(mapChartRows(rows, definition, labels, grain), definition, totals);
   }
   const rows = await aggregate();
   const labels = await resolveForeignLabels(fetcher, table, chartGroupFields(definition).filter((field) => !field.grain).map((field) => field.column), (column) => rows.map((row) => row[column]));
-  return mapChartData(rows, definition, labels);
+  return finishChartData(mapChartRows(rows, definition, labels), definition, totals);
 }
 
 const emptyDefinition = (table: string): ChartDefinitionV2 => ({ kind: "bifrost.chart", version: 2, source: { kind: "table", table }, measures: [{ op: "count" }], chartType: "bar" });
 
-const CHART_TYPE_LABEL: Partial<Record<ChartType, string>> = { bar: "Bar", line: "Line", pie: "Pie", area: "Area", sankey: "Sankey" };
+const CHART_TYPE_LABEL: Record<ChartType, string> = {
+  bar: "Bar", "bar-stacked": "Stacked bar", "bar-100": "100% stacked bar", line: "Line", area: "Area", "area-stacked": "Stacked area", combo: "Combo (bar and line)",
+  pie: "Pie", sankey: "Sankey", treemap: "Treemap", scatter: "Scatter / bubble", funnel: "Funnel", waterfall: "Waterfall", kpi: "KPI card", gauge: "Gauge",
+};
 const GRAIN_LABEL: Record<DateGrain, string> = { year: "Year", quarter: "Quarter", month: "Month", week: "Week (Monday)", day: "Day", hour: "Hour" };
 
 export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsumed, onDrill, store = chartStore }: { fetcher: GraphQLFetcher; initialDefinition?: ChartDefinition | null; onInitialDefinitionConsumed?: () => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void; store?: SavedObjectsClient }) {
@@ -59,7 +79,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   const [capabilities, setCapabilities] = useState<AggregateCapabilities>(NO_AGGREGATE_CAPABILITIES);
   const { confirm, dialogs } = useDialogs();
   // What the chart still needs; while it needs anything there is no preview.
-  const problem = chartDefinitionProblem(definition);
+  const problem = chartProblem(definition);
   const columns = chartGroupFields(definition).map((field) => field.column);
   const selectedTable = tables.find((table) => table.graphQlName === definition.source.table);
   const dimensionColumn = selectedTable?.columns.find((column) => column.graphQlName === definition.dimension?.column);
@@ -87,10 +107,10 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     // left the previous chart on screen under the new settings: a sankey with
     // no Flow to column drew the last area chart, and a Sum with no column drew
     // a "sum:undefined" series.
-    if (chartDefinitionProblem(definition)) { setData(null); setError(null); return; }
+    if (chartProblem(definition)) { setData(null); setError(null); return; }
     if (!schemaAnswered) return;
     // The definition's own shape is checked here; what the server supports, by the runner.
-    try { buildChartAggregateQuery(definition, { capabilities: ALL_AGGREGATE_CAPABILITIES }); }
+    try { if (!chartIsTotalOnly(definition)) buildChartAggregateQuery(definition, { capabilities: ALL_AGGREGATE_CAPABILITIES }); }
     catch (reason) { setData(null); setError(reason instanceof Error ? reason.message : String(reason)); return; }
     let live = true;
     setData(null); setError(null);
@@ -134,6 +154,22 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   };
   // A type this build can't draw (saved by a newer one) stays selectable as itself.
   const typeChoices = IMPLEMENTED_CHART_TYPES.includes(definition.chartType) ? IMPLEMENTED_CHART_TYPES : [...IMPLEMENTED_CHART_TYPES, definition.chartType];
+  const visual = useRef<HTMLDivElement>(null);
+  const fileBase = exportFileBase(chartName, "chart");
+  const exportPng = async () => {
+    const element = visual.current;
+    if (!element) return;
+    try { const path = await saveBlobFile(`${fileBase}.png`, await renderElementPng(element)); setStatus(path ? `Saved ${path}` : null); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  };
+  const exportCsv = async () => {
+    if (!data) return;
+    try {
+      const csv = chartCsv(data, definition.measures, definition.dimension ? paneColumnLabel(selectedTable, definition.dimension.column) : "Category", definition.series ? paneColumnLabel(selectedTable, definition.series.column) : "To");
+      const path = await saveTextFile(`${fileBase}.csv`, csv, mimeFor("csv"));
+      setStatus(path ? `Saved ${path}` : null);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+  };
   const drill = onDrill && definition.source.table ? (filters: ChartDrillFilter[]) => onDrill(definition.source.table, filters) : undefined;
   return <section className="bifrost-chart-pane bifrost-controls" aria-label="Chart panel">
     {dialogs}
@@ -141,26 +177,69 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
       <label>Dimension <select aria-label="Chart dimension" value={columns[0] ?? ""} onChange={(e) => update(e.target.value ? { dimension: { column: e.target.value } } : { dimension: undefined, series: undefined })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>
       {grains.length > 0 && definition.chartType !== "sankey" && <label>Group dates by <select aria-label="Date grain" value={definition.dimension?.grain ?? ""} onChange={(e) => definition.dimension && update({ dimension: { column: definition.dimension.column, ...(e.target.value ? { grain: e.target.value as DateGrain } : {}) } })}><option value="">Automatic</option>{grains.map((grain) => <option key={grain} value={grain}>{GRAIN_LABEL[grain]}</option>)}</select></label>}
       {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={definition.series?.column ?? ""} onChange={(e) => update({ series: e.target.value ? { column: e.target.value } : undefined })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>}
+      {chartUsesSeries(definition.chartType) && definition.chartType !== "sankey" && <label>Split by <select aria-label="Chart series" value={definition.series?.column ?? ""} onChange={(e) => update({ series: e.target.value ? { column: e.target.value } : undefined })}><option value="">Choose a column</option>{selectedTable?.columns.filter((column) => column.graphQlName !== definition.dimension?.column).map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>}
       <label>Type <select aria-label="Chart type" value={definition.chartType} onChange={(e) => update({ chartType: e.target.value as ChartType })}>{typeChoices.map((type) => <option key={type} value={type}>{CHART_TYPE_LABEL[type] ?? type}</option>)}</select></label>
+      {(definition.chartType === "kpi" || definition.chartType === "gauge") && <label>Target <input aria-label="Chart target" type="number" inputMode="decimal" value={definition.target ?? ""} onChange={(e) => { const value = e.target.value === "" ? undefined : Number(e.target.value); update({ target: value !== undefined && Number.isFinite(value) ? value : undefined }); }} /></label>}
+      {capabilities.orderBy && definition.chartType !== "sankey" && <SortControls definition={definition} onChange={update} />}
       <button type="button" onClick={addMeasure}>Add measure</button>
       <button type="button" aria-label="Refresh chart data" title="Re-run the aggregate over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button>
-      <button type="button" aria-pressed={showTable} onClick={() => setShowTable((value) => !value)}>Data table</button></header>
+      <button type="button" aria-pressed={showTable} onClick={() => setShowTable((value) => !value)}>Data table</button>
+      <button type="button" disabled={!data || isEmptyChartData(data)} onClick={() => void exportPng()}>Export PNG</button>
+      <button type="button" disabled={!data || isEmptyChartData(data)} onClick={() => void exportCsv()}>Export CSV</button></header>
     <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => { setDefinition(emptyDefinition("")); setChartName("Untitled chart"); setActiveChart(null); setStatus(null); }}>New chart</button>{activeChart && <button type="button" onClick={() => void remove()}>Delete chart</button>}<label>Open saved chart <select aria-label="Open saved chart" value="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
-    <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} index={index} measure={measure} columns={selectedTable?.columns ?? []} countDistinct={capabilities.countDistinct} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} onRemove={definition.measures.length > 1 ? () => update({ measures: definition.measures.filter((_, i) => i !== index) }) : undefined} />)}</div>
+    <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} index={index} measure={measure} measures={definition.measures} chartType={definition.chartType} columns={selectedTable?.columns ?? []} countDistinct={capabilities.countDistinct} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} onRemove={definition.measures.length > 1 ? () => update({ measures: definition.measures.filter((_, i) => i !== index) }) : undefined} />)}</div>
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {!error && problem && <p role="status" className="bifrost-pane-hint">{problem}</p>}
     {!error && !problem && data === null && <p role="status" className="bifrost-pane-hint">Loading the chart…</p>}
     {!error && data && isEmptyChartData(data) && <p role="status">No data matches this chart.</p>}
-    {data && !isEmptyChartData(data) && <ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={columns} definition={definition} onDrill={drill} />}
+    {data?.kind === "cartesian" && data.truncated && <p role="status" className="bifrost-pane-hint">Showing the top {data.points.length} groups; more groups exist.</p>}
+    {data?.kind === "cartesian" && data.derivedNotice && <p role="status" className="bifrost-pane-hint">{data.derivedNotice}</p>}
+    {data && !isEmptyChartData(data) && <div ref={visual} className="bifrost-chart-visual"><ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={columns} definition={definition} onDrill={drill} /></div>}
     {showTable && data && !isEmptyChartData(data) && <ChartDataTable data={data} measures={definition.measures} dimensions={columns} caption={chartName || "Chart data"} onDrill={drill} />}
   </section>;
 }
 
 function isEmptyChartData(data: ChartData): boolean {
-  return data.kind === "sankey" ? data.links.length === 0 : data.points.length === 0;
+  return data.kind === "sankey" ? data.links.length === 0 : data.points.length === 0 && !data.totals;
 }
 
-function MeasureEditor({ index, measure, columns, countDistinct, onChange, onRemove }: { index: number; measure: ChartMeasure; columns: PaneColumn[]; countDistinct: boolean; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
-  return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option>{(countDistinct || measure.op === "countDistinct") && <option value="countDistinct">Distinct count</option>}</select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}{onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</fieldset>;
+const DERIVED_CHOICES: Array<{ value: string; label: string }> = [
+  { value: "", label: "Value" }, { value: "percent-of-total", label: "% of total" }, { value: "running-total", label: "Running total" },
+  { value: "period-over-period", label: "Change vs previous period" }, { value: "ratio", label: "Ratio to another measure" },
+];
+
+function derivedFrom(value: string, index: number): ChartMeasure["derived"] {
+  if (value === "percent-of-total" || value === "running-total") return { kind: value };
+  if (value === "period-over-period") return { kind: value, offset: 1 };
+  if (value === "ratio") return { kind: "ratio", denominator: index === 0 ? 1 : 0 };
+  return undefined;
+}
+
+function MeasureEditor({ index, measure, measures, chartType, columns, countDistinct, onChange, onRemove }: { index: number; measure: ChartMeasure; measures: ChartMeasure[]; chartType: ChartType; columns: PaneColumn[]; countDistinct: boolean; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
+  const set = (patch: Partial<ChartMeasure>) => { const next: ChartMeasure = { ...measure, ...patch }; for (const key of Object.keys(patch) as Array<keyof ChartMeasure>) if (patch[key] === undefined) delete next[key]; onChange(next); };
+  return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option>{(countDistinct || measure.op === "countDistinct") && <option value="countDistinct">Distinct count</option>}</select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}
+    <label>Show as <select aria-label={`Show measure ${index + 1} as`} value={measure.derived?.kind ?? ""} onChange={(e) => set({ derived: derivedFrom(e.target.value, index) })}>{DERIVED_CHOICES.filter((choice) => choice.value !== "ratio" || measures.length > 1).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
+    {measure.derived?.kind === "ratio" && <label>Divided by <select aria-label={`Measure ${index + 1} divided by`} value={measure.derived.denominator} onChange={(e) => set({ derived: { kind: "ratio", denominator: Number(e.target.value) } })}>{measures.map((_other, i) => i === index ? null : <option key={i} value={i}>Measure {i + 1}</option>)}</select></label>}
+    {chartType === "combo" && <><label>Draw as <select aria-label={`Draw measure ${index + 1} as`} value={measure.as ?? (index === 0 ? "bar" : "line")} onChange={(e) => set({ as: e.target.value as "bar" | "line" })}><option value="bar">Bars</option><option value="line">Line</option></select></label>
+      <label>Axis <select aria-label={`Axis for measure ${index + 1}`} value={measure.axis ?? "left"} onChange={(e) => set({ axis: e.target.value === "right" ? "right" : undefined })}><option value="left">Left</option><option value="right">Right</option></select></label></>}
+    {onRemove && <button type="button" aria-label={`Remove measure ${index + 1}`} onClick={onRemove}>Remove</button>}</fieldset>;
+}
+
+/** Sort the groups by a measure, and keep only the top N: the server orders and cuts, the chart only draws. */
+function SortControls({ definition, onChange }: { definition: ChartDefinitionV2; onChange: (patch: Partial<ChartDefinitionV2>) => void }) {
+  const order = definition.orderBy;
+  const value = order ? `${order.measure}:${order.direction}` : "";
+  const choose = (choice: string) => {
+    if (!choice) { onChange({ orderBy: undefined, topN: undefined }); return; }
+    const [measure, direction] = choice.split(":");
+    onChange({ orderBy: { measure: Number(measure), direction: direction === "asc" ? "asc" : "desc" } });
+  };
+  return <>
+    <label>Sort by <select aria-label="Sort groups by" value={value} onChange={(e) => choose(e.target.value)}><option value="">The dimension</option>{definition.measures.flatMap((_measure, index) => [
+      <option key={`${index}:desc`} value={`${index}:desc`}>Measure {index + 1}, largest first</option>,
+      <option key={`${index}:asc`} value={`${index}:asc`}>Measure {index + 1}, smallest first</option>,
+    ])}</select></label>
+    {order && <label>Top <input aria-label="Top N groups" type="number" min={1} max={MAX_CHART_CATEGORIES} value={definition.topN ?? ""} placeholder="All" onChange={(e) => { const n = e.target.value === "" ? undefined : Math.trunc(Number(e.target.value)); onChange({ topN: n !== undefined && n >= 1 && n <= MAX_CHART_CATEGORIES ? n : undefined }); }} /></label>}
+  </>;
 }

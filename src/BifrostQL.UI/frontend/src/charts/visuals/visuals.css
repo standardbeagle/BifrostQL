@@ -1,0 +1,27 @@
+/* The visual families drawn as plain SVG or HTML (KPI card, gauge, funnel,
+   treemap). They sit in the same box as a recharts chart: 320px in the
+   Charts pane, the whole tile body on a dashboard. */
+.bifrost-kpi, .bifrost-gauge, .bifrost-chart-svg {
+  min-width: 14rem; background: var(--ui-card); border: 1px solid var(--ui-border); border-radius: var(--radius); padding: .75rem 1rem; color: var(--text-primary);
+}
+.bifrost-chart-svg { height: 320px; display: flex; flex-direction: column; }
+.bifrost-chart-svg > svg { flex: 1; min-height: 0; width: 100%; }
+.bifrost-chart-svg__note { margin: .25rem 0 0; font-size: 12px; color: var(--text-secondary); }
+.bifrost-kpi--fill, .bifrost-gauge--fill, .bifrost-chart-svg--fill { flex: 1; min-height: 0; height: auto; border: 0; padding: .25rem; background: transparent; }
+.bifrost-kpi { display: flex; flex-direction: column; gap: .15rem; max-width: 28rem; }
+.bifrost-kpi--fill { max-width: none; }
+.bifrost-kpi p { margin: 0; }
+.bifrost-kpi__name { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.bifrost-kpi__period { font-weight: 400; }
+.bifrost-kpi__value { font-size: 2.25rem; font-weight: 700; line-height: 1.1; color: var(--text-bright); font-variant-numeric: tabular-nums; }
+.bifrost-kpi__change, .bifrost-kpi__target, .bifrost-kpi__to-date { font-size: 13px; color: var(--text-primary); }
+/* The arrow carries the colour; the words carry the meaning. */
+.bifrost-kpi__change--up .bifrost-kpi__arrow { color: var(--chart-cat-6); }
+.bifrost-kpi__change--down .bifrost-kpi__arrow { color: var(--chart-cat-8); }
+.bifrost-kpi__change--flat .bifrost-kpi__arrow { color: var(--text-secondary); }
+.bifrost-kpi__spark { width: 100%; height: 2.5rem; margin-top: .35rem; }
+.bifrost-gauge { display: flex; flex-direction: column; align-items: center; max-width: 28rem; }
+.bifrost-gauge--fill { max-width: none; }
+.bifrost-gauge svg { width: 100%; max-height: 16rem; }
+.bifrost-gauge__caption { margin: .25rem 0 0; font-size: 13px; color: var(--text-secondary); text-align: center; }
+.bifrost-chart-tooltip { background: var(--ui-popover); color: var(--text-primary); border: 1px solid var(--ui-border); border-radius: var(--radius); padding: .4rem .6rem; font-size: 12px; }

@@ -11,6 +11,7 @@ import { TreemapChart } from "./visuals/TreemapChart";
 import type { ChartVisualProps } from "./visuals/types";
 import { VisualPlaceholder } from "./visuals/VisualPlaceholder";
 import { WaterfallChart } from "./visuals/WaterfallChart";
+import "./visuals/visuals.css";
 
 const Pending = ({ type, fill }: ChartVisualProps) => <VisualPlaceholder type={type} fill={fill} />;
 
@@ -20,7 +21,7 @@ const Pending = ({ type, fill }: ChartVisualProps) => <VisualPlaceholder type={t
  */
 export const CHART_VISUALS: Record<ChartType, ComponentType<ChartVisualProps>> = {
   bar: CartesianChart, line: CartesianChart, area: CartesianChart,
-  "bar-stacked": Pending, "bar-100": Pending, "area-stacked": Pending, combo: Pending,
+  "bar-stacked": CartesianChart, "bar-100": CartesianChart, "area-stacked": CartesianChart, combo: CartesianChart,
   pie: PieChartVisual, sankey: SankeyChart,
   treemap: TreemapChart, scatter: ScatterChart, funnel: FunnelChart, waterfall: WaterfallChart, kpi: KpiCard, gauge: GaugeChart,
 };

@@ -1,5 +1,6 @@
 import { drillFilter, measureKey, measureLabel, type ChartData, type ChartDrillFilter, type ChartMeasure } from "./chart-model";
 import { showNumber } from "./visuals/chart-frame";
+import { formatPlotted, plotKey, plotLabel } from "./derived-measures";
 
 /**
  * The numbers a chart draws, as a table: what a screen reader reads instead
@@ -22,11 +23,24 @@ export function ChartDataTable({ data, measures, dimensions, caption, onDrill }:
       })}</tbody>
     </table>;
   }
+  // A stacked chart: one column per segment of its Split by column.
+  if (data.series) {
+    const measure = measures[0] ?? { op: "count" as const };
+    return <table className="bifrost-chart-table">
+      <caption>{caption}: {measureLabel(measure)}</caption>
+      <thead><tr><th scope="col">Category</th>{data.series.map((segment) => <th scope="col" key={segment.key}>{segment.label}</th>)}{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
+      <tbody>{data.points.map((point, index) => <tr key={index}><th scope="row">{point.category}</th>
+        {data.series!.map((segment) => { const value = point.values[segment.key]; return <td key={segment.key} className="bifrost-chart-table__number">{value == null ? "" : showNumber(value)}</td>; })}
+        {onDrill && dimension && <td><button type="button" aria-label={`Show rows for ${point.category}`} onClick={() => onDrill([drillFilter(dimension, point.key ?? point.category, point.range)])}>Show rows</button></td>}</tr>)}</tbody>
+    </table>;
+  }
+  // A KPI card or gauge with no dimension: the grand total alone.
+  const rows = data.points.length === 0 && data.totals ? [{ category: "Total", values: data.totals, total: true }] : data.points;
   return <table className="bifrost-chart-table">
     <caption>{caption}</caption>
-    <thead><tr><th scope="col">Category</th>{measures.map((measure) => <th scope="col" key={measureKey(measure)}>{measureLabel(measure)}</th>)}{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
-    <tbody>{data.points.map((point, index) => <tr key={index}><th scope="row">{point.category}</th>
-      {measures.map((measure) => { const value = point.values[measureKey(measure)]; return <td key={measureKey(measure)} className="bifrost-chart-table__number">{value == null ? "" : showNumber(value)}</td>; })}
-      {onDrill && dimension && <td><button type="button" aria-label={`Show rows for ${point.category}`} onClick={() => onDrill([drillFilter(dimension, point.key ?? point.category, point.range)])}>Show rows</button></td>}</tr>)}</tbody>
+    <thead><tr><th scope="col">Category</th>{measures.map((measure, index) => <th scope="col" key={index}>{plotLabel(measure, measures)}</th>)}{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
+    <tbody>{rows.map((point, index) => <tr key={index}><th scope="row">{point.category}</th>
+      {measures.map((measure, column) => { const value = "total" in point ? point.values[measureKey(measure)] : point.values[plotKey(measure)]; return <td key={column} className="bifrost-chart-table__number">{formatPlotted(measure, value)}</td>; })}
+      {onDrill && dimension && !("total" in point) && <td><button type="button" aria-label={`Show rows for ${point.category}`} onClick={() => onDrill([drillFilter(dimension, point.key ?? point.category, point.range)])}>Show rows</button></td>}</tr>)}</tbody>
   </table>;
 }

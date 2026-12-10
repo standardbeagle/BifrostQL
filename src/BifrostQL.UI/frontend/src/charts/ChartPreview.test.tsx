@@ -11,7 +11,7 @@ vi.mock("recharts", async () => {
   const Pie = ({ children }: { children?: React.ReactNode }) => <ul aria-label="Slices">{children}</ul>;
   const Cell = ({ fill }: { fill?: string }) => <li data-fill={fill} />;
   const Bar = ({ fill, name }: { fill?: string; name?: string }) => <span data-testid="series" data-fill={fill}>{name}</span>;
-  return { Area: Box, AreaChart: Box, Bar, BarChart: Box, CartesianGrid: Box, Cell, Legend: Box, Line: Box, LineChart: Box, Pie, PieChart: Box, ResponsiveContainer: Box, Sankey: Box, Tooltip: Box, XAxis: Box, YAxis: Box };
+  return { Area: Box, AreaChart: Box, Bar, BarChart: Box, CartesianGrid: Box, Cell, ComposedChart: Box, Legend: Box, Line: Box, LineChart: Box, Pie, PieChart: Box, ReferenceLine: Box, ResponsiveContainer: Box, Sankey: Box, Scatter: Box, ScatterChart: Box, Tooltip: Box, XAxis: Box, YAxis: Box, ZAxis: Box };
 });
 
 afterEach(cleanup);
@@ -34,11 +34,12 @@ describe("ChartPreview", () => {
     expect(screen.getAllByTestId("series").map((series) => [series.textContent, series.getAttribute("data-fill")])).toEqual([["Count", "var(--chart-cat-1)"], ["Sum of amount", "var(--chart-cat-2)"]]);
   });
 
-  it("has a visual for every chart type, and says so for a type it cannot draw yet", () => {
+  it("has a visual for every chart type, and draws every one of them", () => {
     expect(Object.keys(CHART_VISUALS).sort()).toEqual([...CHART_TYPES].sort());
-    for (const type of CHART_TYPES.filter((type) => !IMPLEMENTED_CHART_TYPES.includes(type))) {
-      const { unmount } = render(<ChartPreview type={type} data={points("north")} measures={[{ op: "count" }]} />);
-      expect(screen.getByRole("status").textContent).toMatch(/can't draw a .+ chart yet/);
+    expect([...IMPLEMENTED_CHART_TYPES].sort()).toEqual([...CHART_TYPES].sort());
+    for (const type of CHART_TYPES) {
+      const { container, unmount } = render(<ChartPreview type={type} data={points("north")} measures={[{ op: "count" }, { op: "sum", column: "amount" }]} />);
+      expect(container.textContent ?? "", type).not.toMatch(/can't draw/);
       unmount();
     }
   });

@@ -57,6 +57,12 @@ public abstract class S3ListingKeyTypeTestBase
     /// <summary>A float key type this engine sorts in .NET, or null when it renders every float type.</summary>
     protected abstract string? InMemoryFloatType { get; }
 
+    /// <summary>
+    /// The double and single column types of an engine with no <see cref="FloatTypes"/>: the random
+    /// floats list through the .NET sort there, so every value must still come back exactly.
+    /// </summary>
+    protected virtual (string? Double, string? Single) InMemoryRandomFloatTypes => (null, null);
+
     /// <summary>True when the engine stores subnormal floats (SQL Server flushes them to zero).</summary>
     protected virtual bool StoresSubnormals => true;
 
@@ -80,15 +86,19 @@ public abstract class S3ListingKeyTypeTestBase
 
     /// <summary>
     /// Seeded random doubles and singles across the whole exponent range, so the SQL
-    /// re-layout of the shortest round-trip digits meets every notation .NET picks.
+    /// re-layout of the shortest round-trip digits meets every notation .NET picks. An engine
+    /// that renders no float key in SQL lists them through the .NET sort
+    /// (<see cref="InMemoryRandomFloatTypes"/>), so the value the driver reads back must be the
+    /// stored one, bit for bit.
     /// </summary>
     [SkippableTheory]
     [InlineData(20260719)]
     public async Task Random_floats_list_in_the_text_dotnet_formats(int seed)
     {
         Skip.IfNot(Available, "test database connection string not set");
-        var (doubleType, singleType) = FloatTypes;
-        Skip.If(doubleType == null && singleType == null, "this engine refuses float keys (pinned in Cases)");
+        var sortsInSql = FloatTypes != (null, null);
+        var (doubleType, singleType) = sortsInSql ? FloatTypes : InMemoryRandomFloatTypes;
+        (doubleType ?? singleType).Should().NotBeNull("every engine stores float keys");
         var random = new Random(seed);
         var doubles = new HashSet<string>(StringComparer.Ordinal);
         var singles = new HashSet<string>(StringComparer.Ordinal);
@@ -109,9 +119,9 @@ public abstract class S3ListingKeyTypeTestBase
 
         var cases = new List<KeyTypeCase>();
         if (doubleType != null)
-            cases.Add(new("rnd_double", doubleType, doubles.Select(d => FloatLiteral(d, single: false)).ToList()));
+            cases.Add(new("rnd_double", doubleType, doubles.Select(d => FloatLiteral(d, single: false)).ToList(), sortsInSql));
         if (singleType != null)
-            cases.Add(new("rnd_single", singleType, singles.Select(f => FloatLiteral(f, single: true)).ToList()));
+            cases.Add(new("rnd_single", singleType, singles.Select(f => FloatLiteral(f, single: true)).ToList(), sortsInSql));
         await RunAsync(cases);
     }
 
@@ -418,6 +428,7 @@ public sealed class SqliteS3ListingKeyTypeTests : S3ListingKeyTypeTestBase
     protected override string BodyType => "TEXT";
     protected override (string? Double, string? Single) FloatTypes => (null, null);
     protected override string? InMemoryFloatType => "REAL";
+    protected override (string? Double, string? Single) InMemoryRandomFloatTypes => ("REAL", null);
     protected override string FloatLiteral(string roundTripText, bool single) => roundTripText;
 
     protected override IReadOnlyList<KeyTypeCase> Cases => new KeyTypeCase[]
@@ -524,6 +535,7 @@ public sealed class SqlServerS3ListingKeyTypeTests : S3ListingKeyTypeTestBase
     protected override string BodyType => "NVARCHAR(MAX)";
     protected override (string? Double, string? Single) FloatTypes => (null, null);
     protected override string? InMemoryFloatType => "FLOAT";
+    protected override (string? Double, string? Single) InMemoryRandomFloatTypes => ("FLOAT", "REAL");
     protected override bool StoresSubnormals => false;
     protected override string FloatLiteral(string roundTripText, bool single) =>
         FloatCast(single ? SingleAsDoubleText(roundTripText) : roundTripText, single ? "REAL" : "FLOAT");

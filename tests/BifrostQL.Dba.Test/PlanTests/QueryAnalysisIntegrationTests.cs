@@ -10,6 +10,7 @@ using BifrostQL.Dba.Session;
 using BifrostQL.UI.NativeBridge;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace BifrostQL.Dba.Test.PlanTests;
 
@@ -19,8 +20,11 @@ namespace BifrostQL.Dba.Test.PlanTests;
 /// statement statistics (plan cache and Query Store, pg_stat_statements, the digest summary)
 /// from a marker statement run five times to its detail and its plan.
 /// </summary>
-public sealed class QueryAnalysisIntegrationTests
+public sealed class QueryAnalysisIntegrationTests(ITestOutputHelper output)
 {
+    private const string OverflowCountSql =
+        "SELECT COALESCE(SUM(COUNT_STAR), 0) FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
+
     private const string CustomerLookup = "SELECT id, total FROM orders WHERE customer_id = 1";
 
     private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
@@ -200,13 +204,19 @@ public sealed class QueryAnalysisIntegrationTests
         if (engine == BifrostDbProvider.MySql && await DigestTableFullAsync(db))
         {
             // A long-lived shared server fills performance_schema_digests_size: new statements
-            // then go to the overflow row and the list says so. Once it is full nobody's new
-            // statements get a digest, so the test applies the remedy it names and goes on.
+            // go to the overflow row, and the list carries the note and the remedy the pane
+            // shows. The test never applies it: the digest table is server-wide and other test
+            // classes read it in parallel. The marker is found in the overflow row instead, and
+            // only the per-digest detail and plan checks, which need its own digest, are left out.
             top.Partial.Should().Contain(p => p.Sentence.StartsWith(MySqlQueryStats.TableFullSentence, StringComparison.Ordinal)
                 && p.Remedy == MySqlQueryStats.TableFullRemedy);
-            await db.ExecuteAsync(MySqlQueryStats.TableFullRemedy);
+            var overflowBefore = Convert.ToInt64(await db.ScalarAsync(OverflowCountSql), CultureInfo.InvariantCulture);
             for (var i = 0; i < 5; i++)
                 await db.ScalarAsync(markerSql);
+            (Convert.ToInt64(await db.ScalarAsync(OverflowCountSql), CultureInfo.InvariantCulture) - overflowBefore)
+                .Should().BeGreaterThanOrEqualTo(5, "the marker's runs are counted in the overflow row");
+            output.WriteLine("MySQL digest table full: the marker's detail and plan checks need its own digest and were not run.");
+            return;
         }
 
         // The server's statistics are shared by every database on the test server, so the marker

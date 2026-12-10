@@ -49,6 +49,7 @@ import { ThemeSwitch } from './ThemeSwitch';
 import { ShellNotice } from './ShellNotice';
 import { DbaPane } from './dba/DbaPane';
 import { MetadataPane } from './metadata/MetadataPane';
+import { AssistantPane } from './assistant/AssistantPane';
 import type { DbaTableFocus } from './dba/dba-navigation';
 import './lib/pdf-worker';
 import './connection/connection.css';
@@ -436,6 +437,13 @@ export default function App() {
 
   const { transportMode, toggleTransport, transportConnected, editorFetcher } =
     useTransport(graphqlPath, binaryPath);
+  // The Assistant's way out to the panes its cards came from.
+  const handleOpenChart = useCallback((definition: ChartDefinition) => {
+    setChartToOpen(definition);
+    setEditorPane('charts');
+  }, []);
+  const handleOpenDashboards = useCallback(() => setEditorPane('dashboards'), []);
+  const handleOpenMetadata = useCallback(() => setEditorPane('metadata'), []);
   const handleToggleTransport = useCallback(
     () => guardEditorRemount('Discard and switch transport', toggleTransport),
     [guardEditorRemount, toggleTransport],
@@ -646,6 +654,21 @@ export default function App() {
         return <DbaPane navigation={dbaNavigation} focus={dbaFocus} />;
       case 'metadata':
         return <MetadataPane onApplied={handleProfileApplied} />;
+      case 'assistant':
+        // Keyed by the profile: another profile is another conversation, over another schema.
+        return (
+          <AssistantPane
+            key={serverProfile ?? ''}
+            fetcher={editorFetcher}
+            serverProfile={serverProfile}
+            profileLabel={activeProfile.label}
+            connectionName={connectionInfo?.name}
+            onOpenTable={handleOpenTableView}
+            onOpenChart={handleOpenChart}
+            onOpenDashboards={handleOpenDashboards}
+            onOpenMetadata={sqlBridgeAvailable ? handleOpenMetadata : undefined}
+          />
+        );
       case 'builder':
         return (
           <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>

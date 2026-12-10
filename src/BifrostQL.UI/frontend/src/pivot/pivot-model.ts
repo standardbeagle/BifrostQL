@@ -19,6 +19,10 @@ export interface PivotDefinition {
   pivotColumn: string;
   valueColumn: string;
   aggregate: PivotAggregate;
+  /** Cell formatting: a colour scale or data bars over the body cells. Absent is none. */
+  format?: "scale" | "bars";
+  /** Row, column, subtotal and grand totals, each a server aggregate. Absent is shown; false hides them. */
+  totals?: boolean;
 }
 
 export interface PivotPayload {
@@ -61,7 +65,9 @@ export function parsePivotDefinition(value: unknown): PivotDefinition | null {
     !["table", "saved-query"].includes(candidate.source.kind ?? "") ||
     !Array.isArray(candidate.rowKeys) || !candidate.rowKeys.every((key) => typeof key === "string") ||
     typeof candidate.pivotColumn !== "string" || typeof candidate.valueColumn !== "string" ||
-    !aggregateValues.includes(candidate.aggregate as PivotAggregate)) return null;
+    !aggregateValues.includes(candidate.aggregate as PivotAggregate) ||
+    (candidate.format !== undefined && candidate.format !== "scale" && candidate.format !== "bars") ||
+    (candidate.totals !== undefined && typeof candidate.totals !== "boolean")) return null;
   try {
     assertName(candidate.source.table, "pivot table");
     candidate.rowKeys.forEach((key) => assertName(key, "pivot row key"));

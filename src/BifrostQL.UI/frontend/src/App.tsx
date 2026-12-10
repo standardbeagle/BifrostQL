@@ -633,7 +633,7 @@ export default function App() {
           ? <ChartPane fetcher={editorFetcher} initialDefinition={chartToOpen} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
           : connectingPlaceholder;
       case 'pivot':
-        return editorFetcher ? <PivotPane fetcher={editorFetcher} /> : connectingPlaceholder;
+        return editorFetcher ? <PivotPane fetcher={editorFetcher} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'dashboards':
         return editorFetcher ? <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} /> : connectingPlaceholder;
       case 'erd':

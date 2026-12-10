@@ -5,7 +5,8 @@ import { buildPivotCsv, PivotPane } from "./PivotPane";
 import type { PivotDefinition } from "./pivot-model";
 
 afterEach(cleanup);
-const definition: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "sales" }, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum" };
+// Totals off: these facts count the pivot's own requests; the totals have their own below.
+const definition: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "sales" }, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum", totals: false };
 const schema = { _dbSchema: [{ schema: "dbo", dbName: "sales", graphQlName: "sales", columns: [{ dbName: "region", graphQlName: "region" }, { dbName: "quarter", graphQlName: "quarter" }, { dbName: "amount", graphQlName: "amount" }] }] };
 const payload = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1", "Q2", "(null)", ""], rows: [{ region: "north", cells: { Q1: 12, Q2: 7, "(null)": 1, "": 2 } }, { region: "south", cells: { Q1: 3, Q2: 9, "(null)": 0, "": 0 } }] } };
 function fetcher(response = payload) { return { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : response)) }; }
@@ -269,5 +270,46 @@ describe("PivotPane", () => {
       await waitFor(() => expect(Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child")).map((cell) => cell.textContent)).toEqual(["1", "2", "3", "4"]));
       expect(screen.queryByRole("alert")).toBeNull();
     });
+  });
+});
+
+describe("PivotPane matrix: totals, formatting and drill-through", () => {
+  const withTotals: PivotDefinition = { ...definition, totals: undefined, aggregate: "avg" };
+  const matrix = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1", "Q2"], rows: [{ region: "north", cells: { Q1: 10, Q2: 30 } }, { region: "south", cells: { Q1: 50, Q2: null } }] } };
+  // Server averages over the rows, never the cells' sums (north's cells sum to 40).
+  const totals = { _rowTotals: [{ region: "north", _avg: { amount: 17 } }, { region: "south", _avg: { amount: 50 } }], _columnTotals: [{ quarter: "Q1", _avg: { amount: 33 } }, { quarter: "Q2", _avg: { amount: 30 } }], _grandTotal: [{ _avg: { amount: 31.25 } }] };
+  const server = () => ({ query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : query.includes("PivotTotals") ? totals : matrix)) });
+
+  it("shows each row's, each column's and the grand total from the server's aggregates", async () => {
+    const live = server();
+    const { container } = render(<PivotPane fetcher={live as never} initialDefinition={withTotals} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await waitFor(() => expect(container.querySelector("tfoot")).not.toBeNull());
+    const rows = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr")).map((row) => Array.from(row.children).map((cell) => cell.textContent));
+    expect(rows).toEqual([["north", "10", "30", "17"], ["south", "50", "", "50"]]);
+    expect(Array.from(container.querySelectorAll("tfoot tr > *")).map((cell) => cell.textContent)).toEqual(["Total", "33", "30", "31.25"]);
+    const totalsQuery = live.query.mock.calls.map(([q]) => String(q)).find((q) => q.includes("PivotTotals"));
+    expect(totalsQuery).toContain("_rowTotals: salesAggregate(limit: 2, groupBy: [region]) { region _avg { amount } }");
+  });
+
+  it("colours each body cell on the scale and keeps its number", async () => {
+    const { container } = render(<PivotPane fetcher={server() as never} initialDefinition={{ ...withTotals, format: "scale" }} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await screen.findByText("50");
+    const cell = (text: string) => Array.from(container.querySelectorAll<HTMLElement>("tbody td.bifrost-pivot-cell")).find((td) => td.textContent === text)!;
+    expect(cell("10").style.background).toBe("var(--chart-seq-1)");
+    expect(cell("50").style.background).toBe("var(--chart-seq-5)");
+    expect(cell("50").style.color).toBe("var(--chart-seq-5-ink)");
+    expect((screen.getByLabelText("Pivot cell formatting") as HTMLSelectElement).value).toBe("scale");
+  });
+
+  it("opens the grid on the rows a cell counts", async () => {
+    const onDrill = vi.fn();
+    render(<PivotPane fetcher={server() as never} initialDefinition={withTotals} onDrill={onDrill} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show rows for north, Q2: 30" }));
+    expect(onDrill).toHaveBeenCalledWith("sales", [{ column: "region", operator: "_eq", value: "north" }, { column: "quarter", operator: "_eq", value: "Q2" }]);
+  });
+
+  it("writes the totals into the CSV", async () => {
+    const csv = await buildPivotCsv({ ...matrix.salesPivot, truncated: false }, (column) => column, { rows: new Map([['["north"]', 17], ['["south"]', 50]]), columns: new Map([["Q1", 33], ["Q2", 30]]), grand: 31.25 });
+    expect(csv.trim().split(/\r?\n/)).toEqual(["region,Q1,Q2,Total", "north,10,30,17", "south,50,,50", "Total,33,30,31.25"]);
   });
 });

@@ -139,6 +139,29 @@
   --chart-div-pos-1: #a33a3b;
   --chart-div-pos-2: #eb6263;
   --chart-div-pos-3: #f5a5a5;
+  /* Text drawn on a chart colour (a treemap label, a matrix cell): black
+     or white, whichever is 4.5:1 or more on that colour (palette.test.ts). */
+  --chart-cat-1-ink: #000000;
+  --chart-cat-2-ink: #000000;
+  --chart-cat-3-ink: #000000;
+  --chart-cat-4-ink: #000000;
+  --chart-cat-5-ink: #000000;
+  --chart-cat-6-ink: #000000;
+  --chart-cat-7-ink: #000000;
+  --chart-cat-8-ink: #000000;
+  --chart-other-ink: #000000;
+  --chart-seq-1-ink: #ffffff;
+  --chart-seq-2-ink: #ffffff;
+  --chart-seq-3-ink: #000000;
+  --chart-seq-4-ink: #000000;
+  --chart-seq-5-ink: #000000;
+  --chart-div-neg-3-ink: #000000;
+  --chart-div-neg-2-ink: #000000;
+  --chart-div-neg-1-ink: #ffffff;
+  --chart-div-mid-ink: #ffffff;
+  --chart-div-pos-1-ink: #ffffff;
+  --chart-div-pos-2-ink: #000000;
+  --chart-div-pos-3-ink: #000000;
 
   --radius: 0.5rem;
 }
@@ -227,6 +250,29 @@
   --chart-div-pos-1: #f7c0c0;
   --chart-div-pos-2: #eb6263;
   --chart-div-pos-3: #a51f20;
+  /* Text drawn on a chart colour (a treemap label, a matrix cell): black
+     or white, whichever is 4.5:1 or more on that colour (palette.test.ts). */
+  --chart-cat-1-ink: #000000;
+  --chart-cat-2-ink: #000000;
+  --chart-cat-3-ink: #000000;
+  --chart-cat-4-ink: #000000;
+  --chart-cat-5-ink: #000000;
+  --chart-cat-6-ink: #000000;
+  --chart-cat-7-ink: #ffffff;
+  --chart-cat-8-ink: #000000;
+  --chart-other-ink: #ffffff;
+  --chart-seq-1-ink: #000000;
+  --chart-seq-2-ink: #000000;
+  --chart-seq-3-ink: #000000;
+  --chart-seq-4-ink: #ffffff;
+  --chart-seq-5-ink: #ffffff;
+  --chart-div-neg-3-ink: #ffffff;
+  --chart-div-neg-2-ink: #000000;
+  --chart-div-neg-1-ink: #000000;
+  --chart-div-mid-ink: #000000;
+  --chart-div-pos-1-ink: #000000;
+  --chart-div-pos-2-ink: #000000;
+  --chart-div-pos-3-ink: #ffffff;
 }
 
 /* Paper is white. Print drops background colours, so the dark palette's light

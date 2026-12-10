@@ -3,9 +3,10 @@
  * content panel uses, over a byte[] cell the bridge sent as base64. Decoded client-side; no
  * new read path.
  */
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { BinaryViewer, base64Source, base64ToBytes, detectFormat } from "@standardbeagle/edit-db";
 import "./lib/pdf-worker";
+import { saveBlobFile } from "./lib/save-file";
 import type { BinaryCell } from "./BinaryCellDialog.helpers";
 
 export function BinaryCellDialog({ cell, onClose }: { cell: BinaryCell; onClose: () => void }) {
@@ -24,13 +25,14 @@ export function BinaryCellDialog({ cell, onClose }: { cell: BinaryCell; onClose:
     return () => (returnFocus.current as HTMLElement | null)?.focus?.();
   }, []);
 
+  // The desktop window's save dialog, else a browser download (lib/save-file).
+  const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const download = () => {
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = `${cell.column || "value"}-row${cell.row + 1}${format.format === "unknown" ? ".bin" : `.${format.format === "jpeg" ? "jpg" : format.format}`}`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const filename = `${cell.column || "value"}-row${cell.row + 1}${format.format === "unknown" ? ".bin" : `.${format.format === "jpeg" ? "jpg" : format.format}`}`;
+    setSaveStatus(null);
+    saveBlobFile(filename, new Blob([bytes as BlobPart], { type: format.mime }))
+      .then((path) => setSaveStatus(path ? `Saved ${path}` : null))
+      .catch((reason: unknown) => setSaveStatus(`Download failed: ${reason instanceof Error ? reason.message : String(reason)}`));
   };
 
   const label = `${cell.column || "value"} of row ${cell.row + 1}`;
@@ -53,6 +55,7 @@ export function BinaryCellDialog({ cell, onClose }: { cell: BinaryCell; onClose:
           <button ref={closeRef} type="button" className="bifrost-btn" onClick={onClose}>Close</button>
         </div>
         <BinaryViewer source={source} label={label} imageUrl={objectUrl} columnType={cell.type} onDownload={download} />
+        <p role="status" style={styles.status}>{saveStatus}</p>
       </div>
     </div>
   );
@@ -82,4 +85,5 @@ const styles: Record<string, React.CSSProperties> = {
   head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 },
   title: { margin: 0, fontSize: 16 },
   type: { fontWeight: "normal", color: "var(--ui-muted-foreground)", fontSize: 13 },
+  status: { margin: "6px 0 0", fontSize: 13 },
 };

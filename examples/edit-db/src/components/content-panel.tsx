@@ -2,9 +2,9 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
 import { ConfirmDialog } from './confirm-dialog';
 import { binaryDataUrl, detectContentKind, formatBinaryPreview, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
-import { downloadBinaryFile } from '../lib/export';
 import { BinaryViewer } from './binary/BinaryViewer';
 import { base64Source } from './binary/binary-source';
+import { useSaveFile } from '../hooks/useSaveFile';
 import { reformatJsonText } from '../lib/json-text';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -123,10 +123,13 @@ export function ContentPanel({
     }, [value, dbType]);
     const Icon = kindIcons[kind];
     const binarySource = useMemo(() => (sniffed ? base64Source(value) : null), [sniffed, value]);
+    // Through the editor's save seam, so a desktop host's save dialog takes it.
+    const saveFile = useSaveFile();
     const handleDownload = useCallback(() => {
         if (!target || !sniffed) return;
-        downloadBinaryFile(value, `${target.columnName}${sniffed.extension}`, sniffed.mime);
-    }, [target, sniffed, value]);
+        saveFile(`${target.columnName}${sniffed.extension}`, value, sniffed.mime, 'base64')
+            .catch((e: unknown) => toast(`Download failed: ${e instanceof Error ? e.message : String(e)}`, 'error'));
+    }, [target, sniffed, value, saveFile, toast]);
 
     // Reset edit state when the target ROW (by PK identity, not grid position)
     // or column changes. Adjusted during render rather than in an effect so

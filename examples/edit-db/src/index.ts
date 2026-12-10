@@ -47,6 +47,7 @@ export type {
 } from './lib/export';
 export { serializeColumnFilters, deserializeColumnFilters } from './lib/query-builder';
 export type { TableAction } from './lib/table-action';
+export type { SaveFileRequest } from './hooks/useEditorConfig';
 export { ConfirmDialog } from './components/confirm-dialog';
 export { useRovingToolbar } from './hooks/useRovingToolbar';
 export type { RovingToolbar } from './hooks/useRovingToolbar';

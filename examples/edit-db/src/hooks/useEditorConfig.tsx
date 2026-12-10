@@ -13,6 +13,14 @@ export interface DefaultSort {
  * contexts so feature flags don't force those providers to re-render and so
  * TableList can read flags without prop-drilling through the router.
  */
+/** One file for a host's saver: text as is, or binary bytes as base64 with `encoding: 'base64'`. */
+export interface SaveFileRequest {
+    filename: string;
+    content: string;
+    mime: string;
+    encoding?: 'base64';
+}
+
 export interface EditorConfig {
     /**
      * Show per-table statistics (row-count bars, column/FK counts) in the table
@@ -64,8 +72,10 @@ export interface EditorConfig {
      * navigation exports) routes through it instead of the DOM anchor-download —
      * a desktop shell can show a native save dialog; the browser default stays
      * the anchor. Rejecting keeps the editor's own error reporting intact.
+     * A binary download (the content viewer's Download) arrives with
+     * `encoding: 'base64'` and its bytes base64-encoded in `content`.
      */
-    saveFile?: (file: { filename: string; content: string; mime: string }) => Promise<void>;
+    saveFile?: (file: SaveFileRequest) => Promise<void>;
     /**
      * Render the editor's own "Skip to table data" link. On by default; a host
      * whose page chrome sits above the editor renders its skip link as the

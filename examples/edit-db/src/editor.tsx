@@ -4,7 +4,7 @@ import { MainFrame } from './main-frame';
 import { PathProvider } from './hooks/usePath';
 import { SchemaProvider } from './hooks/useSchema';
 import { type GraphQLFetcher, EditorDataProvider } from './common/fetcher';
-import { EditorConfigProvider, type DefaultSort } from './hooks/useEditorConfig';
+import { EditorConfigProvider, type DefaultSort, type SaveFileRequest } from './hooks/useEditorConfig';
 import type { TableAction } from './lib/table-action';
 import type { SqlDialectName } from '@bifrostql/react';
 import { ToastProvider } from './hooks/useToast';
@@ -68,7 +68,7 @@ interface EditorProps {
      * exports). A desktop shell can route this to a native save dialog; omit it
      * and downloads use the browser anchor mechanism.
      */
-    saveFile?: (file: { filename: string; content: string; mime: string }) => Promise<void>;
+    saveFile?: (file: SaveFileRequest) => Promise<void>;
     /**
      * Called with `true` when the editor starts holding staged (unsaved) grid
      * edits and `false` when they are saved, discarded or unmounted. A host

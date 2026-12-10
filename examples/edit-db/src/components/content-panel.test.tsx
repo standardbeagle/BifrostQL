@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import '@testing-library/jest-dom/vitest';
 import { ContentPanel, type ContentPanelTarget } from './content-panel';
 import { reformatJsonText } from '../lib/json-text';
+import { EditorConfigProvider, type SaveFileRequest } from '../hooks/useEditorConfig';
 
 vi.mock('../hooks/useToast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('../lib/json-text', async (importOriginal) => {
@@ -97,5 +98,23 @@ describe('ContentPanel binary values', () => {
         fireEvent.click(within(viewer).getByRole('group', { name: 'View as' }).querySelector('button[aria-pressed="false"]')!);
         // The ASCII column of the first hex row: the PNG signature and the IHDR chunk name.
         expect(await within(viewer).findByText('.PNG........IHDR')).toBeInTheDocument();
+    });
+});
+
+describe('ContentPanel binary Download', () => {
+    // A PNG's first bytes, as the grid holds a binary value: base64.
+    const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13));
+    const binary: ContentPanelTarget = { ...target(png), dbType: 'varbinary(max)' };
+
+    it("goes through the host's saver, as base64 bytes, so a desktop shell's save dialog takes it", async () => {
+        const saveFile = vi.fn(async (_file: SaveFileRequest) => undefined);
+        render(
+            <EditorConfigProvider config={{ showStats: false, saveFile }}>
+                <ContentPanel target={binary} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />
+            </EditorConfigProvider>,
+        );
+        fireEvent.click(screen.getByRole('button', { name: /download/i }));
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
+        expect(saveFile.mock.calls[0][0]).toEqual({ filename: 'payload.png', content: png, mime: 'image/png', encoding: 'base64' });
     });
 });

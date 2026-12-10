@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import Editor, { serializeColumnFilters, type SavedObject, type TableAction, type Table as EditDbTable } from '@standardbeagle/edit-db';
+import Editor, { serializeColumnFilters, type SavedObject, type SaveFileRequest, type TableAction, type Table as EditDbTable } from '@standardbeagle/edit-db';
 import '@standardbeagle/edit-db/style.css';
 import {
   WelcomePanel,
@@ -23,7 +23,7 @@ import { DashboardPane } from './dashboards/DashboardPane';
 import './erd/erd.css';
 import { runFormsMigrationOnce } from './forms/forms-migration-boot';
 import { isSqlBridgeAvailable, probeSqlBridge } from './lib/sql-bridge';
-import { getTableDdl, isNativeSaveAvailable, saveTextFileNative } from './lib/file-bridge';
+import { getTableDdl, isNativeSaveAvailable, saveBinaryFileNative, saveTextFileNative } from './lib/file-bridge';
 import { qualifiedDbName } from './lib/table-identity';
 import {
   fetchProfiles,
@@ -294,8 +294,10 @@ export default function App() {
   // A cancelled dialog is a quiet non-event; a chosen path gets a notice.
   const editorSaveFile = useMemo(() => {
     if (!isNativeSaveAvailable()) return undefined;
-    return async (file: { filename: string; content: string; mime: string }) => {
-      const result = await saveTextFileNative(file.filename, file.content);
+    return async (file: SaveFileRequest) => {
+      const result = file.encoding === 'base64'
+        ? await saveBinaryFileNative(file.filename, file.content)
+        : await saveTextFileNative(file.filename, file.content);
       if (result.saved && result.path) notify(`Saved ${result.path}`);
     };
   }, [notify]);

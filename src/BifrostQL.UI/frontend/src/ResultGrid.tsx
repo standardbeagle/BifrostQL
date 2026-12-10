@@ -15,7 +15,6 @@ import {
   resultCellFormatter,
   buildCsv,
   buildJson,
-  downloadTextFile,
   filenameFor,
   mimeFor,
   isBinaryDbType,
@@ -25,6 +24,7 @@ import { isInspectableBinary, type BinaryCell } from "./BinaryCellDialog.helpers
 
 // The viewer (and pdf.js behind it) loads only when a binary cell is opened.
 const BinaryCellDialog = lazy(() => import("./BinaryCellDialog").then((m) => ({ default: m.BinaryCellDialog })));
+import { saveTextFile } from "./lib/save-file";
 
 export interface ResultColumn {
   name: string;
@@ -56,6 +56,7 @@ export function ResultGrid({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
 
   // Export the whole in-memory result (already fully materialized here — no
   // paging) through the shared edit-db util, so the console reuses the one
@@ -67,7 +68,11 @@ export function ResultGrid({
         format === "csv"
           ? buildCsv(headers, rows, { bom: true })
           : buildJson(headers, rows);
-      downloadTextFile(content, filenameFor("query-result", format), mimeFor(format));
+      // The desktop window's save dialog, else a browser download (lib/save-file).
+      setExportStatus(null);
+      saveTextFile(filenameFor("query-result", format), content, mimeFor(format))
+        .then((path) => setExportStatus(path ? `Saved ${path}` : null))
+        .catch((reason: unknown) => setExportStatus(`Export failed: ${reason instanceof Error ? reason.message : String(reason)}`));
     },
     [columns, rows],
   );
@@ -135,6 +140,7 @@ export function ResultGrid({
         >
           Export JSON
         </button>
+        <span role="status">{exportStatus}</span>
       </div>
       <div
         className="result-grid"

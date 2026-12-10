@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
+import { exportAllRows, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { formatCellForDisplay, formatNumberForDisplay, labelSortTokens, readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from '@bifrostql/react';
+import { saveTextFile } from '../lib/save-file';
 import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
 import { foreignLinkFields, foreignLinkSelections, paneCellText, paneCellValue, paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
 
@@ -300,8 +301,10 @@ export function ReportRunner({ definition, fetcher, now = new Date(), presentati
       // The UI export is bounded like the on-screen run; the programmatic
       // buildReportCsv helper keeps paging every matching row.
       const result = await exportReportCsv(fetcher, definition, definition.pageSize ?? 500, { rowCap: DEFAULT_ROW_CAP, foreignLabels: foreign, columnLabel: (column) => paneColumnLabel(presentation.table, column) });
-      downloadTextFile(result.content, `${reportFileBase(definition)}.csv`, 'text/csv;charset=utf-8;');
-      if (result.truncated) setExportStatus(`CSV export stopped at the first ${result.rowCount} rows (row cap reached).`);
+      const path = await saveTextFile(`${reportFileBase(definition)}.csv`, result.content, 'text/csv;charset=utf-8;');
+      const saved = path ? `Saved ${path}.` : null;
+      if (result.truncated) setExportStatus(`CSV export stopped at the first ${result.rowCount} rows (row cap reached).${saved ? ` ${saved}` : ''}`);
+      else if (saved) setExportStatus(saved);
     } catch (reason) {
       setExportStatus(`CSV export failed: ${reason instanceof Error ? reason.message : String(reason)}`);
     } finally {

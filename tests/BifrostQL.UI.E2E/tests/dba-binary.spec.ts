@@ -30,7 +30,8 @@ test('a truncated JPEG explains itself, and Hex view shows its bytes', async ({ 
   const outside: string[] = [];
   page.on('request', (r) => { if (!/^https?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(r.url()) && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) outside.push(r.url()); });
   await runQuickstart(page, 'E-commerce');
-  await runSql(page, `SELECT X'${TRUNCATED_JPEG}' AS photo, X'${PDF}' AS doc`);
+  // big: a 1 MiB value, whose hex view must stay a window of rows however much is loaded.
+  await runSql(page, `SELECT X'${TRUNCATED_JPEG}' AS photo, X'${PDF}' AS doc, zeroblob(1048576) AS big`);
 
   await page.getByRole('button', { name: 'Inspect photo of row 1' }).click();
   const dialog = page.getByRole('dialog', { name: /photo of row 1/ });
@@ -56,6 +57,27 @@ test('a truncated JPEG explains itself, and Hex view shows its bytes', async ({ 
   await expect(pdf.getByText('Page 1 of 1')).toBeVisible({ timeout: 30_000 });
   await expect(pdf.getByRole('img', { name: /page 1 of 1/ })).toBeVisible();
   expect(outside, 'pdf.js and the viewer make no request beyond the local host').toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(pdf).toBeHidden();
+
+  // A large value's hex view renders the rows in view, not all 4096 of the first 64 KiB, and
+  // the keyboard reaches the end: the scroll region takes focus and End scrolls it.
+  await page.getByRole('button', { name: 'Inspect big of row 1' }).click();
+  const big = page.getByRole('dialog', { name: /big of row 1/ });
+  await big.getByRole('group', { name: 'View as' }).getByRole('button', { name: 'Hex view' }).click();
+  const bigDump = big.getByRole('region', { name: /Hex dump of big of row 1/ });
+  await expect(bigDump.locator('table')).toHaveAttribute('aria-rowcount', '4097');
+  await expect(bigDump.getByText('00000000', { exact: true })).toBeInViewport();
+  const rendered = bigDump.locator('tbody tr:not([data-hex-spacer])');
+  expect(await rendered.count()).toBeLessThan(100);
+  // Every row is the height the window assumes: a row scrolled to by arithmetic is in view.
+  await bigDump.evaluate((el) => { el.scrollTop = 2000 * 20; });
+  await expect(bigDump.getByText('00007d00', { exact: true })).toBeInViewport();
+  await bigDump.focus();
+  await page.keyboard.press('End');
+  await expect(bigDump.getByText('0000fff0', { exact: true })).toBeInViewport();
+  expect(await rendered.count()).toBeLessThan(100);
+  await expectAxeCleanInBothThemes(page, '[role="dialog"]');
 });
 
 test('the grid content panel opens a PDF column in the same viewer, with Hex view', async ({ page }) => {

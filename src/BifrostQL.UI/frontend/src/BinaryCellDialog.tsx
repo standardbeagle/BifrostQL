@@ -4,7 +4,7 @@
  * new read path.
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { BinaryViewer, base64Source, base64ToBytes, detectFormat } from "@standardbeagle/edit-db";
+import { BinaryViewer, base64ToBytes, bytesSource, detectFormat } from "@standardbeagle/edit-db";
 import "./lib/pdf-worker";
 import { saveBlobFile } from "./lib/save-file";
 import type { BinaryCell } from "./BinaryCellDialog.helpers";
@@ -14,7 +14,8 @@ export function BinaryCellDialog({ cell, onClose }: { cell: BinaryCell; onClose:
   const closeRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<Element | null>(null);
   const bytes = useMemo(() => base64ToBytes(cell.base64), [cell.base64]);
-  const source = useMemo(() => base64Source(cell.base64), [cell.base64]);
+  // Decoded once: the viewer reads its ranges from these bytes, not from a second decode.
+  const source = useMemo(() => bytesSource(bytes), [bytes]);
   const format = useMemo(() => detectFormat(bytes.subarray(0, 64)), [bytes]);
   const objectUrl = useMemo(() => URL.createObjectURL(new Blob([bytes as BlobPart], { type: format.mime })), [bytes, format.mime]);
   useEffect(() => () => URL.revokeObjectURL(objectUrl), [objectUrl]);

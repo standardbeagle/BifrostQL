@@ -1,4 +1,4 @@
-import { forwardRef, memo, useId, type ReactNode, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useId, type ReactNode, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
     flexRender,
     useTable,
@@ -17,6 +17,7 @@ import {
     TableHead,
     TableHeader,
     TableRow,
+    TableWindowSpacer,
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -71,7 +72,7 @@ import { useRowHoverActions } from '@/hooks/useRowHoverActions';
 import { useGridKeyboard } from '@/hooks/useGridKeyboard';
 import { useRowWindow } from '@/hooks/useRowWindow';
 import { useRovingToolbar } from '@/hooks/useRovingToolbar';
-import { GRID_BODY_MIN_HEIGHT, TABLE_ROW_HEIGHT } from '@/components/ui/table';
+import { GRID_BODY_MIN_HEIGHT } from '@/components/ui/table';
 import { useGridNotice } from '@/hooks/useGridNotice';
 import { useGridCopy } from '@/hooks/useGridCopy';
 import type { RowCopyFormat } from '@/lib/grid-copy';
@@ -933,7 +934,7 @@ export function DataTable<TData extends RowData>({
                         ))}
                     </TableHeader>
                     {rowWindow.windowed && rowWindow.window.start > 0 && (
-                        <GridSpacer ref={bodyStartRef} rows={rowWindow.window.start} colSpan={allColumns.length} />
+                        <TableWindowSpacer ref={bodyStartRef} rows={rowWindow.window.start} colSpan={allColumns.length} />
                     )}
                     <TableBody ref={rowWindow.windowed && rowWindow.window.start > 0 ? undefined : bodyStartRef}>
                         {loading ? (
@@ -993,7 +994,7 @@ export function DataTable<TData extends RowData>({
                         )}
                     </TableBody>
                     {rowWindow.windowed && rowWindow.window.end < bodyRows.length && (
-                        <GridSpacer rows={bodyRows.length - rowWindow.window.end} colSpan={allColumns.length} />
+                        <TableWindowSpacer rows={bodyRows.length - rowWindow.window.end} colSpan={allColumns.length} />
                     )}
                 </Table>
             </div>
@@ -1085,21 +1086,6 @@ export function DataTable<TData extends RowData>({
     );
 }
 
-/**
- * The height of the rows a windowed grid body leaves out (R2-20), in a body
- * of its own so the data rows' zebra stripes (nth-child) are not shifted, and
- * hidden from assistive technology: aria-rowcount/aria-rowindex say where the
- * rendered rows sit. The grid keyboard skips it (`data-grid-spacer`).
- */
-const GridSpacer = forwardRef<HTMLTableSectionElement, { rows: number; colSpan: number }>(function GridSpacer({ rows, colSpan }, ref) {
-    return (
-        <tbody ref={ref} aria-hidden="true" data-grid-spacer="">
-            <tr data-grid-spacer="" style={{ height: rows * TABLE_ROW_HEIGHT }}>
-                <td colSpan={colSpan} style={{ padding: 0, border: 0 }} />
-            </tr>
-        </tbody>
-    );
-});
 
 interface DataTableRowProps<TData extends RowData> {
     row: Row<DataTableFeatures, TData>;

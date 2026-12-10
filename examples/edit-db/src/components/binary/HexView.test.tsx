@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { blobUrlSource, bytesSource, totalFromContentRange } from './binary-source';
-import { HEX_PAGE, HexView, findAll, hexRows, parseNeedle } from './HexView';
+import { HEX_PAGE, HEX_ROW_PX, HexView, findAll, hexRows, parseNeedle } from './HexView';
 
 afterEach(cleanup);
 
@@ -79,5 +80,47 @@ describe('HexView', () => {
         await waitFor(() => expect(read).toHaveBeenCalledWith(HEX_PAGE, HEX_PAGE, expect.anything()));
         expect(await screen.findByText(`Match 1 of 1 at offset 0x${(HEX_PAGE + 4).toString(16)}`)).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Load next 64 KiB' })).toBeNull();
+        // The match's row, 4096 rows down, was scrolled into the rendered window: its bytes are lit.
+        const lit = Array.from(screen.getByRole('region').querySelectorAll('span.bg-accent'), (s) => s.textContent!.trim());
+        expect(lit).toEqual(['ca', 'fe']);
+    });
+
+    // A dump renders the rows in view, not one per 16 loaded bytes: at 1 MiB (65536 rows) the
+    // old view put every row in the DOM, which froze the page and took seconds in a test.
+    it('keeps a bounded window of rows in the DOM at 1 MiB, and scrolling to the end shows the last offset', async () => {
+        const size = 1024 * 1024;
+        const rowCount = size / 16;
+        const source = bytesSource(new Uint8Array(size).map((_, i) => i & 0xff));
+        render(<HexView source={source} label="data of row 1" />);
+        const region = screen.getByRole('region', { name: 'Hex dump of data of row 1' });
+        const status = region.closest('[data-testid="hex-view"]')!.querySelector('[role="status"]');
+        const dataRows = () => Array.from(region.querySelectorAll('tbody:not([data-grid-spacer]) tr'));
+        const bound = 100;
+        expect(await screen.findByText(/64\.0 KB loaded/)).toBeTruthy();
+        expect(dataRows().length).toBeLessThan(bound);
+
+        for (let loaded = HEX_PAGE; loaded < size; loaded += HEX_PAGE) {
+            fireEvent.click(screen.getByRole('button', { name: 'Load next 64 KiB' }));
+            const next = loaded + HEX_PAGE;
+            await waitFor(() => expect(status).toHaveTextContent(next < size ? `${(next / 1024).toFixed(1)} KB loaded` : /^unknown format · 1\.0 MB$/));
+        }
+
+        expect(within(region).getByRole('table')).toHaveAttribute('aria-rowcount', String(rowCount + 1));
+        expect(dataRows().length).toBeGreaterThan(0);
+        expect(dataRows().length).toBeLessThan(bound);
+        expect(dataRows()[0]).toHaveTextContent('00000000');
+        expect(dataRows()[0]).toHaveAttribute('aria-rowindex', '2');
+        // The spacers keep the scroll height of every row.
+        const spacerPx = Array.from(region.querySelectorAll<HTMLElement>('tr[data-grid-spacer]'), (tr) => parseInt(tr.style.height || '0', 10));
+        expect(spacerPx.reduce((a, b) => a + b, 0) + dataRows().length * HEX_ROW_PX).toBe(rowCount * HEX_ROW_PX);
+
+        // Scrolled to the bottom: the top of the rows sits a whole dump above the viewport.
+        const top = region.querySelector<HTMLElement>('tbody[data-grid-spacer]')!;
+        vi.spyOn(top, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ x: 0, y: -rowCount * HEX_ROW_PX, width: 600, height: 0 }));
+        fireEvent.scroll(region);
+        await waitFor(() => expect(dataRows().at(-1)).toHaveTextContent('000ffff0'));
+        expect(dataRows().at(-1)).toHaveAttribute('aria-rowindex', String(rowCount + 1));
+        expect(within(region).queryByText('00000000')).toBeNull();
+        expect(dataRows().length).toBeLessThan(bound);
     });
 });

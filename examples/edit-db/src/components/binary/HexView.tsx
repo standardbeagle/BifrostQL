@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { TableWindowSpacer } from '@/components/ui/table';
+import { useRowWindow } from '@/hooks/useRowWindow';
 import { detectFormat } from '../../lib/binary-diagnose';
 import type { BinarySource } from './binary-source';
 
 /** One request's worth of bytes. */
 export const HEX_PAGE = 64 * 1024;
 export const BYTES_PER_ROW = 16;
+/** One dump row's height in CSS pixels (text-xs, leading-5); every row is exactly this tall. */
+export const HEX_ROW_PX = 20;
 
 export interface HexRow {
     offset: number;
@@ -19,19 +23,21 @@ export interface HexRow {
 
 const hex2 = (b: number) => b.toString(16).padStart(2, '0');
 
+/** Lays out row `index` of `bytes` (its 16 bytes from `index * 16`) as offset | hex | ASCII. Pure. */
+export function hexRow(bytes: Uint8Array, index: number, base = 0): HexRow {
+    const start = index * BYTES_PER_ROW;
+    const slice = bytes.subarray(start, start + BYTES_PER_ROW);
+    return {
+        offset: base + start,
+        offsetText: (base + start).toString(16).padStart(8, '0'),
+        hex: Array.from(slice, hex2),
+        ascii: Array.from(slice, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.')).join(''),
+    };
+}
+
 /** Lays bytes out as offset | 16 hex bytes | ASCII rows, starting at `base`. Pure. */
 export function hexRows(bytes: Uint8Array, base = 0): HexRow[] {
-    const rows: HexRow[] = [];
-    for (let i = 0; i < bytes.length; i += BYTES_PER_ROW) {
-        const slice = bytes.subarray(i, i + BYTES_PER_ROW);
-        rows.push({
-            offset: base + i,
-            offsetText: (base + i).toString(16).padStart(8, '0'),
-            hex: Array.from(slice, hex2),
-            ascii: Array.from(slice, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.')).join(''),
-        });
-    }
-    return rows;
+    return Array.from({ length: Math.ceil(bytes.length / BYTES_PER_ROW) }, (_, i) => hexRow(bytes, i, base));
 }
 
 /**
@@ -74,6 +80,12 @@ export interface HexViewProps {
 /**
  * A hex dump that reads 64 KiB per request ("Load next 64 KiB"), with a header summary (format
  * by magic bytes, total length) and a find over the loaded pages, by hex or by text.
+ *
+ * Only the rows in view (plus an overscan) are formatted and in the DOM, whatever has been
+ * loaded: the data grid's row window (`useRowWindow`), with every row HEX_ROW_PX tall and
+ * spacers for the rows above and below. The table's aria-rowcount and each row's
+ * aria-rowindex give screen readers the whole dump's size; the scroll region keeps its focus
+ * and native keyboard scrolling.
  */
 export function HexView({ source, label }: HexViewProps) {
     const [loaded, setLoaded] = useState<Uint8Array>(new Uint8Array(0));
@@ -84,6 +96,8 @@ export function HexView({ source, label }: HexViewProps) {
     const [mode, setMode] = useState<'hex' | 'text'>('hex');
     const [hitIndex, setHitIndex] = useState(0);
     const controller = useRef<AbortController | null>(null);
+    const viewport = useRef<HTMLDivElement>(null);
+    const bodyStart = useRef<HTMLTableSectionElement>(null);
     const findId = useId();
     // A new value starts over: reset during render; the effect below reads its first page.
     const [shownSource, setShownSource] = useState(source);
@@ -128,21 +142,23 @@ export function HexView({ source, label }: HexViewProps) {
     }, [readPage]);
 
     useEffect(() => {
+        if (viewport.current) viewport.current.scrollTop = 0;
         readPage(0, true);
         return () => controller.current?.abort();
     }, [readPage]);
 
-    const rows = useMemo(() => hexRows(loaded), [loaded]);
+    const rowCount = Math.ceil(loaded.length / BYTES_PER_ROW);
+    const { window: { start: first, end }, revealRow } = useRowWindow(bodyStart, rowCount, HEX_ROW_PX);
     const needle = useMemo(() => parseNeedle(query, mode), [query, mode]);
     const hits = useMemo(() => (needle ? findAll(loaded, needle) : []), [loaded, needle]);
     const activeHit = hits.length > 0 ? hits[Math.min(hitIndex, hits.length - 1)] : null;
     const format = loaded.length > 0 ? detectFormat(loaded.subarray(0, 64)) : null;
     const more = total === null ? loaded.length > 0 && loaded.length % HEX_PAGE === 0 : loaded.length < total;
 
+    // A match's row is rendered and scrolled to the middle of the dump.
     useEffect(() => {
-        if (activeHit === null) return;
-        document.getElementById(`${findId}-row-${Math.floor(activeHit / BYTES_PER_ROW)}`)?.scrollIntoView?.({ block: 'center' });
-    }, [activeHit, findId]);
+        if (activeHit !== null) revealRow(Math.floor(activeHit / BYTES_PER_ROW));
+    }, [activeHit, revealRow]);
 
     const inHit = (offset: number) => activeHit !== null && needle !== null && offset >= activeHit && offset < activeHit + needle.length;
 
@@ -181,18 +197,20 @@ export function HexView({ source, label }: HexViewProps) {
                 </span>
             </div>
             {error && <p role="alert" className="text-destructive">{error}</p>}
-            <div className="max-h-[50vh] overflow-auto rounded-md border border-input" tabIndex={0} role="region" aria-label={`Hex dump of ${label}`}>
-                <table className="w-full border-collapse font-mono text-xs leading-5">
+            <div ref={viewport} className="max-h-[50vh] overflow-auto rounded-md border border-input" tabIndex={0} role="region"
+                aria-label={`Hex dump of ${label}`}>
+                <table className="w-full border-collapse font-mono text-xs leading-5" aria-rowcount={rowCount + 1}>
                     <thead className="sticky top-0 bg-background">
-                        <tr>
+                        <tr aria-rowindex={1} style={{ height: HEX_ROW_PX }}>
                             <th scope="col" className="px-2 text-left font-normal text-muted-foreground">Offset</th>
                             <th scope="col" className="px-2 text-left font-normal text-muted-foreground">Bytes</th>
                             <th scope="col" className="px-2 text-left font-normal text-muted-foreground">ASCII</th>
                         </tr>
                     </thead>
+                    <TableWindowSpacer ref={bodyStart} rows={first} colSpan={3} rowHeight={HEX_ROW_PX} />
                     <tbody>
-                        {rows.map((row) => (
-                            <tr key={row.offset} id={`${findId}-row-${row.offset / BYTES_PER_ROW}`}>
+                        {Array.from({ length: end - first }, (_, i) => hexRow(loaded, first + i)).map((row) => (
+                            <tr key={row.offset} aria-rowindex={row.offset / BYTES_PER_ROW + 2} style={{ height: HEX_ROW_PX }}>
                                 <td className="px-2 text-muted-foreground">{row.offsetText}</td>
                                 <td className="whitespace-pre px-2">
                                     {row.hex.map((h, i) => (
@@ -205,6 +223,7 @@ export function HexView({ source, label }: HexViewProps) {
                             </tr>
                         ))}
                     </tbody>
+                    {end < rowCount && <TableWindowSpacer rows={rowCount - end} colSpan={3} rowHeight={HEX_ROW_PX} />}
                 </table>
             </div>
             {more && (

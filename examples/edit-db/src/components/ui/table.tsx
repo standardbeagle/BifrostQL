@@ -135,6 +135,25 @@ function TableCaption({
   )
 }
 
+/**
+ * The height of the rows a windowed table body leaves out (`useRowWindow`), in
+ * a body of its own so the data rows' zebra stripes (nth-child) are not
+ * shifted, and hidden from assistive technology: aria-rowcount/aria-rowindex
+ * say where the rendered rows sit. Keyboards skip it (`data-grid-spacer`).
+ * `rowHeight` is the table's row height (the data grid's by default).
+ */
+const TableWindowSpacer = React.forwardRef<HTMLTableSectionElement, { rows: number; colSpan: number; rowHeight?: number }>(
+  function TableWindowSpacer({ rows, colSpan, rowHeight = TABLE_ROW_HEIGHT }, ref) {
+    return (
+      <tbody ref={ref} aria-hidden="true" data-grid-spacer="">
+        <tr data-grid-spacer="" style={{ height: rows * rowHeight }}>
+          <td colSpan={colSpan} style={{ padding: 0, border: 0 }} />
+        </tr>
+      </tbody>
+    )
+  }
+)
+
 export {
   Table,
   TableHeader,
@@ -144,4 +163,5 @@ export {
   TableRow,
   TableCell,
   TableCaption,
+  TableWindowSpacer,
 }

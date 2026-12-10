@@ -59,15 +59,29 @@ async function renderPage(doc: PdfDocument, n: number, canvas: HTMLCanvasElement
     await page.render({ canvas, canvasContext: context, viewport }).promise;
 }
 
+/**
+ * A page thumbnail, drawn once it scrolls into the page list's view (eagerly where there is no
+ * IntersectionObserver): a 50-page PDF opens with the pages in view drawn, not all 50.
+ */
 function Thumbnail({ doc, n, selected, onSelect }: { doc: PdfDocument; n: number; selected: boolean; onSelect: () => void }) {
     const canvas = useRef<HTMLCanvasElement>(null);
+    const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
     useEffect(() => {
-        if (canvas.current) void renderPage(doc, n, canvas.current, 96).catch(() => undefined);
-    }, [doc, n]);
+        const el = canvas.current?.parentElement;
+        if (seen || !el) return;
+        const observer = new IntersectionObserver((entries) => {
+            if (entries.some((e) => e.isIntersecting)) setSeen(true);
+        }, { rootMargin: '200px' });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [seen]);
+    useEffect(() => {
+        if (seen && canvas.current) void renderPage(doc, n, canvas.current, 96).catch(() => undefined);
+    }, [doc, n, seen]);
     return (
         <button type="button" onClick={onSelect} aria-pressed={selected} aria-label={`Page ${n}`}
             className={`rounded border p-0.5 ${selected ? 'border-primary' : 'border-input'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}>
-            <canvas ref={canvas} aria-hidden="true" className="block" />
+            <canvas ref={canvas} width={96} height={124} aria-hidden="true" className="block" />
         </button>
     );
 }

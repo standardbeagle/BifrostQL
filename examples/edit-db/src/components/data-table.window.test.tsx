@@ -57,6 +57,10 @@ describe('rowWindow', () => {
         expect(rowWindow(1000, 4020, 400).start % 2).toBe(0);
     });
 
+    it('windows rows of another height (the hex view: 20 px)', () => {
+        expect(rowWindow(1000, 4000, 400, 20)).toEqual({ start: 190, end: 230 });
+    });
+
     it('stops at the last row, and assumes 30 visible rows before it is measured', () => {
         expect(rowWindow(1000, 1e9, 400)).toEqual({ start: 980, end: 1000 });
         expect(rowWindow(1000, 0, 0)).toEqual({ start: 0, end: 30 + OVERSCAN_ROWS });

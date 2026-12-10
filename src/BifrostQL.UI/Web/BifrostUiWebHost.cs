@@ -38,6 +38,15 @@ namespace BifrostQL.UI.Web
         /// Ignored when <paramref name="expose"/> is set: the chat is never served beyond loopback.
         /// </param>
         public static WebApplication Build(string? connectionString, int port, ConnectionState state, SshTunnelManager sshTunnel, bool expose = false, string? chatApiKey = null)
+            => Build(connectionString, port, state, sshTunnel, expose, chatApiKey, hostServices: null);
+
+        /// <summary>
+        /// <see cref="Build(string?, int, ConnectionState, SshTunnelManager, bool, string?)"/> with the
+        /// embedding host's own registrations (<see cref="BifrostUiApp.RunAsync"/>), added before the
+        /// app's. A host that registers an <c>IChatCompletionService</c> serves the chat without an
+        /// api key (<see cref="DesktopChat.Configure"/>); <paramref name="expose"/> still never mounts it.
+        /// </summary>
+        internal static WebApplication Build(string? connectionString, int port, ConnectionState state, SshTunnelManager sshTunnel, bool expose, string? chatApiKey, Action<IServiceCollection>? hostServices)
         {
             var bindHost = expose ? "0.0.0.0" : "127.0.0.1";
             var serverUrl = $"http://{bindHost}:{port}";
@@ -81,6 +90,7 @@ namespace BifrostQL.UI.Web
 
             // The chat assistant's completion service, registered ahead of AddBifrostQL's TryAdd so
             // the key comes from the caller (the environment), never from configuration.
+            hostServices?.Invoke(builder.Services);
             var chat = DesktopChat.Configure(builder.Services, builder.Configuration, state, chatApiKey, expose);
 
             // Always register BifrostQL services — connection string may be set later via API

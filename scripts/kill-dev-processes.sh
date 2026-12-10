@@ -17,6 +17,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UI_CSPROJ="$REPO_ROOT/src/BifrostQL.UI/BifrostQL.UI.csproj"
 UI_BIN="$REPO_ROOT/src/BifrostQL.UI/bin/"
+# The desktop E2E suite runs bifrostui through its host project (a scripted chat model).
+E2E_HOST_BIN="$REPO_ROOT/tests/BifrostQL.UI.E2E.Host/bin/"
 E2E_PID_FILE="$REPO_ROOT/tests/BifrostQL.UI.E2E/.server-pid"
 
 DRY_RUN=1
@@ -73,7 +75,7 @@ for pid_dir in /proc/[0-9]*; do
     cwd="$(proc_cwd "$pid")"
 
     # rule 2: the E2E / dev headless server built into this checkout
-    if [[ "$cmd" == *"$UI_BIN"* ]]; then
+    if [[ "$cmd" == *"$UI_BIN"* || "$cmd" == *"$E2E_HOST_BIN"* ]]; then
         remember "$pid" "BifrostQL.UI server from this checkout"
         continue
     fi

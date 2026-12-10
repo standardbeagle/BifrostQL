@@ -166,7 +166,7 @@ describe("credential-prompt", () => {
 
     await expect(
       requestCredential({ vaultName: "x", provider: "postgres" })
-    ).rejects.toThrow(/bridge/i);
+    ).rejects.toThrow(/needs the BifrostQL desktop app.*bifrostui vault add/);
   });
 
   it("passes all structured BridgeConnectionInfo fields through to the wire payload", async () => {

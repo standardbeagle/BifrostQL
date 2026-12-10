@@ -11,9 +11,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConnectionForm } from './ConnectionForm';
-import { CredentialCancelledError } from '../lib/credential-prompt';
+import { CredentialCancelledError, DESKTOP_ONLY_SERVER_CONNECT } from '../lib/credential-prompt';
 
-afterEach(cleanup);
+// The desktop app saves server connections; these facts run as if inside it unless they say not.
+const desktop = vi.hoisted(() => ({ available: true }));
+vi.mock('../lib/credential-prompt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/credential-prompt')>()),
+  canSaveServerConnection: () => desktop.available,
+}));
+
+afterEach(() => { cleanup(); desktop.available = true; });
 
 const databaseInput = () => screen.getByLabelText(/Database Name/i) as HTMLInputElement;
 const usernameInput = () => screen.getByLabelText(/Username/i) as HTMLInputElement;
@@ -268,5 +275,37 @@ describe('ConnectionForm test connection', () => {
     render(<ConnectionForm provider="postgres" onConnect={() => {}} onBack={() => {}} />);
 
     expect(screen.getByRole('button', { name: 'Load databases from server' })).toBeTruthy();
+  });
+});
+
+// H-55: in a plain browser tab the form took every field, then failed on Connect with
+// "Native bridge unavailable". A server connection needs the desktop app, which asks for the
+// password in its own window; the form says so before anything is typed.
+describe('ConnectionForm outside the desktop app', () => {
+  it.each(['sqlserver', 'postgres', 'mysql'] as const)('says up front that a %s server needs the desktop app, and offers no Connect', (provider) => {
+    desktop.available = false;
+    const onConnect = vi.fn();
+    render(<ConnectionForm provider={provider} onConnect={onConnect} onBack={() => {}} />);
+
+    const note = screen.getByRole('note');
+    expect(note.textContent).toBe(DESKTOP_ONLY_SERVER_CONNECT);
+    expect(note.textContent).toContain('bifrostui vault add');
+    expect(connectButton().disabled).toBe(true);
+    expect(connectButton().getAttribute('aria-describedby')).toBe(note.id);
+    fireEvent.click(connectButton());
+    expect(onConnect).not.toHaveBeenCalled();
+  });
+
+  it('connects a SQLite file without the desktop app', () => {
+    desktop.available = false;
+    render(<ConnectionForm provider="sqlite" onConnect={vi.fn()} onBack={() => {}} />);
+
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('says nothing of the kind inside the desktop app', () => {
+    render(<ConnectionForm provider="postgres" onConnect={vi.fn()} onBack={() => {}} />);
+
+    expect(screen.queryByRole('note')).toBeNull();
   });
 });

@@ -17,7 +17,7 @@ import {
 } from './types';
 import { parseAdoConnectionString } from './sanitize-connection';
 import { PROVIDER_ADAPTERS } from './provider-adapters';
-import { CredentialCancelledError } from '../lib/credential-prompt';
+import { CredentialCancelledError, DESKTOP_ONLY_SERVER_CONNECT, canSaveServerConnection } from '../lib/credential-prompt';
 
 const DEFAULT_SSH: SshConfig = { enabled: false, sshHost: '', sshPort: 22, sshUsername: '', identityFile: '' };
 const DEFAULT_WP: WpConfig = { enabled: false, wpPath: 'wp', wpRoot: '' };
@@ -92,6 +92,10 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
   }, [provider]);
 
   const isDisabled = connectionState === 'connecting' || connectionState === 'testing';
+  // A server connection is saved by the desktop app, which asks for the password in its own
+  // window. In a plain browser tab there is none: say so before anything is typed (H-55), not
+  // after the whole form is filled.
+  const desktopOnly = provider !== 'sqlite' && !canSaveServerConnection();
 
   const updateField = useCallback((field: string, value: unknown) => {
     setFormData((prev) => ({ ...prev, [field]: value } as ConnectionFormData));
@@ -399,6 +403,12 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
         <h1 className="conn-form__title">Connect to {providerInfo.name}</h1>
       </div>
 
+      {desktopOnly && (
+        <div id="conn-form-desktop-only" className="conn-form__alert conn-form__alert--error" role="note">
+          {DESKTOP_ONLY_SERVER_CONNECT}
+        </div>
+      )}
+
       {testResult && (
         <div
           className={`conn-form__alert ${testResult.success ? 'conn-form__alert--success' : 'conn-form__alert--error'}`}
@@ -541,7 +551,8 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
         <button
           type="button"
           onClick={handleConnect}
-          disabled={isDisabled || (!useRawString && hasErrors)}
+          disabled={isDisabled || desktopOnly || (!useRawString && hasErrors)}
+          aria-describedby={desktopOnly ? 'conn-form-desktop-only' : undefined}
           className="conn-form__btn conn-form__btn--primary"
           aria-busy={connectionState === 'connecting'}
         >

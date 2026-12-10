@@ -88,6 +88,48 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
 
     [SkippableTheory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
+    public async Task Level_2_reads_a_real_recording_and_keys_on_its_filter(BifrostDbProvider engine)
+    {
+        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-advisor-rec");
+        await using var registry = new DbaRecorderRegistry();
+        var session = await new DbaSessionFactory(registry).CreateAsync(db, db.ConnectionString, db.Engine, 60, false, CancellationToken.None);
+        var started = await registry.StartAsync(session, new DbaRecordingStartRequest(0, false, true, true, 100), CancellationToken.None);
+        // total has no index: the filter the advisor must key on (and, on MySQL, a full scan the
+        // statement history reports as no index used).
+        // created_at is in no index either, so no index can cover the read: a table scan.
+        const string query = "SELECT created_at FROM orders WHERE total = 500.5";
+
+        DbaIndexSuggestion? found = null;
+        DbaIndexSuggestions? last = null;
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (found is null && DateTime.UtcNow < until)
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                if (engine == BifrostDbProvider.Sqlite)
+                    // SQLite has no server capture: bifrostui's console reports what it ran (slice D's sink).
+                    registry.Report(new DbaWorkloadEvent("console", query, TimeSpan.FromMilliseconds(2), 1));
+                else
+                    await db.ScalarAsync(query);
+            }
+            registry.Poll(started.RecordingId, 0, 2000);
+            last = (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(2, null, started.RecordingId, false, null), CancellationToken.None)).Data;
+            found = last?.Suggestions.FirstOrDefault(s => s.TableName.EndsWith("orders", StringComparison.Ordinal) && s.KeyColumns[0].Column == "total");
+            if (found is null)
+                await Task.Delay(500);
+        }
+        await registry.StopAsync(started.RecordingId);
+
+        found.Should().NotBeNull($"the recording's statement gives a suggestion keyed on total (notes: {string.Join(" | ", last?.Notes ?? [])})");
+        found!.IncludeColumns.Should().Contain("created_at");
+        if (engine == BifrostDbProvider.MySql)
+            found.Rationale.Should().Contain(r => r.StartsWith("The engine ran it with no index", StringComparison.Ordinal),
+                "MySQL's statement history says the scan used no index");
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Level_3_gives_a_small_covering_set_and_previews_dropping_what_it_supersedes(BifrostDbProvider engine)
     {
         Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));

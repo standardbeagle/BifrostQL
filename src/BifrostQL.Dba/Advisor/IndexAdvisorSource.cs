@@ -251,7 +251,11 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
                 var confirmed = plan is not null && Touches(plan.Root, a.Table);
                 var basis = forcedBasis ?? (confirmed ? "workload" : "heuristic");
                 double? cost = confirmed ? plan!.Root.EstimatedSubtreeCost : null;
-                patterns.Add(new AccessPattern(a.Table, a.Equality, a.Range, a.Order, a.Referenced, a.SelectsAll, executions, s.Fingerprint, basis, cost));
+                // What the engine measured (MySQL statement history): rows examined per run is only this
+                // table's when the statement reads one table; "no index used" holds for each table it read.
+                double? examined = accesses.Count == 1 && s.RowsExamined is { } rows && s.SampledExecutions > 0 ? rows / (double)s.SampledExecutions : null;
+                patterns.Add(new AccessPattern(a.Table, a.Equality, a.Range, a.Order, a.Referenced, a.SelectsAll, executions, s.Fingerprint, basis, cost,
+                    RowsExaminedPerRun: examined, NoIndexUsed: s.NoIndexUsed == true && !a.IsWriteTarget));
             }
             if (plan is not null)
             {

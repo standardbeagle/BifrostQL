@@ -125,6 +125,9 @@ public sealed class DbaWorkloadSource : IDbaWorkloadSource
         private long _events;
         private long _durationUs;
         private long? _reads;
+        private long? _rowsExamined;
+        private long _examinedRuns;
+        private bool? _noIndexUsed;
         private string? _database;
         private long _aggregateCalls;
         private long _aggregateTimeUs;
@@ -136,6 +139,13 @@ public sealed class DbaWorkloadSource : IDbaWorkloadSource
             if (e.LogicalReads is { } reads)
                 _reads = (_reads ?? 0) + reads;
             _database ??= e.Database;
+            if (e.RowsExamined is { } examined)
+            {
+                _rowsExamined = (_rowsExamined ?? 0) + examined;
+                _examinedRuns++;
+            }
+            if (e.NoIndexUsed is { } noIndex)
+                _noIndexUsed = (_noIndexUsed ?? false) || noIndex;
             // Prefer the server's text: it is what ran (and, on MySQL, carries the literals an
             // explain needs). A sp_executesql wrapper is unwrapped to the statement inside.
             var server = WorkloadCorrelator.IsServer(e.Source);
@@ -160,6 +170,9 @@ public sealed class DbaWorkloadSource : IDbaWorkloadSource
             Math.Max(_events, _aggregateCalls),
             Math.Max(_durationUs, _aggregateTimeUs),
             _reads,
-            _database);
+            _database,
+            _rowsExamined,
+            _noIndexUsed,
+            _examinedRuns);
     }
 }

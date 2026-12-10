@@ -84,7 +84,9 @@ public sealed record AccessPattern(
     string Fingerprint,
     string Basis,
     double? CostBefore = null,
-    bool IsWrite = false);
+    bool IsWrite = false,
+    double? RowsExaminedPerRun = null,
+    bool NoIndexUsed = false);
 
 /// <summary>
 /// An index the advisor proposes, before it becomes a <see cref="DbaIndexSuggestion"/>. The first

@@ -135,6 +135,12 @@ public static class CoveringAdvisor
             var wholeRow = ix.Clustered;
             best = Math.Min(best, AccessPages(p, ix.Keys, ix.Includes.ToArray(), wholeRow, rules));
         }
+        // What the engine measured overrules a model that thinks an existing index serves the
+        // statement: it ran with no index (a scan), or it examined more rows than the model reads.
+        if (p.NoIndexUsed)
+            best = Math.Max(best, t.Pages);
+        if (p.RowsExaminedPerRun is { } examined)
+            best = Math.Max(best, Math.Min(t.Pages, examined * t.RowBytes / 8192d));
         return best;
     }
 
@@ -158,6 +164,12 @@ public static class CoveringAdvisor
         alreadyServed = false;
         var t = p.Table;
         var rationale = new List<string>();
+        if (p.NoIndexUsed)
+            rationale.Add(p.RowsExaminedPerRun is { } r
+                ? $"The engine ran it with no index, examining about {Math.Round(r):0} rows per run."
+                : "The engine ran it with no index.");
+        else if (p.RowsExaminedPerRun is { } examined && examined > Math.Max(100, t.Rows / 10d))
+            rationale.Add($"The engine examined about {Math.Round(examined):0} rows per run.");
         var eq = p.Equality
             .Where(c => t.Column(c) is { KeyEligible: true })
             .OrderByDescending(c => Distinct(t, c))

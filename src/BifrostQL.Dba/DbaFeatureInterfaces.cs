@@ -115,8 +115,23 @@ public sealed record DbaWorkloadEvent(
     string? GraphQlPath = null,
     string? Table = null);
 
-/// <summary>A normalized statement family from a recording or top queries (the advisor's input).</summary>
-public sealed record DbaWorkloadStatement(string Fingerprint, string Text, long Executions, long TotalDurationUs, long? LogicalReads, string? Database);
+/// <summary>
+/// A normalized statement family from a recording or top queries (the advisor's input).
+/// <para><paramref name="RowsExamined"/> totals the rows the engine read over the family's
+/// <paramref name="SampledExecutions"/> captured runs (MySQL's statement history), and
+/// <paramref name="NoIndexUsed"/> says the engine ran at least one of them with no index; both are
+/// null when the engine does not report them.</para>
+/// </summary>
+public sealed record DbaWorkloadStatement(
+    string Fingerprint,
+    string Text,
+    long Executions,
+    long TotalDurationUs,
+    long? LogicalReads,
+    string? Database,
+    long? RowsExamined = null,
+    bool? NoIndexUsed = null,
+    long SampledExecutions = 0);
 
 /// <summary>Recorded workload for the advisor (slice D implements, slice E consumes).</summary>
 public interface IDbaWorkloadSource

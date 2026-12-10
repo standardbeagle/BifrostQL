@@ -53,6 +53,27 @@ public sealed class CoveringAdvisorTests
         served.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, 20_000.0)]
+    public void What_the_engine_measured_overrules_an_index_the_model_thinks_serves_the_family(bool noIndexUsed, double? rowsExamined)
+    {
+        // Control: by the model, (customer_id) INCLUDE (total) serves this family.
+        var orders = Orders(BifrostDbProvider.MySql, Index("ix_cust_total", 5, ["customer_id", "total"]));
+        var modelled = Read(orders, ["customer_id"], ["total"]);
+        CoveringAdvisor.Candidate(modelled, MySql, out var servedByModel).Should().BeNull();
+        servedByModel.Should().BeTrue();
+
+        // MySQL's statement history says it ran with no index, or read the whole table.
+        var measured = modelled with { NoIndexUsed = noIndexUsed, RowsExaminedPerRun = rowsExamined };
+        var c = CoveringAdvisor.Candidate(measured, MySql, out var served);
+
+        served.Should().BeFalse();
+        c.Should().NotBeNull();
+        c!.Keys[0].Column.Should().Be("customer_id");
+        c.Rationale.Should().Contain(r => r.StartsWith("The engine", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Extended_keys_drop_the_trailing_primary_key_on_innodb()
     {

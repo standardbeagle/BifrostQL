@@ -2,6 +2,7 @@ using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,13 +43,24 @@ namespace BifrostQL.Server
         /// read is caught by a second check on the decoded size before decoding.</para>
         /// </summary>
         public int MaxBlobBytes { get; set; } = 32 * 1024 * 1024;
+
+        /// <summary>
+        /// Whether the endpoint also serves file columns (a <c>file</c> column, or one whose column
+        /// or table declares <c>storage</c>): the object the row's file pointer names, read from its
+        /// storage bucket after the same row read <c>_fileDownload</c> runs. On by default, so a
+        /// stored upload in local storage has a browser address. False serves binary columns only.
+        /// </summary>
+        public bool ServeFileColumns { get; set; } = true;
     }
 
     /// <summary>
     /// Direct binary links for blob columns: <c>GET /_blob/{table}/{column}?k.&lt;pk&gt;=…</c>
     /// streams the column's bytes, so images and documents stored in the database are
     /// addressable as plain URLs alongside the base64 the GraphQL surface returns —
-    /// both encodings share ONE read path and ONE security model.
+    /// both encodings share ONE read path and ONE security model. A file column (its bytes in
+    /// a storage bucket, a pointer in the row) is served at the same address: the object its
+    /// pointer names, through <see cref="FileObjectSeam"/>'s row read
+    /// (<see cref="BifrostBlobOptions.ServeFileColumns"/>).
     ///
     /// <para><b>Security model = the GraphQL surface's, by construction.</b> Identity
     /// projects through the shared <see cref="BifrostIdentityGate"/>; the read runs a
@@ -77,6 +89,9 @@ namespace BifrostQL.Server
         {
             "binary", "varbinary", "image", "blob", "tinyblob", "mediumblob", "longblob", "bytea",
         };
+
+        // Resolves a file column's bucket from its metadata, as the _fileDownload resolver does.
+        private static readonly FileStorageService FileStorage = new();
 
         private readonly RequestDelegate _next;
         private readonly BifrostBlobOptions _options;
@@ -208,7 +223,16 @@ namespace BifrostQL.Server
             // the key column, say) is an existence/enumeration oracle for a
             // read-denied caller (finding M12). This endpoint serves binary content;
             // it is not an introspection surface.
-            if (visible is null || column is null || !BinaryDbTypes.Contains(BaseType(column.DataType)))
+            if (visible is null || column is null)
+            {
+                await WriteTextAsync(context, StatusCodes.Status404NotFound, NotFoundBody);
+                return;
+            }
+            var fileColumn = !BinaryDbTypes.Contains(BaseType(column.DataType))
+                && _options.ServeFileColumns
+                && table!.ColumnLookup.TryGetValue(column.DbName, out var storedColumn)
+                && FileStorage.IsFileStorageColumn(table, storedColumn, model);
+            if (!fileColumn && !BinaryDbTypes.Contains(BaseType(column.DataType)))
             {
                 await WriteTextAsync(context, StatusCodes.Status404NotFound, NotFoundBody);
                 return;
@@ -226,6 +250,7 @@ namespace BifrostQL.Server
                 return;
             }
             var filter = new Dictionary<string, object?>();
+            var keyValues = new List<object?>(keyColumns.Count);
             foreach (var key in keyColumns)
             {
                 var raw = context.Request.Query[$"k.{key.GraphQlName}"];
@@ -240,6 +265,13 @@ namespace BifrostQL.Server
                     return;
                 }
                 filter[key.GraphQlName] = new Dictionary<string, object?> { ["_eq"] = keyValue };
+                keyValues.Add(keyValue);
+            }
+
+            if (fileColumn)
+            {
+                await ServeFileAsync(context, executor, model, userContext, table, table.ColumnLookup[column.DbName], keyValues);
+                return;
             }
 
             async Task<IReadOnlyDictionary<string, object?>?> ReadRowAsync(GqlObjectColumn selected)
@@ -314,6 +346,60 @@ namespace BifrostQL.Server
                 return;
             }
 
+            await WriteBlobAsync(context, bytes, table.GraphQlName, column.GraphQlName);
+        }
+
+        /// <summary>
+        /// Serves a file column: the object the row's pointer names, from the column's storage
+        /// bucket. The row is read through <see cref="FileObjectSeam"/>, the read every file surface
+        /// shares (tenant, soft delete, row scope, column read guard), so a row the caller cannot
+        /// read, a NULL pointer and a corrupt one are the same 404 as an absent row. The recorded
+        /// size is checked against <see cref="BifrostBlobOptions.MaxBlobBytes"/> before any storage
+        /// read and the bytes read again after it; the content type is sniffed from the bytes, never
+        /// taken from the pointer's recorded type.
+        /// </summary>
+        private async Task ServeFileAsync(
+            HttpContext context, IQueryIntentExecutor executor, IDbModel model,
+            IDictionary<string, object?> userContext, IDbTable table, ColumnDto column, IReadOnlyList<object?> keyValues)
+        {
+            var writes = context.RequestServices.GetService<IMutationIntentExecutor>();
+            if (writes is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+            var seam = new FileObjectSeam(executor, writes, FileStorage,
+                new FileObjectSeamOptions { Endpoint = _options.Endpoint });
+            var file = await seam.ResolveRowAsync(model, table, column, keyValues, userContext, context.RequestAborted);
+            if (file is null)
+            {
+                await WriteTextAsync(context, StatusCodes.Status404NotFound, NotFoundBody);
+                return;
+            }
+            if (file.ContentLength > _options.MaxBlobBytes)
+            {
+                await WriteTextAsync(context, StatusCodes.Status413PayloadTooLarge,
+                    $"The value exceeds the {_options.MaxBlobBytes}-byte blob limit.");
+                return;
+            }
+
+            byte[] bytes;
+            try
+            {
+                bytes = await seam.GetContentAsync(file, context.RequestAborted);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // The pointer names an object the bucket no longer holds: nothing to serve.
+                await WriteTextAsync(context, StatusCodes.Status404NotFound, NotFoundBody);
+                return;
+            }
+            if (bytes.Length > _options.MaxBlobBytes)
+            {
+                await WriteTextAsync(context, StatusCodes.Status413PayloadTooLarge,
+                    $"The value exceeds the {_options.MaxBlobBytes}-byte blob limit.");
+                return;
+            }
             await WriteBlobAsync(context, bytes, table.GraphQlName, column.GraphQlName);
         }
 

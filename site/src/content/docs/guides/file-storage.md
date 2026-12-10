@@ -70,6 +70,25 @@ validated for type, with no current runtime effect on upload or download.
 | `public` (`publicaccess`) | boolean switch | `false` | **No runtime effect.** Parsed and validated at load, but no current code path reads it or bypasses authentication. |
 | `path` (`custompath`) | string | none | **No runtime effect.** Parsed at load, but no current code path reads it; storage keys are always generated per upload. |
 
+### Limits in `_dbSchema`
+
+Every caller who is listed a file column in `_dbSchema` gets the limits an upload to it is
+held to, so a picker can refuse what the server would before sending anything:
+
+```graphql
+{ _dbSchema(graphQlName: "users") { columns { graphQlName file { maxSize accept } } } }
+```
+
+```json
+{ "graphQlName": "avatar", "file": { "maxSize": 5242880, "accept": ["image/*"] } }
+```
+
+`maxSize` is the smaller of the column's `maxSize` and its bucket's, in bytes. `accept` is the
+column's `accept`, else the bucket's `mimetypes`, else `null` (any type); joined with `,` it is
+an `<input type="file">` `accept` value. The upload checks the bucket's list too, so a column
+list wider than its bucket's still meets the bucket's refusal. `file` is `null` on a column
+that is not a file column. The raw `file` and `storage` metadata pairs stay admin-only.
+
 A column counts as a file column when it carries a `file` tag, or when its own column or
 its table declares `storage`. A model-wide bucket only says where file columns store: it does
 not turn every column into one. (`file-storage` exists as a legacy marker and no current code path reads
@@ -354,9 +373,46 @@ rather than buffering the whole file.
 Presigned URLs from the local provider are opaque `local://<prefixed-key>` values (for
 example `local://avatars/users/avatar/42_20260817142233123_9f3ac1b7.png`), which no browser
 can fetch directly; the local provider deliberately does not hand out a filesystem path as
-a URL. Serve local files through your own authorized endpoint using `FileObjectSeam`, which
-runs the caller through the same read pipeline before streaming bytes (or enable the
-[S3-compatible endpoint](/BifrostQL/guides/s3/) for S3 clients):
+a URL. Give the browser the [blob endpoint's address](#serve-files-to-the-browser) instead.
+
+### Serve files to the browser
+
+`app.UseBifrostBlobs()` (mounted after `UseBifrostQL()`) serves a file column at
+`/_blob/{table}/{column}?k.<key>=…`, whatever bucket it stores in:
+
+```csharp
+app.UseBifrostQL();
+app.UseBifrostBlobs();
+```
+
+```html
+<img src="/_blob/people/photo?k.id=42&v=people%2Fphoto%2F42_20261201_9f3ac1b7.png" alt="">
+```
+
+- **Who gets the bytes.** The endpoint reads the row's pointer through the same read
+  pipeline `_fileDownload` runs: tenant filter, soft delete, row scope and the column's read
+  policy. A caller who may read the row and the column gets the stored bytes; anyone else, a
+  row with no file, a corrupt pointer, and a pointer whose object is gone all get the same
+  `404 Not found.`, so the address is not an existence oracle.
+- **Signed in by cookie.** An `<img>` sends no `Authorization` header, so the endpoint takes
+  the application's login cookie, as the GraphQL endpoint does. Its sign-in requirement is
+  the served endpoint's unless `BifrostBlobOptions.RequireAuth` overrides it.
+- **Safe to render.** The content type is sniffed from the bytes, never taken from the
+  pointer's `ContentType`: PNG, JPEG, GIF and WebP render inline, everything else is an
+  attachment, and every answer carries `X-Content-Type-Options: nosniff` and
+  `Cache-Control: private, no-store`. `Range` requests and `HEAD` work as for a binary
+  column; a file over `MaxBlobBytes` (32 MiB by default) is a `413`.
+- **A new address after a replacement.** The endpoint reads only the `k.` parameters, so
+  add one more that changes with the file, such as `v=` the pointer's `FileKey` (a new key on
+  every upload) or `ETag`. Without it the browser keeps showing the image it already has.
+
+`BifrostBlobOptions.ServeFileColumns = false` turns this off and serves binary columns only.
+See [Binary links](/BifrostQL/guides/workbench/content-and-attachments/#binary-links--the-second-encoding)
+for the endpoint's options and status codes.
+
+To serve files with a response of your own (a download disposition, another route), use
+`FileObjectSeam`, which runs the caller through the same read pipeline before streaming bytes
+(or enable the [S3-compatible endpoint](/BifrostQL/guides/s3/) for S3 clients):
 
 ```csharp
 using BifrostQL.Core.Resolvers;

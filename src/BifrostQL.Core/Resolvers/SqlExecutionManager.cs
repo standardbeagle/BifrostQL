@@ -600,6 +600,18 @@ namespace BifrostQL.Core.Resolvers
             _transformerService.ApplyTransformers(query, _dbModel, scopedContext);
             ApplyEnumFilterRewrite(query);
 
+            // A sum or an average of text or dates is not a number: the engine refused it with
+            // driver text the client never saw (a generic failure). Say so in the caller's own
+            // terms instead, after the guards above have accepted the column. MIN/MAX of text
+            // and dates is meaningful and stays allowed.
+            var valueColumn = table.ColumnLookup[config.ValueColumn];
+            if (config.AggregateFunction is PivotAggregateFunction.Sum or PivotAggregateFunction.Avg
+                && !Schema.AggregateSurface.IsNumeric(_dbModel.TypeMapper.GetGraphQlType(valueColumn.EffectiveDataType)))
+                throw new BifrostExecutionError(
+                    $"Pivot value '{valueColumn.GraphQlName}' is not a number, so it cannot be " +
+                    $"{(config.AggregateFunction == PivotAggregateFunction.Sum ? "summed" : "averaged")}. " +
+                    "Choose a numeric value column, or count, min or max it.");
+
             // Compile the combined filter (client AND tenant/policy/soft-delete) to a
             // single-table WHERE fragment, reusing the exact alias convention the row and
             // aggregate paths use (WHERE qualifies by table name; FROM uses TableReference).

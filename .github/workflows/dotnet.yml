@@ -119,6 +119,12 @@ jobs:
           key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'global.json') }}
           restore-keys: |
             ${{ runner.os }}-nuget-
+      - name: Install grpcurl (GrpcCrossLanguageSmokeTests)
+        run: |
+          curl -fsSL -o /tmp/grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+          echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  /tmp/grpcurl.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/grpcurl.tar.gz -C /usr/local/bin grpcurl
+          grpcurl --version
       - name: Restore dependencies
         run: dotnet restore
       - name: Build
@@ -272,6 +278,12 @@ jobs:
           key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'global.json') }}
           restore-keys: |
             ${{ runner.os }}-nuget-
+      - name: Install grpcurl (GrpcCrossLanguageSmokeTests)
+        run: |
+          curl -fsSL -o /tmp/grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+          echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  /tmp/grpcurl.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/grpcurl.tar.gz -C /usr/local/bin grpcurl
+          grpcurl --version
       - name: Restore dependencies
         run: dotnet restore -p:ReleaseTests=true
       - name: Build (full test matrix)

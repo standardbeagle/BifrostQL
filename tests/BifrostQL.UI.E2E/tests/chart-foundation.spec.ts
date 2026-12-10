@@ -44,7 +44,15 @@ for (const theme of ['dark', 'light'] as const) {
       const preview = chart.locator('.bifrost-chart-preview');
       const sectors = preview.locator('path.recharts-sector');
       await expect(sectors).toHaveCount(statuses.length, { timeout: 20_000 });
-      const fills = await sectors.evaluateAll((paths) => paths.map((path) => getComputedStyle(path).fill));
+      // One query and read inside the page, never a locator's evaluateAll: while
+      // the pie sweeps in, recharts replaces the slice <path>s, and evaluateAll
+      // could hand its function paths already detached (measured:
+      // isConnected false, no ownerSVGElement), whose computed fill is "" for
+      // every slice: "Expected 6, Received 1", intermittently, since 75a800f3d.
+      // Every attached slice had its own colour at every sample, so no user saw
+      // a single-colour pie.
+      const fills = await preview.evaluate((el) => [...el.querySelectorAll('path.recharts-sector')].map((path) => getComputedStyle(path).fill));
+      expect(fills).toHaveLength(statuses.length);
       // The pie painted every slice the same colour before.
       expect(new Set(fills).size).toBe(statuses.length);
       const background = await preview.evaluate((el) => getComputedStyle(el).backgroundColor);

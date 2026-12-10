@@ -105,14 +105,21 @@ public sealed class MonitorSnapshotTests
 
             blocking!.Data.Should().NotBeNull();
             var rows = blocking.Data!.Rows;
+            // The section is server-wide, and the test servers are shared by every test class and
+            // checkout: other sessions' chains (even a real deadlock) may be in it. Every check
+            // below is about this test's two sessions.
+            var seen = string.Join(" | ", rows.Select(r =>
+                $"{r.Values["sessionId"]} by={r.Values["blockedBy"]} head={r.Values["head"]} hb={r.Values["headBlocker"]} cycle={r.Values["inCycle"]} state={r.Values.GetValueOrDefault("state")} wait={r.Values.GetValueOrDefault("waitType")}"));
             var waiterRow = rows.Single(r => $"{r.Values["sessionId"]}" == waiterId);
-            waiterRow.Values["blockedBy"].Should().Be(holderId);
-            waiterRow.Values["headBlocker"].Should().Be(holderId);
+            waiterRow.Values["blockedBy"].Should().Be(holderId, seen);
+            waiterRow.Values["headBlocker"].Should().Be(holderId, seen);
+            waiterRow.Values["inCycle"].Should().Be(false, seen);
             var head = rows.Single(r => $"{r.Values["sessionId"]}" == holderId);
-            head.Values["head"].Should().Be(true);
-            head.Values["blockedBy"].Should().BeNull();
-            head.Values["state"].Should().Be(SessionStates.IdleInTransaction, "the holder sleeps inside its open transaction");
-            blocking.Data.Counters["deadlock"].Should().Be(0);
+            head.Values["head"].Should().Be(true, seen);
+            head.Values["blockedBy"].Should().BeNull(seen);
+            head.Values["inCycle"].Should().Be(false, seen);
+            head.Values["blockedCount"].Should().Be(1L, seen);
+            head.Values["state"].Should().Be(SessionStates.IdleInTransaction, "the holder sleeps inside its open transaction ({0})", seen);
             blocking.Data.Counters["blocked"].Should().BeGreaterThanOrEqualTo(1);
         }
         finally

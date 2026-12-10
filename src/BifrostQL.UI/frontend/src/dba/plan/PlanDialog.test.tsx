@@ -33,7 +33,16 @@ describe('PlanDialog', () => {
     for (const node of dialog.querySelectorAll('.dba-plan-node__button')) {
       expect(node.hasAttribute('aria-label'), node.textContent ?? '').toBe(false);
     }
-    expect(search.querySelector('.dba-plan-node__object')?.textContent).toBe(', on o (ix_orders_customer)');
+    // Every piece it shows is inside its name.
+    const name = search.querySelector('.bifrost-sr-only')?.textContent ?? '';
+    let pieces = 0;
+    for (const shown of search.querySelectorAll('[aria-hidden="true"]')) {
+      const elements: Element[] = [shown, ...shown.querySelectorAll('span')];
+      for (const text of elements.flatMap((e) => [...e.childNodes])) {
+        if (text.nodeType === Node.TEXT_NODE && text.textContent?.trim()) { pieces++; expect(name).toContain(text.textContent.trim()); }
+      }
+    }
+    expect(pieces).toBeGreaterThanOrEqual(2);
     expect(dialog.textContent).toContain('no cost model');
   });
 

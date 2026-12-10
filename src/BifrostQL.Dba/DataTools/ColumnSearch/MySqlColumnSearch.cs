@@ -1,12 +1,18 @@
-using BifrostQL.Core.Model;
-using BifrostQL.Dba.Contracts;
-using BifrostQL.Dba.Session;
-
 namespace BifrostQL.Dba.DataTools.ColumnSearch;
 
-// Foundation-addendum stub: answers DbaUnavailable.NotImplemented until slice G fills it.
-public sealed class MySqlColumnSearch : IDbaColumnSearch
+/// <summary>Column search over <c>information_schema.COLUMNS</c> of the connection's database.</summary>
+public sealed class MySqlColumnSearch : ColumnSearchCore
 {
-    public Task<DbaSection<DbaColumnSearchResult>> SearchAsync(DbaSession session, IDbModel model, DbaColumnSearchRequest request, CancellationToken ct) =>
-        Task.FromResult(DbaSection<DbaColumnSearchResult>.NotImplemented(DbaFeatures.ColumnSearch));
+    protected override string Select => """
+        SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE,
+            c.IS_NULLABLE = 'YES', c.COLUMN_KEY = 'PRI', t.TABLE_TYPE = 'VIEW'
+        FROM information_schema.COLUMNS c
+        JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+        """;
+
+    protected override string? BaseWhere => "c.TABLE_SCHEMA = DATABASE()";
+    protected override string NameExpr => "c.COLUMN_NAME";
+    protected override string TypeExpr => "c.DATA_TYPE";
+    protected override string SchemaExpr => "c.TABLE_SCHEMA";
+    protected override IReadOnlyList<string> OrderBy => ["c.TABLE_NAME", "c.ORDINAL_POSITION"];
 }

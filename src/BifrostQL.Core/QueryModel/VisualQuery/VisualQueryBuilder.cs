@@ -198,7 +198,11 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
                 IEnumerable many => many.OfType<string>().ToArray(),
                 _ => Array.Empty<string>(),
             };
-            var plan = texts.Length == 0
+            // An ordering keeps the column's collation, as TableFilter's does: it must agree
+            // with the ORDER BY.
+            var ordering = op is FilterOperators.Lt or FilterOperators.Lte or FilterOperators.Gt
+                or FilterOperators.Gte or FilterOperators.Between;
+            var plan = texts.Length == 0 || ordering
                 ? TextComparisonPlan.Unchanged
                 : ctx.Dialect.PlanTextComparison(ctx.Column(crit.Table, crit.Column).Collation, texts);
             var colRef = plan.Collation is null ? plainRef : ctx.Dialect.CollateText(plainRef, plan.Collation);
@@ -256,7 +260,6 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
                     return op == FilterOperators.Eq ? equal : $"NOT {equal}";
                 }
 
-                // An ordering takes only the collation: a required character says nothing about order.
                 case FilterOperators.Lt:
                 case FilterOperators.Lte:
                 case FilterOperators.Gt:

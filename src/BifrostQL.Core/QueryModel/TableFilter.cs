@@ -354,7 +354,9 @@ namespace BifrostQL.Core.QueryModel
             // A character the column's collation gives no weight compares as absent (SQL Server's
             // default collation ignores emoji: `_icontains: "😀"` matched every row). The dialect
             // names the collation to compare under and the characters that must occur as given.
-            var texts = ComparedText(kind, value);
+            // An ordering (_lt, _between) keeps the column's collation: it must agree with the
+            // ORDER BY a keyset cursor pages by (RESP SCAN's `key > @cursor`).
+            var texts = ComparedText(kind, op, value);
             var plan = texts.Count == 0 ? TextComparisonPlan.Unchanged : dialect.PlanTextComparison(column.Collation, texts);
             if (!plan.IsUnchanged)
                 return BuildCollated(dialect, parameters, column, columnRef, likeRef, kind, op, value, plan);
@@ -370,10 +372,12 @@ namespace BifrostQL.Core.QueryModel
         }
 
         /// <summary>The client text a predicate of <paramref name="kind"/> compares the column with.</summary>
-        private static IReadOnlyList<string> ComparedText(OperatorKind kind, object? value) => kind switch
+        /// <remarks>None for an ordering: it compares under the column's own collation.</remarks>
+        private static IReadOnlyList<string> ComparedText(OperatorKind kind, string op, object? value) => kind switch
         {
+            OperatorKind.Comparison when op is not (FilterOperators.Eq or FilterOperators.Neq) => Array.Empty<string>(),
             OperatorKind.WildcardLike or OperatorKind.RawLike or OperatorKind.Comparison => value is string s ? new[] { s } : Array.Empty<string>(),
-            OperatorKind.InList or OperatorKind.Between => value is IEnumerable<object?> values ? values.OfType<string>().ToArray() : Array.Empty<string>(),
+            OperatorKind.InList => value is IEnumerable<object?> values ? values.OfType<string>().ToArray() : Array.Empty<string>(),
             _ => Array.Empty<string>(),
         };
 
@@ -381,9 +385,8 @@ namespace BifrostQL.Core.QueryModel
         /// A text predicate under <paramref name="plan"/>: the column compares under the plan's
         /// collation, and each required character must also occur in the value
         /// (<see cref="ISqlDialect.TextContainsExactly"/>). A negated operator becomes
-        /// <c>NOT (positive AND required)</c>, so a row missing the character passes it. An ordering
-        /// (<c>_lt</c>, <c>_between</c>) takes only the collation: a required character says nothing
-        /// about order.
+        /// <c>NOT (positive AND required)</c>, so a row missing the character passes it. Orderings
+        /// never reach here (<see cref="ComparedText"/>).
         /// </summary>
         private static ParameterizedSql BuildCollated(
             ISqlDialect dialect, SqlParameterCollection parameters, FilterColumnRef column,
@@ -394,15 +397,8 @@ namespace BifrostQL.Core.QueryModel
             var positiveOp = PositiveOf(op);
             var negated = positiveOp != op;
 
-            switch (kind)
-            {
-                case OperatorKind.Between:
-                    return BuildBetween(dialect, parameters, collatedColumn, column.ColumnType, op, value);
-                case OperatorKind.Comparison when op is not (FilterOperators.Eq or FilterOperators.Neq):
-                    return BuildComparison(dialect, parameters, collatedColumn, column.ColumnType, op, value);
-                case OperatorKind.InList when plan.RequiredCharacters.Count == 0:
-                    return BuildInList(dialect, parameters, collatedColumn, column.ColumnType, op, value);
-            }
+            if (kind == OperatorKind.InList && plan.RequiredCharacters.Count == 0)
+                return BuildInList(dialect, parameters, collatedColumn, column.ColumnType, op, value);
 
             if (kind == OperatorKind.InList)
             {

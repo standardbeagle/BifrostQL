@@ -44,19 +44,14 @@ public sealed class WeightlessCharacterFilterTests
         new object[] { FilterOperators.NLike, "%😀%", $"NOT ({Sc} LIKE @p0)" },
         new object[] { FilterOperators.Eq, "ab😀", $"({Sc} = @p0)" },
         new object[] { FilterOperators.Neq, "ab😀", $"NOT ({Sc} = @p0)" },
-        new object[] { FilterOperators.Lt, "ab😀", $"{Sc} < @p0" },
-        new object[] { FilterOperators.Gte, "ab😀", $"{Sc} >= @p0" },
         new object[] { FilterOperators.In, new List<object?> { "ab😀", "plain" }, $"{Sc} IN (@p0,@p1)" },
         new object[] { FilterOperators.NIn, new List<object?> { "ab😀", "plain" }, $"{Sc} NOT IN (@p0,@p1)" },
-        new object[] { FilterOperators.Between, new List<object?> { "a😀", "b" }, $"{Sc} BETWEEN @p0 AND @p1" },
-        new object[] { FilterOperators.NBetween, new List<object?> { "a😀", "b" }, $"{Sc} NOT BETWEEN @p0 AND @p1" },
         // ✨ has no weight under the _SC collation either: it must also occur code unit for code unit.
         new object[] { FilterOperators.IContains, "✨", $"(LOWER({Sc}) LIKE LOWER('%' + @p0 + '%') ESCAPE '\\' AND {Exact})" },
         new object[] { FilterOperators.NContains, "✨", $"NOT ({Sc} LIKE '%' + @p0 + '%' ESCAPE '\\' AND {Exact})" },
         new object[] { FilterOperators.Eq, "a✨", $"({Sc} = @p0 AND {Exact})" },
         new object[] { FilterOperators.Neq, "a✨", $"NOT ({Sc} = @p0 AND {Exact})" },
         new object[] { FilterOperators.Like, "%✨%", $"({Sc} LIKE @p0 AND {Exact})" },
-        new object[] { FilterOperators.Lt, "a✨", $"{Sc} < @p0" },
         new object[] { FilterOperators.In, new List<object?> { "a✨", "plain" },
             $"(({Sc} = @p0 AND {Exact}) OR ({Sc} = @p2))" },
         new object[] { FilterOperators.NIn, new List<object?> { "a✨", "plain" },
@@ -85,6 +80,27 @@ public sealed class WeightlessCharacterFilterTests
         result.Sql.Should().NotContain("COLLATE").And.NotContain("CHARINDEX");
         result.Sql.Should().StartWith(op is FilterOperators.IContains or FilterOperators.IStartsWith or FilterOperators.IEndsWith
             ? "LOWER([t].[name]) " : "[t].[name] ");
+    }
+
+    /// <summary>
+    /// An ordering keeps the column's collation even for text holding an emoji: a keyset cursor
+    /// (RESP SCAN's <c>key &gt; @cursor</c>) must compare as its ORDER BY sorts, or it skips rows.
+    /// The paired control is the <c>_eq</c> rows of
+    /// <see cref="SqlServer_TextWithAWeightlessCharacter_ComparesUnderTheScCollation"/>, which collate.
+    /// </summary>
+    [Theory]
+    [InlineData(FilterOperators.Lt, "[t].[name] < @p0")]
+    [InlineData(FilterOperators.Lte, "[t].[name] <= @p0")]
+    [InlineData(FilterOperators.Gt, "[t].[name] > @p0")]
+    [InlineData(FilterOperators.Gte, "[t].[name] >= @p0")]
+    [InlineData(FilterOperators.Between, "[t].[name] BETWEEN @p0 AND @p1")]
+    [InlineData(FilterOperators.NBetween, "[t].[name] NOT BETWEEN @p0 AND @p1")]
+    public void SqlServer_Ordering_KeepsTheColumnsCollation(string op, string expected)
+    {
+        object value = op is FilterOperators.Between or FilterOperators.NBetween
+            ? new List<object?> { "a😀✨", "b" } : "a😀✨";
+
+        SqlServer(op, value).Sql.Should().Be(expected);
     }
 
     [Fact]
@@ -263,5 +279,8 @@ public sealed class WeightlessCharacterFilterTests
         Where(Leaf(FilterOperators.Neq, "a✨")).Should().Be($"NOT ({vsc} = @p0 AND {exact})");
         Where(Leaf(FilterOperators.In, new List<object?> { "a✨", "b" })).Should().Be($"(({vsc} = @p0 AND {exact}) OR ({vsc} = @p2))");
         Where(Leaf(FilterOperators.Eq, "abc")).Should().Be("[t0].[name] = @p0", "control: text every collation weighs");
+        // An ordering keeps the column's collation, as it sorts.
+        Where(Leaf(FilterOperators.Gt, "a😀✨")).Should().Be("[t0].[name] > @p0");
+        Where(Leaf(FilterOperators.Between, new List<object?> { "a😀", "b" })).Should().Be("[t0].[name] BETWEEN @p0 AND @p1");
     }
 }

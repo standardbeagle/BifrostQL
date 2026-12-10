@@ -90,6 +90,9 @@ namespace BifrostQL.Core.Model
         internal static readonly HashSet<string> KnownTableKeys = new(StringComparer.OrdinalIgnoreCase)
         {
             MetadataKeys.Security.TenantFilter,
+            // The link-read column (security: a miscased key must be flagged, not silently
+            // leave a link that never opens).
+            MetadataKeys.Security.LinkRead,
             MetadataKeys.Security.AutoFilter,
             MetadataKeys.SoftDelete.Column,
             MetadataKeys.SoftDelete.DeletedBy,
@@ -355,6 +358,8 @@ namespace BifrostQL.Core.Model
             // The SQL table function that supplies the caller's user context (security: a
             // miscased key must be flagged, not silently leave the claims-only context).
             MetadataKeys.Security.UserContextFunction,
+            // Path prefixes the login gate opens for a link's page.
+            MetadataKeys.Security.LinkPaths,
             MetadataKeys.Operations.Exposed,
             MetadataKeys.Operations.Tenant,
             // Caller operation ids for mutation server operations (model-level mode).

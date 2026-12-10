@@ -164,6 +164,14 @@ public sealed class FilterTransformersWrap : IFilterTransformers
             throw new BifrostExecutionError("Access denied by authorization policy.")
             { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 
+        // A link object (link-read) and a link caller are decided here, at the funnel every read
+        // surface shares, whatever transformers the host or profile composed: a link caller's
+        // read of a link object is scoped to its exact link value and nothing else applies; a
+        // strict link caller reaches no other object; anyone else reads a link object only
+        // through its policy lines (Auth.LinkRead.TryScope).
+        if (Auth.LinkRead.TryScope(table, context, out var linkScope))
+            return linkScope;
+
         // The approval queue is tenant- and audience-scoped on every read, whatever transformers the host
         // composed: it is applied here, at the one funnel every read surface shares, the read
         // twin of the write refusal in TableMutationPipeline.GuardNotHistoryTarget.

@@ -17,11 +17,32 @@ namespace BifrostQL.Server
         /// requests continue.
         /// </summary>
         public static IApplicationBuilder UseUiAuth(this IApplicationBuilder app)
+            => app.UseUiAuth(admitAnonymous: null);
+
+        /// <summary>
+        /// The login gate, with <paramref name="admitAnonymous"/> deciding which requests pass
+        /// without sign-in (link reads and link pages, <see cref="LinkAdmission"/>). It answers true
+        /// to let the request through, false to apply the gate, or null when it has written the
+        /// response itself (a rate-limit refusal).
+        /// </summary>
+        internal static IApplicationBuilder UseUiAuth(this IApplicationBuilder app, Func<HttpContext, Task<bool?>>? admitAnonymous)
         {
             app.Use(async (context, next) =>
             {
                 if ((context.User?.Identity?.IsAuthenticated ?? false) == false)
                 {
+                    if (admitAnonymous is not null)
+                    {
+                        var admitted = await admitAnonymous(context);
+                        if (admitted is null)
+                            return;
+                        if (admitted == true)
+                        {
+                            await next.Invoke(context);
+                            return;
+                        }
+                    }
+
                     // API/Bearer clients must get a 401, not an interactive OIDC 302 redirect
                     // to a login page they cannot follow. Only browser-style requests get the
                     // OIDC challenge. This keeps `Authorization: Bearer` and JSON API callers

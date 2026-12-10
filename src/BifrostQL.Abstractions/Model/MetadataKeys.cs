@@ -437,6 +437,32 @@ namespace BifrostQL.Core.Model
             /// invoked by the default <c>IBifrostAuthContextFactory</c> before the grant resolver.</para>
             /// </summary>
             public const string UserContextFunction = "user-context-function";
+
+            /// <summary>
+            /// Table- or view-level string column that holds a link's secret value. A caller with no
+            /// sign-in may read rows of the object when, and only when, the request's filter has an
+            /// <c>_eq</c> on this column with a value of at least 32 characters (other column
+            /// predicates may be ANDed); the value must match the stored one exactly. Only the
+            /// object's own columns can be selected: no joins, aggregates, writes or other objects.
+            /// No tenant filter, auto-filter or policy applies to such a read, so model load refuses
+            /// the key on an object that carries <c>tenant-filter</c> or <c>auto-filter</c> and on a
+            /// column that is not a string. A signed-in caller reads the object only through its
+            /// policy lines, and an object with none is refused to every signed-in caller.
+            /// <para>Parsed by <c>LinkRead.ColumnFor</c> (model load and every read); enforced in
+            /// <c>FilterTransformersWrap.GetCombinedFilter</c>, the read funnel every surface shares.</para>
+            /// </summary>
+            public const string LinkRead = "link-read";
+
+            /// <summary>
+            /// Model-level comma-separated path prefixes (<c>/i/, /e/</c>) the login gate lets
+            /// through without sign-in for a <c>GET</c> or <c>HEAD</c>, so a hosted single-page app
+            /// can serve its shell to someone who opened a link. Each prefix starts and ends with
+            /// <c>/</c>; <c>/</c> alone, and a prefix covering the GraphQL endpoint or playground,
+            /// are refused. Responses under a prefix carry <c>Cache-Control: no-store</c> and
+            /// <c>Referrer-Policy: no-referrer</c>.
+            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate).</para>
+            /// </summary>
+            public const string LinkPaths = "link-paths";
         }
 
         /// <summary>

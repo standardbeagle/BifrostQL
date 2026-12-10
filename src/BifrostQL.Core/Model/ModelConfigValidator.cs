@@ -102,6 +102,14 @@ namespace BifrostQL.Core.Model
                 }
                 try
                 {
+                    Auth.LinkRead.ParsePaths(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Security.LinkPaths}]: {ex.Message}");
+                }
+                try
+                {
                     Schema.SchemaGenerator.IsRawSqlEnabled(model);
                 }
                 catch (InvalidOperationException ex)
@@ -117,6 +125,7 @@ namespace BifrostQL.Core.Model
                 ValidateAdminRoleIsModelWide(table, rootAdminRole, errors);
                 ValidateComputedColumns(table, errors);
                 ValidateColumnReference(table, MetadataKeys.Security.TenantFilter, errors);
+                ValidateLinkRead(table, errors);
                 ValidateColumnReference(table, MetadataKeys.SoftDelete.Column, errors);
                 ValidateColumnReference(table, MetadataKeys.SoftDelete.DeletedBy, errors);
                 ValidateColumnReference(table, MetadataKeys.Concurrency.Token, errors);
@@ -643,6 +652,24 @@ namespace BifrostQL.Core.Model
         /// the first query. Reuses <see cref="Modules.Fts.FtsConfig.FromTable"/> so
         /// validation cannot drift from the runtime parse.
         /// </summary>
+        /// <summary>
+        /// <c>link-read</c> is parsed by the runtime parser (<see cref="Auth.LinkRead.ColumnFor"/>): a
+        /// missing or non-string column, or the key on a tenant- or auto-filtered object, refuses
+        /// the model rather than opening a link that reads past the tenant filter.
+        /// </summary>
+        private static void ValidateLinkRead(IDbTable table, List<string> errors)
+        {
+            try
+            {
+                Auth.LinkRead.ColumnFor(table);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add(Problem(table, MetadataKeys.Security.LinkRead,
+                    table.GetMetadataValue(MetadataKeys.Security.LinkRead), ex.Message));
+            }
+        }
+
         private static void ValidateFtsColumns(IDbTable table, List<string> errors)
         {
             try

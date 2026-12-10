@@ -78,8 +78,13 @@ public abstract class DbaMonitorBase : IDbaMonitor
     /// Reads every row of constant <paramref name="sql"/> (with a cap+1 sentinel in it) as a
     /// dictionary keyed by the reader's column names, which the SQL aliases to the column-spec keys.
     /// </summary>
-    protected static async Task<(List<Dictionary<string, object?>> Rows, bool Truncated)> ReadAsync(
-        DbaSession session, DbConnection conn, string sql, CancellationToken ct, Action<DbCommand>? bind = null, int cap = RowCap)
+    protected static Task<(List<Dictionary<string, object?>> Rows, bool Truncated)> ReadAsync(
+        DbaSession session, DbConnection conn, string sql, CancellationToken ct, Action<DbCommand>? bind = null, int cap = RowCap) =>
+        // Server-wide views: a deadlock with other sessions' DDL, or a database in transition, is run again.
+        DbaErrorClassifier.ReadAgainAsync(() => ReadOnceAsync(session, conn, sql, ct, bind, cap), ct);
+
+    private static async Task<(List<Dictionary<string, object?>> Rows, bool Truncated)> ReadOnceAsync(
+        DbaSession session, DbConnection conn, string sql, CancellationToken ct, Action<DbCommand>? bind, int cap)
     {
         await using var cmd = session.Command(conn, sql);
         bind?.Invoke(cmd);

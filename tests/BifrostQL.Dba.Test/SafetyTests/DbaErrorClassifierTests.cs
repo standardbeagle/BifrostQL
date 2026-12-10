@@ -107,6 +107,49 @@ public sealed class DbaErrorClassifierTests
         return why;
     }
 
+    public static TheoryData<string> Transient => ["mssql-1205", "mssql-952", "pg-40P01", "mysql-1213"];
+
+    private static Exception Error(string kind) => kind switch
+    {
+        "mssql-1205" => SqlError(1205),
+        "mssql-952" => SqlError(952),
+        "pg-40P01" => new PostgresException("deadlock detected", "ERROR", "ERROR", "40P01"),
+        "mysql-1213" => MySqlError(MySqlErrorCode.LockDeadlock),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    /// <summary>
+    /// A read the server ended for a passing reason (a deadlock with another session's DDL, a
+    /// database in transition under a server-wide view) is run again; the first answer is the
+    /// result. Seen on the shared test server: the tree's database list chosen as deadlock
+    /// victim beside CREATE/DROP DATABASE, the plan cache failing with 952.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Transient))]
+    public async Task A_read_ended_for_a_passing_reason_is_run_again(string kind)
+    {
+        var calls = 0;
+        var result = await DbaErrorClassifier.ReadAgainAsync(() =>
+            ++calls < DbaErrorClassifier.TransientAttempts ? Task.FromException<int>(new InvalidOperationException("wrapped", Error(kind))) : Task.FromResult(42), CancellationToken.None);
+        result.Should().Be(42);
+        calls.Should().Be(DbaErrorClassifier.TransientAttempts);
+    }
+
+    [Fact]
+    public async Task The_last_passing_failure_propagates_and_another_error_is_never_rerun()
+    {
+        var calls = 0;
+        var always = () => DbaErrorClassifier.ReadAgainAsync<int>(() => { calls++; throw SqlError(1205); }, CancellationToken.None);
+        await always.Should().ThrowAsync<SqlException>();
+        calls.Should().Be(DbaErrorClassifier.TransientAttempts, "a bounded number of tries, not a loop");
+
+        calls = 0;
+        var denied = () => DbaErrorClassifier.ReadAgainAsync<int>(() => { calls++; throw SqlError(229); }, CancellationToken.None);
+        await denied.Should().ThrowAsync<SqlException>();
+        calls.Should().Be(1, "a refusal is not passing");
+        DbaErrorClassifier.IsTransient(SqlError(1204)).Should().BeFalse();
+    }
+
     /// <summary>A real <see cref="SqlException"/> through the driver's own internal factory.</summary>
     internal static SqlException SqlError(int number)
     {

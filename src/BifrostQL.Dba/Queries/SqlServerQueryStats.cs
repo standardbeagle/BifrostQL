@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Globalization;
 using BifrostQL.Dba.Contracts;
 using BifrostQL.Dba.Plans;
+using BifrostQL.Dba.Safety;
 using BifrostQL.Dba.Session;
 
 namespace BifrostQL.Dba.Queries;
@@ -219,36 +220,50 @@ public sealed class SqlServerQueryStats : IDbaQueryStats
         var truncated = false;
         DateTime? since = null;
         await using var conn = await session.OpenAsync(ct);
-        await using var cmd = session.Command(conn, sql);
-        DbaSession.Param(cmd, "@take", request.Limit + 1);
-        await using (var r = await cmd.ExecuteReaderAsync(ct))
+        // The cache is server-wide: a statement of a database being created or dropped right then
+        // fails the read with "is in transition" (952). Run it again.
+        await DbaErrorClassifier.ReadAgainAsync(async () =>
         {
-            while (await r.ReadAsync(ct))
+            rows.Clear();
+            truncated = false;
+            since = null;
+            await ReadCacheTopAsync();
+            return true;
+        }, ct);
+
+        async Task ReadCacheTopAsync()
+        {
+            await using var cmd = session.Command(conn, sql);
+            DbaSession.Param(cmd, "@take", request.Limit + 1);
+            await using (var r = await cmd.ExecuteReaderAsync(ct))
             {
-                if (rows.Count == request.Limit) { truncated = true; break; }
-                var handle = (byte[])r.GetValue(0);
-                var start = r.GetInt32(1);
-                var end = r.GetInt32(2);
-                var text = r.IsDBNull(3) ? "" : r.GetString(3);
-                var execs = TopQueryShape.Dbl(r, 5);
-                var created = r.IsDBNull(14) ? (DateTime?)null : r.GetDateTime(14);
-                if (created is { } c && (since is null || c < since)) since = c;
-                rows.Add(new DbaQueryStat(
-                    QueryRef.Make(QueryRef.MsCache, Convert.ToHexString(handle), Inv(start), Inv(end)),
-                    TopQueryShape.Preview(text),
-                    r.IsDBNull(4) ? null : r.GetString(4),
-                    new Dictionary<string, object?>
-                    {
-                        ["executions"] = TopQueryShape.Lng(r, 5),
-                        ["cpuMs"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 6) / 1000.0, execs, per),
-                        ["durationMs"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 7) / 1000.0, execs, per),
-                        ["logicalReads"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 8), execs, per),
-                        ["physicalReads"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 9), execs, per),
-                        ["writes"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 10), execs, per),
-                        ["rows"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 11), execs, per),
-                        ["spills"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 12), execs, per),
-                        ["lastExecuted"] = TopQueryShape.Iso(r.IsDBNull(13) ? null : r.GetDateTime(13)),
-                    }));
+                while (await r.ReadAsync(ct))
+                {
+                    if (rows.Count == request.Limit) { truncated = true; break; }
+                    var handle = (byte[])r.GetValue(0);
+                    var start = r.GetInt32(1);
+                    var end = r.GetInt32(2);
+                    var text = r.IsDBNull(3) ? "" : r.GetString(3);
+                    var execs = TopQueryShape.Dbl(r, 5);
+                    var created = r.IsDBNull(14) ? (DateTime?)null : r.GetDateTime(14);
+                    if (created is { } c && (since is null || c < since)) since = c;
+                    rows.Add(new DbaQueryStat(
+                        QueryRef.Make(QueryRef.MsCache, Convert.ToHexString(handle), Inv(start), Inv(end)),
+                        TopQueryShape.Preview(text),
+                        r.IsDBNull(4) ? null : r.GetString(4),
+                        new Dictionary<string, object?>
+                        {
+                            ["executions"] = TopQueryShape.Lng(r, 5),
+                            ["cpuMs"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 6) / 1000.0, execs, per),
+                            ["durationMs"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 7) / 1000.0, execs, per),
+                            ["logicalReads"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 8), execs, per),
+                            ["physicalReads"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 9), execs, per),
+                            ["writes"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 10), execs, per),
+                            ["rows"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 11), execs, per),
+                            ["spills"] = TopQueryShape.Per(TopQueryShape.Dbl(r, 12), execs, per),
+                            ["lastExecuted"] = TopQueryShape.Iso(r.IsDBNull(13) ? null : r.GetDateTime(13)),
+                        }));
+                }
             }
         }
         var columns = new List<DbaColumnSpec>

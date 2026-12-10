@@ -49,6 +49,50 @@ public static class DbaErrorClassifier
         return false;
     }
 
+    /// <summary>
+    /// Whether the server ended a read for a passing reason that a rerun clears: chosen as a
+    /// deadlock victim (SQL Server 1205, Postgres 40P01, MySQL 1213), or on SQL Server a
+    /// server-wide view touched another database that is starting, closing or being dropped (952,
+    /// "is in transition"). Read from the driver's number, never its text.
+    /// </summary>
+    public static bool IsTransient(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is SqlException { Number: 1205 or 952 }
+                or PostgresException { SqlState: "40P01" }
+                or MySqlException { ErrorCode: MySqlErrorCode.LockDeadlock })
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Most tries of a read-only read that the server keeps ending for a passing reason.</summary>
+    public const int TransientAttempts = 3;
+
+    /// <summary>
+    /// Runs a read-only read, and runs it again (up to <see cref="TransientAttempts"/> tries, a
+    /// short and growing pause between them) when the server ended it for a passing reason
+    /// (<see cref="IsTransient"/>). The Performance pane reads catalogs and server-wide views that
+    /// other sessions' DDL (CREATE/DROP DATABASE, schema changes) can deadlock with; the server's
+    /// own advice is to rerun, and the pause lets the other session's DDL finish. The last
+    /// failure propagates; no other error is rerun.
+    /// </summary>
+    public static async Task<T> ReadAgainAsync<T>(Func<Task<T>> read, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await read();
+            }
+            catch (Exception ex) when (attempt < TransientAttempts && IsTransient(ex) && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt + Random.Shared.Next(100)), ct);
+            }
+        }
+    }
+
     private static DbaUnavailable? FromSqlServer(SqlException ex, string? feature) => ex.Number switch
     {
         300 => new DbaUnavailable(DbaReasonCode.Permission, PermissionSentence, ViewServerStateRemedy, feature),

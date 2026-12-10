@@ -61,7 +61,11 @@ internal static class DbaCatalogKit
     }
 
     /// <summary>Runs <paramref name="sql"/> and maps every row.</summary>
-    public static async Task<List<T>> ReadAsync<T>(DbaSession session, DbConnection conn, string sql, Action<DbCommand>? bind, Func<Row, T> map, CancellationToken ct)
+    public static Task<List<T>> ReadAsync<T>(DbaSession session, DbConnection conn, string sql, Action<DbCommand>? bind, Func<Row, T> map, CancellationToken ct) =>
+        // Catalog reads are read-only: a deadlock with another session's DDL is run again.
+        DbaErrorClassifier.ReadAgainAsync(() => ReadOnceAsync(session, conn, sql, bind, map, ct), ct);
+
+    private static async Task<List<T>> ReadOnceAsync<T>(DbaSession session, DbConnection conn, string sql, Action<DbCommand>? bind, Func<Row, T> map, CancellationToken ct)
     {
         await using var cmd = session.Command(conn, sql);
         bind?.Invoke(cmd);

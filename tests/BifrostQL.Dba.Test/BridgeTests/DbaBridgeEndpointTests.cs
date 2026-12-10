@@ -105,7 +105,7 @@ public sealed class DbaBridgeEndpointTests : IAsyncLifetime
         await Ok("dba-index-health", """{"mode":"quick"}""");
         (await Ok("dba-top-queries", $$"""{"source":"{{DbaTopQueriesRequest.Sources[0]}}"}"""))
             .GetProperty("status").GetString().Should().Be("unavailable");
-        await Ok("dba-query-detail", """{"queryRef":"q1"}""");
+        await Ok("dba-query-detail", $$"""{"queryRef":"{{Queries.QueryRef.Make(Queries.QueryRef.Recorded, "", "fp")}}"}""");
         await Ok("dba-plan", """{"statement":"SELECT 1"}""");
         var started = await Ok("dba-recording-start", """{"includeServer":false}""");
         var id = started.GetProperty("recordingId").GetString();
@@ -140,6 +140,9 @@ public sealed class DbaBridgeEndpointTests : IAsyncLifetime
     [InlineData("dba-space", """{"depth":9}""")]
     [InlineData("dba-index-health", """{"mode":"everything"}""")]
     [InlineData("dba-top-queries", "{}")]
+    [InlineData("dba-query-detail", """{"queryRef":"q1"}""")]
+    [InlineData("dba-query-detail", """{"queryRef":"mq:!!"}""")]
+    [InlineData("dba-plan", """{"planRef":"mcp:AA:AA"}""")]
     [InlineData("dba-plan", """{"statement":"SELECT 1; DROP TABLE orders"}""")]
     [InlineData("dba-plan", """{"statement":"SELECT 1","planRef":"x"}""")]
     [InlineData("dba-plan", """{"statement":"DELETE FROM orders","mode":"actual"}""")]

@@ -1,0 +1,22 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Seq Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Relation Name": "orders",
+      "Schema": "public",
+      "Alias": "orders",
+      "Startup Cost": 0.00,
+      "Total Cost": 448.00,
+      "Plan Rows": 63,
+      "Plan Width": 10,
+      "Output": ["id", "total"],
+      "Filter": "((orders.total > '990'::numeric) AND (orders.status = 'shipped'::text))"
+    },
+    "Settings": {
+      "jit": "off"
+    },
+    "Query Identifier": 5787146871209768352
+  }
+]

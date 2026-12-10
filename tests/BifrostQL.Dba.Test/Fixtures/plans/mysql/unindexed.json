@@ -1,0 +1,27 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": {
+      "query_cost": "1961.45"
+    },
+    "table": {
+      "table_name": "orders",
+      "access_type": "ALL",
+      "rows_examined_per_scan": 19372,
+      "rows_produced_per_join": 645,
+      "filtered": "3.33",
+      "cost_info": {
+        "read_cost": "1896.88",
+        "eval_cost": "64.57",
+        "prefix_cost": "1961.45",
+        "data_read_per_join": "65K"
+      },
+      "used_columns": [
+        "id",
+        "status",
+        "total"
+      ],
+      "attached_condition": "((`bft_20261209213834_a04eea_4035906_0002_dba_plan_capture`.`orders`.`status` = 'shipped') and (`bft_20261209213834_a04eea_4035906_0002_dba_plan_capture`.`orders`.`total` > 990.00))"
+    }
+  }
+}

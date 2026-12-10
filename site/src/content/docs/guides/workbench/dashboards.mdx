@@ -76,6 +76,27 @@ setting), with its own loading and error state and an optional per-tile
    mode with every tile's `{ x, y, w, h }` coordinates restored and refetches
    each tile's data.
 
+## Share, print and export
+
+The toolbar's export actions work in edit and view mode:
+
+- **Export PNG** saves the tile grid as one image: each chart as drawn, and the
+  count and table tiles' text, in the theme on screen. Tile controls are left
+  out.
+- **Print / PDF** lays the dashboard out for an A4 landscape page and opens the
+  print dialog; choose **Save as PDF** there. Only the title and the tiles
+  print, each tile kept whole.
+- **Export file** saves the dashboard as `<name>.dashboard.json`, with every
+  saved chart and query its tiles are bound to. **Import file** reads such a
+  file into this connection's saved objects: the charts and queries are saved
+  as new objects (a name already taken gets ` (imported)`) and the dashboard's
+  tiles point at them, so an import never overwrites anything. Every chart,
+  query and tile in the file is validated as a saved object is, and a file
+  naming anything that is not a GraphQL name is refused whole.
+
+The file is how a dashboard moves between desktop users; the server has no
+cross-user sharing (see [Ownership and access](#ownership-and-access)).
+
 ## Edit vs view mode
 
 Opening a saved dashboard from the sidebar starts in view mode. View mode is
@@ -184,7 +205,8 @@ Dashboards are stored through `/_saved-objects` and follow its
 [owner partitions and tenancy](/BifrostQL/concepts/saved-objects/#owner-partitions-and-tenancy)
 rules. When authentication is active, each signed-in user lists and opens only
 the dashboards in their own `(user_id, tenant)` partition; `/_saved-objects` has
-no cross-user sharing parameter. When authentication is disabled (such as on the
+no cross-user sharing parameter. To share one, use **Export file** and
+**Import file** ([Share, print and export](#share-print-and-export)). When authentication is disabled (such as on the
 unauthenticated loopback desktop host), all callers share the single `anon`
 partition. Every tile query still runs against the GraphQL endpoint under the
 active caller's session and row-level filters.

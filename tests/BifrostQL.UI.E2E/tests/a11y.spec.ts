@@ -315,6 +315,30 @@ for (const theme of ['dark', 'light'] as const) {
         await expectNoSeriousViolations(page, 'Charts pane, pie and data table');
       });
 
+      // A KPI card over a date dimension: trend line, sparkline and target text.
+      test('Charts pane with a KPI card', async ({ page }) => {
+        await openPane(page, 'Charts');
+        const chart = page.getByRole('region', { name: 'Chart panel' });
+        await chart.getByLabel('Chart table').selectOption('posts');
+        await chart.getByLabel('Chart dimension').selectOption('created_at');
+        await chart.getByLabel('Chart type').selectOption('kpi');
+        await chart.getByLabel('Chart target').fill('100');
+        await expect(chart.getByRole('group', { name: /^Count: / })).toBeVisible({ timeout: 20_000 });
+        await expectNoSeriousViolations(page, 'Charts pane, KPI card');
+      });
+
+      // Colour-scale cells carry their own text colour; totals and drill buttons.
+      test('Pivot with a colour scale and totals', async ({ page }) => {
+        await openPane(page, 'Pivot');
+        await page.getByLabel('Pivot table').selectOption('posts');
+        await page.getByLabel('Add pivot row').selectOption('category_id');
+        await page.getByLabel('Pivot columns').selectOption('status');
+        await page.getByLabel('Pivot value column').selectOption('post_id');
+        await page.getByLabel('Pivot cell formatting').selectOption('scale');
+        await expect(page.locator('.bifrost-pivot-grid tfoot td').last()).not.toHaveText('', { timeout: 20_000 });
+        await expectNoSeriousViolations(page, 'Pivot, colour scale and totals');
+      });
+
       test('shell confirm dialog: scanned, and focus comes back', async ({ page }) => {
         // The panes' confirm/prompt (src/lib/dialogs.tsx) render edit-db's
         // ConfirmDialog/PromptDialog, so they share its focus trap and return.

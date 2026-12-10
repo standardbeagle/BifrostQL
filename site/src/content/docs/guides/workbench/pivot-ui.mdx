@@ -61,7 +61,31 @@ Web Development | 0        | 6     | 24
    and click **Save pivot**. Reopen a saved pivot from the **Open saved pivot**
    dropdown; clicking **Save pivot** again updates it in place using its
    existing `id` and `version`.
-7. Click **Export CSV** to download the displayed matrix as `pivot-export.csv`.
+7. Click **Export CSV** to save the displayed matrix, with its totals when
+   they are shown, as `<pivot name>-export.csv` (through the save dialog in
+   the desktop window, as a download in a browser).
+
+## Totals, formatting and drill-through
+
+**Show totals** (on by default) adds a **Total** column (each row's total), a
+**Total** row (each column's total and the grand total) and, with two or more
+row fields, a subtotal row after each value of the first row field. Every
+total is the server's own aggregate over the pivot's filter, asked for in one
+`<table>Aggregate` request after the pivot returns, never a sum of the cells:
+an average's total is the average over all its rows, and on a pivot cut at the
+server's row limit the totals still cover every row. A count's totals count
+the value column's non-empty values, as the pivot's cells do.
+
+**Cell formatting** colours the body cells: **Colour scale** fills each cell
+on a sequential scale from the smallest to the largest value (a diverging
+scale around 0 when the values straddle it), with text in black or white,
+whichever reads 4.5:1 on the fill; **Data bars** draws a bar under each value,
+as long as its share of the largest. Each cell keeps its number, so the colour
+is never the only carrier. The formatting and the totals choice are saved
+with the pivot (`format: "scale" | "bars"`, `totals: false`).
+
+Each body cell is a button: **Enter** or a click opens the grid filtered to the
+rows the cell counts (each row field and the column value).
 
 ### Query, response, and saved definition
 

@@ -1,6 +1,6 @@
 ---
 title: "SQL Aggregate Charts in BifrostQL Workbench"
-description: "Build bar, line, pie, area and sankey charts from a server GROUP BY query in the BifrostQL workbench, with grid filters carried over and drill-through."
+description: "Build bar, line, area, stacked, combo, pie, sankey, treemap, scatter, funnel, waterfall, KPI and gauge charts from a server GROUP BY query in the BifrostQL workbench, with derived measures, PNG and CSV export, and drill-through."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
@@ -11,8 +11,9 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
   description="Table and dimension pick the GROUP BY, the chart type changes only the drawing, and the saved chart reopens with its configuration intact."
 />
 
-The chart panel plots bar, line, pie, area, and sankey charts from a table's
-server-side [aggregate](/BifrostQL/guides/aggregate-queries/)
+The chart panel plots bar, line, area, stacked and 100% stacked, combo, pie,
+sankey, treemap, scatter, funnel, waterfall, KPI card and gauge charts from a
+table's server-side [aggregate](/BifrostQL/guides/aggregate-queries/)
 (`<table>Aggregate`) query. All plotted values come from that server query; the
 panel performs no client-side summation over fetched grid rows.
 
@@ -43,14 +44,67 @@ their definition's `kind` (`bifrost.chart`, `bifrost.pivot`, or
    **Day** or **Hour**, or **Automatic** to let the chart choose from the
    data's span. The picker appears only when the server offers
    `groupByGrain` for that column; against an older server it stays hidden.
-6. Choose **Type** (**Bar**, **Line**, **Pie**, **Area**, or **Sankey**). The
-   preview runs `<table>Aggregate` automatically once a table and required
-   dimension(s) are selected.
+6. Choose **Type** (see [Chart types](#chart-types)). The preview runs
+   `<table>Aggregate` automatically once a table and required dimension(s)
+   are selected.
 7. Enter a **Chart name** and click **Save chart**. Re-saving an opened chart
    updates the same saved object instead of creating a duplicate; click
    **New chart** to start over,
    or pick a chart from **Open saved chart** to verify that it reloads with the
    same table, dimensions, measures, and chart type.
+
+## Chart types
+
+| Type | Draws | Needs |
+|---|---|---|
+| **Bar**, **Line**, **Area** | One series per measure over the categories. | A dimension. |
+| **Stacked bar**, **100% stacked bar**, **Stacked area** | Each category split into one segment per value of **Split by**; the 100% form shows each segment's share. | A dimension and a different **Split by** column. The cap of 100 groups counts category and series pairs. |
+| **Combo (bar and line)** | Each measure as **Bars** or a **Line** (**Draw as**), on the **Left** or **Right** axis (**Axis**). A running total line on the right axis over monthly bars is the usual use. | A dimension. |
+| **Pie** | One slice per category, of the first measure. | A dimension. |
+| **Sankey** | Flows from the dimension to **Flow to**, as wide as the first measure. | Two different columns. |
+| **Treemap** | One rectangle per category, its area the first measure's share. Groups with a zero, empty or negative value are listed under the map. | A dimension. |
+| **Scatter / bubble** | One dot per category: the first measure across, the second up, a third (when there is one) the dot's size. | Two measures. |
+| **Funnel** | One centred bar per category, largest first (or in the **Sort by** order), each labelled with its share of the first stage. | A dimension. |
+| **Waterfall** | Each category as a rise or fall from the running total, then a **Total** bar. | A count or sum over every group (no **Top N**). |
+| **KPI card** | The first measure as one number. Over a date dimension it is the last complete period, with **Up 12% vs Q1 2025** or **Down …** against the period before and a sparkline of every period; a period still running by the computer's clock is shown apart as **Q3 2025 to date**. With no dimension, the total. With a **Target**, how far it has come. | A measure; the dimension is optional. |
+| **Gauge** | The first measure's total on a half circle from 0, with a mark at the **Target**. | A measure; the dimension is optional. |
+
+A KPI card or gauge with no dimension runs one `<table>Aggregate` with no
+`groupBy`. Every number on a KPI card, gauge, funnel and treemap is written
+out as text, so none rests on colour or length alone.
+
+## Sort, top N and derived measures
+
+On a server that orders groups by a measure, **Sort by** orders the
+categories by a measure (largest or smallest first) and **Top** keeps the first
+N. The server sorts and cuts; the chart says **Showing the top 10 groups; more
+groups exist.** when it cut.
+
+Each measure's **Show as** turns it into a derived measure, computed from the
+aggregate groups the server returned, never from grid rows:
+
+- **% of total**: each group divided by the grand total, which the chart asks
+  for in the same request (`<table>Aggregate` with no `groupBy`, over the same
+  filter). It stays right under a **Top N** cut, because it never divides by
+  the sum of the groups shown. Count, sum and distinct count only.
+- **Running total**: the total so far, in the drawn order. Count and sum only.
+- **Change vs previous period**: each period against the period right before
+  it, as a percentage. It needs a date dimension in time order; a period whose
+  previous period has no rows shows no change.
+- **Ratio to another measure**: this measure divided by another, per group.
+
+A running total or a change needs every group: on a chart cut by **Top N**
+it shows no values and the chart says why. Shares and changes read as
+percentages on the axis, in the tooltip and in the data table.
+
+## Export a chart
+
+**Export PNG** saves the chart as an image, legend and labels included, in the
+theme on screen. **Export CSV** saves what the chart shows: one row per
+category, named as the chart names it (a foreign key's label, a period's
+name), with the plotted values; a stacked chart has one column per series.
+Both files are named after the chart. In the desktop window they go through
+the save dialog; in a browser they download.
 
 ## The data table
 
@@ -137,13 +191,14 @@ the version 1 shape, so an older build of the app can open it.
 | `source.filterType` | `string` | When `filter` is set | Schema-derived filter input type (for example `TableFilterordersInput`). Missing it with a filter set raises `Chart filter is missing its schema-derived type.`. |
 | `source.savedQueryRef` | `string` | No | Optional saved-object id when `source.kind` is `"saved-query"`. |
 | `dimension` | `{ column, grain? }` | To draw | The category axis. `grain` (`year`, `quarter`, `month`, `week`, `day`, `hour`) sends `groupByGrain` for that column. |
-| `series` | `{ column, grain? }` | Sankey | A sankey's **Flow to** column. Types that do not split by a series ignore it. |
+| `series` | `{ column, grain? }` | Sankey, stacked | A sankey's **Flow to** column, or a stacked chart's **Split by** column. Types that do not split by a series ignore it. |
 | `hierarchy` | `Array<{ column, grain? }>` | No | Drill-down levels below `dimension`. |
-| `measures` | `Array<{ op, column? }>` | Yes | Each `op` is `"count"`, `"sum"`, `"avg"`, `"min"`, `"max"` or `"countDistinct"`. Any `op` other than `"count"` requires a GraphQL `column` name. |
-| `chartType` | `string` | Yes | Drawn: `"bar"`, `"line"`, `"pie"`, `"area"`, `"sankey"`. Pie and sankey charts plot only the first measure. Reserved for chart types to come (opened, shown as not drawable yet): `"bar-stacked"`, `"bar-100"`, `"area-stacked"`, `"combo"`, `"treemap"`, `"scatter"`, `"funnel"`, `"waterfall"`, `"kpi"`, `"gauge"`. |
+| `measures` | `Array<{ op, column?, as?, axis?, derived? }>` | Yes | Each `op` is `"count"`, `"sum"`, `"avg"`, `"min"`, `"max"` or `"countDistinct"`. Any `op` other than `"count"` requires a GraphQL `column` name. In a combo chart `as` is `"bar"` or `"line"` and `axis` is `"left"` or `"right"`. `derived` is `{ kind: "percent-of-total" }`, `{ kind: "running-total" }`, `{ kind: "period-over-period", offset: 1 }` or `{ kind: "ratio", denominator: <index into measures> }`. |
+| `chartType` | `string` | Yes | `"bar"`, `"bar-stacked"`, `"bar-100"`, `"line"`, `"area"`, `"area-stacked"`, `"combo"`, `"pie"`, `"sankey"`, `"treemap"`, `"scatter"`, `"funnel"`, `"waterfall"`, `"kpi"`, `"gauge"`. Pie, sankey, treemap, funnel, waterfall, KPI and gauge charts plot the first measure; a scatter plots the first two (a third sizes the dots). |
 | `orderBy` | `{ measure, direction }` | No | Orders the groups by a measure (`measure` is an index into `measures`, `direction` is `"asc"` or `"desc"`) instead of by their keys; sent as `orderBy`. |
 | `topN` | `number` | No | 1 to 100; keeps the first N groups of `orderBy` (which it requires). The chart asks for N + 1 to know whether more exist. |
 | `palette` | `"categorical" \| "sequential" \| "diverging"` | No | The palette a visual colours by. |
+| `target` | `number` | No | A KPI card's or gauge's goal. |
 
 A grain, `orderBy` and `"countDistinct"` need a server whose `<table>Aggregate`
 has them. The chart asks the server once per connection; against an older

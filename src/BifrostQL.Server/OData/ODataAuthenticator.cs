@@ -52,7 +52,16 @@ namespace BifrostQL.Server.OData
         private readonly IPasswordHasher<string> _passwordHasher;
         private readonly ODataBasicAuthRateLimiter _basicAttempts;
         private readonly bool _allowCleartextBasicAuth;
+        private readonly bool _basicFromApiTokens;
         private readonly ILogger? _logger;
+
+        /// <summary>
+        /// The API-token check (<c>ApiTokens</c> configuration). With
+        /// <see cref="ODataOptions.BasicFromApiTokens"/>, a Basic credential whose password carries the
+        /// token prefix is checked against the token table, the username being the token's person's
+        /// email; any other Basic credential goes to the credential store as before.
+        /// </summary>
+        internal BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator? ApiTokens { get; init; }
 
         /// <param name="options">Supplies the Basic attempt caps; null uses <see cref="ODataOptions"/> defaults.</param>
         public ODataAuthenticator(
@@ -83,6 +92,7 @@ namespace BifrostQL.Server.OData
                 options.MaxBasicAuthAttemptsPerSource, options.MaxBasicAuthAttemptsPerAccount,
                 options.BasicAuthAttemptWindow, clock);
             _allowCleartextBasicAuth = options.AllowCleartextBasicAuth;
+            _basicFromApiTokens = options.BasicFromApiTokens;
 
             // The middleware takes this authenticator as a constructor dependency, and the host
             // builds middleware when it builds the pipeline, so this warning fires at startup.
@@ -126,6 +136,27 @@ namespace BifrostQL.Server.OData
             HttpContext context, string authHeader, CancellationToken ct)
         {
             var (username, password) = DecodeBasic(authHeader);
+
+            // Basic `<email>:<token>`: the token is the credential, checked like a bearer token
+            // (digest lookup, revocation, expiry, the person still admitted), and the username must
+            // be its person's email. Throttled by the same limiter, before any lookup.
+            if (_basicFromApiTokens && ApiTokens is { } tokens && tokens.Settings.HasPrefix(password))
+            {
+                // A token of the wrong shape is refused before it can charge the username's attempt
+                // budget, so junk sent under someone's email cannot lock their BI refresh out.
+                if (!BifrostQL.Server.Auth.ApiTokens.ApiTokenSecret.IsWellFormed(password, tokens.Settings.Prefix))
+                    throw ODataProtocolException.Unauthorized("Invalid credentials.");
+                var tokenSource = ProtocolSourceKey.Of(context.Connection.RemoteIpAddress is { } tokenIp
+                    ? new System.Net.IPEndPoint(tokenIp, context.Connection.RemotePort)
+                    : null);
+                if (!_basicAttempts.TryAttempt(tokenSource, username, out var tokenAdmission))
+                    throw ODataProtocolException.TooManyAuthenticationAttempts();
+                var tokenPrincipal = await tokens.AuthenticateAsync(context.RequestServices, password, username, ct);
+                if (tokenPrincipal is null)
+                    throw ODataProtocolException.Unauthorized("Invalid credentials.");
+                _basicAttempts.RefundVerified(tokenAdmission);
+                return await ProjectIdentityAsync(context, tokenPrincipal, ct);
+            }
 
             // Basic auth is optional; without a store there is no identity source, so a Basic
             // request fails closed rather than degrading to anonymous.

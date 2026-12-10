@@ -111,6 +111,30 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
+        /// Asks the configured function whether it still accepts <paramref name="userId"/> /
+        /// <paramref name="email"/>, without a user context to merge into: the API-token handler
+        /// calls it to refuse (401) a token whose person the function no longer admits (archived,
+        /// unbound), before the request is projected. Returns <c>Declared = false</c> when no
+        /// endpoint names a function; otherwise the row, or null for no row. Faults throw as
+        /// <see cref="ApplyAsync"/>'s do. The function runs again in the projection: identity is
+        /// never cached (invariant 13).
+        /// </summary>
+        internal static async ValueTask<(bool Declared, IReadOnlyDictionary<string, object?>? Row)> ProbeAsync(
+            IServiceProvider services, string userId, string? email, CancellationToken cancellationToken)
+        {
+            var cache = services.GetService<PathCache<Inputs>>();
+            if (cache is null || cache.Count == 0)
+                return (false, null);
+            BifrostErrorSink.Attach(services.GetService<ILoggerFactory>()?.CreateLogger(nameof(BifrostErrorSink)));
+            var target = await FindDeclaringEndpointAsync(cache, services.GetService<UserContextFunctionDeclarations>());
+            if (target is null)
+                return (false, null);
+            var row = await UserContextFunction.InvokeAsync(
+                target.Value.Config, target.Value.ConnFactory, userId, email, cancellationToken);
+            return (true, row);
+        }
+
+        /// <summary>
         /// For the synchronous projection, which may not wait on a model load or a database call:
         /// true unless every registered endpoint is known not to declare the key, from registration
         /// (<see cref="UserContextFunctionDeclarations"/>) or from its loaded model. An undecided

@@ -121,6 +121,12 @@ namespace BifrostQL.Server
             if (!configured.Any(t => t is PolicyMutationTransformer))
                 combined.Add(new PolicyMutationTransformer());
 
+            // A read-only caller (user context read_only: a read-only API token, or a row the
+            // user-context-function marks) writes nothing, through any front door. A no-op for
+            // every other caller, so always safe to auto-register.
+            if (!configured.Any(t => t is BifrostQL.Core.Auth.ReadOnlyCallerMutationTransformer))
+                combined.Add(new BifrostQL.Core.Auth.ReadOnlyCallerMutationTransformer());
+
             if (!configured.Any(t => t is StateMachineMutationTransformer))
                 combined.Add(new StateMachineMutationTransformer());
 

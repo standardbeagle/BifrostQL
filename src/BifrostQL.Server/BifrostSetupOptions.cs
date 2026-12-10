@@ -49,6 +49,7 @@ namespace BifrostQL.Server
         private readonly BifrostProfileRegistry _profileRegistry = new();
         private S3.S3Options? _s3Options;
         private OData.ODataOptions? _odataOptions;
+        private IConfiguration? _rootConfig;
 
         /// <summary>
         /// Adds additional metadata sources that are merged in priority order on top of file-based metadata.
@@ -70,7 +71,28 @@ namespace BifrostQL.Server
                     .BindJwtSettings(config.GetSection("JwtSettings"))
                     .BindConnectionString(config.GetConnectionString("bifrost"), !string.IsNullOrWhiteSpace(_connectionString))
                     .BindProvider(config.GetValue<string>("BifrostQL:Provider"), !string.IsNullOrWhiteSpace(_provider))
-                    .BindProfiles(config.GetSection("BifrostQL:Profiles"));
+                    .BindProfiles(config.GetSection("BifrostQL:Profiles"))
+                    .BindRootSections(config);
+        }
+
+        /// <summary>
+        /// Binds the root configuration sections that turn on features without code: <c>ApiTokens</c>
+        /// (personal API tokens from a table), <c>OData</c> (the OData endpoint, mounted by
+        /// <c>UseBifrostQL</c>), <c>Connectors</c> (provider connections) and <c>Encryption</c>
+        /// (the field-encryption root key and data-key directory). Each section's parser
+        /// runs at registration, so a section that cannot be served stops startup.
+        /// <see cref="BindStandardConfig"/> calls it; a host binding sections one by one calls it with
+        /// its root configuration.
+        /// </summary>
+        public BifrostSetupOptions BindRootSections(IConfiguration config)
+        {
+            _rootConfig = config ?? throw new ArgumentNullException(nameof(config));
+            // Parsed now so a bad section fails at AddBifrostQL, not on the first request.
+            _ = Auth.ApiTokens.ApiTokenSettings.FromConfiguration(config);
+            if (_odataOptions is null && OData.ODataOptions.FromConfiguration(config) is { } odata)
+                _odataOptions = odata;
+            _ = Connectors.ConnectorSettings.FromConfiguration(config);
+            return this;
         }
 
         public BifrostSetupOptions BindConnectionString(string? connectionString, bool skip = false)
@@ -416,6 +438,28 @@ namespace BifrostQL.Server
             BifrostServiceRegistrar.RegisterGraphQlAndAuth(
                 services, isAuthEnabled, _jwtConfig, maxDepth, maxComplexity,
                 _bifrostConfig.GetSection("Logging"));
+
+            var apiTokens = Auth.ApiTokens.ApiTokenSettings.FromConfiguration(_rootConfig);
+            if (apiTokens is not null)
+            {
+                if (!isAuthEnabled)
+                    throw new InvalidOperationException(
+                        "ApiTokens is configured but BifrostQL:DisableAuth is true: tokens authenticate callers, so auth must be on.");
+                BifrostServiceRegistrar.RegisterApiTokenServices(services, apiTokens);
+            }
+            if (_odataOptions is { BasicFromApiTokens: true } && apiTokens is null)
+                throw new InvalidOperationException("OData:BasicFromApiTokens is true but no ApiTokens section is configured.");
+
+            BifrostServiceRegistrar.RegisterEncryptionFromConfiguration(services, _rootConfig);
+
+            var connectors = Connectors.ConnectorSettings.FromConfiguration(_rootConfig);
+            if (connectors is not null)
+            {
+                if (!isAuthEnabled)
+                    throw new InvalidOperationException(
+                        "Connectors is configured but BifrostQL:DisableAuth is true: connecting a provider needs a signed-in session.");
+                BifrostServiceRegistrar.RegisterConnectorServices(services, connectors);
+            }
         }
     }
 }

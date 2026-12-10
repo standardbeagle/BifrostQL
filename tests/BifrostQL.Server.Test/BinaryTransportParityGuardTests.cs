@@ -62,7 +62,7 @@ public sealed class BinaryTransportParityGuardTests
 
     /// <summary>Server folders and files that belong to other front doors, not to the GraphQL path.</summary>
     private static readonly string[] OtherFrontDoorFolders =
-        { "S3", "Feeds", "OData", "Grpc", "Pgwire", "Resp", "Ldap", "Prometheus", "SchemaReload", "obj", "bin" };
+        { "S3", "Feeds", "OData", "Grpc", "Pgwire", "Resp", "Ldap", "Prometheus", "SchemaReload", "Connectors", "obj", "bin" };
 
     private static readonly string[] OtherFrontDoorFiles =
     {
@@ -71,6 +71,8 @@ public sealed class BinaryTransportParityGuardTests
         // Mounts with their own wire contracts.
         "BifrostBlobMiddleware.cs", "BifrostSavedObjectsMiddleware.cs", "BifrostChatMiddleware.cs",
         "BifrostAppMetadataMiddleware.cs",
+        // The session-only endpoints (API-token mint, provider connect), never reached over the socket.
+        "SessionCaller.cs",
     };
 
     [Fact]

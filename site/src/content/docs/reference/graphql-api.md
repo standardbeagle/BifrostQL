@@ -403,6 +403,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `SCHEMA_ERROR` | Set by `BifrostExecutionError.SchemaError`: the schema could not be loaded or read. |
 | `SCHEMA_RELOADED` | The `BifrostExecutionError.ErrorCode` of the `The schema was reloaded while this request ran; send the request again.` refusal. Every front door answers it as retryable rather than as an internal error: OData 503 with `Retry-After`, pgwire SQLSTATE 40001, RESP `-TRYAGAIN`, LDAP busy, gRPC UNAVAILABLE, MCP `schema_reloaded`. |
 | `STATEMENT_TIMEOUT` | A statement the database cancelled at its own time limit (`BifrostExecutionError.IsStatementTimeout`). The GraphQL HTTP middleware throws such a request to the host as `Resolvers.BifrostStatementTimeoutException`; every other front door answers with this code, which the caller may retry. |
+| `TOKEN_READ_ONLY` | A read-only caller (a read-only API token, or a user-context row with `read_only` true) sent a mutation, `_batch` or file upload; queries are answered. |
 | `VALIDATION_FAILED` | A database error whose code the model lists in `:root { db-error-passthrough: … }`, such as a trigger's `RAISE EXCEPTION` (`P0001`): the message is the one the SQL wrote, verbatim, and `extensions.constraint` carries the name given with `RAISE ... USING CONSTRAINT` when there is one. |
 <!-- generated:end error-codes -->
 

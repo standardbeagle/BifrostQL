@@ -80,6 +80,25 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
 | `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |
 | `Cdc:Postmark:MessageStream` | string | Postmark default | Message stream used when the row's payload names none |
+| `ApiTokens:Table` | string | none | Turns on personal API tokens looked up in this table; requires auth on. See [API tokens from a table](/BifrostQL/guides/authentication/#api-tokens-from-a-table) |
+| `ApiTokens:Prefix` | string | *required in the section* | Prefix every token starts with (3 to 32 letters, digits or `_`, starting with a letter) |
+| `ApiTokens:People:Table`, `ApiTokens:People:Key` | string | the target of `person_id`'s foreign key | People table and key column, when `person_id` has no foreign key |
+| `ApiTokens:People:SubjectColumn` | string | `auth_subject` | The person's stored sign-in subject |
+| `ApiTokens:People:EmailColumn` | string | `email` | The person's email |
+| `ApiTokens:PersonContextKey` | string | `person_id` | User-context key the `user-context-function` returns the person's id under |
+| `ApiTokens:Path` | string | `/auth/api-tokens` | The mint endpoint (`POST`, signed-in session only) |
+| `ApiTokens:Endpoint` | string | the single endpoint | GraphQL endpoint whose database holds the table |
+| `OData:Enabled` | bool | `false` | Mount the OData endpoint from configuration (`UseBifrostQL` mounts it). Every other `OData:*` key binds to the `ODataOptions` property of the same name. See [Enabling the endpoint by configuration](/BifrostQL/guides/odata/#enabling-the-endpoint-by-configuration) |
+| `OData:BasicFromApiTokens` | bool | `false` | Accept Basic `<email>:<API token>` on OData; needs an `ApiTokens` section |
+| `Connectors:ConnectionsTable` | string | `Cdc:Http:ConnectionsTable` | Turns on the provider connect endpoints for this table; requires auth on. See [Provider Connections](/BifrostQL/guides/provider-connections/) |
+| `Connectors:PublicBaseUrl` | string | *required with an OAuth provider* | Public origin the OAuth redirect URI is built on |
+| `Connectors:PathPrefix` | string | `/connect` | Where the connect endpoints are mounted |
+| `Connectors:ConnectRequires` | string | none | Grant an account connection needs; with none, no account connection can be made |
+| `Connectors:PersonContextKey` | string | `person_id` | User-context key holding the caller's person id (person connections) |
+| `Connectors:OnConnectedFunction` | string | none | `schema.function(connection_id)` called after a connect |
+| `Connectors:Providers:<name>` | object | none | A provider: `OAuth` (`AuthorizeUrl`, `TokenUrl`, `ClientId`, `ClientSecret`, `Scopes`, `RevokeUrl`, `Pkce`, `ClientAuth`, `Extra`, `AccountIdField`, `AccountNameField`, `AccountIdParam`, `AccountIdFrom`), `Credentials`, `Scope`, `ConnectRequires`, `OnConnectedFunction` |
+| `Encryption:RootKey` | string | none | Base64 32-byte root key that wraps field-encryption data keys, for a host configured without code. Keep it in a secret store. Needs `KeyDirectory`. See [Encryption keys](/BifrostQL/guides/provider-connections/#encryption-keys) |
+| `Encryption:KeyDirectory` | string | none | Directory the wrapped data keys are kept in (`FileDataEncryptionKeyStore`) |
 
 ### Environment variables
 

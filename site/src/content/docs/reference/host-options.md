@@ -640,7 +640,7 @@ Namespace `BifrostQL.Server`. Passed to `AddBifrostQL(Action<BifrostSetupOptions
 | `AddModuleApi<T>` | generic `T : IModuleApi, new()` | Registers a stateless custom module API surface (`new()`-activated). |
 | `AddOperation<T>` | generic `T : IBifrostOperation, new()` | Registers a server operation exposed when listed in `:root { operations: ... }`. |
 | `AddProtocolAdapter<T>` | generic `T : IProtocolAdapter` | Registers a protocol adapter from DI and wraps it in a hosted service. |
-| `AddChatConnector<T>` | generic `T : IChatConnector` | Registers an additional chat connector alongside the built-in explore, media, and plan connectors. |
+| `AddChatConnector<T>` | generic `T : IChatConnector` | Registers an additional chat connector alongside the built-in explore, aggregate, media, plan, and view connectors. |
 | `AddS3Endpoint` | `Action<S3Options>? configure = null` | Enables the opt-in S3 endpoint (`Enabled = true`) and configures `S3Options`. Pair with `IS3AccessKeyStore` and `UseBifrostS3()`. |
 | `AddODataEndpoint` | `Action<ODataOptions>? configure = null` | Enables the opt-in OData v4 endpoint (`Enabled = true`) and configures `ODataOptions`. Pair with `UseBifrostOData()`. |
 | `ResetSchema` | `IServiceProvider services` | Clears the cached `PathCache<Inputs>` so the next request reloads the schema. |

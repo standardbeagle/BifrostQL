@@ -112,7 +112,7 @@ namespace BifrostQL.Server.Test
 
             events[1].Name.Should().Be("view");
             events[1].Data.TryGetProperty("preview", out _).Should().BeFalse();
-            events[1].Data.GetProperty("spec").GetProperty("table").GetString().Should().Be("OrderLine");
+            events[1].Data.GetProperty("spec").GetProperty("table").GetString().Should().Be("order_line");
         }
 
         [Fact]

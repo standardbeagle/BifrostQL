@@ -39,6 +39,18 @@ namespace BifrostQL.Core.Resolvers
         public ValueTask<IReadOnlyDictionary<string, object?>> ResolvePivotAsync(IBifrostFieldContext context, IDbTable table, PivotRequest request);
 
         /// <summary>
+        /// The pivot of <see cref="ResolvePivotAsync"/> for a programmatic caller with no GraphQL
+        /// field (the seam behind <see cref="IQueryIntentExecutor.ExecutePivotAsync"/>): the same
+        /// request build, transformer pass, cardinality guard, row window and crypto projection,
+        /// run under <paramref name="userContext"/> on <paramref name="connFactory"/>.
+        /// <paramref name="services"/> supplies the read chain's guards and key manager, as a
+        /// request's services do on the GraphQL path.
+        /// </summary>
+        public ValueTask<IReadOnlyDictionary<string, object?>> ResolvePivotIntentAsync(
+            IDbTable table, PivotRequest request, IDictionary<string, object?> userContext,
+            IDbConnFactory connFactory, IServiceProvider? services, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Executes a pre-built trail read query (the generated <c>&lt;table&gt;History</c>
         /// field) against <paramref name="trackedTable"/>'s resolved history target.
         /// The entity discriminator (<c>entity = schema.table</c>) and, for a
@@ -513,11 +525,38 @@ namespace BifrostQL.Core.Resolvers
             return changed ? System.Text.Json.JsonSerializer.Serialize(projected) : cell;
         }
 
-        public async ValueTask<IReadOnlyDictionary<string, object?>> ResolvePivotAsync(
+        public ValueTask<IReadOnlyDictionary<string, object?>> ResolvePivotAsync(
             IBifrostFieldContext context, IDbTable table, PivotRequest request)
         {
             var bifrost = new BifrostContextAdapter(context);
-            var connFactory = bifrost.ConnFactory;
+            // Per-call overlay (sibling root fields resolve in parallel; the shared UserContext
+            // is not thread-safe), carrying the field's arguments for module APIs.
+            var scopedContext = UserContexts.Copy(context.UserContext);
+            ModuleApiRegistry.CaptureQueryArguments(context, table, scopedContext);
+            return ResolvePivotCoreAsync(
+                table, request, scopedContext, bifrost.ConnFactory, context.RequestServices, context.CancellationToken);
+        }
+
+        public ValueTask<IReadOnlyDictionary<string, object?>> ResolvePivotIntentAsync(
+            IDbTable table, PivotRequest request, IDictionary<string, object?> userContext,
+            IDbConnFactory connFactory, IServiceProvider? services, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(table);
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(userContext);
+            ArgumentNullException.ThrowIfNull(connFactory);
+            return ResolvePivotCoreAsync(
+                table, request, UserContexts.Copy(userContext), connFactory, services, cancellationToken);
+        }
+
+        /// <summary>
+        /// The one pivot execution behind the GraphQL field and the intent seam.
+        /// <paramref name="scopedContext"/> is the caller's per-call copy of the user context.
+        /// </summary>
+        private async ValueTask<IReadOnlyDictionary<string, object?>> ResolvePivotCoreAsync(
+            IDbTable table, PivotRequest request, IDictionary<string, object?> scopedContext,
+            IDbConnFactory connFactory, IServiceProvider? services, CancellationToken cancellationToken)
+        {
             var dialect = connFactory.Dialect;
 
             // Validate shape (column existence, pivot-not-in-rowKeys) before any SQL,
@@ -537,9 +576,8 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError(ex.Message);
             }
 
-            // Fail-closed transformer pass into a per-call overlay (sibling root fields
-            // resolve in parallel; the shared UserContext is not thread-safe). The
-            // referenced columns ride along on the query so the guards assert them.
+            // Fail-closed transformer pass into the per-call overlay. The referenced
+            // columns ride along on the query so the guards assert them.
             //
             // EVERY referenced column is predicate-positioned, not read-positioned: the
             // row keys are the GROUP BY, the value column is the aggregate argument, and
@@ -549,9 +587,6 @@ namespace BifrostQL.Core.Resolvers
             // and `_agg` all reject — and the discovery query then returned the distinct
             // CIPHERTEXT set with per-value row counts. PredicateColumns puts them in the
             // same position as the <table>Aggregate surface's group/value columns.
-            var scopedContext = UserContexts.Copy(context.UserContext);
-            ModuleApiRegistry.CaptureQueryArguments(context, table, scopedContext);
-
             var query = new GqlObjectQuery
             {
                 DbTable = table,
@@ -561,7 +596,7 @@ namespace BifrostQL.Core.Resolvers
                 Filter = request.Filter,
                 PredicateColumns = request.ReferencedColumns.ToList(),
             };
-            await _transformerService.PrepareAsync(_dbModel, context.CancellationToken);
+            await _transformerService.PrepareAsync(_dbModel, cancellationToken);
             _transformerService.ApplyTransformers(query, _dbModel, scopedContext);
             ApplyEnumFilterRewrite(query);
 
@@ -593,7 +628,7 @@ namespace BifrostQL.Core.Resolvers
             // +1 keeps the over-limit case distinguishable so the guard still fires.
             var distinctSql = PivotSqlGenerator.GenerateDistinctValuesSql(
                 dialect, config.PivotColumn, tableRef, filter, limit: request.MaxPivotColumns + 1);
-            var (_, distinctRows) = await ExecuteRawAsync(connFactory, distinctSql, context.CancellationToken);
+            var (_, distinctRows) = await ExecuteRawAsync(connFactory, distinctSql, cancellationToken);
             if (distinctRows.Count > request.MaxPivotColumns)
                 throw new BifrostExecutionError(
                     $"Pivot column '{request.PivotColumnGraphQlName}' has {distinctRows.Count} distinct values in scope, " +
@@ -632,16 +667,17 @@ namespace BifrostQL.Core.Resolvers
             // (2) Cross-tabulate with those values under the same scope filter. The
             // cross-tab is a GROUP BY over the row keys, so `rowKeys: [id]` is one output
             // row per table row: it obeys the same max-query-rows ceiling as a row read
-            // (the pivot takes no limit argument, so the window is the ceiling itself),
-            // ordered by the row keys so the window is deterministic. The window is a
-            // RowProbeWindow, as on every capped surface: the fetch stays within the ceiling
-            // (one row of it is the truncation sentinel), and a page past the ceiling is
-            // dropped and reported as `truncated`.
-            var window = RowProbeWindow.For(_dbModel, -1);
+            // (the GraphQL field takes no limit argument, so its window is the ceiling itself;
+            // an intent caller may ask for fewer rows, never more), ordered by the row keys
+            // so the window is deterministic. The window is a RowProbeWindow, as on every
+            // capped surface: the fetch stays within the ceiling (one row of it is the
+            // truncation sentinel), and a page past the ceiling is dropped and reported as
+            // `truncated`.
+            var window = RowProbeWindow.For(_dbModel, request.Limit ?? -1);
             var rowKeyOrder = config.GroupByColumns.Select(dialect.EscapeIdentifier).ToList();
             var pivotSql = PivotSqlGenerator.GeneratePivot(dialect, config, tableRef, pivotValues, filter)
                 .Append(dialect.Pagination(rowKeyOrder, offset: null, limit: window.Fetch));
-            var (pivotIndex, pivotRows) = await ExecuteRawAsync(connFactory, pivotSql, context.CancellationToken);
+            var (pivotIndex, pivotRows) = await ExecuteRawAsync(connFactory, pivotSql, cancellationToken);
             var truncated = window.HasMore(pivotRows.Count);
             if (truncated)
                 pivotRows.RemoveAt(pivotRows.Count - 1);
@@ -656,7 +692,7 @@ namespace BifrostQL.Core.Resolvers
             // so rewriting them would misreport which value each column counts — the
             // filter guard is what keeps ciphertext out of that position.
             var readChain = await TableReadChain.ForAsync(
-                context.RequestServices, _dbModel, table, scopedContext, ReadProjection.Client);
+                services, _dbModel, table, scopedContext, ReadProjection.Client, cancellationToken: cancellationToken);
 
             return BuildPivotPayload(config, request, labels, pivotIndex, pivotRows, truncated, readChain);
         }

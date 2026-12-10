@@ -115,7 +115,7 @@ connector type:
 
 | Connector | Tool name(s) |
 |-----------|--------------|
-| `explore` | `explore_<table>` and `aggregate_<table>` |
+| `explore` | `explore_<table>` and `aggregate_<table>`; and, once per model when any table is `explore`, the [view tools](#the-view-tools) `show_grid`, `show_chart`, `show_pivot`, `build_dashboard` and `pin_to_dashboard` |
 | `media` | `media_<table>` |
 | `plan` | `plan_insert_<table>`, `plan_update_<table>`, `plan_delete_<table>` — one tool per allowed operation; the model receives no tool for any unlisted operation |
 
@@ -336,6 +336,87 @@ it is fetched as the sentinel, and a full window reports `truncated: true`, so a
 partial answer never reads as the complete one. A result larger than
 `ExplorePayloadCharCap` drops groups from the end and reports that the same way.
 
+### The view tools
+
+When a model has at least one `explore` table, the model also gets five tools
+that show the user a live view in the chat. They belong to the model, not to a
+table: each takes a `table` argument whose enum is the `explore` tables, and
+each tool description lists those tables with their visible columns (never a
+`visibility: hidden` one) and which of them are numeric or dates.
+
+| Tool | Input | The user sees |
+|------|-------|---------------|
+| `show_grid` | `table`, `columns?`, `filters?`, `sort?` (`{ column, direction }`), `title?` | A paged, sortable grid, 25 rows a page |
+| `show_chart` | `table`, `chartType`, `dimension?` (`{ column, grain? }`), `series?`, `measures` (as `aggregate_<table>`), `orderBy?` (`{ measure: <index>, direction }`), `topN?` (1 to 100, needs `orderBy`), `filters?`, `title?` | A chart of one aggregate. `chartType` is one of `bar`, `bar-stacked`, `bar-100`, `line`, `area`, `area-stacked`, `combo`, `pie`, `sankey`, `treemap`, `scatter`, `funnel`, `waterfall`, `kpi`, `gauge`; `series` is for the stacked types and `sankey`; `kpi` and `gauge` need no `dimension` |
+| `show_pivot` | `table`, `rowKeys`, `pivotColumn`, `valueColumn`, `aggregate?` (`count`, `sum` (default), `avg`, `min`, `max`), `filters?`, `title?` | A cross-tab, as the `<table>Pivot` field returns it |
+| `build_dashboard` | `title`, `tiles`: 1 to 8 of `{ kind: "chart" \| "table", args, w?, h? }`, where `args` is the `show_chart` or `show_grid` input and `w`, `h` are 1 to 12 grid units (default 6 × 4) | A dashboard; tiles flow left to right on a 12-column grid |
+| `pin_to_dashboard` | `viewId`, `dashboard`, `title?` | A card offering to pin that view to the named dashboard |
+
+Each `show_*` and `build_dashboard` call streams a [`view` event](/BifrostQL/guides/llm-chat/#post-pathconversationsidmessages).
+Its spec holds GraphQL names and the model's `filters` as GraphQL filter JSON,
+never SQL, GraphQL text or the rows. A filtered spec also names the variable
+type to declare it with:
+
+```json
+{
+  "kind": "bifrost.chart", "version": 2,
+  "source": { "kind": "table", "table": "order_line",
+              "filter": { "order_date": { "_between": ["2025-04-01", "2025-06-30"] } },
+              "filterType": "TableFilterorder_lineInput" },
+  "dimension": { "column": "product_id" },
+  "measures": [{ "op": "sum", "column": "line_total" }],
+  "orderBy": { "measure": 0, "direction": "desc" }, "topN": 10, "chartType": "bar"
+}
+```
+
+The client builds its query from the spec and sends the filter as a variable:
+
+```graphql
+query ($filter: TableFilterorder_lineInput) {
+  order_lineAggregate(filter: $filter, groupBy: [product_id],
+                     orderBy: [{ measure: sum, column: line_total, direction: desc }], limit: 11) {
+    product_id
+    _sum { line_total }
+  }
+}
+```
+
+That request runs under the user's own identity and profile, through the same
+transformers as any GraphQL read, and returns the groups the model was told
+about.
+
+What the model reads is a summary the server computed once, through the intent
+executor under the caller's auth context, so tenant isolation, soft-delete,
+policy and a [pinned profile](/BifrostQL/guides/llm-chat/#pin-a-profile) apply:
+
+- `show_grid`: the first 20 rows (`{ rows, table, returnedCount, truncated, viewId }`).
+- `show_chart`: the `aggregate_<table>` payload for the chart's groups, from the
+  same compiler: at most 100 groups, or `topN`.
+- `show_pivot`: the first 20 rows of the matrix with its `columns`.
+- `build_dashboard`: each tile's summary, sharing `ExplorePayloadCharCap`.
+
+Each read carries its cap in the query, one row or group past it as the
+sentinel, and reports `truncated: true` when there are more. The view's
+optional `preview` holds the same first rows (at most 20) for a client that
+cannot query.
+
+`pin_to_dashboard` writes nothing and reads nothing. It returns
+`{ "proposed": true, ... }` to the model and streams a `pin-proposal` event; the
+client saves the pin, through its own saved-objects store, when the user clicks.
+
+Refusals reach the model, naming only what the tools offer:
+
+```text
+Unknown table 'secrets'. Tables: customer, order_line, sales_order.
+Unknown column 'unit_cost' in 'columns' on order_line. Valid columns: id, product_id, line_total, order_date.
+Unknown chart type 'radar'. Chart types: bar, bar-stacked, bar-100, line, area, area-stacked, combo, pie, sankey, treemap, scatter, funnel, waterfall, kpi, gauge.
+Column 'sku' (TEXT) is not numeric, so 'sum' cannot aggregate it. Numeric columns on 'order_line': id, product_id, line_total.
+A dashboard holds at most 8 tiles; this one has 9. Drop or combine tiles.
+```
+
+Any other failure (a database error, a tenant refusal) reaches the model as
+`Tool 'show_chart' failed: <exception type>.`, as for every connector.
+
 ## Result caps
 
 Tool results are fed back to the model verbatim, so every read is bounded.
@@ -503,8 +584,9 @@ public sealed class WeatherChatConnector : IChatConnector
         _reads = reads;
     }
 
-    // Built-ins use 100 (ExploreChatConnector), 110 (MediaChatConnector), and
-    // 120 (PlanChatConnector). Pick >120 to run after built-ins, or <100 to run ahead.
+    // Built-ins use 100 (ExploreChatConnector), 105 (AggregateChatConnector),
+    // 110 (MediaChatConnector), 120 (PlanChatConnector) and 130 (ViewChatConnector).
+    // Pick >130 to run after built-ins, or <100 to run ahead.
     public int Priority => 200;
 
     public IReadOnlyList<ChatToolDefinition> GetToolDefinitions(

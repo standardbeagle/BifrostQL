@@ -71,6 +71,27 @@ public sealed class QueryIntentResult
 }
 
 /// <summary>
+/// A pivot (cross-tab) read for a programmatic caller: the request
+/// <see cref="PivotRequest.Create"/> builds from columns of <see cref="Table"/>, which must
+/// come from the model <see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?}?)"/>
+/// returned for the same endpoint and user context, as for a <see cref="QueryIntent"/>.
+/// </summary>
+public sealed class PivotIntent
+{
+    /// <summary>The table to pivot, from the model the intent executes against.</summary>
+    public required IDbTable Table { get; init; }
+
+    /// <summary>The pivot: row keys, pivot and value columns, aggregate, filter and row limit.</summary>
+    public required PivotRequest Request { get; init; }
+
+    /// <inheritdoc cref="QueryIntent.UserContext"/>
+    public IDictionary<string, object?> UserContext { get; init; } = new Dictionary<string, object?>();
+
+    /// <inheritdoc cref="QueryIntent.Endpoint"/>
+    public string? Endpoint { get; init; }
+}
+
+/// <summary>
 /// Read-only execution entry point for protocol adapters. Implementations MUST
 /// route execution through <see cref="ISqlExecutionManager.ExecuteIntentAsync"/>
 /// so the security transformer pipeline (tenant isolation, soft-delete, policy
@@ -108,6 +129,16 @@ public interface IQueryIntentExecutor
     /// rather than run under the replaced model's rules; build the query again and resend it.
     /// </summary>
     Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Executes a pivot intent through <see cref="ISqlExecutionManager.ResolvePivotIntentAsync"/>:
+    /// the GraphQL <c>&lt;table&gt;Pivot</c> field's execution, with the same model resolution,
+    /// stale-model and hidden-column refusals as <see cref="ExecuteAsync"/>. Returns the
+    /// <c>{ pivotColumn, rowKeys, columns, rows, truncated }</c> payload. Implementations that
+    /// predate the pivot seam throw <see cref="NotSupportedException"/>.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, object?>> ExecutePivotAsync(PivotIntent intent, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not execute pivot intents.");
 }
 
 /// <summary>
@@ -181,62 +212,11 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
     {
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
-        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
-        // The stamped profile's model, as the GraphQL path resolves it: its metadata (hidden
-        // tables, policy, tenant and soft-delete keys) is the metadata the transformers read.
-        var (model, resolvedSchema) = IntentEndpointResolver.ResolveModel(
-            inputs, intent.UserContext, intent.Endpoint, nameof(QueryIntentExecutor));
-        var schema = resolvedSchema ?? IntentEndpointResolver.GetRequired<ISchema>(inputs, "dbSchema", intent.Endpoint);
-        var connFactory = IntentEndpointResolver.GetRequired<IDbConnFactory>(inputs, "connFactory", intent.Endpoint);
-
         var query = intent.Query;
         if (query.DbTable is null)
             throw new BifrostExecutionError("Query intent has no table: GqlObjectQuery.DbTable must be set.");
-
-        // Fail fast when the intent's table is not part of the resolved endpoint's
-        // model (wrong endpoint, or a stale model after a schema reset). Positive
-        // resolve with no fallback — and no caller-supplied name in the error text
-        // (finding M31).
-        IDbTable? liveTable;
-        var tableFound = intent.HiddenTableAccess is null
-            ? model.TryGetTableFromDbName(query.DbTable.TableSchema, query.DbTable.DbName, out liveTable)
-            : HiddenTableAccess.TryResolve(
-                model, $"{query.DbTable.TableSchema}.{query.DbTable.DbName}", intent.HiddenTableAccess, out liveTable);
-        if (!tableFound)
-            throw BifrostErrorSink.LookupMiss(
-                "The query intent's table is not part of the endpoint's model.",
-                $"Query intent table miss: '{query.DbTable.DbName}' on endpoint '{intent.Endpoint}'.",
-                nameof(QueryIntentExecutor));
-
-        // One request, one model. The query was built against the model GetModelAsync returned;
-        // a schema reload between that call and this one swapped in a new model, whose tables are
-        // new instances carrying the reloaded metadata. Running the old table under the new model
-        // would apply the OLD table's policy, tenant and soft-delete metadata (the transformers
-        // read query.DbTable) to a request served after a tightening reload, so the stale query is
-        // refused and the caller builds it again against the current model.
-        if (!ReferenceEquals(liveTable, query.DbTable))
-        {
-            // A query built against the endpoint's base model while the intent carries a profile
-            // with a model of its own is a caller bug (GetModelAsync without the user context), not
-            // a reload: resending cannot fix it, so it is a server fault rather than the retryable
-            // refusal. Either way the query never runs under the base model's metadata.
-            var baseModel = IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", intent.Endpoint);
-            if (!ReferenceEquals(model, baseModel)
-                && baseModel.TryGetTableFromDbName(query.DbTable.TableSchema, query.DbTable.DbName, out var baseTable)
-                && ReferenceEquals(baseTable, query.DbTable))
-                throw BifrostErrorSink.ServerFault(
-                    IntentEndpointResolver.ProfileUnavailableMessage,
-                    $"Query intent for '{query.DbTable.TableSchema}.{query.DbTable.DbName}' on endpoint " +
-                    $"'{intent.Endpoint}' was built against the base model, and the intent carries a profile " +
-                    "with a model of its own: resolve the model with GetModelAsync(endpoint, userContext).",
-                    nameof(QueryIntentExecutor));
-            throw BifrostErrorSink.Sanitized(
-                StaleModelMessage,
-                $"Query intent for '{query.DbTable.TableSchema}.{query.DbTable.DbName}' on endpoint " +
-                $"'{intent.Endpoint}' was built against a model the endpoint no longer serves (schema reload or reset).",
-                nameof(QueryIntentExecutor),
-                StaleModelCode);
-        }
+        var (model, schema, connFactory) = await ResolveTargetAsync(
+            intent.Endpoint, intent.UserContext, query.DbTable, intent.HiddenTableAccess);
 
         // A `visibility: hidden` column is not part of any published shape (GraphQL types, _dbSchema,
         // SchemaReadVisibility), so a query that names one was not built from what the caller can
@@ -259,6 +239,98 @@ public sealed class QueryIntentExecutor : IQueryIntentExecutor
         // resolve encrypted columns per the caller's roles — same policy as GraphQL
         // reads. Absent, encrypted values redact; ciphertext never leaves the seam.
         return await manager.ExecuteIntentAsync(query, intent.UserContext, connFactory, cancellationToken, _keyManager.Value);
+    }
+
+    public async Task<IReadOnlyDictionary<string, object?>> ExecutePivotAsync(
+        PivotIntent intent, CancellationToken cancellationToken = default)
+    {
+        if (intent is null) throw new ArgumentNullException(nameof(intent));
+        if (intent.Table is null || intent.Request is null)
+            throw new BifrostExecutionError("Pivot intent has no table or request.");
+
+        var (model, schema, connFactory) = await ResolveTargetAsync(
+            intent.Endpoint, intent.UserContext, intent.Table, hiddenTableAccess: null);
+
+        // The pivot's columns in the positions its execution puts them (filter, predicate),
+        // checked by the same walker as a query intent: a hidden column is refused at the seam.
+        RefuseHiddenColumns(new GqlObjectQuery
+        {
+            DbTable = intent.Table,
+            TableName = intent.Table.DbName,
+            SchemaName = intent.Table.TableSchema,
+            GraphQlName = intent.Table.GraphQlName,
+            Filter = intent.Request.Filter,
+            PredicateColumns = intent.Request.ReferencedColumns.ToList(),
+        }, intent.Endpoint);
+
+        var transformers = _transformerService.ForProfile(
+            BifrostProfile.FromUserContext(intent.UserContext) ?? BifrostProfile.SystemDefault);
+        var manager = new SqlExecutionManager(model, schema, transformers, _observers, _engineMetrics.Value);
+        return await manager.ResolvePivotIntentAsync(
+            intent.Table, intent.Request, intent.UserContext, connFactory, _services, cancellationToken);
+    }
+
+    /// <summary>
+    /// The endpoint, model, schema and connection an intent on <paramref name="dbTable"/> runs
+    /// against, with the table-miss and stale-model refusals every intent kind shares.
+    /// </summary>
+    private async Task<(IDbModel Model, ISchema Schema, IDbConnFactory ConnFactory)> ResolveTargetAsync(
+        string? endpoint, IDictionary<string, object?> userContext, IDbTable dbTable, HiddenTableAccess? hiddenTableAccess)
+    {
+        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, endpoint);
+        // The stamped profile's model, as the GraphQL path resolves it: its metadata (hidden
+        // tables, policy, tenant and soft-delete keys) is the metadata the transformers read.
+        var (model, resolvedSchema) = IntentEndpointResolver.ResolveModel(
+            inputs, userContext, endpoint, nameof(QueryIntentExecutor));
+        var schema = resolvedSchema ?? IntentEndpointResolver.GetRequired<ISchema>(inputs, "dbSchema", endpoint);
+        var connFactory = IntentEndpointResolver.GetRequired<IDbConnFactory>(inputs, "connFactory", endpoint);
+
+        // Fail fast when the intent's table is not part of the resolved endpoint's
+        // model (wrong endpoint, or a stale model after a schema reset). Positive
+        // resolve with no fallback — and no caller-supplied name in the error text
+        // (finding M31).
+        IDbTable? liveTable;
+        var tableFound = hiddenTableAccess is null
+            ? model.TryGetTableFromDbName(dbTable.TableSchema, dbTable.DbName, out liveTable)
+            : HiddenTableAccess.TryResolve(
+                model, $"{dbTable.TableSchema}.{dbTable.DbName}", hiddenTableAccess, out liveTable);
+        if (!tableFound)
+            throw BifrostErrorSink.LookupMiss(
+                "The query intent's table is not part of the endpoint's model.",
+                $"Query intent table miss: '{dbTable.DbName}' on endpoint '{endpoint}'.",
+                nameof(QueryIntentExecutor));
+
+        // One request, one model. The query was built against the model GetModelAsync returned;
+        // a schema reload between that call and this one swapped in a new model, whose tables are
+        // new instances carrying the reloaded metadata. Running the old table under the new model
+        // would apply the OLD table's policy, tenant and soft-delete metadata (the transformers
+        // read dbTable) to a request served after a tightening reload, so the stale query is
+        // refused and the caller builds it again against the current model.
+        if (!ReferenceEquals(liveTable, dbTable))
+        {
+            // A query built against the endpoint's base model while the intent carries a profile
+            // with a model of its own is a caller bug (GetModelAsync without the user context), not
+            // a reload: resending cannot fix it, so it is a server fault rather than the retryable
+            // refusal. Either way the query never runs under the base model's metadata.
+            var baseModel = IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", endpoint);
+            if (!ReferenceEquals(model, baseModel)
+                && baseModel.TryGetTableFromDbName(dbTable.TableSchema, dbTable.DbName, out var baseTable)
+                && ReferenceEquals(baseTable, dbTable))
+                throw BifrostErrorSink.ServerFault(
+                    IntentEndpointResolver.ProfileUnavailableMessage,
+                    $"Query intent for '{dbTable.TableSchema}.{dbTable.DbName}' on endpoint " +
+                    $"'{endpoint}' was built against the base model, and the intent carries a profile " +
+                    "with a model of its own: resolve the model with GetModelAsync(endpoint, userContext).",
+                    nameof(QueryIntentExecutor));
+            throw BifrostErrorSink.Sanitized(
+                StaleModelMessage,
+                $"Query intent for '{dbTable.TableSchema}.{dbTable.DbName}' on endpoint " +
+                $"'{endpoint}' was built against a model the endpoint no longer serves (schema reload or reset).",
+                nameof(QueryIntentExecutor),
+                StaleModelCode);
+        }
+
+        return (model, schema, connFactory);
     }
 
     // Every node of the caller's tree (nested links and joins included), through the column

@@ -59,6 +59,9 @@
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="BifrostQL.Core.Test" />
+		<!-- ChatErrorSanitizationTests drive the real Anthropic tool loop through the chat
+		     middleware, faking only the SDK's IMessageService (the internal test seam). -->
+		<InternalsVisibleTo Include="BifrostQL.Server.Test" />
 		<!-- Server wires the CDC NATS sink, whose INatsPublisher seam + sink ctor
 		     are internal (broker-free testability) — the DI factory in
 		     BifrostServiceRegistrar constructs them. -->

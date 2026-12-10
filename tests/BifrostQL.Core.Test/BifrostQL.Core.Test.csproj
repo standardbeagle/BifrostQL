@@ -61,4 +61,11 @@
 		<Using Include="BifrostQL.Aws" />
 	</ItemGroup>
 
+	<!-- The chat view specs the view tools must produce; the server's SSE tests and @bifrostql/react read the same files. -->
+	<ItemGroup>
+		<None Include="..\Shared\chat-view-spec\*.json"
+		      Link="Fixtures\chat-view-spec\%(Filename)%(Extension)"
+		      CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
 </Project>

@@ -8,9 +8,9 @@
     "version": 2,
     "source": {
       "kind": "table",
-      "table": "OrderLine",
+      "table": "order_line",
       "filter": { "order_date": { "_between": ["2025-04-01", "2025-06-30"] } },
-      "filterType": "OrderLine_filter"
+      "filterType": "TableFilterorder_lineInput"
     },
     "dimension": { "column": "product_id" },
     "measures": [{ "op": "sum", "column": "line_total" }],

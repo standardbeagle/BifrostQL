@@ -4,10 +4,10 @@
   "kind": "grid",
   "title": "Order lines for product 7",
   "spec": {
-    "table": "OrderLine",
+    "table": "order_line",
     "columns": ["id", "order_date", "product_id", "line_total"],
     "filter": { "product_id": { "_eq": 7 } },
-    "filterType": "OrderLine_filter",
+    "filterType": "TableFilterorder_lineInput",
     "sort": ["order_date_desc"],
     "pageSize": 25
   }

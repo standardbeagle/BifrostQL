@@ -9,10 +9,11 @@
       {
         "id": "t1",
         "kind": "chart",
+        "title": "Sum of total by region",
         "spec": {
           "kind": "bifrost.chart",
           "version": 2,
-          "source": { "kind": "table", "table": "SalesOrder" },
+          "source": { "kind": "table", "table": "sales_order" },
           "dimension": { "column": "region" },
           "measures": [{ "op": "sum", "column": "total" }],
           "chartType": "bar"
@@ -22,7 +23,8 @@
       {
         "id": "t2",
         "kind": "table",
-        "spec": { "table": "Customer", "columns": ["id", "name"], "pageSize": 10 },
+        "title": "customer",
+        "spec": { "table": "customer", "columns": ["id", "name"], "pageSize": 25 },
         "layout": { "x": 6, "y": 0, "w": 6, "h": 4 }
       }
     ]

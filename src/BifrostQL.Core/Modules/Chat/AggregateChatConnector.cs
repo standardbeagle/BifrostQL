@@ -253,7 +253,7 @@ namespace BifrostQL.Core.Modules.Chat
         /// keeps. Anything else resolves like a column that does not exist, and the refusal lists
         /// only these, so it discloses nothing the tool did not already advertise to this caller.
         /// </summary>
-        private static AggregateIntentSurface Surface(
+        internal static AggregateIntentSurface Surface(
             IDbModel model, IDbTable table, IDictionary<string, object?> authContext)
         {
             var projected = SchemaReadVisibility.ProjectTable(table, authContext);
@@ -280,7 +280,7 @@ namespace BifrostQL.Core.Modules.Chat
         }
 
         /// <summary>A filter names columns like any other argument, so it resolves through the same readable set.</summary>
-        private static ConnectorQuerySchema.PredicateGuard ReadableGuard(AggregateIntentSurface surface) =>
+        internal static ConnectorQuerySchema.PredicateGuard ReadableGuard(AggregateIntentSurface surface) =>
             (column, argument) => surface.ResolveColumn(column.GraphQlName, argument);
 
         private static JsonDocument ParseObject(string? inputJson)

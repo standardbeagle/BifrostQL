@@ -270,8 +270,9 @@ namespace BifrostQL.Server
         /// <summary>
         /// Registers the built-in <see cref="BifrostQL.Core.Modules.Chat.ExploreChatConnector"/>,
         /// <see cref="BifrostQL.Core.Modules.Chat.AggregateChatConnector"/>,
-        /// <see cref="BifrostQL.Core.Modules.Chat.MediaChatConnector"/>, and
-        /// <see cref="BifrostQL.Core.Modules.Chat.PlanChatConnector"/>
+        /// <see cref="BifrostQL.Core.Modules.Chat.MediaChatConnector"/>,
+        /// <see cref="BifrostQL.Core.Modules.Chat.PlanChatConnector"/>, and
+        /// <see cref="BifrostQL.Core.Modules.Chat.ViewChatConnector"/>
         /// plus the chat-connector types (from <c>AddChatConnector&lt;T&gt;</c>) under
         /// <see cref="BifrostQL.Core.Modules.Chat.IChatConnector"/> and the
         /// <see cref="BifrostQL.Core.Modules.Chat.ChatConnectorRegistry"/> that collects
@@ -293,6 +294,11 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<IQueryIntentExecutor>(),
                 sp.GetRequiredService<BifrostQL.Core.Modules.Chat.ChatConnectorOptions>()));
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Chat.AggregateChatConnector(
+                sp.GetRequiredService<IQueryIntentExecutor>(),
+                sp.GetRequiredService<BifrostQL.Core.Modules.Chat.ChatConnectorOptions>()));
+            // The model-scoped view tools (show_grid, show_chart, show_pivot, build_dashboard,
+            // pin_to_dashboard) over the same explore tables: reads only, through the intent seam.
+            services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Chat.ViewChatConnector(
                 sp.GetRequiredService<IQueryIntentExecutor>(),
                 sp.GetRequiredService<BifrostQL.Core.Modules.Chat.ChatConnectorOptions>()));
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Chat.MediaChatConnector(
@@ -319,6 +325,7 @@ namespace BifrostQL.Server
                 typeof(BifrostQL.Core.Modules.Chat.AggregateChatConnector),
                 typeof(BifrostQL.Core.Modules.Chat.MediaChatConnector),
                 typeof(BifrostQL.Core.Modules.Chat.PlanChatConnector),
+                typeof(BifrostQL.Core.Modules.Chat.ViewChatConnector),
             };
             var types = new List<Type>(builtIns);
             types.AddRange(connectorTypes.Where(t => !builtIns.Contains(t)));

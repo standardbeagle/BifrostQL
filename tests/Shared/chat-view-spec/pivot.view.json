@@ -6,7 +6,7 @@
   "spec": {
     "kind": "bifrost.pivot",
     "version": 1,
-    "source": { "kind": "table", "table": "SalesOrder" },
+    "source": { "kind": "table", "table": "sales_order" },
     "rowKeys": ["region"],
     "pivotColumn": "quarter",
     "valueColumn": "total",

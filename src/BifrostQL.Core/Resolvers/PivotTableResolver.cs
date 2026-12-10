@@ -28,6 +28,57 @@ namespace BifrostQL.Core.Resolvers
         public required IReadOnlyList<string> ReferencedColumns { get; init; }
 
         public required int MaxPivotColumns { get; init; }
+
+        /// <summary>
+        /// The most cross-tab rows the caller wants, or null for the model's max-query-rows
+        /// ceiling (the GraphQL field takes no limit). Either way it is a request to
+        /// <see cref="RowProbeWindow"/>, which the ceiling may narrow, and one row past it is
+        /// fetched as the <c>truncated</c> sentinel.
+        /// </summary>
+        public int? Limit { get; init; }
+
+        /// <summary>
+        /// The one build of a pivot request from resolved columns, shared by the GraphQL field
+        /// (<see cref="PivotTableResolver"/>) and the intent seam
+        /// (<see cref="IQueryIntentExecutor.ExecutePivotAsync"/>), so both name, de-duplicate and
+        /// guard the referenced columns the same way. A row key named twice groups once (the first
+        /// occurrence is kept), as <c>&lt;table&gt;Aggregate</c>'s groupBy does.
+        /// </summary>
+        public static PivotRequest Create(
+            IReadOnlyList<ColumnDto> rowKeys,
+            ColumnDto pivotColumn,
+            ColumnDto valueColumn,
+            string aggregate,
+            TableFilter? filter,
+            int? limit = null)
+        {
+            ArgumentNullException.ThrowIfNull(rowKeys);
+            ArgumentNullException.ThrowIfNull(pivotColumn);
+            ArgumentNullException.ThrowIfNull(valueColumn);
+            var rowKeyColumns = rowKeys
+                .DistinctBy(c => c.DbName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var referenced = rowKeyColumns
+                .Append(pivotColumn)
+                .Append(valueColumn)
+                .Select(c => c.DbName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return new PivotRequest
+            {
+                RowKeys = rowKeyColumns.Select(c => c.DbName).ToList(),
+                RowKeyGraphQlNames = rowKeyColumns.Select(c => c.GraphQlName).ToList(),
+                PivotColumn = pivotColumn.DbName,
+                PivotColumnGraphQlName = pivotColumn.GraphQlName,
+                ValueColumn = valueColumn.DbName,
+                Aggregate = aggregate,
+                Filter = filter,
+                ReferencedColumns = referenced,
+                MaxPivotColumns = PivotSurface.DefaultMaxPivotColumns,
+                Limit = limit,
+            };
+        }
     }
 
     /// <summary>
@@ -70,11 +121,7 @@ namespace BifrostQL.Core.Resolvers
             var rowKeysArg = context.GetArgument<List<object?>>("rowKeys");
             if (rowKeysArg is not { Count: > 0 })
                 throw new BifrostExecutionError($"Pivot of '{_table.GraphQlName}' requires at least one rowKeys column.");
-            // A row key named twice groups once (the first occurrence is kept), as
-            // <table>Aggregate's groupBy does (GroupedAggregate.GroupColumns).
-            var rowKeyColumns = rowKeysArg.Select(m => ResolveColumn(m, "rowKeys"))
-                .DistinctBy(c => c.DbName, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            var rowKeyColumns = rowKeysArg.Select(m => ResolveColumn(m, "rowKeys")).ToList();
 
             var pivotColumn = ResolveColumn(context.GetArgument<object?>("pivotColumn"), "pivotColumn");
             var valueColumn = ResolveColumn(context.GetArgument<object?>("valueColumn"), "valueColumn");
@@ -85,25 +132,7 @@ namespace BifrostQL.Core.Resolvers
                 ? TableFilter.FromObject(filterArg, _table)
                 : null;
 
-            var referenced = rowKeyColumns
-                .Append(pivotColumn)
-                .Append(valueColumn)
-                .Select(c => c.DbName)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            return new PivotRequest
-            {
-                RowKeys = rowKeyColumns.Select(c => c.DbName).ToList(),
-                RowKeyGraphQlNames = rowKeyColumns.Select(c => c.GraphQlName).ToList(),
-                PivotColumn = pivotColumn.DbName,
-                PivotColumnGraphQlName = pivotColumn.GraphQlName,
-                ValueColumn = valueColumn.DbName,
-                Aggregate = aggregate,
-                Filter = filter,
-                ReferencedColumns = referenced,
-                MaxPivotColumns = PivotSurface.DefaultMaxPivotColumns,
-            };
+            return PivotRequest.Create(rowKeyColumns, pivotColumn, valueColumn, aggregate, filter);
         }
 
         /// <summary>

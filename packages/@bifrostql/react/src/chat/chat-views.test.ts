@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createChatClient,
   mapFrame,
+  mediaFetchPath,
   parseChatPinProposal,
   parseChatView,
+  type ChatFetch,
 } from './chat-client';
 
 // The fixtures the server's SSE test emits byte-for-byte: one wire shape, two suites.
@@ -113,9 +115,10 @@ describe('createChatClient', () => {
         'event: done\ndata: {"assistantMessageId":2,"stopReason":"complete"}\n\n',
       ),
     );
+    const globalFetch = vi.spyOn(globalThis, 'fetch');
     const client = createChatClient({
       basePath: '/api/chat/',
-      fetch: fetchMock as unknown as typeof fetch,
+      fetchFn: fetchMock as unknown as ChatFetch,
       headers: { 'X-BifrostQL-Profile': 'sales' },
     });
 
@@ -128,6 +131,8 @@ describe('createChatClient', () => {
       events.push(event.type);
 
     expect(events).toEqual(['message-accepted', 'view', 'done']);
+    expect(globalFetch).not.toHaveBeenCalled();
+    globalFetch.mockRestore();
     const [url, init] = fetchMock.mock.calls[0] as unknown as [
       string,
       RequestInit,
@@ -145,8 +150,14 @@ describe('createChatClient', () => {
   });
 
   it('maps media references onto its own mount', () => {
-    const client = createChatClient({ basePath: '/api/chat' });
+    const client = createChatClient({
+      basePath: '/api/chat',
+      fetchFn: vi.fn(),
+    });
     expect(client.mediaFetchPath('bifrost-media://products/7')).toBe(
+      '/api/chat/media/products/7',
+    );
+    expect(mediaFetchPath('bifrost-media://products/7', '/api/chat/')).toBe(
       '/api/chat/media/products/7',
     );
   });

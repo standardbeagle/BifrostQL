@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { resolveMediaUrl, type MediaItem } from '@bifrostql/react/chat';
+import type { MediaItem } from '@bifrostql/react/chat';
+import { chat } from '../lib/chat';
 
 /**
  * Inline image grid for one SSE `media` event. Stored URLs render directly;
@@ -24,7 +25,7 @@ function MediaThumb({ item }: { item: MediaItem }) {
   useEffect(() => {
     let objectUrl: string | null = null;
     let cancelled = false;
-    resolveMediaUrl(item.mediaReference)
+    chat.resolveMediaUrl(item.mediaReference)
       .then((resolved) => {
         if (cancelled) {
           if (resolved !== item.mediaReference) URL.revokeObjectURL(resolved);

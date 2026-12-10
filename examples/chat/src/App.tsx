@@ -1,13 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChatPane, type ActivityItem, type ChatNotice } from './components/ChatPane';
 import { ConversationList } from './components/ConversationList';
-import {
-  ChatHttpError,
-  createConversation,
-  resolveConfirmation,
-  streamMessage,
-  type ConfirmationRequest,
-} from '@bifrostql/react/chat';
+import { ChatHttpError, type ConfirmationRequest } from '@bifrostql/react/chat';
+import { chat } from './lib/chat';
 import { fetchConversations, fetchMessages, type ConversationRow, type MessageRow } from './lib/graphql';
 
 export function App() {
@@ -55,7 +50,7 @@ export function App() {
 
   const handleCreate = async () => {
     try {
-      const id = await createConversation(`Conversation ${new Date().toLocaleString()}`);
+      const id = await chat.createConversation(`Conversation ${new Date().toLocaleString()}`);
       await loadConversations();
       setActiveId(id);
     } catch (error) {
@@ -105,7 +100,7 @@ export function App() {
     let text = '';
 
     try {
-      for await (const event of streamMessage(conversationId, content, controller.signal)) {
+      for await (const event of chat.streamMessage(conversationId, content, controller.signal)) {
         switch (event.type) {
           case 'message-accepted':
             break;
@@ -206,7 +201,7 @@ export function App() {
 
   const handleDecideConfirmation = async (approve: boolean, reason?: string) => {
     if (activeId === null || confirmation === null) return;
-    await resolveConfirmation(activeId, confirmation.confirmationId, approve, reason);
+    await chat.resolveConfirmation(activeId, confirmation.confirmationId, approve, reason);
     // The card clears when the stream's confirmation-resolved event arrives —
     // that event, not this response, is the authoritative outcome.
   };

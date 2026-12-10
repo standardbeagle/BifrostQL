@@ -113,11 +113,19 @@ export type ChatStreamEvent =
       retryable?: boolean;
     };
 
+/** The HTTP call a chat client makes: `fetch`'s shape, with a string URL. */
+export type ChatFetch = (url: string, init: RequestInit) => Promise<Response>;
+
 export interface ChatClientOptions {
   /** The chat mount's path (default `/_chat`), without a trailing slash. */
   basePath?: string;
-  /** The fetch to call (default `globalThis.fetch`), e.g. one that adds a profile header. */
-  fetch?: typeof fetch;
+  /**
+   * Performs every request. Required: this package reaches the network only
+   * through the GraphQL client's transport, so a chat client takes its HTTP
+   * from the caller, e.g. `(url, init) => fetch(url, init)`, or a function
+   * that adds the profile header the app's GraphQL requests carry.
+   */
+  fetchFn: ChatFetch;
   /** Headers added to every request. */
   headers?: Record<string, string>;
   /** Fetch credentials mode (default `include`, so session cookies travel). */
@@ -180,11 +188,11 @@ async function toChatHttpError(response: Response): Promise<ChatHttpError> {
 }
 
 /** A chat client bound to one mount path, fetch and header set. */
-export function createChatClient(options: ChatClientOptions = {}): ChatClient {
+export function createChatClient(options: ChatClientOptions): ChatClient {
   const basePath = (options.basePath ?? DEFAULT_CHAT_PATH).replace(/\/+$/, '');
   const credentials = options.credentials ?? 'include';
   const call = (path: string, init: RequestInit) =>
-    (options.fetch ?? globalThis.fetch)(`${basePath}${path}`, {
+    options.fetchFn(`${basePath}${path}`, {
       ...init,
       credentials,
       headers: {
@@ -200,11 +208,8 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
       signal,
     });
 
-  const mediaFetchPath = (mediaReference: string): string | null => {
-    const match = /^bifrost-media:\/\/([^/]+)\/([^/]+)$/.exec(mediaReference);
-    if (!match) return null;
-    return `${basePath}/media/${encodeURIComponent(match[1])}/${encodeURIComponent(match[2])}`;
-  };
+  const mediaPath = (mediaReference: string) =>
+    mediaFetchPath(mediaReference, basePath);
 
   return {
     async createConversation(title) {
@@ -222,14 +227,14 @@ export function createChatClient(options: ChatClientOptions = {}): ChatClient {
       if (!response.ok) throw await toChatHttpError(response);
     },
 
-    mediaFetchPath,
+    mediaFetchPath: mediaPath,
 
     async resolveMediaUrl(mediaReference) {
-      const path = mediaFetchPath(mediaReference);
+      const path = mediaPath(mediaReference);
       if (path === null) return mediaReference;
-      const response = await (options.fetch ?? globalThis.fetch)(path, {
+      const response = await options.fetchFn(path, {
         credentials,
-        headers: options.headers,
+        headers: { ...options.headers },
       });
       if (!response.ok) throw await toChatHttpError(response);
       return URL.createObjectURL(await response.blob());
@@ -383,21 +388,15 @@ export function mapFrame(event: string, data: string): ChatStreamEvent | null {
   }
 }
 
-const defaultClient = createChatClient();
-
-/** {@link ChatClient.createConversation} on the default `/_chat` mount. */
-export const createConversation: ChatClient['createConversation'] = (title) =>
-  defaultClient.createConversation(title);
-/** {@link ChatClient.resolveConfirmation} on the default `/_chat` mount. */
-export const resolveConfirmation: ChatClient['resolveConfirmation'] = (
-  ...args
-) => defaultClient.resolveConfirmation(...args);
-/** {@link ChatClient.mediaFetchPath} on the default `/_chat` mount. */
-export const mediaFetchPath: ChatClient['mediaFetchPath'] = (reference) =>
-  defaultClient.mediaFetchPath(reference);
-/** {@link ChatClient.resolveMediaUrl} on the default `/_chat` mount. */
-export const resolveMediaUrl: ChatClient['resolveMediaUrl'] = (reference) =>
-  defaultClient.resolveMediaUrl(reference);
-/** {@link ChatClient.streamMessage} on the default `/_chat` mount. */
-export const streamMessage: ChatClient['streamMessage'] = (...args) =>
-  defaultClient.streamMessage(...args);
+/**
+ * The auth-gated fetch path for a binary-mode media reference on the mount at
+ * `basePath` (default `/_chat`), or null for a plain stored URL.
+ */
+export function mediaFetchPath(
+  mediaReference: string,
+  basePath: string = DEFAULT_CHAT_PATH,
+): string | null {
+  const match = /^bifrost-media:\/\/([^/]+)\/([^/]+)$/.exec(mediaReference);
+  if (!match) return null;
+  return `${basePath.replace(/\/+$/, '')}/media/${encodeURIComponent(match[1])}/${encodeURIComponent(match[2])}`;
+}

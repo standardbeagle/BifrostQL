@@ -5,6 +5,7 @@ import type { BuilderSchema } from '../../lib/builder-bridge';
 import { dbaFindDuplicates, dbaFindOrphans, dbaProfileColumns } from '../dba-bridge';
 import { useDbaNavigation, type DbaGridFilter, type DbaTableFocus } from '../dba-navigation';
 import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
+import { DbaValueText } from '../datatools/DbaValueText';
 import { TablePicker, useBuilderSchema, type PickedTable } from '../datatools/TablePicker';
 import type { DbaColumnProfile, DbaValue } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
@@ -14,6 +15,17 @@ type Finder = 'orphans' | 'duplicates' | 'profile';
 const FINDERS: readonly [Finder, string][] = [['orphans', 'Orphans'], ['duplicates', 'Duplicates'], ['profile', 'Profile']];
 
 const valueText = (v: DbaValue) => (v === null ? 'NULL' : String(v));
+
+/** "1 row", "2 rows": a count with its noun in the right number. */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+
+/**
+ * Types an engine cannot GROUP BY (SQL Server xml/ntext/image and spatial, Postgres json): the
+ * duplicates chooser offers them disabled, saying why, rather than letting the scan fail.
+ */
+const NOT_GROUPABLE = new Set(['xml', 'ntext', 'image', 'geography', 'geometry', 'json']);
+export const isGroupable = (type: string) => !NOT_GROUPABLE.has(type.trim().toLowerCase().replace(/\(.*$/, ''));
 
 function graphQlTableOf(schema: BuilderSchema | null, s: string, t: string) {
   return schema?.tables.find((x) => x.schema === s && x.name === t) ?? null;
@@ -108,7 +120,7 @@ function OrphansPanel({ schema, table }: { schema: BuilderSchema | null; table: 
                     <p>No orphans.</p>
                   ) : (
                     <>
-                      <p>{link.orphanRows} rows hold {link.distinctValues} values with no matching {parentLabel} row.</p>
+                      <p>{plural(link.orphanRows, 'row')} {link.orphanRows === 1 ? 'holds' : 'hold'} {plural(link.distinctValues, 'value')} with no matching {parentLabel} row.</p>
                       <ul className="dba-dt-orphans">
                         {link.orphanValues.map((v) => {
                           const filter = orphanRowsFilter(childColumns, v.values);
@@ -138,8 +150,8 @@ function OrphansPanel({ schema, table }: { schema: BuilderSchema | null; table: 
   );
 }
 
-function ColumnChooser({ schema, table, value, onChange, legend }: {
-  schema: BuilderSchema | null; table: PickedTable; value: string[]; onChange: (next: string[]) => void; legend: string;
+function ColumnChooser({ schema, table, value, onChange, legend, groupableOnly = false }: {
+  schema: BuilderSchema | null; table: PickedTable; value: string[]; onChange: (next: string[]) => void; legend: string; groupableOnly?: boolean;
 }) {
   const qualified = graphQlTableOf(schema, table.schema, table.table)?.qualified;
   const columns = schema?.columns.filter((c) => c.table === qualified) ?? [];
@@ -147,13 +159,17 @@ function ColumnChooser({ schema, table, value, onChange, legend }: {
     <fieldset className="dba-dt-families">
       <legend>{legend}</legend>
       {columns.length === 0 && <span className="dba-dt-muted">No columns.</span>}
-      {columns.map((c) => (
-        <label key={c.name} className="dba-dt-chip">
-          <input type="checkbox" checked={value.includes(c.name)}
-            onChange={() => onChange(value.includes(c.name) ? value.filter((x) => x !== c.name) : [...value, c.name])} />
-          {c.name}
-        </label>
-      ))}
+      {columns.map((c) => {
+        const refused = groupableOnly && !isGroupable(c.type);
+        return (
+          <label key={c.name} className="dba-dt-chip" title={refused ? `${c.type} values cannot be compared or grouped` : undefined}>
+            <input type="checkbox" checked={value.includes(c.name)} disabled={refused}
+              onChange={() => onChange(value.includes(c.name) ? value.filter((x) => x !== c.name) : [...value, c.name])} />
+            {c.name}
+            {refused && <span className="dba-dt-muted"> ({c.type}: cannot be compared)</span>}
+          </label>
+        );
+      })}
     </fieldset>
   );
 }
@@ -162,7 +178,6 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
   const [columns, setColumns] = useState<string[]>([]);
   const [nullsEqual, setNullsEqual] = useState(false);
   const [run, setRun] = useState(0);
-  useEffect(() => { setColumns([]); setRun(0); }, [table?.schema, table?.table]);
   const request = useDbaRequest(
     (signal) => dbaFindDuplicates({ schema: table!.schema, table: table!.table, columns, nullsEqual, limit: 50 }, { signal }),
     [table?.schema, table?.table, columns.join('\u0000'), nullsEqual, run],
@@ -172,7 +187,7 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
   if (!table) return <p className="dba-dt-hint">Choose a table, then the columns that should be unique.</p>;
   return (
     <div className="dba-dt-finder">
-      <ColumnChooser schema={schema} table={table} value={columns} onChange={setColumns} legend="Columns that should be unique together (up to 8)" />
+      <ColumnChooser schema={schema} table={table} value={columns} onChange={setColumns} legend="Columns that should be unique together (up to 8)" groupableOnly />
       <div className="dba-dt-controls">
         <label className="dba-dt-check">
           <input type="checkbox" checked={nullsEqual} onChange={(e) => setNullsEqual(e.target.checked)} />
@@ -186,7 +201,7 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
       {result && (
         <>
           <p role="status" className="dba-dt-count">
-            {result.totalGroups === 0 ? 'No duplicates.' : `${result.totalGroups} duplicated values across ${result.totalRows} rows.`}
+            {result.totalGroups === 0 ? 'No duplicates.' : `${plural(result.totalGroups, 'duplicated value')} across ${plural(result.totalRows, 'row')}.`}
           </p>
           {result.groups.length > 0 && (
             <table className="dba-dt-table">
@@ -200,7 +215,7 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
               <tbody>
                 {result.groups.map((g) => (
                   <tr key={g.values.map(valueText).join('\u0000')}>
-                    {g.values.map((v, i) => <td key={result.columns[i]}>{valueText(v)}</td>)}
+                    {g.values.map((v, i) => <td key={result.columns[i]}><DbaValueText value={v} /></td>)}
                     <td>{g.count}</td>
                     <td>{g.sampleKeys.join('; ')}</td>
                   </tr>
@@ -215,7 +230,7 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
   );
 }
 
-function statLine(c: DbaColumnProfile): string {
+export function statLine(c: DbaColumnProfile): string {
   const parts: string[] = [];
   if (c.min !== null || c.max !== null) parts.push(`${valueText(c.min)} … ${valueText(c.max)}`);
   if (c.mean !== null) parts.push(`mean ${c.mean.toPrecision(4)}`);
@@ -224,7 +239,8 @@ function statLine(c: DbaColumnProfile): string {
   if (c.maxLength !== null) parts.push(`length ${c.minLength ?? 0}–${c.maxLength}`);
   if (c.blanks) parts.push(`${c.blanks} blank`);
   if (c.futureCount) parts.push(`${c.futureCount} in the future`);
-  if (c.epochZeroCount) parts.push(`${c.epochZeroCount} at 1970-01-01`);
+  // The count is of placeholder dates: 1970-01-01 and anything earlier (0001-01-01, 1900-01-01).
+  if (c.epochZeroCount) parts.push(`${c.epochZeroCount.toLocaleString()} on or before 1970-01-01`);
   return parts.join('; ');
 }
 
@@ -254,7 +270,6 @@ export function NullMap({ columns }: { columns: readonly DbaColumnProfile[] }) {
 function ProfilePanel({ table }: { table: PickedTable | null }) {
   const [sample, setSample] = useState<'auto' | 'full'>('auto');
   const [run, setRun] = useState(0);
-  useEffect(() => setRun(0), [table?.schema, table?.table]);
   const request = useDbaRequest(
     (signal) => dbaProfileColumns({ schema: table!.schema, table: table!.table, sample }, { signal }),
     [table?.schema, table?.table, sample, run],
@@ -280,7 +295,7 @@ function ProfilePanel({ table }: { table: PickedTable | null }) {
       {result && (
         <>
           <p role="status" className="dba-dt-count">
-            {result.rows} rows{result.sampled ? ` (figures from a sample: ${result.sampleNote ?? 'sampled'})` : ''}.
+            {plural(result.rows, 'row')}{result.sampled ? ` (figures from a sample: ${result.sampleNote ?? 'sampled'})` : ''}.
           </p>
           <NullMap columns={result.columns} />
           <table className="dba-dt-table">
@@ -326,6 +341,7 @@ export function DataIssuesView({ focus }: { focus?: DbaTableFocus | null }) {
   const [table, setTable] = useState<PickedTable | null>(focus ? { schema: focus.schema, table: focus.table } : null);
   const [finder, setFinder] = useState<Finder>('orphans');
   const baseId = useId();
+  const tableKey = table ? `${table.schema}\u0000${table.table}` : '';
   useEffect(() => {
     if (focus) setTable({ schema: focus.schema, table: focus.table });
   }, [focus?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps -- a request is its nonce
@@ -346,8 +362,9 @@ export function DataIssuesView({ focus }: { focus?: DbaTableFocus | null }) {
       </div>
       <div id={`${baseId}-finder`}>
         {finder === 'orphans' && <OrphansPanel schema={schema} table={table} />}
-        {finder === 'duplicates' && <DuplicatesPanel schema={schema} table={table} />}
-        {finder === 'profile' && <ProfilePanel table={table} />}
+        {/* Keyed by table: a new table starts with no columns chosen and no result (never the last table's). */}
+        {finder === 'duplicates' && <DuplicatesPanel key={tableKey} schema={schema} table={table} />}
+        {finder === 'profile' && <ProfilePanel key={tableKey} table={table} />}
       </div>
     </div>
   );

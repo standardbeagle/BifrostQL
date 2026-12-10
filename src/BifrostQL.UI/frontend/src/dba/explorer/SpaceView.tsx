@@ -6,7 +6,7 @@ import type { DbaNodeRef } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
 import { breadcrumb, cells, hasFragmentation, nodeAt, toCsv, type SpaceColour, type SpaceMeasure } from '../viz/space-model';
 import { Treemap } from '../viz/Treemap';
-import { formatBytes } from './tree-model';
+import { formatBytes } from '../bytes';
 
 /**
  * The space map (spec 2d): a treemap of one level of `dba-space` (database → schema → table →

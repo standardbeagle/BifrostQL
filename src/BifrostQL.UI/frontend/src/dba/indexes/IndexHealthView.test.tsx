@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbaIndexHealthResponse } from '../types';
+import indexCss from './index-health.css?raw';
 
 const indexHealth = vi.fn();
 const ddlPreview = vi.fn();
@@ -70,6 +71,19 @@ describe('IndexHealthView', () => {
     expect(screen.getByText('ix_orders_customer duplicates ix_other: drop it.')).toBeTruthy();
   });
 
+  it('wraps the text columns and keeps Maintenance in view, so the table fits its pane (H-15)', async () => {
+    indexHealth.mockResolvedValue(answer());
+    render(<IndexHealthView />);
+    const table = await screen.findByRole('region', { name: 'Indexes' });
+    const row = within(table).getByRole('row', { name: /ix_orders_customer/ });
+    const recommendation = within(row).getByText('Reindex: 61.5 % fragmented');
+    expect(recommendation.className).toBe('dba-indexes__text');
+    expect(within(table).getByRole('columnheader', { name: 'Maintenance' }).className).toBe('dba-indexes__actions');
+    const css = indexCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).toMatch(/\.dba-indexes__table td\.dba-indexes__text\s*\{[^}]*white-space:\s*normal[^}]*max-width:\s*22rem/);
+    expect(css).toMatch(/\.dba-indexes__table \.dba-indexes__actions\s*\{[^}]*position:\s*sticky[^}]*right:\s*0/);
+  });
+
   it('previews the suggested action for a row and applies it through the token dialog', async () => {
     indexHealth.mockResolvedValue(answer());
     ddlPreview.mockResolvedValue(ok({
@@ -109,7 +123,7 @@ describe('IndexHealthView', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Detailed' }));
     fireEvent.click(screen.getByRole('button', { name: 'Scan' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toContain('4.7 MB of indexes (1,200 pages)');
+    expect(dialog.textContent).toContain('4.69 MiB of indexes (1,200 pages)');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Scan every page' }));
     await waitFor(() => expect(indexHealth).toHaveBeenLastCalledWith({ mode: 'detailed' }, expect.anything()));
   });

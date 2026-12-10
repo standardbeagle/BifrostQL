@@ -5,6 +5,8 @@
  */
 import { formatNumberForDisplay } from '@bifrostql/react';
 import type { DbaColumnSpec, DbaNode, DbaNodeMetrics, DbaTreePage, DbaUnavailable, DbaUnit } from '../types';
+import { formatBytes } from '../bytes';
+import { formatTimestamp } from '../time';
 
 /** The key of the root level (the tree's `parent: null` page). */
 export const ROOT = '';
@@ -126,17 +128,6 @@ export function shareOfParent(state: TreeState, id: string): number | null {
   return Math.max(0, Math.min(100, (100 * mine) / total));
 }
 
-const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-
-export function formatBytes(bytes: number): string {
-  let v = bytes;
-  let u = 0;
-  while (Math.abs(v) >= 1024 && u < BYTE_UNITS.length - 1) {
-    v /= 1024;
-    u += 1;
-  }
-  return u === 0 ? `${bytes} B` : `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${BYTE_UNITS[u]}`;
-}
 
 /** Grouped digits in the reader's locale, through the shared @bifrostql/react formatter. */
 const count = (value: number): string => formatNumberForDisplay(value) ?? String(value);
@@ -154,18 +145,13 @@ export function formatValue(unit: DbaUnit | null, value: string | number | null,
       default: return approx + count(value);
     }
   }
-  if (unit === 'time') return formatTime(value);
+  if (unit === 'time') return formatTimestamp(value);
   if ((unit === 'bytes' || unit === 'count') && /^-?\d+$/.test(value)) return formatValue(unit, Number(value), estimated);
   if (unit === 'pct' && /^-?\d+(\.\d+)?$/.test(value)) return formatValue(unit, Number(value), estimated);
   return value;
 }
 
 /** "2026-12-09 10:04" from an ISO time; unparseable text as it came. */
-export function formatTime(iso: string): string {
-  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
-  return m ? `${m[1]} ${m[2]}` : iso;
-}
-
 export interface ModelTable {
   schema: string;
   name: string;

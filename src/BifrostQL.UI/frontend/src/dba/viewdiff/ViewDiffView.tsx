@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { dbaViewDiff } from '../dba-bridge';
 import { useDbaNavigation, type DbaTableFocus } from '../dba-navigation';
 import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
+import { DbaValueText } from '../datatools/DbaValueText';
 import { TablePicker, useBuilderSchema, type PickedTable } from '../datatools/TablePicker';
 import { DEFAULT_PROFILES, fetchProfiles } from '../../profiles/api-profiles';
 import type { ApiProfile } from '../../profiles/types';
@@ -171,7 +172,7 @@ export function ViewDiffView({ focus }: { focus?: DbaTableFocus | null }) {
                         <td key={c.name}
                           className={[c.reason === 'hidden' ? 'dba-dt-striped' : '', changed ? 'dba-dt-changed' : ''].join(' ').trim() || undefined}
                           title={changed ? `API: ${cellText(row.api?.[c.name])}` : undefined}>
-                          {cellText(value)}
+                          <DbaValueText value={value} />
                           {changed && mode !== 'api' && <span className="dba-dt-sr"> (API shows {cellText(row.api?.[c.name])})</span>}
                         </td>
                       );

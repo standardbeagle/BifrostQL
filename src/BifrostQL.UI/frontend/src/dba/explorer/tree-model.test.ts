@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DbaNode, DbaNodeMetrics, DbaTreePage } from '../types';
 import {
-  ROOT, addPage, emptyTree, expandableSiblings, formatBytes, formatValue, markUnavailable, modelTableFor, setExpanded,
+  ROOT, addPage, emptyTree, expandableSiblings, formatValue, markUnavailable, modelTableFor, setExpanded,
   shareOfParent, sortTree, treeColumns, visibleRows,
 } from './tree-model';
+import { formatBytes } from '../bytes';
 
 const metrics = (m: Partial<DbaNodeMetrics> = {}): DbaNodeMetrics => ({
   rows: null, rowsEstimated: false, reservedBytes: null, usedBytes: null, dataBytes: null, indexBytes: null, lobBytes: null,
@@ -76,10 +77,10 @@ describe('tree-model', () => {
 
   it('formats bytes, counts, estimates and times', () => {
     expect(formatBytes(512)).toBe('512 B');
-    expect(formatBytes(1536)).toBe('1.5 KB');
-    expect(formatBytes(250 * 1024 * 1024)).toBe('250 MB');
+    expect(formatBytes(1536)).toBe('1.50 KiB');
+    expect(formatBytes(250 * 1024 * 1024)).toBe('250 MiB');
     expect(formatValue('count', 20000, true)).toBe('≈ 20,000');
-    expect(formatValue('bytes', '2048')).toBe('2.0 KB');
+    expect(formatValue('bytes', '2048')).toBe('2.00 KiB');
     expect(formatValue('time', '2026-12-09T10:04:31')).toBe('2026-12-09 10:04');
     expect(formatValue('text', null)).toBe('');
   });

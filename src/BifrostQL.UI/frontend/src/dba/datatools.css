@@ -157,6 +157,12 @@
 .dba-dt-table-wrap { overflow: auto; max-height: 55vh; border: 1px solid var(--ui-border); border-radius: 6px; }
 .dba-dt-table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
 .dba-dt-table th, .dba-dt-table td { padding: 3px 8px; border-bottom: 1px solid var(--ui-border); text-align: left; vertical-align: top; }
+/* No cell grows past a readable width; an unbroken value wraps instead of widening its column. */
+.dba-dt-table td { max-width: 28rem; overflow-wrap: anywhere; }
+/* A long value shows three lines; the tooltip holds the rest (DbaValueText). */
+.dba-dt-value { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* SQL NULL, set apart from the text 'NULL'. */
+.dba-null { font-style: italic; color: var(--ui-muted-foreground); }
 .dba-dt-table thead th { position: sticky; top: 0; background: var(--ui-card); }
 .dba-dt-table th .dba-dt-badge { margin-left: 4px; }
 

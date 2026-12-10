@@ -2,9 +2,11 @@ import { useId, useState, type ReactNode } from 'react';
 import { DbaSectionView } from '../DbaUnavailableCard';
 import { Heatmap } from '../viz/Heatmap';
 import type { DbaColumnSpec, DbaMonitorData, DbaRow, DbaSection } from '../types';
-import { formatBytes, formatCount, formatMs, formatPct, formatRate, formatValue } from './format';
+import { formatBytes } from '../bytes';
+import { SessionActionButtons, type SessionActionsApi } from './SessionActions';
+import { formatCount, formatMs, formatPct, formatRate, formatValue } from './format';
 import {
-  COUNTER_LABELS, fileIo, HEADLINE_COUNTERS, intervalHitPct, isCumulative, topWaits, waitsOverTime,
+  COUNTER_LABELS, fileIo, ioLabelHeader, HEADLINE_COUNTERS, intervalHitPct, isCumulative, topWaits, waitsOverTime,
   type MonitorState, type SeriesPoint,
 } from './monitor-model';
 
@@ -46,12 +48,14 @@ export function Sparkline({ points, label, format }: { points: SeriesPoint[] | u
 }
 
 /** A row set as a table, columns by spec, cut at `limit` rows with a count of the rest. */
-export function RowTable({ columns, rows, caption, limit = 50, rowClass }: {
+export function RowTable({ columns, rows, caption, limit = 50, rowClass, actions }: {
   columns: DbaColumnSpec[];
   rows: DbaRow[];
   caption: string;
   limit?: number;
   rowClass?: (row: DbaRow) => string | undefined;
+  /** A last column of per-row buttons (the sessions' cancel / end). */
+  actions?: (row: DbaRow) => ReactNode;
 }) {
   if (rows.length === 0) return <p className="dba-mon-muted">None right now.</p>;
   const shown = rows.slice(0, limit);
@@ -59,7 +63,7 @@ export function RowTable({ columns, rows, caption, limit = 50, rowClass }: {
     <div className="dba-mon-table-wrap">
       <table className="dba-mon-table">
         <caption className="dba-mon-sr">{caption}</caption>
-        <thead><tr>{columns.map((c) => <th key={c.key} scope="col">{c.label}{c.estimated ? ' ≈' : ''}</th>)}</tr></thead>
+        <thead><tr>{columns.map((c) => <th key={c.key} scope="col">{c.label}{c.estimated ? ' ≈' : ''}</th>)}{actions && <th scope="col">Actions</th>}</tr></thead>
         <tbody>
           {shown.map((row, i) => (
             <tr key={i} className={rowClass?.(row)}>
@@ -68,6 +72,7 @@ export function RowTable({ columns, rows, caption, limit = 50, rowClass }: {
                   {formatValue(row.values[c.key], c.unit)}
                 </td>
               ))}
+              {actions && <td>{actions(row)}</td>}
             </tr>
           ))}
         </tbody>
@@ -152,7 +157,7 @@ export function CacheTile({ state }: { state: MonitorState }) {
   );
 }
 
-export function SessionsTile({ state }: { state: MonitorState }) {
+export function SessionsTile({ state, sessionActions = null }: { state: MonitorState; sessionActions?: SessionActionsApi | null }) {
   const section = state.last?.snapshot.sections.sessions;
   const [open, setOpen] = useState(false);
   return (
@@ -170,6 +175,7 @@ export function SessionsTile({ state }: { state: MonitorState }) {
             {open ? 'Hide sessions' : `Show ${formatCount(data.rows.length)} sessions`}
           </button>
           {open && <RowTable columns={data.columns} rows={data.rows} caption="Sessions" limit={200}
+            actions={sessionActions ? (row) => <SessionActionButtons api={sessionActions} sessionId={row.values.sessionId} /> : undefined}
             rowClass={(row) => (row.values.blockedBy ? 'dba-mon-row--blocked' : undefined)} />}
           <Truncated data={data} />
         </>
@@ -179,7 +185,7 @@ export function SessionsTile({ state }: { state: MonitorState }) {
 }
 
 /** The blocking chain as a tree (head blockers at the roots); a ring is a deadlock in progress. */
-export function BlockingTile({ state }: { state: MonitorState }) {
+export function BlockingTile({ state, sessionActions = null }: { state: MonitorState; sessionActions?: SessionActionsApi | null }) {
   const section = state.last?.snapshot.sections.blocking;
   return (
     <Tile title="Blocking chain" section={section} wide={!!section?.data?.rows.length}>
@@ -214,6 +220,8 @@ export function BlockingTile({ state }: { state: MonitorState }) {
                       {typeof v.blockedCount === 'number' && v.blockedCount > 0 ? ` · ${v.blockedCount} waiting on it` : ''}
                     </span>
                     {typeof v.statement === 'string' && v.statement && <code className="dba-mon-chain__sql">{v.statement}</code>}
+                    {/* The head blocker is the one to end; any waiter can be too. */}
+                    <SessionActionButtons api={sessionActions} sessionId={v.sessionId} />
                   </li>
                 );
               })}
@@ -249,7 +257,14 @@ export function WaitsTile({ state }: { state: MonitorState }) {
             <tbody>
               {waits.map((w) => (
                 <tr key={w.waitType}>
-                  <th scope="row" className="dba-mon-waits__name">{w.waitType}</th>
+                  <th scope="row" className="dba-mon-waits__name">
+                    {w.waitType}
+                    {w.waitingNow > 0 && (
+                      <span className="dba-mon-waits__now">
+                        {` · ${formatCount(w.waitingNow)} waiting now`}{w.waitingNowMs !== null ? ` (${formatMs(w.waitingNowMs)})` : ''}
+                      </span>
+                    )}
+                  </th>
                   <td className="dba-num">
                     <span className="dba-mon-bar" aria-hidden="true"><span style={{ width: `${(100 * w.value) / max}%` }} /></span>
                     {sampled ? formatCount(w.value) : formatMs(w.value)}
@@ -278,17 +293,17 @@ export function WaitsTile({ state }: { state: MonitorState }) {
 export function IoTile({ state, sqlite }: { state: MonitorState; sqlite: boolean }) {
   const section = state.last?.snapshot.sections.io;
   return (
-    <Tile title={sqlite ? 'Database files' : 'I/O by file'} section={section} wide>
+    <Tile title={sqlite ? 'Database files' : 'I/O'} section={section} wide>
       {(data) => {
         if (sqlite) return <RowTable columns={data.columns} rows={data.rows} caption="Database files" />;
         const files = fileIo(state).slice(0, 15);
         return (
           <>
             <table className="dba-mon-table">
-              <caption className="dba-mon-sr">I/O by file</caption>
+              <caption className="dba-mon-sr">I/O</caption>
               <thead>
                 <tr>
-                  <th scope="col">File</th><th scope="col">Read/s</th><th scope="col">Written/s</th>
+                  <th scope="col">{ioLabelHeader(data.columns)}</th><th scope="col">Read/s</th><th scope="col">Written/s</th>
                   <th scope="col">Avg read stall</th><th scope="col">Avg write stall</th>
                   {files.some((f) => f.sizeBytes !== null) && <th scope="col">Size</th>}
                 </tr>

@@ -65,23 +65,30 @@
   font-size: 12px;
 }
 
+/* Four equal columns squeezed "Idle in transaction" until its value ran into the "Blocked"
+   label beside it (H-12): each pair keeps room for a label and its number, and the row wraps. */
 .dba-mon-pairs--row {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
 }
 
 .dba-mon-pairs div {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 6px;
+  min-width: 0;
 }
 
 .dba-mon-pairs dt {
   color: var(--ui-muted-foreground);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dba-mon-pairs dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .dba-mon-muted,
@@ -282,4 +289,15 @@
 
 .dba-flow .bifrost-sankey-link:hover {
   stroke-opacity: 0.6;
+}
+
+/* Cancel / end on a session (H-23): beside the row, never wrapping between the two buttons. */
+.dba-mon-session-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.dba-mon-chain__node .dba-mon-session-actions {
+  margin-top: 4px;
 }

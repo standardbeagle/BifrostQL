@@ -6,6 +6,7 @@ import {
   formatValue,
   fragmentationHistogram,
   joinRows,
+  logAxis,
   replaceTableRows,
   sortRows,
   summarize,
@@ -49,6 +50,20 @@ describe('index health model', () => {
     expect(joined[1].values).toMatchObject({ pages: 3, reads: 4 });
   });
 
+  it('ends a log axis above its largest point, on round values (H-16)', () => {
+    // 10 KB of index read 99 times: values are stored +1 so zero plots.
+    expect(logAxis(10_000 + 1, 1024)).toEqual({ domain: [1, 1024 ** 2 + 1], ticks: [1, 2, 1025, 1024 ** 2 + 1] });
+    expect(logAxis(99 + 1, 10)).toEqual({ domain: [1, 101], ticks: [1, 2, 11, 101] });
+    // A point exactly on a round value still has room above it.
+    expect(logAxis(1024 + 1, 1024).domain[1]).toBeGreaterThan(1025);
+    expect(logAxis(1, 10)).toEqual({ domain: [1, 2], ticks: [1, 2] });
+  });
+
+  it('counts the kept twin of a duplicate pair as overlapping too (H-15)', () => {
+    const rows = joinRows(health([row('a', { badges: 'duplicate (keep)' }), row('b', { badges: 'duplicate' })], []));
+    expect(filterRows(rows, 'overlap').map((r) => r.ref?.id)).toEqual(['a', 'b']);
+  });
+
   it('filters to what needs attention, the unused and the overlapping', () => {
     const rows = joinRows(health(
       [
@@ -84,7 +99,7 @@ describe('index health model', () => {
   });
 
   it('formats by unit and marks estimates', () => {
-    expect(formatValue(2048, 'bytes')).toBe('2.0 KB');
+    expect(formatValue(2048, 'bytes')).toBe('2.00 KiB');
     expect(formatValue(31.25, 'pct', true)).toMatch(/^≈ 31.3 %$/);
     expect(formatValue(null, 'count')).toBe('');
     expect(formatValue(true, 'text')).toBe('yes');

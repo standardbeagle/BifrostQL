@@ -2,7 +2,8 @@ import { useId, useState } from 'react';
 import { bridgeErrorText } from '../../lib/native-bridge';
 import { dbaDdlPreview, dbaIndexSuggestions, dbaRecordingList } from '../dba-bridge';
 import { DbaRequestStatus, DbaSectionView } from '../DbaUnavailableCard';
-import { DdlPreviewDialog, formatBytes } from '../ddl/DdlPreviewDialog';
+import { DdlPreviewDialog } from '../ddl/DdlPreviewDialog';
+import { formatBytes } from '../bytes';
 import { useDbaRequest } from '../useDbaRequest';
 import type {
   DbaAdvisorSummary,
@@ -15,6 +16,7 @@ import type {
   DbaRecordingSummary,
 } from '../types';
 import './advisor.css';
+import { formatTimestamp } from '../time';
 
 type Level = 1 | 2 | 3;
 type ReadMostlyChoice = 'auto' | 'on' | 'off';
@@ -143,7 +145,7 @@ export function AdvisorView() {
             {recordingId && !recordings?.some((r) => r.recordingId === recordingId) && <option value={recordingId}>{recordingId}</option>}
             {(recordings ?? []).map((r) => (
               <option key={r.recordingId} value={r.recordingId}>
-                Recording {new Date(r.startedAt).toLocaleString()} ({r.eventCount} events)
+                Recording {formatTimestamp(r.startedAt)} ({r.eventCount} events)
               </option>
             ))}
           </select>

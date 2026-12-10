@@ -86,4 +86,24 @@ describe('ViewDiffView', () => {
     await vi.waitFor(() => expect(viewDiff).toHaveBeenCalledTimes(3));
     expect((viewDiff.mock.calls[2][0] as { profile?: string }).profile).toBeUndefined();
   });
+
+  it("marks SQL NULL apart from the text 'NULL' and clamps a long value with the whole text in its tooltip (H-05, H-06)", async () => {
+    const long = 'W'.repeat(200);
+    viewDiff.mockImplementationOnce(() => Promise.resolve({
+      status: 'ok', unavailable: null, partial: [],
+      data: { ...diff, rows: [
+        { key: '7', inRaw: true, inApi: false, reason: null, diffCells: [], raw: { id: 7, body: null, secret: 'NULL' }, api: null },
+        { key: '8', inRaw: true, inApi: false, reason: null, diffCells: [], raw: { id: 8, body: long, secret: null }, api: null },
+      ] },
+    }));
+    render(<ViewDiffView focus={{ tab: 'viewdiff', schema: 'main', table: 'notes', nonce: 1 }} />);
+    const row7 = (await screen.findByText('7')).closest('tr')!;
+    const [realNull, textNull] = within(row7).getAllByText('NULL');
+    expect(realNull.className).toBe('dba-null');
+    expect(textNull.className).toBe('dba-dt-value');
+
+    const longCell = screen.getByText(long);
+    expect(longCell.className).toBe('dba-dt-value');
+    expect(longCell.getAttribute('title')).toBe(long);
+  });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatBytes } from '../explorer/tree-model';
+import { formatBytes } from '../bytes';
 import { heatFill, squarify, type SpaceCell } from './space-model';
 
 export interface TreemapProps {

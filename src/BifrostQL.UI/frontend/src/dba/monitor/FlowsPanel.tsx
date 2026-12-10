@@ -6,6 +6,7 @@ import { useDbaRequest } from '../useDbaRequest';
 import { fkFlow, planAccesses, spaceFlow, workloadFlow, type FkEdge, type WorkloadItem } from '../viz/flows';
 import { SankeyFlow } from '../viz/SankeyFlow';
 import { bridgeErrorText } from '../../lib/native-bridge';
+import { formatTimestamp } from '../time';
 
 type FlowKind = 'space' | 'rows' | 'workload';
 
@@ -70,7 +71,7 @@ function RowFlowView() {
   const section = data?.sections.fkflow;
   return (
     <div className="dba-mon-flow">
-      <div className="dba-mon-toolbar"><button type="button" onClick={reload}>Refresh</button></div>
+      <div className="dba-mon-toolbar"><button type="button" className="dba-dt-button" onClick={reload}>Refresh</button></div>
       <DbaRequestStatus loading={loading} error={error} onRetry={reload} />
       {section && (
         <DbaSectionView section={section} title="Row flow">
@@ -152,13 +153,13 @@ function WorkloadFlowView({ engine }: { engine: string }) {
         <>
           <div className="dba-mon-toolbar">
             <label>Recording <select value={chosen} onChange={(e) => { setRecordingId(e.target.value); setPlans({}); }}>
-              {recordings.map((r) => <option key={r.recordingId} value={r.recordingId}>{new Date(r.startedAt).toLocaleTimeString()} · {r.eventCount} statements · {r.state}</option>)}
+              {recordings.map((r) => <option key={r.recordingId} value={r.recordingId}>{formatTimestamp(r.startedAt)} · {r.eventCount} statements · {r.state}</option>)}
             </select></label>
             <label>Width <select value={measure} onChange={(e) => setMeasure(e.target.value as 'executions' | 'reads')}>
               <option value="executions">Executions</option><option value="reads">Logical reads</option>
             </select></label>
-            <button type="button" onClick={() => void readPlans()} disabled={items.length === 0}>Read plans of the busiest {Math.min(PLAN_LIMIT, items.length)}</button>
-            <button type="button" onClick={events.reload}>Refresh</button>
+            <button type="button" className="dba-dt-button" onClick={() => void readPlans()} disabled={items.length === 0}>Read plans of the busiest {Math.min(PLAN_LIMIT, items.length)}</button>
+            <button type="button" className="dba-dt-button" onClick={events.reload}>Refresh</button>
             {planStatus && <span role="status">{planStatus}</span>}
           </div>
           <DbaRequestStatus loading={events.loading} error={events.error} onRetry={events.reload} />

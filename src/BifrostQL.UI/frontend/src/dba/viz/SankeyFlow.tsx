@@ -3,7 +3,8 @@ import { ResponsiveContainer, Sankey, Tooltip } from 'recharts';
 import { SankeyLinkShape, SankeyNodeShape } from '../../charts/sankey-shapes';
 import { saveTextFileNative } from '../../lib/file-bridge';
 import { bridgeErrorText } from '../../lib/native-bridge';
-import { formatBytes, formatCount } from '../monitor/format';
+import { formatBytes } from '../bytes';
+import { formatCount } from '../monitor/format';
 import { flowCsv, flowRows, type Flow } from './flows';
 
 const formatFlowValue = (flow: Flow, value: number) =>
@@ -47,11 +48,11 @@ export function SankeyFlow({ flow, title, fileName }: { flow: Flow; title: strin
   return (
     <div className="dba-flow">
       <div className="dba-flow__toolbar">
-        <button type="button" aria-pressed={asTable} aria-controls={tableId} onClick={() => setAsTable((v) => !v)}>
+        <button type="button" className="dba-dt-button" aria-pressed={asTable} aria-controls={tableId} onClick={() => setAsTable((v) => !v)}>
           {asTable ? 'Show diagram' : 'Show as table'}
         </button>
-        <button type="button" onClick={() => void copy()}>Copy CSV</button>
-        <button type="button" onClick={() => void save()}>Save CSV…</button>
+        <button type="button" className="dba-dt-button" onClick={() => void copy()}>Copy CSV</button>
+        <button type="button" className="dba-dt-button" onClick={() => void save()}>Save CSV…</button>
         {status && <span role="status" className="dba-flow__status">{status}</span>}
       </div>
       {asTable ? (

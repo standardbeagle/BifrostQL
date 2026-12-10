@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DbaMonitorData, DbaMonitorSnapshot, DbaSection } from '../types';
-import { advance, EMPTY_MONITOR, fileIo, HISTORY_MS, intervalHitPct, rate, topWaits, waitSeries, waitsOverTime } from './monitor-model';
+import { advance, EMPTY_MONITOR, fileIo, HISTORY_MS, ioLabelHeader, intervalHitPct, rate, topWaits, waitSeries, waitsOverTime } from './monitor-model';
 
 const ok = (data: Partial<DbaMonitorData>): DbaSection<DbaMonitorData> => ({
   status: 'ok',
@@ -83,6 +83,16 @@ describe('advance', () => {
     expect(waits.some((w) => w.waitType === 'W0' || w.waitType === 'W12')).toBe(false);
   });
 
+  it('keeps a wait that is in progress but has not ended, ahead of the finished ones (H-02)', () => {
+    const now = (waitType: string, total: number, waitingNow: number, waitingNowMs: number) =>
+      ({ ref: null, values: { ...waitRow(waitType, total, 3).values, waitingNow, waitingNowMs } });
+    let state = advance(EMPTY_MONITOR, snap(0, { waits: ok({ rows: [waitRow('PAGEIOLATCH_SH', 900, 10), now('LCK_M_X', 50, 1, 12_000)] }) }));
+    // The blocked session's wait has not ended: LCK_M_X's total does not move between samples.
+    state = advance(state, snap(2, { waits: ok({ rows: [waitRow('PAGEIOLATCH_SH', 950, 11), now('LCK_M_X', 50, 1, 14_000)] }) }));
+    const waits = topWaits(state);
+    expect(waits.map((w) => [w.waitType, w.waitingNow, w.waitingNowMs])).toEqual([['LCK_M_X', 1, 14_000], ['PAGEIOLATCH_SH', 0, null]]);
+  });
+
   it('ranks sampled waits (Postgres) by the sessions waiting now', () => {
     const state = advance(EMPTY_MONITOR, snap(0, {
       waits: ok({ rows: [
@@ -105,6 +115,15 @@ describe('advance', () => {
       key: '5:1', label: 'shop · shop_data', readBytesPerSec: 8192 * 20, writeBytesPerSec: 0,
       avgReadStallMs: 2, avgWriteStallMs: null, sizeBytes: 1024,
     }]);
+  });
+
+  it('heads the I/O rows by what names them, not "File" over Postgres backend types (H-14 sibling)', () => {
+    const col = (key: string, label: string) => ({ key, label, unit: 'text' as const, estimated: null });
+    // pg_stat_io (PostgresMonitor.StatIoColumns) and its per-table fallback (StatioColumns).
+    expect(ioLabelHeader([col('backendType', 'Backend'), col('object', 'Object'), col('context', 'Context'), { key: 'readsTotal', label: 'Reads', unit: 'count' as const, estimated: null }]))
+      .toBe('Backend · Object · Context');
+    expect(ioLabelHeader([col('database', 'Schema'), col('file', 'Table')])).toBe('Schema · Table');
+    expect(ioLabelHeader([col('database', 'Database'), col('file', 'File')])).toBe('Database · File');
   });
 
   it('reads the hit ratio over the interval from hit and read deltas', () => {
@@ -137,7 +156,7 @@ describe('waits over time', () => {
         ],
       },
     };
-    const wait = (waitType: string) => ({ waitType, value: 0, sampled: false, waitsPerSecond: null });
+    const wait = (waitType: string) => ({ waitType, value: 0, sampled: false, waitsPerSecond: null, waitingNow: 0, waitingNowMs: null });
     const waits = [wait('LCK_M_X'), wait('IDLE')];
     const grid = waitsOverTime(state, waits, now);
     expect(grid.rows.map((r) => r.key)).toEqual(['LCK_M_X', 'IDLE']);

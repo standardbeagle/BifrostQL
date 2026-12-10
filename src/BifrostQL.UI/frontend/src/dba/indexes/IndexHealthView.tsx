@@ -12,13 +12,13 @@ import {
   actionLabel,
   densityHeatmap,
   filterRows,
-  formatBytesShort,
   formatValue,
   fragmentationHistogram,
   joinRows,
   KEY,
   list,
   replaceTableRows,
+  logAxis,
   sizeUsagePoints,
   sortRows,
   summarize,
@@ -28,6 +28,8 @@ import {
   type IndexHealthRow,
 } from './index-health-model';
 import './index-health.css';
+import { formatBytes, formatByteTick } from '../bytes';
+import { formatTimestamp } from '../time';
 
 const MODES: [DbaScanMode, string, string][] = [
   ['quick', 'Quick', 'Reads allocation metadata only: seconds, even on large databases.'],
@@ -142,7 +144,7 @@ export function IndexHealthView() {
         )}
         <span className="dba-status-line">
           {data ? `Last scan: ${MODES.find(([m]) => m === scanMode)?.[1]}.` : ''}
-          {data?.countersSince ? ` Usage counted since ${new Date(data.countersSince).toLocaleString()}.` : ''}
+          {data?.countersSince ? ` Usage counted since ${formatTimestamp(data.countersSince)}.` : ''}
         </span>
       </div>
 
@@ -154,7 +156,7 @@ export function IndexHealthView() {
         <>
           <ul className="dba-indexes__tiles" aria-label="Summary">
             <li><span className="dba-indexes__tile-value">{totals.indexes.toLocaleString()}</span> indexes</li>
-            <li><span className="dba-indexes__tile-value">{formatBytesShort(totals.totalBytes)}</span> in indexes</li>
+            <li><span className="dba-indexes__tile-value">{formatBytes(totals.totalBytes)}</span> in indexes</li>
             <li><span className="dba-indexes__tile-value">{totals.attention.toLocaleString()}</span> need maintenance</li>
             <li><span className="dba-indexes__tile-value">{totals.unused.toLocaleString()}</span> unused</li>
             <li><span className="dba-indexes__tile-value">{totals.overlapGroups.toLocaleString()}</span> overlapping groups</li>
@@ -223,7 +225,7 @@ export function IndexHealthView() {
         description={
           <p>
             {totals.totalPages > 0
-              ? `This reads every page of ${formatBytesShort(totals.totalBytes)} of indexes (${totals.totalPages.toLocaleString()} pages). On a busy server it competes with other work while it runs.`
+              ? `This reads every page of ${formatBytes(totals.totalBytes)} of indexes (${totals.totalPages.toLocaleString()} pages). On a busy server it competes with other work while it runs.`
               : 'This reads every page of every index. On a large database it can take a long time.'}
           </p>
         }
@@ -279,7 +281,7 @@ function IndexTable({ columns, rows, sort, onSort, busy, canRescan, onPreview, o
               </th>
             ))}
             <th scope="col">Badges</th>
-            <th scope="col">Maintenance</th>
+            <th scope="col" className="dba-indexes__actions">Maintenance</th>
           </tr>
         </thead>
         <tbody>
@@ -308,7 +310,7 @@ function IndexRow({ row, columns, busy, canRescan, onPreview, onRescan }: Omit<I
         const value = formatValue(row.values[c.key], c.unit, c.estimated);
         return i === 0
           ? <th key={c.key} scope="row">{value}</th>
-          : <td key={c.key} className={c.unit === 'text' || c.unit === 'time' ? undefined : 'dba-indexes__num'}>{value}</td>;
+          : <td key={c.key} className={c.unit === 'text' ? 'dba-indexes__text' : c.unit === 'time' ? undefined : 'dba-indexes__num'}>{value}</td>;
       })}
       <td>
         {badges.map((b) => (
@@ -399,6 +401,8 @@ function Charts({ rows }: { rows: IndexHealthRow[] }) {
   const density = useMemo(() => densityHeatmap(rows), [rows]);
   const histogram = useMemo(() => fragmentationHistogram(rows), [rows]);
   const points = useMemo(() => sizeUsagePoints(rows), [rows]);
+  const readsAxis = useMemo(() => logAxis(Math.max(1, ...points.map((p) => p.reads + 1)), 10), [points]);
+  const sizeAxis = useMemo(() => logAxis(Math.max(1, ...points.map((p) => p.sizeBytes + 1)), 1024), [points]);
   const [scatterTable, setScatterTable] = useState(false);
   const [histogramTable, setHistogramTable] = useState(false);
   const hasFragmentation = histogram.some((b) => b.indexes > 0);
@@ -443,21 +447,22 @@ function Charts({ rows }: { rows: IndexHealthRow[] }) {
           {scatterTable ? (
             <table className="dba-heatmap__table">
               <thead><tr><th scope="col">Index</th><th scope="col">Size</th><th scope="col">Reads</th><th scope="col">Writes</th></tr></thead>
-              <tbody>{points.map((p) => <tr key={p.name}><th scope="row">{p.name}</th><td>{formatBytesShort(p.sizeBytes)}</td><td>{p.reads.toLocaleString()}</td><td>{p.writes.toLocaleString()}</td></tr>)}</tbody>
+              <tbody>{points.map((p) => <tr key={p.name}><th scope="row">{p.name}</th><td>{formatBytes(p.sizeBytes)}</td><td>{p.reads.toLocaleString()}</td><td>{p.writes.toLocaleString()}</td></tr>)}</tbody>
             </table>
           ) : (
             <div className="dba-indexes__chart-box" role="img" aria-label={`Scatter of ${points.length} indexes: size against reads. Show as table for the values.`}>
               <ResponsiveContainer width="100%" height={260}>
-                <ScatterChart margin={{ top: 8, right: 16, bottom: 24, left: 16 }}>
+                {/* The top and right margins leave room for the largest bubble's radius. */}
+                <ScatterChart margin={{ top: 24, right: 28, bottom: 24, left: 16 }}>
                   <CartesianGrid stroke="var(--ui-border)" />
-                  <XAxis type="number" dataKey="reads1" name="Reads" scale="log" domain={[1, 'auto']} stroke="var(--text-secondary)"
+                  <XAxis type="number" dataKey="reads1" name="Reads" scale="log" domain={readsAxis.domain} ticks={readsAxis.ticks} allowDataOverflow={false} stroke="var(--text-secondary)"
                     tickFormatter={(v: number) => (v - 1).toLocaleString()} label={{ value: 'Reads', position: 'insideBottom', offset: -12, fill: 'var(--text-secondary)' }} />
-                  <YAxis type="number" dataKey="size1" name="Size" scale="log" domain={[1, 'auto']} stroke="var(--text-secondary)"
-                    tickFormatter={(v: number) => formatBytesShort(v)} width={72} />
+                  <YAxis type="number" dataKey="size1" name="Size" scale="log" domain={sizeAxis.domain} ticks={sizeAxis.ticks} stroke="var(--text-secondary)"
+                    tickFormatter={(v: number) => formatByteTick(v - 1)} width={72} />
                   <ZAxis type="number" dataKey="writes" range={[30, 400]} name="Writes" />
                   <Tooltip formatter={(value, name) => {
                     const n = Number(value);
-                    return name === 'Size' ? formatBytesShort(n) : name === 'Reads' ? (n - 1).toLocaleString() : n.toLocaleString();
+                    return name === 'Size' ? formatBytes(n - 1) : name === 'Reads' ? (n - 1).toLocaleString() : n.toLocaleString();
                   }} />
                   <Scatter data={points.map((p) => ({ ...p, reads1: p.reads + 1, size1: p.sizeBytes + 1 }))} fill="var(--accent-action)" fillOpacity={0.6} />
                 </ScatterChart>

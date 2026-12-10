@@ -127,6 +127,10 @@ export const dbaDdlPreview = (
   o?: DbaCallOptions,
 ) => call('dba-ddl-preview', req, SERVER_TIMEOUT_S.preview, o);
 
+/** Previews cancelling a session's statement or ending the session: the session goes in options, not a node. */
+export const dbaSessionPreview = (action: T.DbaSessionAction, sessionId: number, o?: DbaCallOptions) =>
+  call('dba-ddl-preview', { action, options: { sessionId } }, SERVER_TIMEOUT_S.preview, o);
+
 export const dbaDdlApply = (req: { previewToken: string }, o?: DbaCallOptions) =>
   call('dba-ddl-apply', { previewToken: req.previewToken, confirm: true }, SERVER_TIMEOUT_S.apply, o);
 

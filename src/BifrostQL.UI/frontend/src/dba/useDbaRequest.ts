@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BridgeError, bridgeErrorText } from '../lib/native-bridge';
 
 export interface DbaRequestState<V> {
+  /** The answer for the current deps; null while a run for new deps is out, or after they changed. */
   data: V | null;
   /** The failure as display text (summary above the host's words), or null. */
   error: string | null;
@@ -12,11 +13,18 @@ export interface DbaRequestState<V> {
   cancel: () => void;
 }
 
+const sameDeps = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+
 /**
  * Runs one dba-* request for a view. A new run (deps change, `reload`) aborts the one in
  * flight, and unmounting aborts too: the abort reaches the host as a `cancel`, so a
  * superseded catalog scan stops on the database instead of finishing for nobody.
  * Pass `enabled: false` to hold off (no connection yet, pane hidden).
+ *
+ * The answer belongs to the deps it was asked with: when they change, the previous answer
+ * is no longer returned (a view never shows table A's result under table B's name), and an
+ * aborted run never leaves `loading` stuck on. `reload` keeps the answer on screen while the
+ * same request runs again.
  */
 export function useDbaRequest<V>(
   run: (signal: AbortSignal) => Promise<V>,
@@ -24,8 +32,14 @@ export function useDbaRequest<V>(
   options: { enabled?: boolean } = {},
 ): DbaRequestState<V> {
   const enabled = options.enabled ?? true;
-  const [data, setData] = useState<V | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The deps version, bumped during render when deps change (React's derived-state pattern).
+  const [seen, setSeen] = useState<{ deps: readonly unknown[]; version: number }>({ deps, version: 0 });
+  let version = seen.version;
+  if (!sameDeps(seen.deps, deps)) {
+    version = seen.version + 1;
+    setSeen({ deps, version });
+  }
+  const [answer, setAnswer] = useState<{ version: number; data: V | null; error: string | null }>({ version: 0, data: null, error: null });
   const [loading, setLoading] = useState(false);
   const [generation, setGeneration] = useState(0);
   const controller = useRef<AbortController | null>(null);
@@ -44,26 +58,30 @@ export function useDbaRequest<V>(
     controller.current?.abort();
     controller.current = mine;
     setLoading(true);
-    setError(null);
+    setAnswer((a) => (a.version === version ? { ...a, error: null } : { version, data: null, error: null }));
     runRef.current(mine.signal).then(
       (result) => {
         if (mine.signal.aborted) return;
-        setData(result);
+        setAnswer({ version, data: result, error: null });
         setLoading(false);
       },
       (err: unknown) => {
         if (mine.signal.aborted || (err instanceof BridgeError && err.kind === 'aborted')) return;
-        setError(bridgeErrorText(err));
+        setAnswer((a) => ({ version, data: a.version === version ? a.data : null, error: bridgeErrorText(err) }));
         setLoading(false);
       },
     );
     return () => {
       mine.abort();
-      if (controller.current === mine) controller.current = null;
+      if (controller.current === mine) {
+        controller.current = null;
+        // Disabled or unmounted mid-run: nothing is loading any more. A following run sets it again.
+        setLoading(false);
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the caller's deps define a run
-  }, [enabled, generation, ...deps]);
+  }, [enabled, generation, version]);
 
   const reload = useCallback(() => setGeneration((g) => g + 1), []);
-  return { data, error, loading, reload, cancel };
+  const current = answer.version === version;
+  return { data: current ? answer.data : null, error: current ? answer.error : null, loading, reload, cancel };
 }

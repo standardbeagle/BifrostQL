@@ -636,7 +636,8 @@ public sealed class SqlServerCatalog : IDbaCatalog
                     Prop("Structure", t.Badges.Contains("heap") ? "heap" : t.Badges.Contains("columnstore") ? "columnstore" : "clustered index"),
                 };
                 props.AddRange(extra);
-                return DbaSection<DbaNodeDetail>.PartialOf(new DbaNodeDetail(props, null, db.Current ? new DbaTableName(schema, table) : null, IndexColumns), Distinct(missing));
+                var ddl = await DbaTableDdl.TryAsync(async () => await DbaTableDdl.SqlServerAsync(session, dbConn, o, schema, table, ct), nameof(SqlServerCatalog));
+                return DbaSection<DbaNodeDetail>.PartialOf(new DbaNodeDetail(props, ddl, db.Current ? new DbaTableName(schema, table) : null, IndexColumns), Distinct(missing));
             }
             case DbaNodeKinds.Index:
             case DbaNodeKinds.Partition:

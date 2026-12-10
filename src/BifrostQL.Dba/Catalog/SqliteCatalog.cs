@@ -333,7 +333,7 @@ public sealed class SqliteCatalog : IDbaCatalog
                     Prop("Indexes", m.IndexBytes, DbaUnit.Bytes),
                     Prop("Columns", columns, DbaUnit.Count),
                     Prop("WITHOUT ROWID", sql?.Contains("WITHOUT ROWID", StringComparison.OrdinalIgnoreCase) ?? false),
-                ], sql, new DbaTableName(schema, table), IndexColumns));
+                ], await DbaTableDdl.SqliteAsync(session, conn, q, table, ct) ?? sql, new DbaTableName(schema, table), IndexColumns));
             }
             case DbaNodeKinds.Index:
             {

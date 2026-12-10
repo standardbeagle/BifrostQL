@@ -18,7 +18,7 @@ namespace BifrostQL.Dba.Queries;
 /// </summary>
 public sealed class PostgresQueryStats : IDbaQueryStats
 {
-    private const string OrderToken = "/*ORDER*/";
+    internal const string OrderToken = "/*ORDER*/";
     private const string TimeToken = "/*TIME*/";
     private const string TopLevelToken = "/*TOPLEVEL*/";
     public const string HiddenText = "<insufficient privilege>";
@@ -259,7 +259,7 @@ public sealed class PostgresQueryStats : IDbaQueryStats
     private static IEnumerable<DbaUnavailable> Partials(DbaSession session) =>
         session.Capabilities.Features.TryGetValue(DbaFeatures.TopQueries, out var f) ? f.Partial : [];
 
-    private static string Shape(DbaSession session, string sql) => sql
+    internal static string Shape(DbaSession session, string sql) => sql
         .Replace(TimeToken, session.Capabilities.MajorVersion >= 13 ? "total_exec_time" : "total_time", StringComparison.Ordinal)
         .Replace(TopLevelToken, session.Capabilities.MajorVersion >= 14 ? "AND s.toplevel" : "", StringComparison.Ordinal);
 

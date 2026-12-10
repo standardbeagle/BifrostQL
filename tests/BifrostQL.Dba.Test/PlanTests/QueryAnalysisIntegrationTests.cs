@@ -176,6 +176,18 @@ public sealed class QueryAnalysisIntegrationTests
                 "SELECT COUNT(*) FROM pg_stat_statements WHERE query LIKE '/* bifrostui-dba */%'"), CultureInfo.InvariantCulture)
                 .Should().BePositive("pg_stat_statements keeps the pane's leading tag");
             data.Rows.Should().NotContain(r => r.TextPreview.StartsWith(PostgresQueryStats.OwnQueryTag, StringComparison.Ordinal));
+            // The pane's few calls never rank inside the window on a shared server, so the check
+            // above alone holds either way: run the production statement over the whole view.
+            await using var conn = db.CreateConnection();
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM ("
+                + PostgresQueryStats.Shape(session, PostgresQueryStats.TopSql).Replace(PostgresQueryStats.OrderToken, "s.calls", StringComparison.Ordinal)
+                + ") AS t WHERE t.query LIKE '/* bifrostui-dba */%'";
+            DbaSession.Param(cmd, "@take", 1_000_000);
+            DbaSession.Param(cmd, "@own_tag", PostgresQueryStats.OwnQueryPattern);
+            Convert.ToInt64(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture)
+                .Should().Be(0, "the top-queries statement leaves out every row that starts with the pane's tag");
         }
 
         // The keys the advisor's workload source reads (TopQueryWorkloadJoinTests pins the reader).

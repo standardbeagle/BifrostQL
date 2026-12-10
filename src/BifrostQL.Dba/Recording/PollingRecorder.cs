@@ -57,13 +57,21 @@ public abstract class PollingRecorder : IDbaRecorder
         return availability;
     }
 
+    /// <summary>
+    /// Longest <see cref="StopAsync"/> waits for an in-flight poll to end before tearing down. The
+    /// teardown opens its own connection, so it never needs the loop gone; a poll stuck on a slow
+    /// server must not spend the whole stop budget and leave the server-side capture behind.
+    /// </summary>
+    public static readonly TimeSpan LoopStopGrace = TimeSpan.FromSeconds(1);
+
     public async Task<DbaRecorderCleanup> StopAsync(CancellationToken ct)
     {
         await _stop.CancelAsync();
         if (_loop is not null)
         {
-            try { await _loop.WaitAsync(ct); }
-            catch (OperationCanceledException) { /* the loop's own cancellation */ }
+            try { await _loop.WaitAsync(LoopStopGrace, ct); }
+            catch (TimeoutException) { /* a slow poll: tear down beside it */ }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { /* the loop's own cancellation */ }
         }
         return await TeardownAsync(ct);
     }

@@ -102,4 +102,45 @@ public sealed class PgActivitySamplerTests
         s.Sample([Row(11, "idle", 2.0, 2.3, "SELECT b", 2.6)]).Should().BeEmpty("an idle backend that comes back is not a new statement");
         s.Sample([Row(11, "idle", 3.0, 3.1, "SELECT c", 3.2)]).Should().ContainSingle("a new query_start is");
     }
+
+    private static PgActivityRow InXact(int pid, string state, double startS, double? changeS, string query, double atS, double? xactS) =>
+        Row(pid, state, startS, changeS, query, atS) with { XactStart = xactS is null ? null : T0.AddSeconds(xactS.Value) };
+
+    // Postgres restamps query_start at Parse, Bind and Execute. A sample during Parse/Bind (wide on
+    // a loaded server) and the next during Execute saw two query_starts, and the sampler reported
+    // the statement twice: once as an unobserved 55 µs statement, once again when it ended.
+    [Fact]
+    public void A_statement_restamped_between_protocol_messages_is_reported_once_from_its_first_stamp()
+    {
+        var s = new PgActivitySampler();
+        s.Sample([]);
+        s.Sample([InXact(10, "active", 1.0, 1.0, "SELECT pg_sleep(0.6)", 1.00005, 1.0)]).Should().BeEmpty("parsing");
+        s.Sample([InXact(10, "active", 1.0001, 1.0001, "SELECT pg_sleep(0.6)", 1.3, 1.0)]).Should().BeEmpty("the same statement, now executing");
+        var done = s.Sample([InXact(10, "idle", 1.0001, 1.6, "SELECT pg_sleep(0.6)", 1.8, null)]);
+        done.Should().ContainSingle();
+        done[0].Exact.Should().BeTrue();
+        done[0].Duration.Should().Be(TimeSpan.FromMilliseconds(600), "timed from the Parse stamp");
+    }
+
+    [Fact]
+    public void A_restamp_seen_only_once_active_then_idle_is_reported_once()
+    {
+        var s = new PgActivitySampler();
+        s.Sample([]);
+        s.Sample([InXact(10, "active", 1.0, 1.0, "SELECT pg_sleep(0.6)", 1.00005, 1.0)]);
+        s.Sample([InXact(10, "idle", 1.0001, 1.6, "SELECT pg_sleep(0.6)", 1.8, null)]).Should().ContainSingle()
+            .Which.Duration.Should().Be(TimeSpan.FromMilliseconds(600));
+    }
+
+    [Fact]
+    public void The_same_text_run_again_in_a_new_transaction_is_two_statements()
+    {
+        var s = new PgActivitySampler();
+        s.Sample([]);
+        s.Sample([InXact(10, "active", 1.0, 1.0, "SELECT pg_sleep(0.6)", 1.3, 1.0)]);
+        s.Sample([InXact(10, "active", 2.0, 2.0, "SELECT pg_sleep(0.6)", 2.25, 2.0)]).Should().ContainSingle("the first run ended unobserved")
+            .Which.Exact.Should().BeFalse();
+        s.Sample([InXact(10, "idle", 2.0, 2.5, "SELECT pg_sleep(0.6)", 2.75, null)]).Should().ContainSingle()
+            .Which.Duration.Should().Be(TimeSpan.FromMilliseconds(500));
+    }
 }

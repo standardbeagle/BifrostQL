@@ -47,11 +47,14 @@ public sealed class MySqlRecorder : PollingRecorder
     private const string HistorySelect = """
         SELECT h.THREAD_ID, h.EVENT_ID, h.SQL_TEXT, h.CURRENT_SCHEMA, h.TIMER_WAIT, h.LOCK_TIME,
                h.ROWS_EXAMINED, h.ROWS_SENT, h.ROWS_AFFECTED, h.NO_INDEX_USED, h.MYSQL_ERRNO, h.MESSAGE_TEXT,
-               t.PROCESSLIST_USER, t.PROCESSLIST_ID, a.ATTR_VALUE
+               t.PROCESSLIST_USER, t.PROCESSLIST_ID, a.ATTR_VALUE,
+               h.TIMER_END, c.TIMER_START, UTC_TIMESTAMP(6)
           FROM performance_schema.{0} h
           JOIN performance_schema.threads t ON t.THREAD_ID = h.THREAD_ID
           LEFT JOIN performance_schema.session_connect_attrs a
             ON a.PROCESSLIST_ID = t.PROCESSLIST_ID AND a.ATTR_NAME = 'program_name'
+          LEFT JOIN performance_schema.events_statements_current c
+            ON c.THREAD_ID = PS_CURRENT_THREAD_ID() AND c.NESTING_EVENT_ID IS NULL
          WHERE h.THREAD_ID <> PS_CURRENT_THREAD_ID()
            AND h.NESTING_EVENT_ID IS NULL
            AND h.END_EVENT_ID IS NOT NULL
@@ -184,9 +187,10 @@ public sealed class MySqlRecorder : PollingRecorder
         await using var cmd = Command(sql);
         DbaSession.Param(cmd, "@all", Request.AllDatabases);
         await using var r = await cmd.ExecuteReaderAsync(ct);
-        var at = Iso(DateTimeOffset.UtcNow);
+        var readAt = DateTimeOffset.UtcNow;
         while (await r.ReadAsync(ct))
         {
+            var at = Iso(EndedAt(r) ?? readAt);
             var thread = Convert.ToInt64(r.GetValue(0), CultureInfo.InvariantCulture);
             var eventId = Convert.ToInt64(r.GetValue(1), CultureInfo.InvariantCulture);
             var text = r.IsDBNull(2) ? "" : r.GetString(2);
@@ -239,6 +243,24 @@ public sealed class MySqlRecorder : PollingRecorder
                 Rows: now.Sent - before.Sent,
                 Database: schema.Length == 0 ? null : schema));
         }
+    }
+
+    /// <summary>
+    /// When the statement finished, on the server's clock: its <c>TIMER_END</c> placed against this
+    /// read's own start (<c>TIMER_START</c> of the current statement, taken with
+    /// <c>UTC_TIMESTAMP(6)</c>, which MySQL fixes at statement start). The time the recorder read
+    /// the row is not it: on a slow server that read lags the statement by seconds, and the pair
+    /// with the api event that sent it (2 s window) never forms. Null when either timer is missing.
+    /// </summary>
+    private static DateTimeOffset? EndedAt(DbDataReader r)
+    {
+        if (r.IsDBNull(15) || r.IsDBNull(16) || r.IsDBNull(17))
+            return null;
+        var endPs = Convert.ToDecimal(r.GetValue(15), CultureInfo.InvariantCulture);
+        var nowPs = Convert.ToDecimal(r.GetValue(16), CultureInfo.InvariantCulture);
+        var now = new DateTimeOffset(DateTime.SpecifyKind(r.GetDateTime(17), DateTimeKind.Utc));
+        var ticks = (endPs - nowPs) / 100_000m; // 1 tick = 100 ns = 100,000 ps
+        return now.AddTicks((long)ticks);
     }
 
     private static long? Long(DbDataReader r, int ordinal) =>

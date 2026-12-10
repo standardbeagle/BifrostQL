@@ -143,6 +143,44 @@ public sealed class RecordingIntegrationTests
         }
     }
 
+    /// <summary>
+    /// A server event carries the time its statement finished, not the time the recorder read it:
+    /// on a slow server a read lags by seconds, and the api event that sent the statement then
+    /// never pairs. A 5 s sample interval makes the lag certain: marker B runs right after a read.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer)]
+    [InlineData(BifrostDbProvider.PostgreSql)]
+    [InlineData(BifrostDbProvider.MySql)]
+    public async Task A_server_event_is_stamped_when_its_statement_finished_not_when_the_recorder_read_it(BifrostDbProvider engine)
+    {
+        SkipUnlessConfigured(engine);
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-rec-time");
+        await using var registry = new DbaRecorderRegistry();
+        var session = await SessionAsync(db, registry, TestHostTag());
+        var started = await registry.StartAsync(session, Start(sampleMs: 5000), CancellationToken.None);
+        started.ServerCapture.Status.Should().NotBe(DbaStatus.Unavailable, started.ServerCapture.Unavailable?.Sentence);
+
+        var tag = "dba-time-" + Guid.NewGuid().ToString("N")[..12];
+        bool Has(IReadOnlyList<DbaCapturedStatement> all, int n) =>
+            all.Any(e => e.Source == "server" && e.Text.Contains($"{tag}-{n} ", StringComparison.Ordinal));
+        // Marker 1 shows up right after a read; marker 2 then waits most of an interval for the next.
+        await RunPlainAsync(db, Marker(engine, tag, 1));
+        (await PollUntilAsync(registry, started.RecordingId, all => Has(all, 1))).Should().Contain(e => e.Text.Contains($"{tag}-1 ", StringComparison.Ordinal));
+
+        var sent = DateTimeOffset.UtcNow;
+        await RunPlainAsync(db, Marker(engine, tag, 2));
+        var returned = DateTimeOffset.UtcNow;
+        var events = await PollUntilAsync(registry, started.RecordingId, all => Has(all, 2));
+
+        var hit = events.Where(e => e.Source == "server" && e.Text.Contains($"{tag}-2 ", StringComparison.Ordinal)).ToArray();
+        hit.Should().ContainSingle();
+        var at = DateTimeOffset.Parse(hit[0].At, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+        // The server finished it between the send and the return; 1 s covers clock granularity.
+        at.Should().BeOnOrAfter(sent - TimeSpan.FromSeconds(1)).And.BeOnOrBefore(returned + TimeSpan.FromSeconds(1),
+            $"marker 2 returned at {returned:O}; the recorder read it later");
+    }
+
     private static async Task<int> CountSessionsAsync(DbaTestDb db, string recordingId) =>
         Convert.ToInt32(await db.ScalarAsync(
             $"SELECT COUNT(*) FROM sys.server_event_sessions WHERE name LIKE N'bifrostui[_]rec[_]%[_]{recordingId[..8]}'"), CultureInfo.InvariantCulture);
@@ -168,7 +206,15 @@ public sealed class RecordingIntegrationTests
         var poll = registry.Poll(started.RecordingId, 0, 10);
         poll.State.Should().Be(DbaRecordingState.Stopped);
         poll.StopReason.Should().Be(DbaStopReason.Lease);
-        (await CountSessionsAsync(db, started.RecordingId)).Should().Be(0);
+        // The recording reads Stopped as soon as the lease stops it; the drop runs after that,
+        // on its own connection. Wait for the drop, not for a fixed time.
+        var sessions = await CountSessionsAsync(db, started.RecordingId);
+        while (sessions != 0 && DateTime.UtcNow < until)
+        {
+            await Task.Delay(250);
+            sessions = await CountSessionsAsync(db, started.RecordingId);
+        }
+        sessions.Should().Be(0, "the lease stop drops the recording's session");
     }
 
     [SkippableFact]
@@ -354,8 +400,12 @@ public sealed class RecordingIntegrationTests
         body.Should().NotContain("\"errors\"");
 
         var server = engine != BifrostDbProvider.Sqlite;
+        // The pair's link sits on whichever half arrived second: the api event when the server's
+        // measurement came first (the sampler ran ahead of a client still reading its rows, as
+        // on a loaded host), the server event otherwise. The UI and the workload source read
+        // both; so does this test.
         var events = await PollUntilAsync(registry, started.RecordingId, all =>
-            all.Any(e => e.Source == "api") && (!server || all.Any(e => e.Source == "server" && e.CorrelatedSeq is not null)));
+            all.Any(e => e.Source == "api") && (!server || Pairs(all).Any()));
 
         var api = events.Where(e => e.Source == "api").ToArray();
         api.Should().NotBeEmpty();
@@ -365,10 +415,33 @@ public sealed class RecordingIntegrationTests
         api[0].Database.Should().NotBeNull();
         if (server)
         {
-            var paired = events.Where(e => e.Source == "server" && e.CorrelatedSeq is not null).ToArray();
-            paired.Should().NotBeEmpty($"a server event pairs with the api event (got {string.Join(" | ", events.Select(e => e.Source + ":" + e.Text[..Math.Min(80, e.Text.Length)]))})");
-            api.Select(e => e.Seq).Should().Contain(paired[0].CorrelatedSeq!.Value);
+            var pairs = Pairs(events).ToArray();
+            pairs.Should().NotBeEmpty($"a server event pairs with the api event (got {string.Join(" | ", events.Select(e =>
+                $"{e.Seq} {e.Source} {e.At} {e.DurationUs}us db={e.Database} s={e.SessionId} ->{e.CorrelatedSeq} {Flat(e.Text)}"))})");
+            pairs[0].Api.GraphQlPath.Should().Be("orders");
         }
+    }
+
+    /// <summary>Every (api, server) pair in <paramref name="events"/>, whichever half carries the link.</summary>
+    private static IEnumerable<(DbaCapturedStatement Api, DbaCapturedStatement Server)> Pairs(IReadOnlyList<DbaCapturedStatement> events)
+    {
+        var bySeq = events.ToDictionary(e => e.Seq);
+        foreach (var e in events)
+        {
+            if (e.CorrelatedSeq is not { } other || !bySeq.TryGetValue(other, out var partner))
+                continue;
+            if (e.Source == "api" && partner.Source == "server")
+                yield return (e, partner);
+            else if (e.Source == "server" && partner.Source == "api")
+                yield return (partner, e);
+        }
+    }
+
+    /// <summary>One line of at most 120 characters, for failure messages.</summary>
+    private static string Flat(string text)
+    {
+        var flat = string.Join(' ', text.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries));
+        return flat[..Math.Min(120, flat.Length)];
     }
 
     private static async Task<WebApplication> GraphQlHostAsync(DbaTestDb db, DbaRecorderRegistry registry)

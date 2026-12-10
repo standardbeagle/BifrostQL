@@ -10,7 +10,8 @@ public sealed record PgActivityRow(
     DateTimeOffset? QueryStart,
     DateTimeOffset? StateChange,
     string? Query,
-    DateTimeOffset SampledAt);
+    DateTimeOffset SampledAt,
+    DateTimeOffset? XactStart = null);
 
 /// <summary>A statement the sampler saw finish. <see cref="Exact"/> false: its end was not observed, the duration is a lower bound.</summary>
 public sealed record PgFinishedStatement(PgActivityRow Row, DateTimeOffset EndedAt, TimeSpan Duration, bool Exact);
@@ -30,10 +31,17 @@ public sealed record PgFinishedStatement(PgActivityRow Row, DateTimeOffset Ended
 /// The first sample only primes: what backends ran before the recording is never reported.
 /// Statements shorter than the interval that are followed by another statement on the same
 /// backend before the next sample are missed; the UI says so. Not thread-safe.
+/// <para>One statement can show more than one <c>query_start</c>: over the extended protocol
+/// Postgres restamps it at each of Parse, Bind and Execute, all inside one transaction. A
+/// sample that lands before Execute (likelier the slower the server) sees an earlier stamp than
+/// the next one, so a new <c>query_start</c> with the same text in the same transaction, or
+/// the same text gone idle, is the same statement continuing (<see cref="IsContinuation"/>),
+/// timed from its first stamp. The cost: the same text run twice back to back with no sample
+/// seeing it idle in between counts once.</para>
 /// </summary>
 public sealed class PgActivitySampler
 {
-    private sealed record Watch(PgActivityRow Row, DateTimeOffset LastSeenActive);
+    private sealed record Watch(PgActivityRow Row, DateTimeOffset LastSeenActive, DateTimeOffset FirstStart);
 
     private readonly Dictionary<int, Watch> _active = new();
     private readonly Dictionary<int, DateTimeOffset> _reported = new();
@@ -59,9 +67,19 @@ public sealed class PgActivitySampler
 
             if (IsActive(row.State))
             {
+                var first = start;
                 if (_active.TryGetValue(row.Pid, out var watched) && watched.Row.QueryStart != start)
-                    ReportUnobserved(watched, finished);
-                _active[row.Pid] = new Watch(row, row.SampledAt);
+                {
+                    if (IsContinuation(watched.Row, row))
+                        first = watched.FirstStart;
+                    else
+                        ReportUnobserved(watched, finished);
+                }
+                else if (watched is not null)
+                {
+                    first = watched.FirstStart;
+                }
+                _active[row.Pid] = new Watch(row, row.SampledAt, first);
                 continue;
             }
 
@@ -71,14 +89,24 @@ public sealed class PgActivitySampler
                 _reported[row.Pid] = start;
                 continue;
             }
+            var began = start;
             if (_active.TryGetValue(row.Pid, out var was) && was.Row.QueryStart != start)
-                ReportUnobserved(was, finished);
+            {
+                if (IsContinuation(was.Row, row))
+                    began = was.FirstStart;
+                else
+                    ReportUnobserved(was, finished);
+            }
+            else if (was is not null)
+            {
+                began = was.FirstStart;
+            }
             _active.Remove(row.Pid);
             if (_reported.TryGetValue(row.Pid, out var last) && last == start)
                 continue;
             _reported[row.Pid] = start;
             var end = row.StateChange is { } sc && sc >= start ? sc : row.SampledAt;
-            finished.Add(new PgFinishedStatement(row, end, end - start, row.StateChange is not null));
+            finished.Add(new PgFinishedStatement(row, end, end - began, row.StateChange is not null));
         }
 
         foreach (var pid in _active.Keys.Where(p => !seen.Contains(p)).ToArray())
@@ -113,9 +141,18 @@ public sealed class PgActivitySampler
         if (_reported.TryGetValue(watched.Row.Pid, out var last) && last == start)
             return;
         _reported[watched.Row.Pid] = start;
-        var duration = watched.LastSeenActive - start;
+        var duration = watched.LastSeenActive - watched.FirstStart;
         finished.Add(new PgFinishedStatement(watched.Row, watched.LastSeenActive, duration < TimeSpan.Zero ? TimeSpan.Zero : duration, false));
     }
+
+    /// <summary>
+    /// Whether <paramref name="next"/> is the statement <paramref name="watched"/> showed, restamped
+    /// by a later protocol message: the same text, and the same transaction when both rows name
+    /// one (a statement that has gone idle names none).
+    /// </summary>
+    private static bool IsContinuation(PgActivityRow watched, PgActivityRow next) =>
+        string.Equals(watched.Query, next.Query, StringComparison.Ordinal)
+        && (watched.XactStart is null || next.XactStart is null || watched.XactStart == next.XactStart);
 
     private static bool IsActive(string? state) =>
         string.Equals(state, "active", StringComparison.Ordinal) || string.Equals(state, "fastpath function call", StringComparison.Ordinal);

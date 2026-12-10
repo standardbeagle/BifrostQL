@@ -36,7 +36,7 @@ public sealed class PostgresRecorder : PollingRecorder
         "Add pg_stat_statements to shared_preload_libraries, restart the server, then run CREATE EXTENSION pg_stat_statements;";
 
     internal const string ActivitySql = Marker + """
-         SELECT pid, datname, usename, application_name, state, query_start, state_change, query, clock_timestamp()
+         SELECT pid, datname, usename, application_name, state, query_start, state_change, query, clock_timestamp(), xact_start
            FROM pg_stat_activity
           WHERE pid <> pg_backend_pid()
             AND coalesce(application_name, '') <> 'bifrostui-dba'
@@ -127,7 +127,8 @@ public sealed class PostgresRecorder : PollingRecorder
                 Stamp(r, 5),
                 Stamp(r, 6),
                 r.IsDBNull(7) ? null : r.GetString(7),
-                sampledAt));
+                sampledAt,
+                Stamp(r, 9)));
         }
         return rows;
     }

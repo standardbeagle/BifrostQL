@@ -264,3 +264,29 @@ export function intervalHitPct(state: MonitorState): number | null {
   if (requests !== undefined && disk !== undefined && requests > 0) return Math.max(0, 100 * (1 - disk / requests));
   return null;
 }
+
+/**
+ * Waits over time for the shared heatmap: a row per wait (in `waits` order), a column per
+ * minute of the history window (oldest left), each cell the mean of that wait's series in the
+ * minute; a minute with no sample is empty, not zero.
+ */
+export function waitsOverTime(state: MonitorState, waits: readonly WaitDelta[], now: number, slices = 15) {
+  const width = HISTORY_MS / slices;
+  const start = now - HISTORY_MS;
+  const columns = Array.from({ length: slices }, (_, i) => {
+    const ago = Math.round((HISTORY_MS - i * width) / 60_000);
+    return { key: String(i), label: ago === 0 ? 'now' : `−${ago} min` };
+  });
+  const cells = waits.flatMap((w) => {
+    const sums = new Array<number>(slices).fill(0);
+    const counts = new Array<number>(slices).fill(0);
+    for (const p of state.series[waitSeries(w.waitType)] ?? []) {
+      const i = Math.floor((p.at - start) / width);
+      if (i < 0 || i >= slices) continue;
+      sums[i] += p.value;
+      counts[i] += 1;
+    }
+    return columns.map((c, i) => ({ row: w.waitType, column: c.key, value: counts[i] ? sums[i] / counts[i] : null }));
+  });
+  return { rows: waits.map((w) => ({ key: w.waitType, label: w.waitType })), columns, cells };
+}

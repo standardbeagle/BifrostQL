@@ -90,17 +90,14 @@
   border-radius: 6px;
 }
 
-.dba-recording__table,
-.dba-recording__heatmap {
+.dba-recording__table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
 }
 
 .dba-recording__table th,
-.dba-recording__table td,
-.dba-recording__heatmap th,
-.dba-recording__heatmap td {
+.dba-recording__table td {
   padding: 3px 6px;
   border-bottom: 1px solid var(--ui-border);
   text-align: left;
@@ -125,21 +122,6 @@
   display: block;
   color: var(--accent-action-text);
 }
-
-.dba-recording__heatmap caption {
-  padding: 4px;
-  text-align: left;
-  color: var(--ui-muted-foreground);
-}
-
-.dba-recording__heatmap td {
-  text-align: right;
-}
-
-.dba-recording__heatmap td[data-level="1"] { background: color-mix(in srgb, var(--accent-action-fill) 12%, transparent); }
-.dba-recording__heatmap td[data-level="2"] { background: color-mix(in srgb, var(--accent-action-fill) 22%, transparent); }
-.dba-recording__heatmap td[data-level="3"] { background: color-mix(in srgb, var(--accent-action-fill) 32%, transparent); }
-.dba-recording__heatmap td[data-level="4"] { background: color-mix(in srgb, var(--accent-action-fill) 42%, transparent); }
 
 .dba-recording__saved-list,
 .dba-recording__plan-tree,

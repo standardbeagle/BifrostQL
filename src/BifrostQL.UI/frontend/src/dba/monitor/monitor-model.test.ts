@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DbaMonitorData, DbaMonitorSnapshot, DbaSection } from '../types';
-import { advance, EMPTY_MONITOR, fileIo, HISTORY_MS, intervalHitPct, rate, topWaits, waitSeries } from './monitor-model';
+import { advance, EMPTY_MONITOR, fileIo, HISTORY_MS, intervalHitPct, rate, topWaits, waitSeries, waitsOverTime } from './monitor-model';
 
 const ok = (data: Partial<DbaMonitorData>): DbaSection<DbaMonitorData> => ({
   status: 'ok',
@@ -120,5 +120,33 @@ describe('advance', () => {
     }));
     expect(topWaits(state)).toEqual([]);
     expect(state.series).toEqual({});
+  });
+});
+
+describe('waits over time', () => {
+  it('averages each wait per minute of the window and leaves unsampled minutes empty', () => {
+    const now = 10 * HISTORY_MS;
+    const state = {
+      ...EMPTY_MONITOR,
+      series: {
+        [waitSeries('LCK_M_X')]: [
+          { at: now - HISTORY_MS - 1, value: 999 },
+          { at: now - HISTORY_MS + 1_000, value: 10 },
+          { at: now - HISTORY_MS + 2_000, value: 30 },
+          { at: now - 30_000, value: 5 },
+        ],
+      },
+    };
+    const wait = (waitType: string) => ({ waitType, value: 0, sampled: false, waitsPerSecond: null });
+    const waits = [wait('LCK_M_X'), wait('IDLE')];
+    const grid = waitsOverTime(state, waits, now);
+    expect(grid.rows.map((r) => r.key)).toEqual(['LCK_M_X', 'IDLE']);
+    expect(grid.columns).toHaveLength(15);
+    expect(grid.columns[0].label).toBe('−15 min');
+    const lock = grid.cells.filter((c) => c.row === 'LCK_M_X').map((c) => c.value);
+    expect(lock[0]).toBe(20);
+    expect(lock[14]).toBe(5);
+    expect(lock.slice(1, 14).every((v) => v === null)).toBe(true);
+    expect(grid.cells.filter((c) => c.row === 'IDLE').every((c) => c.value === null)).toBe(true);
   });
 });

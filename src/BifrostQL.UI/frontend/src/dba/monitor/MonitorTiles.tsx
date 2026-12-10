@@ -1,9 +1,10 @@
 import { useId, useState, type ReactNode } from 'react';
 import { DbaSectionView } from '../DbaUnavailableCard';
+import { Heatmap } from '../viz/Heatmap';
 import type { DbaColumnSpec, DbaMonitorData, DbaRow, DbaSection } from '../types';
 import { formatBytes, formatCount, formatMs, formatPct, formatRate, formatValue } from './format';
 import {
-  COUNTER_LABELS, fileIo, HEADLINE_COUNTERS, intervalHitPct, isCumulative, topWaits, waitSeries,
+  COUNTER_LABELS, fileIo, HEADLINE_COUNTERS, intervalHitPct, isCumulative, topWaits, waitsOverTime,
   type MonitorState, type SeriesPoint,
 } from './monitor-model';
 
@@ -233,7 +234,9 @@ export function WaitsTile({ state }: { state: MonitorState }) {
         if (waits.length === 0) return <p className="dba-mon-ok">Nothing is waiting.</p>;
         const sampled = waits.some((w) => w.sampled);
         const max = Math.max(...waits.map((w) => w.value), 1e-9);
+        const overTime = waitsOverTime(state, waits, state.last?.at ?? 0);
         return (
+          <>
           <table className="dba-mon-table dba-mon-waits">
             <caption className="dba-mon-sr">Top waits</caption>
             <thead>
@@ -241,7 +244,6 @@ export function WaitsTile({ state }: { state: MonitorState }) {
                 <th scope="col">Wait</th>
                 <th scope="col">{sampled ? 'Sessions waiting' : 'Waited per second'}</th>
                 {!sampled && <th scope="col">Waits/s</th>}
-                <th scope="col">Last 15 min</th>
               </tr>
             </thead>
             <tbody>
@@ -253,11 +255,20 @@ export function WaitsTile({ state }: { state: MonitorState }) {
                     {sampled ? formatCount(w.value) : formatMs(w.value)}
                   </td>
                   {!sampled && <td className="dba-num">{w.waitsPerSecond === null ? '…' : formatCount(w.waitsPerSecond)}</td>}
-                  <td><Sparkline points={state.series[waitSeries(w.waitType)]} label={w.waitType} format={sampled ? formatCount : formatMs} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
+          <Heatmap
+            title="Waits over the last 15 minutes"
+            rows={overTime.rows}
+            columns={overTime.columns}
+            cells={overTime.cells}
+            formatValue={sampled ? formatCount : formatMs}
+            lowLabel={sampled ? 'Fewer sessions' : 'Less waiting'}
+            highLabel={sampled ? 'More sessions' : 'More waiting'}
+          />
+          </>
         );
       }}
     </Tile>

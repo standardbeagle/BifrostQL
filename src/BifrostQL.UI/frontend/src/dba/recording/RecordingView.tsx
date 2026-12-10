@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Heatmap } from '../viz/Heatmap';
 import { bridgeErrorText } from '../../lib/native-bridge';
 import {
   dbaCapabilities, dbaDdlPreview, dbaPlan, dbaRecordingList, dbaRecordingPoll, dbaRecordingStart, dbaRecordingStop,
@@ -480,31 +481,31 @@ function RecordingResults({ events, aggregates, live, labelId }: {
 }
 
 /**
- * Statement count per time bucket (rows) and duration bucket (columns), as a table whose cell
- * shading carries the count; the number is in every cell, so nothing depends on colour.
+ * Statement count per time bucket (rows) and duration bucket (columns), on the shared heatmap:
+ * one Tab stop with arrow keys, each cell read as its time, duration and count, and Show as
+ * table for the plain numbers.
  */
 function LatencyHeatmap({ grid }: { grid: ReturnType<typeof latencyGrid> }) {
   if (grid.times.length === 0) return <p>No timed statements yet.</p>;
+  const cells = grid.times.flatMap((t, i) => grid.counts[i].map((count, j) => ({
+    row: t,
+    column: LATENCY_BUCKETS[j].label,
+    value: count,
+    label: `${count.toLocaleString()} ${count === 1 ? 'statement' : 'statements'}`,
+  })));
   return (
-    <div className="dba-recording__table-wrap" tabIndex={0} role="region" aria-label="Latency over time">
-      <table className="dba-recording__heatmap">
-        <caption>Statements by time since the first one (rows) and duration (columns)</caption>
-        <thead>
-          <tr><th scope="col">Since start</th>{LATENCY_BUCKETS.map((b) => <th key={b.label} scope="col">{b.label}</th>)}</tr>
-        </thead>
-        <tbody>
-          {grid.times.map((t, i) => (
-            <tr key={t}>
-              <th scope="row">{t}</th>
-              {grid.counts[i].map((count, j) => (
-                <td key={LATENCY_BUCKETS[j].label} data-level={count === 0 ? 0 : Math.min(4, Math.ceil((count / Math.max(1, grid.max)) * 4))}>
-                  {count || ''}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div role="region" aria-label="Latency over time">
+      <Heatmap
+        title="Statements by time since the first one (rows) and duration (columns)"
+        rows={grid.times.map((t) => ({ key: t, label: t }))}
+        columns={LATENCY_BUCKETS.map((b) => ({ key: b.label, label: b.label }))}
+        cells={cells}
+        domain={[0, Math.max(1, grid.max)]}
+        lowLabel="Fewer"
+        highLabel="More statements"
+        formatValue={(v) => Math.round(v).toLocaleString()}
+        cellSize={28}
+      />
     </div>
   );
 }

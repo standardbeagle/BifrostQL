@@ -22,6 +22,7 @@ export type {
   DbSchemaManyToManyJoin,
   DbSchemaIndex,
   DbSchemaMetadataEntry,
+  DbSchemaFileLimits,
 } from './metadata';
 
 export type { SavedObjectType, SavedObject } from './saved-object';

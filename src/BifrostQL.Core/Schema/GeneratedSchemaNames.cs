@@ -42,7 +42,7 @@ namespace BifrostQL.Core.Schema
         public static readonly IReadOnlySet<string> SharedTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "database", "databaseInput",
-            "dbTableSchema", "dbColumnSchema", "dbIndexSchema", "dbJoinSchema", "dbManyToManyJoinSchema", "dbMetadataSchema",
+            "dbTableSchema", "dbColumnSchema", "dbIndexSchema", "dbJoinSchema", "dbManyToManyJoinSchema", "dbMetadataSchema", "dbFileColumnSchema",
             "AggregateOperations", "RowCapabilities", "GenericTableResult", "GenericColumnMetadata",
             "DeferredReviewItem", "DeferredUndoConflict", "DeferredUndoResult", "bifrost_save_op",
             PivotSurface.AggregateEnumName,

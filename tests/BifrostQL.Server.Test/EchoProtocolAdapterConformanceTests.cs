@@ -43,6 +43,12 @@ namespace BifrostQL.Server.Test
         // refused there; the echo wire propagates the server's error, code and all.
         protected override bool AdapterSupportsOperationIdRefusal => true;
 
+        // The echo wire carries the caller's operation id (EchoMutationRequest.OperationId), so the
+        // replay and REUSED/INVALID_VALUE/ANONYMOUS refusals run end to end. Every write it sends
+        // records the id, so none can be refused as unsupported.
+        protected override bool AdapterCarriesOperationId => true;
+        protected override bool AdapterSupportsUnrecordableWrite => false;
+
         protected override async Task<object?> ExecuteMutationAsync(ConformanceMutationRequest request)
         {
             var adapter = Host.Services.GetRequiredService<EchoProtocolAdapter>();
@@ -60,6 +66,7 @@ namespace BifrostQL.Server.Test
                 PrimaryKey = request.PrimaryKey,
                 Principal = request.Principal,
                 Endpoint = request.Endpoint,
+                OperationId = request.OperationId,
             });
         }
     }

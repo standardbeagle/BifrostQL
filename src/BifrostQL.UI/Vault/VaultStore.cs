@@ -80,6 +80,15 @@ public static class VaultStore
         }
     }
 
+    /// <summary>
+    /// The config directory for a <c>--vault</c> path: the vault file's folder, or
+    /// <see cref="DefaultConfigDir"/> without one. Saved objects and the user's profile files
+    /// live here, so they follow <c>--vault</c> when it relocates the config.
+    /// </summary>
+    public static string ConfigDirFor(string? vaultPath) => vaultPath is { Length: > 0 }
+        ? Path.GetDirectoryName(Path.GetFullPath(vaultPath)) ?? DefaultConfigDir
+        : DefaultConfigDir;
+
     public static string DefaultVaultPath => Path.Combine(DefaultConfigDir, "vault.json.enc");
     public static string DefaultKeyPath => Path.Combine(DefaultConfigDir, "master.key");
 

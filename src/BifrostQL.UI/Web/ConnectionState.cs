@@ -11,7 +11,12 @@ namespace BifrostQL.UI.Web
     /// (<see cref="ConnectionScopedSavedObjectStore"/>); null derives it from the connection
     /// string (<see cref="SavedObjectScopes.FromConnectionString"/>).
     /// </param>
-    public sealed record ActiveConnection(string ConnectionString, BifrostDbProvider Provider, string? SavedObjectScope = null);
+    /// <param name="ProfileSchema">
+    /// The quickstart schema whose bundled <c>&lt;schema&gt;.bifrost.json</c> profiles this
+    /// connection serves, or null for none. Set by <see cref="ConnectionState.ActivateAsync"/>, so a
+    /// later profile apply rebinds the same bundled set (<see cref="ProfileActivation.ApplyAsync"/>).
+    /// </param>
+    public sealed record ActiveConnection(string ConnectionString, BifrostDbProvider Provider, string? SavedObjectScope = null, string? ProfileSchema = null);
 
     /// <summary>
     /// Shared-by-reference holder for the host's active database connection. A single
@@ -45,6 +50,23 @@ namespace BifrostQL.UI.Web
 
         /// <summary>Path to the encrypted vault file (from <c>--vault</c>), or null for the default.</summary>
         public string? VaultPath { get; set; }
+
+        /// <summary>
+        /// Runs <paramref name="action"/> on the active connection while no activation can run, so a
+        /// profile rebind cannot interleave with a connect that swaps the database under it.
+        /// </summary>
+        internal async Task RunExclusiveAsync(Func<ActiveConnection, Task> action, CancellationToken ct)
+        {
+            await _activation.WaitAsync(ct);
+            try
+            {
+                await action(RequireActive());
+            }
+            finally
+            {
+                _activation.Release();
+            }
+        }
 
         /// <summary>
         /// Registers <paramref name="callback"/> to run after every <see cref="ActivateAsync"/> swaps
@@ -92,12 +114,13 @@ namespace BifrostQL.UI.Web
             await _activation.WaitAsync(ct);
             try
             {
+                connection = connection with { ProfileSchema = profileSchema };
                 Volatile.Write(ref _active, connection);
                 Options?.BindConnectionString(connection.ConnectionString);
                 Options?.BindProvider(connection.Provider.ToString().ToLowerInvariant());
                 // Rebind profiles BEFORE ResetSchema, so the next schema rebuild picks up
-                // the new profile set.
-                await ProfileActivation.RebindProfilesAsync(services, profileSchema);
+                // the new profile set: the schema's bundled ones and the user's own for this database.
+                await ProfileActivation.RebindProfilesAsync(services, this, connection, ct);
                 Options?.ResetSchema(services);
                 Func<Task>[] callbacks;
                 lock (_onActivated)

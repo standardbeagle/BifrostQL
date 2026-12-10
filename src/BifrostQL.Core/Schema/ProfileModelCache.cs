@@ -168,10 +168,30 @@ namespace BifrostQL.Core.Schema
             return new BifrostProfile { Name = ProfileNames.System.Default, Modules = Array.Empty<string>() };
         }
 
+        /// <summary>
+        /// Builds the model (no schema) <paramref name="profile"/> would serve, by the rules
+        /// <see cref="GetFor"/> uses: the base rules plus its overlay over this cache's one read, the
+        /// widening guard unless it opts in, and the enum map. Nothing is memoized and the profile
+        /// need not be registered, so an author's unsaved draft can be validated and previewed.
+        /// Throws what the build throws: <see cref="ModelConfigValidationException"/> for a rule the
+        /// model refuses, <see cref="ProfileOverlayWideningException"/> for a widening overlay.
+        /// </summary>
+        public IDbModel BuildModelFor(BifrostProfile profile)
+        {
+            ArgumentNullException.ThrowIfNull(profile);
+            return BuildModel(profile);
+        }
+
         private (IDbModel Model, ISchema Schema) Build(BifrostProfile profile)
         {
             OnBuilding?.Invoke(profile.Name);
+            var model = BuildModel(profile);
+            var schema = DbSchema.FromModel(model, profile, _operations);
+            return (model, schema);
+        }
 
+        private IDbModel BuildModel(BifrostProfile profile)
+        {
             var rules = profile.Metadata is { Count: > 0 }
                 ? _baseMetadataRules.Concat(profile.Metadata).ToList()
                 : (IReadOnlyCollection<string>)_baseMetadataRules;
@@ -187,9 +207,7 @@ namespace BifrostQL.Core.Schema
             // schema generation and request-time code can read it off the model.
             if (_enumValues != null && model is DbModel dbm)
                 dbm.EnumColumns = EnumColumnMap.Build(model, _enumValues.Values, _enumValues.ValueColumns);
-
-            var schema = DbSchema.FromModel(model, profile, _operations);
-            return (model, schema);
+            return model;
         }
     }
 }

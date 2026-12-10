@@ -48,6 +48,7 @@ import { useResolvedTheme } from './hooks/useTheme';
 import { ThemeSwitch } from './ThemeSwitch';
 import { ShellNotice } from './ShellNotice';
 import { DbaPane } from './dba/DbaPane';
+import { MetadataPane } from './metadata/MetadataPane';
 import type { DbaTableFocus } from './dba/dba-navigation';
 import './lib/pdf-worker';
 import './connection/connection.css';
@@ -388,6 +389,8 @@ export default function App() {
   // and a mount on the raw default would pin profile A's schema over profile
   // B's data for the rest of the session.
   const [profilesResolved, setProfilesResolved] = useState(false);
+  // Bumped when the Metadata pane applies a profile: the list may have gained one.
+  const [profilesToken, setProfilesToken] = useState(0);
   useEffect(() => {
     let cancelled = false;
     fetchProfiles().then((result) => {
@@ -399,12 +402,24 @@ export default function App() {
       setProfilesResolved(true);
     });
     return () => { cancelled = true; };
-  }, [connectionKey]);
+  }, [connectionKey, profilesToken]);
 
   const handleSelectProfile = useCallback((id: string) => guardEditorRemount('Discard and switch profile', () => {
     saveActiveProfileId(id);
     setActiveProfileId(id);
   }), [guardEditorRemount]);
+
+  // The Metadata pane applied a profile: the server rebuilt its models, so the picker re-reads
+  // the list, selects that profile, and the Data editor remounts on it (its schema is cached per
+  // mount). The route token remounts the editor alone, as a profile switch does.
+  const handleProfileApplied = useCallback((name: string) => {
+    setProfilesToken((token) => token + 1);
+    guardEditorRemount('Discard and use the profile', () => {
+      saveActiveProfileId(name);
+      setActiveProfileId(name);
+      setEditorRouteToken((token) => token + 1);
+    });
+  }, [guardEditorRemount]);
 
   const activeProfile = apiProfiles.find((p) => p.id === activeProfileId) ?? apiProfiles[0];
   // The server serves each module profile's schema behind a `?profile=` query
@@ -629,6 +644,8 @@ export default function App() {
         return <SqlConsole provider={connectionInfo?.provider} />;
       case 'dba':
         return <DbaPane navigation={dbaNavigation} focus={dbaFocus} />;
+      case 'metadata':
+        return <MetadataPane onApplied={handleProfileApplied} />;
       case 'builder':
         return (
           <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>

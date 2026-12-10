@@ -1,4 +1,4 @@
-export type EditorPane = 'graphql' | 'sql' | 'builder' | 'forms' | 'reports' | 'erd' | 'charts' | 'pivot' | 'dashboards' | 'dba';
+export type EditorPane = 'graphql' | 'sql' | 'builder' | 'forms' | 'reports' | 'erd' | 'charts' | 'pivot' | 'dashboards' | 'dba' | 'metadata';
 
 /** Every editor pane with its button label, in toolbar order. */
 export const EDITOR_PANES = [
@@ -14,7 +14,8 @@ export const EDITOR_PANES = [
   ['dashboards', 'Dashboards'],
   ['erd', 'ER diagram'],
   ['dba', 'Performance'],
+  ['metadata', 'Metadata'],
 ] as const satisfies readonly (readonly [EditorPane, string])[];
 
 /** Panes that talk to the host's bridge directly; hidden when no bridge is available. */
-export const BRIDGE_PANES: ReadonlySet<EditorPane> = new Set<EditorPane>(['sql', 'dba']);
+export const BRIDGE_PANES: ReadonlySet<EditorPane> = new Set<EditorPane>(['sql', 'dba', 'metadata']);

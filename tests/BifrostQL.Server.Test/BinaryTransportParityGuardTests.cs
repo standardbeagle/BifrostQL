@@ -58,6 +58,12 @@ public sealed class BinaryTransportParityGuardTests
             "The caller is authenticated at the upgrade request; each message re-checks the session and re-projects the identity."),
         ["header:Accept"] = new(Carriage.ConnectionScoped,
             "The login gate's browser-or-API decision, made for the upgrade request."),
+        // UserContextArgumentReader: the user-context-function-args cookie: and header: entries,
+        // named by configuration rather than in code.
+        ["cookie:unresolved:name"] = new(Carriage.ConnectionScoped,
+            "user-context-function-args cookies are read from the upgrade request, which every message context copies, so the account a socket acts in is chosen when it opens."),
+        ["header:unresolved:name"] = new(Carriage.ConnectionScoped,
+            "user-context-function-args headers, as their cookies: the upgrade request's, for every message on the socket."),
     };
 
     /// <summary>Server folders and files that belong to other front doors, not to the GraphQL path.</summary>

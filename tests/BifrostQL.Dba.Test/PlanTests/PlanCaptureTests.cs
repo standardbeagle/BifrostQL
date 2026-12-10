@@ -6,9 +6,10 @@ using Xunit;
 namespace BifrostQL.Dba.Test.PlanTests;
 
 /// <summary>
-/// Regenerates the committed plan captures from the standard DBA fixture (spec 4, slice C):
+/// The committed plan captures come from the standard DBA fixture (spec 4, slice C). Every run
+/// explains the capture statements on each engine and checks the plan parses; with
+/// <c>BIFROST_CAPTURE_DBA_PLANS=1</c> it also rewrites the files:
 /// <c>BIFROST_CAPTURE_DBA_PLANS=1 dotnet test tests/BifrostQL.Dba.Test --filter Category=Capture</c>.
-/// Without the variable every fact skips, so ordinary runs never touch the files.
 /// </summary>
 [Trait("Category", "Capture")]
 public sealed class PlanCaptureTests
@@ -19,13 +20,14 @@ public sealed class PlanCaptureTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Capture(BifrostDbProvider engine)
     {
-        Skip.IfNot(Environment.GetEnvironmentVariable(Variable) == "1", $"Set {Variable}=1 to regenerate the plan captures.");
         Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        var write = Environment.GetEnvironmentVariable(Variable) == "1";
 
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-plan-capture");
         var session = await db.SessionAsync();
         var folder = PlanFixtures.Folder(PlanFixtures.EngineFolder(engine));
-        Directory.CreateDirectory(folder);
+        if (write)
+            Directory.CreateDirectory(folder);
         (string Estimated, string Actual) ext = engine switch
         {
             BifrostDbProvider.SqlServer => ("xml", "xml"),
@@ -38,7 +40,9 @@ public sealed class PlanCaptureTests
         {
             var result = await session.Provider.Planner.ExplainAsync(session, statement, actual, CancellationToken.None);
             result.Status.Should().Be(DbaStatus.Ok, result.Unavailable?.Sentence);
-            await File.WriteAllTextAsync(Path.Combine(folder, name), result.Data!.Raw.Replace("\r\n", "\n", StringComparison.Ordinal));
+            PlanFixtures.Nodes(result.Data!.Plan).Should().NotBeEmpty("{0} parses into operators", name);
+            if (write)
+                await File.WriteAllTextAsync(Path.Combine(folder, name), result.Data.Raw.Replace("\r\n", "\n", StringComparison.Ordinal));
         }
 
         await Save(PlanFixtures.JoinStatement, false, "estimated." + ext.Estimated);

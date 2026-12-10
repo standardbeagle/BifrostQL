@@ -119,12 +119,14 @@ public sealed class QueryAnalysisIntegrationTests
             .Should().Be(before, "the actual plan's statement ran in a transaction that was rolled back");
     }
 
+    // SQLite has no actual plans; the update fact pins its card.
     [SkippableTheory]
-    [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
+    [InlineData(BifrostDbProvider.SqlServer)]
+    [InlineData(BifrostDbProvider.PostgreSql)]
+    [InlineData(BifrostDbProvider.MySql)]
     public async Task Actual_plan_of_a_read_needs_no_confirmation_and_counts_rows(BifrostDbProvider engine)
     {
         SkipUnlessConfigured(engine);
-        Skip.If(engine == BifrostDbProvider.Sqlite, "SQLite has no actual plans (the update fact pins its card).");
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-plan-actual-read");
         await using var bridge = await BridgeHost.StartAsync(db.ConnectionString, engine);
 
@@ -198,11 +200,13 @@ public sealed class QueryAnalysisIntegrationTests
         if (engine == BifrostDbProvider.MySql && await DigestTableFullAsync(db))
         {
             // A long-lived shared server fills performance_schema_digests_size: new statements
-            // then go to the overflow row and the list says so. The containers are shared, so
-            // the test does not truncate the table under other runs.
+            // then go to the overflow row and the list says so. Once it is full nobody's new
+            // statements get a digest, so the test applies the remedy it names and goes on.
             top.Partial.Should().Contain(p => p.Sentence.StartsWith(MySqlQueryStats.TableFullSentence, StringComparison.Ordinal)
                 && p.Remedy == MySqlQueryStats.TableFullRemedy);
-            Skip.If(true, "The MySQL digest table is full on this server, so the marker statement has no digest of its own.");
+            await db.ExecuteAsync(MySqlQueryStats.TableFullRemedy);
+            for (var i = 0; i < 5; i++)
+                await db.ScalarAsync(markerSql);
         }
 
         // The server's statistics are shared by every database on the test server, so the marker

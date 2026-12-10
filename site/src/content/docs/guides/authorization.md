@@ -543,10 +543,12 @@ column is writable (a person's own `first_name` beside a listed `profile_id`),
 `update` follows the other rules, because an update that writes no listed column
 succeeds; the write still refuses the listed columns, so a form that follows `_can`
 keeps those fields read-only on the caller's own row by its own configuration.
-"Could otherwise write" counts the columns an update can set (not the key, not
-computed, not hidden, not an audit stamp or the tenant column the server fills) that the
-caller's column policy lets them write
-(`policy-write-deny`, `write-requires`). `delete` is unaffected. A row whose self
+"Could otherwise write" counts the columns an update can set (not the key, not an
+identity or computed column, not hidden, not an audit stamp or the tenant column the
+server fills) that the caller's column policy lets them write
+(`policy-write-deny`, `write-requires`). A listed key column refuses every update of
+the caller's own row, since every update sends the key, so `update` is `false` there.
+`delete` is unaffected. A row whose self
 column is `NULL` is no one's own row, so `update` follows the other rules there, as
 the write does. A row read without the caller's user id answers `false`. Tables with `policy-write-scope` expose it
 too: `update` and `delete` are `false` on a row outside the caller's write scope, judged

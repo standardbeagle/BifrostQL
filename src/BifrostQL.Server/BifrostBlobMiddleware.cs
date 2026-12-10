@@ -353,9 +353,9 @@ namespace BifrostQL.Server
         /// Serves a file column: the object the row's pointer names, from the column's storage
         /// bucket. The row is read through <see cref="FileObjectSeam"/>, the read every file surface
         /// shares (tenant, soft delete, row scope, column read guard), so a row the caller cannot
-        /// read, a NULL pointer and a corrupt one are the same 404 as an absent row. The recorded
-        /// size is checked against <see cref="BifrostBlobOptions.MaxBlobBytes"/> before any storage
-        /// read and the bytes read again after it; the content type is sniffed from the bytes, never
+        /// read, a NULL pointer, a corrupt one and a missing object are the same 404 as an absent
+        /// row. The recorded size is checked against <see cref="BifrostBlobOptions.MaxBlobBytes"/>
+        /// before any storage read, and the read itself stops one byte past the cap; the content type is sniffed from the bytes, never
         /// taken from the pointer's recorded type.
         /// </summary>
         private async Task ServeFileAsync(
@@ -383,14 +383,19 @@ namespace BifrostQL.Server
                 return;
             }
 
+            // The pointer's Size is a writable column value, not the object's length: read at most
+            // one byte past the cap, so an understated Size cannot make this buffer the whole object.
             byte[] bytes;
             try
             {
-                bytes = await seam.GetContentAsync(file, context.RequestAborted);
+                using var buffer = new MemoryStream();
+                await seam.CopyContentToAsync(file, buffer, 0, _options.MaxBlobBytes + 1L, context.RequestAborted);
+                bytes = buffer.ToArray();
             }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            catch (FileNotFoundException)
             {
-                // The pointer names an object the bucket no longer holds: nothing to serve.
+                // The pointer names an object the bucket no longer holds: nothing to serve. Every
+                // provider reports an absent object this way (IStorageProvider).
                 await WriteTextAsync(context, StatusCodes.Status404NotFound, NotFoundBody);
                 return;
             }

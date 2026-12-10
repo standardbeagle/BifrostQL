@@ -497,8 +497,10 @@ public sealed class FileObjectSeam
         // The one post-authorization failure the wire DOES respond to differently is
         // residue (FileObjectResidueException), which leaks nothing because it only
         // arises on the caller's own already-authorized write.
-        var metadata = FileMetadata.FromJson(pointer)
-            ?? throw NotFound(
+        var metadata = FileMetadata.FromJson(pointer) is { FileKey: { Length: > 0 } key } parsed
+                && !string.IsNullOrWhiteSpace(key)
+            ? parsed
+            : throw NotFound(
                 $"File metadata for '{table.DbName}.{address.Column.ColumnName}' is not parseable; " +
                 "the stored file reference is corrupt.");
 

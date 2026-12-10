@@ -25,14 +25,14 @@ namespace BifrostQL.Server.Test
                 .Concat(Enumerable.Range(0, 64).Select(i => (byte)i)).ToArray();
         private static readonly byte[] OtherPng = Png.Concat(new byte[] { 1, 2, 3 }).ToArray();
 
-        private readonly string _bucket = Path.Combine(Path.GetTempPath(), $"bifrost-blob-files-{Guid.NewGuid():N}");
+        private readonly string _bucket = Path.Join(Path.GetTempPath(), $"bifrost-blob-files-{Guid.NewGuid():N}");
         private S3ListingRealDbHarness _harness = null!;
 
         public async Task InitializeAsync()
         {
-            Directory.CreateDirectory(Path.Combine(_bucket, "people", "photo"));
-            await File.WriteAllBytesAsync(Path.Combine(_bucket, "people", "photo", "1.png"), Png);
-            await File.WriteAllBytesAsync(Path.Combine(_bucket, "people", "photo", "2.png"), OtherPng);
+            Directory.CreateDirectory(Path.Join(_bucket, "people", "photo"));
+            await File.WriteAllBytesAsync(Path.Join(_bucket, "people", "photo", "1.png"), Png);
+            await File.WriteAllBytesAsync(Path.Join(_bucket, "people", "photo", "2.png"), OtherPng);
 
             var storage = $"bucket:{_bucket};provider:local";
             _harness = await S3ListingRealDbHarness.StartAsync(nameof(BifrostBlobFileColumnTests), new[]
@@ -47,6 +47,9 @@ namespace BifrostQL.Server.Test
                 "INSERT INTO people VALUES (3, 1, 'cat', NULL)",
                 $"INSERT INTO people VALUES (4, 1, 'dan', '{Pointer("people/photo/gone.png", 10)}')",
                 "INSERT INTO people VALUES (5, 1, 'eve', 'not a pointer')",
+                "INSERT INTO people VALUES (6, 1, 'fay', '{}')",
+                // A pointer that understates the object's size (the column is writable).
+                $"INSERT INTO people VALUES (7, 1, 'gus', '{Pointer("people/photo/1.png", 1)}')",
             });
         }
 
@@ -125,6 +128,7 @@ namespace BifrostQL.Server.Test
         [InlineData("3")]   // NULL pointer: no file
         [InlineData("4")]   // the pointer names an object the bucket no longer holds
         [InlineData("5")]   // a corrupt pointer
+        [InlineData("6")]   // a pointer with no object key
         [InlineData("99")]  // no such row
         public async Task Every_row_without_a_file_the_caller_may_read_answers_the_same_404(string id)
         {
@@ -175,6 +179,16 @@ namespace BifrostQL.Server.Test
                 o => o.MaxBlobBytes = Png.Length - 1);
 
             status.Should().Be(413);
+            body.Should().NotEqual(Png);
+        }
+
+        [Fact]
+        public async Task A_pointer_that_understates_the_size_is_still_held_to_the_cap()
+        {
+            var (status, body, _) = await RequestAsync(CookieUser("ann", "1"), "/_blob/people/photo", "?k.id=7",
+                o => o.MaxBlobBytes = Png.Length - 1);
+
+            status.Should().Be(413, "the read stops one byte past the cap, whatever Size the pointer records");
             body.Should().NotEqual(Png);
         }
     }

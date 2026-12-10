@@ -177,19 +177,19 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
     /// Whether every column an update of <paramref name="table"/> can SET, and that
     /// <paramref name="identity"/> may write by the column policy, is one the self-deny rule
     /// refuses on the caller's own row: a <c>policy-self-deny</c> column, or the self column when
-    /// it is not a key (the rule the write applies, PolicyMutationTransformer "Self deny").
+    /// it is not a key (the rule the write applies, PolicyMutationTransformer "Self deny"). True
+    /// outright when a listed column is a key column, which every update sends.
     /// </summary>
     private bool SelfDenyCoversEveryWritableColumn(IDbTable table, TablePolicy policy, AppIdentity identity)
     {
-        foreach (var column in Schema.TableSchemaGenerator.UpdateSetColumns(table))
-        {
-            if (policy.SelfDenyColumns.Contains(column.ColumnName)
-                || string.Equals(column.ColumnName, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (_evaluator.IsColumnAllowed(policy, column.ColumnName, PolicyDirection.Write, identity).Allowed)
-                return false;
-        }
-        return true;
+        // Every keyed update sends the key, and the write judges every sent column against the
+        // list: a listed key column refuses every update of the caller's own row.
+        if (table.KeyColumns.Any(k => policy.SelfDenyColumns.Contains(k.ColumnName)))
+            return true;
+        return !Schema.TableSchemaGenerator.UpdateSetColumns(table)
+            .Where(column => !policy.SelfDenyColumns.Contains(column.ColumnName)
+                && !string.Equals(column.ColumnName, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
+            .Any(column => _evaluator.IsColumnAllowed(policy, column.ColumnName, PolicyDirection.Write, identity).Allowed);
     }
 
     private bool WithinScope(ComputedColumnContext context, TablePolicy policy, RowScopeTerm scope, AppIdentity identity)

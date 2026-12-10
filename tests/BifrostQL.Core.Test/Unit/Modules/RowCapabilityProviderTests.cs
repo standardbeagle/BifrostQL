@@ -174,6 +174,43 @@ public sealed class RowCapabilityProviderTests
     }
 
     [Fact]
+    public async Task Provider_SelfDenyCountsNeitherAnIdentityColumnNorAListedKey()
+    {
+        var provider = new RowCapabilityProvider();
+        var ownRow = NotOwnRow(Row(user: 1, profile: 5), 0);
+
+        // seq is an identity column no engine updates: profile_id (listed) is all an update could set.
+        var identity = KeyedTable("policy-actions: update; policy-self-deny: profile_id",
+            new ColumnDto { ColumnName = "seq", GraphQlName = "seq", DataType = "int", IsIdentity = true });
+        (await Compute(provider, identity, ownRow, Caller(userId: 1))).Update.Should().BeFalse();
+
+        // The key is listed: every update sends it, so none of the caller's own row can land.
+        var keyListed = KeyedTable("policy-actions: update; policy-self-deny: id",
+            new ColumnDto { ColumnName = "note", GraphQlName = "note", DataType = "nvarchar" });
+        (await Compute(provider, keyListed, ownRow, Caller(userId: 1))).Update.Should().BeFalse();
+        (await Compute(provider, keyListed, NotOwnRow(Row(user: 2, profile: 5), 1), Caller(userId: 1))).Update.Should().BeTrue();
+    }
+
+    /// <summary>A table keyed by <c>id</c> with <c>user_id</c>, <c>profile_id</c> and <paramref name="extra"/>.</summary>
+    private static IDbTable KeyedTable(string metadata, ColumnDto extra)
+    {
+        var table = TestTable(metadata);
+        var id = new ColumnDto { ColumnName = "id", GraphQlName = "id", DataType = "int", IsPrimaryKey = true };
+        var columns = new[]
+        {
+            id,
+            new ColumnDto { ColumnName = "user_id", GraphQlName = "userId", DataType = "int" },
+            new ColumnDto { ColumnName = "profile_id", GraphQlName = "profileId", DataType = "int" },
+            extra,
+        };
+        table.Columns.Returns(columns);
+        table.KeyColumns.Returns(new[] { id });
+        table.ColumnLookup.Returns(columns.ToDictionary(c => c.ColumnName, StringComparer.OrdinalIgnoreCase));
+        table.GraphQlLookup.Returns(columns.ToDictionary(c => c.GraphQlName, StringComparer.OrdinalIgnoreCase));
+        return table;
+    }
+
+    [Fact]
     public async Task Provider_SelfDenyComposesWithRowScope()
     {
         var table = TestTable("policy-row-scope: user_id = {user_id}; policy-actions: update, delete; policy-self-deny: profile_id, household_id");

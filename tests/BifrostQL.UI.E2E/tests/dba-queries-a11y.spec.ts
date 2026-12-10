@@ -22,7 +22,7 @@ for (const theme of ['dark', 'light'] as const) {
     await runQuickstart(page, 'E-commerce');
     await page.getByRole('button', { name: 'SQL', exact: true }).click();
     await page.locator('.sql-console .cm-content').click();
-    await page.keyboard.type('SELECT p.name FROM products p WHERE p.id = 1 ORDER BY p.name');
+    await page.keyboard.type('SELECT p.name FROM products p WHERE p.product_id = 1 ORDER BY p.name');
     await page.getByRole('button', { name: 'Explain', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Estimated plan' });
     await expect(dialog.locator('.dba-plan-graph[data-laid-out="true"]')).toBeVisible({ timeout: 20_000 });

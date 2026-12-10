@@ -20,7 +20,7 @@ test('Explain in the SQL console shows the plan as a keyboard-reachable graph', 
   await openSqlConsole(page);
   const editor = page.locator('.sql-console .cm-content');
   await editor.click();
-  await page.keyboard.type('SELECT name, price FROM products WHERE id = 1');
+  await page.keyboard.type('SELECT name, price FROM products WHERE product_id = 1');
 
   // The statement runs first, as a user would, then is explained.
   await page.getByRole('button', { name: /^Run/ }).click();

@@ -196,7 +196,7 @@ In headless mode there is no `window.external` to talk to, so those panes are un
 
 ## Performance pane
 
-The **Performance** pane is a DBA view of the connected database, on SQL Server, PostgreSQL, MySQL and SQLite. Like the SQL console, it runs over the desktop bridge and is shown only when a bridge is available. It has six tabs: Explorer, Index health, Queries, Recording, Advisor and Monitor.
+The **Performance** pane is a DBA view of the connected database, on SQL Server, PostgreSQL, MySQL and SQLite. Like the SQL console, it runs over the desktop bridge and is shown only when a bridge is available. It has eight tabs: Explorer, Index health, Queries, Recording, Advisor, Monitor, View diff and Data issues, and a **Find column** palette.
 
 A view the database can't provide (a missing permission, an extension that isn't installed, a feature the engine doesn't have) shows a note saying why, and the statement that would enable it when there is one, for example `GRANT VIEW SERVER STATE TO <your login>;`. The rest of the pane keeps working. The pane never changes server configuration on its own. Every change it can make (creating, dropping or rebuilding an index, updating statistics) is shown as the exact statements first, and runs only after you confirm. On a read-only connection the statements are still shown, and the confirm button says why it can't apply them.
 
@@ -267,6 +267,41 @@ Below the tiles, **Flows** draws three sankey diagrams. Each one has **Show as t
 - **Space**: the database through its filegroups or tablespaces to tables and indexes, by reserved or used bytes. A level with more than 12 objects keeps the largest and folds the rest into one "n more" node.
 - **Row flow (foreign keys)**: each referenced table to the tables that reference it. A band's width is the referencing table's estimated row count. A sankey can't draw a loop, so self-references, and the foreign key that closes any cycle, are left out and listed under the diagram. SQLite has row estimates only after `ANALYZE`. Until then every band has the same width.
 - **Workload**: a recording's statements from their source (the API, the SQL console, the builder, or another application) to the tables and indexes they read and how they read them (seek, scan or lookup), by executions or logical reads. **Read plans** explains the 15 busiest statements (estimated plans only, so nothing runs) to find their tables and indexes.
+
+### Data tools
+
+These tools look at the data rather than the server. They work the same on all four engines.
+
+**Find column** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> in the pane, or the button in its header) searches every table's columns by name: contains, starts with, or exact. You can narrow the search by type (text, number, date, binary, bool, JSON, UUID, other). Results are grouped by table. Each hit shows its type, whether it is a key, the table its foreign key points to, its label, and whether the API hides it. From a hit you can open the table in the Data pane, show it in the ER diagram, or compare it in View diff. The palette shows at most 200 matches and says when there are more. It reads the database catalog, so even a database with hundreds of tables answers in under two seconds.
+
+**View diff** shows one table as the database stores it next to what the API serves, under the default profile or any API profile you pick:
+
+- **Raw** shows every row and column.
+- **API** shows only what the API returns.
+- **Diff** shows only the rows that differ.
+
+A row the API leaves out carries its reason: soft-deleted, outside the tenant, outside the read policy, or unknown. A column the API hides is striped. A renamed or labelled column shows its API name. Above the grid, the rules that shape the API's view are listed with their effect, for example `soft-delete: deleted_at`. A table with a `tenant-filter` is refused by the API in the desktop app, because the app sends no tenant. View diff says so instead of failing. **Show queries** opens both sides' SQL and the API's GraphQL side by side. You can also open it from a table's actions menu in the Data pane (**Raw vs API view**).
+
+**Data issues** has three finders. Each one reads the table only when you run it:
+
+- **Orphans** finds child rows whose key has no parent row. It checks declared foreign keys and the links BifrostQL infers from column names. Values are worded the way the grid's own marker words them, for example "17 (no matching Products row)". **Open rows** opens the Data pane filtered to those rows; a composite key is filtered on every column. Keys the database enforces are skipped unless you ask for them. SQLite does not guarantee that stored rows obey a declared key, so its keys are always checked.
+- **Duplicates** finds rows that share values in the columns you choose (up to 8). Each group comes with its row count and up to five of its keys. You can choose whether NULLs count as equal.
+- **Profile** describes each column:
+  - null and distinct counts, and the most common values;
+  - for numbers: minimum, maximum, mean, quartiles, outliers and a histogram;
+  - for text: lengths and blank values;
+  - for dates: future dates and dates at 1970-01-01;
+  - for binary: lengths.
+
+  On a table above a million rows, Profile reads a sample (`TABLESAMPLE` on SQL Server and PostgreSQL, the first 100,000 rows by key on MySQL and SQLite) and says so. Choose **Every row** to read them all.
+
+**Binary values.** A binary column's **Expand** in the grid, and the **Inspect** button on a `byte[]` cell in the SQL console's results, open the same binary viewer:
+
+- An image shows inline.
+- A PDF is rendered in the app, with page thumbnails. The PDF engine is bundled, so nothing is fetched from the internet.
+- Any value can be shown as a **Hex view**. It reads 64 KiB at a time, shows offset, bytes and ASCII, and can search the loaded bytes for hex or text.
+
+When an image doesn't render, the viewer says why in one sentence: the value is empty, the bytes are a different format from the one the column or its mime type column claims, the file is cut short (a JPEG without its end marker, a PNG without `IEND`, a GIF without its trailer, a PDF without `%%EOF`), or the format is unknown. It always offers Hex view and Download.
 
 ## Light and dark themes
 

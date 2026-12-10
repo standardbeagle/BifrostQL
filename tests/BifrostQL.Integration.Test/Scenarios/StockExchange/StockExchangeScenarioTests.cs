@@ -341,15 +341,13 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
     private static void AssertBulkPathRan(ExchangeEngine engine, IReadOnlyList<ExchangeHost> hosts, IReadOnlyList<PoisonOutcome> poisons)
     {
         var lines = hosts.SelectMany(h => h.Logs.Lines).Where(l => l.Category == "BifrostQL.BulkBatch").ToList();
-        // A valid batch never falls back from staging. On PostgreSQL a bulk-sized batch carrying a
-        // label the enum lacks cannot stage (binary COPY refuses it, 22P02), so it falls back once
-        // and the per-row path names the action; nothing else may.
-        var expectedFallbacks = engine == ExchangeEngine.Postgres
-            ? poisons.Count(p => p.Kind == PoisonKind.SideEnum && p.Size >= 50)
-            : 0;
+        // No batch falls back from staging. A label the enum lacks used to reach binary COPY on
+        // PostgreSQL (22P02) and fall back to the per-row path; server validation now refuses it
+        // from the native type's own labels, with the same INVALID_VALUE, before anything stages.
+        // AssertPoisons pins that the enum poison ran; PostgresBulkBatchChunkedStagingTests is the
+        // control that a staging failure still logs this warning.
         var fallbacks = lines.Where(l => l.Level >= LogLevel.Warning).Select(l => l.Message).ToList();
-        fallbacks.Should().HaveCount(expectedFallbacks, "only a bulk-sized enum poison falls back from staging");
-        fallbacks.Should().OnlyContain(m => m.StartsWith("Bulk batch staging failed for orders;", StringComparison.Ordinal));
+        fallbacks.Should().BeEmpty("no batch falls back from staging, an enum poison included");
         if (engine == ExchangeEngine.Sqlite)
             return;
         // Below the threshold every table is skipped; that says nothing about the path.

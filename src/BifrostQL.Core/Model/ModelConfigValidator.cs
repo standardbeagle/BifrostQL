@@ -153,7 +153,7 @@ namespace BifrostQL.Core.Model
                     ValidateAutoPopulate(table, column, errors);
                     ValidateActorPopulator(model, table, column, errors);
                     ValidateCrypto(table, column, errors);
-                    ValidateEnumLabels(columnRef, column.GetMetadataValue, errors);
+                    ValidateEnumLabels(columnRef, column.GetMetadataValue, errors, column.NativeEnumValues);
                     ValidateDescription(columnRef, () => MetadataDescriptions.Of(column), errors);
                 }
             }
@@ -208,12 +208,14 @@ namespace BifrostQL.Core.Model
         /// <c>_dbSchema</c> publishes from: labels with no values, or a count that differs,
         /// fail model load instead of being dropped.
         /// </summary>
-        private static void ValidateEnumLabels(string objectRef, Func<string, string?> metadata, List<string> errors)
+        private static void ValidateEnumLabels(string objectRef, Func<string, string?> metadata, List<string> errors,
+            IReadOnlyList<string>? nativeValues = null)
         {
             try
             {
+                // A native enum column's labels pair with its own values, as ValidationRules reads them.
                 Modules.Validation.ValidationRules.ParseEnumLabels(
-                    Modules.Validation.ValidationRules.ParseEnumValues(metadata(MetadataKeys.Enum.Values)),
+                    Modules.Validation.ValidationRules.ParseEnumValues(metadata(MetadataKeys.Enum.Values)) ?? nativeValues,
                     metadata(MetadataKeys.Enum.Labels));
             }
             catch (InvalidOperationException ex)

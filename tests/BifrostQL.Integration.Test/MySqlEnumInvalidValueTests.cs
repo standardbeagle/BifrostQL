@@ -79,7 +79,9 @@ public sealed class MySqlEnumInvalidValueTests : IAsyncLifetime
         var error = FirstError(await PostAsync("""mutation { orders(insert: { id: 3, side: "hold", qty: 1 }) }"""));
 
         error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("INVALID_VALUE");
-        error.GetProperty("message").GetString().Should().Be("A value could not be read as its column's type.");
+        // Server validation refuses it first, from the ENUM's own members (H-54), so the message
+        // names what the column accepts; the code is the one MySQL's own refusal maps to.
+        error.GetProperty("message").GetString().Should().Be("side must be one of: buy, sell.");
         error.GetRawText().Should().NotContain("hold", "the refused value stays off the wire");
         (await CountAsync("SELECT count(*) FROM orders")).Should().Be(2);
     }

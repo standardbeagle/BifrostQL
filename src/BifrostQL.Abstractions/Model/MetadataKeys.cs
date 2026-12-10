@@ -286,15 +286,18 @@ namespace BifrostQL.Core.Model
             /// Comma-separated list of the values a column accepts. A write of any other
             /// value is refused (<c>&lt;field&gt; must be one of: a, b.</c>) unless
             /// <c>server-validation</c> is off; <c>null</c> on a nullable column is allowed.
-            /// <c>_dbSchema</c> publishes the same list as <c>enumValues</c>.
+            /// <c>_dbSchema</c> publishes the same list as <c>enumValues</c>. A native enum column
+            /// (a PostgreSQL enum type, a MySQL <c>ENUM</c>) publishes and enforces its own values
+            /// without this key; set it to offer fewer of them.
             /// </summary>
             public const string Values = "enum-values";
 
             /// <summary>
             /// Comma-separated display labels for the <c>enum-values</c> of the same rule, one per
             /// value in the same order (<c>enum-values: open, closed; enum-labels: Open, Closed</c>).
-            /// <c>_dbSchema</c> publishes them as <c>enumLabels</c>. Model load refuses labels
-            /// without <c>enum-values</c>, or a label count that differs from the value count.
+            /// On a native enum column they label its own values, in declared order. <c>_dbSchema</c>
+            /// publishes them as <c>enumLabels</c>. Model load refuses labels with no values to
+            /// label, or a label count that differs from the value count.
             /// </summary>
             public const string Labels = "enum-labels";
 

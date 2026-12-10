@@ -5,7 +5,8 @@ using BifrostQL.Core.Model;
 namespace BifrostQL.Ngsql;
 
 /// <summary>
-/// PostgreSQL implementation of schema reader. Tables and columns come from information_schema;
+/// PostgreSQL implementation of schema reader. Tables and columns come from information_schema,
+/// and materialized views (which information_schema does not list) from pg_class/pg_attribute;
 /// primary keys, foreign keys, and unique and check constraints come from pg_constraint, and
 /// unique indexes from pg_index, because information_schema.constraint_column_usage hides every
 /// row from a login that does not own the table, which leaves an application login with a model
@@ -132,20 +133,86 @@ SELECT
         WHEN c.column_default IS NOT NULL THEN 1
         WHEN c.identity_generation IS NOT NULL THEN 1
         ELSE 0
-    END AS has_default
+    END AS has_default,
+    -- An enum column's labels in their declared order (ColumnDto.NativeEnumValues), so forms
+    -- offer a select; information_schema reports the column only as USER-DEFINED.
+    CASE WHEN c.data_type = 'USER-DEFINED' THEN (
+        SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+        FROM pg_type et
+        JOIN pg_namespace etn ON etn.oid = et.typnamespace
+        JOIN pg_enum e ON e.enumtypid = et.oid
+        WHERE etn.nspname = c.udt_schema AND et.typname = c.udt_name)
+    END AS enum_values
 FROM information_schema.columns c
 WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
 ORDER BY c.table_catalog, c.table_schema, c.table_name, c.ordinal_position;
 
--- Tables
+-- Materialized view columns. information_schema lists no materialized view (the SQL standard
+-- has none), so they are read from pg_attribute the way information_schema.columns reads a
+-- table's: the same type spelling, the same length and precision functions, the same
+-- column-privilege rule.
 SELECT
-    table_catalog,
-    table_schema,
-    table_name,
-    table_type
+    current_database()::text AS table_catalog,
+    n.nspname::text AS table_schema,
+    cl.relname::text AS table_name,
+    a.attname::text AS column_name,
+    a.attnum::int AS ordinal_position,
+    NULL::text AS column_default,
+    CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
+    CASE
+        WHEN t.typtype = 'd' THEN CASE
+            WHEN bt.typelem <> 0 AND bt.typlen = -1 THEN 'ARRAY'
+            WHEN nbt.nspname = 'pg_catalog' THEN format_type(t.typbasetype, NULL)
+            ELSE 'USER-DEFINED' END
+        WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY'
+        WHEN nt.nspname = 'pg_catalog' THEN format_type(a.atttypid, NULL)
+        ELSE 'USER-DEFINED'
+    END AS data_type,
+    coalesce(nbt.nspname, nt.nspname)::text AS udt_schema,
+    coalesce(bt.typname, t.typname)::text AS udt_name,
+    information_schema._pg_char_max_length(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*)) AS character_maximum_length,
+    information_schema._pg_char_octet_length(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*)) AS character_octet_length,
+    information_schema._pg_numeric_precision(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*)) AS numeric_precision,
+    information_schema._pg_numeric_precision_radix(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*)) AS numeric_precision_radix,
+    information_schema._pg_numeric_scale(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*)) AS numeric_scale,
+    information_schema._pg_datetime_precision(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*)) AS datetime_precision,
+    NULL::text AS collation_name,
+    0 AS is_identity,
+    0 AS is_computed,
+    0 AS has_default,
+    (SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+     FROM pg_enum e WHERE e.enumtypid = coalesce(bt.oid, t.oid)) AS enum_values
+FROM pg_attribute a
+JOIN pg_class cl ON cl.oid = a.attrelid
+JOIN pg_namespace n ON n.oid = cl.relnamespace
+JOIN pg_type t ON t.oid = a.atttypid
+JOIN pg_namespace nt ON nt.oid = t.typnamespace
+LEFT JOIN pg_type bt ON t.typtype = 'd' AND bt.oid = t.typbasetype
+LEFT JOIN pg_namespace nbt ON nbt.oid = bt.typnamespace
+WHERE cl.relkind = 'm'
+  AND a.attnum > 0
+  AND NOT a.attisdropped
+  AND NOT pg_is_other_temp_schema(n.oid)
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
+  AND (pg_has_role(cl.relowner, 'USAGE') OR has_column_privilege(cl.oid, a.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))
+ORDER BY n.nspname, cl.relname, a.attnum;
+
+-- Tables, with the materialized views information_schema.tables leaves out (under the same
+-- privilege rule it applies to a table).
+SELECT table_catalog::text AS table_catalog, table_schema::text AS table_schema, table_name::text AS table_name, table_type::text AS table_type
 FROM information_schema.tables
 WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
-ORDER BY table_catalog, table_schema, table_name;
+UNION ALL
+SELECT current_database()::text, n.nspname::text, cl.relname::text, 'MATERIALIZED VIEW'
+FROM pg_class cl
+JOIN pg_namespace n ON n.oid = cl.relnamespace
+WHERE cl.relkind = 'm'
+  AND NOT pg_is_other_temp_schema(n.oid)
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
+  AND (pg_has_role(cl.relowner, 'USAGE')
+       OR has_table_privilege(cl.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+       OR has_any_column_privilege(cl.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
+ORDER BY 1, 2, 3;
 
 -- Foreign keys (child -> parent column pairs, ordered for composite keys). Only one whose target
 -- is a declared key: information_schema has no constraint to report for a plain unique index.
@@ -213,9 +280,9 @@ ORDER BY ns.nspname, t.relname, ci.relname, k.ord;
     /// </summary>
     internal const string TableGrantsSql = @"
 SELECT n.nspname AS table_schema, c.relname AS table_name,
-       has_any_column_privilege(c.oid, 'INSERT') AS can_insert,
-       has_any_column_privilege(c.oid, 'UPDATE') AS can_update,
-       has_table_privilege(c.oid, 'DELETE') AS can_delete
+       c.relkind <> 'm' AND has_any_column_privilege(c.oid, 'INSERT') AS can_insert,
+       c.relkind <> 'm' AND has_any_column_privilege(c.oid, 'UPDATE') AS can_update,
+       c.relkind <> 'm' AND has_table_privilege(c.oid, 'DELETE') AS can_delete
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
@@ -276,7 +343,13 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
 
         await reader.NextResultAsync();
 
-        var rawColumns = (await ReadDtosAsync(reader, r => ColumnDto.FromReader(r, columnConstraints))).ToArray();
+        var tableColumns = await ReadDtosAsync(reader, r => ColumnDto.FromReader(r, columnConstraints));
+
+        await reader.NextResultAsync();
+
+        var rawColumns = tableColumns
+            .Concat(await ReadDtosAsync(reader, r => ColumnDto.FromReader(r, columnConstraints)))
+            .ToArray();
         var columns = rawColumns
             .GroupBy(c => new TableRef(c.TableCatalog, c.TableSchema, c.TableName))
             .ToDictionary(g => g.Key, g => ColumnDto.DeduplicateGraphQlNames(g).ToArray());

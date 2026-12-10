@@ -409,6 +409,13 @@
   .bifrost-report__page-footer { display: flex; justify-content: space-between; gap: .75rem; padding-top: .75rem; }
   .bifrost-chart-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
   .bifrost-chart-preview { height: 320px; min-width: 18rem; background: var(--ui-card); border: 1px solid var(--ui-border); border-radius: var(--radius); padding: .5rem; }
+  /* recharts paints its hover tooltip white inline, leaves the label to inherit the theme's text
+     colour (in the dark theme a light label on white), and writes each row in its series colour
+     (a 3:1 graphics colour, under the 4.5:1 text needs): axe color-contrast on both. The theme
+     paints them instead; !important because recharts' colours are inline styles. */
+  .recharts-default-tooltip { background: var(--ui-card) !important; border-color: var(--ui-border) !important; color: var(--text-primary); }
+  .recharts-default-tooltip .recharts-tooltip-label { color: var(--text-bright); }
+  .recharts-default-tooltip .recharts-tooltip-item { color: var(--text-primary) !important; }
   /* The numbers a chart draws, under it: what a screen reader reads, and the keyboard route to a category's rows. */
   .bifrost-chart-table { margin-top: .75rem; border-collapse: collapse; min-width: 18rem; background: var(--ui-card); color: var(--text-primary); }
   .bifrost-chart-table caption { text-align: left; padding: 0 0 .25rem; font-weight: 600; color: var(--text-bright); }

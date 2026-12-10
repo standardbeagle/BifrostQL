@@ -38,6 +38,8 @@ public static class ProfileOverlayGuard
     private static readonly string[] ProtectedKeys = ConstantsOf(typeof(MetadataKeys.Security))
         .Concat(ConstantsOf(typeof(MetadataKeys.Policy)))
         .Concat(ConstantsOf(typeof(MetadataKeys.SoftDelete)))
+        // The refusal's wording, not a rule: a profile may word it its own way.
+        .Where(key => !string.Equals(key, MetadataKeys.Policy.WriteRequiresMessage, StringComparison.OrdinalIgnoreCase))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
 

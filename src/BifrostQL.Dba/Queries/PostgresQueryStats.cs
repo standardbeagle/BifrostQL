@@ -26,15 +26,15 @@ public sealed class PostgresQueryStats : IDbaQueryStats
 
     /// <summary>
     /// Leads every statement the Performance pane runs against pg_stat_statements, which keeps
-    /// the comment in its text, so the top-queries list leaves the pane's own reads out.
-    /// Other DBA statements may lead with it too.
+    /// the comment in its text, so the top-queries list leaves the pane's own reads out. The
+    /// recorder's tag (<see cref="Recording.PostgresRecorder.Marker"/>) is the one home.
     /// </summary>
-    public const string OwnQueryTag = "/* bifrostui-dba */";
+    public const string OwnQueryTag = Recording.PostgresRecorder.Marker;
 
     internal const string OwnQueryPattern = OwnQueryTag + "%";
 
-    internal const string TopSql = """
-        /* bifrostui-dba */ SELECT s.queryid, s.dbid::bigint, s.userid::bigint, d.datname, s.query, s.calls, s./*TIME*/, s.rows,
+    internal const string TopSql = OwnQueryTag + """
+         SELECT s.queryid, s.dbid::bigint, s.userid::bigint, d.datname, s.query, s.calls, s./*TIME*/, s.rows,
                s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written, s.temp_blks_written,
                r.rolname
         FROM pg_stat_statements AS s
@@ -45,8 +45,8 @@ public sealed class PostgresQueryStats : IDbaQueryStats
         LIMIT @take
         """;
 
-    internal const string DetailSql = """
-        /* bifrostui-dba */ SELECT s.query, d.datname, r.rolname, s.calls, s./*TIME*/, s.rows,
+    internal const string DetailSql = OwnQueryTag + """
+         SELECT s.query, d.datname, r.rolname, s.calls, s./*TIME*/, s.rows,
                s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written,
                s.temp_blks_read, s.temp_blks_written
         FROM pg_stat_statements AS s
@@ -56,7 +56,7 @@ public sealed class PostgresQueryStats : IDbaQueryStats
         LIMIT 1
         """;
 
-    internal const string SinceSql = "/* bifrostui-dba */ SELECT stats_reset FROM pg_stat_statements_info";
+    internal const string SinceSql = OwnQueryTag + " SELECT stats_reset FROM pg_stat_statements_info";
 
     private static readonly IReadOnlyDictionary<string, (string Total, bool PerCall)> Orders = new Dictionary<string, (string, bool)>(StringComparer.Ordinal)
     {

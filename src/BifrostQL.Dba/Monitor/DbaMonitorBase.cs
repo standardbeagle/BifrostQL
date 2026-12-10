@@ -153,6 +153,52 @@ public abstract class DbaMonitorBase : IDbaMonitor
             counters[TruncatedCounter] = 1;
     }
 
+    public const string WaitingNowColumn = "waitingNow";
+    public const string WaitingNowMsColumn = "waitingNowMs";
+
+    /// <summary>The two "in progress" wait columns every cumulative-waits engine adds.</summary>
+    public static readonly IReadOnlyList<DbaColumnSpec> WaitingNowColumns =
+    [
+        new(WaitingNowColumn, "Waiting now", DbaUnit.Count),
+        new(WaitingNowMsColumn, "Longest current wait", DbaUnit.Milliseconds),
+    ];
+
+    /// <summary>
+    /// Joins the waits in progress (<paramref name="now"/>: <c>waitType</c>, <c>waitingNow</c>,
+    /// <c>waitingNowMs</c>) onto the cumulative wait rows. The cumulative views count a wait only
+    /// when it ends, so a session blocked for 30 s adds nothing to them until it is released: the
+    /// Waits tile said "Nothing is waiting." beside a live blocking chain. A wait type that is only
+    /// in progress gets a row of its own, with no totals (so no rate is computed from zero).
+    /// </summary>
+    internal static List<Dictionary<string, object?>> WithWaitingNow(List<Dictionary<string, object?>> rows, IEnumerable<Dictionary<string, object?>> now)
+    {
+        var byType = rows.Where(r => Text(r.GetValueOrDefault("waitType")) is not null)
+            .GroupBy(r => Text(r["waitType"])!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var w in now)
+        {
+            if (Text(w.GetValueOrDefault("waitType")) is not { } type || (Number(w.GetValueOrDefault(WaitingNowColumn)) ?? 0) <= 0)
+                continue;
+            if (!byType.TryGetValue(type, out var row))
+            {
+                // Same keys as the cumulative rows (null totals: it has none yet), so every reader that
+                // indexes a column finds it.
+                row = new Dictionary<string, object?>(StringComparer.Ordinal);
+                foreach (var key in rows.FirstOrDefault()?.Keys ?? Enumerable.Empty<string>())
+                    row[key] = null;
+                foreach (var key in new[] { "waitsTotal", "waitTimeMsTotal" })
+                    row.TryAdd(key, null);
+                row["waitType"] = type;
+                rows.Add(row);
+                byType[type] = row;
+            }
+            row[WaitingNowColumn] = Normalize(w[WaitingNowColumn]);
+            row[WaitingNowMsColumn] = Normalize(w.GetValueOrDefault(WaitingNowMsColumn));
+        }
+        // In-progress waits first: they are what the tile exists to show.
+        return rows.OrderByDescending(r => Number(r.GetValueOrDefault(WaitingNowColumn)) ?? 0).ToList();
+    }
+
     /// <summary>A section of session rows with active / idle / idle-in-transaction / blocked counts.</summary>
     protected static DbaSection<DbaMonitorData> SessionSection(
         DbaSession session, IReadOnlyList<DbaColumnSpec> columns, List<Dictionary<string, object?>> rows, bool truncated)

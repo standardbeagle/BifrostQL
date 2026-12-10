@@ -52,7 +52,11 @@ public static class IndexHealthAssembler
         return columns;
     }
 
-    /// <summary>Badges per index ref id from the overlap groups: <c>duplicate</c> on the index a group would drop.</summary>
+    /// <summary>
+    /// Badges per index ref id from the overlap groups: <c>duplicate</c> on the index a group would
+    /// drop and <c>duplicate (keep)</c> on its twin, so both rows of a pair say they are one (only
+    /// the copy carried a badge, and its twin looked healthy).
+    /// </summary>
     public static IReadOnlyDictionary<string, List<string>> OverlapBadges(IReadOnlyList<DbaOverlapGroup>? groups)
     {
         var badges = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -67,15 +71,27 @@ public static class IndexHealthAssembler
                 _ => ("overlapping", group.Indexes),
             };
             foreach (var index in droppable)
-            {
-                if (!badges.TryGetValue(index.Id, out var list))
-                    badges[index.Id] = list = [];
-                if (!list.Contains(badge))
-                    list.Add(badge);
-            }
+                Add(index.Id, badge);
+            if (group.Kind == IndexOverlap.ExactDuplicate)
+                Add(group.Indexes[^1].Id, KeptDuplicateBadge);
         }
+        // A twin dropped in one group and kept in another is one to drop.
+        foreach (var list in badges.Values)
+            if (list.Contains("duplicate"))
+                list.Remove(KeptDuplicateBadge);
         return badges;
+
+        void Add(string id, string badge)
+        {
+            if (!badges.TryGetValue(id, out var list))
+                badges[id] = list = [];
+            if (!list.Contains(badge))
+                list.Add(badge);
+        }
     }
+
+    /// <summary>The badge on the index an exact-duplicate group keeps.</summary>
+    public const string KeptDuplicateBadge = "duplicate (keep)";
 
     public static DbaRow PhysicalRow(IndexPhysical p, IndexHealthStyle style, IReadOnlyDictionary<string, List<string>> overlapBadges)
     {

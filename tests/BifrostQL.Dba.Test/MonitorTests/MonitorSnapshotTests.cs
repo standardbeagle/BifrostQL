@@ -170,6 +170,52 @@ public sealed class MonitorSnapshotTests
         }
     }
 
+    [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer, "LCK_M_")]
+    [InlineData(BifrostDbProvider.MySql, "innodb/row_lock_wait")]
+    public async Task A_wait_in_progress_shows_in_the_waits_tile_before_it_ends(BifrostDbProvider engine, string waitTypePrefix)
+    {
+        // H-02: the cumulative wait views count a wait when it ends, so a live block showed
+        // "Nothing is waiting." beside the blocking chain.
+        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-monitor-waitnow");
+        var session = await db.SessionAsync();
+
+        await using var holder = db.CreateConnection();
+        await holder.OpenAsync();
+        await using var tx = await holder.BeginTransactionAsync();
+        await ExecAsync(holder, tx, "UPDATE orders SET status = 'held' WHERE id = 1");
+        await using var waiter = db.CreateConnection();
+        await waiter.OpenAsync();
+        using var cancelWaiter = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var blocked = Task.Run(async () =>
+        {
+            try { await ExecAsync(waiter, null, "UPDATE orders SET status = 'waiting' WHERE id = 1", cancelWaiter.Token); }
+            catch (Exception) { /* released by the rollback below */ }
+        });
+
+        try
+        {
+            DbaRow? row = null;
+            for (var attempt = 0; attempt < 50 && row is null; attempt++)
+            {
+                await Task.Delay(200);
+                var sections = await session.Provider.Monitor.SnapshotAsync(session, new DbaMonitorRequest(new HashSet<string> { "waits" }), CancellationToken.None);
+                row = sections["waits"].Data?.Rows.FirstOrDefault(r =>
+                    $"{r.Values["waitType"]}".StartsWith(waitTypePrefix, StringComparison.Ordinal)
+                    && r.Values.GetValueOrDefault(DbaMonitorBase.WaitingNowColumn) is long n && n > 0);
+            }
+
+            row.Should().NotBeNull($"the waiter's {waitTypePrefix} wait is in progress");
+            Convert.ToDouble(row!.Values[DbaMonitorBase.WaitingNowMsColumn], CultureInfo.InvariantCulture).Should().BeGreaterThan(0);
+        }
+        finally
+        {
+            await tx.RollbackAsync();
+            await blocked.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+    }
+
     private static async Task<string> SessionIdAsync(DbConnection conn, BifrostDbProvider engine)
     {
         await using var cmd = conn.CreateCommand();

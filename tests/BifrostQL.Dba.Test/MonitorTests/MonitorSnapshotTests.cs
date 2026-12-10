@@ -143,7 +143,7 @@ public sealed class MonitorSnapshotTests
                 IntegratedSecurity = false,
                 Pooling = false,
             }.ConnectionString;
-            var factory = new DbaSessionFactory(new Recording.DbaRecorderRegistry());
+            var factory = new DbaSessionFactory(new BifrostQL.Dba.Recording.DbaRecorderRegistry());
             var session = await factory.CreateAsync(new object(), cs, engine, 60, false, CancellationToken.None);
 
             session.Capabilities.Has(DbaCapabilityFlags.ViewServerState).Should().BeFalse();

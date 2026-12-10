@@ -180,7 +180,9 @@ deals, and hidden timestamp columns — plus the `polymorphic` and `soft-delete`
 modules. The profile is registered when the database is created. The app opens
 on the **Database (raw)** profile; pick **Showcase (config-driven)** in the
 profile picker, or add `?profile=showcase` to a `/graphql` request, to see soft
-delete and polymorphic notes working.
+delete and polymorphic notes working. To make a profile of your own for any
+database, use the desktop app's
+[Metadata pane](/BifrostQL/guides/desktop-app/#metadata-pane).
 
 The rules in that profile are ordinary schema metadata, which any BifrostQL
 host can declare for its own database. See

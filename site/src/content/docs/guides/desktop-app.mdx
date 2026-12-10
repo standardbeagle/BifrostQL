@@ -351,6 +351,36 @@ A row the API leaves out carries its reason: soft-deleted, outside the tenant, o
 
 When an image doesn't render, the viewer says why in one sentence: the value is empty, the bytes are a different format from the one the column or its mime type column claims, the file is cut short (a JPEG without its end marker, a PNG without `IEND`, a GIF without its trailer, a PDF without `%%EOF`), or the format is unknown. It always offers Hex view and Download.
 
+## Metadata pane
+
+The **Metadata** pane makes API profiles for the connected database without writing JSON. A profile is a named shape of the database: the tables and columns it shows, their labels and descriptions, which rows it hides as soft-deleted, and which tables the LLM assistant can read. Every pane can browse the data under it with the header's profile picker. Like the SQL console, the pane runs over the desktop bridge and appears only when a bridge is available. Applying a profile never changes the database.
+
+1. **New profile**, then give it a name (letters, digits, `-` and `_`) and a label for the picker. A quickstart database's bundled profiles are listed under **Ships with this database**; choosing one opens an editable copy.
+2. In **Tables**, the **Visible** switch hides a table and **Expose to assistant** gives it the chat tools (`chat-connector: explore`, so `explore_<table>` and `aggregate_<table>`). **Edit** opens the table's label, description and **Soft-delete column**, and a row per column with its own **Visible** switch, label and description.
+3. **Rules** shows the [metadata rules](/BifrostQL/reference/metadata-keys/) the switches write, one per line, for example `main.Product.unit_cost { visibility: hidden }`. You can edit them there; a rule the switches do not cover is kept as written.
+4. **Validate** checks the profile with the server's own rule parser and model validator, against the database's schema. A refused rule is named by its number and text, with the validator's message, for example `Rule 2 … [visibilty]: unrecognized column metadata key`.
+5. **What the assistant sees** lists the chat tools the profile gives the assistant, each with the columns it can name. It compares them with the profile as last applied (or, before the first apply, with the same tables with nothing hidden): a column the profile now hides is struck through in red, and a tool it adds or drops is marked.
+6. **Apply** shows the rules it adds and removes, saves the profile and binds it. The header's picker switches to it and the Data grid reloads under it.
+7. **Copy for server** puts the profile on the clipboard as a `BifrostQL.Host` settings section, so a server applies the same rules:
+
+   ```json
+   {
+     "BifrostQL": {
+       "Profiles": {
+         "sales": {
+           "label": "Sales assistant",
+           "metadata": ["main.Product.unit_cost { visibility: hidden }"]
+         }
+       },
+       "Chat": { "Profile": "sales" }
+     }
+   }
+   ```
+
+   `BifrostQL:Chat:Profile` pins `/_chat` to the profile (see the LLM chat guide's "Pin a profile"). The rules name the schema as the desktop sees it (`main` on SQLite), so check them against the server's database.
+
+Profiles are saved per database in `profiles/<fingerprint>.bifrost.json`, beside the vault file (`~/.config/bifrost/` by default, or the folder of `--vault`). The file uses the bundled `<schema>.bifrost.json` format, and each save writes a temporary file and renames it into place. The fingerprint is a hash of the provider, server, port and database (a quickstart database is named by its schema), never of the login or password. The pane saves a profile only once it validates, and refuses a profile that would loosen the base rules unless that profile already sets `allowWidening`. The saved profiles are bound again whenever the app connects to that database (a quickstart, a vault server or a SQLite file).
+
 ## Light and dark themes
 
 The app has a dark and a light theme. The **System / Light / Dark** switch picks one. It sits in the editor header and at the top right of the welcome, Quick Start, provider and connection screens, so the theme can be chosen before connecting:

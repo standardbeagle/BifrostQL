@@ -56,6 +56,11 @@ the default projection when the model does not pass `columns`; the model can
 still request one explicitly in `columns`, or use a `media` connector for binary
 content.
 
+An `explore` table also gets an **`aggregate_<table>`** tool, so the model
+answers "how many", "how much" and "top N" questions from a `GROUP BY` the
+database runs instead of adding up the 50 rows an explore call returns. See
+[The aggregate tool](#the-aggregate-tool).
+
 ### `media` — serve an image/file column
 
 A `media` table must have a single-column primary key; keyless and
@@ -110,7 +115,7 @@ connector type:
 
 | Connector | Tool name(s) |
 |-----------|--------------|
-| `explore` | `explore_<table>` |
+| `explore` | `explore_<table>` and `aggregate_<table>` |
 | `media` | `media_<table>` |
 | `plan` | `plan_insert_<table>`, `plan_update_<table>`, `plan_delete_<table>` — one tool per allowed operation; the model receives no tool for any unlisted operation |
 
@@ -283,6 +288,53 @@ Two column classes are treated specially, matching what execution enforces:
 The model is an untrusted caller: every input is re-validated at execution. A
 validation failure returns to the model as a tool error, and the stream
 continues.
+
+### The aggregate tool
+
+`aggregate_<table>` runs one read-only `GROUP BY` over an `explore` table,
+through the same intent executor as `explore_<table>`: tenant isolation,
+soft-delete and policy row scope remove rows before they are grouped. It takes
+the same arguments as MCP's [`bifrost_aggregate`](/BifrostQL/guides/mcp-server/#bifrost_aggregate),
+compiled by the same code, with the explore tool's `filters` in place of
+`filter`:
+
+| Argument | Description |
+|----------|-------------|
+| `measures` | Required. `[{ fn, column? }]` with `fn` one of `count` (no column), `countDistinct` (any column), `sum`, `avg`, `min`, `max` (a numeric column) |
+| `groupBy` | Columns to group by. Omit for one whole-table group |
+| `groupByGrain` | `[{ column, grain }]`: a date column grouped by the start of its `year`, `quarter`, `month`, `week`, `day` or `hour`. Offered only when the table has a date column |
+| `orderBy` | `[{ fn, column?, direction? }]`: order the groups by a measure; with `limit`, a top-N |
+| `filters` | The explore tool's per-column filters, applied before grouping |
+| `limit` | 1 to 100 groups |
+
+Every column enum is the explore tool's predicate columns: `visibility: hidden`
+and encrypted columns are not offered, and at execution a column the caller's
+policy denies resolves like one that does not exist. Naming one returns a
+model-visible error that lists only the columns the tool offers:
+
+```text
+Unknown column 'unit_cost' in 'groupBy' on orders. Valid columns: id, region, customer_id, total, order_date.
+```
+
+The result groups are keyed like `bifrost_aggregate`'s:
+
+```json
+{
+  "table": "orders",
+  "groups": [
+    { "group": { "region": "east", "order_date": "2025-04-01T00:00:00" },
+      "measures": { "sum_total": 900, "countDistinct_customer_id": 1 } }
+  ],
+  "returnedCount": 1,
+  "truncated": true,
+  "message": "More groups match than the limit; showing the first 1 — raise limit (at most 100), add a filter or group by fewer / lower-cardinality columns."
+}
+```
+
+At most 100 groups come back. The cap is the query's own limit, one group past
+it is fetched as the sentinel, and a full window reports `truncated: true`, so a
+partial answer never reads as the complete one. A result larger than
+`ExplorePayloadCharCap` drops groups from the end and reports that the same way.
 
 ## Result caps
 

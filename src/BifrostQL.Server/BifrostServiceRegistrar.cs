@@ -269,6 +269,7 @@ namespace BifrostQL.Server
 
         /// <summary>
         /// Registers the built-in <see cref="BifrostQL.Core.Modules.Chat.ExploreChatConnector"/>,
+        /// <see cref="BifrostQL.Core.Modules.Chat.AggregateChatConnector"/>,
         /// <see cref="BifrostQL.Core.Modules.Chat.MediaChatConnector"/>, and
         /// <see cref="BifrostQL.Core.Modules.Chat.PlanChatConnector"/>
         /// plus the chat-connector types (from <c>AddChatConnector&lt;T&gt;</c>) under
@@ -281,7 +282,7 @@ namespace BifrostQL.Server
         /// </summary>
         public static void RegisterChatConnectorServices(IServiceCollection services, IReadOnlyList<Type> connectorTypes)
         {
-            // The built-in explore and media connectors ship by default (mirroring
+            // The built-in explore, aggregate and media connectors ship by default (mirroring
             // the built-in transformers): they expose tools only for tables carrying
             // their `chat-connector` type token, so hosts without bindings carry no
             // tools and pay nothing. The factories pin the intent-executor seam
@@ -289,6 +290,9 @@ namespace BifrostQL.Server
             // registering one first.
             services.TryAddSingleton<BifrostQL.Core.Modules.Chat.ChatConnectorOptions>();
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Chat.ExploreChatConnector(
+                sp.GetRequiredService<IQueryIntentExecutor>(),
+                sp.GetRequiredService<BifrostQL.Core.Modules.Chat.ChatConnectorOptions>()));
+            services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Chat.AggregateChatConnector(
                 sp.GetRequiredService<IQueryIntentExecutor>(),
                 sp.GetRequiredService<BifrostQL.Core.Modules.Chat.ChatConnectorOptions>()));
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Chat.MediaChatConnector(
@@ -312,6 +316,7 @@ namespace BifrostQL.Server
             var builtIns = new[]
             {
                 typeof(BifrostQL.Core.Modules.Chat.ExploreChatConnector),
+                typeof(BifrostQL.Core.Modules.Chat.AggregateChatConnector),
                 typeof(BifrostQL.Core.Modules.Chat.MediaChatConnector),
                 typeof(BifrostQL.Core.Modules.Chat.PlanChatConnector),
             };

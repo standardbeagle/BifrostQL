@@ -19,7 +19,7 @@ namespace BifrostQL.Server.Test
     {
         private static readonly Type[] BuiltIns =
         {
-            typeof(ExploreChatConnector), typeof(MediaChatConnector), typeof(PlanChatConnector),
+            typeof(ExploreChatConnector), typeof(AggregateChatConnector), typeof(MediaChatConnector), typeof(PlanChatConnector),
         };
 
         private static ServiceProvider Build(params Type[] connectorTypes)
@@ -38,12 +38,14 @@ namespace BifrostQL.Server.Test
 
             var registry = provider.GetRequiredService<ChatConnectorRegistry>();
 
-            registry.Connectors.Should().HaveCount(3);
+            registry.Connectors.Should().HaveCount(4);
             registry.Connectors[0].Should().BeOfType<ExploreChatConnector>()
                 .Which.Priority.Should().Be(100);
-            registry.Connectors[1].Should().BeOfType<MediaChatConnector>()
+            registry.Connectors[1].Should().BeOfType<AggregateChatConnector>()
+                .Which.Priority.Should().Be(105);
+            registry.Connectors[2].Should().BeOfType<MediaChatConnector>()
                 .Which.Priority.Should().Be(110);
-            registry.Connectors[2].Should().BeOfType<PlanChatConnector>()
+            registry.Connectors[3].Should().BeOfType<PlanChatConnector>()
                 .Which.Priority.Should().Be(120);
         }
 

@@ -83,6 +83,25 @@ public class ChatToolDescriptionTests
     }
 
     [Fact]
+    public void Aggregate_tool_carries_the_descriptions_and_its_filter_properties_label_dash_description()
+    {
+        var model = Model();
+        var binding = ChatConnectorConfig.FromModel(model).Should().ContainSingle().Subject;
+        var aggregate = new AggregateChatConnector(Substitute.For<IQueryIntentExecutor>())
+            .GetToolDefinitions(model, binding).Should().ContainSingle().Subject;
+        using var schema = JsonDocument.Parse(aggregate.InputSchemaJson);
+        var filters = schema.RootElement.GetProperty("properties").GetProperty("filters").GetProperty("properties");
+
+        aggregate.Name.Should().Be("aggregate_order_lines");
+        aggregate.Description.Should().EndWith(
+            $"{LineDescription} Columns: order_date: Order date — When the customer placed the order; " +
+            $"line_total: {TotalDescription}; product: Product name. Steer text.");
+        Description(filters.GetProperty("order_date")).Should().Be("Order date — When the customer placed the order");
+        Description(filters.GetProperty("line_total")).Should().Be(TotalDescription);
+        aggregate.InputSchemaJson.Should().NotContain(SecretDescription).And.NotContain("unit_cost");
+    }
+
+    [Fact]
     public void Plan_rows_carry_column_descriptions_and_the_tool_the_table_description()
     {
         var insert = Tools(Model()).Single(t => t.Name.StartsWith("plan_insert_", StringComparison.Ordinal));

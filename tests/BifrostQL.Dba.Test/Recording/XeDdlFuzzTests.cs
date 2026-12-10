@@ -24,7 +24,7 @@ public sealed class XeDdlFuzzTests
 
     /// <summary>The DDL with its variable slots (digits, the 8-hex parts of the name) blanked.</summary>
     private static string Shape(string ddl) =>
-        Regex.Replace(Regex.Replace(ddl, "bifrostui_rec_[0-9a-f]{8}_[0-9a-f]{8}", "bifrostui_rec_H_R"), "[0-9]+", "N");
+        Regex.Replace(Regex.Replace(ddl, "bifrostui_rec_[0-9a-f]{8}_[0-9a-f]{24}_[0-9a-f]{8}", "bifrostui_rec_H_O_R"), "[0-9]+", "N");
 
     private static string RandomString(Random rng)
     {
@@ -69,7 +69,7 @@ public sealed class XeDdlFuzzTests
             refused.Should().Throw<ArgumentException>();
 
             var recordingId = Convert.ToHexStringLower(BitConverter.GetBytes(rng.NextInt64()));
-            var name = SqlServerXeSql.SessionName(SqlServerXeSql.HostTag(RandomString(rng)), recordingId);
+            var name = SqlServerXeSql.SessionName(SqlServerXeSql.HostTag(RandomString(rng)), new XeSessionOwner(rng.Next(), (uint)rng.Next(), (uint)rng.Next()), recordingId);
             var ddl = SqlServerXeSql.CreateAndStart(
                 name, request.MinDurationMs * 1000, request.AllDatabases ? null : rng.Next(1, 32_767), rng.Next(1, 32_767),
                 databaseScoped: false, maxDuration: true);
@@ -90,10 +90,23 @@ public sealed class XeDdlFuzzTests
     [InlineData("ABCDEF12")]
     public void A_name_that_is_not_hex_is_refused(string recordingId)
     {
-        var act = () => SqlServerXeSql.SessionName("0123abcd", recordingId);
+        var act = () => SqlServerXeSql.SessionName("0123abcd", XeSessionOwner.Current, recordingId);
         act.Should().Throw<ArgumentException>();
         var drop = () => SqlServerXeSql.Drop("bifrostui_rec_x", databaseScoped: false);
         drop.Should().Throw<ArgumentException>();
+        var lockName = () => MySqlHistoryLong.LockName("", recordingId);
+        lockName.Should().Throw<ArgumentException>();
+        var scope = () => MySqlHistoryLong.LockName(recordingId, "0123456789abcdef");
+        scope.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void A_MySQL_recording_lock_is_built_from_hex_and_its_pattern_matches_only_its_scope()
+    {
+        MySqlHistoryLong.LockName("", "0123456789abcdef").Should().Be("bifrostui_rec_0123456789abcdef");
+        MySqlHistoryLong.LockName("0123abcd", "0123456789abcdef").Should().Be("bifrostui_rec_0123abcd_0123456789abcdef");
+        MySqlHistoryLong.LockPattern("").Should().Be(@"bifrostui\_rec\_%");
+        MySqlHistoryLong.LockPattern("0123abcd").Should().Be(@"bifrostui\_rec\_0123abcd\_%");
     }
 
     [Theory]

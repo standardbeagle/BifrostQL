@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -46,20 +47,78 @@ public static partial class SqlServerXeSql
     public static string HostTag(string seed) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)))[..8];
 
-    /// <summary><c>bifrostui_rec_&lt;hostTag8&gt;_&lt;recId8&gt;</c>; both parts must be hex.</summary>
-    public static string SessionName(string hostTag, string recordingId)
+    /// <summary>
+    /// <c>bifrostui_rec_&lt;hostTag8&gt;_&lt;owner24&gt;_&lt;recId8&gt;</c>, every part hex: the
+    /// host, the process that owns the recording (<see cref="XeSessionOwner"/>), and the recording.
+    /// </summary>
+    public static string SessionName(string hostTag, XeSessionOwner owner, string recordingId)
     {
         var rec = recordingId.Length >= 8 ? recordingId[..8] : recordingId;
-        var name = Prefix + hostTag + "_" + rec;
+        var name = Prefix + hostTag + "_" + owner.Hex + "_" + rec;
         if (!SessionNamePattern().IsMatch(name))
             throw new ArgumentException("A recording session name is built from hex only.");
         return name;
     }
 
-    /// <summary>Whether <paramref name="name"/> is a session this feature could have made (the sweep drops only those).</summary>
+    /// <summary>
+    /// Whether <paramref name="name"/> is a session this feature could have made (the sweep drops
+    /// only those). Builds before process ownership named sessions <c>bifrostui_rec_&lt;host8&gt;_&lt;rec8&gt;</c>.
+    /// </summary>
     public static bool IsOurs(string name) => SessionNamePattern().IsMatch(name);
 
     public static bool IsHost(string name, string hostTag) => IsOurs(name) && name.AsSpan(Prefix.Length, 8).SequenceEqual(hostTag);
+
+    private const int OwnedNameLength = 14 + 8 + 1 + 24 + 1 + 8;
+
+    /// <summary>The owner a session's name carries; null for a name from a build before ownership.</summary>
+    public static XeSessionOwner? OwnerOf(string name)
+    {
+        if (!IsOurs(name) || name.Length != OwnedNameLength)
+            return null;
+        var hex = name.AsSpan(Prefix.Length + 9, 24);
+        return new XeSessionOwner(
+            (int)uint.Parse(hex[..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+            uint.Parse(hex[8..16], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+            uint.Parse(hex[16..], NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+    }
+
+    private static readonly ConcurrentDictionary<string, byte> LiveHere = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The sessions this process's recorders have created and not yet torn down, whichever
+    /// registry holds them: a sweep from another registry of this process leaves them alone.
+    /// </summary>
+    public static IReadOnlySet<string> LiveInThisProcess() => new HashSet<string>(LiveHere.Keys, StringComparer.Ordinal);
+
+    internal static void MarkLive(string name) => LiveHere[name] = 0;
+
+    internal static void MarkGone(string name) => LiveHere.TryRemove(name, out _);
+
+    /// <summary>
+    /// Whether the capability sweep drops <paramref name="name"/>. Never a session a live
+    /// recording of the sweeping registry owns (<paramref name="owned"/>), nor one another live
+    /// process owns: two bifrostui windows of one user on one machine share a host tag, and each
+    /// window's sweep used to drop the other's running session, ending its recording. Dropped: a
+    /// stopped session (nothing records into it), any session older than
+    /// <see cref="SweepAgeMinutes"/>, and on this host a session of an older build (no owner), of
+    /// <paramref name="self"/> that no recorder of this process holds any more
+    /// (<paramref name="liveHere"/>: a leak), or of an owner <paramref name="isAlive"/> says is gone.
+    /// </summary>
+    public static bool ShouldDrop(string name, bool running, int? ageMinutes, IReadOnlySet<string> owned,
+        string hostTag, XeSessionOwner self, IReadOnlySet<string> liveHere, Func<XeSessionOwner, bool> isAlive)
+    {
+        if (owned.Contains(name) || !IsOurs(name))
+            return false;
+        if (!running || ageMinutes >= SweepAgeMinutes)
+            return true;
+        if (!IsHost(name, hostTag))
+            return false;
+        if (OwnerOf(name) is not { } owner)
+            return true;
+        if (owner == self)
+            return !liveHere.Contains(name);
+        return !isAlive(owner);
+    }
 
     /// <summary>
     /// CREATE + START in one batch (so the sweep never sees a created-but-not-started session of
@@ -146,6 +205,55 @@ public static partial class SqlServerXeSql
     /// <summary>DB_ID(), @@SPID and the server's UTC clock, read once at start.</summary>
     public const string StartFacts = "SELECT DB_ID(), @@SPID, SYSUTCDATETIME()";
 
-    [GeneratedRegex("^bifrostui_rec_[0-9a-f]{8}_[0-9a-f]{8}$")]
+    [GeneratedRegex("^bifrostui_rec_[0-9a-f]{8}_(?:[0-9a-f]{24}_)?[0-9a-f]{8}$")]
     private static partial Regex SessionNamePattern();
+}
+
+/// <summary>
+/// The process that owns a SQL Server recording session, carried in its name as 24 hex digits:
+/// process id, process start (Unix seconds) and a per-process random instance. On one machine
+/// the sweep asks the operating system whether that process still runs (<see cref="IsAlive"/>).
+/// </summary>
+public readonly record struct XeSessionOwner(int ProcessId, uint StartedUnixSeconds, uint Instance)
+{
+    /// <summary>Two readings of one process's start time may differ by rounding; a reused pid starts later than this.</summary>
+    public const int StartToleranceSeconds = 2;
+
+    /// <summary>This process.</summary>
+    public static XeSessionOwner Current { get; } = ForCurrentProcess();
+
+    public string Hex => string.Create(CultureInfo.InvariantCulture, $"{(uint)ProcessId:x8}{StartedUnixSeconds:x8}{Instance:x8}");
+
+    /// <summary>
+    /// Whether <paramref name="owner"/>'s process still runs on this machine: a process with its
+    /// id that started when it did. A process the OS won't describe counts as alive (not provably gone).
+    /// </summary>
+    public static bool IsAlive(XeSessionOwner owner)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(owner.ProcessId);
+            var started = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeSeconds();
+            return Math.Abs(started - owner.StartedUnixSeconds) <= StartToleranceSeconds;
+        }
+        catch (ArgumentException)
+        {
+            return false; // no process has that id
+        }
+        catch (InvalidOperationException)
+        {
+            return false; // it exited while being read
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or NotSupportedException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static XeSessionOwner ForCurrentProcess()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        var started = new DateTimeOffset(self.StartTime.ToUniversalTime()).ToUnixTimeSeconds();
+        return new XeSessionOwner(Environment.ProcessId, (uint)started, BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
+    }
 }

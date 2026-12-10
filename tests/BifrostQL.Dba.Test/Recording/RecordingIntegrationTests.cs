@@ -40,11 +40,16 @@ public sealed class RecordingIntegrationTests
     private static string TestHostTag() => Convert.ToHexStringLower(Guid.NewGuid().ToByteArray())[..8];
 
     /// <summary>A session whose SQL Server recorder factory carries <paramref name="hostTag"/>.</summary>
-    private static Task<DbaSession> SessionAsync(DbaTestDb db, DbaRecorderRegistry registry, string? hostTag = null, object? key = null)
+    private static Task<DbaSession> SessionAsync(DbaTestDb db, DbaRecorderRegistry registry, string? hostTag = null, object? key = null,
+        XeSessionOwner? owner = null, Func<XeSessionOwner, bool>? isAlive = null)
     {
-        var factory = new DbaSessionFactory(registry, e => hostTag is null || e != BifrostDbProvider.SqlServer
-            ? DbaProviders.For(e)
-            : DbaProviders.For(e) with { Recorders = new SqlServerRecorderFactory(hostTag) });
+        var factory = new DbaSessionFactory(registry, e => (hostTag, e) switch
+        {
+            (null, _) => DbaProviders.For(e),
+            (_, BifrostDbProvider.SqlServer) => DbaProviders.For(e) with { Recorders = new SqlServerRecorderFactory(hostTag, owner, isAlive) },
+            (_, BifrostDbProvider.MySql) => DbaProviders.For(e) with { Recorders = new MySqlRecorderFactory(hostTag) },
+            _ => DbaProviders.For(e),
+        });
         return factory.CreateAsync(key ?? db, db.ConnectionString, db.Engine, 60, false, CancellationToken.None);
     }
 
@@ -217,56 +222,86 @@ public sealed class RecordingIntegrationTests
         sessions.Should().Be(0, "the lease stop drops the recording's session");
     }
 
+    /// <summary>An owner standing for another bifrostui process (its liveness is the test's to say).</summary>
+    private static XeSessionOwner OtherProcess() =>
+        new(Random.Shared.Next(1, int.MaxValue), (uint)Random.Shared.Next(), (uint)Random.Shared.Next());
+
     [SkippableFact]
-    public async Task SqlServer_the_capability_sweep_drops_a_leaked_session_of_this_host_and_keeps_owned_ones()
+    public async Task SqlServer_the_capability_sweep_drops_sessions_whose_owner_is_gone_and_keeps_live_owners_ones()
     {
         SkipUnlessConfigured(BifrostDbProvider.SqlServer);
         await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-rec-sweep");
         var host = TestHostTag();
         var otherHost = TestHostTag();
-        var leaked = SqlServerXeSql.SessionName(host, "aaaaaaaa00000001");
-        var owned = SqlServerXeSql.SessionName(host, "bbbbbbbb00000002");
-        var otherRunning = SqlServerXeSql.SessionName(otherHost, "cccccccc00000003");
-        var otherStopped = SqlServerXeSql.SessionName(otherHost, "dddddddd00000004");
+        var self = OtherProcess();
+        var live = OtherProcess();
+        var gone = OtherProcess();
+        var leaked = SqlServerXeSql.SessionName(host, self, "aaaaaaaa00000001");
+        var owned = SqlServerXeSql.SessionName(host, self, "bbbbbbbb00000002");
+        var otherLive = SqlServerXeSql.SessionName(host, live, "eeeeeeee00000005");
+        var otherGone = SqlServerXeSql.SessionName(host, gone, "ffffffff00000006");
+        var legacy = SqlServerXeSql.Prefix + host + "_99999999";
+        var otherRunning = SqlServerXeSql.SessionName(otherHost, gone, "cccccccc00000003");
+        var otherStopped = SqlServerXeSql.SessionName(otherHost, live, "dddddddd00000004");
+        string[] all = [leaked, owned, otherLive, otherGone, legacy, otherRunning, otherStopped];
         try
         {
-            // A crashed bifrostui left these: sessions created and never dropped.
-            foreach (var name in new[] { leaked, owned, otherRunning, otherStopped })
+            // Sessions created outside any recorder of this process: a crashed bifrostui's, an
+            // older build's, and another live window's.
+            foreach (var name in all)
                 await db.ExecuteAsync(SqlServerXeSql.CreateAndStart(name, 0, 1, 1, false, false));
             await db.ExecuteAsync($"ALTER EVENT SESSION [{otherStopped}] ON SERVER STATE = STOP");
 
-            var factory = new SqlServerRecorderFactory(host);
+            var factory = new SqlServerRecorderFactory(host, self, o => o != gone);
             await using var registry = new DbaRecorderRegistry();
             var session = await SessionAsync(db, registry, host);
             var swept = await factory.SweepAsync(session, [owned], CancellationToken.None);
 
             var left = await NamesAsync(db, host, otherHost);
-            left.Should().BeEquivalentTo([owned, otherRunning],
-                "this host's unowned session and any stopped one are dropped; an owned one and another host's young running one stay");
-            swept.DroppedSessions.Should().Be(2);
+            left.Should().BeEquivalentTo([owned, otherLive, otherRunning],
+                "a session its registry holds, one a live process owns and another host's young running one stay; " +
+                "this process's unheld one, a gone owner's, an older build's and a stopped one are dropped");
+            swept.DroppedSessions.Should().BeGreaterThanOrEqualTo(4);
         }
         finally
         {
-            foreach (var name in new[] { leaked, owned, otherRunning, otherStopped })
+            foreach (var name in all)
                 await db.ExecuteAsync($"IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'{name}') DROP EVENT SESSION [{name}] ON SERVER");
         }
     }
 
+    /// <summary>
+    /// Two bifrostui windows of one user on one machine (one host tag, two processes): each one's
+    /// capability sweep keeps the other's live recording, and the survivor's sweep drops the
+    /// recording of the one whose process ended without stopping it.
+    /// </summary>
     [SkippableFact]
-    public async Task SqlServer_a_recording_left_running_by_a_registry_is_dropped_by_the_next_registrys_sweep()
+    public async Task SqlServer_two_processes_recording_on_one_host_keep_each_other_s_sessions_until_one_is_gone()
     {
         SkipUnlessConfigured(BifrostDbProvider.SqlServer);
         await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-rec-crash");
         var host = TestHostTag();
+        var a = OtherProcess();
+        var b = OtherProcess();
+        var aGone = false;
+        bool IsAlive(XeSessionOwner o) => o != a || !aGone;
         var first = new DbaRecorderRegistry();
-        var started = await first.StartAsync(await SessionAsync(db, first, host), Start(), CancellationToken.None);
-        (await CountSessionsAsync(db, started.RecordingId)).Should().Be(1);
-        // A crash: the process dies and nothing stops the recorder (the registry is abandoned, not disposed).
-
         await using var second = new DbaRecorderRegistry();
-        var swept = await new SqlServerRecorderFactory(host).SweepAsync(await SessionAsync(db, second, host), second.OwnedServerSessions(), CancellationToken.None);
-        swept.DroppedSessions.Should().Be(1);
-        (await CountSessionsAsync(db, started.RecordingId)).Should().Be(0);
+        var firstSession = await SessionAsync(db, first, host, owner: a, isAlive: IsAlive);
+        var secondSession = await SessionAsync(db, second, host, owner: b, isAlive: IsAlive);
+        var one = await first.StartAsync(firstSession, Start(), CancellationToken.None);
+        var two = await second.StartAsync(secondSession, Start(), CancellationToken.None);
+
+        await firstSession.Provider.Recorders.SweepAsync(firstSession, first.OwnedServerSessions(), CancellationToken.None);
+        await secondSession.Provider.Recorders.SweepAsync(secondSession, second.OwnedServerSessions(), CancellationToken.None);
+        (await CountSessionsAsync(db, one.RecordingId)).Should().Be(1, "the second window's sweep keeps the first's live recording");
+        (await CountSessionsAsync(db, two.RecordingId)).Should().Be(1, "the first window's sweep keeps the second's live recording");
+
+        // A crash: the first window's process ends and nothing stops its recorder.
+        aGone = true;
+        await secondSession.Provider.Recorders.SweepAsync(secondSession, second.OwnedServerSessions(), CancellationToken.None);
+        (await CountSessionsAsync(db, one.RecordingId)).Should().Be(0, "its owner is gone");
+        (await CountSessionsAsync(db, two.RecordingId)).Should().Be(1);
         await first.DisposeAsync();
     }
 
@@ -329,7 +364,7 @@ public sealed class RecordingIntegrationTests
             await db.ExecuteAsync(MySqlHistoryLong.OffSql);
             var registry = new DbaRecorderRegistry();
             var key = new object();
-            var session = await SessionAsync(db, registry, key: key);
+            var session = await SessionAsync(db, registry, TestHostTag(), key: key);
 
             var preview = await session.Provider.Ddl.RenderAsync(session,
                 new DbaDdlPreviewRequest("mysql-history-long-on", [], null, new DbaDdlOptions(null, null, null, null)), CancellationToken.None);
@@ -366,11 +401,56 @@ public sealed class RecordingIntegrationTests
         try
         {
             await using var registry = new DbaRecorderRegistry();
-            var session = await SessionAsync(db, registry);
+            var session = await SessionAsync(db, registry, TestHostTag());
             await db.ExecuteAsync(MySqlHistoryLong.OnSql);
             (await session.Provider.Recorders.SweepAsync(session, [], CancellationToken.None)).MysqlHistoryLongLeftOn.Should().BeTrue();
             await db.ExecuteAsync(MySqlHistoryLong.OffSql);
             (await session.Provider.Recorders.SweepAsync(session, [], CancellationToken.None)).MysqlHistoryLongLeftOn.Should().BeFalse();
+        }
+        finally
+        {
+            await db.ExecuteAsync(original == "YES" ? MySqlHistoryLong.OnSql : MySqlHistoryLong.OffSql);
+        }
+    }
+
+    /// <summary>
+    /// Two bifrostui windows (two registries, one server): the first turns full history on for
+    /// its recording, the second records too. The second's sweep must not call it "left on" while
+    /// the first records, and the first's stop must not turn it off under the second's recording.
+    /// Once neither records, the sweep reports it left on.
+    /// </summary>
+    [SkippableFact]
+    public async Task MySql_full_history_is_neither_reported_left_on_nor_turned_off_while_another_window_records()
+    {
+        SkipUnlessConfigured(BifrostDbProvider.MySql);
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.MySql, "dba-rec-hl-two");
+        var original = (string?)await db.ScalarAsync(MySqlHistoryLong.ReadSql);
+        var scope = TestHostTag();
+        try
+        {
+            await db.ExecuteAsync(MySqlHistoryLong.OffSql);
+            await using var firstRegistry = new DbaRecorderRegistry();
+            await using var secondRegistry = new DbaRecorderRegistry();
+            var first = await SessionAsync(db, firstRegistry, scope, key: new object());
+            var second = await SessionAsync(db, secondRegistry, scope, key: new object());
+            var preview = await first.Provider.Ddl.RenderAsync(first,
+                new DbaDdlPreviewRequest("mysql-history-long-on", [], null, new DbaDdlOptions(null, null, null, null)), CancellationToken.None);
+            await DbaDdlExecutor.ExecuteAsync(first, preview.Data!, CancellationToken.None);
+
+            var one = await firstRegistry.StartAsync(first, Start(), CancellationToken.None);
+            (await second.Provider.Recorders.SweepAsync(second, secondRegistry.OwnedServerSessions(), CancellationToken.None))
+                .MysqlHistoryLongLeftOn.Should().BeFalse("the first window's live recording will turn it off");
+
+            var two = await secondRegistry.StartAsync(second, Start(), CancellationToken.None);
+            var stopped = await firstRegistry.StopAsync(one.RecordingId);
+            stopped.Cleanup.Should().Be(DbaCleanupOutcome.NothingToDrop);
+            ((string?)await db.ScalarAsync(MySqlHistoryLong.ReadSql)).Should().Be("YES", "the second window still records with it");
+
+            await secondRegistry.StopAsync(two.RecordingId);
+            await secondRegistry.DisposeAsync();
+            await firstRegistry.DisposeAsync();
+            (await second.Provider.Recorders.SweepAsync(second, [], CancellationToken.None))
+                .MysqlHistoryLongLeftOn.Should().BeTrue("no recording uses it any more and none will turn it off");
         }
         finally
         {

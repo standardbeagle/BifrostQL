@@ -57,6 +57,7 @@ public sealed class SqlServerXeRecorder : PollingRecorder
             _scoped,
             SupportsMaxDuration(Session.Capabilities));
         _created = true;
+        SqlServerXeSql.MarkLive(_name);
         await using (var create = Command(ddl))
             await create.ExecuteNonQueryAsync(ct);
         return Session.Capabilities.ServerCapture;
@@ -86,11 +87,20 @@ public sealed class SqlServerXeRecorder : PollingRecorder
     {
         if (!_created)
             return new DbaRecorderCleanup(DbaCleanupOutcome.NothingToDrop, null);
-        // A fresh connection: the polling one may be the reason we are stopping.
-        await using var conn = await Session.OpenAsync(ct);
-        await using var cmd = Session.Command(conn, SqlServerXeSql.Drop(_name, _scoped));
-        DbaSession.Param(cmd, "@name", _name);
-        await cmd.ExecuteNonQueryAsync(ct);
-        return new DbaRecorderCleanup(DbaCleanupOutcome.Dropped, null);
+        // Gone from this process however the drop ends: a session the drop missed is a leak the
+        // next sweep removes.
+        try
+        {
+            // A fresh connection: the polling one may be the reason we are stopping.
+            await using var conn = await Session.OpenAsync(ct);
+            await using var cmd = Session.Command(conn, SqlServerXeSql.Drop(_name, _scoped));
+            DbaSession.Param(cmd, "@name", _name);
+            await cmd.ExecuteNonQueryAsync(ct);
+            return new DbaRecorderCleanup(DbaCleanupOutcome.Dropped, null);
+        }
+        finally
+        {
+            SqlServerXeSql.MarkGone(_name);
+        }
     }
 }

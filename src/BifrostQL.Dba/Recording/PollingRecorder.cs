@@ -86,6 +86,9 @@ public abstract class PollingRecorder : IDbaRecorder
     protected virtual Task<DbaRecorderCleanup> TeardownAsync(CancellationToken ct) =>
         Task.FromResult(new DbaRecorderCleanup(DbaCleanupOutcome.NothingToDrop, null));
 
+    /// <summary>Last use of the recorder's connection before it goes back to the pool (the loop has ended).</summary>
+    protected virtual Task BeforeCloseAsync(DbConnection connection) => Task.CompletedTask;
+
     private async Task RunAsync(IDbaRecordingSink sink, CancellationToken ct)
     {
         var failures = 0;
@@ -153,7 +156,17 @@ public abstract class PollingRecorder : IDbaRecorder
             catch (Exception ex) when (ex is OperationCanceledException or TimeoutException) { }
         }
         if (_connection is not null)
+        {
+            if ((_loop is null || _loop.IsCompleted) && _connection.State == System.Data.ConnectionState.Open)
+            {
+                try { await BeforeCloseAsync(_connection); }
+                catch (Exception ex) when (ex is DbException or InvalidOperationException)
+                {
+                    BifrostErrorSink.Handled(nameof(PollingRecorder), $"dba-recording {LogText.Escape(RecordingId)}: closing the connection's state failed.", ex);
+                }
+            }
             await _connection.DisposeAsync();
+        }
         _stop.Dispose();
         GC.SuppressFinalize(this);
     }

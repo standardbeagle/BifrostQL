@@ -12,14 +12,26 @@ namespace BifrostQL.Dba.Recording;
 /// <c>_history_long</c> when that consumer is on) read every 500 ms with a per-thread cursor,
 /// plus digest-summary deltas every 5 s. DBA connections (connect attribute
 /// <c>program_name = bifrostui-dba</c>) and the reading thread are excluded. The sweep reports a
-/// history_long consumer left on with no recording to turn it off.
+/// history_long consumer left on when no live recording of any process
+/// (<see cref="MySqlHistoryLong.LockPrefix"/>) is using it.
 /// </summary>
 public sealed class MySqlRecorderFactory : IDbaRecorderFactory
 {
+    private readonly string _scope;
+
+    public MySqlRecorderFactory() : this("") { }
+
+    /// <summary>Tests give each fixture its own lock scope, so concurrent runs on one server never see each other's recordings.</summary>
+    public MySqlRecorderFactory(string lockScope)
+    {
+        MySqlHistoryLong.LockName(lockScope, "");
+        _scope = lockScope;
+    }
+
     public DbaSection<object> Availability(DbaSession session) => session.Capabilities.ServerCapture;
 
     public IDbaRecorder? Create(DbaSession session, DbaRecordingStartRequest request, string recordingId) =>
-        new MySqlRecorder(session, request, recordingId);
+        new MySqlRecorder(session, request, recordingId, _scope);
 
     public async Task<DbaSweepResult> SweepAsync(DbaSession session, IReadOnlyCollection<string> ownedServerSessions, CancellationToken ct)
     {
@@ -28,7 +40,10 @@ public sealed class MySqlRecorderFactory : IDbaRecorderFactory
         try
         {
             await using var conn = await session.OpenAsync(ct);
-            return new DbaSweepResult(0, await MySqlHistoryLong.IsOnAsync(session, conn, ct) == true);
+            if (await MySqlHistoryLong.IsOnAsync(session, conn, ct) != true)
+                return new DbaSweepResult(0, false);
+            // Another window's live recording uses it (and may turn it off when it ends).
+            return new DbaSweepResult(0, await MySqlHistoryLong.OtherRecordingsAsync(session, conn, _scope, "", ct) is not > 0);
         }
         catch (DbException ex)
         {
@@ -85,14 +100,18 @@ public sealed class MySqlRecorder : PollingRecorder
     private readonly Dictionary<string, (long Count, decimal TimerPs, long Sent, long Examined)> _digests = new(StringComparer.Ordinal);
     private readonly HashSet<string> _ownDigests = new(StringComparer.Ordinal);
     private readonly bool _restoreHistoryLong;
+    private readonly string _scope;
+    private readonly string _lock;
     private int _maxTextLength = 1024;
     private bool _historyLong;
     private DateTimeOffset _nextDigest;
 
-    public MySqlRecorder(DbaSession session, DbaRecordingStartRequest request, string recordingId)
+    public MySqlRecorder(DbaSession session, DbaRecordingStartRequest request, string recordingId, string lockScope = "")
         : base(session, request, recordingId)
     {
         _restoreHistoryLong = MySqlHistoryLong.WasTurnedOnHere(session.ConnectionKey);
+        _scope = lockScope;
+        _lock = MySqlHistoryLong.LockName(lockScope, recordingId);
     }
 
     /// <summary>A recording that will turn history_long back off names it, so the sweep does not call it "left on".</summary>
@@ -126,6 +145,7 @@ public sealed class MySqlRecorder : PollingRecorder
             }
         }
 
+        await HoldLockAsync(ct);
         _historyLong = await MySqlHistoryLong.IsOnAsync(Session, Connection, ct) == true;
         await ReadHistoryAsync(sink, emit: false, ct);
         await DiffDigestsAsync(sink, emit: false, ct);
@@ -139,6 +159,7 @@ public sealed class MySqlRecorder : PollingRecorder
         if (DateTimeOffset.UtcNow >= _nextDigest)
         {
             _nextDigest = DateTimeOffset.UtcNow + DigestEvery;
+            await HoldLockAsync(ct);
             _historyLong = await MySqlHistoryLong.IsOnAsync(Session, Connection, ct) == true;
             await DiffDigestsAsync(sink, emit: true, ct);
         }
@@ -149,13 +170,33 @@ public sealed class MySqlRecorder : PollingRecorder
         if (!_restoreHistoryLong)
             return new DbaRecorderCleanup(DbaCleanupOutcome.NothingToDrop, null);
         await using var conn = await Session.OpenAsync(ct);
+        MySqlHistoryLong.Forget(Session.ConnectionKey);
+        if (await MySqlHistoryLong.OtherRecordingsAsync(Session, conn, _scope, _lock, ct) > 0)
+            return new DbaRecorderCleanup(DbaCleanupOutcome.NothingToDrop, StillOnSentence);
         if (await MySqlHistoryLong.IsOnAsync(Session, conn, ct) == true)
         {
             await using var off = Session.Command(conn, MySqlHistoryLong.OffSql);
             await off.ExecuteNonQueryAsync(ct);
         }
-        MySqlHistoryLong.Forget(Session.ConnectionKey);
         return new DbaRecorderCleanup(DbaCleanupOutcome.Dropped, "Full statement history is off again.");
+    }
+
+    public const string StillOnSentence = "Full statement history stays on: another recording is using it.";
+
+    /// <summary>The recording's lock on the polling connection (taken again after a reconnect).</summary>
+    private async Task HoldLockAsync(CancellationToken ct)
+    {
+        await using var cmd = Command(MySqlHistoryLong.HoldLockSql);
+        DbaSession.Param(cmd, "@n", _lock);
+        await cmd.ExecuteScalarAsync(ct);
+    }
+
+    /// <summary>Lets go of the lock before the connection goes back to the pool.</summary>
+    protected override async Task BeforeCloseAsync(DbConnection connection)
+    {
+        await using var cmd = Session.Command(connection, MySqlHistoryLong.ReleaseLockSql);
+        DbaSession.Param(cmd, "@n", _lock);
+        await cmd.ExecuteScalarAsync();
     }
 
     private async Task ReadHistoryAsync(IDbaRecordingSink sink, bool emit, CancellationToken ct)

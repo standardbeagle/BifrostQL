@@ -32,6 +32,9 @@ namespace BifrostQL.UI.NativeBridge
                 || contentProp.ValueKind != JsonValueKind.String)
                 throw new ArgumentException("save-file requires a 'content' string payload.");
             var content = contentProp.GetString()!;
+            // `encoding: "base64"` carries a binary file (a chart's PNG): decoded
+            // before the dialog opens, so malformed bytes are refused up front.
+            var bytes = IsBase64(payload) ? DecodeBase64(content) : null;
 
             var suggestedName = payload.TryGetProperty("suggestedName", out var nameProp) && nameProp.ValueKind == JsonValueKind.String
                 ? nameProp.GetString()
@@ -50,9 +53,33 @@ namespace BifrostQL.UI.NativeBridge
             if (string.IsNullOrEmpty(path))
                 return new { saved = false };
 
-            await File.WriteAllTextAsync(path, content, cancellationToken);
-            _logger?.LogInformation("save-file wrote {Length} characters to {Path}", content.Length, path);
+            if (bytes is not null)
+            {
+                await File.WriteAllBytesAsync(path, bytes, cancellationToken);
+                _logger?.LogInformation("save-file wrote {Length} bytes to {Path}", bytes.Length, path);
+            }
+            else
+            {
+                await File.WriteAllTextAsync(path, content, cancellationToken);
+                _logger?.LogInformation("save-file wrote {Length} characters to {Path}", content.Length, path);
+            }
             return new { saved = true, path };
+        }
+
+        internal static bool IsBase64(JsonElement payload)
+        {
+            if (!payload.TryGetProperty("encoding", out var encoding) || encoding.ValueKind == JsonValueKind.Null)
+                return false;
+            if (encoding.ValueKind == JsonValueKind.String && encoding.GetString() == "base64")
+                return true;
+            throw new ArgumentException("save-file 'encoding' must be \"base64\" or absent.");
+        }
+
+        /// <summary>The bytes of a base64 payload; malformed text is refused before the dialog's path is written.</summary>
+        internal static byte[] DecodeBase64(string content)
+        {
+            try { return Convert.FromBase64String(content); }
+            catch (FormatException) { throw new ArgumentException("save-file content is not valid base64."); }
         }
 
         private static string SanitizeFileName(string name)

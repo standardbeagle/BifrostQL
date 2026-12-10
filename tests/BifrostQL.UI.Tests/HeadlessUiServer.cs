@@ -172,7 +172,7 @@ public sealed class HeadlessUiServer : IAsyncLifetime
     /// output but not its static web assets, so the host is launched from its
     /// own bin directory instead.
     /// </summary>
-    private static string ResolveUiAssembly([CallerFilePath] string sourceFile = "")
+    internal static string ResolveUiAssembly([CallerFilePath] string sourceFile = "")
     {
         var repoRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, "..", ".."));
         var config = AppContext.BaseDirectory.Contains($"{Path.DirectorySeparatorChar}Debug{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)

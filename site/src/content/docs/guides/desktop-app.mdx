@@ -67,7 +67,7 @@ bifrostui
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
 | `--port` | `-p` | `5000` | Port for the embedded server. When omitted and `5000` is in use, the host binds an OS-assigned free port instead; an explicit `--port` fails fast if taken. |
-| `--expose` | — | `false` | Bind `0.0.0.0` to expose the server to the LAN instead of `127.0.0.1`, and disable the loopback `Host`-header check. |
+| `--expose` | — | `false` | Bind `0.0.0.0` to expose the server to the LAN instead of `127.0.0.1`, and disable the loopback `Host`-header check. Refused with exit code `2` when `ANTHROPIC_API_KEY` is set (see [Chat assistant](#chat-assistant)). |
 | `--headless` | `-H` | `false` | Run in headless mode (server only, no desktop window). |
 | `--vault` | `-V` | `~/.config/bifrost/vault.json.enc` | Path to the encrypted vault file. |
 | `--enable-http-bridge` | — | `false` | Testing only. Expose the desktop bridge (`GET /_bridge`, `POST /_bridge/{kind}`) over loopback HTTP so desktop-only panes work headless. Refused with exit code `2` when combined with `--expose`. |
@@ -153,7 +153,8 @@ The desktop app bundles a full BifrostQL server inside a native window:
 | SQLite quickstarts | Create local demo databases through `POST /api/database/create-quickstart` and stream progress with Server-Sent Events. |
 | Light and dark themes | A switch in the header (and on the screens before connecting) picks System (follows the OS), Light or Dark; the choice persists. See [Light and dark themes](#light-and-dark-themes). |
 | Transport toggle | Header toggle switches the editor between HTTP and binary WebSocket (`/bifrost-ws`) transports. All editor GraphQL queries — schema, data grid, mutations, stats — route through the selected transport. |
-| Health and diagnostics | `GET /api/health` reports server status and connection state: the bound database's `database` name (never the connection string) and whether it is still the command-line one (`startupConnection`); `GET /api/diagnostics` adds host, engine, and runtime versions. |
+| Health and diagnostics | `GET /api/health` reports server status and connection state: the bound database's `database` name (never the connection string), whether it is still the command-line one (`startupConnection`), and whether the chat assistant is available (`chat`); `GET /api/diagnostics` adds host, engine, and runtime versions. |
+| Chat assistant | `/_chat`, the [LLM chat endpoints](/BifrostQL/guides/llm-chat/), served to this computer only when `ANTHROPIC_API_KEY` is set and the database has chat tables. See [Chat assistant](#chat-assistant). |
 
 ## Navigator panes
 
@@ -381,6 +382,32 @@ The **Metadata** pane makes API profiles for the connected database without writ
 
 Profiles are saved per database in `profiles/<fingerprint>.bifrost.json`, beside the vault file (`~/.config/bifrost/` by default, or the folder of `--vault`). The file uses the bundled `<schema>.bifrost.json` format, and each save writes a temporary file and renames it into place. The fingerprint is a hash of the provider, server, port and database (a quickstart database is named by its schema), never of the login or password. The pane saves a profile only once it validates, and refuses a profile that would loosen the base rules unless that profile already sets `allowWidening`. The saved profiles are bound again whenever the app connects to that database (a quickstart, a vault server or a SQLite file).
 
+## Chat assistant
+
+The desktop app serves the [LLM chat endpoints](/BifrostQL/guides/llm-chat/) at `/_chat` when two things are true:
+
+1. `ANTHROPIC_API_KEY` is set in the environment `bifrostui` starts in. The app reads the key only from there: not from configuration, the vault or the UI. The key stays in the backend. No `/api/*` response carries it and it is never logged.
+2. The connected database has a [chat table pair](/BifrostQL/guides/llm-chat/#declare-the-chat-pair): one table with `chat-conversations: enabled` and one with `chat-messages: enabled`. Conversations are stored there.
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+bifrostui "Data Source=larkspur.db"
+```
+
+`GET /api/health` reports whether the chat is available in its `chat` field:
+
+| `chat` | Meaning | `/_chat` |
+|---|---|---|
+| `ready` | The key is set and the model has the chat tables. | Served |
+| `no-key` | `ANTHROPIC_API_KEY` is not set. | `404` |
+| `no-tables` | No database is connected, or its model has no valid chat table pair. | `404` |
+
+**Identity.** The app has no login, so every chat request runs as one fixed desktop identity (`sub = "desktop"`, no roles and no tenant). The app gives a request that identity only when the request comes from this computer: the peer address and the `Host` header must both be loopback. Any other request is refused. A conversation is stored under that identity.
+
+**Profile.** The chat runs under the [profile](/BifrostQL/guides/profiles/) selected in the header's profile picker. The app sends it as `?profile=<name>` on `/_chat` and `/api/health`, the same way it selects the GraphQL schema. The app pins the chat to that profile (`BifrostChatOptions.Profile`), so the model's tools see only what the profile exposes. A profile that needs a role (`requireRole`) answers `403`, because the desktop identity holds no roles. A profile name that isn't registered answers `404`. With no profile selected, the chat sees the raw database.
+
+**`--expose`.** The chat is never served beyond loopback. Starting `bifrostui --expose` while `ANTHROPIC_API_KEY` is set exits with code `2` and says why. Unset the key or drop `--expose`.
+
 ## Light and dark themes
 
 The app has a dark and a light theme. The **System / Light / Dark** switch picks one. It sits in the editor header and at the top right of the welcome, Quick Start, provider and connection screens, so the theme can be chosen before connecting:
@@ -414,6 +441,7 @@ bifrostui
 │   ├── /graphiql                 — GraphQL playground
 │   ├── /_saved-objects           — Saved queries, forms, reports, and dashboards
 │   ├── /_blob                    — Binary blob downloads
+│   ├── /_chat                    — Chat assistant (only with ANTHROPIC_API_KEY and chat tables; loopback only)
 │   ├── /_bridge/*                — Loopback SQL bridge (only with --enable-http-bridge)
 │   ├── /api/providers            — Available database providers
 │   ├── /api/profiles             — Selectable API profiles for the active connection
@@ -490,6 +518,7 @@ The script installs the workspace, builds the packages the SPA imports, then the
 - **Port already in use** — When `--port` is omitted and port `5000` is occupied, `bifrostui` falls back to an OS-assigned free port and prints `Port 5000 is in use; started on port <port> instead.` When `--port` is passed explicitly and that port is taken, startup exits with code `1`; stop the process using that port or choose another with `--port <number>`.
 - **SQL Server TLS certificate rejected** — Vault-backed SQL Server connections use `Encrypt=Mandatory` and validate certificates. For a server with a self-signed or internally issued certificate on a trusted network, re-add the entry with `--trust-server-certificate` (or check **Trust Server Certificate** in the form). Against older SQL Servers whose TLS cipher suite OpenSSL 3 rejects, pass `--ssl-mode disable` to set `Encrypt=False`.
 - **Stale SPA build or version mismatch** — Open **About** in the header or call `GET /api/diagnostics` to compare `hostVersion` and `serverVersion`. Force a clean frontend rebuild with `BIFROST_SPA_FORCE=1 ./scripts/build-ui-spa.sh` and rebuild `src/BifrostQL.UI/BifrostQL.UI.csproj`.
+- **`--expose` exits with code 2 and names `ANTHROPIC_API_KEY`** — The chat assistant runs as the fixed desktop identity and relies on loopback binding, so the app refuses to expose it to the LAN. Unset `ANTHROPIC_API_KEY` in that shell or drop `--expose`.
 - **`--expose` with `--enable-http-bridge` exits with code 2** — The two flags are mutually exclusive because `--enable-http-bridge` exposes unauthenticated raw SQL execution and relies on loopback binding. Drop one of the flags.
 
 ## Related

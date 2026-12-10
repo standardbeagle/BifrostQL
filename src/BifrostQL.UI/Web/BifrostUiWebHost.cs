@@ -32,7 +32,12 @@ namespace BifrostQL.UI.Web
         /// When <c>true</c> the host binds <c>0.0.0.0</c> and the developer
         /// exception page is suppressed. CORS is same-origin only on both binds.
         /// </param>
-        public static WebApplication Build(string? connectionString, int port, ConnectionState state, SshTunnelManager sshTunnel, bool expose = false)
+        /// <param name="chatApiKey">
+        /// The Anthropic api key for the chat assistant (<see cref="DesktopChat"/>); the desktop passes
+        /// <see cref="DesktopChat.ApiKeyFromEnvironment"/>. Null leaves <c>/_chat</c> unmounted (404).
+        /// Ignored when <paramref name="expose"/> is set: the chat is never served beyond loopback.
+        /// </param>
+        public static WebApplication Build(string? connectionString, int port, ConnectionState state, SshTunnelManager sshTunnel, bool expose = false, string? chatApiKey = null)
         {
             var bindHost = expose ? "0.0.0.0" : "127.0.0.1";
             var serverUrl = $"http://{bindHost}:{port}";
@@ -73,6 +78,10 @@ namespace BifrostQL.UI.Web
                 ["BifrostQL:Playground"] = "/graphiql",
                 ["BifrostQL:ExposeProfiles"] = "true"
             });
+
+            // The chat assistant's completion service, registered ahead of AddBifrostQL's TryAdd so
+            // the key comes from the caller (the environment), never from configuration.
+            var chat = DesktopChat.Configure(builder.Services, builder.Configuration, state, chatApiKey, expose);
 
             // Always register BifrostQL services — connection string may be set later via API
             builder.Services.AddBifrostQL(options =>
@@ -143,7 +152,7 @@ namespace BifrostQL.UI.Web
                 .AllowAnyHeader()
                 .SetIsOriginAllowed(_ => false));
 
-            app.MapMetadataEndpoints(state);
+            app.MapMetadataEndpoints(state, chat);
             app.MapConnectionEndpoints(state);
             app.MapSqliteEndpoints(state);
             app.MapSshEndpoints(sshTunnel);
@@ -168,6 +177,11 @@ namespace BifrostQL.UI.Web
             // Direct binary links (Range-capable) for blob columns — same trusted-
             // loopback auth posture as the saved-objects endpoint on this desktop host.
             app.UseBifrostBlobs(o => o.RequireAuth = false);
+
+            // /_chat, after UseBifrostQL for the same mount-order reason. Loopback only, as the
+            // fixed desktop principal (DesktopPrincipal); 404 when no api key was supplied or the
+            // connected model has no chat table pair. Never mounted on an --expose bind.
+            chat.Mount(app);
 
             // Binary WebSocket transport at /bifrost-ws — the frontend's Binary toggle
             // routes editor queries here. allowedOrigins stays null (same-origin only):

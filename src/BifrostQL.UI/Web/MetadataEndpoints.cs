@@ -13,7 +13,7 @@ namespace BifrostQL.UI.Web
     /// </summary>
     public static class MetadataEndpoints
     {
-        public static void MapMetadataEndpoints(this WebApplication app, ConnectionState state)
+        public static void MapMetadataEndpoints(this WebApplication app, ConnectionState state, DesktopChat? chat = null)
         {
             // GET /api/providers - Returns available database providers
             app.MapGet("/api/providers", () =>
@@ -66,9 +66,15 @@ namespace BifrostQL.UI.Web
             });
 
             // Health check endpoint
-            app.MapGet("/api/health", () =>
+            app.MapGet("/api/health", async (HttpContext http) =>
             {
                 var active = state.Active;
+                // The chat assistant for the profile the SPA names (?profile=, as on /_chat):
+                // ready, no-key or no-tables. Never the key itself.
+                // A host that mounts no chat (null) reports no-key.
+                var chatStatus = chat is null
+                    ? DesktopChat.StatusNoKey
+                    : await chat.StatusAsync(http.RequestServices, DesktopChat.SelectedProfileName(http));
                 var startup = state.IsStartupConnection(active);
                 return Results.Ok(new
                 {
@@ -82,6 +88,7 @@ namespace BifrostQL.UI.Web
                     // server, a SQLite file, the command line). Only the name crosses,
                     // never the string (it can carry a password).
                     database = active is null ? null : DatabaseNameOf(active),
+                    chat = chatStatus,
                     version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
                 });
             });

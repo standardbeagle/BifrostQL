@@ -114,9 +114,8 @@ namespace BifrostQL.UI.Web
 
                 async IAsyncEnumerable<string> StreamProgress()
                 {
-                    var timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
-                    var fileName = $"bifrost-{request.Schema}-{timestamp}.db";
-                    var dbPath = Path.Combine(Path.GetTempPath(), fileName);
+                    var dbPath = QuickstartSchemas.NewFilePath(request.Schema, DateTime.UtcNow);
+                    var fileName = Path.GetFileName(dbPath);
                     var sqliteConnectionString = $"Data Source={dbPath}";
 
                     yield return SseWriter.Event("Creating database", 10, $"Creating SQLite database: {fileName}");

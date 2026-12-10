@@ -22,6 +22,42 @@ public static class QuickstartSchemas
         .Order(StringComparer.Ordinal)
         .ToArray();
 
+    private static readonly System.Text.RegularExpressions.Regex QuickstartFileName =
+        new(@"^bifrost-(?<schema>[A-Za-z0-9_-]+)-\d{8}-\d{6}\.db$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Where a new quickstart database of <paramref name="schema"/> goes: a timestamped file in the
+    /// temp folder. <see cref="SchemaOfFile"/> reads the schema back from this path.
+    /// </summary>
+    public static string NewFilePath(string schema, DateTime utcNow)
+        => Path.Combine(Path.GetTempPath(), $"bifrost-{schema}-{utcNow:yyyyMMdd-HHmmss}.db");
+
+    /// <summary>
+    /// The quickstart schema a SQLite file was made from, or null when <paramref name="dataSource"/>
+    /// is not a quickstart file (<see cref="NewFilePath"/>: in the temp folder, named for a schema
+    /// this build ships). A quickstart reopened by its path (Connect SQLite, a recent connection,
+    /// the command line) is the same database as the one Quick Start made, so it keeps that
+    /// identity: its bundled profiles, the user's profiles and its saved objects.
+    /// </summary>
+    public static string? SchemaOfFile(string? dataSource)
+    {
+        if (string.IsNullOrWhiteSpace(dataSource) || dataSource == ":memory:")
+            return null;
+        string full;
+        try { full = Path.GetFullPath(dataSource); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        var folder = Path.GetDirectoryName(full);
+        var temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (folder is null || !string.Equals(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), temp,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            return null;
+        var match = QuickstartFileName.Match(Path.GetFileName(full));
+        if (!match.Success)
+            return null;
+        var schema = match.Groups["schema"].Value;
+        return SchemaNames.Contains(schema, StringComparer.Ordinal) ? schema : null;
+    }
+
     /// <summary>The seed sizes a quickstart accepts.</summary>
     public static IReadOnlyList<string> DataSizes { get; } = new[] { "sample", "full" };
 

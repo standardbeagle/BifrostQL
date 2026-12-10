@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { GraphQLFetcher, SavedObjectsClient } from "@standardbeagle/edit-db";
 import type { ChatClient, ChatView } from "@bifrostql/react/chat";
 import { fetchHealth, type Health } from "../lib/health";
+import { canReloadSchema, reloadSchema, useSchemaReloaded } from "../lib/schema-reload";
+import { bridgeErrorText } from "../lib/native-bridge";
 import { PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from "../lib/pane-schema";
 import { usePaneReturn } from "../PaneDeck";
 import { dashboardStore } from "../dashboards/dashboard-store";
@@ -49,11 +51,28 @@ function useChatReadiness(serverProfile: string | null | undefined) {
   }, [serverProfile, token]);
   // Kept mounted across pane switches: a key or tables added meanwhile show on return.
   usePaneReturn(recheck);
-  return { readiness, recheck };
+  // A reload from another pane (the SQL pane after a CREATE TABLE) may have brought the chat tables.
+  useSchemaReloaded(recheck);
+  // "Check again" on missing chat tables: tables made since the connect (in the SQL pane) are not
+  // in the schema the server holds, so a recheck alone would answer "no tables" forever. Read the
+  // schema again first when this window can (the desktop bridge); the reload's event rechecks.
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const reloadAndRecheck = useCallback(async () => {
+    setReloadError(null);
+    if (!canReloadSchema()) { recheck(); return; }
+    setReadiness({ state: "checking" });
+    try {
+      await reloadSchema();
+    } catch (reason) {
+      setReloadError(bridgeErrorText(reason));
+      recheck();
+    }
+  }, [recheck]);
+  return { readiness, recheck, reloadAndRecheck, reloadError };
 }
 
 export function AssistantPane({ fetcher, serverProfile, profileLabel, connectionName, store = dashboardStore, client: givenClient, onOpenTable, onOpenChart, onOpenDashboards, onOpenMetadata }: AssistantPaneProps) {
-  const { readiness, recheck } = useChatReadiness(serverProfile);
+  const { readiness, recheck, reloadAndRecheck, reloadError } = useChatReadiness(serverProfile);
   const database = (readiness.state === "ready" ? readiness.health.database : null) ?? connectionName ?? "this database";
   return <section className="assistant-pane" aria-labelledby="assistant-pane-title">
     <header className="assistant-pane__header">
@@ -78,9 +97,11 @@ export function AssistantPane({ fetcher, serverProfile, profileLabel, connection
           <li>at least one table exposed with <code>chat-connector: explore</code>: the only tables the assistant can read.</li>
         </ul>
         <p>Add them to a profile in the Metadata pane, or choose a profile that has them in the Profile picker.</p>
+        {reloadError && <p role="alert">The schema could not be reloaded: {reloadError}</p>}
         <div className="assistant-notready__actions">
           {onOpenMetadata && <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={onOpenMetadata}>Open Metadata</button>}
-          <button type="button" className="bifrost-btn" onClick={recheck}>Check again</button>
+          <button type="button" className="bifrost-btn" onClick={() => void reloadAndRecheck()}
+            title="Reads the database's tables again, then checks the assistant.">Check again</button>
         </div>
       </NotReady>
       : readiness.state === "unreachable" ? <NotReady icon={<WarningIcon size={22} />} title="The assistant could not be checked" alert>

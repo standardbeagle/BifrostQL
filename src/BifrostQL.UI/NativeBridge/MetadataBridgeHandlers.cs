@@ -40,6 +40,20 @@ namespace BifrostQL.UI.NativeBridge
             bridge.Register("metadata-profile-save", SaveAsync);
             bridge.Register("metadata-apply", ApplyAsync);
             bridge.Register("assistant-tools-preview", ToolsPreviewAsync);
+            bridge.Register("schema-reload", ReloadSchemaAsync);
+        }
+
+        /// <summary>
+        /// Reads the connected database's schema again (<see cref="ConnectionState.ReloadSchemaAsync"/>)
+        /// and loads it before answering, so the answer is the new model's table count, and a schema
+        /// that no longer builds fails here, in the pane that asked, rather than on the next query.
+        /// </summary>
+        private async Task<object?> ReloadSchemaAsync(JsonElement payload, CancellationToken ct)
+        {
+            _state.RequireActive();
+            await _state.ReloadSchemaAsync(_services, ct);
+            var model = await BridgeModel.ResolveAsync(_services);
+            return new { tables = model.Tables.Count() };
         }
 
         /// <summary>One problem: the 0-based rule it belongs to (null for the profile as a whole) and the runtime's message.</summary>

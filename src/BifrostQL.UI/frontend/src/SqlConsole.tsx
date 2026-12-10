@@ -20,6 +20,7 @@ import { ResultGrid } from './ResultGrid';
 import { useReportUnsavedWork } from './lib/unsaved-work';
 import type { Provider } from './connection/types';
 import { PlanDialog, type PlanTarget } from './dba/plan/PlanDialog';
+import { isSchemaChangingStatement, reloadSchema, useSchemaReloaded } from './lib/schema-reload';
 
 /**
  * Raw SQL console backed by the Photino `exec-sql` bridge. Runs SQL against the host's
@@ -133,8 +134,19 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   // History picker. Re-read after each run.
   const [history, setHistory] = useState<SqlHistoryEntry[]>(() => loadSqlHistory());
 
-  // Fetch the active connection's schema once for completion. A failure here only
-  // disables autocomplete — the console still runs SQL — so it is not surfaced as an
+  // Bumped by every schema reload (this pane's or another's), so completion offers the new tables.
+  const [schemaToken, setSchemaToken] = useState(0);
+  // A CREATE/ALTER/DROP/RENAME ran since the last reload: every other pane holds the old schema.
+  const [schemaStale, setSchemaStale] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [reloadStatus, setReloadStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  useSchemaReloaded(useCallback(() => {
+    setSchemaStale(false);
+    setSchemaToken((token) => token + 1);
+  }, []));
+
+  // Fetch the active connection's schema for completion, again after each reload. A failure
+  // here only disables autocomplete — the console still runs SQL — so it is not surfaced as an
   // error; the editor simply falls back to keyword-only completion.
   useEffect(() => {
     if (!bridgeAvailable) return;
@@ -147,7 +159,20 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
     return () => {
       cancelled = true;
     };
-  }, [bridgeAvailable]);
+  }, [bridgeAvailable, schemaToken]);
+
+  const reload = useCallback(async () => {
+    setReloading(true);
+    setReloadStatus(null);
+    try {
+      const { tables } = await reloadSchema();
+      setReloadStatus({ ok: true, text: `Schema reloaded: ${tables} table${tables === 1 ? '' : 's'}.` });
+    } catch (err) {
+      setReloadStatus({ ok: false, text: `The schema could not be reloaded: ${bridgeErrorText(err)}` });
+    } finally {
+      setReloading(false);
+    }
+  }, []);
 
   // `run` is rebuilt on each relevant change; the editor keymap reaches it through a ref
   // so the Mod-Enter binding always calls the latest closure without reconfiguring the
@@ -184,6 +209,10 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
       setRanSource(view.state.doc.toString());
       setOutcomes(batch.outcomes);
       setSkippedCount(batch.skipped.length);
+      if (batch.outcomes.some((outcome) => !outcome.error && isSchemaChangingStatement(outcome.statement.text))) {
+        setSchemaStale(true);
+        setReloadStatus(null);
+      }
       let recorded = history;
       for (const outcome of batch.outcomes) recorded = recordSqlStatement(outcome.statement.text);
       setHistory(recorded);
@@ -291,6 +320,15 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
             ? 'Type a SQL statement to run, then press Run or Ctrl+Enter.'
             : 'Runs the selection if any, otherwise the whole buffer.')}
         </span>
+        <button
+          type="button"
+          className="bifrost-btn"
+          onClick={() => void reload()}
+          disabled={reloading}
+          title="Reads the database's tables and columns again, so every pane sees tables made or changed here."
+        >
+          {reloading ? 'Reloading…' : 'Reload schema'}
+        </button>
         <label className="sql-console__history">
           History
           <select
@@ -313,6 +351,20 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
       </div>
 
       <PlanDialog target={planTarget} onClose={() => setPlanTarget(null)} />
+
+      {schemaStale && !reloading && (
+        <div className="sql-console__schema-notice" role="status">
+          <span>The schema changed. The other panes still show the tables as they were when you connected.</span>
+          <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={() => void reload()}>
+            Reload schema
+          </button>
+        </div>
+      )}
+      {reloadStatus && (
+        <div className={reloadStatus.ok ? 'sql-console__schema-notice' : 'sql-console__error'} role={reloadStatus.ok ? 'status' : 'alert'}>
+          {reloadStatus.text}
+        </div>
+      )}
 
       {runError && (
         <div className="sql-console__error" role="alert">

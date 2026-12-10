@@ -359,6 +359,44 @@ public sealed class MetadataBridgeHandlerTests : IAsyncLifetime
         registry.Get("sales")!.Metadata.Should().Equal(Expose, HideCost);
     }
 
+    // H-53: a table made in the SQL pane stayed out of the schema until a reconnect; the schema is
+    // read once per connect and nothing read it again.
+    [Fact]
+    public async Task Schema_reload_reads_a_table_made_since_the_connect()
+    {
+        (await Call("metadata-profile-get", new { })).GetProperty("tables").GetArrayLength().Should().Be(1);
+        await using (var conn = new SqliteConnection(_connectionString))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE Supplier (id INTEGER PRIMARY KEY, name TEXT NOT NULL)";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        (await Call("metadata-profile-get", new { })).GetProperty("tables").GetArrayLength()
+            .Should().Be(1, "the control: without a reload the cached schema is served");
+
+        var reloaded = await Call("schema-reload", new { });
+
+        reloaded.GetProperty("tables").GetInt32().Should().Be(2);
+        (await Call("metadata-profile-get", new { })).GetProperty("tables").EnumerateArray()
+            .Select(t => t.GetProperty("name").GetString()).Should().Equal("Product", "Supplier");
+        // A rule on the new table now validates: it matched nothing before the reload.
+        (await Call("metadata-validate", Profile("sales", "main.Supplier { chat-connector: explore }")))
+            .GetProperty("ok").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Schema_reload_rebinds_a_profile_file_saved_since_the_connect()
+    {
+        await Call("metadata-profile-save", Profile("sales", Expose));
+        var registry = _app.Services.GetRequiredService<BifrostProfileRegistry>();
+        registry.Get("sales").Should().BeNull("a save alone does not apply");
+
+        await Call("schema-reload", new { });
+
+        registry.Get("sales").Should().NotBeNull();
+    }
+
     [Fact]
     public async Task The_http_bridge_serves_the_kinds_behind_its_header()
     {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDialogs } from '../lib/dialogs';
 import { useReportUnsavedWork } from '../lib/unsaved-work';
+import { reloadSchema, useSchemaReloaded } from '../lib/schema-reload';
 import {
   applyProfile, getProfiles, previewTools, saveProfile, validateProfile,
   type MetadataTable, type ProfileDefinition, type ProfileState, type ValidationProblem,
@@ -110,6 +111,21 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
     }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
+  // A reload from any pane (the SQL pane after a CREATE TABLE) changes the tables listed here.
+  useSchemaReloaded(useCallback(() => { void reload(); }, [reload]));
+  const [reloadingSchema, setReloadingSchema] = useState(false);
+  const reloadDatabaseSchema = async () => {
+    setReloadingSchema(true);
+    setError(null);
+    try {
+      const { tables } = await reloadSchema();
+      setStatus(`Schema reloaded: ${tables} table${tables === 1 ? '' : 's'}.`);
+    } catch (reason) {
+      setError(`The schema could not be reloaded: ${errorText(reason)}`);
+    } finally {
+      setReloadingSchema(false);
+    }
+  };
 
   const rules = useMemo(() => (draft ? formToRules(draft.form) : []), [draft]);
   const dirty = !!draft && (draft.saved
@@ -297,6 +313,11 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
           </button>
         ))}
       </>}
+      <h2>Database</h2>
+      <button type="button" className="bifrost-btn" disabled={reloadingSchema} onClick={() => void reloadDatabaseSchema()}
+        title="Reads the database's tables and columns again, so tables made or changed since you connected are listed.">
+        {reloadingSchema ? 'Reloading…' : 'Reload schema'}
+      </button>
     </nav>
     <div className="bifrost-metadata-pane__main">
       {error && <p role="alert" className="bifrost-pane-error">{error}</p>}

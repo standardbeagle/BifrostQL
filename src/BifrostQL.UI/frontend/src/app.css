@@ -1046,6 +1046,20 @@
     white-space: normal;
   }
 
+  /* After a CREATE/ALTER/DROP: the other panes hold the old schema until a reload (H-53). */
+  .sql-console__schema-notice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    color: var(--text-primary);
+    background: var(--void-surface);
+    border: 1px solid var(--void-border);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
   .sql-console--unavailable {
     padding: 24px;
     color: var(--text-muted);

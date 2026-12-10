@@ -36,61 +36,87 @@ namespace BifrostQL.UI.Web
             _state = state ?? throw new ArgumentNullException(nameof(state));
         }
 
-        /// <summary>The partition for <paramref name="owner"/> on the active connection, or null when nothing is connected.</summary>
-        private string? ScopedOwner(string owner)
+        /// <summary>
+        /// The partitions for <paramref name="owner"/> on the active connection, the one new saves go
+        /// to first; empty when nothing is connected. A quickstart file has a second, older
+        /// partition: before H-53 one reopened by its path was scoped by that path. Its objects are
+        /// listed here too and move to the first partition on their next save.
+        /// </summary>
+        private IReadOnlyList<string> ScopedOwners(string owner)
         {
             SavedObjectOwner.Require(owner);
             var active = _state.Active;
             if (active is null)
-                return null;
+                return Array.Empty<string>();
             var scope = active.SavedObjectScope ?? SavedObjectScopes.FromConnectionString(active.Provider, active.ConnectionString);
+            var scopes = new List<string> { Partition(owner, scope) };
+            if (SavedObjectScopes.FormerScope(active) is { } former && former != scope)
+                scopes.Add(Partition(owner, former));
+            return scopes;
+        }
+
+        private static string Partition(string owner, string scope)
+        {
             var composed = $"saved-object-scope\no{owner.Length}:{owner}\ns{scope.Length}:{scope}";
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(composed))).ToLowerInvariant();
         }
 
+        // The partitions to read, in precedence order: the connection's, its former one, then the
+        // bare owner (objects saved before partitions existed).
+        private IReadOnlyList<string> ReadOrder(string owner) => ScopedOwners(owner).Append(owner).ToList();
+
         public async Task<IReadOnlyList<SavedObject>> ListAsync(string owner, SavedObjectType? type, CancellationToken cancellationToken = default)
         {
-            var scoped = ScopedOwner(owner);
-            var legacy = await _inner.ListAsync(owner, type, cancellationToken);
-            if (scoped is null)
-                return legacy;
-            var own = await _inner.ListAsync(scoped, type, cancellationToken);
-            var held = own.Select(o => (o.Type, o.Id)).ToHashSet();
-            return own.Concat(legacy.Where(o => !held.Contains((o.Type, o.Id)))).ToList();
+            var result = new List<SavedObject>();
+            var held = new HashSet<(SavedObjectType, string)>();
+            foreach (var partition in ReadOrder(owner))
+            {
+                foreach (var obj in await _inner.ListAsync(partition, type, cancellationToken))
+                {
+                    if (held.Add((obj.Type, obj.Id)))
+                        result.Add(obj);
+                }
+            }
+            return result;
         }
 
         public async Task<SavedObject?> GetAsync(string owner, SavedObjectType type, string id, CancellationToken cancellationToken = default)
         {
-            var scoped = ScopedOwner(owner);
-            if (scoped is not null && await _inner.GetAsync(scoped, type, id, cancellationToken) is { } own)
-                return own;
-            return await _inner.GetAsync(owner, type, id, cancellationToken);
+            foreach (var partition in ReadOrder(owner))
+            {
+                if (await _inner.GetAsync(partition, type, id, cancellationToken) is { } found)
+                    return found;
+            }
+            return null;
         }
 
         public async Task<SavedObject> PutAsync(string owner, SavedObject obj, CancellationToken cancellationToken = default)
         {
-            var scoped = ScopedOwner(owner);
-            if (scoped is null)
+            var order = ReadOrder(owner);
+            var target = order[0];
+            if (target == owner)
                 return await _inner.PutAsync(owner, obj, cancellationToken);
-            if (await _inner.GetAsync(scoped, obj.Type, obj.Id, cancellationToken) is null
-                && await _inner.GetAsync(owner, obj.Type, obj.Id, cancellationToken) is { } legacy)
+            if (await _inner.GetAsync(target, obj.Type, obj.Id, cancellationToken) is null)
             {
-                // An object from before the partition: the same version check, then it moves here.
-                if (obj.Version != legacy.Version)
-                    throw new SavedObjectVersionConflictException(obj.Type, obj.Id, obj.Version, legacy.Version);
-                var moved = await _inner.PutAsync(scoped, obj with { Version = 0 }, cancellationToken);
-                await _inner.DeleteAsync(owner, obj.Type, obj.Id, cancellationToken);
-                return moved;
+                foreach (var older in order.Skip(1))
+                {
+                    if (await _inner.GetAsync(older, obj.Type, obj.Id, cancellationToken) is not { } legacy)
+                        continue;
+                    // An object from an older partition: the same version check, then it moves here.
+                    if (obj.Version != legacy.Version)
+                        throw new SavedObjectVersionConflictException(obj.Type, obj.Id, obj.Version, legacy.Version);
+                    var moved = await _inner.PutAsync(target, obj with { Version = 0 }, cancellationToken);
+                    await _inner.DeleteAsync(older, obj.Type, obj.Id, cancellationToken);
+                    return moved;
+                }
             }
-            return await _inner.PutAsync(scoped, obj, cancellationToken);
+            return await _inner.PutAsync(target, obj, cancellationToken);
         }
 
         public async Task DeleteAsync(string owner, SavedObjectType type, string id, CancellationToken cancellationToken = default)
         {
-            var scoped = ScopedOwner(owner);
-            if (scoped is not null)
-                await _inner.DeleteAsync(scoped, type, id, cancellationToken);
-            await _inner.DeleteAsync(owner, type, id, cancellationToken);
+            foreach (var partition in ReadOrder(owner))
+                await _inner.DeleteAsync(partition, type, id, cancellationToken);
         }
     }
 
@@ -110,6 +136,21 @@ namespace BifrostQL.UI.Web
         public static string Vault(string provider, string host, int port, string? database, string? sshHost, int? sshPort)
             => $"server|{provider.ToLowerInvariant()}|{host.Trim().ToLowerInvariant()}|{port}|{database}"
                + (sshHost is null ? "" : $"|ssh|{sshHost.Trim().ToLowerInvariant()}|{sshPort}");
+
+        /// <summary>
+        /// The scope <paramref name="connection"/> had before it was identified as a quickstart
+        /// (<see cref="ActiveConnection.Identify"/>): its file path. Null for every other connection.
+        /// Saved objects and profiles filed under it are still this database's.
+        /// </summary>
+        public static string? FormerScope(ActiveConnection connection)
+        {
+            ArgumentNullException.ThrowIfNull(connection);
+            if (connection.Provider != BifrostDbProvider.Sqlite
+                || connection.SavedObjectScope is null
+                || !connection.SavedObjectScope.StartsWith("quickstart|", StringComparison.Ordinal))
+                return null;
+            return FromConnectionString(connection.Provider, connection.ConnectionString);
+        }
 
         /// <summary>
         /// Any other connection: SQLite by its full file path, a server by its connection string

@@ -437,6 +437,24 @@ namespace BifrostQL.Core.Model
             /// invoked by the default <c>IBifrostAuthContextFactory</c> before the grant resolver.</para>
             /// </summary>
             public const string UserContextFunction = "user-context-function";
+
+            /// <summary>
+            /// Model-level ordered list of extra arguments passed to the <c>user-context-function</c>
+            /// after its two fixed ones (user id, verified email), e.g.
+            /// <c>cookie:five_account, header:X-Five-Account, claim:amr</c>. Each entry is
+            /// <c>cookie:&lt;name&gt;</c> (a request cookie), <c>header:&lt;name&gt;</c> (a request header) or
+            /// <c>claim:&lt;type&gt;</c> (a claim of the signed-in identity). Each arrives as a bound
+            /// <c>text</c> parameter: a missing value is NULL, a claim with several values (repeated,
+            /// or a JSON array) is its values joined with single spaces, a JSON object claim is its
+            /// keys joined with spaces, and a value longer than 256 characters is NULL. Cookies and
+            /// headers are read only on HTTP front doors; gRPC, MCP and the raw wire logins pass NULL.
+            /// The values are what the caller sent: the function decides what they may select, never
+            /// the client.
+            /// <para>Parsed by <c>UserContextFunctionConfig.Parse</c>. Model load refuses an unknown
+            /// source kind, the key without <c>user-context-function</c>, and (on PostgreSQL) a function
+            /// whose parameter count does not match.</para>
+            /// </summary>
+            public const string UserContextFunctionArgs = "user-context-function-args";
         }
 
         /// <summary>

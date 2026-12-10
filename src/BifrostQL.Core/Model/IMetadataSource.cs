@@ -355,6 +355,8 @@ namespace BifrostQL.Core.Model
             // The SQL table function that supplies the caller's user context (security: a
             // miscased key must be flagged, not silently leave the claims-only context).
             MetadataKeys.Security.UserContextFunction,
+            // Its extra arguments (request selector, chosen claims).
+            MetadataKeys.Security.UserContextFunctionArgs,
             MetadataKeys.Operations.Exposed,
             MetadataKeys.Operations.Tenant,
             // Caller operation ids for mutation server operations (model-level mode).

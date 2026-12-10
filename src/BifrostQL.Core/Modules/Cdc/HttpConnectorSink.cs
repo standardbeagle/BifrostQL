@@ -326,9 +326,7 @@ namespace BifrostQL.Core.Modules.Cdc
             {
                 ["grant_type"] = "refresh_token",
                 ["refresh_token"] = connection.RefreshToken,
-                ["client_id"] = provider.ClientId!,
-                ["client_secret"] = provider.ClientSecret!,
-            }, ct);
+            }, provider.ClientId!, provider.ClientSecret!, provider.ClientAuth, ct);
             await store.WriteTokensAsync(connectionId, token.AccessToken, token.RefreshToken, token.ExpiresAt, ct);
             _logger?.LogInformation("CDC HTTP sink refreshed the access token of a {Provider} connection.", provider.Name);
             return token.AccessToken;
@@ -350,17 +348,31 @@ namespace BifrostQL.Core.Modules.Cdc
             var token = await TokenRequestAsync(provider.TokenEndpoint!, new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials",
-                ["client_id"] = clientId,
-                ["client_secret"] = clientSecret,
-            }, ct);
+            }, clientId, clientSecret, provider.ClientAuth, ct);
             var expiresAt = (token.ExpiresAt ?? now.AddMinutes(5)) - TokenSkew;
             _tokenCache[key] = (token.AccessToken, expiresAt);
             return token.AccessToken;
         }
 
-        private async Task<TokenResponse> TokenRequestAsync(Uri endpoint, Dictionary<string, string> form, CancellationToken ct)
+        private async Task<TokenResponse> TokenRequestAsync(Uri endpoint, Dictionary<string, string> form,
+            string clientId, string clientSecret, string clientAuth, CancellationToken ct)
         {
+            if (clientAuth == "basic")
+            {
+                // RFC 6749 section 2.3.1: each part form-encoded before the base64.
+                var pair = Uri.EscapeDataString(clientId) + ":" + Uri.EscapeDataString(clientSecret);
+                using var basic = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new FormUrlEncodedContent(form) };
+                basic.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(pair)));
+                return await TokenSendAsync(basic, ct);
+            }
+            form["client_id"] = clientId;
+            form["client_secret"] = clientSecret;
             using var message = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new FormUrlEncodedContent(form) };
+            return await TokenSendAsync(message, ct);
+        }
+
+        private async Task<TokenResponse> TokenSendAsync(HttpRequestMessage message, CancellationToken ct)
+        {
             message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(_settings.Timeout);
@@ -429,6 +441,8 @@ namespace BifrostQL.Core.Modules.Cdc
         {
             if (path is null)
                 throw new RequestRefused("a request to a provider needs a 'path'");
+            if (provider.BaseUrl is null)
+                throw new RequestRefused($"provider '{provider.Name}' has no BaseUrl to send requests to");
             return ConnectorUrls.Resolve(provider.BaseUrl, path)
                    ?? throw new RequestRefused("the 'path' is not a relative path under the provider's BaseUrl");
         }

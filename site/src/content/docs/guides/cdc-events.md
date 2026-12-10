@@ -528,12 +528,13 @@ Add a `Cdc:Http` section to turn outbox rows into authenticated HTTP requests to
 | `Cdc:Http:TimeoutSeconds` | no | `30` | Per request, token requests included (1 to 300). A timeout is transient, status `0`. |
 | `Cdc:Http:AllowedHosts` | no | any public host | For requests with an absolute `url`: the hosts they may reach (`hooks.example.com`, `*.example.com`), as a comma list or an array. |
 | `Cdc:Http:AllowPrivateNetworks` | no | `false` | For requests with an absolute `url`: allow loopback, private and link-local addresses. |
-| `Connectors:ConnectionsTable` | for `connection_id` | none | `schema.table` holding each connection's credentials (below). |
-| `Connectors:Providers:<name>:BaseUrl` | yes | none | The provider's https address (plain http only for loopback). A request's `path` is resolved under it and may not leave it. |
+| `Connectors:ConnectionsTable` | for `connection_id` | none | The table holding each connection's credentials (below); `Cdc:Http:ConnectionsTable` is read when it is absent. |
+| `Connectors:Providers:<name>:BaseUrl` | to send | none | The provider's https address (plain http only for loopback). A request's `path` is resolved under it and may not leave it. A provider that is only connected, never called, may leave it out. |
 | `Connectors:Providers:<name>:Auth` | no | `none` | `oauth2`, `platform-bearer`, `client-credentials`, `credentials` or `none` (below). |
 | `…:TokenUrl` / `…:TokenPath` | by mode | none | The OAuth token endpoint, absolute or as a path under `BaseUrl`. |
-| `…:ClientId`, `…:ClientSecret` | by mode | none | The operator's OAuth client at the provider. Never logged. |
-| `…:ApiKey` | `platform-bearer` | none | The operator's own key. Never logged. |
+| `…:ClientId`, `…:ClientSecret` | by mode | none | The operator's OAuth client at the provider. Never logged. `TokenUrl`, `ClientId` and `ClientSecret` may instead sit under the provider's `OAuth` subsection, where the provider connect flow keeps them; one `Connectors` section serves both features. |
+| `…:ClientAuth` | no | `body` | How the client authenticates at the token endpoint: `body` (form fields) or `basic` (HTTP Basic). Also read under `OAuth`. |
+| `…:ApiKey` (or `…:PlatformKey`) | `platform-bearer` | none | The operator's own key. Never logged. |
 | `…:AccountHeader` | no | none | `platform-bearer`: the header that carries the connection's `external_account_id` (`Stripe-Account`). |
 | `…:TenantHeader` | no | none | Any mode: a header that carries the connection's `external_account_id` (`Xero-tenant-id`). |
 

@@ -92,6 +92,32 @@ public sealed class HttpConnectorSinkSettingsTests
         provider.ToString().Should().Be("local");
     }
 
+    [Fact]
+    public void Provider_SharesTheConnectFlowsShape_ClientUnderOAuth_AndNoBaseUrlForAConnectOnlyProvider()
+    {
+        var settings = ConnectorSettings.FromConfiguration(Config(
+            ("Connectors:Providers:google_calendar:BaseUrl", "https://www.googleapis.com/calendar/v3"),
+            ("Connectors:Providers:google_calendar:Auth", "oauth2"),
+            ("Connectors:Providers:google_calendar:OAuth:AuthorizeUrl", "https://accounts.example/o/oauth2/auth"),
+            ("Connectors:Providers:google_calendar:OAuth:TokenUrl", "https://oauth2.example/token"),
+            ("Connectors:Providers:google_calendar:OAuth:ClientId", "cid"),
+            ("Connectors:Providers:google_calendar:OAuth:ClientSecret", "csecret"),
+            ("Connectors:Providers:google_calendar:OAuth:ClientAuth", "basic"),
+            ("Connectors:Providers:paypal_connect:Credentials:0", "api_key"),
+            ("Connectors:Providers:stripe:BaseUrl", "https://api.stripe.example"),
+            ("Connectors:Providers:stripe:Auth", "platform-bearer"),
+            ("Connectors:Providers:stripe:PlatformKey", "sk_x"),
+            ("Cdc:Http:ConnectionsTable", "integration_connections")))!;
+
+        var google = settings.Providers["google_calendar"];
+        google.TokenUrl!.ToString().Should().Be("https://oauth2.example/token");
+        google.ClientId.Should().Be("cid");
+        google.ClientAuth.Should().Be("basic");
+        settings.Providers["paypal_connect"].BaseUrl.Should().BeNull("a provider only connected, never called, needs no BaseUrl");
+        settings.Providers["stripe"].ApiKey.Should().Be("sk_x");
+        settings.ConnectionsTable.Should().Be("integration_connections");
+    }
+
     [Theory]
     [InlineData("https://api.example/v3", "company/1", "https://api.example/v3/company/1")]
     [InlineData("https://api.example/v3/", "/company/1", "https://api.example/v3/company/1")]

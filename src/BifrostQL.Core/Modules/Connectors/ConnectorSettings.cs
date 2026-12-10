@@ -32,7 +32,7 @@ namespace BifrostQL.Core.Modules.Connectors
     /// </summary>
     public sealed class ConnectorProvider
     {
-        internal ConnectorProvider(string name, Uri baseUrl, ConnectorAuthMode auth)
+        internal ConnectorProvider(string name, Uri? baseUrl, ConnectorAuthMode auth)
         {
             Name = name;
             BaseUrl = baseUrl;
@@ -42,8 +42,12 @@ namespace BifrostQL.Core.Modules.Connectors
         /// <summary>The provider's name: the key under <c>Connectors:Providers</c>.</summary>
         public string Name { get; }
 
-        /// <summary>The API's base address; a request's <c>path</c> is resolved under it and may not leave it.</summary>
-        public Uri BaseUrl { get; }
+        /// <summary>
+        /// The API's base address; a request's <c>path</c> is resolved under it and may not leave it.
+        /// Null for a provider that is only connected (its OAuth or credentials flow) and never called
+        /// through the HTTP connector sink; a request to it is refused.
+        /// </summary>
+        public Uri? BaseUrl { get; }
 
         /// <summary>How requests are authenticated.</summary>
         public ConnectorAuthMode Auth { get; }
@@ -60,7 +64,10 @@ namespace BifrostQL.Core.Modules.Connectors
         /// <summary>The operator's OAuth client secret at the provider. Never logged.</summary>
         public string? ClientSecret { get; internal init; }
 
-        /// <summary>The operator's API key, for <see cref="ConnectorAuthMode.PlatformBearer"/>. Never logged.</summary>
+        /// <summary>How the client authenticates at the token endpoint: <c>body</c> (default; <c>client_id</c> and <c>client_secret</c> in the form) or <c>basic</c> (HTTP Basic).</summary>
+        public string ClientAuth { get; internal init; } = "body";
+
+        /// <summary>The operator's API key (<c>ApiKey</c>, or <c>PlatformKey</c>), for <see cref="ConnectorAuthMode.PlatformBearer"/>. Never logged.</summary>
         public string? ApiKey { get; internal init; }
 
         /// <summary>The header that carries the connection's <c>external_account_id</c> under <see cref="ConnectorAuthMode.PlatformBearer"/> (e.g. <c>Stripe-Account</c>).</summary>
@@ -70,7 +77,7 @@ namespace BifrostQL.Core.Modules.Connectors
         public string? TenantHeader { get; internal init; }
 
         /// <summary>The token endpoint to call: <see cref="TokenUrl"/>, else <see cref="TokenPath"/> under <see cref="BaseUrl"/>.</summary>
-        public Uri? TokenEndpoint => TokenUrl ?? (TokenPath is null ? null : ConnectorUrls.Resolve(BaseUrl, TokenPath));
+        public Uri? TokenEndpoint => TokenUrl ?? (TokenPath is null || BaseUrl is null ? null : ConnectorUrls.Resolve(BaseUrl, TokenPath));
 
         /// <summary>The name only: the entry holds secrets.</summary>
         public override string ToString() => Name;
@@ -81,6 +88,11 @@ namespace BifrostQL.Core.Modules.Connectors
     /// (<c>Providers</c>) and the table whose rows hold each connection's credentials
     /// (<c>ConnectionsTable</c>). Parsed once by <see cref="FromConfiguration"/>, the one parser,
     /// which every consumer and validator calls.
+    /// <para>This model holds what calling a provider needs: base address, auth mode, token endpoint
+    /// and client, keys and headers. The OAuth client may sit on the provider or under its
+    /// <c>OAuth</c> subsection (where the connect flow keeps it); either is read. Keys belonging to
+    /// other features (the connect flow's <c>AuthorizeUrl</c>, <c>Scope</c>, <c>Credentials</c>…)
+    /// are ignored here, so one <c>Connectors</c> section serves both.</para>
     /// </summary>
     public sealed class ConnectorSettings
     {
@@ -89,7 +101,7 @@ namespace BifrostQL.Core.Modules.Connectors
 
         private static readonly Regex ProviderName = new("^[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant);
         private static readonly Regex HeaderName = new("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$", RegexOptions.CultureInvariant);
-        private static readonly Regex QualifiedName = new("^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
+        private static readonly Regex QualifiedName = new("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?$", RegexOptions.CultureInvariant);
 
         private ConnectorSettings(string? connectionsTable, IReadOnlyDictionary<string, ConnectorProvider> providers)
         {
@@ -97,7 +109,7 @@ namespace BifrostQL.Core.Modules.Connectors
             Providers = providers;
         }
 
-        /// <summary>The schema-qualified table of connection rows (<c>id</c>, <c>provider</c> and the credential columns), or null.</summary>
+        /// <summary>The table of connection rows (<c>id</c>, <c>provider</c> and the credential columns), <c>name</c> or <c>schema.name</c>; <c>Connectors:ConnectionsTable</c>, else <c>Cdc:Http:ConnectionsTable</c>. Null when neither is set.</summary>
         public string? ConnectionsTable { get; }
 
         /// <summary>The providers by name (case-sensitive, as configured).</summary>
@@ -116,15 +128,15 @@ namespace BifrostQL.Core.Modules.Connectors
             if (!section.Exists())
                 return null;
 
-            var table = section["ConnectionsTable"];
-            if (table is not null && !QualifiedName.IsMatch(table.Trim()))
+            var table = Blank(section["ConnectionsTable"]) ?? Blank(configuration["Cdc:Http:ConnectionsTable"]);
+            if (table is not null && !QualifiedName.IsMatch(table))
                 throw new InvalidOperationException(
-                    $"'{SectionKey}:ConnectionsTable' must be a schema-qualified table name such as public.integration_connections.");
+                    $"'{SectionKey}:ConnectionsTable' must be a table name such as public.integration_connections.");
 
             var providers = new Dictionary<string, ConnectorProvider>(StringComparer.Ordinal);
             foreach (var entry in section.GetSection("Providers").GetChildren())
                 providers[entry.Key] = ParseProvider(entry);
-            return new ConnectorSettings(table?.Trim(), providers);
+            return new ConnectorSettings(table, providers);
         }
 
         private static ConnectorProvider ParseProvider(IConfigurationSection entry)
@@ -133,7 +145,10 @@ namespace BifrostQL.Core.Modules.Connectors
             if (!ProviderName.IsMatch(entry.Key))
                 throw new InvalidOperationException($"'{key}': a provider name is letters, digits, '_' and '-' only.");
 
-            var baseUrl = ParseUrl(entry["BaseUrl"], key + ":BaseUrl", required: true)!;
+            var baseUrl = ParseUrl(entry["BaseUrl"], key + ":BaseUrl", required: false);
+            var oauth = entry.GetSection("OAuth");
+            // The OAuth client: on the provider, else under OAuth (the connect flow's subsection).
+            string? Client(string name) => Blank(entry[name]) ?? Blank(oauth[name]);
             var authText = entry["Auth"]?.Trim();
             var auth = authText?.ToLowerInvariant() switch
             {
@@ -149,17 +164,23 @@ namespace BifrostQL.Core.Modules.Connectors
             var tokenPath = Blank(entry["TokenPath"]);
             if (tokenPath is not null && !ConnectorUrls.IsRelativePath(tokenPath))
                 throw new InvalidOperationException($"'{key}:TokenPath' must be a path under BaseUrl, not an absolute address.");
+            var clientAuth = Client("ClientAuth") ?? "body";
+            if (clientAuth is not ("body" or "basic"))
+                throw new InvalidOperationException($"'{key}:ClientAuth' must be body or basic.");
             var provider = new ConnectorProvider(entry.Key, baseUrl, auth)
             {
-                TokenUrl = ParseUrl(entry["TokenUrl"], key + ":TokenUrl", required: false),
+                TokenUrl = ParseUrl(Client("TokenUrl"), key + ":TokenUrl", required: false),
                 TokenPath = tokenPath,
-                ClientId = Blank(entry["ClientId"]),
-                ClientSecret = Blank(entry["ClientSecret"]),
-                ApiKey = Blank(entry["ApiKey"]),
+                ClientId = Client("ClientId"),
+                ClientSecret = Client("ClientSecret"),
+                ClientAuth = clientAuth,
+                ApiKey = Blank(entry["ApiKey"]) ?? Blank(entry["PlatformKey"]),
                 AccountHeader = Header(entry["AccountHeader"], key + ":AccountHeader"),
                 TenantHeader = Header(entry["TenantHeader"], key + ":TenantHeader"),
             };
 
+            if (auth != ConnectorAuthMode.None && baseUrl is null)
+                throw new InvalidOperationException($"'{key}': Auth {authText} needs BaseUrl, the address requests are sent to.");
             switch (auth)
             {
                 case ConnectorAuthMode.OAuth2:
@@ -195,7 +216,7 @@ namespace BifrostQL.Core.Modules.Connectors
             if (text is null)
             {
                 if (required)
-                    throw new InvalidOperationException($"'{key}' is required: the provider's absolute https address.");
+                    throw new InvalidOperationException($"'{key}' is required: an absolute https address.");
                 return null;
             }
             if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))

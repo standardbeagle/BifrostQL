@@ -116,7 +116,7 @@ namespace BifrostQL.Core.Modules.Chat
 
             return input.ViewImageId is not null
                 ? await ViewImageAsync(table, config, input.ViewImageId, endpoint, authContext, cancellationToken)
-                : await LookupAsync(table, config, input, endpoint, authContext, cancellationToken);
+                : await LookupAsync(model, table, config, input, endpoint, authContext, cancellationToken);
         }
 
         // ---- binding rules (fail-fast configuration faults) ------------------------
@@ -307,6 +307,7 @@ namespace BifrostQL.Core.Modules.Chat
         // ---- lookup ---------------------------------------------------------------
 
         private async Task<ChatToolResult> LookupAsync(
+            IDbModel model,
             IDbTable table,
             ChatConnectorConfig config,
             MediaInput input,
@@ -322,20 +323,23 @@ namespace BifrostQL.Core.Modules.Chat
             if (config.MediaMode == ChatMediaMode.Url)
                 projection.Add(MediaColumn(table, config));
 
+            // The window comes from the clamp the SQL applies, so a max-query-rows ceiling below
+            // the cap is reported as a cut instead of read as the complete answer.
+            var window = RowProbeWindow.For(model, input.EffectiveLimit);
             var result = await _reads.ExecuteAsync(new QueryIntent
             {
                 Query = BuildQuery(table, projection, input.Filter, input.SortTokens,
-                    // One row past the cap proves more rows exist without a count query.
-                    limit: input.EffectiveLimit + 1, offset: input.Offset),
+                    // One row past the page proves more rows exist without a count query.
+                    limit: window.Fetch, offset: input.Offset),
                 UserContext = authContext,
                 Endpoint = endpoint,
             }, cancellationToken);
 
-            var hasMore = result.Rows.Count > input.EffectiveLimit;
-            var rows = result.Rows.Take(input.EffectiveLimit)
+            var hasMore = window.HasMore(result.Rows.Count);
+            var rows = result.Rows.Take(window.Page)
                 .Select(row => MediaRow(table, config, row, contentType: null)).ToList();
             var (text, kept) = ChatRowPayload.Fit(rows.Select(r => (JsonNode?)r.Node).ToList(),
-                _options.ExplorePayloadCharCap, hasMore, input.EffectiveLimit + 1, "narrow with filters");
+                _options.ExplorePayloadCharCap, hasMore, window.Fetch, "narrow with filters");
             return new ChatToolResult
             {
                 TextPayload = text,

@@ -356,7 +356,7 @@ in the property's `init` accessor.
 
 | Option | Type | Default | Behavior at the cap |
 |--------|------|---------|---------------------|
-| `ExploreRowCap` | `int` | `50` | Max rows per explore or media tool call; the payload includes a `note` field when more rows exist |
+| `ExploreRowCap` | `int` | `50` | Max rows per explore or media tool call; the payload includes a `note` field when more rows exist. A model `max-query-rows` ceiling below the cap narrows the page to one row under the ceiling, and the `note` reports the cut |
 | `ExplorePayloadCharCap` | `int` | `20,000` | Max characters per explore or media result; rows are dropped from the end until the payload fits, reported in `note` |
 | `MediaVisionByteCap` | `int` | `3,500,000` bytes | Max raw image bytes attached as vision input (base64 expands 4/3 toward the provider's ~5 MB per-image limit); an over-cap image returns a model-visible error |
 | `PlanRowCap` | `int` | `20` | Max rows per plan proposal; exceeding it returns a model-visible error naming the cap instead of trimming rows, because the proposal must match what the user confirms |

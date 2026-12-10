@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Dba.Contracts;
+using BifrostQL.Dba.IndexHealth;
 using BifrostQL.Dba.Safety;
 using BifrostQL.Dba.Session;
 using static BifrostQL.Dba.Advisor.AdvisorCatalogs;
@@ -14,7 +15,7 @@ namespace BifrostQL.Dba.Advisor;
 /// <c>pragma_table_xinfo</c>, indexes from <c>pragma_index_list</c>/<c>pragma_index_xinfo</c>
 /// (key columns only, DESC, partial and expression indexes marked; unique and primary-key
 /// autoindexes back a constraint), row counts and leading-column distinct counts from
-/// <c>sqlite_stat1</c> (after ANALYZE), sizes from <c>dbstat</c> when the build has it. A rowid
+/// <c>sqlite_stat1</c> (after ANALYZE), sizes read from the file's b-trees (<see cref="FileSizesAsync"/>). A rowid
 /// table's INTEGER PRIMARY KEY is the table's own b-tree and rides in every index entry.
 /// </summary>
 public sealed class SqliteAdvisorCatalog : IAdvisorCatalog
@@ -134,9 +135,17 @@ public sealed class SqliteAdvisorCatalog : IAdvisorCatalog
             // No sqlite_stat1: ANALYZE has never run. Row counts fall back to max(rowid) below.
         }
 
-        var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
-        if (session.Capabilities.Has(DbaCapabilityFlags.DbStat))
+        var wanted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (name, _) in tables.Take(MaxTables))
         {
+            wanted.Add(name);
+            foreach (var i in indexes.GetValueOrDefault(name) ?? [])
+                wanted.Add(i.Name);
+        }
+        var sizes = await FileSizesAsync(session, conn, wanted, ct) ?? new Dictionary<string, long>(StringComparer.Ordinal);
+        if (sizes.Count == 0 && session.Capabilities.Has(DbaCapabilityFlags.DbStat))
+        {
+            // No file to read (an in-memory database) but a build with dbstat.
             await using var cmd = session.Command(conn, SizesSql);
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
@@ -166,6 +175,59 @@ public sealed class SqliteAdvisorCatalog : IAdvisorCatalog
         }
         return result;
     }
+
+    /// <summary>
+    /// Each named b-tree's bytes, read from the database file page by page
+    /// (<see cref="SqliteBTreeReader"/>): the bundled SQLite has no <c>dbstat</c>. Null when there is
+    /// no plain file (in-memory, encrypted) or the file is over
+    /// <see cref="SqliteIndexHealth.QuickPageLimit"/> pages, so an Analyze never reads a large file
+    /// whole; sizes then come from row counts. A tree that changes under the walk is left out.
+    /// </summary>
+    internal static async Task<Dictionary<string, long>?> FileSizesAsync(DbaSession session, DbConnection conn, IReadOnlySet<string> names, CancellationToken ct)
+    {
+        if (names.Count == 0)
+            return null;
+        await using (var cmd = session.Command(conn, PageCountSql))
+            if (Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture) > SqliteIndexHealth.QuickPageLimit)
+                return null;
+        string? file;
+        await using (var cmd = session.Command(conn, SqliteIndexHealth.FileSql))
+        {
+            Param(cmd, "@s", "main", DbType.String);
+            file = await cmd.ExecuteScalarAsync(ct) as string;
+        }
+        using var reader = file is null ? null : await SqliteBTreeReader.TryOpenAsync(file, ct);
+        if (reader is null)
+            return null;
+
+        var roots = new List<(string Name, long Root)>();
+        await using (var cmd = session.Command(conn, RootPagesSql))
+        await using (var r = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await r.ReadAsync(ct))
+                if (names.Contains(r.GetString(0)))
+                    roots.Add((r.GetString(0), r.GetInt64(1)));
+        }
+        var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var (name, root) in roots)
+        {
+            var measure = new SqliteIndexHealth.PageMeasure();
+            try
+            {
+                await reader.WalkAsync(root, measure, ct);
+            }
+            catch (InvalidDataException)
+            {
+                continue; // a writer changed it between checkpoints: this tree falls back to row counts
+            }
+            sizes[name] = measure.Bytes;
+        }
+        return sizes;
+    }
+
+    internal const string PageCountSql = "PRAGMA main.page_count";
+
+    internal const string RootPagesSql = "SELECT name, rootpage FROM main.sqlite_schema WHERE type IN ('table', 'index') AND rootpage > 0";
 
     /// <summary>max(rowid) answers from the b-tree's last page: an instant upper bound when ANALYZE never ran.</summary>
     private static async Task<long> MaxRowidAsync(DbaSession session, DbConnection conn, string table, CancellationToken ct)

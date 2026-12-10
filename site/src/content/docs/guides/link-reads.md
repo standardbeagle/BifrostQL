@@ -78,7 +78,7 @@ A caller with no sign-in is a *link caller*. Its GraphQL request is answered onl
 
 Anything else answers **401** with one constant message, `This request is not permitted without sign-in.`, whatever refused it. A value that matches nothing is not refused: it answers an empty list (or `null` from `_fileDownload`), so a wrong token and a right one take the same path.
 
-No tenant filter, auto-filter or policy applies to a link read: the caller has no tenant, claims or roles. That is why model load refuses `link-read` on an object that carries `tenant-filter` or `auto-filter`, and on a column that is not a string. Every other row filter still applies: a `soft-delete` object's deleted rows read nothing through their link, and neither does a row your own filter transformer hides (a transformer that needs the caller's identity refuses the read). The view decides what the link shows.
+No tenant filter, auto-filter or policy applies to a link read: the caller has no tenant, claims or roles. That is why model load refuses `link-read` on an object that carries `tenant-filter` or `auto-filter`, and on a column that is not a string. Every other row filter still applies, and the request's own module arguments (`_includeDeleted`, `_onlyDeleted`) are ignored: a `soft-delete` object's deleted rows read nothing through their link, and neither does a row your own filter transformer hides (a transformer that needs the caller's identity refuses the read). The view decides what the link shows.
 
 A **signed-in** caller (including one whose identity projects to an empty context) reads a `link-read` object only through the object's policy lines (see [Authorization Policies](/BifrostQL/guides/authorization/)). An object with none is refused to every signed-in caller, so staff do not read every client's link rows through it by accident. Read the underlying tables instead.
 
@@ -96,7 +96,7 @@ With auth on, a GraphQL request the login gate lets through without sign-in coun
 builder.Services.AddSingleton(new BifrostLinkOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), MaxRootFields = 2 });
 ```
 
-The address is `HttpContext.Connection.RemoteIpAddress`: an IPv4 address, or an IPv6 address's /64, since one host commonly holds a whole /64. Behind a reverse proxy, run `UseForwardedHeaders` first, or every client shares the proxy's budget. `PermitLimit = 0` turns the limit off; then rely on your host's or proxy's rate limiting. With auth off there is no login gate, so this limit does not run, and you rely on the host's.
+The address is `HttpContext.Connection.RemoteIpAddress`: an IPv4 address, or an IPv6 address's /64, since one host commonly holds a whole /64. A site that is given a /48 or /56 still has many /64 budgets, so the value's randomness remains the real defence. Behind a reverse proxy, run `UseForwardedHeaders` first, or every client shares the proxy's budget. `PermitLimit = 0` turns the limit off; then rely on your host's or proxy's rate limiting. With auth off there is no login gate, so this limit does not run, and you rely on the host's.
 
 ## Link pages and the login gate
 

@@ -173,9 +173,15 @@ public sealed class FilterTransformersWrap : IFilterTransformers
         // one (soft-delete, a host's own row filter) still narrows it.
         var linkRead = Auth.LinkRead.TryScope(table, context, out var linkScope);
         if (linkRead)
-            applicableTransformers = applicableTransformers
-                .Where(t => !Auth.LinkRead.BindsIdentity(t))
+        {
+            // A link caller's own module arguments (_includeDeleted, _onlyDeleted) do not widen
+            // a link read: the remaining transformers judge it without them.
+            context = Auth.LinkRead.WithoutRequestArguments(table, context);
+            var linkContext = context;
+            applicableTransformers = Transformers
+                .Where(t => !Auth.LinkRead.BindsIdentity(t) && t.AppliesTo(table, linkContext))
                 .OrderBy(t => t.Priority);
+        }
 
         // The approval queue is tenant- and audience-scoped on every read, whatever transformers the host
         // composed: it is applied here, at the one funnel every read surface shares, the read

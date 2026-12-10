@@ -201,6 +201,33 @@ public static class LinkRead
         => transformer is TenantFilterTransformer or AutoFilterTransformer or PolicyFilterTransformer;
 
     /// <summary>
+    /// <paramref name="context"/> without the request's own module arguments for
+    /// <paramref name="table"/> (the table-scoped keys <c>ModuleApiRegistry.ScopedKey</c> writes,
+    /// such as <c>_includeDeleted</c>), so a link caller cannot use them to widen a link read.
+    /// </summary>
+    public static QueryTransformContext WithoutRequestArguments(IDbTable table, QueryTransformContext context)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(context);
+        var suffix = $":{table.TableSchema}.{table.DbName}";
+        var userContext = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in context.UserContext)
+        {
+            if (!key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                userContext[key] = value;
+        }
+        return new QueryTransformContext
+        {
+            Model = context.Model,
+            UserContext = userContext,
+            QueryType = context.QueryType,
+            Path = context.Path,
+            IsNestedQuery = context.IsNestedQuery,
+            Filter = context.Filter,
+        };
+    }
+
+    /// <summary>
     /// The link value a link caller's filter presents for <paramref name="table"/>, or a
     /// <see cref="Refused"/> throw. The filter must hold exactly one predicate on the link column,
     /// an <c>_eq</c> with a string of at least <see cref="MinimumValueLength"/> characters, joined
@@ -256,7 +283,7 @@ public static class LinkRead
     /// <summary>
     /// Whether <paramref name="stored"/> is exactly <paramref name="presented"/>, compared in
     /// constant time. Both are hashed (SHA-256 over UTF-8) and the digests compared with
-    /// <see cref="CryptographicOperations.FixedTimeEquals"/>, so the time taken depends on
+    /// <c>CryptographicOperations.FixedTimeEquals</c>, so the time taken depends on
     /// neither value's content or length. A database's own <c>=</c> may also match values that
     /// differ in case or trailing spaces under its collation; this comparison does not.
     /// </summary>

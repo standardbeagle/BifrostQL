@@ -249,6 +249,24 @@ public sealed class LinkReadTests
     }
 
     [Fact]
+    public void LinkRead_KeepsSoftDelete_EvenWhenTheRequestAsksToIncludeDeleted()
+    {
+        var model = Model(t => t.WithColumn("deleted_at", "datetime2")
+            .WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.SoftDelete.Column, "deleted_at"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var userContext = LinkCaller(strict: false);
+        userContext[ModuleApiRegistry.ScopedKey(SoftDeleteFilterTransformer.IncludeDeletedKey, table)] = true;
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+        var wrap = new FilterTransformersWrap { Transformers = new IFilterTransformer[] { new SoftDeleteFilterTransformer() } };
+
+        var combined = wrap.GetCombinedFilter(table, Context(model, userContext, filter));
+
+        combined!.FilterType.Should().Be(FilterType.And, "the link scope is ANDed with the soft-delete filter");
+        combined.And.Should().Contain(f => f.ColumnName == "deleted_at");
+    }
+
+    [Fact]
     public void AClaimCannotPoseAsALinkCaller()
     {
         var claimed = new Dictionary<string, object?> { [LinkRead.UserContextKey] = new[] { "true" } };

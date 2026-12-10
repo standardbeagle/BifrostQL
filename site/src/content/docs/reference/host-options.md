@@ -279,6 +279,7 @@ Namespace `BifrostQL.Server`. Limits on link requests: GraphQL requests the logi
 |---|---|---|---|
 | `PermitLimit` | `int` | `60` | Link requests one client address may make per `BifrostLinkOptions.Window` (default 60). Zero or less turns the limit off, leaving it to the host. |
 | `Window` | `TimeSpan` | `1 min` | The window the limit counts over (default one minute). |
+| `MaxRootFields` | `int` | `4` | The most link lookups (root fields) one link request may hold (default 4). With the permit limit this bounds the values one address can try: by default 240 a minute. |
 
 ### `BifrostSavedObjectsOptions`
 

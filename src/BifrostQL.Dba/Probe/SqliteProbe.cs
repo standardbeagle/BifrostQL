@@ -44,7 +44,6 @@ public sealed class SqliteProbe : IDbaProbe
         {
             const string sentence = "This SQLite build has no dbstat; sizes come from page_count only.";
             b.Partial(DbaFeatures.Space, DbaReasonCode.BuildOption, sentence);
-            b.Missing(DbaFeatures.IndexHealth, DbaReasonCode.BuildOption, sentence);
         }
         b.Partial(DbaFeatures.IndexUsage, DbaReasonCode.NotApplicable, NoServerStatistics);
         b.Partial(DbaFeatures.TopQueries, DbaReasonCode.NotApplicable, NoServerStatistics);

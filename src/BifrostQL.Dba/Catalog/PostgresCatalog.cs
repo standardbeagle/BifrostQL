@@ -149,7 +149,7 @@ public sealed class PostgresCatalog : IDbaCatalog
          WHERE c.oid = @r
         """;
 
-    private const string TablesInSchema ="c.relnamespace = @n AND c.relkind IN ('r', 'p', 'm', 'f') AND NOT c.relispartition AND (@r::oid IS NULL OR c.oid = @r)";
+    private const string TablesInSchema = "c.relnamespace = @n AND c.relkind IN ('r', 'p', 'm', 'f') AND NOT c.relispartition AND (@r::oid IS NULL OR c.oid = @r)";
     private const string PartitionsOf = "c.oid IN (SELECT inhrelid FROM pg_inherits WHERE inhparent = @r) AND (@p::oid IS NULL OR c.oid = @p)";
 
     private const string IndexesSql = """

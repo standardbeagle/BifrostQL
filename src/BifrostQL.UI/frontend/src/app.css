@@ -117,7 +117,8 @@
      3:1 on the chart surface, and adjacent slots stay apart for
      protanopia, deuteranopia and tritanopia (CVD Delta E >= 10). A ninth
      series takes --chart-other. Sequential: one hue, from near the surface
-     to the most contrast. Diverging: blue and red arms around a neutral. */
+     to the most contrast. Diverging: a red arm below the midpoint and a blue arm above it, so a
+     loss reads red and a gain blue wherever a chart or pivot uses them. */
   --chart-cat-1: #338ced;
   --chart-cat-2: #e76624;
   --chart-cat-3: #00a888;
@@ -132,13 +133,13 @@
   --chart-seq-3: #338ced;
   --chart-seq-4: #6aabf1;
   --chart-seq-5: #9dc8f7;
-  --chart-div-neg-3: #9dc8f7;
-  --chart-div-neg-2: #519ced;
-  --chart-div-neg-1: #1f5aa3;
+  --chart-div-neg-3: #f5a5a5;
+  --chart-div-neg-2: #eb6263;
+  --chart-div-neg-1: #a33a3b;
   --chart-div-mid: #475569;
-  --chart-div-pos-1: #a33a3b;
-  --chart-div-pos-2: #eb6263;
-  --chart-div-pos-3: #f5a5a5;
+  --chart-div-pos-1: #1f5aa3;
+  --chart-div-pos-2: #519ced;
+  --chart-div-pos-3: #9dc8f7;
   /* Text drawn on a chart colour (a treemap label, a matrix cell): black
      or white, whichever is 4.5:1 or more on that colour (palette.test.ts). */
   --chart-cat-1-ink: #000000;
@@ -243,13 +244,13 @@
   --chart-seq-3: #338ced;
   --chart-seq-4: #1b64be;
   --chart-seq-5: #0e3d7e;
-  --chart-div-neg-3: #0f4a96;
-  --chart-div-neg-2: #519ced;
-  --chart-div-neg-1: #b6d5f8;
+  --chart-div-neg-3: #a51f20;
+  --chart-div-neg-2: #eb6263;
+  --chart-div-neg-1: #f7c0c0;
   --chart-div-mid: #e2e8f0;
-  --chart-div-pos-1: #f7c0c0;
-  --chart-div-pos-2: #eb6263;
-  --chart-div-pos-3: #a51f20;
+  --chart-div-pos-1: #b6d5f8;
+  --chart-div-pos-2: #519ced;
+  --chart-div-pos-3: #0f4a96;
   /* Text drawn on a chart colour (a treemap label, a matrix cell): black
      or white, whichever is 4.5:1 or more on that colour (palette.test.ts). */
   --chart-cat-1-ink: #000000;

@@ -201,7 +201,7 @@ public sealed class MySqlCatalog : IDbaCatalog
             var options = r.Str(6) ?? "";
             var engine = r.Str(5);
             return Node(
-                DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, r.StrOr(0, "")).Ref(DbaNodeKinds.Table),
+                DbaObjectRefs.MySqlTable(schema, r.StrOr(0, "")).Ref(DbaNodeKinds.Table),
                 r.StrOr(0, ""), r.LongOr(7, 0) > 0 || options.Contains("partitioned", StringComparison.OrdinalIgnoreCase),
                 new DbaNodeMetrics(Rows: r.Long(1), RowsEstimated: true, ReservedBytes: (data ?? 0) + (index ?? 0) + (free ?? 0),
                     UsedBytes: (data ?? 0) + (index ?? 0), DataBytes: data, IndexBytes: index, FreeBytes: free),
@@ -238,7 +238,7 @@ public sealed class MySqlCatalog : IDbaCatalog
             long? bytes = sizes is not null && sizes.TryGetValue(name, out var b) ? b : null;
             var unused = reads is not null && !primary && !unique && (!reads.TryGetValue(name, out var n) || n == 0);
             return Node(
-                DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, table).Name(I, name).Ref(DbaNodeKinds.Index),
+                DbaObjectRefs.MySqlIndex(schema, table, name).Ref(DbaNodeKinds.Index),
                 name, false,
                 new DbaNodeMetrics(Rows: r.Long(4), RowsEstimated: true, ReservedBytes: bytes, UsedBytes: bytes),
                 Badges((primary, "clustered"), (primary, "primary-key"), (unique && !primary, "unique"),
@@ -260,7 +260,7 @@ public sealed class MySqlCatalog : IDbaCatalog
             var index = r.Long(6);
             var free = r.Long(7);
             return Node(
-                DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, table).Name(P, name).Ref(DbaNodeKinds.Partition),
+                DbaObjectRefs.MySqlTable(schema, table).Name(P, name).Ref(DbaNodeKinds.Partition),
                 PartitionName(name, r.Str(2), r.Str(3)), false,
                 new DbaNodeMetrics(Rows: r.Long(4), RowsEstimated: true, ReservedBytes: (data ?? 0) + (index ?? 0) + (free ?? 0),
                     UsedBytes: (data ?? 0) + (index ?? 0), DataBytes: data, IndexBytes: index, FreeBytes: free),
@@ -558,26 +558,26 @@ public sealed class MySqlCatalog : IDbaCatalog
 
         var builder = table is null
             ? new DbaSpaceBuilder(schema, DbaSpaceKinds.Database, DbaNodeRefCodec.For(Engine).Name(S, schema).Ref(DbaNodeKinds.Database))
-            : new DbaSpaceBuilder($"{schema}.{table}", DbaSpaceKinds.Table, DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, table).Ref(DbaNodeKinds.Table));
+            : new DbaSpaceBuilder($"{schema}.{table}", DbaSpaceKinds.Table, DbaObjectRefs.MySqlTable(schema, table).Ref(DbaNodeKinds.Table));
         foreach (var leaf in leaves)
         {
             var prefix = new List<DbaSpaceStep>(3);
             if (table is null)
-                prefix.Add(new(leaf.Table, DbaSpaceKinds.Table, DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, leaf.Table).Ref(DbaNodeKinds.Table)));
+                prefix.Add(new(leaf.Table, DbaSpaceKinds.Table, DbaObjectRefs.MySqlTable(schema, leaf.Table).Ref(DbaNodeKinds.Table)));
             if (leaf.Part is { } part)
             {
-                prefix.Add(new(part, DbaSpaceKinds.Partition, DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, leaf.Table).Name(P, part).Ref(DbaNodeKinds.Partition)));
+                prefix.Add(new(part, DbaSpaceKinds.Partition, DbaObjectRefs.MySqlTable(schema, leaf.Table).Name(P, part).Ref(DbaNodeKinds.Partition)));
                 builder.Add([.. prefix, new("data", DbaSpaceKinds.Data, null)], leaf.Data + leaf.Free, leaf.Data);
                 builder.Add([.. prefix, new("secondary indexes", DbaSpaceKinds.Index, null)], leaf.Index, leaf.Index);
                 continue;
             }
-            var primaryRef = DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, leaf.Table).Name(I, "PRIMARY").Ref(DbaNodeKinds.Index);
+            var primaryRef = DbaObjectRefs.MySqlIndex(schema, leaf.Table, "PRIMARY").Ref(DbaNodeKinds.Index);
             builder.Add([.. prefix, new("PRIMARY (rows)", DbaSpaceKinds.Data, primaryRef)], leaf.Data + leaf.Free, leaf.Data);
             if (indexSizes is not null && indexSizes.TryGetValue(leaf.Table, out var ixs) && ixs.Count > 0)
             {
                 foreach (var ix in ixs)
                     builder.Add([.. prefix, new(ix.Index, DbaSpaceKinds.Index,
-                        DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, leaf.Table).Name(I, ix.Index).Ref(DbaNodeKinds.Index))], ix.Bytes, ix.Bytes);
+                        DbaObjectRefs.MySqlIndex(schema, leaf.Table, ix.Index).Ref(DbaNodeKinds.Index))], ix.Bytes, ix.Bytes);
             }
             else if (leaf.Index > 0)
             {

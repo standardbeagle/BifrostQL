@@ -153,9 +153,9 @@ public sealed class SqliteAdvisorCatalog : IAdvisorCatalog
             if (!rows.TryGetValue(name, out var count))
                 count = withoutRowid ? 0 : await MaxRowidAsync(session, conn, name, ct);
 
-            var tableRef = DbaNodeRefCodec.For(BifrostDbProvider.Sqlite).Name('s', "main").Name('t', name).Ref(DbaNodeKinds.Table);
+            var tableRef = DbaObjectRefs.SqliteTable("main", name).Ref(DbaNodeKinds.Table);
             var ix = (indexes.GetValueOrDefault(name) ?? []).Select(i => new AdvisorIndex(
-                DbaNodeRefCodec.For(BifrostDbProvider.Sqlite).Name('s', "main").Name('t', name).Name('i', i.Name).Ref(DbaNodeKinds.Index),
+                DbaObjectRefs.SqliteIndex("main", name, i.Name).Ref(DbaNodeKinds.Index),
                 i.Name, i.Keys, [], i.Unique, i.Origin == "pk", withoutRowid && i.Origin == "pk", i.Filter, false,
                 sizes.TryGetValue(i.Name, out var s) ? s : null, false, i.Origin is "pk" or "u")).ToList();
             if (rowidAlias is not null)

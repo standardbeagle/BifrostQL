@@ -134,9 +134,9 @@ public sealed class MySqlAdvisorCatalog : IAdvisorCatalog
 
         return tables.Take(MaxTables).Select(t =>
         {
-            var tableRef = DbaNodeRefCodec.For(BifrostDbProvider.MySql).Name('s', t.Schema).Name('t', t.Name).Ref(DbaNodeKinds.Table);
+            var tableRef = DbaObjectRefs.MySqlTable(t.Schema, t.Name).Ref(DbaNodeKinds.Table);
             var ix = (indexes.GetValueOrDefault(t.Name) ?? []).Select(i => new AdvisorIndex(
-                DbaNodeRefCodec.For(BifrostDbProvider.MySql).Name('s', t.Schema).Name('t', t.Name).Name('i', i.Name).Ref(DbaNodeKinds.Index),
+                DbaObjectRefs.MySqlIndex(t.Schema, t.Name, i.Name).Ref(DbaNodeKinds.Index),
                 i.Name, i.Keys, [], i.Unique, i.Name == "PRIMARY", i.Name == "PRIMARY", i.Filter, false, null, false, i.Constraint)).ToList();
             var cols = (columns.GetValueOrDefault(t.Name) ?? [])
                 .Select(c => cardinality.TryGetValue((t.Name, c.Name), out var d) ? c with { Distinct = d } : c).ToList();

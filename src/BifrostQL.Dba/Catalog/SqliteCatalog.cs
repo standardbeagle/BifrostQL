@@ -179,7 +179,7 @@ public sealed class SqliteCatalog : IDbaCatalog
             sizes.Bind(cmd);
             Paging(cmd, request);
         }, r => Node(
-            DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, r.StrOr(0, "")).Ref(DbaNodeKinds.Table),
+            DbaObjectRefs.SqliteTable(schema, r.StrOr(0, "")).Ref(DbaNodeKinds.Table),
             r.StrOr(0, ""),
             r.LongOr(6, 0) > 0,
             new DbaNodeMetrics(
@@ -241,7 +241,7 @@ public sealed class SqliteCatalog : IDbaCatalog
             sizes.Bind(cmd);
             Paging(cmd, request);
         }, r => Node(
-            DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, table).Name(I, r.StrOr(0, "")).Ref(DbaNodeKinds.Index),
+            DbaObjectRefs.SqliteIndex(schema, table, r.StrOr(0, "")).Ref(DbaNodeKinds.Index),
             r.StrOr(0, ""),
             false,
             new DbaNodeMetrics(Rows: r.Long(1), RowsEstimated: true, ReservedBytes: r.Long(2), UsedBytes: r.Long(3)),
@@ -400,7 +400,7 @@ public sealed class SqliteCatalog : IDbaCatalog
         var dbRef = DbaNodeRefCodec.For(Engine).Name(S, schema).Ref(DbaNodeKinds.Database);
         var builder = onlyTable is null
             ? new DbaSpaceBuilder(schema, DbaSpaceKinds.Database, dbRef)
-            : new DbaSpaceBuilder(onlyTable, DbaSpaceKinds.Table, DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, onlyTable).Ref(DbaNodeKinds.Table));
+            : new DbaSpaceBuilder(onlyTable, DbaSpaceKinds.Table, DbaObjectRefs.SqliteTable(schema, onlyTable).Ref(DbaNodeKinds.Table));
         var leaves = await ReadAsync(session, conn, $"""
             WITH {sizes.Cte}
             SELECT o.tbl_name, o.type, o.name, sz.reserved, sz.used
@@ -425,10 +425,10 @@ public sealed class SqliteCatalog : IDbaCatalog
         }
         foreach (var leaf in leaves)
         {
-            var tableRef = DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, leaf.Table).Ref(DbaNodeKinds.Table);
+            var tableRef = DbaObjectRefs.SqliteTable(schema, leaf.Table).Ref(DbaNodeKinds.Table);
             var step = leaf.Type == "table"
                 ? new DbaSpaceStep("table data", DbaSpaceKinds.Data, null)
-                : new DbaSpaceStep(leaf.Name, DbaSpaceKinds.Index, DbaNodeRefCodec.For(Engine).Name(S, schema).Name(T, leaf.Table).Name(I, leaf.Name).Ref(DbaNodeKinds.Index));
+                : new DbaSpaceStep(leaf.Name, DbaSpaceKinds.Index, DbaObjectRefs.SqliteIndex(schema, leaf.Table, leaf.Name).Ref(DbaNodeKinds.Index));
             DbaSpaceStep[] path = onlyTable is null ? [new(leaf.Table, DbaSpaceKinds.Table, tableRef), step] : [step];
             builder.Add(path, leaf.Reserved, leaf.Used);
         }

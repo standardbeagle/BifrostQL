@@ -127,7 +127,7 @@ public sealed class PostgresCatalog : IDbaCatalog
                CASE WHEN ic.relkind = 'I' THEN (SELECT SUM(pg_relation_size(pt.relid)) FROM pg_partition_tree(ic.oid) pt WHERE pt.isleaf)
                     ELSE pg_relation_size(ic.oid) END::bigint,
                ic.reltuples::bigint, su.idx_scan, {lastIdx},
-               EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = ic.oid), x.indpred IS NOT NULL
+               EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = ic.oid), x.indpred IS NOT NULL, x.indrelid
           FROM pg_index x
           JOIN pg_class ic ON ic.oid = x.indexrelid
           JOIN pg_am am ON am.oid = ic.relam
@@ -273,7 +273,7 @@ public sealed class PostgresCatalog : IDbaCatalog
             var rows = r.Long(3);
             var bound = r.Str(9);
             var name = r.StrOr(1, "");
-            return Node(DbaNodeRefCodec.For(Engine).Number(D, dbOid).Number(R, r.LongOr(0, 0)).Ref(kind),
+            return Node(DbaObjectRefs.PostgresTable(dbOid, r.LongOr(0, 0)).Ref(kind),
                 kind == DbaNodeKinds.Partition && bound is not null ? $"{name} · {bound}" : name,
                 r.Bool(10),
                 new DbaNodeMetrics(Rows: rows is >= 0 ? rows : null, RowsEstimated: true, ReservedBytes: r.Long(4), UsedBytes: r.Long(4),
@@ -298,7 +298,7 @@ public sealed class PostgresCatalog : IDbaCatalog
             var pk = r.Bool(4);
             var unique = r.Bool(3);
             var rows = r.Long(8);
-            return Node(DbaNodeRefCodec.For(Engine).Number(D, dbOid).Number(I, r.LongOr(0, 0)).Ref(asPartitions ? DbaNodeKinds.Partition : DbaNodeKinds.Index),
+            return Node(DbaObjectRefs.PostgresIndex(dbOid, r.LongOr(13, 0), r.LongOr(0, 0)).Ref(asPartitions ? DbaNodeKinds.Partition : DbaNodeKinds.Index),
                 r.StrOr(1, ""), r.Bool(11),
                 new DbaNodeMetrics(Rows: rows is >= 0 ? rows : null, RowsEstimated: true, ReservedBytes: r.Long(7), UsedBytes: r.Long(7), LastUsed: r.IsoTime(10)),
                 Badges((pk, "primary-key"), (unique && !pk, "unique"), (!r.Bool(5), "invalid"), (relkind == "I", "partitioned"),
@@ -610,12 +610,12 @@ public sealed class PostgresCatalog : IDbaCatalog
             if (nsp is DBNull && relation is DBNull)
                 path.Add(new(leaf.Schema, DbaSpaceKinds.Schema, DbaNodeRefCodec.For(Engine).Number(D, dbOid).Number(N, leaf.Nsp).Ref(DbaNodeKinds.Schema)));
             if (relation is DBNull)
-                path.Add(new(leaf.Table, DbaSpaceKinds.Table, DbaNodeRefCodec.For(Engine).Number(D, dbOid).Number(R, leaf.Root).Ref(DbaNodeKinds.Table)));
+                path.Add(new(leaf.Table, DbaSpaceKinds.Table, DbaObjectRefs.PostgresTable(dbOid, leaf.Root).Ref(DbaNodeKinds.Table)));
             if (leaf.Part is { } part)
-                path.Add(new(leaf.PartName, DbaSpaceKinds.Partition, DbaNodeRefCodec.For(Engine).Number(D, dbOid).Number(R, part).Ref(DbaNodeKinds.Partition)));
+                path.Add(new(leaf.PartName, DbaSpaceKinds.Partition, DbaObjectRefs.PostgresTable(dbOid, part).Ref(DbaNodeKinds.Partition)));
             path.Add(leaf.Kind == "data"
                 ? new(leaf.LeafName, DbaSpaceKinds.Data, null)
-                : new(leaf.LeafName, DbaSpaceKinds.Index, DbaNodeRefCodec.For(Engine).Number(D, dbOid).Number(I, leaf.Leaf).Ref(DbaNodeKinds.Index)));
+                : new(leaf.LeafName, DbaSpaceKinds.Index, DbaObjectRefs.PostgresIndex(dbOid, leaf.Part ?? leaf.Root, leaf.Leaf).Ref(DbaNodeKinds.Index)));
             builder.Add(path, leaf.Bytes, leaf.Bytes);
         }
         return DbaSection<DbaSpace>.PartialOf(new DbaSpace(builder.Build(request.Depth)), missing);

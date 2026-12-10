@@ -1,6 +1,7 @@
 using System.Data.Common;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Dba.Advisor;
 using BifrostQL.Dba.Catalog;
 using BifrostQL.Dba.Contracts;
 using BifrostQL.Dba.Recording;
@@ -92,6 +93,34 @@ public sealed class CatalogIntegrationTests
         detail.Properties.Should().NotBeEmpty();
         var ixDetail = (await session.Provider.Catalog.NodeDetailAsync(session, new DbaNodeRequest(ix.Ref), Ct)).Data!;
         ixDetail.Ddl.Should().Contain("ix_orders_customer").And.Contain("customer_id");
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
+    public async Task The_tree_and_the_advisor_issue_the_same_refs_for_a_table_and_its_indexes(BifrostDbProvider engine)
+    {
+        SkipUnlessConfigured(engine);
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-refs");
+        var session = await db.SessionAsync();
+        var (_, parent) = await TablesLevelAsync(session);
+        var orders = Named(await ChildrenAsync(session, parent.Ref), "orders");
+        var treeIndexes = (await ChildrenAsync(session, orders.Ref)).Nodes.Where(n => n.Ref.Kind == DbaNodeKinds.Index).ToList();
+
+        IAdvisorCatalog advisor = engine switch
+        {
+            BifrostDbProvider.SqlServer => new SqlServerAdvisorCatalog(),
+            BifrostDbProvider.PostgreSql => new PostgresAdvisorCatalog(),
+            BifrostDbProvider.MySql => new MySqlAdvisorCatalog(),
+            _ => new SqliteAdvisorCatalog(),
+        };
+        await using var conn = await session.OpenAsync(null, Ct);
+        // The tree's ref is a scope the advisor resolves, and it hands back the same ref.
+        var scoped = await advisor.TablesAsync(session, conn, orders.Ref, Ct);
+        var table = scoped.Should().ContainSingle().Subject;
+        table.Ref.Should().Be(orders.Ref);
+        // SQLite's advisor also lists the rowid of an INTEGER PRIMARY KEY table, under the table's own ref.
+        table.Indexes.Where(i => i.Ref.Kind == DbaNodeKinds.Index).Select(i => i.Ref).Should().BeEquivalentTo(treeIndexes.Select(n => n.Ref));
+        treeIndexes.Should().NotBeEmpty();
     }
 
     [SkippableTheory]

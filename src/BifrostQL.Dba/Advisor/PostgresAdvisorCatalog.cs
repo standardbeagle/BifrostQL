@@ -159,9 +159,9 @@ public sealed class PostgresAdvisorCatalog : IAdvisorCatalog
 
         return tables.Take(MaxTables).Select(t =>
         {
-            var tableRef = DbaNodeRefCodec.For(BifrostDbProvider.PostgreSql).Number('d', t.Db).Number('r', t.Id).Ref(DbaNodeKinds.Table);
+            var tableRef = DbaObjectRefs.PostgresTable(t.Db, t.Id).Ref(DbaNodeKinds.Table);
             var ix = (indexes.GetValueOrDefault(t.Id) ?? []).Select(i => new AdvisorIndex(
-                DbaNodeRefCodec.For(BifrostDbProvider.PostgreSql).Number('d', t.Db).Number('r', t.Id).Number('i', i.Oid).Ref(DbaNodeKinds.Index),
+                DbaObjectRefs.PostgresIndex(t.Db, t.Id, i.Oid).Ref(DbaNodeKinds.Index),
                 i.Name, i.Keys, i.Includes, i.Unique, i.Pk, false, i.Filter, false, i.Size, i.Invalid, i.Constraint)).ToList();
             return new AdvisorTable(tableRef, t.Schema, t.Name, t.Rows, t.Bytes, columns.GetValueOrDefault(t.Id) ?? [], ix, []);
         }).ToList();

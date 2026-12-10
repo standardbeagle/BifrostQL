@@ -154,12 +154,12 @@ public sealed class SqlServerAdvisorCatalog : IAdvisorCatalog
         var result = new List<AdvisorTable>(tables.Count);
         foreach (var (id, schema, name, rows, bytes) in tables.Take(MaxTables))
         {
-            var tableRef = DbaNodeRefCodec.For(BifrostDbProvider.SqlServer).Number('d', currentDb).Number('o', id).Ref(DbaNodeKinds.Table);
+            var tableRef = DbaObjectRefs.SqlServerTable(currentDb, id).Ref(DbaNodeKinds.Table);
             var cols = (columns.GetValueOrDefault(id) ?? [])
                 .Select(c => distinct.TryGetValue((id, c.Name), out var d) ? c with { Distinct = d } : c)
                 .ToList();
             var ix = (indexes.GetValueOrDefault(id) ?? []).Select(i => new AdvisorIndex(
-                DbaNodeRefCodec.For(BifrostDbProvider.SqlServer).Number('d', currentDb).Number('o', id).Number('i', i.Id).Ref(DbaNodeKinds.Index),
+                DbaObjectRefs.SqlServerIndex(currentDb, id, i.Id).Ref(DbaNodeKinds.Index),
                 i.Name, i.Keys, i.Includes, i.Unique, i.Pk, i.Type == 1, i.Filter, i.Disabled, null, false, i.Pk || i.Uq)).ToList();
             var clustered = ix.FirstOrDefault(i => i.Clustered);
             result.Add(new AdvisorTable(tableRef, schema, name, rows, bytes, cols, ix,

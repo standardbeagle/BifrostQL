@@ -331,7 +331,7 @@ public sealed class SqlServerCatalog : IDbaCatalog
         var o = r.LongOr(0, 0);
         var parts = r.LongOr(7, 1);
         return Node(
-            DbaNodeRefCodec.For(Engine).Number(D, dbId).Number(S, schemaId).Number(O, o).Ref(DbaNodeKinds.Table),
+            DbaObjectRefs.SqlServerTable(dbId, o).Ref(DbaNodeKinds.Table),
             r.StrOr(1, ""), r.Bool(11) || r.Bool(8),
             new DbaNodeMetrics(
                 Rows: r.Long(2), ReservedBytes: r.Long(3), UsedBytes: r.Long(4), DataBytes: r.Long(5), IndexBytes: r.Long(6),
@@ -350,7 +350,7 @@ public sealed class SqlServerCatalog : IDbaCatalog
         var used = usage is not null && usage.TryGetValue(i, out var u) ? u : null;
         var unused = usage is not null && i > 1 && !constraint && (used is null || used.Reads == 0);
         return Node(
-            DbaNodeRefCodec.For(Engine).Number(D, dbId).Number(O, objectId).Number(I, i).Ref(DbaNodeKinds.Index),
+            DbaObjectRefs.SqlServerIndex(dbId, objectId, i).Ref(DbaNodeKinds.Index),
             r.Str(1) ?? "Heap",
             r.LongOr(10, 1) > 1,
             new DbaNodeMetrics(Rows: r.Long(7), ReservedBytes: r.Long(8), UsedBytes: r.Long(9), FreeBytes: r.Long(8) - r.Long(9),
@@ -366,7 +366,7 @@ public sealed class SqlServerCatalog : IDbaCatalog
     {
         var n = r.LongOr(0, 0);
         return Node(
-            DbaNodeRefCodec.For(Engine).Number(D, dbId).Number(O, objectId).Number(I, indexId).Number(P, n).Ref(DbaNodeKinds.Partition),
+            DbaObjectRefs.SqlServerIndex(dbId, objectId, indexId).Number(P, n).Ref(DbaNodeKinds.Partition),
             PartitionName(n, r.Bool(6), r.Str(7), r.Str(8)),
             false,
             new DbaNodeMetrics(Rows: r.Long(1), ReservedBytes: r.Long(2), UsedBytes: r.Long(3), FreeBytes: r.Long(2) - r.Long(3), Compression: Compression(r.Str(4))),
@@ -877,12 +877,12 @@ public sealed class SqlServerCatalog : IDbaCatalog
             if (schemaId is null && objectId is null)
                 path.Add(new(leaf.Schema, DbaSpaceKinds.Schema, DbaNodeRefCodec.For(Engine).Number(D, dbId).Number(S, leaf.SchemaId).Ref(DbaNodeKinds.Schema)));
             if (objectId is null)
-                path.Add(new(leaf.Table, DbaSpaceKinds.Table, DbaNodeRefCodec.For(Engine).Number(D, dbId).Number(S, leaf.SchemaId).Number(O, leaf.ObjectId).Ref(DbaNodeKinds.Table)));
-            var indexRef = DbaNodeRefCodec.For(Engine).Number(D, dbId).Number(O, leaf.ObjectId).Number(I, leaf.IndexId).Ref(DbaNodeKinds.Index);
+                path.Add(new(leaf.Table, DbaSpaceKinds.Table, DbaObjectRefs.SqlServerTable(dbId, leaf.ObjectId).Ref(DbaNodeKinds.Table)));
+            var indexRef = DbaObjectRefs.SqlServerIndex(dbId, leaf.ObjectId, leaf.IndexId).Ref(DbaNodeKinds.Index);
             path.Add(new(leaf.Index ?? "Heap", leaf.IndexId < 2 ? DbaSpaceKinds.Data : DbaSpaceKinds.Index, indexRef));
             if (leaf.Parts > 1)
                 path.Add(new(leaf.Partition.ToString(System.Globalization.CultureInfo.InvariantCulture), DbaSpaceKinds.Partition,
-                    DbaNodeRefCodec.For(Engine).Number(D, dbId).Number(O, leaf.ObjectId).Number(I, leaf.IndexId).Number(P, leaf.Partition).Ref(DbaNodeKinds.Partition)));
+                    DbaObjectRefs.SqlServerIndex(dbId, leaf.ObjectId, leaf.IndexId).Number(P, leaf.Partition).Ref(DbaNodeKinds.Partition)));
             builder.Add(path, leaf.Reserved, leaf.Used);
         }
         return DbaSection<DbaSpace>.PartialOf(new DbaSpace(builder.Build(request.Depth)), Distinct(missing));

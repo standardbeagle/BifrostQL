@@ -23,7 +23,7 @@ cd BifrostQL
 | `examples/forms-sample` | Server-rendered HTML forms, list views, detail views, validation | No (in-memory) | `dotnet run --project examples/forms-sample/forms-sample.csproj` |
 | `examples/edit-db` | Source for `@standardbeagle/edit-db` React data editor package | Via host API | `pnpm --sort --filter "@standardbeagle/edit-db..." build` |
 | `examples/host-edit-db` | Minimal Vite + React app hosting `<Editor />` | Yes (running BifrostQL server) | `pnpm --sort --filter "host-edit-db^..." build && pnpm --dir examples/host-edit-db dev` |
-| `examples/chat` | Streaming LLM chat SPA with explore, media, and plan connectors | Local SQLite (`chat-demo.db`) | `pnpm --dir examples/chat dev` |
+| `examples/chat` | Streaming LLM chat SPA with explore, media, and plan connectors | Local SQLite (`chat-demo.db`) | `pnpm --sort --filter "bifrostql-chat-example^..." build && pnpm --dir examples/chat dev` |
 | `samples/HostedSpa` | ASP.NET Core host serving a pre-built Vite SPA and `/graphql` together | No (auto-seeded SQLite) | `dotnet run --project samples/HostedSpa --framework net10.0` |
 | `src/BifrostQL.Host` | Reference ASP.NET Core GraphQL server with all four SQL dialects | Yes (configured connection string) | `dotnet run --project src/BifrostQL.Host --framework net10.0` |
 
@@ -104,9 +104,10 @@ ASPNETCORE_ENVIRONMENT=ChatDemo ASPNETCORE_URLS=http://localhost:5077 \
 
 The host listens on `http://localhost:5077`.
 
-3. Start the Vite dev server in a second terminal:
+3. Build the chat client it imports, then start the Vite dev server in a second terminal:
 
 ```bash
+pnpm --sort --filter "bifrostql-chat-example^..." build
 pnpm --dir examples/chat dev
 ```
 

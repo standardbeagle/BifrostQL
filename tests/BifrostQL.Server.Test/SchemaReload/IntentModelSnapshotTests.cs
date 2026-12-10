@@ -10,7 +10,7 @@ namespace BifrostQL.Server.Test.SchemaReload;
 
 /// <summary>
 /// One adapter read is one model. An adapter builds its query against the model
-/// <see cref="IQueryIntentExecutor.GetModelAsync"/> returns and then calls
+/// <see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?}?)"/> returns and then calls
 /// <see cref="IQueryIntentExecutor.ExecuteAsync"/>, which resolves the endpoint again. A reload
 /// that lands between the two swapped in a model whose tables carry new metadata; the read then
 /// ran the OLD table (its tenant, policy and soft-delete metadata, which the transformers read)

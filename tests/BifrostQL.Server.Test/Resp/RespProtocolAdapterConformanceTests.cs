@@ -180,6 +180,7 @@ namespace BifrostQL.Server.Test.Resp
             var handlerServices = new ServiceCollection()
                 .AddSingleton(Host.Services.GetRequiredService<IQueryIntentExecutor>())
                 .AddSingleton(Host.Services.GetRequiredService<IMutationIntentExecutor>())
+                .AddSingleton(Host.Services.GetRequiredService<IBifrostAuthContextFactory>())
                 .AddSingleton(options)
                 // SCAN cursors are MAC'd; the key is a singleton of the front door, so a host that
                 // serves SCAN must register one (there is no unsigned fallback).

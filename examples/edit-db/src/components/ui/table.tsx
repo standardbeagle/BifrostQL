@@ -22,11 +22,17 @@ export const TABLE_HEADER_HEIGHT = 32;
 export const GRID_BODY_MIN_ROWS = 3;
 export const GRID_BODY_MIN_HEIGHT = (GRID_BODY_MIN_ROWS + 1) * TABLE_ROW_HEIGHT;
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+/**
+ * `containerStyle` styles the box that scrolls the table sideways, e.g. a
+ * `scrollPaddingRight` so a cell scrolled into view (focus, scrollIntoView)
+ * stops short of a column pinned to the right edge rather than under it.
+ */
+function Table({ className, containerStyle, ...props }: React.ComponentProps<"table"> & { containerStyle?: React.CSSProperties }) {
   return (
     <div
       data-slot="table-container"
       className="relative w-full h-full overflow-x-auto"
+      style={containerStyle}
     >
       <table
         data-slot="table"
@@ -129,6 +135,25 @@ function TableCaption({
   )
 }
 
+/**
+ * The height of the rows a windowed table body leaves out (`useRowWindow`), in
+ * a body of its own so the data rows' zebra stripes (nth-child) are not
+ * shifted, and hidden from assistive technology: aria-rowcount/aria-rowindex
+ * say where the rendered rows sit. Keyboards skip it (`data-grid-spacer`).
+ * `rowHeight` is the table's row height (the data grid's by default).
+ */
+const TableWindowSpacer = React.forwardRef<HTMLTableSectionElement, { rows: number; colSpan: number; rowHeight?: number }>(
+  function TableWindowSpacer({ rows, colSpan, rowHeight = TABLE_ROW_HEIGHT }, ref) {
+    return (
+      <tbody ref={ref} aria-hidden="true" data-grid-spacer="">
+        <tr data-grid-spacer="" style={{ height: rows * rowHeight }}>
+          <td colSpan={colSpan} style={{ padding: 0, border: 0 }} />
+        </tr>
+      </tbody>
+    )
+  }
+)
+
 export {
   Table,
   TableHeader,
@@ -138,4 +163,5 @@ export {
   TableRow,
   TableCell,
   TableCaption,
+  TableWindowSpacer,
 }

@@ -40,7 +40,8 @@ namespace BifrostQL.Server.Test.Pgwire
             ClaimsPrincipal principal,
             string sql,
             string? endpoint,
-            TimeSpan timeout)
+            TimeSpan timeout,
+            IBifrostAuthContextFactory? authFactory = null)
         {
             var services = new ServiceCollection()
                 .AddSingleton(executor)
@@ -60,7 +61,7 @@ namespace BifrostQL.Server.Test.Pgwire
             var serverSocket = await listener.AcceptTcpClientAsync();
             await connectTask;
 
-            var handler = new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, services, options);
+            var handler = new PgConnectionHandler(store, authFactory ?? BifrostAuthContextFactory.Instance, services, options);
             var serverTask = handler.HandleConnectionAsync(serverSocket.GetStream(), CancellationToken.None);
 
             try

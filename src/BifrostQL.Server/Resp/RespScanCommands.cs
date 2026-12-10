@@ -45,7 +45,7 @@ namespace BifrostQL.Server.Resp
             try
             {
                 var executor = context.Services.GetRequiredService<IQueryIntentExecutor>();
-                var model = await executor.GetModelAsync(context.Endpoint);
+                var model = await executor.GetModelAsync(context.Endpoint, context.Session.UserContext);
 
                 var table = ResolveTable(model, parsed.MatchPattern, context.Session.UserContext, out var matchError, out var keyPrefix);
                 if (table is null)

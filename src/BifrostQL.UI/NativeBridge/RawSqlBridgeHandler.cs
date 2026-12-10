@@ -1,5 +1,8 @@
+using System.Diagnostics;
 using System.Text.Json;
 using BifrostQL.Core.Model;
+using BifrostQL.Dba;
+using BifrostQL.Dba.Recording;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.UI.Web;
 
@@ -22,8 +25,15 @@ namespace BifrostQL.UI.NativeBridge
     public sealed class RawSqlBridgeHandler
     {
         private readonly ConnectionState _state;
+        private readonly IDbaWorkloadSink? _workload;
 
-        public RawSqlBridgeHandler(ConnectionState state) => _state = state;
+        /// <param name="workload">The Performance pane's recording sink: each statement is reported
+        /// as the <c>console</c> source while a recording runs (one volatile read otherwise).</param>
+        public RawSqlBridgeHandler(ConnectionState state, IDbaWorkloadSink? workload = null)
+        {
+            _state = state;
+            _workload = workload;
+        }
 
         public void Register(IBridgeRegistry bridge) => bridge.Register("exec-sql", ExecSqlAsync);
 
@@ -59,7 +69,19 @@ namespace BifrostQL.UI.NativeBridge
             }
 
             var factory = DbConnFactoryResolver.Create(active.ConnectionString, active.Provider);
-            var result = await RawSqlExecutor.ExecuteAsync(factory, sql!, sqlParams, timeout, maxRows, ct);
+            var started = Stopwatch.GetTimestamp();
+            RawSqlResult result;
+            try
+            {
+                result = await RawSqlExecutor.ExecuteAsync(factory, sql!, sqlParams, timeout, maxRows, ct);
+            }
+            catch (Exception) when (_workload is { IsRecording: true })
+            {
+                _workload.Report(new DbaWorkloadEvent("console", sql!, Stopwatch.GetElapsedTime(started), null, WorkloadReport.Failed));
+                throw;
+            }
+            if (_workload is { IsRecording: true })
+                _workload.Report(new DbaWorkloadEvent("console", sql!, Stopwatch.GetElapsedTime(started), WorkloadReport.Rows(result)));
 
             return new
             {

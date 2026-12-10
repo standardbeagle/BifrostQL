@@ -11,6 +11,34 @@ namespace BifrostQL.Sqlite;
 /// </summary>
 public sealed class SqliteDialect : StandardConcatDialectBase
 {
+    /// <inheritdoc />
+    /// <remarks>SQLite: columns declared <c>date</c>, <c>datetime</c> or <c>timestamp</c>, which hold
+    /// ISO-8601 text (the form Microsoft.Data.Sqlite writes).</remarks>
+    public override bool SupportsDateGrain(string dataType)
+        => Core.Utils.StringNormalizer.NormalizeType(dataType) is "date" or "datetime" or "timestamp";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <c>strftime</c> over the stored text, as <c>yyyy-MM-dd HH:mm:ss</c>. A quarter is the
+    /// month rounded down to 1, 4, 7 or 10; a week steps back six days and on to the next
+    /// Monday (<c>weekday 1</c>), which lands on the Monday on or before the value.
+    /// </remarks>
+    public override string? DateBucket(string columnSql, string dataType, DateGrain grain)
+    {
+        if (!SupportsDateGrain(dataType))
+            return null;
+        return grain switch
+        {
+            DateGrain.Year => $"strftime('%Y-01-01 00:00:00', {columnSql})",
+            DateGrain.Quarter => $"printf('%s-%02d-01 00:00:00', strftime('%Y', {columnSql}), ((CAST(strftime('%m', {columnSql}) AS INTEGER) - 1) / 3) * 3 + 1)",
+            DateGrain.Month => $"strftime('%Y-%m-01 00:00:00', {columnSql})",
+            DateGrain.Week => $"strftime('%Y-%m-%d 00:00:00', {columnSql}, '-6 days', 'weekday 1')",
+            DateGrain.Day => $"strftime('%Y-%m-%d 00:00:00', {columnSql})",
+            DateGrain.Hour => $"strftime('%Y-%m-%d %H:00:00', {columnSql})",
+            _ => throw new ArgumentOutOfRangeException(nameof(grain), grain, null),
+        };
+    }
+
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.Sqlite);
 
     /// <inheritdoc />

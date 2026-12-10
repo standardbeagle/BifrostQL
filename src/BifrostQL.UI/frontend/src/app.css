@@ -112,6 +112,58 @@
 
   --bifrost-gradient: linear-gradient(135deg, var(--bifrost-gradient-start) 0%, var(--bifrost-gradient-end) 100%);
 
+  /* Chart palettes (charts/palette.ts), drawn on --void-surface (#1e293b).
+     Categorical: eight hues in a fixed order, never cycled; every one is
+     3:1 on the chart surface, and adjacent slots stay apart for
+     protanopia, deuteranopia and tritanopia (CVD Delta E >= 10). A ninth
+     series takes --chart-other. Sequential: one hue, from near the surface
+     to the most contrast. Diverging: a red arm below the midpoint and a blue arm above it, so a
+     loss reads red and a gain blue wherever a chart or pivot uses them. */
+  --chart-cat-1: #338ced;
+  --chart-cat-2: #e76624;
+  --chart-cat-3: #00a888;
+  --chart-cat-4: #d28e05;
+  --chart-cat-5: #e24d8b;
+  --chart-cat-6: #0aac23;
+  --chart-cat-7: #9887ef;
+  --chart-cat-8: #eb6263;
+  --chart-other: #94a3b8;
+  --chart-seq-1: #1757ac;
+  --chart-seq-2: #2370cd;
+  --chart-seq-3: #338ced;
+  --chart-seq-4: #6aabf1;
+  --chart-seq-5: #9dc8f7;
+  --chart-div-neg-3: #f5a5a5;
+  --chart-div-neg-2: #eb6263;
+  --chart-div-neg-1: #a33a3b;
+  --chart-div-mid: #475569;
+  --chart-div-pos-1: #1f5aa3;
+  --chart-div-pos-2: #519ced;
+  --chart-div-pos-3: #9dc8f7;
+  /* Text drawn on a chart colour (a treemap label, a matrix cell): black
+     or white, whichever is 4.5:1 or more on that colour (palette.test.ts). */
+  --chart-cat-1-ink: #000000;
+  --chart-cat-2-ink: #000000;
+  --chart-cat-3-ink: #000000;
+  --chart-cat-4-ink: #000000;
+  --chart-cat-5-ink: #000000;
+  --chart-cat-6-ink: #000000;
+  --chart-cat-7-ink: #000000;
+  --chart-cat-8-ink: #000000;
+  --chart-other-ink: #000000;
+  --chart-seq-1-ink: #ffffff;
+  --chart-seq-2-ink: #ffffff;
+  --chart-seq-3-ink: #000000;
+  --chart-seq-4-ink: #000000;
+  --chart-seq-5-ink: #000000;
+  --chart-div-neg-3-ink: #000000;
+  --chart-div-neg-2-ink: #000000;
+  --chart-div-neg-1-ink: #ffffff;
+  --chart-div-mid-ink: #ffffff;
+  --chart-div-pos-1-ink: #ffffff;
+  --chart-div-pos-2-ink: #000000;
+  --chart-div-pos-3-ink: #000000;
+
   --radius: 0.5rem;
 }
 
@@ -175,6 +227,53 @@
   --bifrost-gradient-end: #8b5cf6;
   --bifrost-accent-pink: #ec4899;
   --bifrost-accent-amber: #f59e0b;
+
+  /* Chart palettes on white: the same hues stepped darker where the dark
+     theme's step was under 3:1 on white (orange, aqua, yellow, magenta, red). */
+  --chart-cat-1: #257de0;
+  --chart-cat-2: #d9601c;
+  --chart-cat-3: #00987a;
+  --chart-cat-4: #b07800;
+  --chart-cat-5: #d4477f;
+  --chart-cat-6: #008a17;
+  --chart-cat-7: #6a4ce2;
+  --chart-cat-8: #e03b3c;
+  --chart-other: #64748b;
+  --chart-seq-1: #b6d5f8;
+  --chart-seq-2: #84b9f3;
+  --chart-seq-3: #338ced;
+  --chart-seq-4: #1b64be;
+  --chart-seq-5: #0e3d7e;
+  --chart-div-neg-3: #a51f20;
+  --chart-div-neg-2: #eb6263;
+  --chart-div-neg-1: #f7c0c0;
+  --chart-div-mid: #e2e8f0;
+  --chart-div-pos-1: #b6d5f8;
+  --chart-div-pos-2: #519ced;
+  --chart-div-pos-3: #0f4a96;
+  /* Text drawn on a chart colour (a treemap label, a matrix cell): black
+     or white, whichever is 4.5:1 or more on that colour (palette.test.ts). */
+  --chart-cat-1-ink: #000000;
+  --chart-cat-2-ink: #000000;
+  --chart-cat-3-ink: #000000;
+  --chart-cat-4-ink: #000000;
+  --chart-cat-5-ink: #000000;
+  --chart-cat-6-ink: #000000;
+  --chart-cat-7-ink: #ffffff;
+  --chart-cat-8-ink: #000000;
+  --chart-other-ink: #ffffff;
+  --chart-seq-1-ink: #000000;
+  --chart-seq-2-ink: #000000;
+  --chart-seq-3-ink: #000000;
+  --chart-seq-4-ink: #ffffff;
+  --chart-seq-5-ink: #ffffff;
+  --chart-div-neg-3-ink: #ffffff;
+  --chart-div-neg-2-ink: #000000;
+  --chart-div-neg-1-ink: #000000;
+  --chart-div-mid-ink: #000000;
+  --chart-div-pos-1-ink: #000000;
+  --chart-div-pos-2-ink: #000000;
+  --chart-div-pos-3-ink: #ffffff;
 }
 
 /* Paper is white. Print drops background colours, so the dark palette's light
@@ -310,6 +409,14 @@
   .bifrost-report__page-footer { display: flex; justify-content: space-between; gap: .75rem; padding-top: .75rem; }
   .bifrost-chart-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
   .bifrost-chart-preview { height: 320px; min-width: 18rem; background: var(--ui-card); border: 1px solid var(--ui-border); border-radius: var(--radius); padding: .5rem; }
+  /* The numbers a chart draws, under it: what a screen reader reads, and the keyboard route to a category's rows. */
+  .bifrost-chart-table { margin-top: .75rem; border-collapse: collapse; min-width: 18rem; background: var(--ui-card); color: var(--text-primary); }
+  .bifrost-chart-table caption { text-align: left; padding: 0 0 .25rem; font-weight: 600; color: var(--text-bright); }
+  .bifrost-chart-table th, .bifrost-chart-table td { padding: .3rem .6rem; text-align: left; border-bottom: 1px solid var(--ui-border); }
+  .bifrost-chart-table thead th { color: var(--text-secondary); font-weight: 600; }
+  .bifrost-chart-table .bifrost-chart-table__number { text-align: right; font-variant-numeric: tabular-nums; }
+  .bifrost-chart-placeholder { padding: 1rem; border: 1px dashed var(--ui-border); border-radius: var(--radius); color: var(--text-secondary); }
+  .bifrost-chart-placeholder--fill { flex: 1; margin: 0; }
   .bifrost-pivot-pane { padding: 1rem; overflow: auto; color: var(--text-primary); }
   /* Rows of controls: every row is a wrapping flex row with a gap, controls
      sit on one baseline at the foot of their labels (a labelled select beside
@@ -411,7 +518,7 @@
   .bifrost-pane-slot[hidden] { display: none; }
 
   /* The editor's skip link (WCAG 2.4.1): the page's first Tab stop, visible
-     only while focused, ahead of the header's profile, transport and nine pane
+     only while focused, ahead of the header's profile, transport and eleven pane
      buttons. */
   .bifrost-skip-link {
     position: absolute;
@@ -448,7 +555,7 @@
   }
 
   /* BifrostQL header when connected */
-  /* Wraps rather than clipping: brand, profile, transport, nine pane buttons and
+  /* Wraps rather than clipping: brand, profile, transport, eleven pane buttons and
      About/Disconnect are wider than a 1280px window. min-height (not height) lets
      a wrapped header grow instead of overlapping the editor below it. */
   /* Two rows: .bifrost-header__bar (brand, connection, profile, transport,
@@ -478,7 +585,7 @@
     gap: 0.25rem;
     padding: 0 0.75rem 0.375rem;
   }
-  /* A phone or a 200%-zoomed window: the nine pane buttons are one row that
+  /* A phone or a 200%-zoomed window: the eleven pane buttons are one row that
      scrolls sideways (focus scrolls a button into view) instead of two or
      three wrapped rows above the grid (R2-24: at 375 px the header, pane tabs
      and toolbars took 415 of 667 px). */

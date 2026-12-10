@@ -23,6 +23,15 @@ export function saveTextFileNative(
   return sendBridgeRequest<SaveFileResult>('save-file', { content, suggestedName, title }, { timeoutMs: 120_000 });
 }
 
+/** A binary file (a PNG) through the same save dialog: the bytes travel as base64 and are written decoded. */
+export function saveBinaryFileNative(
+  suggestedName: string,
+  base64: string,
+  title = 'Save file',
+): Promise<SaveFileResult> {
+  return sendBridgeRequest<SaveFileResult>('save-file', { content: base64, encoding: 'base64', suggestedName, title }, { timeoutMs: 120_000 });
+}
+
 export interface TableDdlResult {
   table: string;
   ddl: string;

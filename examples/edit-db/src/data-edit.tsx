@@ -4,7 +4,7 @@ import { useForm, useStore, AnyFieldApi, ReactFormExtendedApi } from "@tanstack/
 import { useSchema } from "./hooks/useSchema";
 import { useParams, useNavigate } from "./hooks/usePath";
 import { SchemaContextValue, Table, Column, Join } from "./types/schema";
-import { TableRefValue, useTableRef, useTableRefValue } from "./hooks/useTableRef";
+import { TableRefValue, storedRefText, useTableRef, useTableRefValue } from "./hooks/useTableRef";
 import { useCompositeTableRef } from "./hooks/useCompositeTableRef";
 import { useFetcher } from "./common/fetcher";
 import { useEditorQueryKey } from './lib/query-keys';
@@ -16,6 +16,7 @@ import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
 import { dbSuppliesInsertValue, isFieldRequired, offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
 import { matchesLabel } from "./lib/label-match";
+import { unmatchedKeyText } from "./lib/row-label";
 import { usableEnumLabels } from "./lib/format-value";
 import { useExactNumberField } from "./hooks/useExactNumberField";
 import {
@@ -1121,12 +1122,13 @@ function ParentField({ column, join, form, schema, isRequired }: ParentFieldProp
     // The currently selected parent must always have a matching item so the
     // closed Select can display it — even when it's outside the fetched window
     // (lookup above) or filtered out by the search term. Until the lookup
-    // resolves (or if the FK dangles), fall back to showing the raw key.
+    // resolves, the raw key; when it finds no row (the FK dangles), the key
+    // marked as matching nothing (T-07).
     const selectedRow: TableRefValue | null = currentValue == null || currentValue === ''
         ? null
         : parentData.data.find((r: TableRefValue) => String(r.key) === String(currentValue))
             ?? lookup.value
-            ?? { key: String(currentValue), label: String(currentValue) };
+            ?? { key: String(currentValue), label: storedRefText(currentValue, lookup, schema.findTable(join.destinationTable)?.label ?? join.destinationTable) };
 
     return (
         <form.Field
@@ -1253,6 +1255,16 @@ function CompositeParentField({ column, join, form, schema, isRequired }: Compos
                     loadError={parents.error}
                     composite={{ cols: sourceCols.length }}
                 >
+                    {/* The stored key with no row among the options (still loading,
+                        or an orphan, T-07) keeps an item, so the closed Select
+                        shows the key, marked when no row has it, never blank. */}
+                    {currentRoute !== '' && !filteredRows.some((row) => row.route === currentRoute) && (
+                        <SelectItem value={currentRoute}>
+                            {parents.unmatched
+                                ? unmatchedKeyText(destCols.map((c) => String(currentValues[c])).join(' · '), schema.findTable(join.destinationTable)?.label ?? join.destinationTable)
+                                : destCols.map((c) => String(currentValues[c])).join(' · ')}
+                        </SelectItem>
+                    )}
                     {filteredRows.map((row) => (
                         <SelectItem key={row.route} value={row.route}>
                             {row.label}

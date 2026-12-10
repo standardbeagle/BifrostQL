@@ -1,4 +1,6 @@
-import { columnLabel, humanizeTableName } from '@bifrostql/react';
+import { columnLabel, formatCellForDisplay, humanizeTableName } from '@bifrostql/react';
+import { fetchForeignLabels as fetchEditorForeignLabels, unmatchedKeyText, type ForeignLabelMap, type GraphQLFetcher } from '@standardbeagle/edit-db';
+import { tableFilterTypeName } from './visual-filter';
 
 /**
  * The schema the secondary panes (reports, charts, pivot) read, with the
@@ -9,45 +11,79 @@ import { columnLabel, humanizeTableName } from '@bifrostql/react';
  * `@bifrostql/react`'s columnLabel (a column's `label` metadata, else its
  * humanized name), the same function edit-db's grid headers use.
  */
-export const PANE_SCHEMA_QUERY = 'query PaneSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys columns { dbName graphQlName dbType scale isPrimaryKey isUnique metadata { key value } } singleJoins { fieldName sourceColumnNames destinationTable } } }';
+export const PANE_SCHEMA_QUERY = 'query PaneSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys columns { dbName graphQlName paramType dbType scale isPrimaryKey isUnique supportsDateGrain metadata { key value } } singleJoins { fieldName sourceColumnNames destinationTable destinationColumnNames } } }';
 
-interface WireColumn { dbName?: string; graphQlName: string; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean | null; isUnique?: boolean | null; metadata?: ReadonlyArray<{ key: string; value: string }> | null }
-interface WireJoin { fieldName: string; sourceColumnNames: string[]; destinationTable: string }
+interface WireColumn { dbName?: string; graphQlName: string; paramType?: string | null; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean | null; isUnique?: boolean | null; supportsDateGrain?: boolean | null; metadata?: ReadonlyArray<{ key: string; value: string }> | null }
+interface WireJoin { fieldName: string; sourceColumnNames: string[]; destinationTable: string; destinationColumnNames?: string[] | null }
 interface WireTable { schema?: string; dbName?: string; graphQlName: string; labelColumn?: string | null; primaryKeys?: string[] | null; columns: WireColumn[]; singleJoins?: WireJoin[] | null }
 
-export interface PaneColumn { dbName: string; graphQlName: string; label: string; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean; isUnique?: boolean }
+export interface PaneColumn { dbName: string; graphQlName: string; label: string; /** The GraphQL scalar its filter takes (`Int`, `String`, `DateTime`, ...). */ paramType?: string | null; dbType?: string | null; scale?: number | null; isPrimaryKey?: boolean; isUnique?: boolean; /** The server can bucket it by a date grain (`<table>Aggregate(groupByGrain:)`). */ supportsDateGrain?: boolean }
 /**
  * How a foreign-key column shows its linked row: select `field { labelColumn }`
- * and print that. Only for a single-column key whose target has a label of its
- * own; a composite key or a target labelled by its key keeps the raw value.
+ * and print that. Only for a single-column key; a composite key keeps the raw
+ * value. A target labelled by its key links through that key (`labelColumn`
+ * is the key), so the key prints as itself and one no row has reads as matching nothing.
  */
-export interface PaneForeignLabel { field: string; labelColumn: string }
-export interface PaneTable { schema: string; dbName: string; graphQlName: string; label: string; columns: PaneColumn[]; foreignLabels: Record<string, PaneForeignLabel> }
+export interface PaneForeignLabel {
+  field: string;
+  labelColumn: string;
+  /**
+   * The linked table and the column the key points at, for surfaces that hold
+   * only the key (a pivot row key, a chart category): they look the labels up
+   * by key through fetchForeignLabels. Absent when the schema did not say.
+   */
+  lookup?: { table: string; keyColumn: string; tableLabel?: string };
+}
+/**
+ * A many-to-one link (`orders.customer` → customers), as `_dbSchema`'s
+ * singleJoins names it: `field` is the table filter's field for filtering
+ * through the link (`{ customer: { region: { _eq: "West" } } }`).
+ */
+export interface PaneLink { field: string; table: string }
+export interface PaneTable { schema: string; dbName: string; graphQlName: string; label: string; columns: PaneColumn[]; foreignLabels: Record<string, PaneForeignLabel>; /** Its many-to-one links, for filtering through them. */ links?: PaneLink[] }
 
 export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
   const byName = new Map(wire.map((table) => [table.graphQlName, table]));
+  // One table name in two schemas (dbo.orders, sales.orders) humanizes to the
+  // same "Orders": every pane's table picker then offered two identical
+  // options. A shared label carries its schema: "Orders (sales)".
+  const baseLabel = (table: WireTable) => humanizeTableName(table.dbName ?? table.graphQlName);
+  const uses = new Map<string, number>();
+  for (const table of wire) uses.set(baseLabel(table), (uses.get(baseLabel(table)) ?? 0) + 1);
+  const labelOf = (table: WireTable) => {
+    const label = baseLabel(table);
+    return (uses.get(label) ?? 0) > 1 && table.schema ? `${label} (${table.schema})` : label;
+  };
   return wire.map((table) => {
     const foreignLabels: Record<string, PaneForeignLabel> = {};
     for (const join of table.singleJoins ?? []) {
       if (join.sourceColumnNames.length !== 1) continue; // composite: no single label column to show
       const target = byName.get(join.destinationTable);
-      const labelColumn = target?.labelColumn;
-      if (!target || !labelColumn || (target.primaryKeys ?? []).includes(labelColumn)) continue;
-      if (!target.columns.some((column) => column.graphQlName === labelColumn)) continue;
+      if (!target) continue;
+      const hasColumn = (name: string | null | undefined) => !!name && target.columns.some((item) => item.graphQlName === name);
       const [source] = join.sourceColumnNames; // the one column of a single-column FK (checked above)
       const column = table.columns.find((item) => item.graphQlName === source || item.dbName === source);
-      if (column && !foreignLabels[column.graphQlName]) foreignLabels[column.graphQlName] = { field: join.fieldName, labelColumn };
+      const [keyColumn] = join.destinationColumnNames ?? []; // the paired target column of that one-column FK
+      const ownLabel = target.labelColumn && !(target.primaryKeys ?? []).includes(target.labelColumn) && hasColumn(target.labelColumn) ? target.labelColumn : undefined;
+      // A target labelled by its key prints the key, as the grid does, but is
+      // still linked: a key no row has then reads marked (T-07), not bare.
+      const linkedKey = keyColumn && hasColumn(keyColumn) ? keyColumn : undefined;
+      const labelColumn = ownLabel ?? linkedKey;
+      if (!labelColumn) continue;
+      const lookup = linkedKey ? { table: target.graphQlName, keyColumn: linkedKey, tableLabel: labelOf(target) } : undefined;
+      if (column && !foreignLabels[column.graphQlName]) foreignLabels[column.graphQlName] = { field: join.fieldName, labelColumn, ...(lookup ? { lookup } : {}) };
     }
     return {
       schema: table.schema ?? '',
       dbName: table.dbName ?? table.graphQlName,
       graphQlName: table.graphQlName,
-      label: humanizeTableName(table.dbName ?? table.graphQlName),
+      label: labelOf(table),
       columns: table.columns.map((column) => {
         const dbName = column.dbName ?? column.graphQlName;
-        return { dbName, graphQlName: column.graphQlName, label: columnLabel({ dbName, metadata: column.metadata }), dbType: column.dbType, scale: column.scale, isPrimaryKey: column.isPrimaryKey === true, isUnique: column.isUnique === true };
+        return { dbName, graphQlName: column.graphQlName, ...(column.paramType ? { paramType: column.paramType } : {}), label: columnLabel({ dbName, metadata: column.metadata }), dbType: column.dbType, scale: column.scale, isPrimaryKey: column.isPrimaryKey === true, isUnique: column.isUnique === true, supportsDateGrain: column.supportsDateGrain === true };
       }),
       foreignLabels,
+      links: (table.singleJoins ?? []).filter((join) => byName.has(join.destinationTable) && GRAPHQL_NAME.test(join.fieldName)).map((join) => ({ field: join.fieldName, table: join.destinationTable })),
     };
   });
 }
@@ -55,4 +91,97 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
 /** A column's label in `table`, or the humanized name when the table does not know it. */
 export function paneColumnLabel(table: Pick<PaneTable, 'columns'> | undefined, column: string): string {
   return table?.columns.find((item) => item.graphQlName === column)?.label ?? columnLabel({ dbName: column });
+}
+
+const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
+type ForeignLabels = Readonly<Record<string, PaneForeignLabel>>;
+
+/**
+ * The linked-row label selections (`field { labelColumn }`) for the shown
+ * columns that are foreign keys with a label: one per link, schema-derived
+ * names only, re-checked before they enter query text.
+ */
+export function foreignLinkSelections(columns: readonly string[], foreign: ForeignLabels | undefined): PaneForeignLabel[] {
+  const seen = new Set<string>();
+  return columns.flatMap((column) => {
+    const link = foreign?.[column];
+    if (!link || seen.has(link.field) || !GRAPHQL_NAME.test(link.field) || !GRAPHQL_NAME.test(link.labelColumn)) return [];
+    seen.add(link.field);
+    return [link];
+  });
+}
+
+/** The GraphQL selection text for {@link foreignLinkSelections}' links. */
+export function foreignLinkFields(links: readonly PaneForeignLabel[]): string[] {
+  return links.map((link) => `${link.field} { ${link.labelColumn} }`);
+}
+
+/**
+ * What a pane cell prints for a row read with its link selections: a foreign
+ * key's linked-row label when the row carries one, else the value through the
+ * shared cell formatter (a missing linked row keeps its key, never blank).
+ */
+export function paneCellText(row: Record<string, unknown>, column: string, foreign?: ForeignLabels): string {
+  return formatCellForDisplay(paneCellValue(row, column, foreign));
+}
+
+/**
+ * {@link paneCellText}'s value before formatting, for an export: the linked
+ * row's label, else the cell's own value. A key whose link came back empty
+ * names no row (an orphan, T-07): it reads as the key marked as matching
+ * nothing (edit-db's unmatchedKeyText), never as a bare key.
+ */
+export function paneCellValue(row: Record<string, unknown>, column: string, foreign?: ForeignLabels): unknown {
+  const link = foreign?.[column];
+  const linkedRow = link ? row[link.field] as Record<string, unknown> | null | undefined : undefined;
+  const value = row[column];
+  if (link && linkedRow === null && value !== null && value !== undefined && value !== '') {
+    return unmatchedKeyText(value, link.lookup?.tableLabel ?? humanizeTableName(link.lookup?.table ?? link.field));
+  }
+  const linked = link ? linkedRow?.[link.labelColumn] : undefined;
+  return linked === null || linked === undefined || linked === '' ? value : linked;
+}
+
+/** {@link ForeignLabelMap}s per column GraphQL name. */
+export type ForeignLabelMaps = Readonly<Record<string, ForeignLabelMap>>;
+
+/**
+ * The labels of the rows `link` points at for `keys`: edit-db's
+ * fetchForeignLabels (the grouped grid's lookup), over the pane schema's link.
+ * For surfaces that hold only the key: pivot row keys and column headers,
+ * chart categories and sankey nodes. Two keys with one label each get their
+ * key appended; a key without a label is left out (the caller shows the key).
+ */
+export async function fetchForeignLabels(fetcher: GraphQLFetcher, link: PaneForeignLabel, keys: readonly unknown[], signal?: AbortSignal): Promise<Map<string, string>> {
+  const lookup = link.lookup;
+  if (!lookup || !GRAPHQL_NAME.test(lookup.table)) return new Map();
+  return fetchEditorForeignLabels(fetcher, { field: lookup.table, filterType: tableFilterTypeName(lookup.table), keyColumn: lookup.keyColumn, labelColumn: link.labelColumn, tableLabel: lookup.tableLabel }, keys, signal);
+}
+
+/**
+ * {@link fetchForeignLabels} for each of `columns` of `table` that is a
+ * foreign key with a label, over the keys `values` gives for it. A lookup that
+ * fails (the linked table hidden from this user, the server down) leaves that
+ * column's keys showing: labels are presentation, never a reason to fail the
+ * surface. An abort still rejects.
+ */
+export async function resolveForeignLabels(fetcher: GraphQLFetcher, table: Pick<PaneTable, 'foreignLabels'> | undefined, columns: readonly string[], values: (column: string) => readonly unknown[], signal?: AbortSignal): Promise<ForeignLabelMaps> {
+  const maps: Record<string, ForeignLabelMap> = {};
+  await Promise.all([...new Set(columns)].map(async (column) => {
+    const link = table?.foreignLabels[column];
+    if (!link?.lookup) return;
+    try { maps[column] = await fetchForeignLabels(fetcher, link, values(column), signal); }
+    catch (reason) { if (signal?.aborted) throw reason; }
+  }));
+  return maps;
+}
+
+/** The label `maps` holds for `value` in `column`, or undefined (show the value). */
+export function foreignLabelOf(maps: ForeignLabelMaps | undefined, column: string, value: unknown): string | undefined {
+  return value === null || value === undefined ? undefined : maps?.[column]?.get(String(value));
+}
+
+/** The tooltip that keeps a labelled key reachable: `#7`. Undefined for an unlabelled value. */
+export function foreignKeyTitle(maps: ForeignLabelMaps | undefined, column: string, value: unknown): string | undefined {
+  return foreignLabelOf(maps, column, value) === undefined ? undefined : `#${String(value)}`;
 }

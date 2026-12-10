@@ -21,6 +21,41 @@ public sealed class SqlServerDialect : SqlDialectBase
         => SelectFromTableFunction(schema, functionName, parameterReferences);
 
     /// <inheritdoc />
+    /// <remarks>SQL Server: <c>date</c>, <c>datetime</c>, <c>datetime2</c>, <c>smalldatetime</c> and
+    /// <c>datetimeoffset</c>. Not <c>timestamp</c>, which is SQL Server's rowversion.</remarks>
+    public override bool SupportsDateGrain(string dataType)
+        => StringNormalizer.NormalizeType(dataType) is "date" or "datetime" or "datetime2" or "smalldatetime" or "datetimeoffset";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The portable <c>DATEADD(g, DATEDIFF(g, base, x), base)</c> form, which every supported
+    /// version runs (<c>DATETRUNC</c> needs SQL Server 2022). <c>DATEDIFF</c> counts period
+    /// boundaries, so it truncates on both sides of the base. A week counts days from
+    /// 0001-01-01, a Monday, so it starts on the ISO Monday whatever <c>DATEFIRST</c> says.
+    /// The value is read as <c>datetime2</c>; a <c>datetimeoffset</c> is first moved to UTC.
+    /// </remarks>
+    public override string? DateBucket(string columnSql, string dataType, DateGrain grain)
+    {
+        if (!SupportsDateGrain(dataType))
+            return null;
+        var value = StringNormalizer.NormalizeType(dataType) == "datetimeoffset"
+            ? $"CAST(SWITCHOFFSET({columnSql}, '+00:00') AS datetime2)"
+            : $"CAST({columnSql} AS datetime2)";
+        const string Base = "CAST('1900-01-01' AS datetime2)";
+        const string MondayBase = "CAST('0001-01-01' AS datetime2)";
+        return grain switch
+        {
+            DateGrain.Year => $"DATEADD(year, DATEDIFF(year, {Base}, {value}), {Base})",
+            DateGrain.Quarter => $"DATEADD(quarter, DATEDIFF(quarter, {Base}, {value}), {Base})",
+            DateGrain.Month => $"DATEADD(month, DATEDIFF(month, {Base}, {value}), {Base})",
+            DateGrain.Week => $"DATEADD(day, DATEDIFF(day, {MondayBase}, {value}) / 7 * 7, {MondayBase})",
+            DateGrain.Day => $"DATEADD(day, DATEDIFF(day, {Base}, {value}), {Base})",
+            DateGrain.Hour => $"DATEADD(hour, DATEDIFF(hour, {Base}, {value}), {Base})",
+            _ => throw new ArgumentOutOfRangeException(nameof(grain), grain, null),
+        };
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// SQL Server has no read-only transaction, and T-SQL needs no separator between
     /// statements, so after the lexical check the text is parsed with ScriptDom and must

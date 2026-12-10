@@ -284,6 +284,11 @@ public static class SchemaReadVisibility
         {
             if (blindIndexTargets.Contains(column.DbName))
                 continue;
+            // A `visibility: hidden` column is not a field of the GraphQL type and _dbSchema omits
+            // it for every caller, admins included; every other front door reads the same
+            // projection, so it is withheld here too, for every caller.
+            if (column.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                continue;
             bool allowed;
             try
             {

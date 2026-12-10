@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectContentKind, isBinaryDbType, isJsonDbType, isLongTextDbType } from './content-detect';
+import { binaryByteLength, detectContentKind, isBinaryDbType, isJsonDbType, isLongTextDbType } from './content-detect';
 
 describe('isJsonDbType', () => {
     it('recognizes native JSON dbTypes case-insensitively', () => {
@@ -52,4 +52,11 @@ describe('dbType argument stripping', () => {
         expect(isLongTextDbType('text')).toBe(true);
         expect(isBinaryDbType('varchar(10)')).toBe(false);
     });
+});
+
+describe('binaryByteLength', () => {
+    it.each([['', 0], ['AA==', 1], ['AAA=', 2], ['AAAA', 3], ['/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDA==', 43]] as const)(
+        '%s decodes to %i bytes', (base64, bytes) => {
+            expect(binaryByteLength(base64)).toBe(bytes);
+        });
 });

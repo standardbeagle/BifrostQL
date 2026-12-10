@@ -102,6 +102,22 @@ namespace BifrostQL.Core.Modules.Chat
         string ToolName, IReadOnlyList<ChatToolMediaReference> Items) : ChatCompletionEvent;
 
     /// <summary>
+    /// A live view a tool result carried (<see cref="ChatToolResult.View"/>), emitted once per
+    /// view-bearing result immediately after its <see cref="ChatToolPhase.Result"/> activity (and
+    /// after any <see cref="ChatToolMediaActivity"/>), so transports can relay it to clients (the
+    /// chat middleware maps it to an SSE <c>view</c> event). Display material for the CLIENT,
+    /// which fetches the view's rows itself; never part of the model conversation.
+    /// </summary>
+    public sealed record ChatToolViewActivity(string ToolName, ChatViewSpec View) : ChatCompletionEvent;
+
+    /// <summary>
+    /// A pin proposal a tool result carried (<see cref="ChatToolResult.PinProposal"/>), emitted
+    /// after the result's view position (SSE <c>pin-proposal</c>). Nothing was saved: the client
+    /// asks the user, and the user's click saves the pin.
+    /// </summary>
+    public sealed record ChatToolPinProposalActivity(string ToolName, ChatViewPinProposal Proposal) : ChatCompletionEvent;
+
+    /// <summary>
     /// A plan tool parked a write proposal awaiting the user's confirmation, emitted
     /// after the tool's <see cref="ChatToolPhase.Call"/> activity and BEFORE the loop
     /// parks on the decision — transports relay it (the chat middleware maps it to an

@@ -41,6 +41,16 @@ namespace BifrostQL.Server.Prometheus
             CancellationToken cancellationToken = default,
             int? maxCardinalityOverride = null)
         {
+            // The scrape identity's own model (its profile's, when the service identity carries
+            // one): the metric's table is re-resolved there, so the read runs under that profile's
+            // metadata, and a table the profile hides is refused like a missing one.
+            var model = await _reads.GetModelAsync(endpoint, userContext);
+            if (!model.TryGetTableFromDbName(table.TableSchema, table.DbName, out var live))
+                throw BifrostErrorSink.LookupMiss(
+                    "The metric's table is not part of the scrape identity's model.",
+                    $"Prometheus metric '{config.MetricName}' table miss on endpoint '{endpoint}'.",
+                    nameof(PrometheusSeriesCollector));
+            table = live;
             var plan = PrometheusMetricPlanner.Plan(config, table, endpoint, userContext);
 
             // Cardinality bound (maximum returned groups). The effective bound is the
@@ -52,7 +62,6 @@ namespace BifrostQL.Server.Prometheus
             // check below never saw more than 100 groups and a 400-group metric emitted 100
             // series as if complete.
             var bound = maxCardinalityOverride ?? config.MaxCardinality;
-            var model = await _reads.GetModelAsync(endpoint);
             var window = RowProbeWindow.For(model, bound ?? -1);
             plan.Intent.Query.Limit = window.Fetch;
 

@@ -39,7 +39,7 @@ import { dbSuppliesInsertValue, isFieldRequired } from '../lib/mutation-payload'
 import { isDateColumn, toDateInputValue } from '../lib/date-input';
 import { isExactScalar, isIntegerScalar } from '../lib/scalar-types';
 import { fkDestinationColumnFor, isComposite, isFkMember } from '../lib/fk';
-import { useTableRef, useTableRefValue, type TableRefValue } from '../hooks/useTableRef';
+import { storedRefText, useTableRef, useTableRefValue, type TableRefValue } from '../hooks/useTableRef';
 import { useExactNumberField } from '../hooks/useExactNumberField';
 import {
   visibleFields,
@@ -701,7 +701,7 @@ function renderControl(
  * refLabelColumn → row-label.ts) the record dialog uses and the same label
  * column the grid's FK cell shows, so `CustomerId 8` reads `Ashgrove School`.
  * The stored row's label is looked up on its own; the option list loads when
- * the reader focuses the field. A key with no row shows as itself.
+ * the reader focuses the field. A key with no row shows as itself, marked as matching nothing.
  */
 function FkSelectControl({ common, fk, schema, value, required, onChange }: {
   common: { id: string; 'aria-label': string; disabled: boolean; className: string };
@@ -721,7 +721,8 @@ function FkSelectControl({ common, fk, schema, value, required, onChange }: {
   const labelOf = (r: TableRefValue) => (r.label === null || r.label === undefined || String(r.label) === '' ? String(r.key) : String(r.label));
   const selected = empty
     ? null
-    : options.data.find((r) => String(r.key) === current) ?? lookup.value ?? { key: current, label: current };
+    // A key no row has (T-07) reads as the key marked as matching nothing.
+    : options.data.find((r) => String(r.key) === current) ?? lookup.value ?? { key: current, label: storedRefText(current, lookup, schema.findTable(table)?.label ?? table) };
   return (
     <select
       {...common}

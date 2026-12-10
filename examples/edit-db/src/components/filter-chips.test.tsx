@@ -148,6 +148,15 @@ describe('filter chips', () => {
         expect(query).toHaveBeenCalledWith(expect.stringContaining('customers'), { key: 7 }, expect.anything());
     });
 
+    // T-07: a key no customer has read as a bare key, like a label still loading.
+    it('marks an FK filter value no linked row has as matching nothing', async () => {
+        const query = vi.fn(async () => ({ values: { data: [] } }));
+        renderChips({ initial: [{ id: 'customer_id', value: { operator: '_eq', value: 17 } }] }, { query: query as GraphQLFetcher['query'] });
+        // The remove button's name carries the key and the marker.
+        expect(await screen.findByRole('button', { name: /^Remove filter: Customer is 17\b.*\(no matching Customers row\)$/ })).toBeInTheDocument();
+        expect(within(list()).getByRole('listitem').querySelector('[data-unmatched-key]')).not.toBeNull();
+    });
+
     it('removes one filter, moves focus to the next chip, and announces the new row count', async () => {
         renderChips({
             initial: [

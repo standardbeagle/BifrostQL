@@ -1,5 +1,7 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using GraphQL;
 using Microsoft.AspNetCore.Http;
@@ -89,23 +91,30 @@ namespace BifrostQL.Server
         /// </summary>
         private sealed class GateKey
         {
-            public GateKey(AppIdentity? identity, bool refused = false)
+            public GateKey(AppIdentity? identity, bool refused = false, BifrostProfile? profile = null)
             {
                 Identity = identity;
                 Refused = refused;
+                Profile = profile;
             }
 
             public AppIdentity? Identity { get; }
             public bool Refused { get; }
 
+            /// <summary>
+            /// The profile the supplied context carried: the gate answers from that profile's model,
+            /// as the intent executors do, so a profile's policy binds the gate too.
+            /// </summary>
+            public BifrostProfile? Profile { get; }
+
             public static GateKey Of(IDictionary<string, object?> userContext)
                 => userContext.Count == 0
                     ? new GateKey(null, refused: true)
-                    : new GateKey(PolicyIdentity.FromUserContext(userContext));
+                    : new GateKey(PolicyIdentity.FromUserContext(userContext), profile: BifrostProfile.FromUserContext(userContext));
 
             public bool SameAs(GateKey other)
             {
-                if (Refused != other.Refused)
+                if (Refused != other.Refused || !ReferenceEquals(Profile, other.Profile))
                     return false;
                 if (Identity is null || other.Identity is null)
                     return Identity is null && other.Identity is null;
@@ -159,17 +168,23 @@ namespace BifrostQL.Server
             if (key.Refused)
                 return PolicyGate.Refused;
             var identity = key.Identity;
+            var profile = key.Profile;
             if (identity is null)
             {
                 var (outcome, projected) = await BifrostIdentityGate.ProjectAsync(http, _scope);
                 if (outcome != BifrostIdentityOutcome.Projected)
                     return PolicyGate.Refused;
                 identity = PolicyIdentity.FromUserContext(projected);
+                profile = BifrostProfile.FromUserContext(projected);
             }
             http.RequestAborted.ThrowIfCancellationRequested();
             var inputs = await ResolveModelInputsAsync(_models, http);
-            var model = (inputs["model"] as IDbModel)
-                ?? throw new InvalidOperationException("IPolicyGate model is unavailable.");
+            // The caller's profile model (IntentEndpointResolver.ResolveModel, the intent
+            // executors' own rule): a profile's policy and hidden tables bind the gate as they
+            // bind the data path; an unservable profile refuses rather than answer from the base.
+            var model = IntentEndpointResolver.ResolveModel(inputs,
+                profile is null ? null : new Dictionary<string, object?> { [BifrostProfile.UserContextKey] = profile },
+                null, nameof(PolicyGateAccessor)).Model;
             return new PolicyGate(model, identity);
         }
 

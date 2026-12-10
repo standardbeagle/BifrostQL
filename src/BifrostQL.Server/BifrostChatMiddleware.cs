@@ -76,6 +76,23 @@ namespace BifrostQL.Server
         /// entering memory. Default: 16 MiB.
         /// </summary>
         public int MaxMediaBytes { get; set; } = 16 * 1024 * 1024;
+
+        /// <summary>
+        /// A registered profile every chat request runs under: its metadata overlay (hidden tables
+        /// and columns, read-only tables, row filters, policy) shapes the tools the model is given
+        /// and every read and write those tools run. The client cannot choose another profile on
+        /// the chat mount: <c>X-BifrostQL-Profile</c> and <c>?profile=</c> are ignored. A caller
+        /// without the profile's <c>requireRole</c> gets 403 before the request body is read.
+        /// Null (the default) runs chat under the caller's projected context, which is the
+        /// endpoint's base model unless the host's identity projection stamps a profile.
+        /// <para>A name the profile registry does not hold stops the host at <c>UseBifrostChat</c>.
+        /// When the host's <see cref="IBifrostAuthContextFactory"/> already stamps a different
+        /// profile on a caller, that caller is refused with 403 rather than switched.</para>
+        /// </summary>
+        public string? Profile { get; set; }
+
+        /// <summary>The <see cref="Profile"/> resolved at <c>UseBifrostChat</c>.</summary>
+        internal BifrostProfile? PinnedProfile { get; set; }
     }
 
     /// <summary>
@@ -219,6 +236,12 @@ namespace BifrostQL.Server
             if (outcome == BifrostIdentityOutcome.Unprojectable)
             {
                 await WriteUnacceptedIdentityAsync(context);
+                return;
+            }
+            // A server-pinned profile (BifrostChatOptions.Profile), before the body is read.
+            if (ChatProfileBinding.Stamp(_options.PinnedProfile, context.User, userContext, _logger) == ProfilePinOutcome.Refused)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "forbidden", "The caller may not use this chat.");
                 return;
             }
 
@@ -447,7 +470,7 @@ namespace BifrostQL.Server
         {
             try
             {
-                var model = await _reads.GetModelAsync(_options.GraphQlEndpoint);
+                var model = await _reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
                 var binding = ChatConnectorConfig.FromModel(model).FirstOrDefault(b =>
                     b.Config.Media && string.Equals(b.Table.GraphQlName, tableName, StringComparison.Ordinal));
                 if (binding is null
@@ -623,7 +646,7 @@ namespace BifrostQL.Server
         private async Task<ChatCompletionRequestOptions?> BuildToolRequestOptionsAsync(
             IDictionary<string, object?> userContext, object conversationId, LocalSessionStreamGuard session)
         {
-            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint);
+            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
             var toolSet = _connectors.BuildToolSet(model);
             if (toolSet.IsEmpty)
                 return null;
@@ -680,7 +703,7 @@ namespace BifrostQL.Server
             // The identity is keyed by the same model's tenant claim the plan connector bound the
             // proposal under. A multi-valued tenant claim names no single tenant, so the caller has
             // no stable identity key: the mount's identity refusal, like an unprojectable caller.
-            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint);
+            var model = await _reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
             string identityKey;
             try
             {
@@ -803,6 +826,25 @@ namespace BifrostQL.Server
                             }, cancellation);
                             break;
 
+                        case ChatToolViewActivity view:
+                            // A live view for the client: model names and filter values only,
+                            // never SQL or GraphQL text. The client fetches the rows itself
+                            // through GraphQL under this caller's identity and profile.
+                            await WriteEventAsync(context, "view", ViewEventPayload(view), cancellation);
+                            break;
+
+                        case ChatToolPinProposalActivity pin:
+                            // A proposal only: nothing was saved. The client asks the user and
+                            // saves the pin on the user's click, under the user's identity.
+                            await WriteEventAsync(context, "pin-proposal", new
+                            {
+                                toolName = pin.ToolName,
+                                viewId = pin.Proposal.ViewId,
+                                dashboard = pin.Proposal.Dashboard,
+                                title = pin.Proposal.Title,
+                            }, cancellation);
+                            break;
+
                         case ChatCompletionResult { StopReason: ChatCompletionStopReason.Refused } refusal:
                             // Refusal contract: nothing is persisted for the
                             // assistant — not even deltas already streamed.
@@ -866,6 +908,24 @@ namespace BifrostQL.Server
                     new { code = "internal-error", message = "An unexpected error occurred." });
             }
         }
+
+        /// <summary>
+        /// The SSE <c>view</c> payload, <c>{ viewId, toolName, kind, title, spec, preview? }</c> in
+        /// that order, serialized by System.Text.Json (the spec is a <c>JsonElement</c>). The
+        /// shared fixtures in <c>tests/Shared/chat-view-spec</c> pin it, and the
+        /// <c>@bifrostql/react</c> chat client parses the same fixtures.
+        /// </summary>
+        private static object ViewEventPayload(ChatToolViewActivity view) => new
+        {
+            viewId = view.View.ViewId,
+            toolName = view.ToolName,
+            kind = view.View.Kind,
+            title = view.View.Title,
+            spec = view.View.Spec,
+            preview = view.View.Preview is { } preview
+                ? new { columns = preview.Columns, rows = preview.Rows, truncated = preview.Truncated }
+                : null,
+        };
 
         private static string StopReasonToken(ChatCompletionStopReason stopReason) => stopReason switch
         {

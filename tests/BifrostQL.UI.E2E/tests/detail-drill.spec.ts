@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { runQuickstart, openTable, dataGrid, dataRows, gridSettled } from './helpers';
+import { runQuickstart, openTable, dataRows, gridSettled } from './helpers';
 
 /**
  * Nested master-detail drill: selecting a row in a table that has child tables

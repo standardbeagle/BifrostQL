@@ -18,16 +18,20 @@ namespace BifrostQL.Core.Schema
         private readonly IDbTable _table;
         private readonly ITypeMapper _typeMapper;
         private readonly EnumColumnMap? _enumColumns;
+        private readonly QueryModel.ISqlDialect? _dialect;
 
         public TableSchemaGenerator(IDbTable table) : this(table, SchemaGenerator.DefaultTypeMapper)
         {
         }
 
-        public TableSchemaGenerator(IDbTable table, ITypeMapper typeMapper, EnumColumnMap? enumColumns = null)
+        /// <param name="dialect">The model's dialect, which decides the columns <c>groupByGrain</c>
+        /// can bucket; null offers none.</param>
+        public TableSchemaGenerator(IDbTable table, ITypeMapper typeMapper, EnumColumnMap? enumColumns = null, QueryModel.ISqlDialect? dialect = null)
         {
             _table = table;
             _typeMapper = typeMapper;
             _enumColumns = enumColumns;
+            _dialect = dialect;
         }
 
         /// <summary>The table this generator emits — lets <see cref="SchemaGenerator"/> gate per-table emission (e.g. history targets).</summary>
@@ -240,15 +244,22 @@ namespace BifrostQL.Core.Schema
 
         /// <summary>
         /// Root query field for this table's GROUP BY aggregate:
-        /// <c>&lt;table&gt;Aggregate(limit, offset, filter, groupBy): [&lt;table&gt;_aggregate!]!</c>.
+        /// <c>&lt;table&gt;Aggregate(limit, offset, filter, groupBy, groupByGrain, orderBy): [&lt;table&gt;_aggregate!]!</c>.
         /// groupBy reuses the schema-derived column enum, so callers can never pass an
-        /// arbitrary column string. Returned separately from
+        /// arbitrary column string; groupByGrain names only the columns the dialect can bucket
+        /// by date, and is absent when the table has none. Returned separately from
         /// <see cref="GetTableFieldDefinition"/> so the row query shape is unchanged.
-        /// <c>limit</c>/<c>offset</c> page the GROUP window (ordered by the group keys);
-        /// they can only narrow the server's <c>max-query-rows</c> ceiling, never raise it.
+        /// <c>limit</c>/<c>offset</c> page the GROUP window (ordered by the orderBy measures,
+        /// then the group keys); they can only narrow the server's <c>max-query-rows</c>
+        /// ceiling, never raise it.
         /// </summary>
-        public string GetAggregateFieldDefinition() =>
-            $"{AggregateSurface.AggregateFieldName(_table)}(limit: Int, offset: Int, filter: {_table.TableFilterTypeName}, groupBy: [{_table.ColumnEnumTypeName}!]): [{AggregateSurface.AggregateRowTypeName(_table)}!]!";
+        public string GetAggregateFieldDefinition()
+        {
+            var grain = AggregateSurface.DateGrainColumns(_table, _dialect).Any()
+                ? $", groupByGrain: [{AggregateSurface.GrainInputTypeName(_table)}!]"
+                : "";
+            return $"{AggregateSurface.AggregateFieldName(_table)}(limit: Int, offset: Int, filter: {_table.TableFilterTypeName}, groupBy: [{_table.ColumnEnumTypeName}!]{grain}, orderBy: [{AggregateSurface.OrderInputTypeName(_table)}!]): [{AggregateSurface.AggregateRowTypeName(_table)}!]!";
+        }
 
         /// <summary>
         /// Root query field for this table's PIVOT:
@@ -291,7 +302,37 @@ namespace BifrostQL.Core.Schema
                 foreach (var (opGroup, _) in AggregateSurface.ValueOps)
                     builder.AppendLine($"\t{opGroup} : {AggregateSurface.AggregateFieldsTypeName(_table)}");
             }
+            var groupable = AggregateSurface.GroupableColumns(_table).ToList();
+            if (groupable.Count > 0)
+                builder.AppendLine($"\t{AggregateSurface.CountDistinctField} : {AggregateSurface.CountDistinctTypeName(_table)}");
             builder.AppendLine("}");
+
+            // _countDistinct: COUNT(DISTINCT col) over any column the surface groups by.
+            if (groupable.Count > 0)
+            {
+                builder.AppendLine($"type {AggregateSurface.CountDistinctTypeName(_table)} {{");
+                foreach (var column in groupable)
+                    builder.AppendLine($"\t{column.GraphQlName} : Int");
+                builder.AppendLine("}");
+            }
+
+            // orderBy: one measure (with its column, unless it is count) and a direction.
+            builder.AppendLine($"input {AggregateSurface.OrderInputTypeName(_table)} {{");
+            builder.AppendLine($"\tmeasure : {AggregateSurface.MeasureEnumName}!");
+            builder.AppendLine($"\tcolumn : {_table.ColumnEnumTypeName}");
+            builder.AppendLine($"\tdirection : {AggregateSurface.DirectionEnumName}! = asc");
+            builder.AppendLine("}");
+
+            // groupByGrain: a date column and the period it is bucketed into.
+            var dateColumns = AggregateSurface.DateGrainColumns(_table, _dialect).ToList();
+            if (dateColumns.Count > 0)
+            {
+                builder.AppendLine($"enum {AggregateSurface.DateColumnEnumName(_table)} {{ {string.Join(" ", dateColumns.Select(c => c.GraphQlName))} }}");
+                builder.AppendLine($"input {AggregateSurface.GrainInputTypeName(_table)} {{");
+                builder.AppendLine($"\tcolumn : {AggregateSurface.DateColumnEnumName(_table)}!");
+                builder.AppendLine($"\tgrain : {QueryModel.DateGrains.EnumName}!");
+                builder.AppendLine("}");
+            }
 
             if (hasNumeric)
             {

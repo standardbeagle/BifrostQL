@@ -163,6 +163,7 @@ namespace BifrostQL.Server.Test.Grpc
             var model = Task.FromResult(Model());
             var executor = Substitute.For<IQueryIntentExecutor>();
             executor.GetModelAsync(Arg.Any<string?>()).Returns(model);
+            executor.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(model);
 
             var builder = WebApplication.CreateBuilder();
             if (hostListenerViaUrls)

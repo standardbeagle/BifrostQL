@@ -2,7 +2,9 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
 import { ConfirmDialog } from './confirm-dialog';
 import { binaryDataUrl, detectContentKind, formatBinaryPreview, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
-import { downloadBinaryFile } from '../lib/export';
+import { BinaryViewer } from './binary/BinaryViewer';
+import { base64Source } from './binary/binary-source';
+import { useSaveFile } from '../hooks/useSaveFile';
 import { reformatJsonText } from '../lib/json-text';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -120,10 +122,14 @@ export function ContentPanel({
         };
     }, [value, dbType]);
     const Icon = kindIcons[kind];
+    const binarySource = useMemo(() => (sniffed ? base64Source(value) : null), [sniffed, value]);
+    // Through the editor's save seam, so a desktop host's save dialog takes it.
+    const saveFile = useSaveFile();
     const handleDownload = useCallback(() => {
         if (!target || !sniffed) return;
-        downloadBinaryFile(value, `${target.columnName}${sniffed.extension}`, sniffed.mime);
-    }, [target, sniffed, value]);
+        saveFile(`${target.columnName}${sniffed.extension}`, value, sniffed.mime, 'base64')
+            .catch((e: unknown) => toast(`Download failed: ${e instanceof Error ? e.message : String(e)}`, 'error'));
+    }, [target, sniffed, value, saveFile, toast]);
 
     // Reset edit state when the target ROW (by PK identity, not grid position)
     // or column changes. Adjusted during render rather than in an effect so
@@ -347,19 +353,17 @@ export function ContentPanel({
                         </Button>
                     </div>
                 </div>
-            ) : sniffed?.kind === 'image' ? (
-                <img
-                    src={binaryDataUrl(value, sniffed.mime)}
-                    alt={target?.columnLabel ?? 'Image content'}
-                    className="max-w-full rounded-md border border-input"
-                />
             ) : sniffed ? (
-                <div className="rounded-md border border-input bg-muted/30 p-4 text-sm text-muted-foreground">
-                    <p>
-                        {sniffed.kind === 'pdf' ? 'PDF document' : 'Binary content'} · {formatBinaryPreview(value)}
-                    </p>
-                    <p className="mt-1 text-xs">Use Download to save and open the file.</p>
-                </div>
+                // The one binary viewer (spec G3): image by magic bytes with the broken-image
+                // diagnosis, PDF through pdf.js, Hex view on every value, Download.
+                <BinaryViewer
+                    source={binarySource!}
+                    label={target?.columnLabel ?? 'Image content'}
+                    imageUrl={sniffed.kind === 'image' ? binaryDataUrl(value, sniffed.mime) : null}
+                    columnType={dbType ?? null}
+                    onDownload={handleDownload}
+                    showDownload={false}
+                />
             ) : (
                 <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap break-all">
                     {formatted}

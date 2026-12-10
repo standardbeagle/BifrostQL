@@ -7,7 +7,7 @@ import type { Column, SchemaContextValue, Table } from '../types/schema';
 const fetcherQuery = vi.fn();
 vi.mock('../common/fetcher', () => ({ useFetcher: () => ({ query: fetcherQuery }) }));
 
-import { useTableRef, useTableRefValue } from './useTableRef';
+import { storedRefText, useTableRef, useTableRefValue } from './useTableRef';
 import { TABLE_REF_LIMIT, TABLE_REF_SEARCH_LIMIT } from '../lib/table-ref';
 
 function col(name: string, opts: Partial<Column> = {}): Column {
@@ -134,5 +134,30 @@ describe('useTableRefValue', () => {
         expect(result.current.value).toBeNull();
         rerender({ key: '' });
         expect(fetcherQuery).not.toHaveBeenCalled();
+    });
+});
+
+// T-07: a stored key no row has must not read like a key whose label is
+// still loading, or like a row: the lookup says it found nothing.
+describe('useTableRefValue: a key no row has', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('reports unmatched once the lookup answers with no row, and text marks the key', async () => {
+        fetcherQuery.mockResolvedValue({ values: { data: [] } });
+        const schema = schemaOf(table('users', { label: 'Users' }));
+        const { result } = renderHook(() => useTableRefValue(schema, 'users', 'pk', '17'), { wrapper: createWrapper() });
+        await waitFor(() => expect(result.current.unmatched).toBe(true));
+        expect(storedRefText('17', result.current, 'Users')).toBe('17 (no matching Users row)');
+    });
+
+    it('control: a found row is not unmatched and reads as its label; an idle or pending lookup is not unmatched', async () => {
+        fetcherQuery.mockResolvedValue({ values: { data: [{ key: '7', label: 'Grace' }] } });
+        const schema = schemaOf(table('users'));
+        const { result } = renderHook(() => useTableRefValue(schema, 'users', 'pk', '7'), { wrapper: createWrapper() });
+        expect(result.current.unmatched).toBe(false);
+        await waitFor(() => expect(result.current.value).not.toBeNull());
+        expect(result.current.unmatched).toBe(false);
+        expect(storedRefText('7', result.current, 'Users')).toBe('Grace');
+        expect(storedRefText('9', { value: null, unmatched: false }, 'Users')).toBe('9');
     });
 });

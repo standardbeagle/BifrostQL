@@ -16,11 +16,13 @@ export default defineConfig({
       entry: {
         'bifrost-react': path.resolve(__dirname, 'src/index.ts'),
         server: path.resolve(__dirname, 'src/server/index.ts'),
+        chat: path.resolve(__dirname, 'src/chat/index.ts'),
       },
       formats: ['es', 'cjs'],
       fileName: (format, entryName) => {
         const ext = format === 'cjs' ? 'cjs' : 'js';
         if (entryName === 'server') return `bifrost-react-server.${ext}`;
+        if (entryName === 'chat') return `bifrost-react-chat.${ext}`;
         return `bifrost-react.${ext}`;
       },
     },

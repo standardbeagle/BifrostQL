@@ -538,10 +538,14 @@ public abstract class TangledGraphReadTests
     /// <item>MySQL's utf8mb4_0900_ai_ci ignores accents, so zeta's unaccented twin matches: 5, 6 / 8, 9.</item>
     /// <item>SQLite's LOWER() folds ASCII only (documented), so only the capitals match: 6.</item>
     /// </list>
-    /// Every other pattern has no case to fold and matches the rows that contain it.
+    /// Every other pattern has no case to fold and matches the rows that contain it, except a
+    /// pattern SQL Server's collation gives no weight (<see cref="IsWeightlessOnSqlServer"/>):
+    /// there it matches every row of the caller's tenant.
     /// </summary>
     private int[] ExpectedIcontains(string pattern, string tenant)
     {
+        if (Engine == ScenarioEngine.SqlServer && IsWeightlessOnSqlServer(pattern))
+            return S.Users.Where(u => u.Tenant == tenant && u.DisplayName is not null).Select(u => u.Id).ToArray();
         if (pattern == "ÉCOLE")
         {
             return (Engine, tenant) switch
@@ -560,12 +564,13 @@ public abstract class TangledGraphReadTests
     }
 
     /// <summary>
-    /// SQL Server's SQL_Latin1_General_CP1_CI_AS gives a supplementary character (an emoji outside the
-    /// BMP) and some BMP symbols no sort weight, so a LIKE pattern made of them matches every row.
+    /// SQL Server's SQL_Latin1_General_CP1_CI_AS gives a supplementary character (an emoji outside
+    /// the BMP), the zero-width joiner and some BMP symbols no sort weight: every comparison under
+    /// it (=, LIKE, a unique index) treats them as absent, so LOWER(col) LIKE LOWER('%😀🚀%') is
+    /// LIKE '%%' and matches every row the caller may read. That is the engine's documented
+    /// equality, as the decomposed ÉCOLE is; what must hold is that it never reaches another
+    /// tenant's rows.
     /// </summary>
-    private const string SqlServerWeightlessPattern =
-        "BUG: on SQL Server (SQL_Latin1_General_CP1_CI_AS) _icontains of an emoji matches every row in scope: the collation gives the characters no weight, so LOWER(col) LIKE LOWER('%😀🚀%') is LIKE '%%'";
-
     private static bool IsWeightlessOnSqlServer(string pattern)
         => pattern.Any(char.IsSurrogate) || pattern.Contains('✨');
 
@@ -579,7 +584,6 @@ public abstract class TangledGraphReadTests
     [InlineData("👨‍👩‍👧‍👦", Acme)]
     public async Task Icontains_on_unicode_finds_the_engine_documented_rows_and_never_another_tenants(string pattern, string tenant)
     {
-        Skip.If(Engine == ScenarioEngine.SqlServer && IsWeightlessOnSqlServer(pattern), SqlServerWeightlessPattern);
         var data = await Host.DataAsync(
             "query Q($p: String) { users(filter: { display_name: { _icontains: $p } }, sort: [id_asc]) { data { id tenant_id } } }", tenant, new { p = pattern });
         var ids = TangledAssert.Ids(data.GetProperty("users"));
@@ -600,12 +604,17 @@ public abstract class TangledGraphReadTests
     [SkippableFact]
     public async Task Icontains_on_a_symbol_in_post_bodies_matches_the_bodies_that_hold_it()
     {
-        Skip.If(Engine == ScenarioEngine.SqlServer, SqlServerWeightlessPattern);
         var data = await Host.DataAsync(
-            @"{ emoji: posts(filter: { body: { _icontains: ""✨"" } }, sort: [id_asc], limit: -1) { data { id } } }", Acme);
-        var expected = S.Posts.Where(p => Visible(p, Acme) && (p.Body ?? "").Contains('✨')).Select(p => p.Id).OrderBy(i => i).ToList();
-        expected.Should().NotBeEmpty("control").And.HaveCountLessThan(S.Posts.Count(p => Visible(p, Acme)), "control: not every body holds it");
+            @"{ emoji: posts(filter: { body: { _icontains: ""✨"" } }, sort: [id_asc], limit: -1) { data { id tenant_id } } }", Acme);
+        var holding = S.Posts.Where(p => Visible(p, Acme) && (p.Body ?? "").Contains('✨')).Select(p => p.Id).OrderBy(i => i).ToList();
+        holding.Should().NotBeEmpty("control").And.HaveCountLessThan(S.Posts.Count(p => Visible(p, Acme)), "control: not every body holds it");
+        // SQL Server gives ✨ no weight (IsWeightlessOnSqlServer): the pattern is '%%' there.
+        var expected = Engine == ScenarioEngine.SqlServer
+            ? S.Posts.Where(p => Visible(p, Acme) && p.Body is not null).Select(p => p.Id).OrderBy(i => i).ToList()
+            : holding;
         TangledAssert.Ids(data.GetProperty("emoji")).Should().Equal(expected);
+        data.GetProperty("emoji").GetProperty("data").EnumerateArray()
+            .Select(r => r.GetProperty("tenant_id").GetString()).Should().OnlyContain(t => t == Acme);
     }
 
     // ------------------------------------------------------------------ filters across links

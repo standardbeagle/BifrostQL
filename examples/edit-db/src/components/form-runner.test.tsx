@@ -609,8 +609,8 @@ const fkSchema: SchemaContextValue = {
   findTable: (n) => [orderWithFk, customerTable].find((t) => t.name === n),
 };
 
-function orderFkDb(total: unknown) {
-  const db = makeDb(orderWithFk, [{ orderId: 1, customerId: 8, total }]);
+function orderFkDb(total: unknown, customerId = 8) {
+  const db = makeDb(orderWithFk, [{ orderId: 1, customerId, total }]);
   const customers = [{ key: 3, label: 'Brackenridge Nursery' }, { key: 8, label: 'Ashgrove School' }];
   const query = vi.fn(async (text: string, vars?: Record<string, unknown>) => {
     if (text.includes('_RefValue(')) {
@@ -641,6 +641,16 @@ describe('FormRunnerView — foreign key and money fields', () => {
     fireEvent.change(customer, { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(String(db.getRows()[0].customerId)).toBe('3'));
+  });
+
+  // T-07: a key no customer has showed as a bare key, like any other.
+  it('shows a key no linked row has as the key, marked as matching nothing', async () => {
+    const db = orderFkDb('575.0000', 17);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    render(createElement(FormRunnerView, { table: orderWithFk, definition: orderFkDef, schema: fkSchema }), { wrapper });
+
+    const customer = await screen.findByLabelText(/^Customer/);
+    await waitFor(() => expect(customer).toHaveDisplayValue(`17 (no matching ${customerTable.label} row)`));
   });
 
   it('shows money as the grid does at rest and the stored value while editing', async () => {

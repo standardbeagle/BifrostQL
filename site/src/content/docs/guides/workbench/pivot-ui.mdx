@@ -45,22 +45,47 @@ Using the Blog Quick Start `posts` table loaded with the **Full dataset** option
 3. Drag `status` into **Columns**.
 4. Drag `post_id` into **Values** and keep the default aggregate `count`.
 5. Wait 250 ms for the server pivot to return. The result grid displays two
-   header rows — `Row keys` over `category_id`, and `status` over the distinct
-   column values:
+   header rows — `Row keys` over **Category Id**, and **Status** over the
+   distinct column values. `category_id` is a foreign key, so each row is named
+   by its category, as the data grid names it:
 
 ```text
-Row keys    | status
-category_id | archived | draft | published
-1           | 3        | 0     | 16
-2           | 4        | 5     | 14
-3           | 0        | 6     | 24
+Row keys        | Status
+Category Id     | archived | draft | published
+Technology      | 3        | 0     | 16
+Programming     | 4        | 5     | 14
+Web Development | 0        | 6     | 24
 ```
 
 6. Enter a name in **Pivot name** (for example, `Posts by category and status`)
    and click **Save pivot**. Reopen a saved pivot from the **Open saved pivot**
    dropdown; clicking **Save pivot** again updates it in place using its
    existing `id` and `version`.
-7. Click **Export CSV** to download the displayed matrix as `pivot-export.csv`.
+7. Click **Export CSV** to save the displayed matrix, with its totals when
+   they are shown, as `<pivot name>-export.csv` (through the save dialog in
+   the desktop window, as a download in a browser).
+
+## Totals, formatting and drill-through
+
+**Show totals** (on by default) adds a **Total** column (each row's total), a
+**Total** row (each column's total and the grand total) and, with two or more
+row fields, a subtotal row after each value of the first row field. Every
+total is the server's own aggregate over the pivot's filter, asked for in one
+`<table>Aggregate` request after the pivot returns, never a sum of the cells:
+an average's total is the average over all its rows, and on a pivot cut at the
+server's row limit the totals still cover every row. A count's totals count
+the value column's non-empty values, as the pivot's cells do.
+
+**Cell formatting** colours the body cells: **Colour scale** fills each cell
+on a sequential scale from the smallest to the largest value (a diverging
+scale around 0 when the values straddle it), with text in black or white,
+whichever reads 4.5:1 on the fill; **Data bars** draws a bar under each value,
+as long as its share of the largest. Each cell keeps its number, so the colour
+is never the only carrier. The formatting and the totals choice are saved
+with the pivot (`format: "scale" | "bars"`, `totals: false`).
+
+Each body cell is a button: **Enter** or a click opens the grid filtered to the
+rows the cell counts (each row field and the column value).
 
 ### Query, response, and saved definition
 
@@ -132,6 +157,15 @@ shape:
   empty-string pivot value (`""`) renders as `(empty string)`, distinct from
   `NULL` pivot categories (labeled `_null_` by the server, or `(null)` if a
   column entry arrives as JSON `null`).
+- **Foreign keys show their linked row's label.** A row key or pivot column
+  that is a single-column foreign key to a table with a label column of its own
+  shows each linked row's label, read by key from that table after the pivot
+  returns. The key stays on the cell as its tooltip (`#3`), two linked rows that
+  share a label each show their key (`Grace (#2)`, `Grace (#3)`), and **Export
+  CSV** writes the labels. Rows keep the server's order, by key. A key that
+  no row of the linked table has shows as `17 (no matching Product row)`,
+  including for a linked table labelled by its own key, whose other keys show
+  as themselves. When the linked table can't be read, the keys show.
 - **Cardinality guard.** The server caps distinct pivot values at
   `PivotSurface.DefaultMaxPivotColumns` (100) and rejects a column with more
   than 100 values in scope with:

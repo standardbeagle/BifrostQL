@@ -280,6 +280,23 @@ public sealed class SqlServerRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecut
     protected override string? WritingFunctionSql(string name, string table) => null;
 
     protected override bool EngineRefusesWrites => false;
+
+    [SkippableFact]
+    public async Task RawQuery_NextValueForASequence_IsRefused()
+    {
+        // A sequence advances outside the transaction: the scope's rollback leaves it advanced,
+        // and the statement is a single SELECT the T-SQL parse accepts. Only the keyword check
+        // refuses it.
+        Fixture.EnsureAvailable();
+        var seq = $"raw_seq_{Guid.NewGuid():N}"[..20];
+        await ExecAsync($"CREATE SEQUENCE {seq} AS bigint START WITH 1");
+
+        var act = async () => await RawQueryAsync($"SELECT NEXT VALUE FOR {seq} AS n");
+
+        await act.Should().ThrowAsync<BifrostExecutionError>();
+        (await ScalarAsync($"SELECT last_used_value FROM sys.sequences WHERE name = '{seq}'"))
+            .Should().Be(DBNull.Value, "the sequence was never advanced");
+    }
 }
 
 public sealed class SqliteRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecutionTestsBase<SqliteTestDatabase>

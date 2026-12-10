@@ -174,6 +174,7 @@ namespace BifrostQL.Server.Test.Pgwire
 
             var executor = Substitute.For<IQueryIntentExecutor>();
             executor.GetModelAsync(Arg.Any<string?>()).Returns(Task.FromResult(model));
+            executor.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(Task.FromResult(model));
             executor.ExecuteAsync(Arg.Do<QueryIntent>(i => { capture.Intent = i; capture.ExecuteCount++; }), Arg.Any<CancellationToken>())
                 .Returns(Task.FromResult(new QueryIntentResult { Rows = rows, Sql = "-- mocked" }));
             return executor;
@@ -193,6 +194,7 @@ namespace BifrostQL.Server.Test.Pgwire
 
             var executor = Substitute.For<IQueryIntentExecutor>();
             executor.GetModelAsync(Arg.Any<string?>()).Returns(Task.FromResult(model));
+            executor.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(Task.FromResult(model));
             executor.ExecuteAsync(Arg.Any<QueryIntent>(), Arg.Any<CancellationToken>())
                 .Returns<Task<QueryIntentResult>>(async call =>
                 {

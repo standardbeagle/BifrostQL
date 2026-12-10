@@ -12,6 +12,35 @@ namespace BifrostQL.MySql;
 /// </summary>
 public sealed class MySqlDialect : LimitOffsetDialectBase
 {
+    /// <inheritdoc />
+    /// <remarks>MySQL: <c>date</c>, <c>datetime</c> and <c>timestamp</c>.</remarks>
+    public override bool SupportsDateGrain(string dataType)
+        => StringNormalizer.NormalizeType(dataType) is "date" or "datetime" or "timestamp";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// MySQL has no <c>date_trunc</c>: the period start is built from <c>MAKEDATE</c> and
+    /// <c>INTERVAL</c> arithmetic and read as <c>DATETIME</c>. <c>WEEKDAY</c> numbers Monday 0,
+    /// so the week starts on the ISO Monday whatever <c>default_week_format</c> says. A
+    /// <c>TIMESTAMP</c> is bucketed as the connection reads it.
+    /// </remarks>
+    public override string? DateBucket(string columnSql, string dataType, DateGrain grain)
+    {
+        if (!SupportsDateGrain(dataType))
+            return null;
+        var start = grain switch
+        {
+            DateGrain.Year => $"MAKEDATE(YEAR({columnSql}), 1)",
+            DateGrain.Quarter => $"MAKEDATE(YEAR({columnSql}), 1) + INTERVAL (QUARTER({columnSql}) - 1) QUARTER",
+            DateGrain.Month => $"MAKEDATE(YEAR({columnSql}), 1) + INTERVAL (MONTH({columnSql}) - 1) MONTH",
+            DateGrain.Week => $"DATE({columnSql}) - INTERVAL WEEKDAY({columnSql}) DAY",
+            DateGrain.Day => $"DATE({columnSql})",
+            DateGrain.Hour => $"DATE({columnSql}) + INTERVAL HOUR({columnSql}) HOUR",
+            _ => throw new ArgumentOutOfRangeException(nameof(grain), grain, null),
+        };
+        return $"CAST({start} AS DATETIME)";
+    }
+
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.MySql);
 
     /// <inheritdoc />

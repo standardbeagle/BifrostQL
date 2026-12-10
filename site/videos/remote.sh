@@ -23,13 +23,13 @@
 # pin for engine development only.
 #
 # Env: BIFROST_VIDEO_HOST (build3), RENDER_CORES (8), RENDER_MEM (5G, about 1.5x the measured peak),
-#      AGNT_REF (a0ab56bc), AGNT_REPO (~/work/core/agnt), AGNT_ENGINE.
+#      AGNT_REF (dc230ac3), AGNT_REPO (~/work/core/agnt), AGNT_ENGINE.
 set -euo pipefail
 H=${BIFROST_VIDEO_HOST:-build3}
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 RD=work/scratch/bifrost-videos/$(basename "$repo")
-AGNT_REF=${AGNT_REF:-a0ab56bc}
+AGNT_REF=${AGNT_REF:-dc230ac3}
 AGNT_REPO=${AGNT_REPO:-$HOME/work/core/agnt}
 if [ -n "${AGNT_ENGINE:-}" ]; then
   engine=$AGNT_ENGINE

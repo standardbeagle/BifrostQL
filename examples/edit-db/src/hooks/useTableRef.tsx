@@ -10,6 +10,7 @@ import {
     tableRefLookupPlan,
     coerceKeyValue,
 } from "../lib/table-ref";
+import { unmatchedKeyText } from "../lib/row-label";
 
 export interface TableRefValue {
     key: string;
@@ -80,6 +81,8 @@ export interface TableRefLookup {
     loading: boolean;
     error: unknown;
     value: TableRefValue | null;
+    /** The lookup ran and no row of the linked table has the key (an orphan). */
+    unmatched: boolean;
 }
 
 /**
@@ -110,9 +113,24 @@ export function useTableRefValue(schema: SchemaContextValue, tableName: string, 
         enabled: !!plan,
     });
 
+    const value = data?.values?.data?.at(0) ?? null;
     return {
         loading: isLoading,
         error: error || schema.error,
-        value: data?.values?.data?.at(0) ?? null,
+        value,
+        // The lookup answered and found no row: the key is an orphan.
+        unmatched: !!plan && !isLoading && !error && data !== undefined && value === null,
     };
+}
+
+/**
+ * What a field or chip shows for a stored single-column foreign key: the
+ * linked row's label, else the key, and when the lookup found no row the key
+ * marked as matching nothing (row-label.ts's unmatchedKeyText), so an orphan
+ * never passes for a real row or for NULL.
+ */
+export function storedRefText(key: unknown, lookup: Pick<TableRefLookup, 'value' | 'unmatched'>, tableLabel: string): string {
+    const label = lookup.value?.label;
+    if (label !== null && label !== undefined && String(label) !== '') return String(label);
+    return lookup.unmatched ? unmatchedKeyText(key, tableLabel) : String(key);
 }

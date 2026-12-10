@@ -96,8 +96,8 @@ describe('EditorHeader rows', () => {
         expect(bar.contains(screen.getByRole('heading', { name: 'BifrostQL' }))).toBe(true);
         expect(bar.contains(screen.getByRole('button', { name: 'About' }))).toBe(true);
         expect(bar.contains(paneGroup)).toBe(false);
-        // Control: the pane group is the nine-button row, and both rows share the header.
-        expect(paneGroup.querySelectorAll('button')).toHaveLength(9);
+        // Control: the pane group is the eleven-button row, and both rows share the header.
+        expect(paneGroup.querySelectorAll('button')).toHaveLength(11);
         expect(header.contains(paneGroup)).toBe(true);
         expect(header.children).toHaveLength(2);
     });

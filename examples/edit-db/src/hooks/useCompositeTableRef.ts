@@ -25,6 +25,10 @@ export interface CompositeTableRef {
     /** True when `search` narrows server-side (String label column, `_contains`);
      *  false means the caller must filter the fetched window client-side. */
     serverSearch: boolean;
+    /** The selected key was looked up and no row of the linked table has it (an orphan). */
+    unmatched: boolean;
+    /** The route of `currentValues` ('' when any part is empty). */
+    currentRoute: string;
 }
 
 export interface CompositeTableRefOptions {
@@ -162,7 +166,7 @@ export function useCompositeTableRef(
         return { query, variables };
     }, [destTable, destTableName, fields, destColumnNames, currentInWindow, currentRoute, currentValues, validQueryShape]);
 
-    const { data: lookupData } = useQuery({
+    const { data: lookupData, isLoading: lookupLoading, error: lookupError } = useQuery({
         queryKey: editorKey('compositeTableRefValue', lookupPlan?.query, lookupPlan?.variables),
         queryFn: () => fetcher.query<{ values: { data: Record<string, unknown>[] } }>(
             lookupPlan!.query,
@@ -187,5 +191,7 @@ export function useCompositeTableRef(
         error: error || schema.error,
         data: rows,
         serverSearch,
+        unmatched: !!lookupPlan && !lookupLoading && !lookupError && lookupData !== undefined && (lookupData.values?.data?.length ?? 0) === 0,
+        currentRoute,
     };
 }

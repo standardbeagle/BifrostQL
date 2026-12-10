@@ -48,7 +48,7 @@ namespace BifrostQL.Server.Pgwire
         {
             var stmt = sql.Statement;
             var binding = new ParameterBinding(parameters);
-            var model = await executor.GetModelAsync(endpoint);
+            var model = await executor.GetModelAsync(endpoint, userContext);
             var fromTable = ResolveTable(model, stmt.From, userContext);
 
             // Resolve an optional single schema-relationship join into a forward

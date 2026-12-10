@@ -291,6 +291,7 @@ that must now opt in to `AnonymousDev`.
 | `CredentialSource` | `Func<string?>?` | `null` | Per-transport delegate that reads *where* the raw credential lives — build one with `McpCredentialSources.FromEnvironment(...)` (stdio) or `.FromAuthorizationHeader(...)` (HTTP). Returns null → fail closed. |
 | `ValidateBearerToken` | `Func<string, ClaimsPrincipal?>?` | `null` | Host-supplied JWT handler: a token → `ClaimsPrincipal` (valid) or `null` (invalid). The adapter reads no claims itself; it hands the whole principal to `IBifrostAuthContextFactory`. |
 | `Endpoint` | `string?` | `null` | stdio only: the registered GraphQL endpoint path the tools run against; null = the single registered endpoint. Checked at host startup. MCP over HTTP takes `AddBifrostMcpHttp(..., endpoint:)` instead and refuses options that set this. |
+| `Profile` | `string?` | `null` | Name of a registered [profile](/BifrostQL/guides/profiles/) every tool call runs under, on both transports. Its metadata overlay decides what the schema tools describe and what every read and write may touch (hidden columns, read-only tables, row filters, policy). MCP never reads a client profile selection, so the caller can't choose another profile. A caller without the profile's `RequireRole` gets the sanitized "Authentication failed" refusal, as does a caller your `IBifrostAuthContextFactory` already assigned a different profile. An unregistered name stops the host at startup. Null runs the tools on the endpoint's base schema (or the profile your auth factory assigns). |
 | `CredentialStore` | `IMcpCredentialStore?` | `null` | Optional OIDC / token-exchange store (`IMcpCredentialStore`). When set, the extracted upstream token is exchanged for a candidate principal instead of using `ValidateBearerToken`. A failed/unknown exchange resolves to `null` — never an ambient identity. Off unless configured. |
 | `ToolPolicy` | `McpToolPolicyOptions` | `new()` | Governs the tool-count budget (`Budget.WarnThreshold` default `12`, `Budget.HardCap` default `24`) and optional per-role tool gating (`RoleToolAllowList`, empty by default — tools named in any role's list are visible and callable only by identities holding a matching role). See [Authoring MCP Tools](/BifrostQL/guides/mcp-tool-authoring/). |
 
@@ -424,15 +425,19 @@ rows.
 #### `bifrost_aggregate`
 
 Runs a `GROUP BY` aggregation over one table, applying `filter` before grouping.
-Returns at most **100** groups — the cap is the query's limit, so the database
-never groups more than that — with `truncated: true` and a steering `message`
-when more groups match.
+Returns at most **100** groups (or `limit`). The cap is the query's limit, so the database
+never groups more than that, and the result carries `truncated: true` and a steering `message`
+when more groups match. The chat model's `aggregate_<table>` tool compiles the same arguments
+the same way.
 
 | Argument | Type | Required | Description |
 |----------|------|----------|-------------|
 | `table` | `string` | Required | Database table name as listed by `bifrost_schema_overview`. |
-| `measures` | `object[]` | Required (min 1) | Array of `{ fn, column? }`, where `fn` is `"count"`, `"sum"`, `"avg"`, `"min"`, or `"max"`. `column` is required for `sum`/`avg`/`min`/`max` and omitted for `count`. |
+| `measures` | `object[]` | Required (min 1) | Array of `{ fn, column? }`, where `fn` is `"count"`, `"countDistinct"`, `"sum"`, `"avg"`, `"min"`, or `"max"`. `column` is omitted for `count`, required for the others, and numeric for `sum`/`avg`/`min`/`max`. Each value is keyed `count` or `<fn>_<column>` (`sum_total`, `countDistinct_customer_id`). |
 | `groupBy` | `string[]` | Optional | Columns to group by, in order. Omit for a single whole-table group. |
+| `groupByGrain` | `object[]` | Optional | Array of `{ column, grain }`: a date or date-time column grouped by the start of its `year`, `quarter`, `month`, `week` (ISO Monday), `day` or `hour`. The group key reads back as that start (`2025-04-01T00:00:00` for any day in Q2 2025). |
+| `orderBy` | `object[]` | Optional | Array of `{ fn, column?, direction? }` (`direction` is `asc` by default) ordering the groups by a measure before the group keys. The measure need not be in `measures`. With `limit`, a top-N. |
+| `limit` | `integer` | Optional | 1 to 100 groups. A full window still reports `truncated: true`. |
 | `filter` | `object` | Optional | Same structured filter as `bifrost_query`, applied before grouping. |
 
 Example `tools/call` parameters:
@@ -448,7 +453,23 @@ Example `tools/call` parameters:
 }
 ```
 
-Example result payload (`structuredContent`); when more than 100 groups match it also carries `truncated: true` and a `message`:
+The top three regions by revenue per quarter:
+
+```json
+{
+  "name": "bifrost_aggregate",
+  "arguments": {
+    "table": "orders",
+    "groupBy": ["region"],
+    "groupByGrain": [{ "column": "order_date", "grain": "quarter" }],
+    "measures": [{ "fn": "sum", "column": "total" }, { "fn": "countDistinct", "column": "customer_id" }],
+    "orderBy": [{ "fn": "sum", "column": "total", "direction": "desc" }],
+    "limit": 3
+  }
+}
+```
+
+Example result payload (`structuredContent`) for the first call; when more groups match than were returned it also carries `truncated: true` and a `message`:
 
 ```json
 {

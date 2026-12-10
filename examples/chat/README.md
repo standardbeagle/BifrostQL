@@ -91,8 +91,9 @@ request as base64 (cost) and image contents become model input
 ## Frontend
 
 ```bash
-pnpm install                      # once, at the repo root (single lockfile)
-pnpm --dir examples/chat dev      # http://localhost:5173
+pnpm install                                        # once, at the repo root (single lockfile)
+pnpm --sort --filter "bifrostql-chat-example^..." build  # the chat client it imports
+pnpm --dir examples/chat dev                        # http://localhost:5173
 ```
 
 The Vite dev server proxies `/graphql` and `/_chat` to the host. If your host
@@ -105,16 +106,20 @@ BIFROST_URL=http://localhost:5000 pnpm --dir examples/chat dev
 ## Build and tests
 
 ```bash
+pnpm --sort --filter "bifrostql-chat-example^..." build
 pnpm --dir examples/chat build    # tsc + vite build
-pnpm --dir examples/chat test     # vitest: SSE parser + event mapping + query builders
+pnpm --dir examples/chat test     # vitest: the GraphQL query builders
 ```
 
-The scripted tests cover the SSE wire parsing (multi-line data, chunk-boundary
-splits, CRLF/LF/lone-CR line endings, a CRLF straddling a chunk boundary,
-comments, discarded trailing frames, multi-byte splits), the
-event-name-to-typed-event mapping (including tool / media / confirmation /
-confirmation-resolved and the non-JSON-data guard), and the GraphQL query
-builders plus the media reference-to-route mapping. The streaming UI itself is
+The chat client (`createChatClient`, the SSE parser and the stream event
+types) lives in `@bifrostql/react/chat`, shared with the desktop UI, and its
+tests live there: SSE wire parsing (multi-line data, chunk-boundary splits,
+CRLF/LF/lone-CR line endings, a CRLF straddling a chunk boundary, comments,
+discarded trailing frames, multi-byte splits), the event-name-to-typed-event
+mapping (tool / media / view / pin-proposal / confirmation /
+confirmation-resolved and the non-JSON-data guard), and the media
+reference-to-route mapping. This example's own tests cover its GraphQL query
+builders. The streaming UI itself is
 verified with the manual script below — no browser E2E.
 
 ## Manual smoke script

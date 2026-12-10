@@ -139,6 +139,7 @@ namespace BifrostQL.Core.Model
                 ValidateStorage(table, errors);
 
                 var tableRef = $"{table.TableSchema}.{table.DbName}";
+                ValidateDescription(tableRef, () => MetadataDescriptions.Of(table), errors);
                 ValidateMetadataKeyCasing(table.Metadata, MetadataValidator.KnownTableKeys, "table", tableRef, errors);
                 ValidateUnknownMetadataKeys(table.Metadata, MetadataValidator.KnownTableKeys, "table", tableRef, errors);
 
@@ -153,6 +154,7 @@ namespace BifrostQL.Core.Model
                     ValidateActorPopulator(model, table, column, errors);
                     ValidateCrypto(table, column, errors);
                     ValidateEnumLabels(columnRef, column.GetMetadataValue, errors);
+                    ValidateDescription(columnRef, () => MetadataDescriptions.Of(column), errors);
                 }
             }
 
@@ -181,6 +183,22 @@ namespace BifrostQL.Core.Model
                 throw new ModelConfigValidationException(
                     "Invalid BifrostQL metadata configuration:" + Environment.NewLine +
                     string.Join(Environment.NewLine, errors));
+            }
+        }
+
+        /// <summary>
+        /// <c>description</c> on a table or column goes through the parse the chat and MCP tools
+        /// read it with (<see cref="MetadataDescriptions"/>): present but blank fails model load.
+        /// </summary>
+        private static void ValidateDescription(string objectRef, Func<string?> parse, List<string> errors)
+        {
+            try
+            {
+                parse();
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add($"  {objectRef} [{MetadataKeys.Ui.Description}]: {ex.Message}");
             }
         }
 
@@ -220,6 +238,15 @@ namespace BifrostQL.Core.Model
             {
                 foreach (var name in Schema.GeneratedSchemaNames.For(model, table, historyTargets))
                 {
+                    if (name.Space == Schema.GeneratedNameSpace.Type
+                        && Schema.GeneratedSchemaNames.SharedTypes.Contains(name.Name)
+                        && reported.Add(name))
+                    {
+                        errors.Add($"  generated GraphQL type '{name.Name}' of {table.TableSchema}.{table.DbName} " +
+                            "is also the name of a type the schema defines once for every table; the schema cannot define " +
+                            "it twice. Rename the table.");
+                        continue;
+                    }
                     if (owners.TryAdd(name, table) || ReferenceEquals(owners[name], table) || !reported.Add(name))
                         continue;
                     var first = owners[name];

@@ -53,7 +53,7 @@ async function expectNoSeriousViolations(page: Page, screen: string, ungated: re
   expect.soft(lines, `${screen}: serious/critical axe violations`).toEqual([]);
 }
 
-type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder' | 'Reports' | 'Charts' | 'Pivot' | 'Dashboards' | 'ER diagram';
+type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder' | 'Reports' | 'Charts' | 'Pivot' | 'Dashboards' | 'ER diagram' | 'Metadata';
 
 async function openPane(page: Page, name: PaneName): Promise<void> {
   const button = page.getByRole('button', { name, exact: true });
@@ -301,6 +301,57 @@ for (const theme of ['dark', 'light'] as const) {
           await expectNoSeriousViolations(page, pane);
         });
       }
+
+      // A profile with a hidden column and a refused rule: switches, the columns grid, the
+      // problems list and "What the assistant sees" with a column marked removed.
+      test('Metadata pane editing a profile', async ({ page }) => {
+        await openPane(page, 'Metadata');
+        await page.getByRole('button', { name: 'New profile' }).click();
+        await page.getByLabel('Profile name').fill('a11y');
+        await page.getByRole('switch', { name: 'Expose to assistant: posts' }).check();
+        await page.getByRole('button', { name: 'Edit posts' }).click();
+        await page.getByRole('switch', { name: 'Visible: posts.status' }).uncheck();
+        await page.getByRole('button', { name: 'Validate' }).click();
+        await expect(page.getByRole('list', { name: 'Columns of aggregate_posts' }).locator('del')).toHaveCount(1, { timeout: 20_000 });
+        await expectNoSeriousViolations(page, 'Metadata pane');
+      });
+
+      // A drawn pie and the chart's data table, with its Show rows buttons.
+      test('Charts pane with a pie and its data table', async ({ page }) => {
+        await openPane(page, 'Charts');
+        const chart = page.getByRole('region', { name: 'Chart panel' });
+        await chart.getByLabel('Chart table').selectOption('posts');
+        await chart.getByLabel('Chart dimension').selectOption('status');
+        await chart.getByLabel('Chart type').selectOption('pie');
+        await expect(chart.locator('path.recharts-sector').first()).toBeVisible({ timeout: 20_000 });
+        await chart.getByRole('button', { name: 'Data table' }).click();
+        await expect(chart.getByRole('table').getByRole('button', { name: /^Show rows for / }).first()).toBeVisible();
+        await expectNoSeriousViolations(page, 'Charts pane, pie and data table');
+      });
+
+      // A KPI card over a date dimension: trend line, sparkline and target text.
+      test('Charts pane with a KPI card', async ({ page }) => {
+        await openPane(page, 'Charts');
+        const chart = page.getByRole('region', { name: 'Chart panel' });
+        await chart.getByLabel('Chart table').selectOption('posts');
+        await chart.getByLabel('Chart dimension').selectOption('created_at');
+        await chart.getByLabel('Chart type').selectOption('kpi');
+        await chart.getByLabel('Chart target').fill('100');
+        await expect(chart.getByRole('group', { name: /^Count: / })).toBeVisible({ timeout: 20_000 });
+        await expectNoSeriousViolations(page, 'Charts pane, KPI card');
+      });
+
+      // Colour-scale cells carry their own text colour; totals and drill buttons.
+      test('Pivot with a colour scale and totals', async ({ page }) => {
+        await openPane(page, 'Pivot');
+        await page.getByLabel('Pivot table').selectOption('posts');
+        await page.getByLabel('Add pivot row').selectOption('category_id');
+        await page.getByLabel('Pivot columns').selectOption('status');
+        await page.getByLabel('Pivot value column').selectOption('post_id');
+        await page.getByLabel('Pivot cell formatting').selectOption('scale');
+        await expect(page.locator('.bifrost-pivot-grid tfoot td').last()).not.toHaveText('', { timeout: 20_000 });
+        await expectNoSeriousViolations(page, 'Pivot, colour scale and totals');
+      });
 
       test('shell confirm dialog: scanned, and focus comes back', async ({ page }) => {
         // The panes' confirm/prompt (src/lib/dialogs.tsx) render edit-db's

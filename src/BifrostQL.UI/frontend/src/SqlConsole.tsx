@@ -19,6 +19,7 @@ import { loadSqlHistory, recordSqlStatement, type SqlHistoryEntry } from './lib/
 import { ResultGrid } from './ResultGrid';
 import { useReportUnsavedWork } from './lib/unsaved-work';
 import type { Provider } from './connection/types';
+import { PlanDialog, type PlanTarget } from './dba/plan/PlanDialog';
 
 /**
  * Raw SQL console backed by the Photino `exec-sql` bridge. Runs SQL against the host's
@@ -152,6 +153,8 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   // so the Mod-Enter binding always calls the latest closure without reconfiguring the
   // editor's extensions on every keystroke.
   const runRef = useRef<() => void>(() => {});
+  const [planTarget, setPlanTarget] = useState<PlanTarget | null>(null);
+  const [explainHint, setExplainHint] = useState<string | null>(null);
 
   const run = useCallback(async () => {
     const view = cmRef.current?.view;
@@ -230,13 +233,31 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
 
   const canRun = !running;
 
+  // Explain: the selection, or the buffer, must be exactly one statement.
+  const explain = (mode: 'estimated' | 'actual') => {
+    const view = cmRef.current?.view;
+    if (!view) return;
+    const sel = view.state.selection.main;
+    const source = sel.empty ? view.state.doc.toString() : view.state.sliceDoc(sel.from, sel.to);
+    const statements = splitSqlStatements(source, activeProvider, 0);
+    if (statements.length !== 1) {
+      setExplainHint(statements.length === 0
+        ? 'Type a statement to explain, then press Explain.'
+        : 'Explain one statement at a time: select the statement you want to explain.');
+      view.focus();
+      return;
+    }
+    setExplainHint(null);
+    setPlanTarget({ statement: statements[0].text, mode });
+  };
+
   return (
     <div className="sql-console">
       <div className="sql-console__editor" style={{ height: editorHeight.size }}>
         <CodeMirror
           ref={cmRef}
           value={value}
-          onChange={(next) => { setValue(next); setEmptyRun(false); }}
+          onChange={(next) => { setValue(next); setEmptyRun(false); setExplainHint(null); }}
           extensions={extensions}
           theme="none"
           height="100%"
@@ -259,10 +280,16 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         >
           {running ? 'Running…' : 'Run (Ctrl+Enter)'}
         </button>
+        <button type="button" className="bifrost-btn" onClick={() => explain('estimated')} title="Shows the plan the database would use, without running the statement.">
+          Explain
+        </button>
+        <button type="button" className="bifrost-btn" onClick={() => explain('actual')} title="Runs the statement and shows the plan it used. A statement that changes data asks first and is rolled back.">
+          Explain (run)
+        </button>
         <span className="sql-console__hint" role="status">
-          {emptyRun
+          {explainHint ?? (emptyRun
             ? 'Type a SQL statement to run, then press Run or Ctrl+Enter.'
-            : 'Runs the selection if any, otherwise the whole buffer.'}
+            : 'Runs the selection if any, otherwise the whole buffer.')}
         </span>
         <label className="sql-console__history">
           History
@@ -284,6 +311,8 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
           </select>
         </label>
       </div>
+
+      <PlanDialog target={planTarget} onClose={() => setPlanTarget(null)} />
 
       {runError && (
         <div className="sql-console__error" role="alert">

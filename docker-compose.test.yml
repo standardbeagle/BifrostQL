@@ -5,7 +5,8 @@
 # The connection strings that point at them live in
 # tests/BifrostQL.Integration.Test/local-databases.runsettings, which every
 # local `dotnet test` of that project picks up. CI does not use this file: it
-# runs its own service containers on the default ports (.github/workflows/dotnet.yml).
+# runs its own containers on the default ports (.github/workflows/dotnet.yml;
+# Postgres is a `docker run` step there so it can take this file's -c flags).
 #
 #   docker compose -f docker-compose.test.yml up -d --wait   # scripts/test-epic.sh does this
 #   docker compose -f docker-compose.test.yml down
@@ -94,11 +95,20 @@ services:
     # synchronous_commit=off: COMMIT returns before its WAL is written out.
     # full_page_writes=off: no full-page images in WAL after a checkpoint (only needed
     #   for torn-page recovery after a crash, which fsync=off has given up anyway).
+    # shared_preload_libraries=pg_stat_statements: the desktop UI's Performance pane
+    #   (src/BifrostQL.Dba) reads top queries from it; the library only loads at server
+    #   start, and each test database still runs CREATE EXTENSION (DbaTestDb). CI starts
+    #   its Postgres with the same flags (a `docker run` step in .github/workflows/dotnet.yml,
+    #   since service containers take no server args). compute_query_id groups statements by
+    #   normalized text; track_io_timing fills the I/O time columns.
     command: >-
       -c max_connections=500
       -c fsync=off
       -c synchronous_commit=off
       -c full_page_writes=off
+      -c shared_preload_libraries=pg_stat_statements
+      -c compute_query_id=on
+      -c track_io_timing=on
     environment:
       POSTGRES_PASSWORD: bifrost_ci_test
       POSTGRES_DB: bifrost_ci

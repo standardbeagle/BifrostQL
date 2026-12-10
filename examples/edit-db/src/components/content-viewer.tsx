@@ -104,7 +104,7 @@ export function ContentViewer({ value, dbType, onExpand, deferred }: ContentView
     // correct semantics, from the platform.
     return (
         <span className="inline-flex items-center gap-1.5 max-w-full">
-        <HoverCard openDelay={300} closeDelay={200}>
+        <HoverCard openDelay={300} closeDelay={200} dismissOnPress={false}>
             <HoverCardTrigger asChild>
                 <button
                     type="button"

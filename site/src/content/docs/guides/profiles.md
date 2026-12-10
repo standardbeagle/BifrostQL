@@ -45,11 +45,15 @@ Request profiles apply to the GraphQL execution pipeline: HTTP GraphQL (`UseBifr
 `UseBifrostEndpoints`, `UseBifrostGraphQL` / `UseBifrostFrontend`) and the binary WebSocket
 transport (`UseBifrostBinary`). On a binary WebSocket connection, the header or query string
 is read once from the WebSocket upgrade request and reused for every message on that
-connection. Non-GraphQL protocol adapters (pgwire, RESP, LDAP, gRPC, OData, S3, MCP) execute
-through `IQueryIntentExecutor` and `IMutationIntentExecutor` against the endpoint's base model
-and do not read `X-BifrostQL-Profile` or `?profile=`. Those requests run under the default
-profile, like a GraphQL request that names none: security and data-integrity modules run, and
-named application modules stay off. BifrostQL does not
+connection. Non-GraphQL front doors (pgwire, RESP, LDAP, gRPC, OData, S3, MCP, the LLM chat)
+execute through `IQueryIntentExecutor` and `IMutationIntentExecutor` and do not read
+`X-BifrostQL-Profile` or `?profile=`. A request on them runs under a profile only when the
+server assigns one: your `IBifrostAuthContextFactory` stamps it on the caller, or the mount pins
+one (`BifrostChatOptions.Profile` for the [LLM chat](/BifrostQL/guides/llm-chat/#pin-a-profile),
+`McpAuthOptions.Profile` for [MCP](/BifrostQL/guides/mcp-server/)). The profile's metadata
+overlay then binds every read and write they run. Otherwise they run under the default profile,
+like a GraphQL request that names none: the endpoint's base model, security and data-integrity
+modules on, and named application modules off. BifrostQL does not
 generate a GraphQL subscription type.
 
 ## Declaring profiles
@@ -80,11 +84,12 @@ In configuration, each child of the profiles section is one profile, keyed by it
 | `requireRole` | `RequireRole` | `string?` | `null` (no gate) | A role the caller must hold. Matched with the principal's role claims (`ClaimsPrincipal.IsInRole`). |
 | `label` | `Label` | `string?` | `null` | A display name for host code and tools. BifrostQL does not send it in any response. |
 | `metadata` | `Metadata` | `string[]` / `IReadOnlyList<string>?` | `null` (base schema) | Metadata rules applied on top of the base `BifrostQL:Metadata` rules for requests using this profile. |
+| `allowWidening` | `AllowWidening` | `bool` | `false` | Lets `metadata` relax a base tenant, soft-delete, visibility or policy rule. Without it such an overlay stops startup. See [What a profile cannot change](#what-a-profile-cannot-change). |
 
 In code, `BifrostProfile.Name` (`string`, default `"default"`) sets the profile name; in
 configuration the JSON property name supplies it.
 
-These four settings are the only ones accepted. Any other key, such as a misspelled
+These five settings are the only ones accepted. Any other key, such as a misspelled
 `requireRol`, stops the host at startup with an error naming the profile and the key, because
 a role gate that silently did not apply would leave the profile open.
 
@@ -178,21 +183,24 @@ in an overlay, for example:
 - narrowing the mutation forms on offer (`mutation-forms`);
 - tightening a table's policy or row limits.
 
+An overlay may tighten tenant, soft-delete, visibility and policy rules but not relax them,
+unless the profile sets `allowWidening`. See [What a profile cannot change](#what-a-profile-cannot-change).
+
 Introspection and codegen against that profile see the overlaid schema, so generate a
 client's types with the same `X-BifrostQL-Profile` header the client will send.
 
-An overlay is validated when that profile's schema is first built, which is on the first
-request that selects it, not at startup. A broken overlay is evicted from the cache and makes
-every request for that profile fail with the message below, while the base schema and other
-profiles keep working. The detail is in the server log. `bifrost config-validate` checks only
-the base `BifrostQL:Metadata` rules, so to catch a bad overlay before deploying, merge the
-profile's overlay into a temporary copy and validate that copy:
+When the endpoint loads, every overlay is checked for widening (see below), and a widening
+overlay stops the load. Any other problem with an overlay shows up when that profile's schema
+is first built, which is on the first request that selects it. A broken overlay is evicted from
+the cache and makes every request for that profile fail with the message below, while the base
+schema and other profiles keep working. The detail is in the server log.
+
+`bifrost config-validate` checks the `BifrostQL:Profiles` section too: it parses each overlay's
+rules, and with `--connection-string` builds each profile's model from the base rules plus its
+overlay, reporting a model error or a widening overlay as an error that names the profile:
 
 ```bash
-jq '.BifrostQL.Metadata = (.BifrostQL.Metadata // []) + (.BifrostQL.Profiles.curated.metadata // [])' \
-  bifrostql.json > /tmp/curated-check.json
-
-bifrost config-validate --config /tmp/curated-check.json --connection-string "$BIFROST_CONN"
+bifrost config-validate --config bifrostql.json --connection-string "$BIFROST_CONN"
 ```
 
 ## Errors
@@ -217,15 +225,37 @@ configuration or permission error, not something to retry.
 
 ## What a profile cannot change
 
-A profile cannot remove protection. A profile can only switch modules in the application
-band, so any client-chosen profile name, including no name at all, leaves the security and
-data-integrity modules in place. Tenant isolation, authorization policy, soft-delete filtering,
-audit stamping and the rest run for every profile.
+A profile's `modules` cannot remove protection: a profile can only switch modules in the
+application band, so any client-chosen profile name, including no name at all, leaves the
+security and data-integrity modules in place.
 
-A metadata overlay can widen access as easily as narrow it, because its rules come after the
-base rules and replace any base value for the same key (for example, a less strict policy or
-a larger row ceiling). Review overlays with the same care as the base rules, and put a
-`requireRole` on any profile whose overlay widens access.
+A profile's `metadata` comes after the base rules and replaces any base value for the same key,
+so it could relax the rules those modules read. A caller can select any registered profile with
+`X-BifrostQL-Profile` or `?profile=` unless `requireRole` gates it, so BifrostQL refuses an
+overlay that relaxes any of these rules, and the endpoint does not load:
+
+- **Visibility:** a table or column hidden by the base rules (`visibility: hidden`, or an
+  excluded schema) must stay hidden.
+- **Tenant isolation:** `tenant-filter`, `tenant-context-key`, `auto-filter` and the other
+  tenant keys must keep their base value. Adding a `tenant-filter` or `auto-filter` the base does
+  not set is allowed.
+- **Soft delete:** `soft-delete`, `soft-delete-by`, `soft-delete-hard-role` and `delete-type`
+  must keep their base value. Adding a `soft-delete` the base does not set is allowed.
+- **Policy:** every `policy-*` key, `read-requires`, `write-requires`, `writable-values` and
+  `deny-mode` must keep its base value, with these tightenings allowed: `policy-read-deny`,
+  `policy-write-deny` and `policy-self-deny` may name more columns; `policy-actions` may keep a
+  subset of the base's actions, or be added to a table the base leaves without any policy;
+  `policy-row-scope`, `policy-write-scope`, `read-requires`, `write-requires` and
+  `writable-values` may be added where the base sets none; `policy-default: deny` may be added.
+
+The error names the profile and each relaxed rule, for example
+`Profile 'partner' metadata widens the base rules: dbo.orders.cost_price is hidden in the base and published by the profile`.
+Other keys (row ceilings, mutation forms, labels, joins) are not checked.
+
+A profile that must relax one of these rules sets `allowWidening: true`. Do that only on a
+profile that callers cannot pick for themselves: one gated by `requireRole`, or one the host
+assigns through its identity (a profile stamped by the host's `IBifrostAuthContextFactory`
+cannot be swapped by a header).
 
 `requireRole` decides who may *select* a profile. It does not grant any data access of its
 own; the caller's grants still decide what each query returns.

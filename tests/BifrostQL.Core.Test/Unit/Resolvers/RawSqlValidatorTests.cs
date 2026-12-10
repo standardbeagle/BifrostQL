@@ -615,6 +615,34 @@ public sealed class RawSqlValidatorTests
         result.IsValid.Should().BeTrue(result.ErrorMessage);
     }
 
+    // A sequence advances outside the transaction, so the read-only scope's rollback leaves it
+    // advanced. Each payload is a single SELECT that SQL Server's single-SELECT parse accepts.
+    [Theory]
+    [InlineData("SELECT NEXT VALUE FOR dbo.seq AS n")]
+    [InlineData("select next   value\nfor [seq] n")]
+    [InlineData("SELECT NEXT/**/VALUE FOR seq AS n")]
+    [InlineData("SELECT id, NEXT VALUE FOR seq OVER (ORDER BY id) AS n FROM t")]
+    [InlineData("WITH c AS (SELECT 1 AS x) SELECT NEXT VALUE FOR seq AS n FROM c")]
+    public void NextValueFor_ReturnsFail(string sql)
+    {
+        var result = _validator.Validate(sql);
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().StartWith("Forbidden SQL keyword detected: NEXT");
+        BifrostQL.SqlServer.SqlServerDialect.Instance.ValidateReadOnlySql(sql).IsValid.Should().BeFalse();
+    }
+
+    // The words alone, in a column alias or a string, are not the sequence expression.
+    [Theory]
+    [InlineData("SELECT next_value, value_for FROM t")]
+    [InlineData("SELECT 'NEXT VALUE FOR seq' AS s")]
+    public void NextValueFor_AsDataOrOtherNames_ReturnsValid(string sql)
+    {
+        var result = _validator.Validate(sql);
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
     #endregion
 
     #region Schema Integration Tests

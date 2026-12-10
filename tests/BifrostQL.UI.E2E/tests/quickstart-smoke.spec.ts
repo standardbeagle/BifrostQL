@@ -20,48 +20,32 @@ const SCHEMAS: { displayName: string; tables: string[] }[] = [
   { displayName: 'IoT Sensors', tables: ['manufacturers', 'sensor_models', 'locations', 'sensors', 'sensor_readings', 'alerts'] },
 ];
 
-// Tables whose FK label column equals the PK — these regressed when a
+// Every table is also checked for a GraphQL error on screen: tables whose FK
+// label column equals the PK (Classroom assignments, submissions, enrollments;
+// Project Tracker labels, task_labels; IoT Sensors sensors) regressed when a
 // DistinctBy(c => c.DbName) dropped the duplicate alias.
-const JOIN_REGRESSION = [
-  { schema: 'Classroom', table: 'assignments' },
-  { schema: 'Classroom', table: 'submissions' },
-  { schema: 'Classroom', table: 'enrollments' },
-  { schema: 'Project Tracker', table: 'labels' },
-  { schema: 'Project Tracker', table: 'task_labels' },
-  { schema: 'IoT Sensors', table: 'sensors' },
-];
-
+//
+// One quickstart per schema. The checks only read, so every table opens in the
+// database that one quickstart created, a step per table naming the one that
+// failed. This used to be a test, and a fresh quickstart, per table: 51 tests,
+// 45 of them repeating their schema's setup (~3 of the suite's 22 minutes).
 for (const schema of SCHEMAS) {
-  test.describe(`${schema.displayName} quickstart`, () => {
-    test('creates the database and lists every table', async ({ page }) => {
-      await runQuickstart(page, schema.displayName);
-      for (const table of schema.tables) {
-        await expect(
-          page.locator(`a.plain-link[href="/${table}"]`),
-          `sidebar should link to '${table}'`
-        ).toHaveCount(1);
-      }
-    });
-
+  test(`${schema.displayName} quickstart creates the database, lists every table and loads each one`, async ({ page }) => {
+    await runQuickstart(page, schema.displayName);
     for (const table of schema.tables) {
-      test(`loads data rows for ${table}`, async ({ page }) => {
-        await runQuickstart(page, schema.displayName);
+      await expect(
+        page.locator(`a.plain-link[href="/${table}"]`),
+        `sidebar should link to '${table}'`
+      ).toHaveCount(1);
+    }
+    for (const table of schema.tables) {
+      await test.step(`loads data rows for ${table}`, async () => {
         await openTable(page, table);
         await expect(dataRows(page).first()).toBeVisible({ timeout: 10_000 });
         expect(await dataRows(page).count()).toBeGreaterThan(0);
+        // No "Unable to find queryField" / introspection error surfaced.
+        await expect(page.getByText(/Unable to find queryField|Cannot query field/i)).toHaveCount(0);
       });
     }
   });
 }
-
-test.describe('Join column rendering (duplicate PK alias)', () => {
-  for (const { schema, table } of JOIN_REGRESSION) {
-    test(`${schema} → ${table} renders without a GraphQL error`, async ({ page }) => {
-      await runQuickstart(page, schema);
-      await openTable(page, table);
-      await expect(dataRows(page).first()).toBeVisible({ timeout: 10_000 });
-      // No "Unable to find queryField" / introspection error surfaced.
-      await expect(page.getByText(/Unable to find queryField|Cannot query field/i)).toHaveCount(0);
-    });
-  }
-});

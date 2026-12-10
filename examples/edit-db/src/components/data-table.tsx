@@ -1,4 +1,4 @@
-import { forwardRef, memo, useId, type ReactNode, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useId, type ReactNode, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
     flexRender,
     useTable,
@@ -17,6 +17,7 @@ import {
     TableHead,
     TableHeader,
     TableRow,
+    TableWindowSpacer,
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -50,7 +51,7 @@ import {
     Pencil,
     Trash2,
 } from 'lucide-react';
-import { RowActions } from './row-actions';
+import { RowActions, ROW_ACTIONS_COLUMN_ID, rowActionsColumnWidth } from './row-actions';
 import { PageJump } from './page-jump';
 import { pageSizesUnderCeiling } from '@bifrostql/react';
 import { FilterChipRow, type FilterChip } from './filter-chips';
@@ -71,7 +72,7 @@ import { useRowHoverActions } from '@/hooks/useRowHoverActions';
 import { useGridKeyboard } from '@/hooks/useGridKeyboard';
 import { useRowWindow } from '@/hooks/useRowWindow';
 import { useRovingToolbar } from '@/hooks/useRovingToolbar';
-import { GRID_BODY_MIN_HEIGHT, TABLE_ROW_HEIGHT } from '@/components/ui/table';
+import { GRID_BODY_MIN_HEIGHT } from '@/components/ui/table';
 import { useGridNotice } from '@/hooks/useGridNotice';
 import { useGridCopy } from '@/hooks/useGridCopy';
 import type { RowCopyFormat } from '@/lib/grid-copy';
@@ -387,6 +388,10 @@ export function DataTable<TData extends RowData>({
         setRowSelection({});
     }
 
+    // A count, not the callbacks: a host passing inline handlers must not
+    // rebuild the column set on every render.
+    const rowActionCount = (onCopyRow ? 1 : 0) + (onEditRow ? 1 : 0) + (onDeleteRow ? 1 : 0);
+    const rowActionsWidth = useMemo(() => rowActionsColumnWidth(rowActionCount), [rowActionCount]);
     // Build columns with optional select column. Memoized so the table doesn't
     // see a fresh `columns` identity every render (which forces it to re-derive
     // its column models) — matters once hover/resize churn is in play.
@@ -422,8 +427,24 @@ export function DataTable<TData extends RowData>({
             leading: tableName ? defaultColumns?.[tableName] : undefined,
             trailing: trailingColumns,
         }));
+        // The hovered row's Copy/Edit/Delete sit in a column of their own
+        // (row-actions.tsx), so they never cover a data cell's controls (T-01).
+        if (rowActionsWidth > 0) {
+            const width = rowActionsWidth;
+            cols.push({
+                id: ROW_ACTIONS_COLUMN_ID,
+                header: () => <span className="sr-only">Row actions</span>,
+                cell: () => null,
+                enableSorting: false,
+                enableHiding: false,
+                enableResizing: false,
+                size: width,
+                minSize: width,
+                maxSize: width,
+            });
+        }
         return cols;
-    }, [columns, selectable, defaultColumns, tableName, trailingColumns]);
+    }, [columns, selectable, defaultColumns, tableName, trailingColumns, rowActionsWidth]);
 
     // Host defaults for this table, expanded against the columns it actually has.
     // Only consulted while the viewer has no stored selection.
@@ -857,6 +878,9 @@ export function DataTable<TData extends RowData>({
                     aria-label={label}
                     data-print="grid"
                     style={{ tableLayout: 'fixed', width: table.getTotalSize() }}
+                    // A cell scrolled into view (keyboard focus, a scrolled-to
+                    // control) stops short of the pinned actions column, not under it.
+                    containerStyle={rowActionsWidth > 0 ? { scrollPaddingRight: rowActionsWidth } : undefined}
                     aria-rowcount={ariaRowCount}
                 >
                     {/* Column widths live on <colgroup> under table-layout:fixed so
@@ -875,7 +899,9 @@ export function DataTable<TData extends RowData>({
                                     <TableHead
                                         key={header.id}
                                         data-col-id={header.column.id}
-                                        className="relative"
+                                        // The actions column stays at the grid's right edge (sticky)
+                                        // over the columns scrolled under it.
+                                        className={header.column.id === ROW_ACTIONS_COLUMN_ID ? 'sticky right-0 bg-background' : 'relative'}
                                         // On the primary sort column only (APG grid): later
                                         // keys of a multi-sort show their number instead.
                                         aria-sort={headerAriaSort(sorting, header.column.id, header.column.getCanSort())}
@@ -908,7 +934,7 @@ export function DataTable<TData extends RowData>({
                         ))}
                     </TableHeader>
                     {rowWindow.windowed && rowWindow.window.start > 0 && (
-                        <GridSpacer ref={bodyStartRef} rows={rowWindow.window.start} colSpan={allColumns.length} />
+                        <TableWindowSpacer ref={bodyStartRef} rows={rowWindow.window.start} colSpan={allColumns.length} />
                     )}
                     <TableBody ref={rowWindow.windowed && rowWindow.window.start > 0 ? undefined : bodyStartRef}>
                         {loading ? (
@@ -954,21 +980,23 @@ export function DataTable<TData extends RowData>({
                                 />
                             ))
                         )}
+                        {/* Portalled into the hovered row's actions cell; rendered here so
+                            the grid's keyboard handlers see keys from its buttons. */}
+                        {hoveredRow && rowActionCount > 0 && (
+                            <RowActions
+                                anchorEl={hoveredRow.el}
+                                onEdit={onEditRow ? handleHoverEdit : undefined}
+                                onDelete={onDeleteRow ? handleHoverDelete : undefined}
+                                onCopy={onCopyRow ? handleHoverCopy : undefined}
+                                onMouseEnter={cancelDismiss}
+                                onDismiss={scheduleDismiss}
+                            />
+                        )}
                     </TableBody>
                     {rowWindow.windowed && rowWindow.window.end < bodyRows.length && (
-                        <GridSpacer rows={bodyRows.length - rowWindow.window.end} colSpan={allColumns.length} />
+                        <TableWindowSpacer rows={bodyRows.length - rowWindow.window.end} colSpan={allColumns.length} />
                     )}
                 </Table>
-                {hoveredRow && (onEditRow || onDeleteRow || onCopyRow) && (
-                    <RowActions
-                        anchorEl={hoveredRow.el}
-                        onEdit={onEditRow ? handleHoverEdit : undefined}
-                        onDelete={onDeleteRow ? handleHoverDelete : undefined}
-                        onCopy={onCopyRow ? handleHoverCopy : undefined}
-                        onMouseEnter={cancelDismiss}
-                        onDismiss={scheduleDismiss}
-                    />
-                )}
             </div>
             <div ref={pagerRef} data-print="hide" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1.5 border-t border-border mt-auto shrink-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -1058,21 +1086,6 @@ export function DataTable<TData extends RowData>({
     );
 }
 
-/**
- * The height of the rows a windowed grid body leaves out (R2-20), in a body
- * of its own so the data rows' zebra stripes (nth-child) are not shifted, and
- * hidden from assistive technology: aria-rowcount/aria-rowindex say where the
- * rendered rows sit. The grid keyboard skips it (`data-grid-spacer`).
- */
-const GridSpacer = forwardRef<HTMLTableSectionElement, { rows: number; colSpan: number }>(function GridSpacer({ rows, colSpan }, ref) {
-    return (
-        <tbody ref={ref} aria-hidden="true" data-grid-spacer="">
-            <tr data-grid-spacer="" style={{ height: rows * TABLE_ROW_HEIGHT }}>
-                <td colSpan={colSpan} style={{ padding: 0, border: 0 }} />
-            </tr>
-        </tbody>
-    );
-});
 
 interface DataTableRowProps<TData extends RowData> {
     row: Row<DataTableFeatures, TData>;
@@ -1217,6 +1230,17 @@ function DataTableRowInner<TData extends RowData>({
                 const editable = !!onStartEditCell && !!inlineEditableColumns?.has(columnId);
                 const isEditing = editingColumnId === columnId;
                 const hasPending = !!pending && columnId in pending;
+                if (columnId === ROW_ACTIONS_COLUMN_ID) {
+                    // Holds the hovered row's toolbar (RowActions portals into it).
+                    // Sticky at the grid's right edge, opaque so the columns scrolled
+                    // under it neither show nor take its clicks; the inner layer
+                    // repeats the row's own tint (stripe, hover, selection).
+                    return (
+                        <TableCell key={cell.id} data-col-id={columnId} data-print="hide" className="sticky right-0 bg-background p-0">
+                            <span aria-hidden="true" className="pointer-events-none absolute inset-0 [tr:nth-child(even)_&]:bg-muted/25 group-hover/row:bg-muted/50 group-data-[state=selected]/row:bg-muted" />
+                        </TableCell>
+                    );
+                }
                 return (
                     <TableCell
                         key={cell.id}

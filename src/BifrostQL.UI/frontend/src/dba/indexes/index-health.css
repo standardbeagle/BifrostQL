@@ -1,0 +1,227 @@
+/* Index health (dba/indexes). Theme tokens only. */
+
+.dba-indexes__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.dba-indexes__modes {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 2px 8px 4px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+
+.dba-indexes__modes legend {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.dba-indexes__modes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dba-indexes__button,
+.dba-indexes__chip {
+  padding: 3px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-secondary);
+  color: var(--ui-secondary-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dba-indexes__button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.dba-indexes__chip[aria-checked="true"] {
+  border-color: var(--ui-ring);
+  background: var(--status-selected-surface);
+  color: var(--ui-foreground);
+}
+
+.dba-indexes__button:focus-visible,
+.dba-indexes__chip:focus-visible,
+.dba-indexes__sort:focus-visible,
+.dba-indexes__scroll:focus-visible,
+.dba-indexes select:focus-visible,
+.dba-indexes input:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.dba-indexes__filters {
+  display: flex;
+  gap: 6px;
+}
+
+.dba-indexes__tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dba-indexes__tiles li {
+  padding: 6px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+}
+
+.dba-indexes__tile-value {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dba-indexes__scroll {
+  max-height: 55vh;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+
+.dba-indexes__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dba-indexes__table th,
+.dba-indexes__table td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--ui-border);
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.dba-indexes__table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ui-card);
+}
+
+.dba-indexes__table tbody th {
+  font-weight: 600;
+}
+
+.dba-indexes__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.dba-indexes__sort {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ui-foreground);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dba-indexes__row--attention th {
+  box-shadow: inset 3px 0 0 var(--accent-warning);
+}
+
+.dba-indexes__badge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  color: var(--ui-foreground);
+  font-size: 11px;
+}
+
+.dba-indexes__badge--unused,
+.dba-indexes__badge--duplicate,
+.dba-indexes__badge--redundant {
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-text);
+}
+
+.dba-indexes__badge--invalid,
+.dba-indexes__badge--disabled {
+  border-color: var(--status-danger-border);
+  color: var(--status-danger-text);
+}
+
+.dba-indexes__actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.dba-indexes__actions select {
+  padding: 2px 4px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: var(--ui-background);
+  color: var(--ui-foreground);
+  font: inherit;
+}
+
+.dba-indexes__overlap h4 {
+  margin: 8px 0 4px;
+}
+
+.dba-indexes__overlap ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.dba-indexes__overlap li {
+  margin-bottom: 8px;
+}
+
+.dba-indexes__overlap p {
+  margin: 2px 0 4px;
+  color: var(--ui-muted-foreground);
+}
+
+.dba-indexes__charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.dba-indexes__chart {
+  margin: 0;
+}
+
+.dba-indexes__chart figcaption {
+  font-weight: 600;
+}
+
+.dba-indexes__chart-box {
+  min-height: 220px;
+}
+
+.dba-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

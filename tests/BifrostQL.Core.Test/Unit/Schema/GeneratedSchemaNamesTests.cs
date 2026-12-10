@@ -35,9 +35,11 @@ public sealed class GeneratedSchemaNamesTests
     // target table that keeps only its types).
     private static IDbModel RichModel() =>
         DbModelTestFixture.Create()
+            .WithDialect(BifrostQL.Sqlite.SqliteDialect.Instance)
             .WithModelMetadata(MetadataKeys.History.Table, "dbo.__history")
             .WithTable("orders", t => t.WithSchema("dbo").WithPrimaryKey("id")
                 .WithColumn("total", "int")
+                .WithColumn("placed_at", "datetime")
                 .WithMetadata(MetadataKeys.FilteredUpdate.Enabled, "enabled")
                 .WithMetadata(MetadataKeys.History.Enabled, MetadataKeys.History.AllOperations))
             .WithTable("notes", t => t.WithSchema("dbo").WithPrimaryKey("code", "nvarchar")
@@ -49,7 +51,7 @@ public sealed class GeneratedSchemaNamesTests
     // names is the schema-wide part (shared enums, per-scalar filter inputs, metadata types).
     private static IDbModel BaselineModel() =>
         DbModelTestFixture.Create()
-            .WithTable("baseline", t => t.WithSchema("dbo").WithPrimaryKey("id").WithColumn("label", "nvarchar"))
+            .WithTable("baseline", t => t.WithSchema("dbo").WithPrimaryKey("id").WithColumn("label", "nvarchar").WithColumn("seen_at", "datetime"))
             .Build();
 
     private static (HashSet<string> Types, HashSet<string> Query, HashSet<string> Mutation) SchemaWide()
@@ -116,6 +118,9 @@ public sealed class GeneratedSchemaNamesTests
         // The gated names are present, so the fixture really reaches each branch.
         Listed(GeneratedNameSpace.Type).Should().Contain(new[] { "orders_aggregateFields", "orders_set", "orders_update_where" });
         Listed(GeneratedNameSpace.Type).Should().NotContain("notes_aggregateFields");
+        // A date column (with a dialect that buckets it) adds the groupByGrain enum and input.
+        Listed(GeneratedNameSpace.Type).Should().Contain(new[] { "orders_dateColumnEnum", "orders_groupByGrain", "orders_countDistinctFields", "orders_aggregateOrder" });
+        Listed(GeneratedNameSpace.Type).Should().NotContain("notes_dateColumnEnum");
         Listed(GeneratedNameSpace.QueryField).Should().Contain("ordersHistory").And.NotContain("__history");
     }
 }

@@ -148,6 +148,29 @@ enum PivotAggregate {
   max
 }
 
+enum AggregateMeasure {
+  count
+  countDistinct
+  sum
+  avg
+  min
+  max
+}
+
+enum AggregateDirection {
+  asc
+  desc
+}
+
+enum DateGrain {
+  year
+  quarter
+  month
+  week
+  day
+  hour
+}
+
 enum bifrost_save_op {
   insert
   update
@@ -216,10 +239,10 @@ enum AggregateOperations {
 
 type database {
   customers(limit: Int, offset: Int, sort: [customersSortEnum!], filter: TableFiltercustomersInput, _primaryKey: [String]): customers_paged
-  customersAggregate(limit: Int, offset: Int, filter: TableFiltercustomersInput, groupBy: [customersEnum!]): [customers_aggregate!]!
+  customersAggregate(limit: Int, offset: Int, filter: TableFiltercustomersInput, groupBy: [customersEnum!], orderBy: [customers_aggregateOrder!]): [customers_aggregate!]!
   customersPivot(rowKeys: [customersEnum!]!, pivotColumn: customersEnum!, valueColumn: customersEnum!, aggregate: PivotAggregate! = count, filter: TableFiltercustomersInput): JSON!
   orders(limit: Int, offset: Int, sort: [ordersSortEnum!], filter: TableFilterordersInput, _primaryKey: [String], _includeDeleted: Boolean, _onlyDeleted: Boolean): orders_paged
-  ordersAggregate(limit: Int, offset: Int, filter: TableFilterordersInput, groupBy: [ordersEnum!]): [orders_aggregate!]!
+  ordersAggregate(limit: Int, offset: Int, filter: TableFilterordersInput, groupBy: [ordersEnum!], orderBy: [orders_aggregateOrder!]): [orders_aggregate!]!
   ordersPivot(rowKeys: [ordersEnum!]!, pivotColumn: ordersEnum!, valueColumn: ordersEnum!, aggregate: PivotAggregate! = count, filter: TableFilterordersInput): JSON!
   _dbSchema(graphQlName: String): [dbTableSchema!]!
   _grants: [String!]!
@@ -258,6 +281,20 @@ type customers_aggregate {
   _avg: customers_aggregateFields
   _min: customers_aggregateFields
   _max: customers_aggregateFields
+  _countDistinct: customers_countDistinctFields
+}
+
+type customers_countDistinctFields {
+  id: Int
+  name: Int
+  email: Int
+  created_at: Int
+}
+
+input customers_aggregateOrder {
+  measure: AggregateMeasure!
+  column: customersEnum
+  direction: AggregateDirection! = asc
 }
 
 type customers_aggregateFields {
@@ -294,6 +331,22 @@ type orders_aggregate {
   _avg: orders_aggregateFields
   _min: orders_aggregateFields
   _max: orders_aggregateFields
+  _countDistinct: orders_countDistinctFields
+}
+
+type orders_countDistinctFields {
+  id: Int
+  customer_id: Int
+  status: Int
+  total: Int
+  notes: Int
+  deleted_at: Int
+}
+
+input orders_aggregateOrder {
+  measure: AggregateMeasure!
+  column: ordersEnum
+  direction: AggregateDirection! = asc
 }
 
 type orders_aggregateFields {
@@ -634,6 +687,8 @@ type dbColumnSchema {
   isDeletedOnColumn: Boolean!
   isDeletedColumn: Boolean!
   isLargeValue: Boolean!
+  "True when <table>Aggregate(groupByGrain:) can bucket this column by year, quarter, month, week, day or hour."
+  supportsDateGrain: Boolean!
   maxLength: Int
   minLength: Int
   min: String

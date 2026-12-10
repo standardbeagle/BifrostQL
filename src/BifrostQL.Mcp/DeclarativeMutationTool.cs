@@ -87,7 +87,7 @@ namespace BifrostQL.Mcp
             // The table is resolved by its schema-qualified name (the client-name rule the
             // write pipeline itself applies), never by bare DbName: one name can exist in two
             // schemas, and the first match would hand this tool the other table's key arity.
-            var model = await executor.GetModelAsync(endpoint);
+            var model = await executor.GetModelAsync(endpoint, userContext);
             var keyColumnCount = model.TryGetTableFromClientName(mutation.Table, out var declaredTable)
                 ? declaredTable.KeyColumns.Count()
                 : 1;

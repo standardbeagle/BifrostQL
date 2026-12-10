@@ -27,6 +27,7 @@ namespace BifrostQL.Server.Test.OData
             var model = Substitute.For<IDbModel>();
             model.Tables.Returns(Array.Empty<IDbTable>());
             reads.GetModelAsync(Arg.Any<string?>()).Returns(Task.FromResult(model));
+            reads.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(Task.FromResult(model));
             RequestDelegate next = _ => throw new InvalidOperationException("the OData endpoint terminates the request");
             return new ODataMiddleware(next, options, authenticator, reads, NullLogger<ODataMiddleware>.Instance);
         }

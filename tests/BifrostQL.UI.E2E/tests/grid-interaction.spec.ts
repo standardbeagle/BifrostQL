@@ -34,6 +34,26 @@ test.describe('Grid interaction (E-commerce)', () => {
     await expect(priceCell).toHaveAttribute('aria-sort', 'ascending');
   });
 
+  // T-04: with the pointer resting on a header after a sort click, the column
+  // info card's open delay ran out and the card popped over the sorted rows.
+  test('a sort click keeps the header card shut until the pointer leaves and comes back', async ({ page }) => {
+    await openTable(page, 'products');
+    await page.clock.install();
+    const label = header(page, /^price$/i);
+    await label.hover();
+    await page.clock.runFor(100);
+    await label.click();
+    await page.clock.runFor(1500);
+    const card = page.locator('[data-slot="hover-card-content"]');
+    await expect(card).toHaveCount(0);
+    // Control: the pointer back on the header after leaving opens the card.
+    await page.mouse.move(5, 880);
+    await page.clock.runFor(500);
+    await label.hover();
+    await page.clock.runFor(1500);
+    await expect(card).toHaveCount(1);
+  });
+
   // UI-007: deleting an order cascades its order items away; the confirm said
   // only "Delete 1 row?".
   test('the delete confirm counts the rows that link to the row', async ({ page }) => {
@@ -60,7 +80,7 @@ test.describe('Delete confirm (Classroom)', () => {
       'SELECT instructor_id, COUNT(*) AS n FROM courses GROUP BY instructor_id ORDER BY instructor_id LIMIT 1');
     await openTable(page, 'instructors');
     const row = dataRows(page).filter({ has: page.locator('td[data-col-id="instructor_id"]', { hasText: new RegExp(`^${instructorId}$`) }) }).first();
-    // The row's actions float outside the <tr>: one toolbar, for the hovered row.
+    // The hovered row shows its actions in its own actions cell.
     await row.hover();
     await page.locator('button[aria-label="Delete row"]').first().click();
     const confirm = page.locator('[role=dialog]').filter({ hasText: /Delete \d+ row/ });

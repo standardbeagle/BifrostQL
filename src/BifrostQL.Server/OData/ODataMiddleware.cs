@@ -189,7 +189,7 @@ namespace BifrostQL.Server.OData
             if (name.Length == 0 || name.Contains('/') || name.Contains('('))
                 throw ODataProtocolException.AddressingNotSupported();
 
-            var model = await _reads.GetModelAsync(_options.Endpoint);
+            var model = await _reads.GetModelAsync(_options.Endpoint, userContext);
             var entities = ODataModelVisibility.Project(model, userContext);
             var entity = ResolveEntitySet(entities, name);
 
@@ -375,7 +375,7 @@ namespace BifrostQL.Server.OData
         private async Task WriteMetadataAsync(HttpContext context, IDictionary<string, object?> userContext)
         {
             var entities = await ProjectAsync(userContext);
-            var model = await _reads.GetModelAsync(_options.Endpoint);
+            var model = await _reads.GetModelAsync(_options.Endpoint, userContext);
             var xml = ODataDocumentWriter.WriteMetadata(entities, model.TypeMapper);
 
             await WriteBodyAsync(context, "application/xml; charset=utf-8", xml);
@@ -383,7 +383,7 @@ namespace BifrostQL.Server.OData
 
         private async Task<IReadOnlyList<ODataEntity>> ProjectAsync(IDictionary<string, object?> userContext)
         {
-            var model = await _reads.GetModelAsync(_options.Endpoint);
+            var model = await _reads.GetModelAsync(_options.Endpoint, userContext);
             return ODataModelVisibility.Project(model, userContext);
         }
 

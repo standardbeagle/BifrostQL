@@ -86,7 +86,7 @@ mutation field. Tables with [change history](/BifrostQL/concepts/temporal-histor
 ```graphql
 type database {
   orders(limit: Int, offset: Int, sort: [ordersSortEnum!], filter: TableFilterordersInput, _primaryKey: [String], _includeDeleted: Boolean, _onlyDeleted: Boolean): orders_paged
-  ordersAggregate(limit: Int, offset: Int, filter: TableFilterordersInput, groupBy: [ordersEnum!]): [orders_aggregate!]!
+  ordersAggregate(limit: Int, offset: Int, filter: TableFilterordersInput, groupBy: [ordersEnum!], orderBy: [orders_aggregateOrder!]): [orders_aggregate!]!
   ordersPivot(rowKeys: [ordersEnum!]!, pivotColumn: ordersEnum!, valueColumn: ordersEnum!, aggregate: PivotAggregate! = count, filter: TableFilterordersInput): JSON!
 }
 
@@ -257,6 +257,8 @@ Every name below is generated for each table, with `<table>` replaced by the tab
 | `orders_paged` | object type | `<table>_paged` |
 | `orders_aggregate` | object type | `<table>_aggregate` |
 | `orders_aggregateFields` | object type | `<table>_aggregateFields` |
+| `orders_countDistinctFields` | object type | `<table>_countDistinctFields` |
+| `orders_aggregateOrder` | input type | `<table>_aggregateOrder` |
 | `TableFilterordersInput` | input type | `TableFilter<table>Input` |
 | `FilterTypeordersEnumInput` | input type | `FilterType<table>EnumInput` |
 | `orders_AggregateValue` | input type | `<table>_AggregateValue` |

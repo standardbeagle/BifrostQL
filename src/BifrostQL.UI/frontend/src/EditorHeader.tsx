@@ -4,7 +4,7 @@ import type { ApiProfile } from './profiles/types';
 import type { ConnectionInfo } from './connection';
 import type { TransportMode } from './lib/transport';
 
-import { EDITOR_PANES, type EditorPane } from './lib/editor-panes';
+import { BRIDGE_PANES, EDITOR_PANES, type EditorPane } from './lib/editor-panes';
 
 export type { EditorPane };
 
@@ -107,7 +107,7 @@ export function EditorHeader({
         </button>
       </div>
       <div role="group" aria-label="Editor pane" className="bifrost-header__panes">
-        {EDITOR_PANES.filter(([pane]) => sqlBridgeAvailable || pane !== 'sql').map(([pane, label]) => (
+        {EDITOR_PANES.filter(([pane]) => sqlBridgeAvailable || !BRIDGE_PANES.has(pane)).map(([pane, label]) => (
           <button
             key={pane}
             type="button"

@@ -68,3 +68,22 @@ export function ownRowLabel(row: Record<string, unknown> | undefined, table: Lab
     const value = text(row[labelColumnOf(table)!]);
     return value === '' ? undefined : value;
 }
+
+/**
+ * The text a foreign key shows when its value names no row of the linked
+ * table (an orphan: a legacy table with no constraint, a link inferred from
+ * column names, a constraint created NOCHECK): the stored key, then that
+ * nothing matched, so it never reads as NULL or as a linked row's label.
+ * `tableLabel` is the linked table's display label. Every surface that names
+ * a linked row (grid cell, record dialog, form runner, subform, filter chip,
+ * grouped-grid bucket, the desktop UI's pivot, charts and reports) says it
+ * through here.
+ */
+export function unmatchedKeyText(key: unknown, tableLabel: string): string {
+    return `${text(key)} (${unmatchedRowPhrase(tableLabel)})`;
+}
+
+/** "no matching Products row": the marker {@link unmatchedKeyText} appends. */
+export function unmatchedRowPhrase(tableLabel: string): string {
+    return `no matching ${tableLabel} row`;
+}

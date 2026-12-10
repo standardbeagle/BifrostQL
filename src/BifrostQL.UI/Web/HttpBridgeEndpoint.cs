@@ -30,9 +30,15 @@ namespace BifrostQL.UI.Web
             // The vault and save-file handlers are deliberately absent: they drive
             // native windows (credential prompts, the OS save dialog), which do not
             // exist headless — and the vault ones additionally mutate stored secrets.
-            new RawSqlBridgeHandler(state).Register(bridge);
+            new RawSqlBridgeHandler(state, app.Services.GetService<BifrostQL.Dba.IDbaWorkloadSink>()).Register(bridge);
             new VisualQueryBridgeHandlers(state, app.Services).Register(bridge);
             new SchemaDdlBridgeHandler(state, app.Services).Register(bridge);
+            new MetadataBridgeHandlers(state, app.Services).Register(bridge);
+            // The host's one DbaServices (BifrostUiWebHost), so both transports share recordings,
+            // preview tokens and the capability cache; a bare test app gets its own.
+            var dba = app.Services.GetService<DbaServices>() ?? DbaServices.Create(state);
+            new DbaBridgeHandlers(state, dba).Register(bridge);
+            new DataToolsBridgeHandlers(state, dba, app.Services).Register(bridge);
 
             app.MapGet(HttpBridgeHost.RoutePrefix, () => Results.Ok(new { enabled = true }));
 

@@ -136,6 +136,21 @@ namespace BifrostQL.Mcp
         /// argument and refuses an options object that sets this one.
         /// </summary>
         public string? Endpoint { get; set; }
+
+        /// <summary>
+        /// A registered profile every MCP tool call runs under: its metadata overlay (hidden tables
+        /// and columns, read-only tables, row filters, policy) shapes what the schema tools describe
+        /// and every read and write the tools run. MCP reads no client profile selection, so the
+        /// caller cannot pick another one. A caller without the profile's <c>requireRole</c> is
+        /// refused like a caller with no identity. Null (the default) runs the tools under the
+        /// caller's projected context, which is the endpoint's base model unless the host's identity
+        /// projection stamps a profile.
+        /// <para>A name the profile registry does not hold stops the host when the adapter (stdio)
+        /// or the <see cref="BifrostMcpHttpExtensions.AddBifrostMcpHttp"/> mount (HTTP) starts. When
+        /// the host's <see cref="IBifrostAuthContextFactory"/> already stamps a different profile on
+        /// a caller, that caller is refused rather than switched.</para>
+        /// </summary>
+        public string? Profile { get; set; }
     }
 
     /// <summary>
@@ -220,6 +235,7 @@ namespace BifrostQL.Mcp
             // instead of failing every tool call.
             MountAuthRequirement.RequireOneServedEndpoint(_services, _authOptions.Endpoint,
                 nameof(BifrostMcpAdapter), $"{nameof(McpAuthOptions)}.{nameof(McpAuthOptions.Endpoint)}");
+            RequirePinnedProfile(_services, _authOptions, nameof(BifrostMcpAdapter));
         }
 
         /// <summary>
@@ -234,7 +250,9 @@ namespace BifrostQL.Mcp
         /// </summary>
         internal static Func<CancellationToken, ValueTask<IDictionary<string, object?>>> CreateUserContextProvider(
             IBifrostAuthContextFactory authContextFactory, IServiceProvider services, McpAuthOptions authOptions)
-            => async cancellationToken =>
+        {
+            var pinned = RequirePinnedProfile(services, authOptions, nameof(BifrostMcpAdapter));
+            return async cancellationToken =>
             {
                 // <paramref name="services"/> is the adapter's captured ROOT provider (the
                 // stdio transport has no per-request scope). Project inside a dedicated
@@ -258,9 +276,32 @@ namespace BifrostQL.Mcp
                 if (principal is not null)
                     carrier.User = principal;
 
-                return NormalizeProjection(await authContextFactory.CreateUserContextAsync(
-                    carrier, carrier.RequestServices, cancellationToken).ConfigureAwait(false));
+                return StampPinnedProfile(pinned, principal, NormalizeProjection(await authContextFactory.CreateUserContextAsync(
+                    carrier, carrier.RequestServices, cancellationToken).ConfigureAwait(false)));
             };
+        }
+
+        /// <summary>
+        /// The <see cref="McpAuthOptions.Profile"/> the tools run under, resolved once when the
+        /// transport starts: null when none is set; a name the registry does not hold throws
+        /// (startup), never a per-call fallback to the base model.
+        /// </summary>
+        internal static Core.Modules.BifrostProfile? RequirePinnedProfile(
+            IServiceProvider services, McpAuthOptions authOptions, string site)
+            => ChatProfileBinding.RequireRegistered(services, authOptions.Profile, site,
+                $"{nameof(McpAuthOptions)}.{nameof(McpAuthOptions.Profile)}");
+
+        /// <summary>
+        /// Stamps the pinned profile on a normalised projection (<see cref="ChatProfileBinding"/>, the
+        /// rule the chat mount uses). A caller the pin refuses (missing <c>requireRole</c>, or a
+        /// different profile stamped by the host's factory) gets <see cref="McpIdentityException"/>,
+        /// the funnelled sanitized refusal.
+        /// </summary>
+        internal static IDictionary<string, object?> StampPinnedProfile(
+            Core.Modules.BifrostProfile? pinned, ClaimsPrincipal? principal, IDictionary<string, object?> userContext)
+            => ChatProfileBinding.Stamp(pinned, principal, userContext, logger: null) == ProfilePinOutcome.Refused
+                ? throw new McpIdentityException()
+                : userContext;
 
         /// <summary>
         /// Normalises a factory projection to the case-insensitive user context every surface

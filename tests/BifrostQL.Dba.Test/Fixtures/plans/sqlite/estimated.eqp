@@ -1,0 +1,3 @@
+5|0|SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+9|0|SEARCH o USING INDEX ix_orders_customer_dup (customer_id=?)
+20|0|USE TEMP B-TREE FOR ORDER BY

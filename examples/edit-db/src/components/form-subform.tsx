@@ -14,6 +14,7 @@ import { pkFilterFor, rowIdOf } from '../lib/row-id';
 import { formatColumnValue } from '../lib/format-value';
 import { FormRunnerView } from './form-runner';
 import { ConfirmDialog } from './confirm-dialog';
+import { UnmatchedKey } from './empty-value';
 
 interface Props { parent: Table; child: Table; subform: FormSubform; row: Record<string, unknown>; }
 
@@ -64,8 +65,16 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
   }), [child, fkByColumn]);
   const cellText = (r: Record<string, unknown>, c: Table['columns'][number]) => {
     const fk = fkByColumn.get(c.name);
-    const label = fk ? joinedRowLabel(r[fk.join.fieldName ?? fk.join.destinationTable] as Record<string, unknown> | undefined, fk.table) : '';
-    return label || formatColumnValue(r[c.name], c);
+    const linked = fk ? r[fk.join.fieldName ?? fk.join.destinationTable] as Record<string, unknown> | null | undefined : undefined;
+    const label = fk ? joinedRowLabel(linked ?? undefined, fk.table) : '';
+    if (label) return label;
+    // A key the read selected a link for, whose link came back empty, names
+    // no row (T-07): say so rather than show it like any other key.
+    const value = r[c.name];
+    if (fk && linked === null && value !== null && value !== undefined && singleJoinSelection(fk.join, fk.table) !== null) {
+      return <UnmatchedKey tableLabel={fk.table.label}>{formatColumnValue(value, c)}</UnmatchedKey>;
+    }
+    return formatColumnValue(value, c);
   };
   // The join columns hold the parent's key on every row, and shown through
   // their FK label they read as the parent's label column: an order's status

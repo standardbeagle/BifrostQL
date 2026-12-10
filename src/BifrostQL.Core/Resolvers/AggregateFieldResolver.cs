@@ -44,7 +44,7 @@ namespace BifrostQL.Core.Resolvers
             if (row.GroupValues.TryGetValue(name, out var groupValue))
                 return groupValue;
             throw new BifrostExecutionError(
-                $"Aggregate field '{name}' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max may be read on a group row.");
+                $"Aggregate field '{name}' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max/_countDistinct may be read on a group row.");
         }
     }
 }

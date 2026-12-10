@@ -1,0 +1,32 @@
+{
+  "status": "ok",
+  "data": {
+    "table": {
+      "schema": "dbo",
+      "name": "customers"
+    },
+    "columns": [
+      "email"
+    ],
+    "keyColumns": [
+      "id"
+    ],
+    "groups": [
+      {
+        "values": [
+          "dup@example.com"
+        ],
+        "count": 2,
+        "sampleKeys": [
+          "4",
+          "9"
+        ]
+      }
+    ],
+    "totalGroups": 1,
+    "totalRows": 2,
+    "truncated": false
+  },
+  "unavailable": null,
+  "partial": []
+}

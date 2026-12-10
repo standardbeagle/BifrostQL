@@ -138,6 +138,51 @@ public sealed class GroupedAggregateSelectedColumnTests : IAsyncLifetime
         new GraphQLSerializer().Serialize(result).Should().NotContain("250000");
     }
 
+    // _countDistinct and an orderBy measure read a column's values as surely as _sum does
+    // (a distinct count of salaries, a top-N by salary), so a denied column is refused the same way.
+    [Theory]
+    [InlineData("{ ordersAggregate(groupBy: [region]) { region _countDistinct { salary } } }")]
+    [InlineData("{ ordersAggregate(groupBy: [region], orderBy: [{ measure: sum, column: salary, direction: desc }]) { region _count } }")]
+    [InlineData("{ ordersAggregate(groupBy: [region], orderBy: [{ measure: countDistinct, column: salary }]) { region _count } }")]
+    public async Task GroupedAggregate_CountDistinctOrOrderByOfDeniedColumn_IsRejectedLikeSum(string query)
+    {
+        var result = await AggregateAsync(query);
+
+        result.Errors.Should().NotBeNullOrEmpty();
+        result.Errors![0].InnerException.Should().BeOfType<BifrostExecutionError>()
+            .Which.Message.Should().Be(PolicyReadDeniedMessage);
+        new GraphQLSerializer().Serialize(result).Should().NotContain("250000");
+    }
+
+    [Fact]
+    public async Task GroupedAggregate_CountDistinctOfAllowedColumn_CountsOnlyIt()
+    {
+        var sql = new List<string>();
+        var result = await AggregateAsync(
+            "{ ordersAggregate(orderBy: [{ measure: sum, column: amount, direction: desc }]) { _countDistinct { __typename region amount } } }", sql);
+
+        result.Errors.Should().BeNullOrEmpty();
+        var statement = sql.Should().ContainSingle().Which;
+        statement.Should().Contain("COUNT(DISTINCT \"region\")").And.Contain("COUNT(DISTINCT \"amount\")").And.NotContain("salary");
+        var whole = JsonDocument.Parse(new GraphQLSerializer().Serialize(result)).RootElement
+            .GetProperty("data").GetProperty("ordersAggregate").EnumerateArray().Single();
+        whole.GetProperty("_countDistinct").GetProperty("region").GetInt32().Should().Be(1);
+        whole.GetProperty("_countDistinct").GetProperty("amount").GetInt32().Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("{ ordersAggregate(groupBy: [region], orderBy: [{ measure: count, column: amount }]) { region } }", "takes no column")]
+    [InlineData("{ ordersAggregate(groupBy: [region], orderBy: [{ measure: sum, column: region }]) { region } }", "needs a numeric column")]
+    [InlineData("{ ordersAggregate(groupBy: [region], orderBy: [{ measure: avg }]) { region } }", "needs a column")]
+    public async Task GroupedAggregate_MalformedOrderBy_IsRefusedBeforeSql(string query, string message)
+    {
+        var sql = new List<string>();
+        var result = await AggregateAsync(query, sql);
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain(message);
+        sql.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task GroupedAggregate_MultipleOpGroups_SqlAggregatesOnlySelectedColumns()
     {

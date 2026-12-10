@@ -1,6 +1,9 @@
 using System.Data.Common;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+using BifrostQL.Core.Schema;
 using BifrostQL.Model;
+using BifrostQL.Server;
 using Microsoft.Extensions.Configuration;
 
 namespace BifrostQL.Tool.Commands;
@@ -34,11 +37,14 @@ public sealed class ConfigValidateCommand : ICommand
 
         var configJson = await File.ReadAllTextAsync(configPath);
         IReadOnlyList<string> rules;
+        IReadOnlyList<BifrostProfile> profiles;
         try
         {
             // Serve's own reader, so every shape and kind check serve applies to this file
             // (connection string, Path, Playground, DisableAuth, Metadata) refuses it here too.
-            rules = ConfigFileReader.ReadServeConfig(configJson).Section.Metadata;
+            var section = ConfigFileReader.ReadServeConfig(configJson).Section;
+            rules = section.Metadata;
+            profiles = section.Profiles;
         }
         // JsonException: malformed JSON. ConfigFileShapeException: well-formed JSON of the
         // wrong shape. Neither message quotes the file's content.
@@ -54,6 +60,9 @@ public sealed class ConfigValidateCommand : ICommand
             return 1;
         }
         var issues = ParseRules(rules);
+        foreach (var profile in profiles)
+            issues.AddRange(ParseRules(profile.Metadata ?? Array.Empty<string>())
+                .Select(issue => issue with { Message = $"Profile '{profile.Name}': {issue.Message}" }));
 
         var modelValidated = false;
         string? modelNotValidatedReason = null;
@@ -70,7 +79,10 @@ public sealed class ConfigValidateCommand : ICommand
                     issues.Add(new ConfigIssue(null, CliErrorText.MalformedConnectionString));
                 else
                 {
-                    await new DbModelLoader(connFactory, new MetadataLoader(rules)).LoadAsync();
+                    var loader = new DbModelLoader(connFactory, new MetadataLoader(rules));
+                    var read = await loader.ReadAsync();
+                    var baseModel = loader.BuildModel(read, new MetadataLoader(rules), null);
+                    issues.AddRange(ValidateProfiles(loader, read, rules, baseModel, profiles));
                     modelValidated = true;
                 }
             }
@@ -159,6 +171,34 @@ public sealed class ConfigValidateCommand : ICommand
         {
             return null;
         }
+    }
+
+    // Builds each profile's model from the base rules plus its overlay, exactly as the server's
+    // ProfileModelCache does, and runs the server's own widening check (ProfileOverlayGuard).
+    private static IEnumerable<ConfigIssue> ValidateProfiles(
+        DbModelLoader loader, SchemaData read, IReadOnlyList<string> rules, IDbModel baseModel,
+        IReadOnlyList<BifrostProfile> profiles)
+    {
+        var issues = new List<ConfigIssue>();
+        foreach (var profile in profiles)
+        {
+            if (profile.Metadata is not { Count: > 0 })
+                continue;
+            try
+            {
+                var model = loader.BuildModel(read, new MetadataLoader(rules.Concat(profile.Metadata).ToList()), null);
+                ProfileOverlayGuard.EnsureTightensOnly(profile, baseModel, model);
+            }
+            catch (ModelConfigValidationException ex)
+            {
+                issues.Add(new ConfigIssue(null, $"Profile '{profile.Name}': {ex.Message}"));
+            }
+            catch (ProfileOverlayWideningException ex)
+            {
+                issues.Add(new ConfigIssue(null, ex.Message));
+            }
+        }
+        return issues;
     }
 
     // Parses each rule on its own through the runtime parser, so every malformed rule is
@@ -267,6 +307,7 @@ internal static class ConfigFileReader
             Playground = section["Playground"],
             DisableAuth = disableAuth,
             Metadata = ReadMetadataRules(section),
+            Profiles = ReadProfiles(section),
         };
     }
 
@@ -356,6 +397,21 @@ internal static class ConfigFileReader
         return section.Exists() ? section : null;
     }
 
+    // BifrostQL:Profiles through the host's own binder (ProfileConfigurationBinder), so a key or
+    // value the host refuses at startup is refused here too.
+    private static IReadOnlyList<BifrostProfile> ReadProfiles(IConfigurationSection section)
+    {
+        try
+        {
+            return ProfileConfigurationBinder.Read(section.GetSection("Profiles")).ToList();
+        }
+        // The binder's refusal names the profile and the key, never a value.
+        catch (InvalidOperationException ex)
+        {
+            throw new ConfigFileShapeException(ex.Message);
+        }
+    }
+
     private static IReadOnlyList<string> ReadMetadataRules(IConfigurationSection? bifrostSection)
     {
         if (bifrostSection is null)
@@ -384,5 +440,6 @@ internal sealed class BifrostConfigSection
     public string? Playground { get; set; }
     public bool DisableAuth { get; set; } = true;
     public IReadOnlyList<string> Metadata { get; set; } = Array.Empty<string>();
+    public IReadOnlyList<BifrostProfile> Profiles { get; set; } = Array.Empty<BifrostProfile>();
     public string? ConfigFilePath { get; set; }
 }

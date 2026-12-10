@@ -115,7 +115,7 @@ namespace BifrostQL.Server.Feeds
 
                 // Resolve the requested table against the cached model AFTER auth — an unauthenticated
                 // request never reaches a model lookup, so table existence cannot leak before the gate.
-                var model = await _reads.GetModelAsync(_options.Endpoint);
+                var model = await _reads.GetModelAsync(_options.Endpoint, userContext);
                 var table = ResolveFeedTable(model, tableName);
                 // A scoped token answers every route it does not cover — unknown, ambiguous, non-feed
                 // or another table — with its uniform 401, so the token is not an oracle for which

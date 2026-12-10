@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { exactNumericScale, formatNumberForDisplay } from '@bifrostql/react';
 import { Check, X } from 'lucide-react';
 import { EmptyValue } from '../components/empty-value';
+import { binaryByteLength, formatBinaryPreview, isBinaryDbType } from './content-detect';
 import type { Column } from '../types/schema';
 
 /**
@@ -294,6 +295,20 @@ function formatBoolean(value: unknown): ReactNode {
     );
 }
 
+/**
+ * A binary value (base64 on the wire) as its size, "16 bytes", "2.4 KB". Its
+ * base64 text is no use to a reader and can be megabytes long; the grid's
+ * content viewer opens the bytes themselves (an image, a download).
+ */
+function formatBinary(value: unknown): ReactNode {
+    if (typeof value !== 'string') return String(value);
+    return (
+        <span className="font-mono text-xs text-muted-foreground" title={`Binary, ${binaryByteLength(value)} bytes`}>
+            {formatBinaryPreview(value)}
+        </span>
+    );
+}
+
 function compileColumnFormatter(column: Column, formatKey: string | undefined): CellFormatter {
     // Enum columns often store codes (0, 1, 2) whose meaning lives in the labels.
     const labels = enumLabelMap(column);
@@ -301,7 +316,9 @@ function compileColumnFormatter(column: Column, formatKey: string | undefined): 
     // With no explicit format, a boolean column renders as a glyph and an exact
     // numeric one without the database's scale padding.
     const numericScale = displayFormat === null ? exactNumericScale(baseType(column).db, column.scale) : null;
-    const format = displayFormat === null && baseType(column).param === 'boolean'
+    const format = displayFormat === null && isBinaryDbType(column.dbType ?? '')
+        ? formatBinary
+        : displayFormat === null && baseType(column).param === 'boolean'
         ? formatBoolean
         : numericScale !== null
             ? exactNumericFormatter(numericScale)

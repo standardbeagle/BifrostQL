@@ -14,7 +14,7 @@ namespace BifrostQL.Server.Test.SchemaReload
 {
     /// <summary>
     /// The real read executor with a reload forced into the gap every protocol adapter has
-    /// between <see cref="IQueryIntentExecutor.GetModelAsync"/> (it builds its query against that
+    /// between <see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?}?)"/> (it builds its query against that
     /// model) and <see cref="IQueryIntentExecutor.ExecuteAsync"/>. While armed, each read first
     /// runs a real <see cref="IBifrostSchemaReloader.ReloadAsync"/>, so the real executor refuses
     /// it with the retryable <c>SCHEMA_RELOADED</c> condition, exactly as a reload landing

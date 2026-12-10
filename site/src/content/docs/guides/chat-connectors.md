@@ -56,6 +56,11 @@ the default projection when the model does not pass `columns`; the model can
 still request one explicitly in `columns`, or use a `media` connector for binary
 content.
 
+An `explore` table also gets an **`aggregate_<table>`** tool, so the model
+answers "how many", "how much" and "top N" questions from a `GROUP BY` the
+database runs instead of adding up the 50 rows an explore call returns. See
+[The aggregate tool](#the-aggregate-tool).
+
 ### `media` — serve an image/file column
 
 A `media` table must have a single-column primary key; keyless and
@@ -110,7 +115,7 @@ connector type:
 
 | Connector | Tool name(s) |
 |-----------|--------------|
-| `explore` | `explore_<table>` |
+| `explore` | `explore_<table>` and `aggregate_<table>`; and, once per model when any table is `explore`, the [view tools](#the-view-tools) `show_grid`, `show_chart`, `show_pivot`, `build_dashboard` and `pin_to_dashboard` |
 | `media` | `media_<table>` |
 | `plan` | `plan_insert_<table>`, `plan_update_<table>`, `plan_delete_<table>` — one tool per allowed operation; the model receives no tool for any unlisted operation |
 
@@ -124,6 +129,30 @@ before persisting the user message.
 
 Each generated description is prescriptive about *when* to call the tool and
 ends with your `chat-tool-description` text when present.
+
+### Describing tables and columns
+
+The `description` key tells the model what a table or column holds, so it
+picks the right column before it filters or sums one:
+
+```text
+main.order_lines { chat-connector: explore; description: One row per product on an order }
+main.order_lines.order_date { label: Order date; description: When the customer placed the order }
+main.order_lines.line_total { description: Revenue for the line in USD }
+```
+
+- A table's `description` follows the connector's own sentence in every tool
+  description for the table, before your `chat-tool-description` text.
+- A column's `label` and `description` become the `description` of its
+  property in the input schema (each filter of an explore or media tool, each
+  row field of a plan tool): `Order date — When the customer placed the order`,
+  or whichever of the two is set.
+- The explore tool's description also lists the described columns
+  (`Columns: order_date: Order date — When the customer placed the order; line_total: Revenue for the line in USD.`).
+- A `visibility: hidden` column's description reaches no tool. A `description`
+  that is present but blank fails model load.
+
+MCP's `bifrost_describe_table` returns the same descriptions.
 
 ### Input schema derivation
 
@@ -260,6 +289,134 @@ The model is an untrusted caller: every input is re-validated at execution. A
 validation failure returns to the model as a tool error, and the stream
 continues.
 
+### The aggregate tool
+
+`aggregate_<table>` runs one read-only `GROUP BY` over an `explore` table,
+through the same intent executor as `explore_<table>`: tenant isolation,
+soft-delete and policy row scope remove rows before they are grouped. It takes
+the same arguments as MCP's [`bifrost_aggregate`](/BifrostQL/guides/mcp-server/#bifrost_aggregate),
+compiled by the same code, with the explore tool's `filters` in place of
+`filter`:
+
+| Argument | Description |
+|----------|-------------|
+| `measures` | Required. `[{ fn, column? }]` with `fn` one of `count` (no column), `countDistinct` (any column), `sum`, `avg`, `min`, `max` (a numeric column) |
+| `groupBy` | Columns to group by. Omit for one whole-table group |
+| `groupByGrain` | `[{ column, grain }]`: a date column grouped by the start of its `year`, `quarter`, `month`, `week`, `day` or `hour`. Offered only when the table has a date column |
+| `orderBy` | `[{ fn, column?, direction? }]`: order the groups by a measure; with `limit`, a top-N |
+| `filters` | The explore tool's per-column filters, applied before grouping |
+| `limit` | 1 to 100 groups |
+
+Every column enum is the explore tool's predicate columns: `visibility: hidden`
+and encrypted columns are not offered, and at execution a column the caller's
+policy denies resolves like one that does not exist. Naming one returns a
+model-visible error that lists only the columns the tool offers:
+
+```text
+Unknown column 'unit_cost' in 'groupBy' on orders. Valid columns: id, region, customer_id, total, order_date.
+```
+
+The result groups are keyed like `bifrost_aggregate`'s:
+
+```json
+{
+  "table": "orders",
+  "groups": [
+    { "group": { "region": "east", "order_date": "2025-04-01T00:00:00" },
+      "measures": { "sum_total": 900, "countDistinct_customer_id": 1 } }
+  ],
+  "returnedCount": 1,
+  "truncated": true,
+  "message": "More groups match than the limit; showing the first 1 — raise limit (at most 100), add a filter or group by fewer / lower-cardinality columns."
+}
+```
+
+At most 100 groups come back. The cap is the query's own limit, one group past
+it is fetched as the sentinel, and a full window reports `truncated: true`, so a
+partial answer never reads as the complete one. A result larger than
+`ExplorePayloadCharCap` drops groups from the end and reports that the same way.
+
+### The view tools
+
+When a model has at least one `explore` table, the model also gets five tools
+that show the user a live view in the chat. They belong to the model, not to a
+table: each takes a `table` argument whose enum is the `explore` tables, and
+each tool description lists those tables with their visible columns (never a
+`visibility: hidden` one) and which of them are numeric or dates.
+
+| Tool | Input | The user sees |
+|------|-------|---------------|
+| `show_grid` | `table`, `columns?`, `filters?`, `sort?` (`{ column, direction }`), `title?` | A paged, sortable grid, 25 rows a page |
+| `show_chart` | `table`, `chartType`, `dimension?` (`{ column, grain? }`), `series?`, `measures` (as `aggregate_<table>`), `orderBy?` (`{ measure: <index>, direction }`), `topN?` (1 to 100, needs `orderBy`), `filters?`, `title?` | A chart of one aggregate. `chartType` is one of `bar`, `bar-stacked`, `bar-100`, `line`, `area`, `area-stacked`, `combo`, `pie`, `sankey`, `treemap`, `scatter`, `funnel`, `waterfall`, `kpi`, `gauge`; `series` is for the stacked types and `sankey`; `kpi` and `gauge` need no `dimension` |
+| `show_pivot` | `table`, `rowKeys`, `pivotColumn`, `valueColumn`, `aggregate?` (`count`, `sum` (default), `avg`, `min`, `max`), `filters?`, `title?` | A cross-tab, as the `<table>Pivot` field returns it |
+| `build_dashboard` | `title`, `tiles`: 1 to 8 of `{ kind: "chart" \| "table", args, w?, h? }`, where `args` is the `show_chart` or `show_grid` input and `w`, `h` are 1 to 12 grid units (default 6 × 4) | A dashboard; tiles flow left to right on a 12-column grid |
+| `pin_to_dashboard` | `viewId`, `dashboard`, `title?` | A card offering to pin that view to the named dashboard |
+
+Each `show_*` and `build_dashboard` call streams a [`view` event](/BifrostQL/guides/llm-chat/#post-pathconversationsidmessages).
+Its spec holds GraphQL names and the model's `filters` as GraphQL filter JSON,
+never SQL, GraphQL text or the rows. A filtered spec also names the variable
+type to declare it with:
+
+```json
+{
+  "kind": "bifrost.chart", "version": 2,
+  "source": { "kind": "table", "table": "order_line",
+              "filter": { "order_date": { "_between": ["2025-04-01", "2025-06-30"] } },
+              "filterType": "TableFilterorder_lineInput" },
+  "dimension": { "column": "product_id" },
+  "measures": [{ "op": "sum", "column": "line_total" }],
+  "orderBy": { "measure": 0, "direction": "desc" }, "topN": 10, "chartType": "bar"
+}
+```
+
+The client builds its query from the spec and sends the filter as a variable:
+
+```graphql
+query ($filter: TableFilterorder_lineInput) {
+  order_lineAggregate(filter: $filter, groupBy: [product_id],
+                     orderBy: [{ measure: sum, column: line_total, direction: desc }], limit: 11) {
+    product_id
+    _sum { line_total }
+  }
+}
+```
+
+That request runs under the user's own identity and profile, through the same
+transformers as any GraphQL read, and returns the groups the model was told
+about.
+
+What the model reads is a summary the server computed once, through the intent
+executor under the caller's auth context, so tenant isolation, soft-delete,
+policy and a [pinned profile](/BifrostQL/guides/llm-chat/#pin-a-profile) apply:
+
+- `show_grid`: the first 20 rows (`{ rows, table, returnedCount, truncated, viewId }`).
+- `show_chart`: the `aggregate_<table>` payload for the chart's groups, from the
+  same compiler: at most 100 groups, or `topN`.
+- `show_pivot`: the first 20 rows of the matrix with its `columns`.
+- `build_dashboard`: each tile's summary, sharing `ExplorePayloadCharCap`.
+
+Each read carries its cap in the query, one row or group past it as the
+sentinel, and reports `truncated: true` when there are more. The view's
+optional `preview` holds the same first rows (at most 20) for a client that
+cannot query.
+
+`pin_to_dashboard` writes nothing and reads nothing. It returns
+`{ "proposed": true, ... }` to the model and streams a `pin-proposal` event; the
+client saves the pin, through its own saved-objects store, when the user clicks.
+
+Refusals reach the model, naming only what the tools offer:
+
+```text
+Unknown table 'secrets'. Tables: customer, order_line, sales_order.
+Unknown column 'unit_cost' in 'columns' on order_line. Valid columns: id, product_id, line_total, order_date.
+Unknown chart type 'radar'. Chart types: bar, bar-stacked, bar-100, line, area, area-stacked, combo, pie, sankey, treemap, scatter, funnel, waterfall, kpi, gauge.
+Column 'sku' (TEXT) is not numeric, so 'sum' cannot aggregate it. Numeric columns on 'order_line': id, product_id, line_total.
+A dashboard holds at most 8 tiles; this one has 9. Drop or combine tiles.
+```
+
+Any other failure (a database error, a tenant refusal) reaches the model as
+`Tool 'show_chart' failed: <exception type>.`, as for every connector.
+
 ## Result caps
 
 Tool results are fed back to the model verbatim, so every read is bounded.
@@ -280,7 +437,7 @@ in the property's `init` accessor.
 
 | Option | Type | Default | Behavior at the cap |
 |--------|------|---------|---------------------|
-| `ExploreRowCap` | `int` | `50` | Max rows per explore or media tool call; the payload includes a `note` field when more rows exist |
+| `ExploreRowCap` | `int` | `50` | Max rows per explore or media tool call; the payload includes a `note` field when more rows exist. A model `max-query-rows` ceiling below the cap narrows the page to one row under the ceiling, and the `note` reports the cut |
 | `ExplorePayloadCharCap` | `int` | `20,000` | Max characters per explore or media result; rows are dropped from the end until the payload fits, reported in `note` |
 | `MediaVisionByteCap` | `int` | `3,500,000` bytes | Max raw image bytes attached as vision input (base64 expands 4/3 toward the provider's ~5 MB per-image limit); an over-cap image returns a model-visible error |
 | `PlanRowCap` | `int` | `20` | Max rows per plan proposal; exceeding it returns a model-visible error naming the cap instead of trimming rows, because the proposal must match what the user confirms |
@@ -427,8 +584,9 @@ public sealed class WeatherChatConnector : IChatConnector
         _reads = reads;
     }
 
-    // Built-ins use 100 (ExploreChatConnector), 110 (MediaChatConnector), and
-    // 120 (PlanChatConnector). Pick >120 to run after built-ins, or <100 to run ahead.
+    // Built-ins use 100 (ExploreChatConnector), 105 (AggregateChatConnector),
+    // 110 (MediaChatConnector), 120 (PlanChatConnector) and 130 (ViewChatConnector).
+    // Pick >130 to run after built-ins, or <100 to run ahead.
     public int Priority => 200;
 
     public IReadOnlyList<ChatToolDefinition> GetToolDefinitions(

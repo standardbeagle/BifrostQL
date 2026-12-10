@@ -15,7 +15,7 @@ import { DataTable } from './components/data-table';
 import { TableAccessNotice } from './components/table-access-notice';
 import { tableWriteAccess } from './lib/table-access';
 import { ConfirmDialog } from './components/confirm-dialog';
-import { isUnchangedCellValue } from './lib/cell-commit';
+import { isInlineEditableColumn, isUnchangedCellValue } from './lib/cell-commit';
 import { BulkEditDialog } from './components/bulk-edit-dialog';
 import { blankMeansNull, buildStagedUpdatePayloads, isFieldRequired, offersExplicitNull } from './lib/mutation-payload';
 import { labelFieldMessage, validateFieldValue } from './lib/field-validation';
@@ -23,7 +23,7 @@ import { ContentPanel, type ContentPanelTarget } from './components/content-pane
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshTableData } from './lib/invalidate';
-import { isBinaryDbType, isJsonColumn, isLargeValueColumn } from './lib/content-detect';
+import { isJsonColumn, isLargeValueColumn } from './lib/content-detect';
 import { Table, Column } from './types/schema';
 import type { DrillFrame } from './lib/drill-stack';
 import { encodePkRoute, parsePkRoute, pkColumnsOf, pkFilterFor, rowIdOf, buildPkEqFilter, type PkFilter } from './lib/row-id';
@@ -456,10 +456,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     }, [panel, panelRowIndex, rows.length, handleExpandContent]);
 
     const inlineEditableColumns = useMemo(
-        () => new Set(table.columns
-            .filter((c: Column) => !c.isReadOnly && !c.isIdentity && !c.isPrimaryKey
-                && !isBinaryDbType(c.dbType) && !isLargeValueColumn(c))
-            .map((c: Column) => c.name)),
+        () => new Set(table.columns.filter(isInlineEditableColumn).map((c: Column) => c.name)),
         [table],
     );
     const inlineNullableColumns = useMemo(

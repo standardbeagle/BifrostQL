@@ -111,6 +111,13 @@ public abstract class SqlDialectBase : ISqlDialect
     /// <remarks>Null here: only PostgreSQL has <c>LISTEN</c>/<c>NOTIFY</c>, and it overrides it.</remarks>
     public virtual string? ListenStatement(string channel) => null;
 
+    /// <inheritdoc />
+    /// <remarks>False here; each shipped dialect overrides it with its own date and date-time types.</remarks>
+    public virtual bool SupportsDateGrain(string dataType) => false;
+
+    /// <inheritdoc />
+    public virtual string? DateBucket(string columnSql, string dataType, DateGrain grain) => null;
+
     /// <summary>
     /// <c>SELECT * FROM schema.fn(p1, p2)</c>, the call shape PostgreSQL and SQL Server share
     /// for a table function. The overriding dialects delegate here.

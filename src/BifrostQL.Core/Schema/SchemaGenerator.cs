@@ -26,7 +26,7 @@ namespace BifrostQL.Core.Schema
         {
             var builder = new StringBuilder();
             var typeMapper = model.TypeMapper;
-            var tableGenerators = model.Tables.Select(t => new TableSchemaGenerator(t, typeMapper, model.EnumColumns)).ToList();
+            var tableGenerators = model.Tables.Select(t => new TableSchemaGenerator(t, typeMapper, model.EnumColumns, model.Dialect)).ToList();
 
             // History targets are system tables (epic decision D2): no root query
             // field, no aggregate/pivot field, no mutation field. Their TYPE
@@ -78,6 +78,7 @@ namespace BifrostQL.Core.Schema
             // Global enum shared by every table's pivot field — emitted once so the
             // SDL declares it a single time regardless of table count.
             builder.AppendLine(PivotSurface.AggregateEnumDefinition());
+            builder.AppendLine(AggregateSurface.SharedTypeDefinitions());
 
             // Per-row capabilities (`_can`) on row-scoped tables (RowCapabilityProvider):
             // one named object type for every schema, so the reference resolves even when

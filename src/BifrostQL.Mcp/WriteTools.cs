@@ -158,8 +158,8 @@ namespace BifrostQL.Mcp
             // only tables this caller may read, and — unlike ResolveVisibleTable — still resolves
             // a read-denied table so the write reaches the pipeline for the AUTHORITATIVE
             // decision: read visibility is not a write gate.
-            var model = await executor.GetModelAsync(endpoint);
             var userContext = await userContextProvider(cancellationToken).ConfigureAwait(false);
+            var model = await executor.GetModelAsync(endpoint, userContext);
             var table = ResolveTable(model, userContext, requestedTable);
             var tableName = table.DbName;
             // The intent names the resolved table schema-qualified: a bare DbName that another

@@ -70,6 +70,7 @@ namespace BifrostQL.Mcp
             services.AddHostedService(sp =>
             {
                 MountAuthRequirement.RequireOneServedEndpoint(sp, endpoint, nameof(AddBifrostMcpHttp), nameof(endpoint));
+                BifrostMcpAdapter.RequirePinnedProfile(sp, options, nameof(AddBifrostMcpHttp));
                 return new McpHttpPostureLogger(
                     sp.GetRequiredService<ILoggerFactory>().CreateLogger<BifrostMcpAdapter>(), options);
             });
@@ -128,7 +129,8 @@ namespace BifrostQL.Mcp
             var sessionIdentity = new McpHttpSessionIdentity(
                 authOptions,
                 requestServices.GetRequiredService<IHttpContextAccessor>(),
-                sessionCredential);
+                sessionCredential,
+                BifrostMcpAdapter.RequirePinnedProfile(requestServices, authOptions, nameof(AddBifrostMcpHttp)));
 
             // Deliberately NOT revalidated here. Opening a session is not access: every
             // handler runs the guard first, so a session opened on a credential that does
@@ -189,13 +191,16 @@ namespace BifrostQL.Mcp
             private readonly McpAuthOptions _authOptions;
             private readonly IHttpContextAccessor _accessor;
             private readonly string? _sessionCredential;
+            private readonly Core.Modules.BifrostProfile? _pinnedProfile;
 
             internal McpHttpSessionIdentity(
-                McpAuthOptions authOptions, IHttpContextAccessor accessor, string? sessionCredential)
+                McpAuthOptions authOptions, IHttpContextAccessor accessor, string? sessionCredential,
+                Core.Modules.BifrostProfile? pinnedProfile = null)
             {
                 _authOptions = authOptions;
                 _accessor = accessor;
                 _sessionCredential = sessionCredential;
+                _pinnedProfile = pinnedProfile;
             }
 
             /// <summary>
@@ -239,9 +244,11 @@ namespace BifrostQL.Mcp
 
                 // An unmapped OIDC issuer throws UnmappedOidcIssuerException here; it is in
                 // the same funnelled set and is sanitized onto the wire, never swallowed.
-                httpContext.Items[ContextItemKey] =
+                // A server-pinned profile (McpAuthOptions.Profile) is stamped here, per request;
+                // the client's X-BifrostQL-Profile / ?profile= are never read on this mount.
+                httpContext.Items[ContextItemKey] = BifrostMcpAdapter.StampPinnedProfile(_pinnedProfile, principal,
                     BifrostMcpAdapter.NormalizeProjection(await factory.CreateUserContextAsync(
-                        carrier, carrier.RequestServices, cancellationToken).ConfigureAwait(false));
+                        carrier, carrier.RequestServices, cancellationToken).ConfigureAwait(false)));
             }
 
             /// <summary>

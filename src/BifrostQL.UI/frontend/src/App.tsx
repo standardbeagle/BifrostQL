@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import Editor, { serializeColumnFilters, type SavedObject, type TableAction, type Table as EditDbTable } from '@standardbeagle/edit-db';
+import Editor, { serializeColumnFilters, type SavedObject, type SaveFileRequest, type TableAction, type Table as EditDbTable } from '@standardbeagle/edit-db';
 import '@standardbeagle/edit-db/style.css';
 import {
   WelcomePanel,
@@ -23,7 +23,7 @@ import { DashboardPane } from './dashboards/DashboardPane';
 import './erd/erd.css';
 import { runFormsMigrationOnce } from './forms/forms-migration-boot';
 import { isSqlBridgeAvailable, probeSqlBridge } from './lib/sql-bridge';
-import { getTableDdl, isNativeSaveAvailable, saveTextFileNative } from './lib/file-bridge';
+import { getTableDdl, isNativeSaveAvailable, saveBinaryFileNative, saveTextFileNative } from './lib/file-bridge';
 import { qualifiedDbName } from './lib/table-identity';
 import {
   fetchProfiles,
@@ -47,6 +47,10 @@ import { useConnectionFlows } from './hooks/useConnectionFlows';
 import { useResolvedTheme } from './hooks/useTheme';
 import { ThemeSwitch } from './ThemeSwitch';
 import { ShellNotice } from './ShellNotice';
+import { DbaPane } from './dba/DbaPane';
+import { MetadataPane } from './metadata/MetadataPane';
+import type { DbaTableFocus } from './dba/dba-navigation';
+import './lib/pdf-worker';
 import './connection/connection.css';
 import './app.css';
 
@@ -112,6 +116,8 @@ export default function App() {
   const [builderSeedTable, setBuilderSeedTable] = useState<string | null>(null);
   // "Open in ERD": one-shot focus request for the diagram pane.
   const [erdFocusTable, setErdFocusTable] = useState<string | null>(null);
+  // A table the Data pane's menu asked the Performance pane's data tools to show.
+  const [dbaFocus, setDbaFocus] = useState<DbaTableFocus | null>(null);
   // Transient shell notice (bottom-right, auto-dismissing): feedback for shell
   // actions that have no pane of their own — Copy DDL, native saves.
   const [shellNotice, setShellNotice] = useState<string | null>(null);
@@ -224,6 +230,14 @@ export default function App() {
     setEditorRouteToken((token) => token + 1);
   }), [guardEditorRemount]);
   const handleOpenDiagramTable = useCallback((tableName: string) => handleOpenTableView(tableName), [handleOpenTableView]);
+  // The Performance pane's jumps out: a table (filtered) in the Data pane, or the ER diagram on it.
+  const dbaNavigation = useMemo(() => ({
+    openTable: (graphQlTable: string, filters?: ChartDrillFilter[]) => handleOpenTableView(graphQlTable, filters),
+    openDiagram: (graphQlTable: string) => {
+      setErdFocusTable(graphQlTable);
+      setEditorPane('erd');
+    },
+  }), [handleOpenTableView]);
 
   // The shell's contribution to edit-db's navigation kebab: "Edit as query"
   // opens the visual query builder seeded with the table. The builder rides the
@@ -251,6 +265,15 @@ export default function App() {
         },
       });
       actions.push({
+        id: 'view-diff',
+        label: 'Raw vs API view',
+        onSelect: (table: EditDbTable) => {
+          if (!table.schema) return;
+          setDbaFocus((current) => ({ tab: 'viewdiff', schema: table.schema!, table: table.dbName, nonce: (current?.nonce ?? 0) + 1 }));
+          setEditorPane('dba');
+        },
+      });
+      actions.push({
         id: 'copy-ddl',
         label: 'Copy DDL',
         onSelect: async (table: EditDbTable) => {
@@ -272,8 +295,10 @@ export default function App() {
   // A cancelled dialog is a quiet non-event; a chosen path gets a notice.
   const editorSaveFile = useMemo(() => {
     if (!isNativeSaveAvailable()) return undefined;
-    return async (file: { filename: string; content: string; mime: string }) => {
-      const result = await saveTextFileNative(file.filename, file.content);
+    return async (file: SaveFileRequest) => {
+      const result = file.encoding === 'base64'
+        ? await saveBinaryFileNative(file.filename, file.content)
+        : await saveTextFileNative(file.filename, file.content);
       if (result.saved && result.path) notify(`Saved ${result.path}`);
     };
   }, [notify]);
@@ -364,6 +389,8 @@ export default function App() {
   // and a mount on the raw default would pin profile A's schema over profile
   // B's data for the rest of the session.
   const [profilesResolved, setProfilesResolved] = useState(false);
+  // Bumped when the Metadata pane applies a profile: the list may have gained one.
+  const [profilesToken, setProfilesToken] = useState(0);
   useEffect(() => {
     let cancelled = false;
     fetchProfiles().then((result) => {
@@ -375,12 +402,24 @@ export default function App() {
       setProfilesResolved(true);
     });
     return () => { cancelled = true; };
-  }, [connectionKey]);
+  }, [connectionKey, profilesToken]);
 
   const handleSelectProfile = useCallback((id: string) => guardEditorRemount('Discard and switch profile', () => {
     saveActiveProfileId(id);
     setActiveProfileId(id);
   }), [guardEditorRemount]);
+
+  // The Metadata pane applied a profile: the server rebuilt its models, so the picker re-reads
+  // the list, selects that profile, and the Data editor remounts on it (its schema is cached per
+  // mount). The route token remounts the editor alone, as a profile switch does.
+  const handleProfileApplied = useCallback((name: string) => {
+    setProfilesToken((token) => token + 1);
+    guardEditorRemount('Discard and use the profile', () => {
+      saveActiveProfileId(name);
+      setActiveProfileId(name);
+      setEditorRouteToken((token) => token + 1);
+    });
+  }, [guardEditorRemount]);
 
   const activeProfile = apiProfiles.find((p) => p.id === activeProfileId) ?? apiProfiles[0];
   // The server serves each module profile's schema behind a `?profile=` query
@@ -603,6 +642,10 @@ export default function App() {
     switch (pane) {
       case 'sql':
         return <SqlConsole provider={connectionInfo?.provider} />;
+      case 'dba':
+        return <DbaPane navigation={dbaNavigation} focus={dbaFocus} />;
+      case 'metadata':
+        return <MetadataPane onApplied={handleProfileApplied} />;
       case 'builder':
         return (
           <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
@@ -630,9 +673,9 @@ export default function App() {
           ? <ChartPane fetcher={editorFetcher} initialDefinition={chartToOpen} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
           : connectingPlaceholder;
       case 'pivot':
-        return editorFetcher ? <PivotPane fetcher={editorFetcher} /> : connectingPlaceholder;
+        return editorFetcher ? <PivotPane fetcher={editorFetcher} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'dashboards':
-        return editorFetcher ? <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} /> : connectingPlaceholder;
+        return editorFetcher ? <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'erd':
         return editorFetcher
           ? <ErdPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} initialFilter={erdFocusTable} onInitialFilterConsumed={() => setErdFocusTable(null)} />

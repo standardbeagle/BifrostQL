@@ -1,0 +1,166 @@
+/* The Performance pane. Theme tokens only (theme-tokens.test.ts); slices add their
+   own rules under their own class prefix (dba-explorer-, dba-indexes-, ...). */
+
+.dba-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px;
+  gap: 8px;
+  color: var(--ui-foreground);
+}
+
+.dba-pane__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dba-pane__title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.dba-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.dba-tab {
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--ui-muted-foreground);
+  cursor: pointer;
+  font: inherit;
+}
+
+.dba-tab[aria-selected="true"] {
+  border-color: var(--ui-border);
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+}
+
+.dba-tab:focus-visible,
+.dba-panel:focus-visible,
+.dba-link-button:focus-visible,
+.dba-ddl-preview__sql:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.dba-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dba-panel[hidden] {
+  display: none;
+}
+
+.dba-panel__title {
+  margin: 4px 0 8px;
+  font-size: 14px;
+}
+
+.dba-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dba-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.dba-unavailable {
+  padding: 10px 12px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+}
+
+.dba-unavailable[data-reason="notImplemented"],
+.dba-unavailable[data-reason="notApplicable"] {
+  border-color: var(--ui-border);
+}
+
+.dba-unavailable p {
+  margin: 0 0 4px;
+}
+
+.dba-unavailable__heading {
+  font-weight: 600;
+}
+
+.dba-unavailable__sentence,
+.dba-unavailable__remedy-label {
+  color: var(--ui-muted-foreground);
+}
+
+.dba-unavailable__remedy,
+.dba-ddl-preview__sql {
+  margin: 4px 0;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--ui-muted);
+  color: var(--ui-foreground);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dba-ddl-preview__sql {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.dba-partial {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--status-warning-text);
+}
+
+.dba-ddl-preview__warnings {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--status-warning-text);
+}
+
+.dba-ddl-preview__blocked,
+.dba-request-error,
+.dba-ddl-preview__error {
+  color: var(--status-danger-text);
+}
+
+.dba-loading,
+.dba-status-line {
+  color: var(--ui-muted-foreground);
+}
+
+.dba-link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-action-text);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.dba-placeholder-list {
+  margin: 0;
+  padding-left: 18px;
+}

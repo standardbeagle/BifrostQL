@@ -560,6 +560,96 @@ public sealed class QueryTransformerService : IQueryTransformerService
             AddTo(filteredByTable, table, name);
         }
 
+        CollectNodeColumns(query, AddRead, AddFiltered);
+
+        // Columns the blind-index rewrite REMOVED from the filter: the guards
+        // must still bind to the original encrypted column (read direction only —
+        // equality-via-token is the sanctioned filter path, so the filter guards
+        // must not see it).
+        if (extraReadColumns is not null)
+            foreach (var (table, column) in extraReadColumns)
+                AddRead(table, column);
+
+        var maskedByTable = new Dictionary<IDbTable, IReadOnlySet<string>>();
+        foreach (var (table, columns) in columnsByTable)
+        {
+            if (columns.Count == 0)
+                continue;
+
+            var names = columns.ToArray();
+            foreach (var guard in guards)
+                guard.AssertColumnsReadable(table, names, context);
+
+            // Masking half of the read guard: columns the caller may SELECT but
+            // not READ. Union of every guard's answer; recorded for the row
+            // materialiser below.
+            var masked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var guard in guards)
+                foreach (var name in guard.MaskedColumns(table, names, context))
+                    masked.Add(name);
+            if (masked.Count > 0)
+                maskedByTable[table] = masked;
+        }
+
+        // A masked column is selection-only: as a filter/sort/aggregate input
+        // it is a value oracle (the boolean result set or the ordering reveals
+        // the denied value), so it is refused exactly like a read deny.
+        const string maskedPredicateMessage = PolicyFilterTransformer.ColumnReadDeniedMessage;
+        foreach (var (table, columns) in filteredByTable)
+        {
+            if (columns.Count == 0)
+                continue;
+            if (maskedByTable.TryGetValue(table, out var masked) && columns.Overlaps(masked))
+                throw new BifrostExecutionError(maskedPredicateMessage)
+                { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+        }
+
+        // Computed columns: a computed column whose inputs (declared dependencies
+        // and expression-tree columns) include a masked column is itself masked;
+        // one whose inputs cannot be named is refused outright whenever its table masks
+        // anything — projecting it could evaluate over the denied value.
+        if (query.DbTable is not null
+            && maskedByTable.TryGetValue(query.DbTable, out var tableMask)
+            && tableMask.Count > 0)
+        {
+            var expanded = new HashSet<string>(tableMask, StringComparer.OrdinalIgnoreCase);
+            foreach (var column in query.ScalarColumns)
+            {
+                if (column.ComputedColumn is null)
+                    continue;
+                var inputs = column.ComputedColumn.InputColumns(query.DbTable);
+                if (inputs.Count == 0)
+                    throw new BifrostExecutionError(maskedPredicateMessage)
+                    { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+                if (inputs.Any(expanded.Contains))
+                    expanded.Add(column.DbDbName);
+            }
+            maskedByTable[query.DbTable] = expanded;
+        }
+
+        ColumnMaskRegistry.Set(query, maskedByTable);
+
+        foreach (var (table, columns) in filteredByTable)
+        {
+            if (columns.Count == 0)
+                continue;
+
+            var names = columns.ToArray();
+            foreach (var guard in filterGuards)
+                guard.AssertColumnsFilterable(table, names, context);
+        }
+    }
+
+    /// <summary>
+    /// Every column one query node references, split by position: <paramref name="AddRead"/>
+    /// for output-only columns, <paramref name="AddFiltered"/> for filter, sort, aggregate,
+    /// group and window columns. The column read guards and the intent seam's hidden-column
+    /// refusal (<see cref="Resolvers.QueryIntentExecutor"/>) both collect through this one
+    /// walker, so the set one checks cannot drift from the set the other checks.
+    /// </summary>
+    internal static void CollectNodeColumns(
+        GqlObjectQuery query, Action<IDbTable, string?> AddRead, Action<IDbTable, string?> AddFiltered)
+    {
         // Selected/output columns (scalar + computed-column dependencies) — read only.
         foreach (var name in query.ScalarColumns.SelectMany(c => ReadGuardColumnNames(query.DbTable, c)))
             AddRead(query.DbTable, name);
@@ -637,83 +727,11 @@ public sealed class QueryTransformerService : IQueryTransformerService
                 AddFiltered(query.DbTable, g.Column.DbName);
             foreach (var v in grouped.ValueColumns)
                 AddFiltered(query.DbTable, v.Column.DbName);
-        }
-
-        // Columns the blind-index rewrite REMOVED from the filter: the guards
-        // must still bind to the original encrypted column (read direction only —
-        // equality-via-token is the sanctioned filter path, so the filter guards
-        // must not see it).
-        if (extraReadColumns is not null)
-            foreach (var (table, column) in extraReadColumns)
-                AddRead(table, column);
-
-        var maskedByTable = new Dictionary<IDbTable, IReadOnlySet<string>>();
-        foreach (var (table, columns) in columnsByTable)
-        {
-            if (columns.Count == 0)
-                continue;
-
-            var names = columns.ToArray();
-            foreach (var guard in guards)
-                guard.AssertColumnsReadable(table, names, context);
-
-            // Masking half of the read guard: columns the caller may SELECT but
-            // not READ. Union of every guard's answer; recorded for the row
-            // materialiser below.
-            var masked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var guard in guards)
-                foreach (var name in guard.MaskedColumns(table, names, context))
-                    masked.Add(name);
-            if (masked.Count > 0)
-                maskedByTable[table] = masked;
-        }
-
-        // A masked column is selection-only: as a filter/sort/aggregate input
-        // it is a value oracle (the boolean result set or the ordering reveals
-        // the denied value), so it is refused exactly like a read deny.
-        const string maskedPredicateMessage = PolicyFilterTransformer.ColumnReadDeniedMessage;
-        foreach (var (table, columns) in filteredByTable)
-        {
-            if (columns.Count == 0)
-                continue;
-            if (maskedByTable.TryGetValue(table, out var masked) && columns.Overlaps(masked))
-                throw new BifrostExecutionError(maskedPredicateMessage)
-                { ErrorCode = BifrostExecutionError.AccessDeniedCode };
-        }
-
-        // Computed columns: a computed column whose inputs (declared dependencies
-        // and expression-tree columns) include a masked column is itself masked;
-        // one whose inputs cannot be named is refused outright whenever its table masks
-        // anything — projecting it could evaluate over the denied value.
-        if (query.DbTable is not null
-            && maskedByTable.TryGetValue(query.DbTable, out var tableMask)
-            && tableMask.Count > 0)
-        {
-            var expanded = new HashSet<string>(tableMask, StringComparer.OrdinalIgnoreCase);
-            foreach (var column in query.ScalarColumns)
-            {
-                if (column.ComputedColumn is null)
-                    continue;
-                var inputs = column.ComputedColumn.InputColumns(query.DbTable);
-                if (inputs.Count == 0)
-                    throw new BifrostExecutionError(maskedPredicateMessage)
-                    { ErrorCode = BifrostExecutionError.AccessDeniedCode };
-                if (inputs.Any(expanded.Contains))
-                    expanded.Add(column.DbDbName);
-            }
-            maskedByTable[query.DbTable] = expanded;
-        }
-
-        ColumnMaskRegistry.Set(query, maskedByTable);
-
-        foreach (var (table, columns) in filteredByTable)
-        {
-            if (columns.Count == 0)
-                continue;
-
-            var names = columns.ToArray();
-            foreach (var guard in filterGuards)
-                guard.AssertColumnsFilterable(table, names, context);
+            // An orderBy measure need not be selected, but its order still reveals the
+            // column's values (top-N by SUM(salary)), so it clears the same guards.
+            foreach (var o in grouped.OrderBy)
+                if (o.Column is not null)
+                    AddFiltered(query.DbTable, o.Column.DbName);
         }
     }
 

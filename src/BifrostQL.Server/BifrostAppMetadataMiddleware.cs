@@ -148,7 +148,7 @@ namespace BifrostQL.Server
             if (reads is null)
                 return overlay;
 
-            var model = await reads.GetModelAsync(_options.GraphQlEndpoint);
+            var model = await reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
             return AppMetadataVisibility.Project(overlay, model, userContext);
         }
     }

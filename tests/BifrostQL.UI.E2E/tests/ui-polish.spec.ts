@@ -83,11 +83,18 @@ test.describe('Grid polish (E-commerce customers)', () => {
 
   // A click on one header's label and then straight on the next left both
   // info cards open, stacked over the first rows, after the pointer had gone.
+  // A click also keeps the clicked header's own card shut until the pointer
+  // leaves and comes back (T-04: it popped over the rows just sorted).
   test('one header info card at a time, after clicking one label and then the next', async ({ page }) => {
     await head(page, 'Last Name').getByRole('button', { name: 'Last Name', exact: true }).click();
-    await head(page, 'First Name').getByRole('button', { name: 'First Name', exact: true }).click({ modifiers: ['Shift'] });
+    const firstName = head(page, 'First Name').getByRole('button', { name: 'First Name', exact: true });
+    await firstName.click({ modifiers: ['Shift'] });
     const cards = page.locator('[data-slot="hover-card-content"][data-state="open"]');
-    // Control: the focused header's own card opens.
+    await page.waitForTimeout(800);
+    await expect(cards).toHaveCount(0);
+    // Control: the pointer back on the header after leaving opens its card, alone.
+    await page.mouse.move(5, 500);
+    await firstName.hover();
     await expect(cards.filter({ hasText: 'First Name' })).toHaveCount(1);
     await page.waitForTimeout(800);
     await expect(cards).toHaveCount(1);

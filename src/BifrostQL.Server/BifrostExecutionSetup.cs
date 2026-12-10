@@ -77,12 +77,33 @@ namespace BifrostQL.Server
             // An unspecified profile resolves to the system default profile (raw base schema, no
             // opt-in modules); a named profile resolves through the registry, which also enforces
             // its auth/role requirements.
-            var profileResult = BifrostProfileResolver.Resolve(
-                services.GetService<BifrostProfileRegistry>(), httpContext, logger);
-            if (profileResult.HasError)
-                return (null, profileResult.ErrorMessage!);
-            var profileName = profileResult.ProfileName;
-            var activeProfile = profileResult.ActiveProfile;
+            // A profile the identity projection already stamped (a host's IBifrostAuthContextFactory
+            // assigning the caller one) pins the request to it, exactly as it pins the caller's
+            // intents (IntentEndpointResolver.ResolveModel): the client may name that profile or
+            // none, and naming another is refused rather than letting the header widen the caller
+            // back to the raw schema. The system default is no pin.
+            var pinned = BifrostProfile.FromUserContext(userContext);
+            if (pinned is not null && string.Equals(pinned.Name, ProfileNames.System.Default, StringComparison.Ordinal))
+                pinned = null;
+            string? profileName;
+            BifrostProfile activeProfile;
+            if (pinned is not null)
+            {
+                var requested = httpContext is null ? null : BifrostProfileResolver.ResolveProfileName(httpContext);
+                if (requested is not null && !string.Equals(requested, pinned.Name, StringComparison.OrdinalIgnoreCase))
+                    return (null, IntentEndpointResolver.ProfileUnavailableMessage);
+                profileName = pinned.Name;
+                activeProfile = pinned;
+            }
+            else
+            {
+                var profileResult = BifrostProfileResolver.Resolve(
+                    services.GetService<BifrostProfileRegistry>(), httpContext, logger);
+                if (profileResult.HasError)
+                    return (null, profileResult.ErrorMessage!);
+                profileName = profileResult.ProfileName;
+                activeProfile = profileResult.ActiveProfile;
+            }
 
             Inputs sharedExtensions;
             try
@@ -125,7 +146,23 @@ namespace BifrostQL.Server
             ISchema schema;
             try
             {
-                (model, schema) = profileCache.GetFor(profileName);
+                // A pinned profile resolves by the intents' own rule, which refuses one the
+                // registry no longer holds instead of answering from the raw default.
+                if (pinned is not null)
+                {
+                    var (pinnedModel, pinnedSchema) = IntentEndpointResolver.ResolveModel(
+                        sharedExtensions, userContext, httpContext?.Request.Path.Value, Site);
+                    model = pinnedModel;
+                    schema = pinnedSchema ?? throw new InvalidDataException("dbSchema not configured");
+                }
+                else
+                {
+                    (model, schema) = profileCache.GetFor(profileName);
+                }
+            }
+            catch (BifrostExecutionError ex) when (pinned is not null)
+            {
+                return (null, ex.Message);
             }
             catch (Exception ex)
             {

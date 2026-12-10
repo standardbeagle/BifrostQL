@@ -173,7 +173,7 @@ namespace BifrostQL.Server.Test.Grpc
             builder.WebHost.UseTestServer();
             builder.Services.AddSingleton(baseReads);
             builder.Services.AddSingleton(baseWrites);
-            builder.Services.AddSingleton<IBifrostAuthContextFactory, HeaderTestAuthContextFactory>();
+            builder.Services.AddSingleton(WithFixtureProfiles(new HeaderTestAuthContextFactory()));
             // TestServer has no listener port; stamp the gRPC one (see the shim).
             builder.Services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, GrpcTestServerListenerShim>();
             builder.Services.AddBifrostGrpc(o =>

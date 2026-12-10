@@ -1,0 +1,14 @@
+/* The pivot matrix's totals, formatting and drill-through cells. */
+.bifrost-pivot-format { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; margin: 0 0 .75rem; }
+.bifrost-pivot-format__check { display: inline-flex !important; align-items: center; gap: .35rem; }
+.bifrost-pivot-grid td.bifrost-pivot-cell { text-align: right; font-variant-numeric: tabular-nums; }
+/* A data bar sits under the number, never behind it, so the text keeps the cell's contrast. */
+.bifrost-pivot-cell--bar { position: relative; padding-bottom: .7rem !important; }
+.bifrost-pivot-bar { position: absolute; right: .45rem; bottom: .25rem; height: .3rem; max-width: calc(100% - .9rem); border-radius: 2px; }
+.bifrost-pivot-cell__drill { all: unset; display: block; width: 100%; text-align: inherit; cursor: pointer; }
+.bifrost-pivot-cell__drill:hover { text-decoration: underline; }
+.bifrost-pivot-cell__drill:focus-visible { outline: 2px solid var(--accent-action); outline-offset: 2px; }
+.bifrost-pivot-grid .bifrost-pivot-total { text-align: right; font-weight: 600; color: var(--text-bright); font-variant-numeric: tabular-nums; }
+.bifrost-pivot-subtotal th, .bifrost-pivot-subtotal td { background: var(--void-elevated); }
+.bifrost-pivot-subtotal th { font-weight: 600; color: var(--text-bright); }
+.bifrost-pivot-grid tfoot th, .bifrost-pivot-grid tfoot td { border-top: 2px solid var(--ui-border); color: var(--text-bright); font-weight: 700; }

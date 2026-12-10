@@ -79,11 +79,14 @@ export interface UseRowWindowResult {
  * Printing renders every row: `beforeprint` (Ctrl+P, window.print) commits the
  * whole page synchronously before the browser lays out the paper, and a print
  * media query covers print emulation; `afterprint` returns to the window.
+ *
+ * `rowHeight` is every body row's height in px: the data grid's by default; the
+ * hex view's rows are shorter.
  */
-export function useRowWindow(bodyRef: RefObject<HTMLElement | null>, rowCount: number): UseRowWindowResult {
+export function useRowWindow(bodyRef: RefObject<HTMLElement | null>, rowCount: number, rowHeight = TABLE_ROW_HEIGHT): UseRowWindowResult {
     const [printing, setPrinting] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('print').matches);
     // The window, with the grid's measured visible height and first visible px.
-    const [win, setWin] = useState(() => ({ ...rowWindow(rowCount, 0, 0), offset: 0, viewport: 0 }));
+    const [win, setWin] = useState(() => ({ ...rowWindow(rowCount, 0, 0, rowHeight), offset: 0, viewport: 0 }));
     const viewport = useRef(0);
     const count = useRef(rowCount);
     useLayoutEffect(() => { count.current = rowCount; });
@@ -96,9 +99,9 @@ export function useRowWindow(bodyRef: RefObject<HTMLElement | null>, rowCount: n
         const top = body.getBoundingClientRect().top;
         viewport.current = Math.max(0, band.bottom - band.top);
         const offset = band.top - top;
-        const next = rowWindow(count.current, offset, viewport.current);
+        const next = rowWindow(count.current, offset, viewport.current, rowHeight);
         setWin((prev) => (prev.start === next.start && prev.end === next.end ? prev : { ...next, offset, viewport: viewport.current }));
-    }, [bodyRef]);
+    }, [bodyRef, rowHeight]);
 
     // Re-measure when the page changes size, and on any scroll or resize (one
     // capture listener sees the grid's own scroll box and the page's).
@@ -139,24 +142,24 @@ export function useRowWindow(bodyRef: RefObject<HTMLElement | null>, rowCount: n
 
     const revealRow = useCallback((index: number) => {
         const body = bodyRef.current;
-        const rowTop = index * TABLE_ROW_HEIGHT;
+        const rowTop = index * rowHeight;
         if (body) {
             // Scroll the row into the middle of the visible band, then window
             // around where that leaves the scroll (focus will scroll the last px).
             const band = visibleBand(body);
             const offset = band.top - body.getBoundingClientRect().top;
             const height = band.bottom - band.top;
-            const delta = rowTop - offset - Math.max(0, (height - TABLE_ROW_HEIGHT) / 2);
+            const delta = rowTop - offset - Math.max(0, (height - rowHeight) / 2);
             scrollNearestBy(body, delta);
         }
         const offset = rowTop - viewport.current / 2;
-        const next = rowWindow(count.current, offset, viewport.current);
+        const next = rowWindow(count.current, offset, viewport.current, rowHeight);
         setWin((prev) => (prev.start <= index && index < prev.end ? prev : { ...next, offset, viewport: viewport.current }));
-    }, [bodyRef]);
+    }, [bodyRef, rowHeight]);
 
     // A window measured for another page size is recomputed for this one (a
     // page turn to a short last page) until the next measure.
-    const current = win.end <= rowCount ? win : rowWindow(rowCount, win.offset, win.viewport);
+    const current = win.end <= rowCount ? win : rowWindow(rowCount, win.offset, win.viewport, rowHeight);
     return {
         window: windowed ? { start: current.start, end: current.end } : { start: 0, end: rowCount },
         windowed,

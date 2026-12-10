@@ -17,6 +17,12 @@ export interface Health {
   provider?: string | null;
   /** The bound database's name; never the connection string. */
   database?: string | null;
+  /**
+   * The chat assistant (`/_chat`) for the profile named by `?profile=`:
+   * `ready`, `no-key` (no `ANTHROPIC_API_KEY`) or `no-tables` (no
+   * connection, or no chat table pair). `/_chat` is 404 unless `ready`.
+   */
+  chat?: 'ready' | 'no-key' | 'no-tables';
   version?: string;
 }
 

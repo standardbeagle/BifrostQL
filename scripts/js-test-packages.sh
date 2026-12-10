@@ -5,8 +5,9 @@
 # added to a filter list (package.json's `test:js` filter list is the tier
 # gate and is deliberately separate).
 #
-# Playwright packages (tests/BifrostQL.UI.E2E) are excluded: their test script
-# is not vitest and enumerating them needs an installed browser.
+# Playwright packages (tests/BifrostQL.UI.E2E) are excluded: their suite runs
+# under `e2e`, not `test` (scripts/check-e2e-out-of-fanout.mjs), and enumerating
+# them needs an installed browser.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -1,0 +1,59 @@
+{
+  "sampledAt": "2026-12-09T10:00:00Z",
+  "sections": {
+    "files": {
+      "status": "unavailable",
+      "data": null,
+      "unavailable": {
+        "code": "permission",
+        "sentence": "Your login cannot read server-level statistics.",
+        "remedy": "GRANT VIEW SERVER STATE TO \u003Cyour login\u003E;",
+        "feature": "topQueries"
+      },
+      "partial": []
+    },
+    "sessions": {
+      "status": "ok",
+      "data": {
+        "columns": [
+          {
+            "key": "sessionId",
+            "label": "Session",
+            "unit": "text",
+            "estimated": null
+          },
+          {
+            "key": "elapsedMs",
+            "label": "Elapsed",
+            "unit": "ms",
+            "estimated": null
+          }
+        ],
+        "rows": [
+          {
+            "ref": null,
+            "values": {
+              "sessionId": "57",
+              "elapsedMs": 1200
+            }
+          }
+        ],
+        "counters": {}
+      },
+      "unavailable": null,
+      "partial": []
+    },
+    "waits": {
+      "status": "ok",
+      "data": {
+        "columns": [],
+        "rows": [],
+        "counters": {
+          "PAGEIOLATCH_SH": 1234.5
+        }
+      },
+      "unavailable": null,
+      "partial": []
+    }
+  }
+}

@@ -27,6 +27,23 @@ public sealed partial class TestContainerHealthCheckTests
         }
     }
 
+    /// <summary>
+    /// The Performance pane's Postgres facts (tests/BifrostQL.Dba.Test) read pg_stat_statements,
+    /// which loads only at server start: the local container preloads it.
+    /// </summary>
+    [Fact]
+    public void Postgres_preloads_pg_stat_statements_for_the_performance_pane()
+    {
+        var compose = File.ReadAllText(ComposeFile());
+        var postgres = ServiceBlock().Matches(compose).First(m => m.Groups["name"].Value == "postgres").Value;
+        var command = Regex.Match(postgres, @"(?ms)^    command: >-\n(?<flags>(?:^      .*\n)+)");
+        Assert.True(command.Success, "postgres has no folded command block");
+        var flags = command.Groups["flags"].Value;
+        Assert.Matches(@"(?m)^      -c shared_preload_libraries=pg_stat_statements$", flags);
+        Assert.Matches(@"(?m)^      -c compute_query_id=on$", flags);
+        Assert.Matches(@"(?m)^      -c track_io_timing=on$", flags);
+    }
+
     /// <summary>The <c>healthcheck:</c> block of <paramref name="service"/>: its indented lines, up to the next key at its own level.</summary>
     private static string HealthCheckOf(string compose, string service)
     {

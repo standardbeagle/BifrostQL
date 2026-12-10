@@ -114,7 +114,7 @@ namespace BifrostQL.Core.Modules.Chat
             if (authContext is null)
                 throw new ArgumentNullException(nameof(authContext));
 
-            var model = await _reads.GetModelAsync(endpoint);
+            var model = await _reads.GetModelAsync(endpoint, authContext);
             var (binding, operation) = ResolvePlanTool(model, toolName);
             var table = RequireServableTable(binding);
             var rows = ParseRows(table, operation, inputJson ?? "{}");
@@ -289,7 +289,7 @@ namespace BifrostQL.Core.Modules.Chat
                 $"{action} This does NOT write anything: it creates a write proposal the user must approve, " +
                 "and the tool result reports whether it was approved (and applied) or declined. " +
                 $"Propose at most {_options.PlanRowCap} rows per call.";
-            return config.ToolDescription is null ? description : $"{description} {config.ToolDescription}";
+            return ConnectorQuerySchema.ToolDescription(description, table, config);
         }
 
         private string BuildInputSchema(IDbTable table, MutationType operation)
@@ -303,8 +303,8 @@ namespace BifrostQL.Core.Modules.Chat
 
             var rowProperties = new JsonObject();
             foreach (var column in columns)
-                rowProperties[column.GraphQlName] = ConnectorQuerySchema.ValueSchema(
-                    ConnectorQuerySchema.Classify(column));
+                rowProperties[column.GraphQlName] = ConnectorQuerySchema.Described(
+                    ConnectorQuerySchema.ValueSchema(ConnectorQuerySchema.Classify(column)), column);
 
             var rowSchema = new JsonObject
             {

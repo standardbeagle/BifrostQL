@@ -1,0 +1,91 @@
+{
+  "status": "ok",
+  "data": {
+    "suggestions": [
+      {
+        "id": "sug_1",
+        "level": 2,
+        "table": {
+          "kind": "table",
+          "id": "mssql:d5:o901578250"
+        },
+        "tableName": "dbo.orders",
+        "keyColumns": [
+          {
+            "column": "customer_id",
+            "desc": false
+          },
+          {
+            "column": "created_at",
+            "desc": true
+          }
+        ],
+        "includeColumns": [
+          "total"
+        ],
+        "filter": {
+          "column": "email",
+          "isNotNull": true
+        },
+        "unique": false,
+        "basis": "workload",
+        "benefit": {
+          "score": 0.82,
+          "readsSavedPerHour": 1200,
+          "costBefore": 4.1,
+          "costAfter": 0.2,
+          "queries": [
+            "qs:0x5F3A"
+          ]
+        },
+        "cost": {
+          "estSizeBytes": 917504,
+          "writeAmplificationPerHour": 3.5,
+          "buildClass": "seconds"
+        },
+        "supersedes": [
+          {
+            "kind": "index",
+            "id": "mssql:d5:o901578250:i2"
+          }
+        ],
+        "ddlPreviewable": true,
+        "indexName": "ix_orders_customer_id_created_at_cov",
+        "rationale": [
+          "Covering: every column the statements read is in the index, so they never touch the table."
+        ],
+        "keyOnly": false,
+        "readsSaved": 5120.5,
+        "extraWrites": 12.25
+      }
+    ],
+    "dropCandidates": [
+      {
+        "index": {
+          "kind": "index",
+          "id": "mssql:d5:o901578250:i3"
+        },
+        "indexName": "ix_orders_customer_dup",
+        "reason": "exact-duplicate",
+        "supersededBy": "ix_orders_customer"
+      }
+    ],
+    "notes": [
+      "Counters reset at 2026-12-08T22:00:00Z; usage covers 12 hours."
+    ],
+    "summary": {
+      "readMostly": true,
+      "readMostlyReason": "Read-mostly is on: writes are 0.4% of the workload.",
+      "statementsAnalyzed": 6,
+      "statementsServed": 4,
+      "statementsAlreadyServed": 1,
+      "writeShare": 0.004,
+      "totalSizeBytes": 917504,
+      "tablesBytes": 3276800,
+      "readsSaved": 5120.5,
+      "extraWrites": 12.25
+    }
+  },
+  "unavailable": null,
+  "partial": []
+}

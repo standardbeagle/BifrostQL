@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { exportAllRows, downloadTextFile, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
+import { exportAllRows, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { formatCellForDisplay, formatNumberForDisplay, labelSortTokens, readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from '@bifrostql/react';
+import { saveTextFile } from '../lib/save-file';
 import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
-import { paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
+import { foreignLinkFields, foreignLinkSelections, paneCellText, paneCellValue, paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
 
 export interface ReportData {
   rows: Record<string, unknown>[];
@@ -55,7 +56,7 @@ export function reportPageClass(definition: Pick<ReportDefinition, 'pageHeader' 
 
 /** A group heading's value: a NULL or empty group says so instead of printing a bare "country:". */
 export function reportGroupValue(value: unknown, row?: Record<string, unknown>, column?: string, foreign?: Readonly<Record<string, PaneForeignLabel>>): string {
-  const text = row && column ? reportCellText(row, column, foreign) : formatCellForDisplay(value);
+  const text = row && column ? paneCellText(row, column, foreign) : formatCellForDisplay(value);
   return text === '' ? '(blank)' : text;
 }
 
@@ -77,21 +78,13 @@ function detailFields(definition: ReportDefinition): string[] {
   return [...new Set([...definition.columns.map((column) => column.column), ...bands.map((band) => band.column)])];
 }
 
-const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
-
 /**
  * The linked-row labels the report prints for its foreign-key fields: one
  * `field { labelColumn }` selection per shown or grouped key column that has
- * one. Schema-derived names only, re-checked before they enter query text.
+ * one (pane-schema's foreignLinkSelections, shared with the dashboard's table tile).
  */
 function foreignSelections(definition: ReportDefinition, foreign: Readonly<Record<string, PaneForeignLabel>>): PaneForeignLabel[] {
-  const seen = new Set<string>();
-  return detailFields(definition).flatMap((column) => {
-    const link = foreign[column];
-    if (!link || seen.has(link.field) || !GRAPHQL_NAME.test(link.field) || !GRAPHQL_NAME.test(link.labelColumn)) return [];
-    seen.add(link.field);
-    return [link];
-  });
+  return foreignLinkSelections(detailFields(definition), foreign);
 }
 
 /**
@@ -137,7 +130,7 @@ async function bandSortMembers(fetcher: GraphQLFetcher, definition: ReportDefini
 function pageQuery(definition: ReportDefinition, links: readonly PaneForeignLabel[] = [], sortTokens: readonly string[] = reportBandSort(definition)): string {
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
-  const fields = [...detailFields(definition), ...links.map((link) => `${link.field} { ${link.labelColumn} }`)];
+  const fields = [...detailFields(definition), ...foreignLinkFields(links)];
   const sort = sortTokens.length ? `sort: [${sortTokens.join(', ')}], ` : '';
   return `query ReportPage($offset: Int!, $limit: Int!${filter.params ? `, ${filter.params}` : ''}) { ${source.table}(${filter.args}${sort}offset: $offset, limit: $limit) { total data { ${fields.join(' ')} } } }`;
 }
@@ -183,16 +176,8 @@ export interface RunReportOptions {
   rowCap?: number;
   /** Foreign-key columns whose linked row's label the rows also carry (under the join field). */
   foreignLabels?: Readonly<Record<string, PaneForeignLabel>>;
-}
-
-/**
- * What a report cell prints: a foreign key's linked-row label when the row
- * carries one, else the value through the shared cell formatter.
- */
-export function reportCellText(row: Record<string, unknown>, column: string, foreign?: Readonly<Record<string, PaneForeignLabel>>): string {
-  const link = foreign?.[column];
-  const linked = link ? (row[link.field] as Record<string, unknown> | null | undefined)?.[link.labelColumn] : undefined;
-  return linked === null || linked === undefined || linked === '' ? formatCellForDisplay(row[column]) : formatCellForDisplay(linked);
+  /** A column's header text when the definition names none (the table's column label). */
+  columnLabel?: (column: string) => string;
 }
 
 /**
@@ -271,12 +256,13 @@ async function exportReportCsv(fetcher: GraphQLFetcher, definitionInput: ReportD
   // The same row order as the run on screen.
   const sortTokens = reportBandSort(definition, options.foreignLabels, await bandSortMembers(fetcher, definition, options));
   return exportAllRows({
-    headers: definition.columns.map((column) => column.label ?? column.column), format: 'csv', pageSize,
+    headers: definition.columns.map((column) => column.label ?? options.columnLabel?.(column.column) ?? column.column), format: 'csv', pageSize,
     rowCap: options.rowCap, signal: options.signal,
     fetchPage: async (offset, limit) => {
-      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition, [], sortTokens), { offset, limit, ...filter.variables }, { signal: options.signal });
+      // The CSV names a linked row as the screen does (its label), not by its key.
+      const response = await fetcher.query<Record<string, { total: number; data: Record<string, unknown>[] }>>(pageQuery(definition, foreignSelections(definition, options.foreignLabels ?? {}), sortTokens), { offset, limit, ...filter.variables }, { signal: options.signal });
       const page = response[source.table];
-      return { total: page.total, rows: page.data.map((row) => definition.columns.map((column) => row[column.column])) };
+      return { total: page.total, rows: page.data.map((row) => definition.columns.map((column) => paneCellValue(row, column.column, options.foreignLabels))) };
     },
   });
 }
@@ -314,9 +300,11 @@ export function ReportRunner({ definition, fetcher, now = new Date(), presentati
     try {
       // The UI export is bounded like the on-screen run; the programmatic
       // buildReportCsv helper keeps paging every matching row.
-      const result = await exportReportCsv(fetcher, definition, definition.pageSize ?? 500, { rowCap: DEFAULT_ROW_CAP, foreignLabels: foreign });
-      downloadTextFile(result.content, `${reportFileBase(definition)}.csv`, 'text/csv;charset=utf-8;');
-      if (result.truncated) setExportStatus(`CSV export stopped at the first ${result.rowCount} rows (row cap reached).`);
+      const result = await exportReportCsv(fetcher, definition, definition.pageSize ?? 500, { rowCap: DEFAULT_ROW_CAP, foreignLabels: foreign, columnLabel: (column) => paneColumnLabel(presentation.table, column) });
+      const path = await saveTextFile(`${reportFileBase(definition)}.csv`, result.content, 'text/csv;charset=utf-8;');
+      const saved = path ? `Saved ${path}.` : null;
+      if (result.truncated) setExportStatus(`CSV export stopped at the first ${result.rowCount} rows (row cap reached).${saved ? ` ${saved}` : ''}`);
+      else if (saved) setExportStatus(saved);
     } catch (reason) {
       setExportStatus(`CSV export failed: ${reason instanceof Error ? reason.message : String(reason)}`);
     } finally {
@@ -353,7 +341,7 @@ export function ReportRunner({ definition, fetcher, now = new Date(), presentati
     const changed = previous ? bands.findIndex((band) => row[band.column] !== previous![band.column]) : 0;
     if (previous && changed >= 0) for (let depth = bands.length - 1; depth >= changed; depth--) body.push(subtotal(previous, depth));
     if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{columnLabel(bands[depth].column)}: {reportGroupValue(row[bands[depth].column], row, bands[depth].column, foreign)}</th></tr>);
-    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{reportCellText(row, column.column, foreign)}</td>)}</tr>);
+    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{paneCellText(row, column.column, foreign)}</td>)}</tr>);
     previous = row;
   }
   if (previous) for (let depth = bands.length - 1; depth >= 0; depth--) body.push(subtotal(previous, depth));

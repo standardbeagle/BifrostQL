@@ -32,6 +32,7 @@ public sealed class ColumnDtoCopyTests
         NativeDataType = "int unsigned",
         UserDefinedTypeName = "\"dbo\".\"label_kind\"",
         CharacterMaxLength = 7,
+        IsMaxLength = true,
         NumericPrecision = 11,
         NumericScale = 3,
         IsNullable = true,

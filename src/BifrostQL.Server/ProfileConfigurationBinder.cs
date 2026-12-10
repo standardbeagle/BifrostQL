@@ -7,14 +7,15 @@ namespace BifrostQL.Server
     /// Reads named profiles from a configuration section such as <c>BifrostQL:Profiles</c>. The one
     /// reader behind <see cref="BifrostSetupOptions.BindProfiles"/> and
     /// <see cref="BifrostMultiDbOptions.BindProfiles"/>. Each child section is one profile:
-    /// <c>modules</c> (string array), <c>requireRole</c>, <c>label</c> and <c>metadata</c> (rules in the
-    /// <c>BifrostQL:Metadata</c> grammar, applied on top of the base rules for this profile's schema).
+    /// <c>modules</c> (string array), <c>requireRole</c>, <c>label</c>, <c>metadata</c> (rules in the
+    /// <c>BifrostQL:Metadata</c> grammar, applied on top of the base rules for this profile's schema)
+    /// and <c>allowWidening</c> (bool, default false: see <see cref="BifrostProfile.AllowWidening"/>).
     /// Any other key refuses startup: a misspelled <c>requireRole</c> would otherwise leave the profile
     /// open to every caller.
     /// </summary>
     internal static class ProfileConfigurationBinder
     {
-        private static readonly string[] Keys = { "modules", "requireRole", "label", "metadata" };
+        private static readonly string[] Keys = { "modules", "requireRole", "label", "metadata", "allowWidening" };
 
         public static IEnumerable<BifrostProfile> Read(IConfigurationSection? section)
         {
@@ -47,6 +48,7 @@ namespace BifrostQL.Server
                     RequireRole = child.GetValue<string>("requireRole"),
                     Label = child.GetValue<string>("label"),
                     Metadata = metadata is { Length: > 0 } ? metadata : null,
+                    AllowWidening = child.GetValue<bool>("allowWidening"),
                 };
             }
         }

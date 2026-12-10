@@ -293,6 +293,8 @@ public sealed class DeferredUndoEngine
                         ? value
                         : throw new BifrostExecutionError("The deferred delta is missing a primary-key value.")).ToArray(),
             UserContext = userContext,
+            // Replays a captured row image, which carries hidden columns the original write stamped.
+            HiddenColumnWrite = HiddenColumnWrite.Granted,
         };
     }
 

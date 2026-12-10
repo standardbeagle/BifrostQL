@@ -132,9 +132,18 @@ export function truncateForCell(value: string): string {
     return value.slice(0, CELL_TRUNCATE) + '...';
 }
 
-/** Format binary data (base64 string) for display */
+/**
+ * The number of bytes a base64 value decodes to. The `=` padding carries no
+ * bytes: `AA==` is one byte, not three.
+ */
+export function binaryByteLength(base64: string): number {
+    const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor(base64.length * 3 / 4) - padding);
+}
+
+/** Format binary data (base64 string) for display: its size, "16 bytes", "2.4 KB". */
 export function formatBinaryPreview(value: string): string {
-    const byteLength = Math.ceil(value.length * 3 / 4);
+    const byteLength = binaryByteLength(value);
     if (byteLength < 1024) return `${byteLength} bytes`;
     if (byteLength < 1024 * 1024) return `${(byteLength / 1024).toFixed(1)} KB`;
     return `${(byteLength / (1024 * 1024)).toFixed(1)} MB`;

@@ -5,7 +5,8 @@ import { buildPivotCsv, PivotPane } from "./PivotPane";
 import type { PivotDefinition } from "./pivot-model";
 
 afterEach(cleanup);
-const definition: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "sales" }, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum" };
+// Totals off: these facts count the pivot's own requests; the totals have their own below.
+const definition: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "sales" }, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum", totals: false };
 const schema = { _dbSchema: [{ schema: "dbo", dbName: "sales", graphQlName: "sales", columns: [{ dbName: "region", graphQlName: "region" }, { dbName: "quarter", graphQlName: "quarter" }, { dbName: "amount", graphQlName: "amount" }] }] };
 const payload = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1", "Q2", "(null)", ""], rows: [{ region: "north", cells: { Q1: 12, Q2: 7, "(null)": 1, "": 2 } }, { region: "south", cells: { Q1: 3, Q2: 9, "(null)": 0, "": 0 } }] } };
 function fetcher(response = payload) { return { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : response)) }; }
@@ -182,5 +183,133 @@ describe("PivotPane", () => {
     render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
     const fields = screen.getByLabelText("Pivot fields");
     expect(fields.textContent).toMatch(/^Choose fields in Rows, Columns and Values below/);
+  });
+
+  // T-02: pivoting orders by customer listed customer ids where the grid shows names.
+  describe("a foreign key in the pivot", () => {
+    const fkSchema = { _dbSchema: [
+      { schema: "dbo", dbName: "orders", graphQlName: "orders", labelColumn: "order_id", primaryKeys: ["order_id"],
+        columns: [{ dbName: "order_id", graphQlName: "order_id" }, { dbName: "customer_id", graphQlName: "customer_id", dbType: "int" }, { dbName: "status", graphQlName: "status" }, { dbName: "total", graphQlName: "total" }],
+        singleJoins: [{ fieldName: "customer", sourceColumnNames: ["customer_id"], destinationTable: "customers", destinationColumnNames: ["id"] }] },
+      { schema: "dbo", dbName: "customers", graphQlName: "customers", labelColumn: "name", primaryKeys: ["id"],
+        columns: [{ dbName: "id", graphQlName: "id" }, { dbName: "name", graphQlName: "name" }] },
+    ] };
+    // Two customers share a name: each keeps its own row, told apart by key.
+    const customers = [{ key: 1, label: "Ada" }, { key: 2, label: "Grace" }, { key: 3, label: "Grace" }];
+    function fkFetcher(pivot: unknown) {
+      return { query: vi.fn(async (query: string, variables?: Record<string, unknown>) => {
+        if (query.includes("PaneSchema")) return fkSchema;
+        if (query.includes("ForeignLabels")) {
+          const wanted = ((variables?.filter as Record<string, { _in: unknown[] }>).id._in).map(String);
+          return { customers: { data: customers.filter((row) => wanted.includes(String(row.key))) } };
+        }
+        return pivot;
+      }) };
+    }
+    const byCustomer: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "orders" }, rowKeys: ["customer_id"], pivotColumn: "status", valueColumn: "total", aggregate: "sum" };
+    const rowsPayload = { ordersPivot: { pivotColumn: "status", rowKeys: ["customer_id"], columns: ["Open"], rows: [{ customer_id: 1, cells: { Open: 5 } }, { customer_id: 2, cells: { Open: 6 } }, { customer_id: 3, cells: { Open: 7 } }, { customer_id: 4, cells: { Open: 8 } }] } };
+
+    it("names each row by its linked row's label and keeps the key on the cell", async () => {
+      const live = fkFetcher(rowsPayload);
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byCustomer} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await screen.findByText("Ada");
+      const keys = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child"));
+      // Customer 4 does not exist (T-07): its key reads marked, never as a real row.
+      expect(keys.map((cell) => cell.textContent)).toEqual(["Ada", "Grace (#2)", "Grace (#3)", "4 (no matching Customers row)"]);
+      expect(keys.map((cell) => cell.getAttribute("title"))).toEqual(["#1", "#2", "#3", "#4"]);
+      const lookup = live.query.mock.calls.find(([query]) => String(query).includes("ForeignLabels"))!;
+      expect(lookup[0]).toContain("customers(filter: $filter, limit: $limit) { data { key: id label: name } }");
+      expect(lookup[1]).toEqual({ filter: { id: { _in: [1, 2, 3, 4] } }, limit: 4 });
+    });
+
+    it("names the pivot column's headers by label, from the header text back to an Int key", async () => {
+      const byStatus: PivotDefinition = { ...byCustomer, rowKeys: ["status"], pivotColumn: "customer_id" };
+      const payload = { ordersPivot: { pivotColumn: "customer_id", rowKeys: ["status"], columns: ["1", "2", "(null)"], rows: [{ status: "Open", cells: { "1": 5, "2": 6, "(null)": 1 } }] } };
+      const live = fkFetcher(payload);
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byStatus} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await screen.findByText("Ada");
+      expect(Array.from(container.querySelectorAll(".bifrost-pivot-grid thead tr:nth-child(2) th")).map((th) => th.textContent)).toEqual(["Status", "Ada", "Grace", "(null)"]);
+      const lookup = live.query.mock.calls.find(([query]) => String(query).includes("ForeignLabels"))!;
+      expect(lookup[1]).toEqual({ filter: { id: { _in: [1, 2] } }, limit: 2 });
+    });
+
+    it("exports the labels it shows", async () => {
+      const csv = await buildPivotCsv({ ...rowsPayload.ordersPivot, truncated: false, labels: { customer_id: new Map([["1", "Ada"]]) } }, (column) => column === "customer_id" ? "Customer" : column);
+      expect(csv.split("\r\n")).toEqual(["Customer,Open", "Ada,5", "2,6", "3,7", "4,8"]);
+    });
+
+    // T-07: a target labelled by its own key had no lookup, so customer 4,
+    // which does not exist, read as a bare 4 like the rest.
+    it("marks a key no row has when the target is labelled by its key, and leaves the others bare", async () => {
+      const keySchema = { _dbSchema: fkSchema._dbSchema.map((table) => table.graphQlName === "customers" ? { ...table, labelColumn: "id" } : table) };
+      const live = { query: vi.fn(async (query: string, variables?: Record<string, unknown>) => {
+        if (query.includes("PaneSchema")) return keySchema;
+        if (query.includes("ForeignLabels")) {
+          const wanted = ((variables?.filter as Record<string, { _in: unknown[] }>).id._in).map(String);
+          return { customers: { data: customers.filter((row) => wanted.includes(String(row.key))).map((row) => ({ key: row.key, label: row.key })) } };
+        }
+        return rowsPayload;
+      }) };
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byCustomer} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await screen.findByText("4 (no matching Customers row)");
+      const keys = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child"));
+      expect(keys.map((cell) => cell.textContent)).toEqual(["1", "2", "3", "4 (no matching Customers row)"]);
+      const lookup = live.query.mock.calls.find(([query]) => String(query).includes("ForeignLabels"))!;
+      expect(lookup[0]).toContain("data { key: id label: id }");
+    });
+
+    it("shows the keys when the label lookup fails", async () => {
+      const live = fkFetcher(rowsPayload);
+      live.query.mockImplementation(async (query: string) => {
+        if (query.includes("PaneSchema")) return fkSchema;
+        if (query.includes("ForeignLabels")) throw new Error("customers is not readable");
+        return rowsPayload;
+      });
+      const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byCustomer} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+      await waitFor(() => expect(live.query.mock.calls.some(([query]) => String(query).includes("ForeignLabels"))).toBe(true));
+      await waitFor(() => expect(Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr td:first-child")).map((cell) => cell.textContent)).toEqual(["1", "2", "3", "4"]));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+});
+
+describe("PivotPane matrix: totals, formatting and drill-through", () => {
+  const withTotals: PivotDefinition = { ...definition, totals: undefined, aggregate: "avg" };
+  const matrix = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1", "Q2"], rows: [{ region: "north", cells: { Q1: 10, Q2: 30 } }, { region: "south", cells: { Q1: 50, Q2: null } }] } };
+  // Server averages over the rows, never the cells' sums (north's cells sum to 40).
+  const totals = { _rowTotals: [{ region: "north", _avg: { amount: 17 } }, { region: "south", _avg: { amount: 50 } }], _columnTotals: [{ quarter: "Q1", _avg: { amount: 33 } }, { quarter: "Q2", _avg: { amount: 30 } }], _grandTotal: [{ _avg: { amount: 31.25 } }] };
+  const server = () => ({ query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : query.includes("PivotTotals") ? totals : matrix)) });
+
+  it("shows each row's, each column's and the grand total from the server's aggregates", async () => {
+    const live = server();
+    const { container } = render(<PivotPane fetcher={live as never} initialDefinition={withTotals} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await waitFor(() => expect(container.querySelector("tfoot")).not.toBeNull());
+    const rows = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr")).map((row) => Array.from(row.children).map((cell) => cell.textContent));
+    expect(rows).toEqual([["north", "10", "30", "17"], ["south", "50", "", "50"]]);
+    expect(Array.from(container.querySelectorAll("tfoot tr > *")).map((cell) => cell.textContent)).toEqual(["Total", "33", "30", "31.25"]);
+    const totalsQuery = live.query.mock.calls.map(([q]) => String(q)).find((q) => q.includes("PivotTotals"));
+    expect(totalsQuery).toContain("_rowTotals: salesAggregate(limit: 2, groupBy: [region]) { region _avg { amount } }");
+  });
+
+  it("colours each body cell on the scale and keeps its number", async () => {
+    const { container } = render(<PivotPane fetcher={server() as never} initialDefinition={{ ...withTotals, format: "scale" }} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await screen.findByText("50");
+    const cell = (text: string) => Array.from(container.querySelectorAll<HTMLElement>("tbody td.bifrost-pivot-cell")).find((td) => td.textContent === text)!;
+    expect(cell("10").style.background).toBe("var(--chart-seq-1)");
+    expect(cell("50").style.background).toBe("var(--chart-seq-5)");
+    expect(cell("50").style.color).toBe("var(--chart-seq-5-ink)");
+    expect((screen.getByLabelText("Pivot cell formatting") as HTMLSelectElement).value).toBe("scale");
+  });
+
+  it("opens the grid on the rows a cell counts", async () => {
+    const onDrill = vi.fn();
+    render(<PivotPane fetcher={server() as never} initialDefinition={withTotals} onDrill={onDrill} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show rows for north, Q2: 30" }));
+    expect(onDrill).toHaveBeenCalledWith("sales", [{ column: "region", operator: "_eq", value: "north" }, { column: "quarter", operator: "_eq", value: "Q2" }]);
+  });
+
+  it("writes the totals into the CSV", async () => {
+    const csv = await buildPivotCsv({ ...matrix.salesPivot, truncated: false }, (column) => column, { rows: new Map([['["north"]', 17], ['["south"]', 50]]), columns: new Map([["Q1", 33], ["Q2", 30]]), grand: 31.25 });
+    expect(csv.trim().split(/\r?\n/)).toEqual(["region,Q1,Q2,Total", "north,10,30,17", "south,50,,50", "Total,33,30,31.25"]);
   });
 });

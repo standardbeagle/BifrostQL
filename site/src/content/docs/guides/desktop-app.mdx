@@ -67,7 +67,7 @@ bifrostui
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
 | `--port` | `-p` | `5000` | Port for the embedded server. When omitted and `5000` is in use, the host binds an OS-assigned free port instead; an explicit `--port` fails fast if taken. |
-| `--expose` | — | `false` | Bind `0.0.0.0` to expose the server to the LAN instead of `127.0.0.1`, and disable the loopback `Host`-header check. |
+| `--expose` | — | `false` | Bind `0.0.0.0` to expose the server to the LAN instead of `127.0.0.1`, and disable the loopback `Host`-header check. Refused with exit code `2` when `ANTHROPIC_API_KEY` is set (see [Chat assistant](#chat-assistant)). |
 | `--headless` | `-H` | `false` | Run in headless mode (server only, no desktop window). |
 | `--vault` | `-V` | `~/.config/bifrost/vault.json.enc` | Path to the encrypted vault file. |
 | `--enable-http-bridge` | — | `false` | Testing only. Expose the desktop bridge (`GET /_bridge`, `POST /_bridge/{kind}`) over loopback HTTP so desktop-only panes work headless. Refused with exit code `2` when combined with `--expose`. |
@@ -153,7 +153,8 @@ The desktop app bundles a full BifrostQL server inside a native window:
 | SQLite quickstarts | Create local demo databases through `POST /api/database/create-quickstart` and stream progress with Server-Sent Events. |
 | Light and dark themes | A switch in the header (and on the screens before connecting) picks System (follows the OS), Light or Dark; the choice persists. See [Light and dark themes](#light-and-dark-themes). |
 | Transport toggle | Header toggle switches the editor between HTTP and binary WebSocket (`/bifrost-ws`) transports. All editor GraphQL queries — schema, data grid, mutations, stats — route through the selected transport. |
-| Health and diagnostics | `GET /api/health` reports server status and connection state: the bound database's `database` name (never the connection string) and whether it is still the command-line one (`startupConnection`); `GET /api/diagnostics` adds host, engine, and runtime versions. |
+| Health and diagnostics | `GET /api/health` reports server status and connection state: the bound database's `database` name (never the connection string), whether it is still the command-line one (`startupConnection`), and whether the chat assistant is available (`chat`); `GET /api/diagnostics` adds host, engine, and runtime versions. |
+| Chat assistant | `/_chat`, the [LLM chat endpoints](/BifrostQL/guides/llm-chat/), served to this computer only when `ANTHROPIC_API_KEY` is set and the database has chat tables. See [Chat assistant](#chat-assistant). |
 
 ## Navigator panes
 
@@ -194,6 +195,219 @@ In headless mode there is no `window.external` to talk to, so those panes are un
 
 `--enable-http-bridge` is for automated testing. Enabling it puts a surface that runs arbitrary SQL against the active connection onto a socket, removing the assumption the bridge's design rests on. It is off by default, is refused outright in combination with `--expose` (startup exits with code `2`: loopback binding is the bridge's only safeguard, and `--expose` removes it), and logs a warning at startup. Bridge POSTs additionally require `Content-Type: application/json` and the preflight-forcing `X-Bifrost-Bridge: 1` header, so no cross-origin `no-cors` request can reach a handler. Do not enable it on a host anyone else can reach.
 
+## Performance pane
+
+The **Performance** pane is a DBA view of the connected database, on SQL Server, PostgreSQL, MySQL and SQLite. Like the SQL console, it runs over the desktop bridge and is shown only when a bridge is available. It has eight tabs: Explorer, Index health, Queries, Recording, Advisor, Monitor, View diff and Data issues, and a **Find column** palette.
+
+A view the database can't provide (a missing permission, an extension that isn't installed, a feature the engine doesn't have) shows a note saying why, and the statement that would enable it when there is one, for example `GRANT VIEW SERVER STATE TO <your login>;`. The rest of the pane keeps working. The pane never changes server configuration on its own. Every change it can make (creating, dropping or rebuilding an index, updating statistics) is shown as the exact statements first, and runs only after you confirm. On a read-only connection the statements are still shown, and the confirm button says why it can't apply them.
+
+The tabs are being filled in. A tab that isn't ready yet says so.
+
+### Explorer and space
+
+**Objects** is a tree of the server down to partitions, one level loaded at a time as you open it: server, databases, then filegroups and files (SQL Server), tablespaces (PostgreSQL, MySQL) and schemas, then tables, their indexes, and each index's or table's partitions. Every row shows its row count and its size (reserved, used, data, index, free) where the engine reports them, and a bar of its share of its parent. A row count marked `≈` is the engine's estimate; **Count rows** in the detail panel runs an exact count over the table or one partition, and **Cancel count** stops it. Badges flag heaps, columnstores, partitioned tables, disabled or filtered indexes, and indexes with no reads since the last restart (`unused`).
+
+| Engine | Sizes from | Row counts | Partitions |
+|---|---|---|---|
+| SQL Server | `sys.dm_db_partition_stats` (needs `VIEW DATABASE STATE`; without it, row counts still show and sizes say why) | exact | per index, with each range's bounds |
+| PostgreSQL | `pg_relation_size` per fork | estimate (`reltuples`, after `ANALYZE`) | declarative partitions and their indexes |
+| MySQL | `information_schema` (stats expiry off for the session); per index from `mysql.innodb_index_stats` | estimate | per table, with each range or list |
+| SQLite | `dbstat` when the build has it; otherwise read from the database file and its committed WAL frames (files up to 1 GB) | `sqlite_stat1` after `ANALYZE`; tables up to 4 MB without one are counted exactly | none |
+
+Select a row (click, or Enter) to see its properties and definition: an index's `CREATE INDEX`, a table's DDL on **Show DDL**, with **Copy**. A table of the loaded schema has **Open in grid** and **Open in ER diagram**. Databases your login can't open are listed greyed with the reason. The tree is a keyboard tree grid: arrow keys move and open, Home and End jump, Enter selects, and `*` opens every sibling. A level with more than 500 objects ends in **Load more**.
+
+**Space map** draws the database's space as a treemap, by reserved or used bytes, coloured by the share that is allocated but unused (or by fragmentation where the engine measures it). Click a rectangle to go into a schema, table or index; the breadcrumb goes back up. **Show in space map** on a database, schema or table roots the map there. **Show data table** lists the same level as a table (the accessible equivalent), and **Export CSV** saves it.
+
+### Index health and maintenance
+
+**Index health** lists every index in the database with its size, pages, fragmentation, page density and usage, joined into one table. A quick scan runs when the tab opens; it reads allocation metadata only, so it takes seconds on a large database. **Sampled** reads a sample of leaf pages and measures page density. **Detailed** reads every page of every index and asks first, naming how many bytes and pages it will read. **Rescan** on a row rescans just that table in Sampled mode. Values the engine only estimates are marked `≈`.
+
+Filters show what needs attention, the unused indexes and the overlapping ones. An index is flagged for maintenance when it has at least 1,000 pages and is more than 30 % fragmented or less than 70 % full (and, on SQL Server, reorganize is suggested from 5 %). An index is flagged unused when the usage counters show writes but no reads; primary keys, unique and constraint indexes are never flagged. When the counters started less than 7 days ago (a server restart, a statistics reset) the badge says the window is short. The usage line names when the counters started.
+
+Duplicate and overlapping indexes are grouped with a suggestion: an exact duplicate (same keys, includes, filter and uniqueness), a redundant left prefix of a wider index, or two indexes with the same keys and different includes. A group that names an index to drop offers **Preview drop**.
+
+Each row has a maintenance menu (the suggested action first) and **Preview**, which shows the exact statements in the DDL preview. Nothing runs until you confirm; the result line gives the elapsed time and the tab rescans.
+
+| Engine | Measures | Maintenance |
+|---|---|---|
+| SQL Server | `sys.dm_db_index_physical_stats` (Quick: no density), per partition; `sys.dm_db_index_usage_stats` since the last restart | `ALTER INDEX … REBUILD` (`ONLINE = ON` where the edition allows), `REORGANIZE`, `UPDATE STATISTICS`; needs `ALTER` on the table |
+| PostgreSQL | Quick estimates density from `pg_stats`; Sampled and Detailed use `pgstattuple` (`CREATE EXTENSION pgstattuple;`); `pg_stat_user_indexes` since the last stats reset | `REINDEX [CONCURRENTLY]`, `VACUUM (ANALYZE)`, `ANALYZE`; needs ownership (or `MAINTAIN` on 17+) |
+| MySQL | Fragmentation estimated from `DATA_FREE`; sizes from `mysql.innodb_index_stats`; usage from `performance_schema` since server start | `OPTIMIZE TABLE`, `ANALYZE TABLE` (per table) |
+| SQLite | Fragmentation and density measured page by page from the database file (Quick skips files over 25,000 pages); no usage counters (a recorded workload's plans are used instead) | `REINDEX`, `ANALYZE`, `VACUUM` |
+
+The charts are a page-density heatmap (a row per table, a cell per index), a usage heatmap of reads against writes, size against reads, and a fragmentation histogram. Each has **Show as table**. The heatmaps are one Tab stop; the arrow keys move between cells and each cell reads its index and value.
+
+### Queries and plans
+
+The **Queries** tab ranks the statements the database has run. Pick the source, the order (duration, CPU time, logical or physical reads, writes, executions, rows or spills, as the engine offers them) and whether to rank totals or the average per execution.
+
+| Engine | Sources | Needs |
+|---|---|---|
+| SQL Server | Plan cache; Query Store (last hour, 24 hours or 7 days) | `VIEW SERVER STATE` (2019) or `VIEW SERVER PERFORMANCE STATE` (2022); Query Store turned on for the database |
+| PostgreSQL | `pg_stat_statements` | The library in `shared_preload_libraries` (needs a restart) and `CREATE EXTENSION pg_stat_statements;` in the database. CPU isn't tracked separately, so ordering by CPU orders by duration and says so. The pane's own reads start with `/* bifrostui-dba */` and are left out of the list. |
+| MySQL | Statement digest summary (`performance_schema`) | `performance_schema` on (the default) and `SELECT` on it |
+| SQLite | A recording | Nothing. SQLite keeps no statement statistics, so start one in the Recording tab. |
+
+A recording is also a source on the other three engines. Select a statement to see its full text, every statistic and the plans the server holds for it; on Query Store each plan has a runtime trend. **Open plan** shows a stored plan.
+
+In the SQL console, **Explain** shows the plan the database would use for the selected statement, or for the whole buffer when it holds exactly one statement, without running it. **Explain (run)** runs the statement and shows the plan it used, with actual row counts and times. A statement that changes data asks first. It then runs inside a transaction that is rolled back, so its changes to rows are undone. Effects outside the transaction, such as sequence values, are not. SQLite has no actual plans, and MySQL can't analyse a single-table `UPDATE` or `DELETE`; both say so.
+
+A plan opens as a graph with the statement on the left and the tables it reads on the right. Each operator shows its share of the estimated cost (SQLite has no cost model, so it shows none), the object it reads, and its rows. Edges are as wide as the rows they carry. An operator whose actual rows differ from the estimate by more than 10 times is outlined, and one with a warning (a spill, an implicit conversion, a full scan) is marked. Every operator is a button: Tab moves through them, and Enter shows its predicates, output columns and every property the engine reported. The same plan is also available as an operator list sorted by cost, as an icicle chart, and as the engine's raw text. SQL Server plans download as `.sqlplan`, which SSMS opens. A missing-index hint names the table and columns; the Advisor tab weighs it against the workload. A recorded statement's **Plan** opens in the same viewer.
+
+### Recording
+
+**Recording** captures statements as they run. Pick the slowest-first threshold (**Slower than**), whether to cover this database or every database on the server, and which sources to include, then **Start recording**. The table fills once a second:
+
+- **bifrostui's own statements**: the SQL the editor's GraphQL reads generate (source `api`, with the GraphQL field), the SQL console (`console`) and the query builder (`builder`).
+- **Server capture**: statements from every other application on the server (`server`), with the server's duration, CPU, reads and rows where the engine reports them.
+
+SQLite runs inside bifrostui, so it has no server capture: there a recording holds only bifrostui's own statements. If neither source can capture anything, **Start recording** stays disabled and the form says why.
+
+When an own statement and the server's measurement of it arrive within 2 seconds of each other, with the same normalized text and the same database, they're merged into one row: the generated SQL and GraphQL field, with the server's numbers and the time bifrostui spent on it. Untick **Merge** to see both halves. The pane's own catalog and monitoring queries are left out: it connects as `bifrostui-dba` and every engine's capture filters that name out.
+
+Filter the table by text, application or minimum duration without touching the server, or switch to **Statement families** (statements grouped by normalized text, ranked by total time, with the 95th percentile) or **Latency over time** (a count of statements per time slice and duration band). **Plan** shows a statement's estimated plan. A stopped recording can be saved by name with your saved queries and opened again later. Statements are saved with the values in them, so treat a saved recording like the data it came from. A saved recording holds up to about 240 KB: a longer one keeps its newest statements and says how many.
+
+How each engine captures:
+
+| Engine | Capture | What it needs | Limits |
+|---|---|---|---|
+| SQL Server | An Extended Events session (`bifrostui_rec_…`) on `sql_batch_completed` and `rpc_completed`, into a 1 MB ring buffer | `ALTER ANY EVENT SESSION` (or `CREATE ANY EVENT SESSION` on 2022 and later); on Azure SQL Database a database-scoped session | Statements that complete while the ring buffer is full are reported as lost. |
+| PostgreSQL | Samples `pg_stat_activity` (every 200 ms by default) plus `pg_stat_statements` counts every 5 seconds | `pg_read_all_stats` to see other users' statements; `pg_stat_statements` in `shared_preload_libraries` for exact counts | Sampling misses statements shorter than the interval and marks durations it only bounds as **sampled**; `pg_stat_statements` counts them. |
+| MySQL | `performance_schema.events_statements_history` per connection, plus digest counts | `SELECT` on `performance_schema` | The per-connection history keeps 10 statements. **Enable full history** turns on `events_statements_history_long` through the same preview and confirm step as any other change; the recording turns it off again when it ends, unless another bifrostui window is still recording on that server. If a crash left it on, the tab offers to turn it off once no window is recording. |
+| SQLite | None: an in-process engine has no server to watch | | Only bifrostui's own statements are recorded. |
+
+Nothing a recording puts on the server outlives it. Stopping drops the SQL Server session or restores the MySQL setting. A recording also stops when no view reads it for 30 seconds (the pane closed or hidden), when you switch connections, after 60 minutes, and when bifrostui closes. It holds the newest 50,000 statements (64 MB); older ones are dropped and counted. On SQL Server 2025 and Azure SQL the session also carries `MAX_DURATION = 70 MINUTES`, so the server stops it even if bifrostui is killed. A session left by a crash is dropped the next time the pane opens on that server; another bifrostui window's live recording is left alone.
+
+### Index advisor
+
+The **Advisor** tab suggests indexes and shows what each one costs. Pick a level, where the statements come from, and whether the workload is read-mostly, then press **Analyze**.
+
+| Level | What it reads | What you get |
+|---|---|---|
+| Engine advice | The database's own advice: SQL Server's missing-index DMVs, PostgreSQL's `pg_stat_statements`, MySQL's statement digests that used no index | One suggestion per piece of advice. SQLite has none, and says so. |
+| From the workload | Top queries, or a recording from the Recording tab (SQLite's only source) | One index per family of statements: equality columns first (most selective first), then a range or the sort, then the other columns the statements read as covered columns |
+| Covering set | The same statements | A small set of covering indexes for the whole workload: families that share a leading column share one index, and an existing index that becomes a plain prefix of a new one is listed to drop |
+
+Each suggestion shows its key columns, its covered columns, its estimated size, the page reads it saves and the page writes it adds per run of the workload, and why. **Preview DDL** shows the exact `CREATE INDEX` statement; it runs only after you confirm. The statement is built on the host from the catalog's own names, never from text the page sends.
+
+- **Read-mostly.** On a read-only connection, or when writes are under 1% of the statements, the advisor favours covering indexes: every column a query reads is in the index, so the query never touches the table. With read-mostly off, an index that costs more in writes than it saves in reads is dropped (and a note says so), and a wide covering index may come back as key-only.
+- **Covered columns per engine.** SQL Server uses `INCLUDE`, with a 1700-byte, 32-column key limit, and builds `ONLINE` where the edition can. PostgreSQL 11+ uses `INCLUDE` with `CREATE INDEX CONCURRENTLY`, which keeps the table writable; if it is cancelled or fails it leaves an INVALID index. **Create index** then says so, names the index and offers **Preview drop of the invalid index**, and the next analysis lists it to drop too. Before 11 the covered columns join the key. MySQL and SQLite have no `INCLUDE`, so covered columns follow the key columns; InnoDB adds the primary key to every index, so the advisor leaves it out, and MySQL builds with `ALGORITHM=INPLACE, LOCK=NONE`. `TEXT`, `BLOB` and `JSON` columns are never covered, and the suggestion says so.
+- **What the engine measured.** On MySQL a recording carries, per statement, the rows the server examined and whether it used an index. When those numbers show a full scan, they overrule the advisor's own estimate that an existing index already serves the statement, and the suggestion's **Why** says what the engine measured. On SQLite, table and index sizes are read from the database file (the bundled SQLite has no `dbstat`); a file over 25,000 pages falls back to row counts.
+- **Read-only logins** get the same advice and the same statements to copy. **Create index** stays disabled and says why: the connection is read-only, or the login can't alter that table.
+
+### Monitor
+
+The **Monitor** tab is a live dashboard. It samples the server every 2 seconds (choose 1 to 30 seconds, or **Pause**). Sampling stops while the tab or window is hidden, and after the window has been in the background for a minute. The server returns raw counters and the pane works out the rates itself, so a counter that resets (a restart, cleared statistics) starts its sparkline over instead of drawing a spike. Sparklines keep the last 15 minutes.
+
+| Tile | SQL Server | PostgreSQL | MySQL 8 | SQLite |
+|---|---|---|---|---|
+| Throughput | Batch requests, compilations, transactions per second | Transactions, rows read and written per second | Statements, selects, writes, slow queries per second | Not applicable |
+| Cache | Buffer cache hit ratio, page life expectancy, spills to tempdb | Buffer hit ratio over the last interval, temp files | InnoDB buffer pool hit ratio, temp tables on disk | The page cache size |
+| Waits | Top 10 by time waited in the last interval, benign waits left out | Sessions waiting at each sample (Postgres keeps no cumulative wait times) | Top 10 by time waited (most wait instruments are off by default, and the tile says how many are on) | Not applicable |
+| Sessions | Active, idle, idle in transaction, blocked, with the full list | The same, from `pg_stat_activity` | The same, from the processlist | Not applicable |
+| Blocking chain | A tree from each head blocker to the sessions waiting on it, with the head's last statement | The same, from `pg_blocking_pids` | The same, from `data_lock_waits` | Not applicable |
+| I/O by file | Bytes read and written per second and average stall per read and write, per database file | Per backend and object (`pg_stat_io`, PostgreSQL 16 and later), else block reads per table | Per data file | Each database file's size, free pages and WAL size |
+| Running now | Requests running, longest first | Active statements | Statements running | Not applicable |
+
+Sessions waiting on each other in a ring show as **Deadlock in progress**. The server normally ends one of them within seconds. The Monitor never ends a session itself. Without `VIEW SERVER STATE` (SQL Server), `pg_read_all_stats` (PostgreSQL) or `PROCESS` (MySQL), the session tiles show only your own sessions and say so. On SQL Server the server-wide tiles also need that permission, and each says so on its own.
+
+Below the tiles, **Flows** draws three sankey diagrams. Each one has **Show as table**, its text equivalent, and **Copy CSV**:
+
+- **Space**: the database through its filegroups or tablespaces to tables and indexes, by reserved or used bytes. A level with more than 12 objects keeps the largest and folds the rest into one "n more" node.
+- **Row flow (foreign keys)**: each referenced table to the tables that reference it. A band's width is the referencing table's estimated row count. A sankey can't draw a loop, so self-references, and the foreign key that closes any cycle, are left out and listed under the diagram. SQLite has row estimates only after `ANALYZE`. Until then every band has the same width.
+- **Workload**: a recording's statements from their source (the API, the SQL console, the builder, or another application) to the tables and indexes they read and how they read them (seek, scan or lookup), by executions or logical reads. **Read plans** explains the 15 busiest statements (estimated plans only, so nothing runs) to find their tables and indexes.
+
+### Data tools
+
+These tools look at the data rather than the server. They work the same on all four engines.
+
+**Find column** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> in the pane, or the button in its header) searches every table's columns by name: contains, starts with, or exact. You can narrow the search by type (text, number, date, binary, bool, JSON, UUID, other). Results are grouped by table. Each hit shows its type, whether it is a key, the table its foreign key points to, its label, and whether the API hides it. From a hit you can open the table in the Data pane, show it in the ER diagram, or compare it in View diff. The palette shows at most 200 matches and says when there are more. It reads the database catalog, so even a database with hundreds of tables answers in under two seconds.
+
+**View diff** shows one table as the database stores it next to what the API serves, under the default profile or any API profile you pick:
+
+- **Raw** shows every row and column.
+- **API** shows only what the API returns.
+- **Diff** shows only the rows that differ.
+
+A row the API leaves out carries its reason: soft-deleted, outside the tenant, outside the read policy, or unknown. A column the API hides is striped. A renamed or labelled column shows its API name. Above the grid, the rules that shape the API's view are listed with their effect, for example `soft-delete: deleted_at`. A table with a `tenant-filter` is refused by the API in the desktop app, because the app sends no tenant. View diff says so instead of failing. **Show queries** opens both sides' SQL and the API's GraphQL side by side. You can also open it from a table's actions menu in the Data pane (**Raw vs API view**).
+
+**Data issues** has three finders. Each one reads the table only when you run it:
+
+- **Orphans** finds child rows whose key has no parent row. It checks declared foreign keys and the links BifrostQL infers from column names. Values are worded the way the grid's own marker words them, for example "17 (no matching Products row)". **Open rows** opens the Data pane filtered to those rows; a composite key is filtered on every column. Keys the database enforces are skipped unless you ask for them. SQLite does not guarantee that stored rows obey a declared key, so its keys are always checked.
+- **Duplicates** finds rows that share values in the columns you choose (up to 8). Each group comes with its row count and up to five of its keys. You can choose whether NULLs count as equal.
+- **Profile** describes each column:
+  - null and distinct counts, and the most common values;
+  - for numbers: minimum, maximum, mean, quartiles, outliers and a histogram;
+  - for text: lengths and blank values;
+  - for dates: future dates and dates at 1970-01-01;
+  - for binary: lengths.
+
+  On a table above a million rows, Profile reads a sample (`TABLESAMPLE` on SQL Server and PostgreSQL, the first 100,000 rows by key on MySQL and SQLite) and says so. Choose **Every row** to read them all.
+
+**Binary values.** A binary column's **Expand** in the grid, and the **Inspect** button on a `byte[]` cell in the SQL console's results, open the same binary viewer:
+
+- An image shows inline.
+- A PDF is rendered in the app, with page thumbnails. The PDF engine is bundled, so nothing is fetched from the internet.
+- Any value can be shown as a **Hex view**. It reads 64 KiB at a time, shows offset, bytes and ASCII, and can search the loaded bytes for hex or text.
+
+When an image doesn't render, the viewer says why in one sentence: the value is empty, the bytes are a different format from the one the column or its mime type column claims, the file is cut short (a JPEG without its end marker, a PNG without `IEND`, a GIF without its trailer, a PDF without `%%EOF`), or the format is unknown. It always offers Hex view and Download.
+
+## Metadata pane
+
+The **Metadata** pane makes API profiles for the connected database without writing JSON. A profile is a named shape of the database: the tables and columns it shows, their labels and descriptions, which rows it hides as soft-deleted, and which tables the LLM assistant can read. Every pane can browse the data under it with the header's profile picker. Like the SQL console, the pane runs over the desktop bridge and appears only when a bridge is available. Applying a profile never changes the database.
+
+1. **New profile**, then give it a name (letters, digits, `-` and `_`) and a label for the picker. A quickstart database's bundled profiles are listed under **Ships with this database**; choosing one opens an editable copy.
+2. In **Tables**, the **Visible** switch hides a table and **Expose to assistant** gives it the chat tools (`chat-connector: explore`, so `explore_<table>` and `aggregate_<table>`). **Edit** opens the table's label, description and **Soft-delete column**, and a row per column with its own **Visible** switch, label and description.
+3. **Rules** shows the [metadata rules](/BifrostQL/reference/metadata-keys/) the switches write, one per line, for example `main.Product.unit_cost { visibility: hidden }`. You can edit them there; a rule the switches do not cover is kept as written.
+4. **Validate** checks the profile with the server's own rule parser and model validator, against the database's schema. A refused rule is named by its number and text, with the validator's message, for example `Rule 2 … [visibilty]: unrecognized column metadata key`.
+5. **What the assistant sees** lists the chat tools the profile gives the assistant, each with the columns it can name. It compares them with the profile as last applied (or, before the first apply, with the same tables with nothing hidden): a column the profile now hides is struck through in red, and a tool it adds or drops is marked.
+6. **Apply** shows the rules it adds and removes, saves the profile and binds it. The header's picker switches to it and the Data grid reloads under it.
+7. **Copy for server** puts the profile on the clipboard as a `BifrostQL.Host` settings section, so a server applies the same rules:
+
+   ```json
+   {
+     "BifrostQL": {
+       "Profiles": {
+         "sales": {
+           "label": "Sales assistant",
+           "metadata": ["main.Product.unit_cost { visibility: hidden }"]
+         }
+       },
+       "Chat": { "Profile": "sales" }
+     }
+   }
+   ```
+
+   `BifrostQL:Chat:Profile` pins `/_chat` to the profile (see the LLM chat guide's "Pin a profile"). The rules name the schema as the desktop sees it (`main` on SQLite), so check them against the server's database.
+
+Profiles are saved per database in `profiles/<fingerprint>.bifrost.json`, beside the vault file (`~/.config/bifrost/` by default, or the folder of `--vault`). The file uses the bundled `<schema>.bifrost.json` format, and each save writes a temporary file and renames it into place. The fingerprint is a hash of the provider, server, port and database (a quickstart database is named by its schema), never of the login or password. The pane saves a profile only once it validates, and refuses a profile that would loosen the base rules unless that profile already sets `allowWidening`. The saved profiles are bound again whenever the app connects to that database (a quickstart, a vault server or a SQLite file).
+
+## Chat assistant
+
+The desktop app serves the [LLM chat endpoints](/BifrostQL/guides/llm-chat/) at `/_chat` when two things are true:
+
+1. `ANTHROPIC_API_KEY` is set in the environment `bifrostui` starts in. The app reads the key only from there: not from configuration, the vault or the UI. The key stays in the backend. No `/api/*` response carries it and it is never logged.
+2. The connected database has a [chat table pair](/BifrostQL/guides/llm-chat/#declare-the-chat-pair): one table with `chat-conversations: enabled` and one with `chat-messages: enabled`. Conversations are stored there.
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+bifrostui "Data Source=larkspur.db"
+```
+
+`GET /api/health` reports whether the chat is available in its `chat` field:
+
+| `chat` | Meaning | `/_chat` |
+|---|---|---|
+| `ready` | The key is set and the model has the chat tables. | Served |
+| `no-key` | `ANTHROPIC_API_KEY` is not set. | `404` |
+| `no-tables` | No database is connected, or its model has no valid chat table pair. | `404` |
+
+**Identity.** The app has no login, so every chat request runs as one fixed desktop identity (`sub = "desktop"`, no roles and no tenant). The app gives a request that identity only when the request comes from this computer: the peer address and the `Host` header must both be loopback. Any other request is refused. A conversation is stored under that identity.
+
+**Profile.** The chat runs under the [profile](/BifrostQL/guides/profiles/) selected in the header's profile picker. The app sends it as `?profile=<name>` on `/_chat` and `/api/health`, the same way it selects the GraphQL schema. The app pins the chat to that profile (`BifrostChatOptions.Profile`), so the model's tools see only what the profile exposes. A profile that needs a role (`requireRole`) answers `403`, because the desktop identity holds no roles. A profile name that isn't registered answers `404`. With no profile selected, the chat sees the raw database.
+
+**`--expose`.** The chat is never served beyond loopback. Starting `bifrostui --expose` while `ANTHROPIC_API_KEY` is set exits with code `2` and says why. Unset the key or drop `--expose`.
+
 ## Light and dark themes
 
 The app has a dark and a light theme. The **System / Light / Dark** switch picks one. It sits in the editor header and at the top right of the welcome, Quick Start, provider and connection screens, so the theme can be chosen before connecting:
@@ -227,6 +441,7 @@ bifrostui
 │   ├── /graphiql                 — GraphQL playground
 │   ├── /_saved-objects           — Saved queries, forms, reports, and dashboards
 │   ├── /_blob                    — Binary blob downloads
+│   ├── /_chat                    — Chat assistant (only with ANTHROPIC_API_KEY and chat tables; loopback only)
 │   ├── /_bridge/*                — Loopback SQL bridge (only with --enable-http-bridge)
 │   ├── /api/providers            — Available database providers
 │   ├── /api/profiles             — Selectable API profiles for the active connection
@@ -303,6 +518,7 @@ The script installs the workspace, builds the packages the SPA imports, then the
 - **Port already in use** — When `--port` is omitted and port `5000` is occupied, `bifrostui` falls back to an OS-assigned free port and prints `Port 5000 is in use; started on port <port> instead.` When `--port` is passed explicitly and that port is taken, startup exits with code `1`; stop the process using that port or choose another with `--port <number>`.
 - **SQL Server TLS certificate rejected** — Vault-backed SQL Server connections use `Encrypt=Mandatory` and validate certificates. For a server with a self-signed or internally issued certificate on a trusted network, re-add the entry with `--trust-server-certificate` (or check **Trust Server Certificate** in the form). Against older SQL Servers whose TLS cipher suite OpenSSL 3 rejects, pass `--ssl-mode disable` to set `Encrypt=False`.
 - **Stale SPA build or version mismatch** — Open **About** in the header or call `GET /api/diagnostics` to compare `hostVersion` and `serverVersion`. Force a clean frontend rebuild with `BIFROST_SPA_FORCE=1 ./scripts/build-ui-spa.sh` and rebuild `src/BifrostQL.UI/BifrostQL.UI.csproj`.
+- **`--expose` exits with code 2 and names `ANTHROPIC_API_KEY`** — The chat assistant runs as the fixed desktop identity and relies on loopback binding, so the app refuses to expose it to the LAN. Unset `ANTHROPIC_API_KEY` in that shell or drop `--expose`.
 - **`--expose` with `--enable-http-bridge` exits with code 2** — The two flags are mutually exclusive because `--enable-http-bridge` exposes unauthenticated raw SQL execution and relies on loopback binding. Drop one of the flags.
 
 ## Related

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { parse } from 'graphql';
 import { buildReportCsv, formatReportTimestamp, reportBandSort, reportFileBase, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
-import { toPaneTables } from '../lib/pane-schema';
+import { paneCellText, toPaneTables } from '../lib/pane-schema';
 
 const definition = {
   source: { kind: 'table' as const, table: 'orders' },
@@ -275,8 +275,42 @@ describe('runReport', () => {
       render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
       await waitFor(() => expect(blobs).toHaveLength(1));
-      expect((await blobs[0].text()).split('\r\n')).toEqual(['region,owner,amount', 'east,a,3']);
+      // The headers the report shows, not the GraphQL names.
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['Region,Owner,Amount', 'east,a,3']);
       expect(names).toEqual(['Orders.csv']);
+    } finally {
+      URL.createObjectURL = create;
+      URL.revokeObjectURL = revoke;
+      click.mockRestore();
+    }
+  });
+
+  // T-02's sibling: the screen named a customer, its CSV export printed the id.
+  it('exports a foreign key as the linked row label the report shows', async () => {
+    const report = { source: { kind: 'table' as const, table: 'orders' }, columns: [{ column: 'order_id' }, { column: 'customer_id' }] };
+    const table = toPaneTables([
+      { dbName: 'orders', graphQlName: 'orders', labelColumn: 'order_id', primaryKeys: ['order_id'],
+        columns: [{ dbName: 'order_id', graphQlName: 'order_id' }, { dbName: 'customer_id', graphQlName: 'customer_id', metadata: [{ key: 'label', value: 'Customer' }] }],
+        singleJoins: [{ fieldName: 'customers', sourceColumnNames: ['customer_id'], destinationTable: 'customers' }] },
+      { dbName: 'customers', graphQlName: 'customers', labelColumn: 'email', primaryKeys: ['customer_id'],
+        columns: [{ dbName: 'customer_id', graphQlName: 'customer_id' }, { dbName: 'email', graphQlName: 'email' }] },
+    ])[0];
+    const query = vi.fn(async (_text: string, variables?: Record<string, unknown>) => ({ orders: { total: 2, data: variables?.offset === 0 ? [
+      { order_id: 1, customer_id: 7, customers: { email: 'ada@example.test' } },
+      { order_id: 2, customer_id: 9, customers: null },
+    ] : [] } }));
+    const blobs: Blob[] = [];
+    const create = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:report'; };
+    URL.revokeObjectURL = () => undefined;
+    try {
+      render(<ReportRunner definition={report} fetcher={{ query } as GraphQLFetcher} presentation={{ table }} />);
+      await screen.findByText('ada@example.test', { selector: 'td' });
+      fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+      await waitFor(() => expect(blobs).toHaveLength(1));
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order Id,Customer', '1,ada@example.test', '2,9 (no matching Customers row)']);
     } finally {
       URL.createObjectURL = create;
       URL.revokeObjectURL = revoke;
@@ -346,8 +380,9 @@ describe('runReport', () => {
     expect(screen.getAllByText('ada@example.test', { selector: 'td' })).toHaveLength(2);
     expect(screen.getByText('Customer Id: ada@example.test')).toBeTruthy();
     expect(screen.getByText('Customer Id: ada@example.test subtotal Count: 2')).toBeTruthy();
-    // A row whose linked row is missing keeps its key rather than going blank.
-    expect(screen.getByText('9', { selector: 'td' })).toBeTruthy();
+    // A row whose key names no linked row keeps its key rather than going
+    // blank, marked as matching nothing so it never reads as a real row (T-07).
+    expect(screen.getByText('9 (no matching Customers row)', { selector: 'td' })).toBeTruthy();
     expect(container.textContent).not.toMatch(/customer_id|ordered_at/);
   });
 
@@ -358,18 +393,24 @@ describe('runReport', () => {
     expect(reportBandSort(report, foreign, new Set(['people__name_asc']))).toEqual(['people__name_desc', 'owner_desc', 'region_asc']);
   });
 
-  it('keeps a raw key for a composite foreign key and for a target labelled by its key', () => {
+  it('keeps a raw key for a composite foreign key, and marks a key no row has on a target labelled by its key', () => {
     const [orders] = toPaneTables([
       { dbName: 'lines', graphQlName: 'lines', primaryKeys: ['id'],
         columns: [{ dbName: 'id', graphQlName: 'id' }, { dbName: 'a', graphQlName: 'a' }, { dbName: 'b', graphQlName: 'b' }, { dbName: 'tag_id', graphQlName: 'tag_id' }],
         singleJoins: [
           { fieldName: 'pair', sourceColumnNames: ['a', 'b'], destinationTable: 'pairs' },
-          { fieldName: 'tags', sourceColumnNames: ['tag_id'], destinationTable: 'tags' },
+          { fieldName: 'tags', sourceColumnNames: ['tag_id'], destinationTable: 'tags', destinationColumnNames: ['tag_id'] },
         ] },
       { dbName: 'pairs', graphQlName: 'pairs', labelColumn: 'name', primaryKeys: ['a', 'b'], columns: [{ dbName: 'name', graphQlName: 'name' }] },
       { dbName: 'tags', graphQlName: 'tags', labelColumn: 'tag_id', primaryKeys: ['tag_id'], columns: [{ dbName: 'tag_id', graphQlName: 'tag_id' }] },
     ]);
-    expect(orders.foreignLabels).toEqual({});
+    // A composite key has no link; a target labelled by its key links through
+    // the key (T-07: a key no row has then reads marked, not bare).
+    expect(orders.foreignLabels).toEqual({ tag_id: { field: 'tags', labelColumn: 'tag_id', lookup: { table: 'tags', keyColumn: 'tag_id', tableLabel: 'Tags' } } });
+    const tags = orders.foreignLabels;
+    expect(paneCellText({ tag_id: 4, tags: { tag_id: 4 } }, 'tag_id', tags)).toBe('4');
+    expect(paneCellText({ tag_id: 9, tags: null }, 'tag_id', tags)).toBe('9 (no matching Tags row)');
+    expect(paneCellText({ tag_id: null, tags: null }, 'tag_id', tags)).not.toContain('no matching');
   });
 
   // R1-07: counter(pages) resolves only in a page margin box, so the report

@@ -43,6 +43,9 @@ namespace BifrostQL.Server.Test
         public IReadOnlyList<object?>? PrimaryKey { get; init; }
         public ClaimsPrincipal? Principal { get; init; }
         public string? Endpoint { get; init; }
+
+        /// <summary>The caller's operation id for this write, or null (becomes <see cref="MutationIntent.OperationId"/>).</summary>
+        public string? OperationId { get; init; }
     }
 
     /// <summary>
@@ -109,7 +112,7 @@ namespace BifrostQL.Server.Test
 
             // Codec: translate the echo request into a programmatic query tree built
             // against the endpoint's cached model.
-            var model = await _executor.GetModelAsync(request.Endpoint);
+            var model = await _executor.GetModelAsync(request.Endpoint, userContext);
             var table = model.GetTableFromDbName(request.Table);
             var query = new GqlObjectQuery
             {
@@ -119,6 +122,8 @@ namespace BifrostQL.Server.Test
                 GraphQlName = table.GraphQlName,
                 Path = table.GraphQlName,
             };
+            // No column projection on purpose: this adapter stands for one that skips
+            // SchemaReadVisibility, so the hidden/denied-column facts prove the seam refuses.
             foreach (var column in request.Columns)
                 query.ScalarColumns.Add(new GqlObjectColumn(column));
             if (request.Filter is not null)
@@ -162,6 +167,7 @@ namespace BifrostQL.Server.Test
                     PrimaryKey = request.PrimaryKey,
                     UserContext = userContext,
                     Endpoint = request.Endpoint,
+                    OperationId = request.OperationId,
                 }, cancellationToken);
                 return result.Value;
             }
@@ -171,6 +177,12 @@ namespace BifrostQL.Server.Test
                 // client must act on, so its wire text leads with the code (the shared per-code
                 // wording), never the server message.
                 throw new EchoWireException(refusalText);
+            }
+            catch (BifrostExecutionError invalid) when (invalid.ErrorCode == BifrostExecutionError.InvalidValueCode)
+            {
+                // A value the caller must correct (a blank operation id, a value its column cannot
+                // hold): the code and fixed text, never the server message.
+                throw new EchoWireException(BifrostExecutionError.InvalidValueCode + ": a value in the request is not valid.");
             }
         }
     }

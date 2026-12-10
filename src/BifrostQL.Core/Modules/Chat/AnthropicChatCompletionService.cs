@@ -422,6 +422,13 @@ namespace BifrostQL.Core.Modules.Chat
                         // clients), never the model conversation.
                         if (result.MediaReferences is { Count: > 0 } mediaReferences)
                             yield return new ChatToolMediaActivity(toolUses[i].Name, mediaReferences);
+                        // So do views and pin proposals: the client renders and fetches them;
+                        // the model reads only the TextPayload summary. An error result carries
+                        // neither, whatever the connector set.
+                        if (!result.IsError && result.View is { } view)
+                            yield return new ChatToolViewActivity(toolUses[i].Name, view);
+                        if (!result.IsError && result.PinProposal is { } pin)
+                            yield return new ChatToolPinProposalActivity(toolUses[i].Name, pin);
                         resultBlocks.Add(new ToolResultBlockParam
                         {
                             ToolUseID = toolUses[i].Id,

@@ -3,6 +3,7 @@ import { cellCopyText } from '@bifrostql/react';
 import { copyText } from '../lib/clipboard';
 import { isCopyableColumn, ROW_COPY_LABELS, type RowCopyFormat } from '../lib/grid-copy';
 import type { Column } from '../types/schema';
+import { ROW_ACTIONS_COLUMN_ID } from '../components/row-actions';
 
 interface GridCopySource {
     /** The row's data by grid row id (`data-row-id` on its `<tr>`), or undefined. */
@@ -26,7 +27,7 @@ export function useGridCopy({ rowOf, schemaColumnOf, announce, rowText }: GridCo
         const columnId = cell.dataset.colId;
         const rowId = (cell.parentElement as HTMLElement | null)?.dataset.rowId;
         const row = rowId !== undefined ? rowOf(rowId) : undefined;
-        if (!columnId || columnId === '_select' || !row) return;
+        if (!columnId || columnId === '_select' || columnId === ROW_ACTIONS_COLUMN_ID || !row) return;
         const column = schemaColumnOf(columnId);
         if (column && !isCopyableColumn(column)) {
             announce('Binary values are not copied.');

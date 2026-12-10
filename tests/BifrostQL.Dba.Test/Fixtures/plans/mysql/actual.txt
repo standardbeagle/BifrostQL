@@ -1,0 +1,2 @@
+-> Sort: o.total DESC  (cost=14 rows=40) (actual time=0.275..0.275 rows=40 loops=1)
+    -> Index lookup on o using ix_orders_customer (customer_id=7)  (cost=14 rows=40) (actual time=0.257..0.259 rows=40 loops=1)

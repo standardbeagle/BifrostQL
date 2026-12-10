@@ -15,10 +15,10 @@ import type { DrillFrame } from "../lib/drill-stack";
 import { Button } from "../components/ui/button";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "../components/ui/hover-card";
 import { ContentViewer } from "../components/content-viewer";
-import { EmptyValue } from "../components/empty-value";
+import { EmptyValue, UnmatchedKey } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
 import { defaultColumnWidth } from "./useColumnSizingPersistence";
-import { detectContentKind, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
+import { detectContentKind, isBinaryDbType, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
 import {
     getFilterOperators,
     getRowPkValue,
@@ -35,6 +35,7 @@ import {
     unwrapDrillDownPage,
     canFlatFilterDrill,
     joinLabelColumn as joinLabelColumnOf,
+    singleJoinSelection,
 } from "../lib/query-builder";
 import { rowIdOf, encodeRouteParts } from "../lib/row-id";
 import { joinedRowLabel, ownRowLabel, hasOwnLabel } from "../lib/row-label";
@@ -42,6 +43,7 @@ import { isComposite, fkDestinationColumnFor, anchorJoinFor } from "../lib/fk";
 import { exportAllRows, type ExportRunner } from "../lib/export";
 import { GRID_SORT_PARAM, gridLabelSortLink, gridSortTokens, parseGridSort, serializeGridSort, type GridLabelSort } from "../lib/grid-sort";
 import { readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from "@bifrostql/react";
+import { fetchForeignLabels, gridForeignLabelLookup } from "../lib/foreign-labels";
 import { buildGridGroupingRequest, buildGridGroupMemberRequest, DEFAULT_GROUPING_SORT, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, groupingColumnFromUrl, groupingSumColumnFromUrl, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from "../lib/grid-grouping";
 
 // Re-export for existing filter component imports.
@@ -176,6 +178,10 @@ function buildJoinColumn(
     const joinSchema = schema.findTable(anchorJoin.destinationTable);
     const joinLabelColumn = joinLabelColumnOf(schema, anchorJoin);
     const composite = isComposite(anchorJoin);
+    const format = columnFormatter(c);
+    // Whether the grid query selects this key's linked row (buildDataColumns
+    // selects the key alone when the target has no key columns).
+    const linkSelected = singleJoinSelection(anchorJoin, joinSchema) !== null;
     // The destination column this FK column points at. A composite FK has no
     // single one: a single-column dropdown would filter on that column alone,
     // matching rows of other tuples. Its anchor gets the tuple filter instead
@@ -203,8 +209,21 @@ function buildJoinColumn(
         }),
         cell: ({ row }) => {
             const joined = getSingleJoinRow(row.original, anchorJoin);
-            // No joined row means the FK column itself is null/unset.
-            if (!joined) return <EmptyValue kind="null" />;
+            if (!joined) {
+                // The grid selects the key beside its link (buildDataColumns),
+                // so a missing link is one of three things, told apart here:
+                // the key is NULL; the key names no linked row (an orphan, T-07:
+                // it read NULL, hiding the data issue); or the grid selected no
+                // link at all (a target with no key columns) and the key is all
+                // there is to show.
+                const value = row.original[c.name];
+                if (value === null || value === undefined) return <EmptyValue kind="null" />;
+                if (!linkSelected) return format(value);
+                const keyParts = (anchorJoin.sourceColumnNames ?? [c.name]).map((name) => row.original[name]);
+                // A composite key with a NULL part references no row (MATCH SIMPLE).
+                if (keyParts.some((part) => part === null || part === undefined)) return format(value);
+                return <UnmatchedKey tableLabel={joinSchema?.label ?? anchorJoin.destinationTable}>{format(value)}</UnmatchedKey>;
+            }
             const joinedPk = getJoinedRowPkValue(joined, joinSchema);
             // The destination table is not in the schema (or the row carries no
             // key), so there is no route to link to. Show the label as plain text
@@ -303,9 +322,11 @@ function buildScalarColumn(
 
     // Large values render through the content viewer: large text inline, truncated,
     // with an expander; large binary as a fetch-on-demand badge (isDeferredGridColumn).
-    // Ordinary strings (Postgres text / SQLite TEXT, see isLargeValueColumn) render
-    // as plain cells.
-    const useContentViewer = isLargeValueColumn(c) || isJsonColumn(c);
+    // Every binary column does, large or not: its value is base64, which a plain
+    // cell printed as text with no way into the image/file viewer (T-06). Ordinary
+    // strings (Postgres text / SQLite TEXT, see isLargeValueColumn) render as plain
+    // cells.
+    const useContentViewer = isLargeValueColumn(c) || isJsonColumn(c) || isBinaryDbType(c.dbType);
 
     if (useContentViewer) {
         return {
@@ -802,13 +823,25 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
             : null,
         [table, groupingColumn, groupingSumColumn, effectiveColumnFilters, filterString, groupingSort, filterError, schema.maxQueryRows],
     );
+    // A bucket of a foreign key the grid shows by label is named by that label.
+    const groupingLabelLookup = useMemo(
+        () => groupingRequest && table ? gridForeignLabelLookup(table, schema, groupingRequest.groupBy.name) : null,
+        [groupingRequest, table, schema],
+    );
     const groupingQuery = useQuery({
-        queryKey: editorKey('tableGrouping', groupingRequest?.query, groupingRequest?.variables),
-        queryFn: ({ signal }) => fetcher.query<Record<string, unknown>>(
-            groupingRequest!.query,
-            groupingRequest!.variables,
-            { signal },
-        ),
+        queryKey: editorKey('tableGrouping', groupingRequest?.query, groupingRequest ? { ...groupingRequest.variables, labelLookup: groupingLabelLookup } : null),
+        queryFn: async ({ signal }) => {
+            const data = await fetcher.query<Record<string, unknown>>(groupingRequest!.query, groupingRequest!.variables, { signal });
+            if (!groupingLabelLookup || !table) return { data, labels: undefined };
+            const buckets = data?.[`${table.name}Aggregate`];
+            const keys = Array.isArray(buckets) ? buckets.map((bucket) => (bucket as Record<string, unknown>)[groupingRequest!.groupBy.graphQlName]) : [];
+            // Labels are presentation: a lookup the server refuses leaves the keys showing.
+            const labels = await fetchForeignLabels(fetcher, groupingLabelLookup, keys, signal).catch((reason) => {
+                if (signal?.aborted) throw reason;
+                return undefined;
+            });
+            return { data, labels };
+        },
         enabled: groupingRequest !== null,
         // Do not carry old groups into a new table; a summary labelled with the
         // new schema but counted from the old one is worse than a short loading state.
@@ -1009,7 +1042,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
             ? {
                 column: groupingRequest.groupBy,
                 sumColumn: groupingRequest.sumBy,
-                ...readGroupingResult(groupingData, table, groupingRequest),
+                ...readGroupingResult(groupingData?.data, table, groupingRequest, groupingData?.labels),
                 loading: groupingLoading,
                 error: groupingError,
                 sort: groupingRequest.sort,

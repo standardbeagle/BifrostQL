@@ -569,4 +569,67 @@ public class ChatToolLoopTests
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*bad_tool*");
     }
+
+    // ----- views and pin proposals ride the stream, never the model conversation -----
+
+    private static ChatViewSpec ChartView() => ChatViewSpec.Create(
+        ChatViewKinds.Chart, "Revenue by product",
+        System.Text.Json.JsonDocument.Parse("""{"kind":"bifrost.chart","version":2,"source":{"kind":"table","table":"orders"}}""").RootElement);
+
+    private static readonly ChatToolDefinition ShowChartTool = new("show_chart", "Chart.", """{"type":"object"}""");
+
+    [Fact]
+    public async Task A_view_and_a_pin_proposal_follow_the_result_phase_and_stay_out_of_the_model_turn()
+    {
+        var (service, requests) = ServiceOverTurns(
+            SingleToolUseTurn("show_chart"),
+            Stream(Start(1), TextDeltaEvent("Here it is."), FinalDelta("end_turn", 1)));
+        var view = ChartView();
+        var pin = new ChatViewPinProposal(view.ViewId, "Q2 review");
+        var executor = new FakeToolExecutor();
+        executor.Handlers["show_chart"] = _ => new ChatToolResult
+        {
+            TextPayload = """{"groups":[["mugs",42]]}""",
+            View = view,
+            PinProposal = pin,
+        };
+
+        var events = await DrainAll(service, UserOnlyHistory, ToolOptions(executor, tools: new[] { ShowChartTool }));
+
+        events.Select(e => e.GetType().Name).Should().Equal(
+            nameof(ChatToolActivity), nameof(ChatToolActivity), nameof(ChatToolViewActivity),
+            nameof(ChatToolPinProposalActivity), nameof(ChatCompletionDelta), nameof(ChatCompletionResult));
+        events[1].Should().Be(new ChatToolActivity("show_chart", ChatToolPhase.Result, """{"groups":[["mugs",42]]}"""));
+        events[2].Should().Be(new ChatToolViewActivity("show_chart", view));
+        events[3].Should().Be(new ChatToolPinProposalActivity("show_chart", pin));
+
+        // The model's tool_result is the summary alone: no view id, no spec.
+        requests[1].Messages[2].Content.TryPickContentBlockParams(out var blocks).Should().BeTrue();
+        blocks![0].TryPickToolResult(out var toolResult).Should().BeTrue();
+        toolResult!.Content!.TryPickString(out var payload).Should().BeTrue();
+        payload.Should().Be("""{"groups":[["mugs",42]]}""");
+    }
+
+    [Fact]
+    public async Task An_error_result_relays_no_view_and_no_pin_proposal()
+    {
+        var (service, _) = ServiceOverTurns(
+            SingleToolUseTurn("show_chart"),
+            Stream(Start(1), TextDeltaEvent("No."), FinalDelta("end_turn", 1)));
+        var view = ChartView();
+        var executor = new FakeToolExecutor();
+        executor.Handlers["show_chart"] = _ => new ChatToolResult
+        {
+            TextPayload = "Unknown column 'unit_cost'.",
+            IsError = true,
+            View = view,
+            PinProposal = new ChatViewPinProposal(view.ViewId, "Q2 review"),
+        };
+
+        var events = await DrainAll(service, UserOnlyHistory, ToolOptions(executor, tools: new[] { ShowChartTool }));
+
+        events.OfType<ChatToolViewActivity>().Should().BeEmpty();
+        events.OfType<ChatToolPinProposalActivity>().Should().BeEmpty();
+        events.OfType<ChatToolActivity>().Should().HaveCount(2, "the call and the error result still stream");
+    }
 }

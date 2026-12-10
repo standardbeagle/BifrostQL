@@ -1,0 +1,285 @@
+/* Monitor sub-tab and the flow diagrams (slice F). Theme tokens only. */
+
+.dba-mon-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.dba-mon-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dba-mon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+
+.dba-mon-tile,
+.dba-mon-flows {
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+  min-width: 0;
+}
+
+.dba-mon-tile--wide {
+  grid-column: 1 / -1;
+}
+
+.dba-mon-tile__title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dba-mon-headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.dba-mon-big {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dba-mon-pairs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 2px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.dba-mon-pairs--row {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dba-mon-pairs div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dba-mon-pairs dt {
+  color: var(--ui-muted-foreground);
+}
+
+.dba-mon-pairs dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dba-mon-muted,
+.dba-mon-spark-empty {
+  color: var(--ui-muted-foreground);
+  font-size: 12px;
+}
+
+.dba-mon-ok {
+  margin: 0;
+  color: var(--status-success-text);
+  font-size: 12px;
+}
+
+.dba-mon-warn dd,
+.dba-mon-warn dt {
+  color: var(--status-warning-text);
+}
+
+.dba-mon-spark {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.dba-mon-table-wrap {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.dba-mon-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dba-mon-table th,
+.dba-mon-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--ui-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.dba-mon-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--ui-card);
+  color: var(--ui-muted-foreground);
+  font-weight: 600;
+}
+
+.dba-mon-table tbody th {
+  font-weight: normal;
+}
+
+.dba-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dba-mon-row--blocked td {
+  color: var(--status-warning-text);
+}
+
+.dba-mon-waits__name,
+.dba-mon-io__name {
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+
+.dba-mon-bar {
+  display: inline-block;
+  width: 80px;
+  height: 8px;
+  margin-right: 6px;
+  vertical-align: middle;
+  background: var(--ui-muted);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.dba-mon-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent-action);
+}
+
+.dba-mon-chain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.dba-mon-chain__node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  border-left: 3px solid var(--ui-border);
+}
+
+.dba-mon-chain__node--head {
+  border-left-color: var(--accent-danger);
+  background: var(--status-danger-surface);
+  color: var(--status-danger-text);
+}
+
+.dba-mon-chain__node--cycle {
+  border-left-color: var(--accent-warning);
+  background: var(--status-warning-surface);
+  color: var(--status-warning-text);
+}
+
+.dba-mon-chain__who {
+  font-weight: 600;
+}
+
+.dba-mon-chain__meta {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.dba-mon-chain__sql {
+  font-family: var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dba-mon-deadlock {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--status-danger-border);
+  background: var(--status-danger-surface);
+  color: var(--status-danger-text);
+  border-radius: 4px;
+}
+
+.dba-mon-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.dba-mon-segment label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.dba-mon-segment__on {
+  background: var(--status-selected-surface);
+  color: var(--status-selected-text);
+}
+
+.dba-mon-segment label:focus-within {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 1px;
+}
+
+.dba-mon-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dba-flow__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dba-flow__figure {
+  margin: 0;
+}
+
+.dba-flow__notes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ui-muted-foreground);
+  font-size: 12px;
+}
+
+.dba-flow__empty,
+.dba-flow__status {
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.dba-flow .bifrost-sankey-link:hover {
+  stroke-opacity: 0.6;
+}

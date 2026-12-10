@@ -57,6 +57,28 @@ namespace BifrostQL.Core.Modules.Chat
     }
 
     /// <summary>
+    /// A connector whose tools belong to the MODEL rather than to one table: the view tools
+    /// (<see cref="ChatViewTools"/>) take a table name as an argument, so a model gets one
+    /// <c>show_chart</c>, not one per table. <see cref="ChatConnectorRegistry"/> calls
+    /// <see cref="GetModelToolDefinitions"/> once per model, after this connector's per-binding
+    /// tools, with every connector binding of the model (possibly none: return an empty list
+    /// when the tools have nothing to work on). The same name and uniqueness rules apply, so a
+    /// model tool named like an <c>explore_&lt;t&gt;</c> tool fails the build naming both
+    /// connectors. Execution is <see cref="IChatConnector.ExecuteAsync"/>, as for any tool.
+    /// </summary>
+    public interface IChatModelConnector : IChatConnector
+    {
+        /// <summary>
+        /// The model-scoped tools. <paramref name="bindings"/> is
+        /// <see cref="ChatConnectorConfig.FromModel"/> for <paramref name="model"/>: an input
+        /// schema that names tables should offer only bound, visible ones (an enum), and the
+        /// connector re-resolves every name at execution, since the model is an untrusted caller.
+        /// </summary>
+        IReadOnlyList<ChatToolDefinition> GetModelToolDefinitions(
+            IDbModel model, IReadOnlyList<ChatConnectorBinding> bindings);
+    }
+
+    /// <summary>
     /// One Claude tool as the model sees it. <see cref="InputSchemaJson"/> is a JSON
     /// Schema object (<c>{"type":"object",...}</c>) kept as a JSON string so the
     /// connector contract stays free of provider SDK wire types.
@@ -112,6 +134,23 @@ namespace BifrostQL.Core.Modules.Chat
         /// back instead. Producing this result must not have written anything.
         /// </summary>
         public ChatToolConfirmationRequest? ConfirmationRequest { get; init; }
+
+        /// <summary>
+        /// A live view for the CLIENT (view tools). The tool loop emits it as a
+        /// <see cref="ChatToolViewActivity"/> after the result phase (the chat middleware
+        /// relays it as the SSE <c>view</c> event); it never enters the model conversation,
+        /// which gets <see cref="TextPayload"/> only. Ignored on an <see cref="IsError"/> result.
+        /// </summary>
+        public ChatViewSpec? View { get; init; }
+
+        /// <summary>
+        /// A proposal to pin a shown view to a dashboard (<see cref="ChatViewTools.PinToDashboard"/>).
+        /// Emitted as a <see cref="ChatToolPinProposalActivity"/> after the result phase (SSE
+        /// <c>pin-proposal</c>). Producing it must not have written anything: the user's click
+        /// saves the pin, through the client, under the user's identity. Ignored on an
+        /// <see cref="IsError"/> result.
+        /// </summary>
+        public ChatViewPinProposal? PinProposal { get; init; }
     }
 
     /// <summary>

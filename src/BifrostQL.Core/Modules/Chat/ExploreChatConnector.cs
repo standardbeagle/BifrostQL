@@ -85,18 +85,22 @@ namespace BifrostQL.Core.Modules.Chat
             if (authContext is null)
                 throw new ArgumentNullException(nameof(authContext));
 
-            var model = await _reads.GetModelAsync(endpoint);
+            var model = await _reads.GetModelAsync(endpoint, authContext);
             var table = ResolveExploreTable(model, toolName);
             var input = ParseInput(table, inputJson ?? "{}");
+            // The window comes from the clamp the SQL applies: under a max-query-rows ceiling
+            // below the cap, a cap + 1 limit of our own would fetch the ceiling's rows, never
+            // more than the cap, and report a cut answer as complete.
+            var window = RowProbeWindow.For(model, input.EffectiveLimit);
 
             var result = await _reads.ExecuteAsync(new QueryIntent
             {
-                Query = BuildQuery(table, input),
+                Query = BuildQuery(table, input, window),
                 UserContext = authContext,
                 Endpoint = endpoint,
             }, cancellationToken);
 
-            return BuildResult(result.Rows, input.EffectiveLimit);
+            return BuildResult(result.Rows, window);
         }
 
         // ---- tool definition ------------------------------------------------------
@@ -108,7 +112,8 @@ namespace BifrostQL.Core.Modules.Chat
                 $"(table {table.TableSchema}.{table.DbName}). Runs a read-only query and returns " +
                 "matching rows as JSON; supports per-column filters, sorting, limit/offset paging, " +
                 "and a columns projection.";
-            return config.ToolDescription is null ? description : $"{description} {config.ToolDescription}";
+            return ConnectorQuerySchema.ToolDescription(
+                description, table, config, ConnectorQuerySchema.VisibleColumns(table));
         }
 
         private static string BuildInputSchema(IDbTable table)
@@ -251,7 +256,7 @@ namespace BifrostQL.Core.Modules.Chat
 
         // ---- query + result -----------------------------------------------------------
 
-        private static GqlObjectQuery BuildQuery(IDbTable table, ExploreInput input)
+        private static GqlObjectQuery BuildQuery(IDbTable table, ExploreInput input, RowProbeWindow window)
         {
             var query = new GqlObjectQuery
             {
@@ -261,8 +266,8 @@ namespace BifrostQL.Core.Modules.Chat
                 GraphQlName = table.GraphQlName,
                 Path = table.GraphQlName,
                 Filter = input.Filter,
-                // One row past the cap proves more rows exist without a count query.
-                Limit = input.EffectiveLimit + 1,
+                // One row past the page proves more rows exist without a count query.
+                Limit = window.Fetch,
                 Offset = input.Offset,
             };
             foreach (var column in input.Projection)
@@ -272,12 +277,12 @@ namespace BifrostQL.Core.Modules.Chat
         }
 
         private ChatToolResult BuildResult(
-            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, int effectiveLimit)
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, RowProbeWindow window)
         {
-            var hasMore = rows.Count > effectiveLimit;
-            var nodes = rows.Take(effectiveLimit).Select(RowNode).ToList();
+            var hasMore = window.HasMore(rows.Count);
+            var nodes = rows.Take(window.Page).Select(RowNode).ToList();
             var (text, _) = ChatRowPayload.Fit(nodes, _options.ExplorePayloadCharCap,
-                hasMore, effectiveLimit + 1, "narrow with filters or select fewer columns");
+                hasMore, window.Fetch, "narrow with filters or select fewer columns");
             return new ChatToolResult { TextPayload = text };
         }
 

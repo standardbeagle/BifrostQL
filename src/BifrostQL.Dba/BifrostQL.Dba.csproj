@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The desktop UI's Performance pane (DBA reports, index health, query analysis, live
+    recording, index advisor). net10.0 only and never packed: it is referenced only by
+    BifrostQL.UI, so the multi-TFM Core/Server/Abstractions stay untouched and no DBA code
+    ships in a NuGet package.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <RootNamespace>BifrostQL.Dba</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BifrostQL.Dba.Test" />
+    <InternalsVisibleTo Include="bifrostui" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BifrostQL.Core\BifrostQL.Core.csproj" />
+    <!-- LogText.Escape: the one escape for client text in a log message. -->
+    <ProjectReference Include="..\BifrostQL.Server\BifrostQL.Server.csproj" />
+    <ProjectReference Include="..\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
+    <ProjectReference Include="..\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
+    <ProjectReference Include="..\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />
+    <ProjectReference Include="..\data\BifrostQL.Sqlite\BifrostQL.Sqlite.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Per-engine catalog/DMV text as constant embedded resources (spec 3.3). -->
+    <EmbeddedResource Include="**\Sql\*.sql" />
+  </ItemGroup>
+
+</Project>

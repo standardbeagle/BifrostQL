@@ -39,6 +39,28 @@ public sealed class GeneratedNameCollisionTests
             .And.Contain($"dbo.{second}");
     }
 
+    // The root types, the _dbSchema types and the aggregate surface's shared enums are defined once per schema; a table whose own
+    // type takes one of their names would define it twice.
+    [Theory]
+    [InlineData("DateGrain")]
+    [InlineData("AggregateMeasure")]
+    [InlineData("AggregateDirection")]
+    [InlineData("PivotAggregate")]
+    [InlineData("database")]
+    [InlineData("RowCapabilities")]
+    [InlineData("dbTableSchema")]
+    public void Validate_TableNamedLikeASharedAggregateEnum_Throws(string table)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable(table, t => t.WithSchema("dbo").WithPrimaryKey("id"))
+            .Build();
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain($"'{table}'").And.Contain($"dbo.{table}").And.Contain("defines once for every table");
+    }
+
     [Fact]
     public void Validate_TablesWhoseGeneratedNamesDiffer_DoesNotThrow()
     {

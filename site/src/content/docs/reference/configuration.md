@@ -44,7 +44,7 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `BifrostQL:Provider` | string | detected | Database provider: `sqlserver` (also `mssql`), `postgresql` (also `postgres`, `npgsql`, `pgsql`), `mysql` (also `mariadb`), `sqlite`. When unset, the provider is detected from the connection string's keys (`Host=` → PostgreSQL, `Data Source=*.db` → SQLite, `Uid=` → MySQL, `Server=` → SQL Server, ...); a string it cannot classify stops startup. The provider's dialect package must be registered either way |
 | `BifrostQL:MaxQueryDepth` | int | `20` | Deepest selection-set nesting a request may use. `0` or a negative value means the default, not unlimited |
 | `BifrostQL:MaxQueryComplexity` | int | off | GraphQL.NET complexity ceiling for one request. Unset, `0` or negative leaves it off |
-| `BifrostQL:Profiles` | object | none | Named request profiles: `modules`, `requireRole`, `label`, `metadata` per profile. An unknown setting stops startup. See [Request Profiles](/BifrostQL/guides/profiles/) |
+| `BifrostQL:Profiles` | object | none | Named request profiles: `modules`, `requireRole`, `label`, `metadata`, `allowWidening` per profile. An unknown setting stops startup, and so does a `metadata` overlay that relaxes a base tenant, soft-delete, visibility or policy rule without `allowWidening: true`. See [Request Profiles](/BifrostQL/guides/profiles/) |
 | `BifrostQL:Metadata` | string[] | `[]` | Array of metadata configuration rules; a scalar or object entry fails startup. See [Metadata rule syntax](#metadata-rule-syntax) |
 | `BifrostQL:Logging:EnableQueryLogging` | bool | `true` | Emit structured query lifecycle logs |
 | `BifrostQL:Logging:SlowQueryThresholdMs` | int | `1000` | Query duration in milliseconds at which a slow-query warning is logged |
@@ -55,12 +55,14 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `BifrostQL:Http3:ListenAddress` | IP address | `127.0.0.1` | Address both HTTP/3 endpoints bind to. Set `0.0.0.0` to expose them beyond loopback (the plaintext port too) |
 | `BifrostQL:Mcp:Http:Enabled` | bool | `false` | Enable the Streamable HTTP MCP endpoint in `BifrostQL.Host`. See [MCP Server](/BifrostQL/guides/mcp-server/) |
 | `BifrostQL:Mcp:Http:Path` | string | `/mcp` | Route path for the Streamable HTTP MCP endpoint when enabled |
+| `BifrostQL:Mcp:Http:Profile` | string | none | A registered profile (`BifrostQL:Profiles`) every MCP tool call runs under; the client cannot choose another. An unregistered name stops startup. See [MCP Server](/BifrostQL/guides/mcp-server/) |
 | `BifrostQL:Chat:Enabled` | bool | `false` | Enable the LLM chat endpoints in `BifrostQL.Host`; startup fails without an API key. See [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/) |
 | `BifrostQL:Chat:ApiKey` | string | none | Anthropic API key for the built-in chat completion service. Falls back to the `ANTHROPIC_API_KEY` environment variable |
 | `BifrostQL:Chat:Model` | string | `claude-opus-4-8` | Default model ID for chat completions |
 | `BifrostQL:Chat:MaxTokens` | int | `64000` | Default maximum output tokens for chat completions; must be a positive integer |
 | `BifrostQL:Chat:BaseUrl` | string | none | Optional absolute `https` base URL for Anthropic-Messages-compatible gateways |
 | `BifrostQL:Chat:SystemPrompt` | string | none | Optional system prompt prepended to every chat completion |
+| `BifrostQL:Chat:Profile` | string | none | A registered profile (`BifrostQL:Profiles`) every chat request runs under; the client cannot choose another. An unregistered name stops startup. See [Pin a profile](/BifrostQL/guides/llm-chat/#pin-a-profile) |
 | `BifrostQL:DevIdentity` | string | none | Development/demo-only subject stamped on every request in `BifrostQL.Host`. Refuses to start outside the `Development` and `ChatDemo` environments |
 | `JwtSettings` | object | *required when auth is on* | JWT bearer and OIDC settings (`Authority`, `Audience`, `ClientId`, `ClientSecret`, `Scopes`, `Callback`, `ClaimsIssuer`, `Mapper`, `SignOutPath`, `SignOutOfProvider`, `Bearer`). When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is absent, startup throws `ArgumentOutOfRangeException` |
 | `JwtSettings:Mapper` | string | none | OIDC claim mapper for the issuer `JwtSettings:Authority` names: `google` or `microsoft365` (case-insensitive). Any other value, or a `Mapper` with no `Authority`, stops startup with `InvalidOperationException`. See [OIDC providers](/BifrostQL/guides/authentication/#oidc-providers-microsoft-365-and-google) |
@@ -181,7 +183,8 @@ The `|has(<column-pattern>)` filter attaches to the table segment of a table or 
 | `soft-delete-by` | column name | table | Column recording who deleted: the claim `user-audit-key` names, the same actor the audit columns and history trail record. Without `user-audit-key`, model load fails. |
 | `populate` | `created-on`, `created-by`, `updated-on`, `updated-by`, `deleted-on`, `deleted-by`, `host` | column | Auto-populate on writes (see [Populate values](#populate-values)); unknown values fail model load |
 | `visibility` | `hidden` | table/column | Hide from the published GraphQL schema (absent: visible). Hidden tables leave the exposed model; hidden columns stay in the model for joins and internal modules |
-| `label` | column name | table/column | Display label column |
+| `label` | column name (table) / text (column) | table/column | On a table, the column whose value labels each row; on a column, the heading shown for it |
+| `description` | free text | table/column | What the table or column holds; the LLM chat tools and MCP's `bifrost_describe_table` show it to the model ([chat connectors](/BifrostQL/guides/chat-connectors/#describing-tables-and-columns)). Present but blank fails model load |
 | `join` | join declaration | table/column | Accepted by model load (values accumulate across rules) but has no effect: no relationship is built from it. Relationships come from foreign keys, name matching, `many-to-many`, and `polymorphic-*` keys |
 | `many-to-many` | `TargetTable:JunctionTable` | table | Declare a many-to-many relationship (accumulates across rules) |
 | `max-query-rows` | integer ≥ `2` | model | Server-side row ceiling (default `10000`, minimum `2`); see details below |

@@ -1,0 +1,11 @@
+{
+  "status": "unavailable",
+  "data": null,
+  "unavailable": {
+    "code": "notImplemented",
+    "sentence": "This view is not implemented yet for this database engine.",
+    "remedy": null,
+    "feature": "exactCount"
+  },
+  "partial": []
+}

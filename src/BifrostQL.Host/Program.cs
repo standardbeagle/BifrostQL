@@ -126,6 +126,12 @@ if (mcpHttpEnabled)
         mcpAuth.Mode = McpAuthMode.AnonymousDev;
     }
 
+    // A registered profile every MCP tool call runs under (BifrostQL:Profiles); a name the
+    // registry does not hold stops startup.
+    var mcpProfile = builder.Configuration["BifrostQL:Mcp:Http:Profile"];
+    if (!string.IsNullOrWhiteSpace(mcpProfile))
+        mcpAuth.Profile = mcpProfile;
+
     builder.Services.AddBifrostMcpHttp(mcpAuth);
 }
 
@@ -203,6 +209,11 @@ if (chatSection.GetValue("Enabled", false))
         var systemPrompt = chatSection["SystemPrompt"];
         if (!string.IsNullOrWhiteSpace(systemPrompt))
             chat.SystemPrompt = systemPrompt;
+        // A registered profile every chat request runs under (BifrostQL:Profiles); a name
+        // the registry does not hold stops startup.
+        var profile = chatSection["Profile"];
+        if (!string.IsNullOrWhiteSpace(profile))
+            chat.Profile = profile;
     });
 }
 

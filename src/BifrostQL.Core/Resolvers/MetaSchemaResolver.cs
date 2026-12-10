@@ -163,7 +163,7 @@ namespace BifrostQL.Core.Resolvers
                                     readable,
                                     writable,
                                     paramType = SchemaGenerator.GetGraphQlTypeName(c.EffectiveDataType, c.IsNullable, _dbModel.TypeMapper),
-                                    dbType = c.DataType,
+                                    dbType = c.DeclaredDataType,
                                     isNullable = c.IsNullable,
                                     isPrimaryKey = c.IsPrimaryKey,
                                     isUnique = c.IsUnique,
@@ -181,7 +181,8 @@ namespace BifrostQL.Core.Resolvers
                                     isUpdatedByColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedBy),
                                     isDeletedOnColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedOn),
                                     isDeletedColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedBy),
-                                    isLargeValue = _dbModel.TypeMapper.IsLargeValue(c.DataType),
+                                    isLargeValue = _dbModel.TypeMapper.IsLargeValue(LargeValueTypeOf(c)),
+                                    supportsDateGrain = Schema.AggregateSurface.SupportsDateGrain(c, _dbModel.Dialect),
                                     maxLength = rules.MaxLength,
                                     minLength = rules.MinLength,
                                     min = effectiveMin,
@@ -313,6 +314,16 @@ namespace BifrostQL.Core.Resolvers
         // display formats the client renders with. Every other pair is admin-only. A table's
         // `label` is not public: it names the label column, which may be one the caller cannot
         // read; `labelColumn` already publishes the resolved, visibility-checked choice.
+        /// <summary>
+        /// The type <c>isLargeValue</c> is judged on. A binary MAX column (<c>varbinary(max)</c>)
+        /// is judged on its declared type, so it is large: a grid leaves it out of its page read
+        /// and fetches it on demand (T-06). A text MAX column (<c>nvarchar(max)</c>,
+        /// <c>varchar(max)</c>) is judged on its bare name, so it is not: many SQL Server schemas
+        /// declare ordinary short text that way, and grids keep it sortable and editable in place.
+        /// </summary>
+        private static string LargeValueTypeOf(ColumnDto column)
+            => DeclaredTypeFacts.BaseTypeName(column.DataType) == "varbinary" ? column.DeclaredDataType : column.DataType;
+
         private static bool IsPublicTableDisplayKey(string key) =>
             string.Equals(key, MetadataKeys.Ui.DisplayFormat, StringComparison.OrdinalIgnoreCase)
             || string.Equals(key, MetadataKeys.Ui.DisplayFormatPreview, StringComparison.OrdinalIgnoreCase);

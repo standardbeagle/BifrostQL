@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { ContentPanel, type ContentPanelTarget } from './content-panel';
 import { reformatJsonText } from '../lib/json-text';
+import { EditorConfigProvider, type SaveFileRequest } from '../hooks/useEditorConfig';
 
 vi.mock('../hooks/useToast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('../lib/json-text', async (importOriginal) => {
@@ -79,5 +80,41 @@ describe('ContentPanel unsaved edit on close', () => {
         render(<ContentPanel target={target('hello')} onClose={onClose} onNavigate={() => {}} onSave={vi.fn()} canNavigatePrev={false} canNavigateNext={false} />);
         fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
         expect(onClose).toHaveBeenCalledTimes(1);
+    });
+});
+
+// G3: a binary value opens in the shared BinaryViewer (Hex view on every value); before the
+// mount the panel showed only a size card with "Use Download to save and open the file".
+describe('ContentPanel binary values', () => {
+    // A truncated PNG: the signature and the IHDR start, no image data.
+    const truncatedPng = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52));
+    const binary = (value: string): ContentPanelTarget => ({ ...target(value), dbType: 'varbinary(max)', columnLabel: 'Content' });
+
+    it('opens a binary value in the shared viewer with a Hex view and the header Download only', async () => {
+        render(<ContentPanel target={binary(truncatedPng)} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />);
+        const viewer = await screen.findByTestId('binary-viewer');
+        // The panel header carries Download; the viewer's toolbar does not add a second one.
+        expect(within(viewer).getByRole('group', { name: 'View as' })).not.toHaveTextContent('Download');
+        fireEvent.click(within(viewer).getByRole('group', { name: 'View as' }).querySelector('button[aria-pressed="false"]')!);
+        // The ASCII column of the first hex row: the PNG signature and the IHDR chunk name.
+        expect(await within(viewer).findByText('.PNG........IHDR')).toBeInTheDocument();
+    });
+});
+
+describe('ContentPanel binary Download', () => {
+    // A PNG's first bytes, as the grid holds a binary value: base64.
+    const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13));
+    const binary: ContentPanelTarget = { ...target(png), dbType: 'varbinary(max)' };
+
+    it("goes through the host's saver, as base64 bytes, so a desktop shell's save dialog takes it", async () => {
+        const saveFile = vi.fn(async (_file: SaveFileRequest) => undefined);
+        render(
+            <EditorConfigProvider config={{ showStats: false, saveFile }}>
+                <ContentPanel target={binary} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />
+            </EditorConfigProvider>,
+        );
+        fireEvent.click(screen.getByRole('button', { name: /download/i }));
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
+        expect(saveFile.mock.calls[0][0]).toEqual({ filename: 'payload.png', content: png, mime: 'image/png', encoding: 'base64' });
     });
 });

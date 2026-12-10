@@ -1,6 +1,6 @@
 ---
 title: "GraphQL GROUP BY Aggregate Queries in BifrostQL"
-description: "Run server-side SQL GROUP BY queries with count, sum, avg, min, and max through BifrostQL's <table>Aggregate GraphQL field, with paging and security filters."
+description: "Run server-side SQL GROUP BY queries with count, count distinct, sum, avg, min, and max through BifrostQL's <table>Aggregate GraphQL field, with date-period grouping, top-N ordering, paging and security filters."
 ---
 
 Every published table (except change-history target tables) gets a
@@ -22,7 +22,21 @@ type database {
     offset: Int
     filter: TableFilterordersInput
     groupBy: [ordersEnum!]
+    # only when the table has a date or date-time column
+    groupByGrain: [orders_groupByGrain!]
+    orderBy: [orders_aggregateOrder!]
   ): [orders_aggregate!]!
+}
+
+input orders_groupByGrain {
+  column: orders_dateColumnEnum!   # the table's date and date-time columns
+  grain: DateGrain!                # year | quarter | month | week | day | hour
+}
+
+input orders_aggregateOrder {
+  measure: AggregateMeasure!       # count | countDistinct | sum | avg | min | max
+  column: ordersEnum               # every measure but count names a column
+  direction: AggregateDirection! = asc
 }
 
 type orders_aggregate {
@@ -36,6 +50,8 @@ type orders_aggregate {
   _avg: orders_aggregateFields
   _min: orders_aggregateFields
   _max: orders_aggregateFields
+  # COUNT(DISTINCT col), one Int field per visible column
+  _countDistinct: orders_countDistinctFields
 }
 
 type orders_aggregateFields {
@@ -49,13 +65,17 @@ type orders_aggregateFields {
   (`<table>Enum`), so a caller can never pass a name that is not a real,
   visible column. Only columns supplied in `groupBy` carry values on each group
   row; selecting any other column on `<table>_aggregate` throws
-  `Aggregate field '<column>' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max may be read on a group row.`.
+  `Aggregate field '<column>' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max/_countDistinct may be read on a group row.`.
   Selecting no group keys, no `_count`, and no value columns throws
-  `Aggregate query selects no aggregate data; request at least one of a groupBy column, _count, or a _sum/_avg/_min/_max value.`.
+  `Aggregate query selects no aggregate data; request at least one of a groupBy column, _count, or a _sum/_avg/_min/_max/_countDistinct value.`.
 - **`_count`** is always available and returns a GraphQL `Int!` (32-bit signed
   integer). If a group exceeds `Int32.MaxValue` (`2,147,483,647`), execution
   fails with
-  `Aggregate group count <count> exceeds the Int range of the _count field.`.
+  `Aggregate count <count> exceeds the Int range of the _count field.`.
+- **`_countDistinct`** counts the distinct non-null values of each selected
+  column in the group (`COUNT(DISTINCT col)`), as an `Int`: customers, not
+  orders. Any visible column can be counted; the same `Int` range rule applies,
+  naming `_countDistinct`.
 - **`_sum` / `_avg` / `_min` / `_max`** are only emitted when the table has at
   least one numeric column; each resolves to an object with one field per
   numeric column. A `decimal`/`numeric`/`money` or `bigint` column's field is
@@ -199,11 +219,8 @@ page:
 }
 ```
 
-There is no `sort` argument and no `HAVING` filter: groups are always ordered
-ascending by the `groupBy` columns, so server-side top-N sorting by an
-aggregate value (such as top 10 by `_sum`) is not available. Rows with `NULL`
-in a `groupBy` column collapse into their own group whose key field is `null`
-in the response.
+Rows with `NULL` in a `groupBy` column collapse into their own group whose key
+field is `null` in the response. There is no `HAVING` filter.
 
 The window is bounded whether or not the caller asks for it. A `groupBy` on a
 high-cardinality column — `groupBy: [id]` is one group per row — would
@@ -221,8 +238,75 @@ otherwise read the whole table through the aggregate surface:
 - The root field `_maxQueryRows: Int!` reports the ceiling, so a client can
   ask for one group more than it shows (at most `_maxQueryRows`) and read the
   extra group as "more groups match".
-- An aggregate with no `groupBy` returns one whole-table row and ignores
-  `limit` and `offset`.
+- An aggregate with no `groupBy` or `groupByGrain` returns one whole-table
+  row and ignores `limit`, `offset` and `orderBy`.
+
+### Top-N: ordering by a measure
+
+`orderBy` orders the groups by a measure before the group keys, which stay the
+tiebreak. With `limit` it is a top-N, computed by the database:
+
+```graphql
+{
+  # the ten products with the highest revenue
+  orderLinesAggregate(
+    groupBy: [product_id]
+    orderBy: [{ measure: sum, column: amount, direction: desc }]
+    limit: 10
+  ) {
+    product_id
+    _sum { amount }
+  }
+}
+```
+
+- `measure` is `count` (no `column`), `countDistinct` (any visible column), or
+  `sum`, `avg`, `min`, `max` (a numeric column, as under `_sum`). A wrong pairing
+  is refused before any SQL runs: `orderBy measure 'count' takes no column ...`,
+  `orderBy measure 'sum' needs a numeric column; ...`.
+- The measure does not have to be selected.
+- Groups whose measure is `NULL` (a `SUM` over only `NULL` values) come last in
+  both directions, on every engine.
+- Several entries order by each in turn. The `limit` ceiling below applies
+  unchanged, so ask for one group past the N you show to learn whether more
+  exist.
+
+## Grouping by a date period
+
+A `groupBy` on a timestamp is one group per distinct instant, which no chart can
+draw. `groupByGrain` groups a date or date-time column by the period it falls in
+instead, and each group's key is the first instant of that period:
+
+```graphql
+{
+  ordersAggregate(
+    groupByGrain: [{ column: placed_at, grain: month }]
+    limit: 101
+  ) {
+    placed_at       # "2025-04-01T00:00:00" for every order placed in April 2025
+    _count
+    _sum { amount }
+  }
+}
+```
+
+- `grain` is `year`, `quarter`, `month`, `week`, `day` or `hour`. A week starts
+  on Monday (ISO 8601): Sunday 2025-01-05 is in the week of Monday 2024-12-30.
+- `column` lists only the table's visible date and date-time columns (each
+  engine's own types: `date`, `datetime`, `datetime2`, `smalldatetime`,
+  `datetimeoffset` on SQL Server; `date`, `timestamp`, `timestamptz` on
+  PostgreSQL; `date`, `datetime`, `timestamp` on MySQL and SQLite). A table
+  without one has no `groupByGrain` argument. `_dbSchema` reports each column's
+  `supportsDateGrain`.
+- Values are bucketed as stored, never shifted through the session's time zone.
+  A column that carries an offset (`datetimeoffset`, `timestamptz`) is bucketed
+  on its UTC instant: 01:30 on New Year's Day at `+02:00` is in the previous year.
+- The key reads back in the column's own field type: a `DateTime` value, or ISO
+  text on a string-typed field (`2025-04-01` for a `date` column,
+  `2025-04-01T00:00:00` otherwise).
+- `groupByGrain` combines with `groupBy` (month by region); one column may be
+  grouped only one way. Groups are ordered by the keys, oldest period first,
+  after any `orderBy` measures.
 
 ## Security: filters apply before grouping
 
@@ -236,6 +320,7 @@ access is denied, execution fails with `Access denied by authorization policy.`
 Column-level read guards (`IColumnReadGuard`, see
 [Row and column authorization policies](/BifrostQL/guides/authorization/)) and
 filter guards (`IColumnFilterGuard`) are enforced against `filter`, `groupBy`,
+`groupByGrain`, `orderBy`, `_countDistinct`
 and `_sum`/`_avg`/`_min`/`_max` columns. A column denied by policy — including
 a column configured with `deny-mode: null` for row masking — is refused with
 `The query references a field that is not permitted by authorization policy.`
@@ -247,7 +332,9 @@ aggregate value op is refused with
 Only the sub-fields the client selects under each op group are aggregated and
 guarded. For example, if a caller can read `amount` but is denied `cost`,
 selecting `_sum { amount }` succeeds because `cost` is neither computed nor
-checked; selecting `_sum { cost }` or `groupBy: [cost]` is refused.
+checked; selecting `_sum { cost }`, `_countDistinct { cost }`, `groupBy: [cost]`
+or an `orderBy` on `cost` is refused: a top-N order reveals the values as
+surely as a sum.
 
 All identifiers are schema-derived and all values are parameterized; no
 user-supplied string is ever concatenated into the generated SQL. A

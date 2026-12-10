@@ -101,6 +101,19 @@ rootCommand.SetAction(async (parseResult, cancellationToken) =>
         return 2;
     }
 
+    // The chat assistant runs as the fixed desktop principal with no authentication of its own,
+    // so like the bridge it is loopback-only: an api key in the environment plus --expose is
+    // refused rather than published to the LAN. The key is read here and nowhere else.
+    var chatApiKey = DesktopChat.ApiKeyFromEnvironment();
+    if (expose && chatApiKey is not null)
+    {
+        Console.Error.WriteLine(
+            "--expose cannot be combined with the chat assistant: ANTHROPIC_API_KEY is set, and the " +
+            "assistant runs as the desktop user with no authentication, so --expose would publish it " +
+            "beyond loopback. Unset ANTHROPIC_API_KEY or drop --expose.");
+        return 2;
+    }
+
     if (connectionString != null)
         state.SetInitial(connectionString, DbConnFactoryResolver.DetectProvider(connectionString));
 
@@ -120,7 +133,7 @@ rootCommand.SetAction(async (parseResult, cancellationToken) =>
     // re-implementation of it.
     var (app, boundPort, startFailure) = await HostStartup.StartWithFallbackAsync(p =>
     {
-        var built = BifrostUiWebHost.Build(connectionString, p, state, sshTunnel, expose);
+        var built = BifrostUiWebHost.Build(connectionString, p, state, sshTunnel, expose, chatApiKey);
         if (enableHttpBridge)
             BifrostQL.UI.Web.HttpBridgeEndpoint.Map(built, state);
         return built;
@@ -133,6 +146,10 @@ rootCommand.SetAction(async (parseResult, cancellationToken) =>
         return 1;
     }
 
+    // A command-line connection never runs an activation, so bind its profiles here; the chat
+    // pins to the profile the SPA selects from this registry.
+    await ProfileActivation.RebindProfilesAsync(app.Services, state, state.Active);
+
     var localUrl = $"http://localhost:{boundPort}";
     var serverUrl = expose ? $"http://0.0.0.0:{boundPort}" : localUrl;
 
@@ -143,6 +160,8 @@ rootCommand.SetAction(async (parseResult, cancellationToken) =>
         Console.WriteLine("WARNING: --enable-http-bridge exposes the desktop SQL bridge over HTTP. " +
                           "It executes arbitrary SQL against the active connection and has no " +
                           "authentication of its own. Testing only.");
+    if (chatApiKey is not null)
+        Console.WriteLine("Chat assistant: ANTHROPIC_API_KEY is set; /_chat is served to this computer only.");
     if (expose)
         Console.WriteLine("WARNING: --expose binds 0.0.0.0 with authentication disabled. " +
                           "The GraphQL, connection, SSH, vault, and saved-object APIs are reachable by any host on the LAN.");

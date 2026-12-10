@@ -325,6 +325,51 @@ describe('getTableColumns: large text reads inline and NULL reads NULL (R1-01)',
     });
 });
 
+describe('getTableColumns: a binary value shows its size and an Expand, never its base64 (T-06)', () => {
+    // The first bytes of a JPEG, base64: what catalog.ProductMedia.Content printed.
+    const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDA==';
+    const bin = (name: string, dbType: string, isLargeValue: boolean): Column => ({
+        dbName: name, graphQlName: name, name, label: name, paramType: 'String', dbType,
+        isPrimaryKey: false, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {}, isLargeValue,
+    });
+    const table: Table = {
+        dbName: 'media', graphQlName: 'media', name: 'media', label: 'Media', labelColumn: 'id',
+        primaryKeys: ['id'], isEditable: true, metadata: {},
+        columns: [
+            // Short binary on every engine that has one: selected with the page.
+            bin('checksum', 'varbinary', false), bin('tag', 'binary', false), bin('hash', 'VARBINARY(16)', false),
+            // SQL Server VARBINARY(MAX) as the server now names it: large, deferred.
+            bin('content', 'varbinary(max)', true),
+        ],
+        multiJoins: [], singleJoins: [],
+    };
+    const onExpand = vi.fn();
+    const columns = getTableColumns(table, {} as SchemaContextValue, onExpand);
+    const cell = (id: string, original: Record<string, unknown>) => render(<>{(columns.find((c) => c.id === id)! as unknown as {
+        cell: (ctx: { row: { original: Record<string, unknown>; index: number } }) => ReactNode;
+    }).cell({ row: { original, index: 0 } })}</>).container;
+
+    it.each(['checksum', 'tag', 'hash'])('%s shows the byte count with an Expand into the viewer', (id) => {
+        const container = cell(id, { [id]: JPEG });
+        expect(container.textContent).toBe('43 bytes');
+        expect(container.textContent).not.toContain('/9j/');
+        const expand = container.querySelector('button[aria-label="Expand content"]');
+        expect(expand).not.toBeNull();
+        fireEvent.click(expand!);
+        expect(onExpand).toHaveBeenLastCalledWith(0, id);
+    });
+
+    it('a large binary value is left out of the read and shows the content badge with an Expand', () => {
+        const container = cell('content', {});
+        expect(container.textContent).toBe('content');
+        expect(container.querySelector('button[aria-label="Expand content"]')).not.toBeNull();
+    });
+
+    it('NULL still reads NULL', () => {
+        expect(cell('checksum', { checksum: null }).textContent).toBe('NULL');
+    });
+});
+
 describe('getTableColumns: FK filter column', () => {
     const col = (name: string, paramType = 'Int'): Column => ({
         dbName: name, graphQlName: name, name, label: name, paramType, dbType: 'int',
@@ -494,5 +539,73 @@ describe('self-referencing FK headers', () => {
         expect(relationHeaderLabel('Parent', 'Parental Rating')).toBe('Parent Parental Rating');
         expect(relationHeaderLabel('Child', 'child_nodes')).toBe('child_nodes');
         expect(relationHeaderLabel('Child', 'Categories')).toBe('Child Categories');
+    });
+});
+
+describe('FK cell: a NULL key and a key with no linked row read differently (T-07)', () => {
+    // catalog.ProductMedia row 9 holds ProductId 17, a product that no longer
+    // exists. The grid selects `productId product { id label }`; the server
+    // answers `product: null`, and the cell read NULL, hiding the orphan.
+    const col = (name: string, isPrimaryKey = false, paramType = 'Int'): Column => ({
+        dbName: name, graphQlName: name, name, label: name, paramType, dbType: 'int',
+        isPrimaryKey, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {},
+    });
+    const products: Table = {
+        dbName: 'Product', graphQlName: 'product', name: 'product', label: 'Product', labelColumn: 'name',
+        primaryKeys: ['productId'], isEditable: true, metadata: {}, columns: [col('productId', true), col('name', false, 'String')],
+        multiJoins: [], singleJoins: [],
+    };
+    const keyless: Table = {
+        dbName: 'Legacy', graphQlName: 'legacy', name: 'legacy', label: 'Legacy', labelColumn: 'code',
+        primaryKeys: [], isEditable: false, metadata: {}, columns: [col('code')], multiJoins: [], singleJoins: [],
+    };
+    // A declared constraint and a link inferred from the column name reach the
+    // client as the same Join; both shapes are pinned (aliased and not).
+    const declared = { name: 'product', fieldName: 'product', sourceColumnNames: ['productId'], destinationTable: 'product', destinationColumnNames: ['productId'] } as unknown as Join;
+    const byConvention = { name: 'altProduct', fieldName: 'altProduct', sourceColumnNames: ['altProductId'], destinationTable: 'product', destinationColumnNames: ['productId'] } as unknown as Join;
+    const toKeyless = { name: 'legacy', sourceColumnNames: ['code'], destinationTable: 'legacy', destinationColumnNames: [] } as unknown as Join;
+    const media: Table = {
+        dbName: 'ProductMedia', graphQlName: 'productMedia', name: 'productMedia', label: 'Product Media', labelColumn: 'mediaId',
+        primaryKeys: ['mediaId'], isEditable: true, metadata: {},
+        columns: [col('mediaId', true), col('productId'), col('altProductId'), col('code')],
+        multiJoins: [], singleJoins: [declared, byConvention, toKeyless],
+    };
+    const schema = { findTable: (name: string) => (name === 'product' ? products : name === 'legacy' ? keyless : undefined) } as unknown as SchemaContextValue;
+    const cell = (id: string, original: Record<string, unknown>) => {
+        const def = getTableColumns(media, schema).find((c) => c.id === id)! as unknown as {
+            cell: (ctx: { row: { original: Record<string, unknown>; index: number } }) => ReactNode;
+        };
+        return render(<>{def.cell({ row: { original, index: 0 } })}</>).container;
+    };
+
+    it.each([
+        ['a declared foreign key', 'productId', 'product'],
+        ['a link inferred from the column name', 'altProductId', 'altProduct'],
+    ])('%s with no linked row shows the key, marked as matching nothing', (_kind, id, field) => {
+        const container = cell(id, { mediaId: 9, [id]: 17, [field]: null });
+        expect(container.textContent).not.toContain('NULL');
+        const marked = container.querySelector('[data-unmatched-key]');
+        expect(marked).not.toBeNull();
+        expect(marked!.textContent).toContain('17');
+        expect(marked!.getAttribute('title')).toBe('no matching Product row');
+        // What a screen reader hears: the key and the marker; the badge's short word is hidden from it.
+        expect(marked!.querySelector('.sr-only')!.textContent).toBe(' (no matching Product row)');
+        expect(marked!.querySelector('[aria-hidden="true"]')!.textContent).toBe('no match');
+    });
+
+    it('a NULL key still reads NULL, with no marker', () => {
+        const container = cell('productId', { mediaId: 8, productId: null, product: null });
+        expect(container.textContent).toBe('NULL');
+        expect(container.querySelector('[data-unmatched-key]')).toBeNull();
+    });
+
+    it('control: a matched key shows its linked row, unmarked', () => {
+        const container = cell('productId', { mediaId: 1, productId: 4, product: { id: 4, label: 'Trowel' } });
+        expect(container.querySelector('a')?.textContent).toBe('Trowel');
+        expect(container.querySelector('[data-unmatched-key]')).toBeNull();
+    });
+
+    it('a key whose target has no key columns (no link selected) shows the key, never NULL', () => {
+        expect(cell('code', { mediaId: 1, code: 5 }).textContent).toBe('5');
     });
 });

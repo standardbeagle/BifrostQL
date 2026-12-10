@@ -36,6 +36,16 @@ export function PaneDeck<K extends string>({ active, render }: PaneDeckProps<K>)
   </>;
 }
 
+/**
+ * Narrows "in front" for a part of a pane that keeps hidden sub-views mounted (the
+ * Performance pane's sub-tabs): inside, `usePaneActive()` is true only while the
+ * enclosing pane is in front AND `active` is true.
+ */
+export function PaneActiveScope({ active, children }: { active: boolean; children: ReactNode }) {
+  const outer = useContext(PaneActiveContext);
+  return <PaneActiveContext.Provider value={outer && active}>{children}</PaneActiveContext.Provider>;
+}
+
 /** True while the pane this component lives in is the one in front. */
 export function usePaneActive(): boolean {
   return useContext(PaneActiveContext);

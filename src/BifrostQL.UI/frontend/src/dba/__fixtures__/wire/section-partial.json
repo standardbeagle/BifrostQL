@@ -1,0 +1,27 @@
+{
+  "status": "partial",
+  "data": {
+    "rows": [
+      {
+        "ref": {
+          "kind": "index",
+          "id": "mssql:d5:o901578250:i2"
+        },
+        "values": {
+          "reads": 12,
+          "writes": 40
+        }
+      }
+    ],
+    "truncated": false
+  },
+  "unavailable": null,
+  "partial": [
+    {
+      "code": "permission",
+      "sentence": "Your login cannot read server-level statistics.",
+      "remedy": "GRANT VIEW SERVER STATE TO \u003Cyour login\u003E;",
+      "feature": "topQueries"
+    }
+  ]
+}

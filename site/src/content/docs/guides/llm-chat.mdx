@@ -95,6 +95,7 @@ app.UseBifrostChat(chat =>
     chat.SystemPrompt = "You answer questions about the ACME order database.";
     // chat.GraphQlEndpoint = "/graphql";  // required only with multiple endpoints; a path no
     //                                     // endpoint is registered under refuses to start
+    // chat.Profile = "assistant";          // optional; see "Pin a profile" below
 });
 app.UseBifrostEndpoints();
 
@@ -102,6 +103,36 @@ await app.RunAsync();
 ```
 
 `UseBifrostChat` validates its configuration at startup: it resolves the completion service eagerly, so a deployment with chat endpoints registered and no API key fails at startup instead of on the first request.
+
+### Pin a profile
+
+By default the chat tools see the endpoint's base schema. Set `Profile` to the name of a registered [profile](/BifrostQL/guides/profiles/) and every chat request runs under that profile instead. The profile's metadata overlay then decides which tables and columns the model's tools describe, and every read and write those tools run applies its hidden columns, read-only tables, row filters and policy. This is how you give the assistant a curated, sanitized shape of the database while your GraphQL clients keep theirs.
+
+```csharp
+builder.Services.AddBifrostEndpoints(options =>
+{
+    // ... endpoint as above ...
+    options.AddProfile(new BifrostProfile
+    {
+        Name = "assistant",
+        Modules = Array.Empty<string>(),
+        RequireRole = "analyst",                                // optional
+        Metadata = new[] { "dbo.customers.email { visibility: hidden }" },
+    });
+});
+
+app.UseBifrostChat(chat => chat.Profile = "assistant");
+```
+
+- The server chooses the profile. On `/_chat` the client's `X-BifrostQL-Profile` header and `?profile=` query parameter are ignored, so a caller can't widen the chat back to the base schema or switch to another profile.
+- If the profile sets `RequireRole`, a caller without that role gets `403 forbidden` before the request body is read. Nothing is stored and the model is not called.
+- A name that is not registered stops the host at `UseBifrostChat`.
+- If your `IBifrostAuthContextFactory` already assigns callers a profile, a caller assigned a different one gets `403` rather than being switched to the chat's profile.
+- An overlay may only tighten the base rules (see [Profiles](/BifrostQL/guides/profiles/)), so a pinned profile can hide more but never un-hide a base-hidden column or drop a base tenant filter.
+
+### In the desktop app
+
+`bifrostui` serves these endpoints itself when `ANTHROPIC_API_KEY` is set in its environment and the connected database has the chat pair. It needs no host code. Requests run as a fixed loopback-only desktop identity, under the profile selected in the app (sent as `?profile=`). The app refuses to start with `--expose` while the key is set. `GET /api/health` reports `chat: ready | no-key | no-tables`. See [Desktop app: Chat assistant](/BifrostQL/guides/desktop-app/#chat-assistant).
 
 ### Completion service configuration
 
@@ -174,6 +205,8 @@ The response is `text/event-stream; charset=utf-8`, flushed per event. Named eve
 | `delta` | `{ "text": "…" }` | One incremental chunk of assistant text. |
 | `tool` | `{ "name": "explore_orders", "phase": "call" \| "result", "summary": "…" }` | Live connector tool activity, interleaved in stream order. Streamed only, not persisted. |
 | `media` | `{ "toolName": "media_products", "items": [{ "id": 7, "mediaReference": "…", "contentType": "…", "caption": "…" }] }` | Media references emitted after a media-bearing tool result (`contentType` and `caption` are omitted when null). Fetch `bifrost-media://` references through the media route; use stored URLs directly. |
+| `view` | `{ "viewId": "v_…", "toolName": "show_chart", "kind": "grid" \| "chart" \| "pivot" \| "dashboard", "title": "…", "spec": { … }, "preview": { "columns": […], "rows": [[…]], "truncated": false } }` | A live view a view tool (`show_grid`, `show_chart`, `show_pivot`, `build_dashboard`; see [the view tools](/BifrostQL/guides/chat-connectors/#the-view-tools)) produced, after its result-phase `tool` event. `spec` names tables and columns by their GraphQL names and carries filter values as GraphQL filter JSON with the `filterType` to declare its variable as, never SQL or GraphQL text: build the query from it and fetch the rows through your GraphQL endpoint under the same identity and profile. `preview` (at most 20 rows) is optional. The model sees only its own summary of the result. |
+| `pin-proposal` | `{ "toolName": "pin_to_dashboard", "viewId": "v_…", "dashboard": "…", "title": "…" }` | The model proposes pinning a view shown earlier to a dashboard. Nothing was saved: ask the user, and save on their click. |
 | `confirmation` | `{ "confirmationId": "…", "toolName": "plan_insert_posts", "table": "posts", "operation": "insert", "rows": […], "summary": "…" }` | A plan tool parked a write proposal; prompt the user and resolve it via the confirmations endpoint. |
 | `confirmation-resolved` | `{ "confirmationId": "…", "approved": true \| false, "reason": "…" }` | The proposal resolved (user decision, or the timeout's deny); the stream resumes. |
 | `done` | `{ "assistantMessageId": 8, "stopReason": "complete" \| "truncated" }` | Terminal success; the assistant message is persisted. |
@@ -281,7 +314,7 @@ All non-stream errors return `{ "code": "…", "message": "…" }`.
 |---|---|
 | `400 invalid-request` | Malformed JSON, missing/blank `content`, `content` longer than `MaxMessageLength`, missing/non-boolean `approve`, or confirmation `reason` longer than 500 characters. |
 | `401 unauthenticated` | Anonymous caller — checked after HTTP method validation, before the request body is read and before any store or provider call. |
-| `403 denied` / `403 forbidden` | Fail-closed authorization denial (e.g. authenticated caller without the tenant claim a `tenant-filter` table requires) / unmapped OIDC issuer or multi-valued tenant claim on confirmations. |
+| `403 denied` / `403 forbidden` | Fail-closed authorization denial (e.g. authenticated caller without the tenant claim a `tenant-filter` table requires) / unmapped OIDC issuer, multi-valued tenant claim on confirmations, or a caller without the pinned profile's `RequireRole` (checked before the body is read). |
 | `404 not-found` | Conversation, confirmation, or media outside the caller's row scope. A cross-tenant target and a nonexistent one return the same `404`. |
 | `405 method-not-allowed` | Wrong HTTP method: `POST` for conversations, messages, and confirmations; `GET` for media. Checked before authentication, with an `Allow` header. |
 | `409 stream-in-progress` | A completion is already streaming for this conversation. |
@@ -353,5 +386,5 @@ Each individual message is bounded by **`MaxMessageLength`** (default 32768 char
 ## See also
 
 - [Chat over Your Tables](/BifrostQL/concepts/chat/) — metadata contract, validation rules, and connector architecture.
-- [Chat Connectors](/BifrostQL/guides/chat-connectors/) — `explore`, `media`, and `plan` tools, caps, vision caveats, and custom connectors.
+- [Chat Connectors](/BifrostQL/guides/chat-connectors/) — `explore`, `aggregate`, `media`, `plan` and view tools, caps, vision caveats, and custom connectors.
 - [Authentication](/BifrostQL/guides/authentication/) — local auth, OIDC, JWT bearer tokens, and `IBifrostAuthContextFactory`.

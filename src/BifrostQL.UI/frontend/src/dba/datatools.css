@@ -1,0 +1,216 @@
+/* The data-tools views of the Performance pane (slice G): Find column, View diff, Data issues.
+   Theme tokens only, under the dba-dt- prefix. */
+
+.dba-dt-button {
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+  cursor: pointer;
+  font: inherit;
+}
+
+.dba-dt-button:hover:not(:disabled) {
+  background: var(--ui-muted);
+}
+
+.dba-dt-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.dba-dt-button:focus-visible,
+.dba-dt-input:focus-visible,
+.dba-dt-hit:focus-visible,
+.dba-dt-table-wrap:focus-visible,
+.dba-dt-drawer pre:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.dba-dt-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8vh;
+  background: color-mix(in srgb, var(--ui-foreground) 30%, transparent);
+}
+
+.dba-dt-palette {
+  width: min(860px, 94vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--ui-foreground) 25%, transparent);
+}
+
+.dba-dt-palette__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dba-dt-title { margin: 0; font-size: 1.05rem; }
+.dba-dt-subtitle { margin: 8px 0 4px; font-size: 0.95rem; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+.dba-dt-view { display: flex; flex-direction: column; gap: 8px; }
+
+.dba-dt-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.dba-dt-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; }
+.dba-dt-check { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; }
+
+.dba-dt-input {
+  padding: 4px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+  font: inherit;
+  min-width: 12rem;
+}
+
+.dba-dt-families {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+
+.dba-dt-chip { display: inline-flex; align-items: center; gap: 4px; }
+
+.dba-dt-results { overflow: auto; min-height: 4rem; }
+.dba-dt-hint, .dba-dt-muted { color: var(--ui-muted-foreground); }
+.dba-dt-count { margin: 4px 0; font-size: 0.85rem; }
+
+.dba-dt-group { margin: 6px 0; }
+.dba-dt-group__title { margin: 6px 0 2px; font-size: 0.9rem; font-family: var(--font-mono); display: flex; gap: 6px; }
+.dba-dt-hits { list-style: none; margin: 0; padding: 0; }
+
+.dba-dt-hit-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.dba-dt-hit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dba-dt-hit__name { font-family: var(--font-mono); font-weight: 600; }
+.dba-dt-hit__type { color: var(--ui-muted-foreground); font-family: var(--font-mono); font-size: 0.8rem; }
+.dba-dt-hit__actions { display: inline-flex; gap: 4px; flex-shrink: 0; }
+
+.dba-dt-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--ui-muted-foreground);
+  white-space: nowrap;
+}
+
+.dba-dt-badge--warn {
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-text);
+}
+
+.dba-dt-button--small { padding: 1px 8px; font-size: 0.8rem; margin-left: 6px; }
+
+.dba-dt-segmented { display: inline-flex; align-self: flex-start; }
+.dba-dt-segmented .dba-dt-button { border-radius: 0; }
+.dba-dt-segmented .dba-dt-button:first-child { border-radius: 6px 0 0 6px; }
+.dba-dt-segmented .dba-dt-button:last-child { border-radius: 0 6px 6px 0; }
+.dba-dt-segmented .dba-dt-button[aria-pressed="true"] { background: var(--ui-muted); font-weight: 600; }
+
+.dba-dt-refusal {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: 6px;
+  color: var(--status-warning-text);
+}
+
+.dba-dt-rules ul { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; }
+.dba-dt-rules code { font-family: var(--font-mono); }
+
+.dba-dt-table-wrap { overflow: auto; max-height: 55vh; border: 1px solid var(--ui-border); border-radius: 6px; }
+.dba-dt-table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+.dba-dt-table th, .dba-dt-table td { padding: 3px 8px; border-bottom: 1px solid var(--ui-border); text-align: left; vertical-align: top; }
+.dba-dt-table thead th { position: sticky; top: 0; background: var(--ui-card); }
+.dba-dt-table th .dba-dt-badge { margin-left: 4px; }
+
+.dba-dt-striped {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ui-muted-foreground) 14%, transparent) 0 6px,
+    transparent 6px 12px
+  );
+}
+
+.dba-dt-row-missing td { color: var(--ui-muted-foreground); }
+.dba-dt-changed { outline: 2px solid var(--status-warning-border); outline-offset: -2px; }
+
+.dba-dt-pager { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.dba-dt-drawer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+
+.dba-dt-drawer pre {
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  max-height: 30vh;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  background: var(--ui-muted);
+  color: var(--ui-foreground);
+  border-radius: 4px;
+}
+
+.dba-dt-finder { display: flex; flex-direction: column; gap: 8px; }
+.dba-dt-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dba-dt-card { padding: 6px 10px; border: 1px solid var(--ui-border); border-radius: 6px; }
+.dba-dt-orphans { margin: 0; padding-left: 1.2rem; }
+
+.dba-dt-spark { font-family: var(--font-mono); letter-spacing: -1px; color: var(--ui-foreground); }
+
+.dba-dt-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .dba-dt-drawer { grid-template-columns: 1fr; }
+}

@@ -142,6 +142,11 @@ dbo.documents {
   (their values still project, decrypted or masked per the caller's roles), and
   results are capped at `ExploreRowCap` (default `50` rows) and
   `ExplorePayloadCharCap` (default `20,000` characters) with explicit truncation notes.
+  The table also gets an `aggregate_<table>` tool: a `GROUP BY` the database runs
+  (count, distinct count, sum, average, min, max, by column or date period, top-N),
+  at most 100 groups with `truncated: true` past that. See
+  [The aggregate tool](/BifrostQL/guides/chat-connectors/#the-aggregate-tool).
+  The messages-table caveat below applies to it too.
 - **`media`** — the model can look up an image/file column (`chat-media-column`)
   and hand out references to it. The serving mode is derived from the column type
   — a binary column serves bytes through the auth-gated media route, a string

@@ -81,6 +81,9 @@ public sealed class ApprovalDecisionService
             Data = values,
             PrimaryKey = key,
             UserContext = requesterContext,
+            // Replays the queued payload, which holds the columns the pipeline stamped (tenant,
+            // audit), hidden or not; the replay re-runs every transformer.
+            HiddenColumnWrite = HiddenColumnWrite.Granted,
         }, cancellationToken);
     }
 

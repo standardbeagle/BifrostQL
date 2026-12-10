@@ -1,0 +1,26 @@
+{
+  "viewId": "v_3f2a9c0d1e4b5a6978c0d1e2f3a4b5c6",
+  "toolName": "show_chart",
+  "kind": "chart",
+  "title": "Revenue by product, Q2 2025",
+  "spec": {
+    "kind": "bifrost.chart",
+    "version": 2,
+    "source": {
+      "kind": "table",
+      "table": "order_line",
+      "filter": { "order_date": { "_between": ["2025-04-01", "2025-06-30"] } },
+      "filterType": "TableFilterorder_lineInput"
+    },
+    "dimension": { "column": "product_id" },
+    "measures": [{ "op": "sum", "column": "line_total" }],
+    "orderBy": { "measure": 0, "direction": "desc" },
+    "topN": 10,
+    "chartType": "bar"
+  },
+  "preview": {
+    "columns": ["product_id", "sum:line_total"],
+    "rows": [[7, 4120.5], [3, 2980.25]],
+    "truncated": false
+  }
+}

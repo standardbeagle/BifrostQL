@@ -82,15 +82,15 @@ namespace BifrostQL.Mcp
             var table = visibleTable.Table;
             var columns = new JsonArray(visibleTable.Columns
                 .OrderBy(c => c.OrdinalPosition)
-                .Select(c => (JsonNode?)new JsonObject
+                .Select(c => (JsonNode?)WithDescription(new JsonObject
                 {
                     ["name"] = c.ColumnName,
-                    ["type"] = c.DataType,
+                    ["type"] = c.DeclaredDataType,
                     ["nullable"] = c.IsNullable,
                     ["primaryKey"] = c.IsPrimaryKey,
                     ["identity"] = c.IsIdentity,
                     ["unique"] = c.IsUnique,
-                })
+                }, MetadataDescriptions.ForColumn(c)))
                 .ToArray());
 
             var foreignKeysOut = new JsonArray(VisibleOutgoingLinks(visibleTable, visible)
@@ -111,16 +111,27 @@ namespace BifrostQL.Mcp
                 })
                 .ToArray());
 
-            return new JsonObject
+            var description = new JsonObject
             {
                 ["table"] = table.DbName,
                 ["schema"] = table.TableSchema,
-                ["primaryKey"] = new JsonArray(visibleTable.KeyColumns.Select(c => (JsonNode?)c.ColumnName).ToArray()),
-                ["columns"] = columns,
-                ["foreignKeysOut"] = foreignKeysOut,
-                ["foreignKeysIn"] = foreignKeysIn,
-                ["behaviorNotes"] = new JsonArray(BehaviorNotes(table).Select(n => (JsonNode?)n).ToArray()),
             };
+            WithDescription(description, MetadataDescriptions.Of(table));
+            description["primaryKey"] = new JsonArray(visibleTable.KeyColumns.Select(c => (JsonNode?)c.ColumnName).ToArray());
+            description["columns"] = columns;
+            description["foreignKeysOut"] = foreignKeysOut;
+            description["foreignKeysIn"] = foreignKeysIn;
+            description["behaviorNotes"] = new JsonArray(BehaviorNotes(table).Select(n => (JsonNode?)n).ToArray());
+            return description;
+        }
+
+        // The schema author's `description` (and a column's `label`), present only when set, so
+        // an undescribed table or column keeps the payload it always had.
+        private static JsonObject WithDescription(JsonObject entry, string? description)
+        {
+            if (description is not null)
+                entry["description"] = description;
+            return entry;
         }
 
         /// <summary>

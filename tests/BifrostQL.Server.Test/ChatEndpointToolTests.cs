@@ -134,11 +134,13 @@ namespace BifrostQL.Server.Test
                 .Select(e => e.Name).Should().EndWith("done");
 
             // Assert: the request carried the fake connector's tool — alongside the
-            // built-in explore connector's, which registers by default — and the cap.
+            // built-in explore and aggregate connectors', which register by default — and the cap.
             var options = _h.Fake.OptionsCalls.Should().ContainSingle().Which;
             var tools = options!.Tools.Should().NotBeNull().And.BeOfType<ChatCompletionToolOptions>().Which;
             tools.MaxToolIterations.Should().Be(8);
-            tools.Tools.Select(t => t.Name).Should().BeEquivalentTo("explore_messages", "fake_messages");
+            tools.Tools.Select(t => t.Name).Should().BeEquivalentTo(
+                "explore_messages", "aggregate_messages", "fake_messages",
+                "show_grid", "show_chart", "show_pivot", "build_dashboard", "pin_to_dashboard");
 
             // The executor runs under the caller's identity — invoking it reaches the
             // connector with the request's own auth context, never an ambient one.

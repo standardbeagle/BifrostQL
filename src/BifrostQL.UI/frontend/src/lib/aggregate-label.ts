@@ -1,6 +1,6 @@
-export type AggregateOp = 'count' | 'sum' | 'avg' | 'min' | 'max';
+export type AggregateOp = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'countDistinct';
 
-const opNames: Record<AggregateOp, string> = { count: 'Count', sum: 'Sum', avg: 'Average', min: 'Minimum', max: 'Maximum' };
+const opNames: Record<AggregateOp, string> = { count: 'Count', sum: 'Sum', avg: 'Average', min: 'Minimum', max: 'Maximum', countDistinct: 'Distinct count' };
 
 /**
  * What a reader sees for one aggregate: "Count", "Sum of amount". The one

@@ -141,7 +141,7 @@ namespace BifrostQL.Server.S3
         {
             ArgumentNullException.ThrowIfNull(userContext);
 
-            var model = await _reads.GetModelAsync(_options.Endpoint);
+            var model = await _reads.GetModelAsync(_options.Endpoint, userContext);
 
             var buckets = new List<S3BucketInfo>();
             foreach (var table in model.Tables)
@@ -193,7 +193,7 @@ namespace BifrostQL.Server.S3
         {
             ArgumentNullException.ThrowIfNull(userContext);
 
-            var model = await _reads.GetModelAsync(_options.Endpoint);
+            var model = await _reads.GetModelAsync(_options.Endpoint, userContext);
 
             IDbTable table;
             try

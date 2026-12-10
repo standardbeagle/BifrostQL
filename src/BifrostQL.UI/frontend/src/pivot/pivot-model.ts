@@ -1,3 +1,5 @@
+import type { ForeignLabelMaps } from "../lib/pane-schema";
+
 export type PivotAggregate = "count" | "sum" | "avg" | "min" | "max";
 
 export interface PivotSource {
@@ -17,6 +19,10 @@ export interface PivotDefinition {
   pivotColumn: string;
   valueColumn: string;
   aggregate: PivotAggregate;
+  /** Cell formatting: a colour scale or data bars over the body cells. Absent is none. */
+  format?: "scale" | "bars";
+  /** Row, column, subtotal and grand totals, each a server aggregate. Absent is shown; false hides them. */
+  totals?: boolean;
 }
 
 export interface PivotPayload {
@@ -26,6 +32,12 @@ export interface PivotPayload {
   rows: Array<Record<string, unknown> & { cells: Record<string, unknown> }>;
   /** True when the server stopped at its row ceiling and more rows exist. */
   truncated: boolean;
+  /**
+   * Linked-row labels for the row keys and the pivot column that are foreign
+   * keys, by column, read after the pivot (pane-schema's resolveForeignLabels):
+   * the matrix names a customer as the grid does, not by its id.
+   */
+  labels?: ForeignLabelMaps;
 }
 
 /** A resolved saved visual query that can be represented by the table-pivot API.
@@ -53,7 +65,9 @@ export function parsePivotDefinition(value: unknown): PivotDefinition | null {
     !["table", "saved-query"].includes(candidate.source.kind ?? "") ||
     !Array.isArray(candidate.rowKeys) || !candidate.rowKeys.every((key) => typeof key === "string") ||
     typeof candidate.pivotColumn !== "string" || typeof candidate.valueColumn !== "string" ||
-    !aggregateValues.includes(candidate.aggregate as PivotAggregate)) return null;
+    !aggregateValues.includes(candidate.aggregate as PivotAggregate) ||
+    (candidate.format !== undefined && candidate.format !== "scale" && candidate.format !== "bars") ||
+    (candidate.totals !== undefined && typeof candidate.totals !== "boolean")) return null;
   try {
     assertName(candidate.source.table, "pivot table");
     candidate.rowKeys.forEach((key) => assertName(key, "pivot row key"));
@@ -98,4 +112,8 @@ export function parsePivotPayload(value: unknown): PivotPayload {
   };
 }
 
-export function displayPivotColumn(value: string): string { return value === "" ? "(empty string)" : value === NULL_PIVOT_LABEL ? NULL_PIVOT_LABEL : value; }
+export function displayPivotColumn(value: string, labels?: ForeignLabelMaps, pivotColumn = ""): string {
+  if (value === "") return "(empty string)";
+  if (value === NULL_PIVOT_LABEL) return NULL_PIVOT_LABEL;
+  return labels?.[pivotColumn]?.get(value) ?? value;
+}

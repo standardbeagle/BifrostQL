@@ -267,6 +267,15 @@ namespace BifrostQL.Core.Resolvers
                 rowType.FieldFor(column.GraphQlName).Resolver = AggregateFieldResolver.Instance;
             rowType.FieldFor(AggregateSurface.CountField).Resolver = AggregateFieldResolver.Instance;
 
+            var groupable = AggregateSurface.GroupableColumns(table).ToList();
+            if (groupable.Count > 0)
+            {
+                rowType.FieldFor(AggregateSurface.CountDistinctField).Resolver = AggregateFieldResolver.Instance;
+                var distinctType = builder.Types.For(AggregateSurface.CountDistinctTypeName(table));
+                foreach (var column in groupable)
+                    distinctType.FieldFor(column.GraphQlName).Resolver = AggregateFieldResolver.Instance;
+            }
+
             var numericColumns = AggregateSurface.NumericColumns(table, _model.TypeMapper).ToList();
             if (numericColumns.Count == 0)
                 return;

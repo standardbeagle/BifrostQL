@@ -190,6 +190,7 @@
   /* A link chip (child counts, FK labels) prints as its text, not a pill. */
   table[data-print="grid"] td a { border: 0 !important; padding: 0 !important; background: none !important; text-decoration: none !important; }
   table[data-print="grid"] [data-col-id="_select"],
+  table[data-print="grid"] [data-col-id="_actions"],
   table[data-print="grid"] [role="separator"],
   table[data-print="grid"] th svg { display: none !important; }
 }

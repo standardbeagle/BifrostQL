@@ -184,3 +184,25 @@ describe('formatColumnValue (render)', () => {
         expect(container.querySelector('svg')).toBeNull();
     });
 });
+
+describe('formatColumnValue: binary values (T-06)', () => {
+    // 43 bytes of a JPEG's head, base64 with "==" padding.
+    const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDA==';
+
+    it.each(['varbinary', 'varbinary(max)', 'binary', 'image', 'bytea', 'blob', 'longblob', 'BLOB'])(
+        'shows a %s value as its size, not its base64', (dbType) => {
+            const { container } = render(<>{formatColumnValue(JPEG, col({ paramType: 'String', dbType }))}</>);
+            expect(container.textContent).toBe('43 bytes');
+            expect(container.querySelector('span')!.getAttribute('title')).toBe('Binary, 43 bytes');
+        });
+
+    it('control: a text column shows the same text as it is', () => {
+        const { container } = render(<>{formatColumnValue(JPEG, col({ paramType: 'String', dbType: 'nvarchar' }))}</>);
+        expect(container.textContent).toBe(JPEG);
+    });
+
+    it('a raw display-format still shows the stored text', () => {
+        const { container } = render(<>{formatColumnValue(JPEG, col({ paramType: 'String', dbType: 'varbinary', metadata: { 'display-format': 'raw' } }))}</>);
+        expect(container.textContent).toBe(JPEG);
+    });
+});

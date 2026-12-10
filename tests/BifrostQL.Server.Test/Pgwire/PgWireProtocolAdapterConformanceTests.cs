@@ -210,7 +210,8 @@ namespace BifrostQL.Server.Test.Pgwire
             // the tenant transformer then fails closed exactly as the kit intends.
             var principal = request.Principal ?? NoTenantPrincipal();
 
-            var result = await PgWireLoopback.RunAsync(executor, principal, sql, request.Endpoint, Timeout);
+            var result = await PgWireLoopback.RunAsync(executor, principal, sql, request.Endpoint, Timeout,
+                Host.Services.GetRequiredService<IBifrostAuthContextFactory>());
             if (result.HasError)
                 throw new PgWireQueryException(result.ErrorSqlState!, result.ErrorMessage!);
 

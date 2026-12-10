@@ -28,7 +28,16 @@ export default defineConfig({
   // Hard ceiling on the whole run. Without it a hung suite holds the server, the
   // browsers and a CI agent indefinitely; with it the runner exits and teardown
   // reaps the server group.
-  globalTimeout: 20 * 60_000,
+  //
+  // It is a hang ceiling, not a speed budget. Each test is already bounded by
+  // `timeout` above, so what this catches is a run that stops making progress
+  // between tests (setup, a worker or browser that never returns). It sits at
+  // about three times a whole run's wall time alone on a runner (260 tests,
+  // 21.8 min in Dec 2026, before the quickstart smoke shared its setup), so a
+  // loaded runner does not end a healthy run. At 20 min it ended healthy runs
+  // after ~198 tests; the suite runs on its own (`e2e`, never `pnpm -r test`),
+  // and when a whole run alone nears a third of this, raise it here.
+  globalTimeout: 60 * 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,  // tests share a server, run sequentially
   workers: 1,            // single worker — server has global connection state

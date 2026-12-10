@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react';
+import { unmatchedRowPhrase } from '../lib/row-label';
+
 /**
  * Renders a muted placeholder so empty grid/detail cells are visibly distinct
  * from cells that merely failed to render. In a DB editor the difference between
@@ -12,6 +15,24 @@ export function EmptyValue({ kind, title }: { kind: 'null' | 'empty' | 'unset'; 
     return (
         <span className="text-muted-foreground italic select-none" title={title}>
             {kind === 'null' ? 'NULL' : kind}
+        </span>
+    );
+}
+
+/**
+ * A foreign key whose value names no row of the linked table (an orphan): the
+ * stored key, then a "no match" badge. A screen reader hears the key and
+ * "no matching <table> row" (the badge's visible word is hidden from it), and
+ * the tooltip says the same, so the cell never reads as NULL, which it is not.
+ * Text-only surfaces use row-label.ts's unmatchedKeyText.
+ */
+export function UnmatchedKey({ children, tableLabel }: { children: ReactNode; tableLabel: string }) {
+    const phrase = unmatchedRowPhrase(tableLabel);
+    return (
+        <span className="inline-flex items-center gap-1" data-unmatched-key="" title={phrase}>
+            <span>{children}</span>
+            <span aria-hidden="true" className="rounded border border-destructive/40 px-1 text-[10px] font-medium leading-4 text-destructive">no match</span>
+            <span className="sr-only">{` (${phrase})`}</span>
         </span>
     );
 }

@@ -68,6 +68,32 @@ public static class DeclaredTypeFacts
     public static int? CharacterMaxLength(string? dataType)
         => LengthOf(dataType, CharacterTypePrefixes) ?? LengthOf(dataType, BinaryTypePrefixes);
 
+    /// <summary>
+    /// The column's type as it would be declared, with the length and precision facts the
+    /// schema reader captured: <c>varchar(80)</c>, <c>decimal(18,2)</c>, <c>nvarchar(max)</c>
+    /// (<see cref="ColumnDto.DeclaredDataType"/>). A type whose declaration already carries
+    /// parentheses (SQLite's declared text) is returned as it is. The one renderer for
+    /// generated DDL and schema exports: a copy that dropped the MAX wrote <c>nvarchar</c>,
+    /// which SQL Server reads as <c>nvarchar(1)</c>.
+    /// </summary>
+    public static string Render(ColumnDto column)
+    {
+        var type = column.DeclaredDataType;
+        if (type.Contains('('))
+            return type;
+        if (column.CharacterMaxLength is { } length && IsLengthType(type))
+            return $"{type}({length})";
+        if (column.NumericPrecision is { } precision && BaseTypeName(type) is "decimal" or "numeric")
+            return column.NumericScale is { } scale && scale > 0
+                ? $"{type}({precision},{scale})"
+                : $"{type}({precision})";
+        return type;
+    }
+
+    private static bool IsLengthType(string type)
+        => BaseTypeName(type) is "char" or "nchar" or "varchar" or "nvarchar" or "binary" or "varbinary"
+            or "character" or "character varying" or "bit varying";
+
     /// <summary>Declared precision/scale of an exact numeric type, else (null, null).</summary>
     public static (int? Precision, int? Scale) PrecisionScale(string? dataType)
     {

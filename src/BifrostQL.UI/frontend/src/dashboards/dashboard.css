@@ -32,3 +32,21 @@
 .bifrost-dashboard-table th { font-weight: 600; color: var(--text-secondary); font-size: 12px; }
 .bifrost-dashboard-table th, .bifrost-dashboard-table td { border-bottom: 1px solid var(--ui-border); padding: .25rem; text-align: left; }
 .bifrost-dashboard-error { color: var(--accent-danger); }
+/* The filter context: every slicer value and click selection as a removable chip, then Clear all. */
+.bifrost-dashboard-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin: 0 0 .75rem; padding: .4rem .6rem; border: 1px solid var(--ui-border); border-radius: .4rem; background: var(--ui-card); font-size: 13px; }
+.bifrost-dashboard-filters h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.bifrost-dashboard-filters p { margin: 0; color: var(--text-secondary); }
+.bifrost-dashboard-filters ul { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.bifrost-dashboard-filters li, .bifrost-dashboard-chip { display: inline-flex; align-items: center; gap: .35rem; padding: 2px 4px 2px 10px; border: 1px solid var(--void-border); border-radius: 999px; background: var(--void-highlight); color: var(--text-primary); font-size: 12px; }
+.bifrost-dashboard-filters__origin { color: var(--text-secondary); }
+.bifrost-dashboard-filters li button, .bifrost-dashboard-chip button { min-height: 0; padding: 0 8px; border-radius: 999px; }
+.bifrost-dashboard-tile__header .bifrost-dashboard-chip { margin: 0; padding-right: 10px; }
+.bifrost-dashboard-toolbar .bifrost-dashboard-toggle { display: inline-flex; align-items: center; gap: .35rem; }
+/* A chart tile: its drill breadcrumb, toggles and selection above the chart. */
+.bifrost-dashboard-chart { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.bifrost-dashboard-chart__bar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; font-size: 12px; }
+.bifrost-dashboard-chart__bar .bifrost-drill-breadcrumb { margin: 0; font-size: 12px; }
+.bifrost-dashboard-chart__bar button { min-height: 1.75rem; padding: 2px 8px; }
+.bifrost-slicer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+.bifrost-slicer label { display: grid; gap: .25rem; font-size: 12px; color: var(--text-secondary); }
+.bifrost-slicer__note { margin: 0; flex-basis: 100%; font-size: 12px; color: var(--text-secondary); }

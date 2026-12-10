@@ -47,6 +47,16 @@ export interface BridgeRequestOptions {
    * `BridgeError("timeout", ...)`. Default 10000.
    */
   timeoutMs?: number;
+  /**
+   * Aborting rejects the request with `BridgeError("aborted", ...)` and tells
+   * the host to cancel it (native: a `cancel` message; HTTP: the fetch is
+   * aborted, which cancels the request's token on the host).
+   */
+  signal?: AbortSignal;
+}
+
+function abortedError(kind: string): BridgeError {
+  return new BridgeError("aborted", `Bridge request "${kind}" was cancelled`);
 }
 
 /**
@@ -200,11 +210,32 @@ export function sendBridgeRequest<T = unknown>(
 
   ensureDispatcherInstalled();
 
+  const signal = options?.signal;
+  if (signal?.aborted) return Promise.reject(abortedError(kind));
+
   const id = generateRequestId();
   const envelope: Envelope = { id, kind, payload };
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  return new Promise<T>((resolve, reject) => {
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    // Every settle path detaches the abort listener.
+    const onAbort = () => {
+      const request = pending.get(id);
+      if (!request) return;
+      clearTimeout(request.timeoutHandle);
+      pending.delete(id);
+      sendCancel(id);
+      rejectPromise(abortedError(kind));
+    };
+    const resolve = (value: unknown) => {
+      signal?.removeEventListener("abort", onAbort);
+      resolvePromise(value as T);
+    };
+    const reject = (reason: unknown) => {
+      signal?.removeEventListener("abort", onAbort);
+      rejectPromise(reason);
+    };
+
     // Arm the timeout first so that even a synchronously-throwing
     // sendMessage (should not happen, but defensive) leaves no dangling
     // entry in the pending map.
@@ -220,10 +251,11 @@ export function sendBridgeRequest<T = unknown>(
     }, timeoutMs);
 
     pending.set(id, {
-      resolve: resolve as (value: unknown) => void,
+      resolve,
       reject,
       timeoutHandle,
     });
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
       window.external.sendMessage(JSON.stringify(envelope));
@@ -439,8 +471,16 @@ async function sendHttpBridgeRequest<T>(
   options?: BridgeRequestOptions
 ): Promise<T> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const signal = options?.signal;
+  if (signal?.aborted) throw abortedError(kind);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const response = await fetch(`${HTTP_BRIDGE_PREFIX}/${encodeURIComponent(kind)}`, {
       method: "POST",
@@ -467,10 +507,12 @@ async function sendHttpBridgeRequest<T>(
   } catch (error) {
     if (error instanceof BridgeError) throw error;
     if (error instanceof Error && error.name === "AbortError") {
+      if (!timedOut) throw abortedError(kind);
       throw new BridgeError("timeout", `Bridge request "${kind}" timed out after ${timeoutMs}ms`);
     }
     throw new BridgeError("error", error instanceof Error ? error.message : String(error));
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }

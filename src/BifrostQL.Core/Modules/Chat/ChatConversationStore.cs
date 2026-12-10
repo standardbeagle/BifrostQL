@@ -99,7 +99,7 @@ namespace BifrostQL.Core.Modules.Chat
             IDictionary<string, object?> authContext, string? title = null, CancellationToken cancellationToken = default)
         {
             if (authContext is null) throw new ArgumentNullException(nameof(authContext));
-            var chat = await ResolveChatAsync();
+            var chat = await ResolveChatAsync(authContext);
 
             var data = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             if (title != null)
@@ -145,7 +145,7 @@ namespace BifrostQL.Core.Modules.Chat
             if (content is null) throw new ArgumentNullException(nameof(content));
             var canonicalRole = ChatMessageRoles.Normalize(role);
 
-            var chat = await ResolveChatAsync();
+            var chat = await ResolveChatAsync(authContext);
             if (!await IsConversationVisibleAsync(chat, authContext, conversationId, cancellationToken))
                 throw ConversationNotFound(conversationId);
 
@@ -213,7 +213,7 @@ namespace BifrostQL.Core.Modules.Chat
             IDictionary<string, object?> authContext, ChatPage page, CancellationToken cancellationToken = default)
         {
             if (authContext is null) throw new ArgumentNullException(nameof(authContext));
-            var chat = await ResolveChatAsync();
+            var chat = await ResolveChatAsync(authContext);
 
             var query = SelectAllColumnsQuery(chat.ConversationsTable, page);
             query.Sort.AddRange(chat.ConversationsTable.KeyColumns.Select(c => $"{c.GraphQlName}_desc"));
@@ -232,7 +232,7 @@ namespace BifrostQL.Core.Modules.Chat
         {
             if (authContext is null) throw new ArgumentNullException(nameof(authContext));
             if (conversationId is null) throw new ArgumentNullException(nameof(conversationId));
-            var chat = await ResolveChatAsync();
+            var chat = await ResolveChatAsync(authContext);
             var config = chat.MessagesConfig;
 
             var query = SelectAllColumnsQuery(chat.MessagesTable, page);
@@ -256,7 +256,7 @@ namespace BifrostQL.Core.Modules.Chat
         {
             if (authContext is null) throw new ArgumentNullException(nameof(authContext));
             if (conversationId is null) throw new ArgumentNullException(nameof(conversationId));
-            var chat = await ResolveChatAsync();
+            var chat = await ResolveChatAsync(authContext);
             return await IsConversationVisibleAsync(chat, authContext, conversationId, cancellationToken);
         }
 
@@ -292,7 +292,7 @@ namespace BifrostQL.Core.Modules.Chat
                 ? await PageMessagesAsync(authContext, conversationId, LastMessagesWindow(first.TotalCount, limit), cancellationToken)
                 : first;
 
-            var chat = await ResolveChatAsync();
+            var chat = await ResolveChatAsync(authContext);
             var roleKey = GraphQlColumnName(chat.MessagesTable, chat.MessagesConfig.RoleColumn!);
             var contentKey = GraphQlColumnName(chat.MessagesTable, chat.MessagesConfig.ContentColumn!);
 
@@ -314,9 +314,9 @@ namespace BifrostQL.Core.Modules.Chat
         /// Resolves the endpoint's chat pair from the cached model. No chat tables is
         /// a configuration error for a chat store — fail fast, never an empty surface.
         /// </summary>
-        private async Task<ChatModelConfig> ResolveChatAsync()
+        private async Task<ChatModelConfig> ResolveChatAsync(IDictionary<string, object?> authContext)
         {
-            var model = await _reads.GetModelAsync(_endpoint);
+            var model = await _reads.GetModelAsync(_endpoint, authContext);
             return ChatConfig.FromModel(model)
                 ?? throw new InvalidOperationException(
                     $"No chat tables are configured on this endpoint; set '{MetadataKeys.Chat.Conversations}' and " +

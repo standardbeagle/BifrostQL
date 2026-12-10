@@ -48,14 +48,17 @@ namespace BifrostQL.Core.Resolvers
     {
         // Verbs that write, change the session, end the read-only transaction or reach
         // outside the database, plus functions with the same effect. Matched at word
-        // boundaries in the code view, case-insensitive.
+        // boundaries in the code view, case-insensitive. NEXT VALUE FOR (SQL Server,
+        // MariaDB) advances a sequence, like NEXTVAL: outside the transaction, so the
+        // scope's rollback leaves it advanced and SQL Server has no read-only transaction
+        // to refuse it.
         private static readonly Regex ForbiddenKeywords = new(
             @"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|TRUNCATE|RENAME|EXEC|EXECUTE|CALL|DO|GRANT|REVOKE|DENY"
             + @"|BACKUP|RESTORE|SHUTDOWN|DBCC|BULK|OPENROWSET|OPENQUERY|OPENDATASOURCE|OPENXML|INTO"
             + @"|WRITETEXT|UPDATETEXT|DISABLE|ENABLE|KILL|USE|SET|DECLARE|WAITFOR|SETUSER|RECONFIGURE"
             + @"|COMMIT|ROLLBACK|SAVEPOINT|LOCK|UNLOCK|HANDLER|PREPARE|DEALLOCATE|COPY|VACUUM|LOAD"
             + @"|PRAGMA|ATTACH|DETACH"
-            + @"|SET_CONFIG|SETVAL|NEXTVAL|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|PG_RELOAD_CONF|PG_ROTATE_LOGFILE"
+            + @"|SET_CONFIG|SETVAL|NEXTVAL|NEXT\s+VALUE\s+FOR|PG_TERMINATE_BACKEND|PG_CANCEL_BACKEND|PG_RELOAD_CONF|PG_ROTATE_LOGFILE"
             + @"|DBLINK\w*|LO_\w+|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|PG_FILE_WRITE"
             + @"|LOAD_FILE|LOAD_EXTENSION)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);

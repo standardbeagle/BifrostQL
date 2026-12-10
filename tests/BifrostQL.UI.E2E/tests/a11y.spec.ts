@@ -53,7 +53,7 @@ async function expectNoSeriousViolations(page: Page, screen: string, ungated: re
   expect.soft(lines, `${screen}: serious/critical axe violations`).toEqual([]);
 }
 
-type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder' | 'Reports' | 'Charts' | 'Pivot' | 'Dashboards' | 'ER diagram';
+type PaneName = 'Data' | 'SQL' | 'Query builder' | 'Form builder' | 'Reports' | 'Charts' | 'Pivot' | 'Dashboards' | 'ER diagram' | 'Metadata';
 
 async function openPane(page: Page, name: PaneName): Promise<void> {
   const button = page.getByRole('button', { name, exact: true });
@@ -301,6 +301,20 @@ for (const theme of ['dark', 'light'] as const) {
           await expectNoSeriousViolations(page, pane);
         });
       }
+
+      // A profile with a hidden column and a refused rule: switches, the columns grid, the
+      // problems list and "What the assistant sees" with a column marked removed.
+      test('Metadata pane editing a profile', async ({ page }) => {
+        await openPane(page, 'Metadata');
+        await page.getByRole('button', { name: 'New profile' }).click();
+        await page.getByLabel('Profile name').fill('a11y');
+        await page.getByRole('switch', { name: 'Expose to assistant: posts' }).check();
+        await page.getByRole('button', { name: 'Edit posts' }).click();
+        await page.getByRole('switch', { name: 'Visible: posts.status' }).uncheck();
+        await page.getByRole('button', { name: 'Validate' }).click();
+        await expect(page.getByRole('list', { name: 'Columns of aggregate_posts' }).locator('del')).toHaveCount(1, { timeout: 20_000 });
+        await expectNoSeriousViolations(page, 'Metadata pane');
+      });
 
       // A drawn pie and the chart's data table, with its Show rows buttons.
       test('Charts pane with a pie and its data table', async ({ page }) => {

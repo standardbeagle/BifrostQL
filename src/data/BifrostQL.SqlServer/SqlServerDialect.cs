@@ -257,6 +257,25 @@ public sealed class SqlServerDialect : SqlDialectBase
     public override string EscapeLikeValue(string value) =>
         base.EscapeLikeValue(value).Replace("[", "\\[");
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// The default collation (<c>SQL_Latin1_General_CP1_CI_AS</c>) and every collation before
+    /// version 100 give emoji and 19,181 BMP code points no weight. When the text holds one, the
+    /// column compares under its language's <c>_100_…_SC</c> collation with the same case,
+    /// accent, kana and width sensitivity, and a character even that collation ignores (the
+    /// zero-width joiner, ✨) must also occur in the value (<see cref="TextContainsExactly"/>).
+    /// <see cref="SqlServerCollations"/> holds the measured sets and the allow-listed names.
+    /// </remarks>
+    public override TextComparisonPlan PlanTextComparison(string? columnCollation, IReadOnlyList<string> comparedText)
+        => SqlServerCollations.Plan(columnCollation, comparedText);
+
+    /// <inheritdoc />
+    /// <remarks><c>CHARINDEX</c> under <c>Latin1_General_100_BIN2</c>, which compares UTF-16 code
+    /// units. The value is read as <c>nvarchar(max)</c> first: a <c>varchar</c> column on another
+    /// code page would otherwise be re-encoded to 1252 by the <c>COLLATE</c>.</remarks>
+    public override string TextContainsExactly(string textExpression, string parameterReference)
+        => $"CHARINDEX({parameterReference}, CONVERT(nvarchar(max), {textExpression}) COLLATE {SqlServerCollations.ExactCollation}) > 0";
+
     /// <summary>
     /// Sixteen rows, cross-joined four times for up to 65,536 character positions: more
     /// than the length of any value SQL Server can index as a key (1,700 key bytes).

@@ -67,9 +67,20 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// Renders the <c>"col"=&lt;placeholder&gt;</c> test one key column runs against the
         /// value <see cref="AddParameters"/> binds for it.
+        /// <para>A text key holding a character the column's collation gives no weight compares
+        /// under the collation <see cref="ISqlDialect.PlanTextComparison"/> names, so key
+        /// <c>k😀</c> does not address row <c>k</c> on SQL Server's default collation. A key compares
+        /// by equality alone: a character even that collation ignores (the plan's required
+        /// characters, such as ✨) still compares as absent, as the key's unique index does.</para>
         /// </summary>
         public static string KeyComparison(ISqlDialect dialect, IDbTable table, string column, object? value)
-            => $"{ComparisonColumn(dialect, dialect.EscapeIdentifier(column), ColumnType(table, column), value)}={ComparisonPlaceholder(dialect, dialect.AssignmentPlaceholder(column, null), ColumnType(table, column), value)}";
+        {
+            var columnRef = dialect.EscapeIdentifier(column);
+            if (ToProviderValue(value) is string text && table.ColumnLookup.TryGetValue(column, out var keyColumn)
+                && dialect.PlanTextComparison(keyColumn.Collation, new[] { text }).Collation is { } collation)
+                columnRef = dialect.CollateText(columnRef, collation);
+            return $"{ComparisonColumn(dialect, columnRef, ColumnType(table, column), value)}={ComparisonPlaceholder(dialect, dialect.AssignmentPlaceholder(column, null), ColumnType(table, column), value)}";
+        }
 
         private static bool BindsAsText(object? value)
             => ToProviderValue(value) is string or char or IEnumerable<string>;

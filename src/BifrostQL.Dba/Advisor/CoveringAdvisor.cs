@@ -314,7 +314,7 @@ public static class CoveringAdvisor
         }
 
         var lambda = readMostly ? 0.0 : 1.0;
-        var result = new List<IndexCandidate>();
+        var scored = new List<IndexCandidate>();
         foreach (var c in kept)
         {
             var covering = Score(c, rules, lambda, tableWrites);
@@ -333,8 +333,63 @@ public static class CoveringAdvisor
                 notes.Add($"An index on {table.DisplayName} ({string.Join(", ", c.Keys.Select(k => k.Column))}) would cost more in writes than it saves in reads, so it is not suggested.");
                 continue;
             }
-            if (choice.Patterns.Count > 1)
-                choice = choice with { Rationale = [$"One index serves {choice.Patterns.Count} statement families.", .. choice.Rationale] };
+            scored.Add(choice);
+        }
+        return Cover(scored, rules, lambda, tableWrites, notes);
+    }
+
+    /// <summary>
+    /// The set cover over the candidates that survived the merge. Two indexes with different keys
+    /// can each serve the same statement (a seek on (a, b) and one on (a, c) both serve
+    /// <c>a = ? AND b &gt; ? AND c LIKE ?</c>), and a statement's saving must count once. Taken
+    /// best first, a candidate is kept only when it reads materially fewer pages than the indexes
+    /// already kept, for the families together; then every family belongs to the kept index that
+    /// reads it cheapest, so <see cref="ReadsSaved"/> never sums one family under two indexes.
+    /// </summary>
+    private static List<IndexCandidate> Cover(List<IndexCandidate> scored, IndexEngineRules rules, double lambda, double tableWrites, List<string> notes)
+    {
+        var families = scored.SelectMany(c => c.Patterns).Distinct(ReferenceEqualityComparer.Instance).Cast<AccessPattern>().ToList();
+        var current = families.ToDictionary<AccessPattern, AccessPattern, double>(p => p, p => CurrentPages(p, rules), ReferenceEqualityComparer.Instance);
+        var best = new Dictionary<AccessPattern, double>(current, ReferenceEqualityComparer.Instance);
+        double Pages(IndexCandidate c, AccessPattern p) => AccessPages(p, c.Keys, c.Includes.ToArray(), false, rules);
+
+        var accepted = new List<IndexCandidate>();
+        foreach (var c in scored.OrderByDescending(c => Score(c, rules, lambda, tableWrites)))
+        {
+            var marginal = families.Sum(p => Math.Max(0, best[p] - Pages(c, p)) * p.Executions);
+            var alone = ReadsSaved(c, rules);
+            if (accepted.Count > 0 && (marginal < 0.2 * alone || marginal - lambda * ExtraWrites(c, rules, tableWrites) <= 0))
+            {
+                var other = accepted.MinBy(a => c.Patterns.Sum(p => Math.Min(current[p], Pages(a, p))))!;
+                notes.Add($"An index on {c.Table.DisplayName} ({string.Join(", ", c.Keys.Select(k => k.Column))}) is not suggested: {rules.IndexName(other.Table.Name, other.Keys.Select(k => k.Column), other.Includes)} already serves the same statements about as well.");
+                continue;
+            }
+            foreach (var p in families)
+                best[p] = Math.Min(best[p], Pages(c, p));
+            accepted.Add(c);
+        }
+
+        // Each family belongs to the one kept index that reads it cheapest.
+        var owned = accepted.ToDictionary<IndexCandidate, IndexCandidate, List<AccessPattern>>(c => c, _ => [], ReferenceEqualityComparer.Instance);
+        foreach (var p in families)
+        {
+            IndexCandidate? owner = null;
+            var ownerPages = current[p];
+            foreach (var c in accepted)
+                if (Pages(c, p) is var after && after < ownerPages) { owner = c; ownerPages = after; }
+            if (owner is not null)
+                owned[owner].Add(p);
+        }
+
+        var result = new List<IndexCandidate>();
+        foreach (var c in accepted)
+        {
+            var mine = owned[c];
+            if (mine.Count == 0) continue;
+            var choice = c with { Patterns = mine };
+            var familyCount = mine.Select(p => p.Fingerprint).Distinct(StringComparer.Ordinal).Count();
+            if (familyCount > 1)
+                choice = choice with { Rationale = [$"One index serves {familyCount} statement families.", .. choice.Rationale] };
             result.Add(choice);
         }
         return result;

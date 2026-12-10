@@ -21,7 +21,7 @@ public sealed partial class SqlServerAdvisorSource : IndexAdvisorSource
     internal const string MissingIndexSql = """
         SELECT TOP (200) d.object_id, d.equality_columns, d.inequality_columns, d.included_columns,
                s.user_seeks + s.user_scans, s.avg_total_user_cost, s.avg_user_impact,
-               CONVERT(nvarchar(33), i.sqlserver_start_time, 126)
+               CONVERT(nvarchar(16), i.sqlserver_start_time, 120)
           FROM sys.dm_db_missing_index_details d
           JOIN sys.dm_db_missing_index_groups g ON g.index_handle = d.index_handle
           JOIN sys.dm_db_missing_index_group_stats s ON s.group_handle = g.index_group_handle

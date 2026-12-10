@@ -396,7 +396,7 @@ namespace BifrostQL.Server.Test.Hooks
             SkipUnlessConfigured();
             var before = await InboxCount("open-inbox");
             var payload = Encoding.UTF8.GetBytes("{\"pad\":\"" + new string('x', 300 * 1024) + "\"}");
-            var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/open-inbox")
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/open-inbox")
             {
                 Content = declared
                     ? new ByteArrayContent(payload)
@@ -415,11 +415,11 @@ namespace BifrostQL.Server.Test.Hooks
         {
             SkipUnlessConfigured();
             // Control: the login gate covers every other route (auth is on), and the SPA serves index.html.
-            var spaRequest = new HttpRequestMessage(HttpMethod.Get, "/some/spa/route");
+            using var spaRequest = new HttpRequestMessage(HttpMethod.Get, "/some/spa/route");
             spaRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using (var gated = await _f.Client.SendAsync(spaRequest))
                 gated.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "the gate answers an API-style caller 401");
-            var signedIn = new HttpRequestMessage(HttpMethod.Get, "/some/spa/route");
+            using var signedIn = new HttpRequestMessage(HttpMethod.Get, "/some/spa/route");
             signedIn.Headers.Add(InboundHooksFixture.TestUserHeader, "ada");
             using (var spa = await _f.Client.SendAsync(signedIn))
                 (await spa.Content.ReadAsStringAsync()).Should().Contain("spa index", "control: the SPA fallback serves other routes");
@@ -611,7 +611,10 @@ namespace BifrostQL.Server.Test.Hooks
                         while (!_stop.IsCancellationRequested)
                             await _conn.WaitAsync(_stop.Token);
                     }
-                    catch (OperationCanceledException) { }
+                    catch (OperationCanceledException)
+                    {
+                        // Disposed: the listen ends.
+                    }
                 });
             }
 
@@ -637,7 +640,7 @@ namespace BifrostQL.Server.Test.Hooks
             public async ValueTask DisposeAsync()
             {
                 _stop.Cancel();
-                try { await _loop; } catch { }
+                await _loop;
                 await _conn.DisposeAsync();
             }
         }

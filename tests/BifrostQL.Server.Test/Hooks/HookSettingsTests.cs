@@ -14,7 +14,7 @@ namespace BifrostQL.Server.Test.Hooks
     {
         private static IConfiguration Config(params (string Key, string Value)[] pairs)
             => new ConfigurationBuilder()
-                .AddInMemoryCollection(pairs.ToDictionary(p => p.Key, p => (string?)p.Value))
+                .AddInMemoryCollection(pairs.ToDictionary(p => p.Key, string? (p) => p.Value))
                 .Build();
 
         [Fact]

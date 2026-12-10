@@ -205,33 +205,28 @@ namespace BifrostQL.Server.Hooks
                 Refuse(context, route, StatusCodes.Status400BadRequest, "body holds a NUL character");
                 return;
             }
-            JsonDocument? json = null;
-            try
+            string? deliveryId = route.DeliveryIdHeader is { } header
+                ? context.Request.Headers[header].ToString() is { Length: > 0 } h ? h : null
+                : null;
+            var isJson = false;
+            if (body.Length > 0)
             {
-                if (body.Length > 0)
-                    json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 64 });
-            }
-            catch (JsonException)
-            {
-                json = null; // stored as a JSON string
-            }
-            if (json is not null && !FitsJsonb(json.RootElement))
-            {
-                // JSON .NET reads but jsonb refuses (a \u0000 or a lone surrogate escape): stored as a
-                // JSON string, so a provider's retries do not fail for ever.
-                json.Dispose();
-                json = null;
-            }
-
-            string? deliveryId;
-            using (json)
-            {
-                deliveryId = route.DeliveryIdHeader is { } header
-                    ? context.Request.Headers[header].ToString() is { Length: > 0 } h ? h : null
-                    : route.DeliveryIdPath is { } path && json is not null ? ReadPath(json.RootElement, path) : null;
+                try
+                {
+                    using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 64 });
+                    // JSON .NET reads but jsonb refuses (a \u0000 or a lone surrogate escape) is stored
+                    // as a JSON string, so a provider's retries do not fail for ever.
+                    isJson = FitsJsonb(json.RootElement);
+                    if (isJson && route.DeliveryIdPath is { } path)
+                        deliveryId = ReadPath(json.RootElement, path);
+                }
+                catch (JsonException)
+                {
+                    isJson = false; // stored as a JSON string
+                }
             }
 
-            var stored = await _database.InsertInboxAsync(factory, report, route, deliveryId, text, json is not null,
+            var stored = await _database.InsertInboxAsync(factory, report, route, deliveryId, text, isJson,
                 report.InboxHasHeaders ? HeadersJson(context.Request) : null, context.RequestAborted).ConfigureAwait(false);
             if (!stored)
                 _logger.LogInformation("Inbound hook '{Route}': delivery already received; answered 200.", route.Name);

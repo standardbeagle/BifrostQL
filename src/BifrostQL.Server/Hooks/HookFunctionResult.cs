@@ -79,11 +79,9 @@ namespace BifrostQL.Server.Hooks
                 }
 
                 var status = 200;
-                if (root.TryGetProperty("status", out var s))
-                {
-                    if (s.ValueKind != JsonValueKind.Number || !s.TryGetInt32(out status) || status < 200 || status > 599)
-                        return Fail("status must be a whole number from 200 to 599");
-                }
+                if (root.TryGetProperty("status", out var s)
+                    && (s.ValueKind != JsonValueKind.Number || !s.TryGetInt32(out status) || status < 200 || status > 599))
+                    return Fail("status must be a whole number from 200 to 599");
 
                 string? contentType = null;
                 if (root.TryGetProperty("content_type", out var ct) && ct.ValueKind != JsonValueKind.Null)

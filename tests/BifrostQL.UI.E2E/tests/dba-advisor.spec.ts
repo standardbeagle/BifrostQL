@@ -18,19 +18,29 @@ async function bridge(page: Page, kind: string, data: unknown): Promise<{ ok: bo
   return { ok: response.ok(), result: body?.result ?? null };
 }
 
-/** Records `sql` run through the console's bridge kind; null when recording is not available. */
-async function record(page: Page, sql: string): Promise<string | null> {
-  const started = await bridge(page, 'dba-recording-start', { minDurationMs: 0, includeOwn: false });
+/**
+ * Records `sql` run three times through the console's bridge kind and returns the recording's id.
+ * `includeOwn` is what records bifrostui's own statements (console, API, builder); without it the
+ * recording holds only what the server reports, and SQLite reports nothing.
+ */
+async function record(page: Page, sql: string): Promise<string> {
+  const started = await bridge(page, 'dba-recording-start', { minDurationMs: 0, includeOwn: true });
   const id: string | undefined = started.result?.recordingId;
-  if (!started.ok || !id) return null;
+  expect(started.ok && id, 'dba-recording-start answers with a recording id').toBeTruthy();
   for (let i = 0; i < 3; i++) await sqlRows(page, sql);
-  await bridge(page, 'dba-recording-stop', { recordingId: id });
-  // Until the recording's workload source is in (slice D), the advisor says the recording has
-  // no statements it can read ("not implemented yet" in its partial or unavailable parts).
-  const advice = await bridge(page, 'dba-index-suggestions', { level: 2, recordingId: id });
-  const reasons = [advice.result?.unavailable, ...(advice.result?.partial ?? [])].filter(Boolean);
-  if (reasons.some((r: { code: string }) => r.code === 'notImplemented')) return null;
-  return id;
+  const polled = await bridge(page, 'dba-recording-poll', { recordingId: id });
+  const texts: string[] = (polled.result?.events ?? []).map((e: { source: string; text: string }) => `${e.source}: ${e.text}`);
+  expect(texts.filter((t) => t === `console: ${sql}`), `the recording holds the console statement (got ${JSON.stringify(texts)})`).toHaveLength(3);
+  const stopped = await bridge(page, 'dba-recording-stop', { recordingId: id });
+  expect(stopped.ok, 'dba-recording-stop answers').toBe(true);
+  return id!;
+}
+
+/** The host's level-2 answer for a recording, as a failure message names it. */
+async function adviceText(page: Page, recordingId: string): Promise<string> {
+  const advice = await bridge(page, 'dba-index-suggestions', { level: 2, recordingId });
+  const recorded = await bridge(page, 'dba-recording-poll', { recordingId });
+  return `advisor: ${JSON.stringify(advice.result).slice(0, 1500)}\nrecording: ${JSON.stringify(recorded.result?.events?.map((e: { source: string; text: string }) => `${e.source}: ${e.text}`)).slice(0, 800)}`;
 }
 
 async function openAdvisor(page: Page) {
@@ -56,13 +66,14 @@ test('records a console query, previews and applies the covering index, and SQLi
   await runQuickstart(page, 'E-commerce', 'Full');
   const query = "SELECT order_id, total, ordered_at FROM orders WHERE status = 'shipped'";
   const recordingId = await record(page, query);
-  test.skip(recordingId === null, 'dba-recording-start is not implemented on this build (slice D has not landed).');
 
   await openAdvisor(page);
-  const panel = await analyzeRecording(page, recordingId!);
-  const preview = panel.getByRole('button', { name: /^Preview CREATE INDEX ix_orders_status/ });
-  await expect(preview).toBeVisible({ timeout: 20_000 });
-  const row = panel.getByRole('row').filter({ has: preview });
+  const panel = await analyzeRecording(page, recordingId);
+  const previewName = /^Preview CREATE INDEX ix_orders_status/;
+  const preview = panel.getByRole('button', { name: previewName });
+  await expect(preview, await adviceText(page, recordingId)).toBeVisible({ timeout: 20_000 });
+  // A `has` locator resolves inside the row, so it must not be rooted at the panel.
+  const row = panel.getByRole('row').filter({ has: page.getByRole('button', { name: previewName }) });
   await expect(row).toContainText('status');
   await expect(row).toContainText('total');
 
@@ -89,12 +100,11 @@ test('a read-only reconnect still gets advice, with Apply aria-disabled and the 
   await runQuickstart(page, 'E-commerce', 'Full');
   await reconnectReadOnly(page);
   const recordingId = await record(page, 'SELECT total FROM orders WHERE shipping_cost = 0');
-  test.skip(recordingId === null, 'dba-recording-start is not implemented on this build (slice D has not landed).');
 
   await openAdvisor(page);
-  const panel = await analyzeRecording(page, recordingId!);
+  const panel = await analyzeRecording(page, recordingId);
   const preview = panel.getByRole('button', { name: /^Preview CREATE INDEX ix_orders_shipping_cost/ });
-  await expect(preview).toBeVisible({ timeout: 20_000 });
+  await expect(preview, await adviceText(page, recordingId)).toBeVisible({ timeout: 20_000 });
   await preview.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Statements to run')).toContainText('CREATE INDEX');

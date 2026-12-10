@@ -116,6 +116,30 @@ the grid filtered to that category (or flow, or period) from the keyboard,
 including for line and area charts, which have no click target. The button's
 state is announced as pressed while the table is shown.
 
+## Drill down
+
+A chart can drill down through levels: a date by year, then quarter, month and
+day; or a category into the column below it (category, then product, on a
+table or view that holds both).
+
+- With a date dimension grouped by a grain, **Drill by calendar** adds the
+  finer calendar levels below it (year → quarter → month → day).
+- **Add drill level** adds any column as the next level; a date column gets
+  its own **date grain** picker. **Remove** takes a level out.
+
+Once a chart has more than one level, a click on a bar or slice drills into
+it: the next level is a fresh `<table>Aggregate` over only that bar's rows
+(`ordered_at` between the period's first and last instant, or the category's
+value). A breadcrumb above the chart shows where you are, for example
+`All years › 2025 › Q2 2025`; each crumb goes back to its level, **Drill up**
+goes up one, and **Next level** shows the next level for every value at once
+(all quarters of every year). At the last level a click opens the rows behind
+the bar, filtered by every level above it. From the keyboard, the
+[data table](#the-data-table) has a **Drill down** button per category.
+
+Drill levels are saved with the chart (`hierarchy` in the definition); where
+the chart is drilled to is not.
+
 ## How a chart is built
 
 A chart definition is a versioned JSON document. The panel validates it with

@@ -1,0 +1,8 @@
+/* Drill-down breadcrumb: crumbs, the current level, then Drill up / Next level. */
+.bifrost-drill-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; margin: .25rem 0 .5rem; font-size: 13px; color: var(--text-primary); }
+.bifrost-drill-breadcrumb ol { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+.bifrost-drill-breadcrumb li + li::before { content: "›"; margin-right: .25rem; color: var(--text-secondary); }
+.bifrost-drill-breadcrumb [aria-current] { font-weight: 600; color: var(--text-bright); }
+.bifrost-drill-breadcrumb__level { color: var(--text-secondary); font-size: 12px; }
+.bifrost-drill-levels { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin: .5rem 0; }
+.bifrost-drill-levels fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }

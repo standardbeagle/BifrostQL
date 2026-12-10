@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { mimeFor } from "@standardbeagle/edit-db";
 import { chartCsv } from "./chart-export";
 import { renderElementPng } from "./export-image";
 import { exportFileBase, saveBlobFile, saveTextFile } from "../lib/save-file";
 import type { GraphQLFetcher } from "@standardbeagle/edit-db";
-import { aggregateCapabilitiesFor, ALL_AGGREGATE_CAPABILITIES, buildChartAggregateQuery, chartGroupFields, chartUsesSeries, MAX_CHART_CATEGORIES, NO_AGGREGATE_CAPABILITIES, runAtTimeGrain, toChartDefinitionV2, IMPLEMENTED_CHART_TYPES, type AggregateCapabilities, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartDrillFilter, type ChartMeasure, type ChartType, type DateGrain, type TimeGrain } from "./chart-model";
+import { aggregateCapabilitiesFor, ALL_AGGREGATE_CAPABILITIES, buildChartAggregateQuery, chartGroupFields, chartUsesSeries, MAX_CHART_CATEGORIES, NO_AGGREGATE_CAPABILITIES, runAtTimeGrain, toChartDefinitionV2, IMPLEMENTED_CHART_TYPES, type AggregateCapabilities, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartDrillFilter, type ChartMeasure, type ChartField, type ChartPoint, type ChartType, type DateGrain, type TimeGrain } from "./chart-model";
 import { chartStore, CHART_SAVED_OBJECT_TYPE, openChart, saveChart } from "./chart-store";
 import type { SavedObject, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { ChartPreview } from "./ChartPreview";
 import { buildChartTotalsQuery, chartIsTotalOnly, chartNeedsTotals, chartProblem, finishChartData, mapChartRows, readTotals, withTotals } from "./chart-run";
-import { ChartDataTable } from "./ChartDataTable";
+import { ChartDataTable, type ChartRowAction } from "./ChartDataTable";
+import { DrillBreadcrumb } from "./DrillBreadcrumb";
+import { canDrillDown, currentLevel, dateLevelsBelow, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill, type DrillPath } from "./drill-model";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
@@ -78,6 +80,13 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // What this server's aggregates support beyond groupBy; pickers that need more stay hidden.
   const [capabilities, setCapabilities] = useState<AggregateCapabilities>(NO_AGGREGATE_CAPABILITIES);
   const { confirm, dialogs } = useDialogs();
+  // Where the chart is drilled to, kept with the definition it belongs to: any
+  // edit to the chart starts it at the top level again.
+  const [drill, setDrill] = useState<{ of: ChartDefinitionV2; path: DrillPath }>({ of: definition, path: [] });
+  const drillPath = drill.of === definition ? drill.path : [];
+  const setDrillPath = (path: DrillPath) => setDrill({ of: definition, path });
+  // The chart as it runs at the current drill level.
+  const shown = useMemo(() => drilledDefinition(definition, drillPath), [definition, drillPath]);
   // What the chart still needs; while it needs anything there is no preview.
   const problem = chartProblem(definition);
   const columns = chartGroupFields(definition).map((field) => field.column);
@@ -114,11 +123,11 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     catch (reason) { setData(null); setError(reason instanceof Error ? reason.message : String(reason)); return; }
     let live = true;
     setData(null); setError(null);
-    void runChart(fetcher, definition, selectedTable).then((value) => {
+    void runChart(fetcher, shown, selectedTable).then((value) => {
       if (live) setData(value);
     }).catch((reason) => live && setError(reason instanceof Error ? reason.message : String(reason)));
     return () => { live = false; };
-  }, [fetcher, definition, reloadToken, selectedTable, schemaAnswered]);
+  }, [fetcher, definition, shown, reloadToken, selectedTable, schemaAnswered]);
   const update = (patch: Partial<ChartDefinitionV2>) => setDefinition((value) => ({ ...value, ...patch }));
   const addMeasure = () => update({ measures: [...definition.measures, { op: "count" }] });
   const save = async () => {
@@ -165,12 +174,24 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   const exportCsv = async () => {
     if (!data) return;
     try {
-      const csv = chartCsv(data, definition.measures, definition.dimension ? paneColumnLabel(selectedTable, definition.dimension.column) : "Category", definition.series ? paneColumnLabel(selectedTable, definition.series.column) : "To");
+      const csv = chartCsv(data, definition.measures, shown.dimension ? paneColumnLabel(selectedTable, shown.dimension.column) : "Category", definition.series ? paneColumnLabel(selectedTable, definition.series.column) : "To");
       const path = await saveTextFile(`${fileBase}.csv`, csv, mimeFor("csv"));
       setStatus(path ? `Saved ${path}` : null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
-  const drill = onDrill && definition.source.table ? (filters: ChartDrillFilter[]) => onDrill(definition.source.table, filters) : undefined;
+  // "Show rows": the rows behind a mark, under every drill step above it.
+  const showRows = onDrill && definition.source.table ? (filters: ChartDrillFilter[]) => onDrill(definition.source.table, drillThroughFilters(drillPath, filters)) : undefined;
+  const levels = drillLevels(definition);
+  const level = currentLevel(definition, drillPath);
+  const drillable = !!level && canDrillDown(definition, drillPath);
+  const columnOf = (name: string | undefined) => selectedTable?.columns.find((column) => column.graphQlName === name);
+  const drillInto = (point: ChartPoint) => level && setDrillPath([...drillPath, { label: point.category, filter: pointFilter(level, point, columnOf(level.column)) }]);
+  // A click on a mark drills down while there is a level below; at the bottom it shows the rows.
+  const markClick = drillable && data
+    ? (filters: ChartDrillFilter[]) => { const point = filters[0] && pointForDrill(data, filters[0]); if (point) drillInto(point); }
+    : showRows;
+  const tableActions: ChartRowAction[] = drillable ? [{ name: "Drill down", describe: (point) => `Drill down into ${point.category}`, run: (point) => drillInto(point) }] : [];
+  const shownColumns = chartGroupFields(shown).map((field) => field.column);
   return <section className="bifrost-chart-pane bifrost-controls" aria-label="Chart panel">
     {dialogs}
     <header><h2>Chart</h2><label>Table <select aria-label="Chart table" value={definition.source.table} onChange={(e) => update({ source: { kind: "table", table: e.target.value }, dimension: undefined, series: undefined, hierarchy: undefined, orderBy: undefined, topN: undefined, measures: [{ op: "count" }] })}><option value="">Choose a table</option>{tables.map((table) => <option key={table.graphQlName} value={table.graphQlName}>{table.label}</option>)}</select></label>
@@ -193,10 +214,12 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
     {!error && problem && <p role="status" className="bifrost-pane-hint">{problem}</p>}
     {!error && !problem && data === null && <p role="status" className="bifrost-pane-hint">Loading the chart…</p>}
     {!error && data && isEmptyChartData(data) && <p role="status">No data matches this chart.</p>}
+    {definition.source.table && definition.chartType !== "sankey" && <ChartShapeEditor definition={definition} table={selectedTable} grains={capabilities.dateGrains} onChange={update} />}
+    {levels.length > 1 && <DrillBreadcrumb levels={levels} path={drillPath} table={selectedTable} onPath={setDrillPath} />}
     {data?.kind === "cartesian" && data.truncated && <p role="status" className="bifrost-pane-hint">Showing the top {data.points.length} groups; more groups exist.</p>}
     {data?.kind === "cartesian" && data.derivedNotice && <p role="status" className="bifrost-pane-hint">{data.derivedNotice}</p>}
-    {data && !isEmptyChartData(data) && <div ref={visual} className="bifrost-chart-visual"><ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={columns} definition={definition} onDrill={drill} /></div>}
-    {showTable && data && !isEmptyChartData(data) && <ChartDataTable data={data} measures={definition.measures} dimensions={columns} caption={chartName || "Chart data"} onDrill={drill} />}
+    {data && !isEmptyChartData(data) && <div ref={visual} className="bifrost-chart-visual"><ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={shownColumns} definition={shown} onDrill={markClick} /></div>}
+    {showTable && data && !isEmptyChartData(data) && <ChartDataTable data={data} measures={definition.measures} dimensions={shownColumns} caption={chartName || "Chart data"} onDrill={showRows} actions={tableActions} />}
   </section>;
 }
 
@@ -242,4 +265,30 @@ function SortControls({ definition, onChange }: { definition: ChartDefinitionV2;
     ])}</select></label>
     {order && <label>Top <input aria-label="Top N groups" type="number" min={1} max={MAX_CHART_CATEGORIES} value={definition.topN ?? ""} placeholder="All" onChange={(e) => { const n = e.target.value === "" ? undefined : Math.trunc(Number(e.target.value)); onChange({ topN: n !== undefined && n >= 1 && n <= MAX_CHART_CATEGORIES ? n : undefined }); }} /></label>}
   </>;
+}
+
+/**
+ * The levels a click drills down through: any columns, or the calendar
+ * below a grained date dimension (Year › Quarter › Month › Day).
+ */
+function ChartShapeEditor({ definition, table, grains, onChange }: { definition: ChartDefinitionV2; table?: PaneTable; grains: readonly DateGrain[]; onChange: (patch: Partial<ChartDefinitionV2>) => void }) {
+  const hierarchy = definition.hierarchy ?? [];
+  const dimension = definition.dimension;
+  const columnOf = (name: string) => table?.columns.find((column) => column.graphQlName === name);
+  const calendar = dimension?.grain ? dateLevelsBelow(dimension) : [];
+  const setLevel = (index: number, field: ChartField | null) => {
+    const next = field ? hierarchy.map((level, i) => i === index ? field : level) : hierarchy.filter((_, i) => i !== index);
+    onChange({ hierarchy: next.length ? next : undefined });
+  };
+  return <div className="bifrost-chart-shape">
+    {dimension && !chartUsesSeries(definition.chartType) && <div className="bifrost-drill-levels" role="group" aria-label="Drill levels">
+      {hierarchy.map((level, index) => <fieldset key={index} className="bifrost-field-group"><legend>Drill level {index + 2}</legend>
+        <select aria-label={`Drill level ${index + 2} column`} value={level.column} onChange={(e) => setLevel(index, { column: e.target.value })}>{table?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>
+        {columnOf(level.column)?.supportsDateGrain && grains.length > 0 && <select aria-label={`Drill level ${index + 2} date grain`} value={level.grain ?? ""} onChange={(e) => setLevel(index, { column: level.column, ...(e.target.value ? { grain: e.target.value as DateGrain } : {}) })}><option value="">Automatic</option>{grains.map((grain) => <option key={grain} value={grain}>{GRAIN_LABEL[grain]}</option>)}</select>}
+        <button type="button" aria-label={`Remove drill level ${index + 2}`} onClick={() => setLevel(index, null)}>Remove</button>
+      </fieldset>)}
+      <button type="button" onClick={() => onChange({ hierarchy: [...hierarchy, { column: table?.columns.find((column) => column.graphQlName !== dimension.column && !hierarchy.some((level) => level.column === column.graphQlName))?.graphQlName ?? dimension.column }] })}>Add drill level</button>
+      {calendar.length > 0 && <button type="button" title={`Drill ${[dimension, ...calendar].map((level) => level.grain).join(" → ")}`} onClick={() => onChange({ hierarchy: calendar })}>Drill by calendar</button>}
+    </div>}
+  </div>;
 }

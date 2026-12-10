@@ -1,0 +1,168 @@
+/* The Advisor view (slice E). Theme tokens only. */
+
+.dba-advisor__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.dba-advisor__levels {
+  display: flex;
+  gap: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  padding: 4px 10px 6px;
+  margin: 0;
+}
+
+.dba-advisor__levels legend,
+.dba-advisor__field {
+  font-size: 0.85em;
+  color: var(--ui-muted-foreground);
+}
+
+.dba-advisor__levels label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ui-foreground);
+}
+
+.dba-advisor__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dba-advisor__field select {
+  background: var(--ui-input);
+  color: var(--ui-foreground);
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+.dba-advisor__analyze {
+  background: var(--ui-primary-fill);
+  color: var(--ui-primary-foreground);
+  border: 1px solid var(--ui-primary);
+  border-radius: 4px;
+  padding: 4px 14px;
+}
+
+.dba-advisor__analyze:disabled {
+  opacity: 0.6;
+}
+
+.dba-advisor__controls :is(input, select, button):focus-visible,
+.dba-advisor__why summary:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.dba-advisor__summary {
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-card);
+  color: var(--ui-card-foreground);
+  padding: 8px 12px;
+}
+
+.dba-advisor__summary p {
+  margin: 0 0 6px;
+}
+
+.dba-advisor__bars {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.dba-advisor__bars div {
+  display: grid;
+  grid-template-columns: 11em 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.dba-advisor__bars dt {
+  color: var(--ui-muted-foreground);
+}
+
+.dba-advisor__bars dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dba-advisor__bar {
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ui-muted);
+  overflow: hidden;
+  flex: none;
+}
+
+.dba-advisor__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ui-primary-fill);
+}
+
+.dba-advisor__bar--split {
+  background: var(--status-warning-border);
+}
+
+.dba-advisor__table-wrap {
+  overflow: auto;
+}
+
+.dba-advisor__table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.9em;
+}
+
+.dba-advisor__table caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 4px;
+}
+
+.dba-advisor__table th,
+.dba-advisor__table td {
+  border-bottom: 1px solid var(--ui-border);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.dba-advisor__table th {
+  color: var(--ui-muted-foreground);
+  font-weight: 500;
+}
+
+.dba-advisor__basis,
+.dba-advisor__notes {
+  color: var(--ui-muted-foreground);
+}
+
+.dba-advisor__why ul,
+.dba-advisor__drops ul,
+.dba-advisor__notes {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.dba-advisor__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

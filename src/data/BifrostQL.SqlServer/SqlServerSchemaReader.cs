@@ -139,6 +139,8 @@ SELECT DB_NAME() AS TABLE_CATALOG
       ,CASE WHEN c.default_object_id <> 0 OR ISNULL(st.name, ut.name) = 'timestamp'
             OR c.is_identity = 1
             THEN 1 ELSE 0 END AS HAS_DEFAULT
+      -- The text filters read it to compare a character the collation ignores (SqlServerDialect.PlanTextComparison).
+      ,c.collation_name AS COLLATION_NAME
   FROM sys.objects o
   INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
   INNER JOIN sys.columns c ON c.object_id = o.object_id

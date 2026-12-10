@@ -51,6 +51,14 @@ public abstract class MuseumEngine
     /// <summary>The <c>nonfinite</c> rows: id, v and label.</summary>
     public virtual IReadOnlyList<(int Id, double? V, string Label)> NonFiniteRows => [];
 
+    /// <summary>
+    /// The oracle's text equality: what <c>_eq</c> on a text column promises. Every character
+    /// counts, so on SQL Server, whose default collation weighs no emoji (<c>'' = '😀😀'</c> is
+    /// true there), the oracle compares under the version-100 <c>_SC</c> collation with the
+    /// default's sensitivity, as BifrostQL does for text that holds such a character.
+    /// </summary>
+    public virtual string TextEquality(string column, string parameter) => $"{column} = {parameter}";
+
     public abstract string IntType { get; }
     public abstract string LabelType { get; }
 
@@ -122,6 +130,7 @@ public sealed partial class SqlServerMuseum : ServerMuseum
     public override string IntType => "INT";
     public override string LabelType => "NVARCHAR(100)";
     public override string Q(string identifier) => $"[{identifier}]";
+    public override string TextEquality(string column, string parameter) => $"{column} COLLATE Latin1_General_100_CI_AS_SC = {parameter}";
     public override DbConnection Connect(string cs) => new Microsoft.Data.SqlClient.SqlConnection(cs);
     public override void RegisterFactory() => DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
     public override string AgedClaimSql => "DATEADD(MINUTE, -10, SYSUTCDATETIME())";

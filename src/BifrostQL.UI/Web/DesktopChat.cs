@@ -68,11 +68,18 @@ namespace BifrostQL.UI.Web
         /// Registers the completion service with <paramref name="apiKey"/> (before <c>AddBifrostQL</c>,
         /// whose own registration is a TryAdd and would otherwise read the key from configuration).
         /// No key, or an <paramref name="expose"/>d host, leaves the chat disabled and registers nothing.
+        /// An embedding host that registered its own <see cref="IChatCompletionService"/> first (the
+        /// desktop E2E suite's scripted model, <c>BifrostUiApp.RunAsync</c>'s internal seam) enables the
+        /// chat on that service with no key; an exposed host still never serves it.
         /// </summary>
         internal static DesktopChat Configure(
             IServiceCollection services, IConfiguration configuration, ConnectionState state, string? apiKey, bool expose)
         {
-            if (string.IsNullOrWhiteSpace(apiKey) || expose)
+            if (expose)
+                return new DesktopChat(state, enabled: false);
+            if (services.Any(d => d.ServiceType == typeof(IChatCompletionService)))
+                return new DesktopChat(state, enabled: true);
+            if (string.IsNullOrWhiteSpace(apiKey))
                 return new DesktopChat(state, enabled: false);
 
             services.AddSingleton<IChatCompletionService>(sp =>

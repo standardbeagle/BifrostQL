@@ -136,6 +136,38 @@ public sealed class VisualQueryEndToEndTests : IDisposable
         result.Rows[1][0].Should().Be("carol");
     }
 
+    /// <summary>
+    /// <c>_contains</c> matches its text literally, as the GraphQL operator of the same name
+    /// does: a <c>%</c> or <c>_</c> in it is not a wildcard. The builder bound the raw text, so
+    /// <c>_contains: "_"</c> matched every name.
+    /// </summary>
+    [Theory]
+    [InlineData("_", new[] { "al_ice" })]
+    [InlineData("%", new string[0])]
+    [InlineData("o", new[] { "bob", "carol" })]
+    public async Task Contains_MatchesItsTextLiterally(string text, string[] expected)
+    {
+        var model = await SeedAndLoadAsync();
+        await using (var conn = _factory.GetConnection())
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE users SET name = 'al_ice' WHERE id = 1";
+            await cmd.ExecuteNonQueryAsync();
+        }
+        var spec = new VisualQuerySpec(
+            [new VisualTable("users", null)],
+            [new VisualColumn("users", "name", null, true, VisualSort.Asc, 1)],
+            [],
+            Filter: new VisualFilter(VisualFilterOp.Leaf, null,
+                new VisualCriterion("users", "name", VisualFilterOperator.Contains, text)),
+            RowLimit: 10);
+
+        var result = await BuildAndRunAsync(model, spec);
+
+        result.Rows.Select(r => (string)r[0]!).Should().Equal(expected);
+    }
+
     [Fact]
     public async Task InnerJoin_ReturnsMatchedRows()
     {

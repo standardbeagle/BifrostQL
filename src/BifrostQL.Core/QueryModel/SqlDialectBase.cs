@@ -218,6 +218,17 @@ public abstract class SqlDialectBase : ISqlDialect
         $"LOWER({columnRef}) LIKE LOWER({patternExpression})";
 
     /// <inheritdoc />
+    public virtual TextComparisonPlan PlanTextComparison(string? columnCollation, IReadOnlyList<string> comparedText)
+        => TextComparisonPlan.Unchanged;
+
+    /// <inheritdoc />
+    public virtual string CollateText(string textExpression, string collation) => $"{textExpression} COLLATE {collation}";
+
+    /// <inheritdoc />
+    public virtual string TextContainsExactly(string textExpression, string parameterReference)
+        => throw new NotSupportedException($"{GetType().Name} plans no required characters.");
+
+    /// <inheritdoc />
     public virtual string GetOperator(string op) => op switch
     {
         // A join ON clause carries an empty/null operator to mean plain equality.

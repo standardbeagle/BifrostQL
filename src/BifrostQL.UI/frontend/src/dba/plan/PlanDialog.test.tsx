@@ -5,6 +5,7 @@ import { installFlowMeasurement } from '../../erd/flow-test-env';
 import { BridgeError } from '../../lib/native-bridge';
 import type { DbaSection, DbaPlanResult } from '../types';
 import { joinPlan, result, sqlitePlan } from './plan-fixtures.test-util';
+import planCss from './plan.css?raw';
 
 const plan = vi.fn();
 vi.mock('../dba-bridge', () => ({ dbaPlan: (...args: unknown[]) => plan(...args) }));
@@ -58,6 +59,17 @@ describe('PlanDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Key Lookup/ }));
     expect(within(side).getByRole('heading', { level: 4 }).textContent).toBe('Key Lookup');
     expect(within(side).getByRole('list', { name: 'Warnings' }).textContent).toContain('Implicit conversion on total');
+  });
+
+  it('opens centred and draws a long plan at a readable size (H-17)', async () => {
+    plan.mockResolvedValue(ok(result(joinPlan())));
+    render(<PlanDialog target={{ statement: 'SELECT 1', mode: 'estimated' }} onClose={() => {}} />);
+    await waitFor(() => expect(document.querySelector('.dba-plan-graph')?.getAttribute('data-laid-out')).toBe('true'));
+    // jsdom measures every box at 220 x 90, so fitting the five operators would zoom to ~0.1.
+    const transform = document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform;
+    const zoom = Number(/scale\(([\d.]+)\)/.exec(transform)?.[1]);
+    expect(zoom).toBeGreaterThanOrEqual(0.6);
+    expect(planCss.replace(/\/\*[\s\S]*?\*\//g, '')).toMatch(/\.dba-plan-dialog\s*\{[^}]*margin:\s*auto/);
   });
 
   it('offers the operator list, icicle and raw text as tabs', async () => {

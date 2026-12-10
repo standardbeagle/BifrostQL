@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Background, Controls, Handle, Position, ReactFlow, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useResolvedTheme } from '../../hooks/useTheme';
 import type { DbaPlan } from '../types';
-import { formatPct, formatRows, layoutPlan, objectLabel, planGraph, rowsOut, type PlanFlowEdge, type PlanFlowNode } from './plan-model';
+import { formatPct, formatRows, initialViewport, layoutPlan, objectLabel, planGraph, rowsOut, type PlanFlowEdge, type PlanFlowNode } from './plan-model';
 import { WarningIcon } from '../../lib/icons';
 
 export interface PlanGraphProps {
@@ -72,6 +72,7 @@ export function PlanGraph({ plan, selectedId, onSelect }: PlanGraphProps) {
   const theme = useResolvedTheme();
   const graph = useMemo(() => planGraph(plan), [plan]);
   const [laidOut, setLaidOut] = useState<{ nodes: PlanFlowNode[]; edges: PlanFlowEdge[] } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -92,8 +93,15 @@ export function PlanGraph({ plan, selectedId, onSelect }: PlanGraphProps) {
     [laidOut, graph, selectedId, onSelect],
   );
 
+  // Placed once the layout is in and the box has a size; the ReactFlow is keyed on it, so this is
+  // where it opens, and the user's pan and zoom are theirs after that.
+  const viewport = useMemo(() => {
+    const rect = laidOut ? box.current?.getBoundingClientRect() : undefined;
+    return rect && laidOut ? initialViewport(laidOut.nodes, rect.width, rect.height) : undefined;
+  }, [laidOut]);
+
   return (
-    <div className="dba-plan-graph" data-laid-out={laidOut ? 'true' : 'false'}>
+    <div ref={box} className="dba-plan-graph" data-laid-out={laidOut ? 'true' : 'false'}>
       <ReactFlow
         key={laidOut ? 'laid-out' : 'pending'}
         nodes={nodes}
@@ -102,7 +110,8 @@ export function PlanGraph({ plan, selectedId, onSelect }: PlanGraphProps) {
         forceColorMode={theme}
         nodesConnectable={false}
         edgesFocusable={false}
-        fitView
+        fitView={!viewport}
+        defaultViewport={viewport}
         minZoom={0.1}
       >
         <Controls showInteractive={false} />

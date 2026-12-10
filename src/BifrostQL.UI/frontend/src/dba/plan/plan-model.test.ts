@@ -4,11 +4,13 @@ import {
   edgeWidth,
   flattenPlan,
   icicle,
+  initialViewport,
   isMisestimate,
   layoutPlan,
   objectLabel,
   operatorRows,
   planGraph,
+  READABLE_ZOOM,
   touchedObjects,
 } from './plan-model';
 import { joinPlan, node, sqlitePlan } from './plan-fixtures.test-util';
@@ -109,7 +111,31 @@ describe('operators and icicle', () => {
 describe('labels', () => {
   it('names an object as schema.table (index)', () => {
     expect(objectLabel(joinPlan().root.children[0].children[0].children[0])).toBe('dbo.orders (ix_orders_customer)');
-    expect(touchedObjects(joinPlan())).toEqual(['dbo.orders (ix_orders_customer)', 'dbo.orders (PK_orders)']);
+    expect(touchedObjects(joinPlan())).toEqual({ reads: ['dbo.orders (ix_orders_customer)', 'dbo.orders (PK_orders)'], writes: [] });
+  });
+
+  it('lists an INSERT target under what the plan writes, not what it reads (H-17)', () => {
+    const scan = node('n2', { operator: 'Clustered Index Scan', object: { database: null, schema: 'dbo', table: 'staging', index: 'PK_staging' } });
+    const insert = node('n1', { operator: 'Clustered Index Insert', logicalOperator: 'Insert', object: { database: null, schema: 'dbo', table: 'EventLog', index: 'PK_EventLog' }, children: [scan] });
+    const ixInsert = node('n3', { operator: 'Index Insert', logicalOperator: 'Insert', object: { database: null, schema: 'dbo', table: 'EventLog', index: 'IX_EventLog_Source' } });
+    const pg = node('n4', { operator: 'ModifyTable', logicalOperator: 'Insert', object: { database: null, schema: 'public', table: 'event_log', index: null } });
+    const root = node('n0', { operator: 'INSERT', children: [insert, ixInsert, pg] });
+    expect(touchedObjects({ root, hasCostModel: true, isActual: false, warnings: [], missingIndexes: [] })).toEqual({
+      reads: ['dbo.staging (PK_staging)'],
+      writes: ['dbo.EventLog (PK_EventLog)', 'dbo.EventLog (IX_EventLog_Source)', 'public.event_log'],
+    });
+  });
+
+  it('opens a plan too wide to read when fitted at a readable zoom, root end first (H-17)', () => {
+    // 21 operators in a row, as the EventLog INSERT…SELECT plan, in an 850 x 580 graph.
+    const chain = Array.from({ length: 21 }, (_, i) => ({ position: { x: i * 274, y: 0 } }));
+    const view = initialViewport(chain, 850, 580);
+    expect(view.zoom).toBe(READABLE_ZOOM);
+    expect(view.x).toBe(24);
+    // A small plan still fits and is centred, never zoomed past 1.
+    const small = initialViewport([{ position: { x: 0, y: 0 } }, { position: { x: 274, y: 0 } }], 850, 580);
+    expect(small.zoom).toBe(1);
+    expect(small.x).toBeCloseTo((850 - (274 + 210)) / 2);
   });
 
   it('downloads SQL Server plans as .sqlplan so SSMS opens them', () => {

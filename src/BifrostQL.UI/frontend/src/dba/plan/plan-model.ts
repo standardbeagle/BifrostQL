@@ -63,13 +63,25 @@ export function objectLabel(node: DbaPlanNode): string | null {
 }
 
 /** Every table and index the plan touches, once each, in plan order. */
-export function touchedObjects(plan: DbaPlan): string[] {
-  const seen = new Set<string>();
+/** An operator that changes its object: SQL Server "Clustered Index Insert", Postgres ModifyTable (Insert/Update/Delete). */
+export function writesObject(node: DbaPlanNode): boolean {
+  return node.operator === 'ModifyTable'
+    || /\b(insert|update|delete|merge)\b/i.test(node.operator)
+    || /^(insert|update|delete|merge)$/i.test(node.logicalOperator ?? '');
+}
+
+/**
+ * The objects the plan touches, split by what it does to them. An INSERT…SELECT's target was
+ * listed under "it reads" (H-17); an object read and written is in both lists.
+ */
+export function touchedObjects(plan: DbaPlan): { reads: string[]; writes: string[] } {
+  const reads = new Set<string>();
+  const writes = new Set<string>();
   for (const { node } of flattenPlan(plan)) {
     const label = objectLabel(node);
-    if (label) seen.add(label);
+    if (label) (writesObject(node) ? writes : reads).add(label);
   }
-  return [...seen];
+  return { reads: [...reads], writes: [...writes] };
 }
 
 export interface PlanNodeData extends Record<string, unknown> {
@@ -133,6 +145,29 @@ export async function layoutPlan(graph: { nodes: PlanFlowNode[]; edges: PlanFlow
   });
   const at = new Map((layout.children ?? []).map((c) => [c.id, { x: c.x ?? 0, y: c.y ?? 0 }]));
   return { nodes: graph.nodes.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })), edges: graph.edges };
+}
+
+/** The smallest zoom at which an operator's text can be read. */
+export const READABLE_ZOOM = 0.6;
+
+/**
+ * Where the graph opens: the whole plan when it fits at a readable zoom, else the root's end
+ * (the left) at {@link READABLE_ZOOM}, with the rest a pan away. Fitting a 21-operator plan into
+ * the dialog drew it at a tenth of its size, unreadable (H-17).
+ */
+export function initialViewport(nodes: readonly { position: { x: number; y: number } }[], width: number, height: number, pad = 24): { x: number; y: number; zoom: number } {
+  if (nodes.length === 0 || width <= 0 || height <= 0) return { x: 0, y: 0, zoom: 1 };
+  const minX = Math.min(...nodes.map((n) => n.position.x));
+  const minY = Math.min(...nodes.map((n) => n.position.y));
+  const maxX = Math.max(...nodes.map((n) => n.position.x)) + NODE_WIDTH;
+  const maxY = Math.max(...nodes.map((n) => n.position.y)) + NODE_HEIGHT;
+  const bw = maxX - minX;
+  const bh = maxY - minY;
+  const fit = Math.min((width - 2 * pad) / bw, (height - 2 * pad) / bh, 1);
+  const zoom = Math.max(fit, READABLE_ZOOM);
+  const x = bw * zoom <= width - 2 * pad ? (width - bw * zoom) / 2 - minX * zoom : pad - minX * zoom;
+  const y = bh * zoom <= height - 2 * pad ? (height - bh * zoom) / 2 - minY * zoom : pad - minY * zoom;
+  return { x, y, zoom };
 }
 
 export interface IcicleRect {

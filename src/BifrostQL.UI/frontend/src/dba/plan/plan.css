@@ -1,8 +1,11 @@
 /* The plan viewer and its dialog (slice C). Theme tokens only (theme-tokens.test.ts). */
 
+/* The app's base layer (Tailwind preflight) zeroes every element's margin, and a modal dialog
+   is centred by its UA margin: auto. Without this it opened pinned to the top-left (H-17). */
 .dba-plan-dialog {
-  width: min(1200px, 94vw);
-  height: min(820px, 90vh);
+  margin: auto;
+  width: min(1400px, 96vw);
+  height: min(900px, 92vh);
   max-width: none;
   max-height: none;
   padding: 0;

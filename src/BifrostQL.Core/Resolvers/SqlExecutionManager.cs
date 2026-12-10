@@ -675,7 +675,7 @@ namespace BifrostQL.Core.Resolvers
             // `truncated`.
             var window = RowProbeWindow.For(_dbModel, request.Limit ?? -1);
             var rowKeyOrder = config.GroupByColumns.Select(dialect.EscapeIdentifier).ToList();
-            var pivotSql = PivotSqlGenerator.GeneratePivot(dialect, config, tableRef, pivotValues, filter)
+            var pivotSql = PivotSqlGenerator.GeneratePivot(dialect, config, tableRef, pivotValues, filter, table.ColumnLookup[config.ValueColumn].DataType)
                 .Append(dialect.Pagination(rowKeyOrder, offset: null, limit: window.Fetch));
             var (pivotIndex, pivotRows) = await ExecuteRawAsync(connFactory, pivotSql, cancellationToken);
             var truncated = window.HasMore(pivotRows.Count);

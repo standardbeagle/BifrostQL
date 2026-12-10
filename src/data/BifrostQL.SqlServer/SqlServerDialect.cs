@@ -103,6 +103,20 @@ public sealed class SqlServerDialect : SqlDialectBase
 
     /// <inheritdoc />
     /// <remarks>
+    /// SQL Server returns <c>AVG</c> in its operand's type, so the average of an <c>int</c>
+    /// column is truncated (6 and 7 average to 6). An integer operand is widened to
+    /// <c>decimal(38, 10)</c> first: a <c>bigint</c> keeps all 19 of its digits and the
+    /// fraction is kept to ten places. <c>decimal</c>, <c>money</c> and floating-point operands
+    /// already average with a fraction and are left as they are.
+    /// </remarks>
+    public override string Average(string operand, string? dataType)
+        => IsIntegerType(dataType) ? $"AVG(CAST({operand} AS decimal(38, 10)))" : $"AVG({operand})";
+
+    private static bool IsIntegerType(string? dataType)
+        => StringNormalizer.NormalizeType(dataType) is "int" or "bigint" or "smallint" or "tinyint";
+
+    /// <inheritdoc />
+    /// <remarks>
     /// T-SQL takes row locks via table hints, which sit after the FROM table reference —
     /// not via a trailing FOR UPDATE clause (T-SQL has none outside cursors). UPDLOCK
     /// holds an update lock on the selected row until the transaction ends, so the

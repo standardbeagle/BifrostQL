@@ -148,7 +148,7 @@ namespace BifrostQL.Core.QueryModel
                 // products joined products on orders.id) or a missing one.
                 var selectSql = (i, Links.Count - i) switch
                 {
-                    (_, 1) => $"SELECT {readSrcId}, {AggregateType}({next}.{dialect.EscapeIdentifier(FinalColumnName)}) {dialect.EscapeIdentifier(FinalColumnGraphQlName)}",
+                    (_, 1) => $"SELECT {readSrcId}, {MeasureSql(dialect, direction, link, $"{next}.{dialect.EscapeIdentifier(FinalColumnName)}")} {dialect.EscapeIdentifier(FinalColumnGraphQlName)}",
                     _ => $"SELECT {TableLinkSql.SourceColumns(Links[i + 1].link, dialect, Links[i + 1].direction, columnName: "joinId", tableName: "next")}, {src}.{srcId}",
                 };
                 sql = selectSql + fromSql;
@@ -175,6 +175,20 @@ namespace BifrostQL.Core.QueryModel
             }
 
             return new ParameterizedSql(sql + $" GROUP BY {src}.{srcId}", firstHop.Parameters.Concat(linkFilterParams).ToList());
+        }
+
+        /// <summary>
+        /// The aggregate over the final column on the last link's destination table. An average
+        /// goes through <see cref="ISqlDialect.Average"/> with that column's type, so an integer
+        /// column's average keeps its fraction on SQL Server.
+        /// </summary>
+        private string MeasureSql(ISqlDialect dialect, LinkDirection direction, TableLinkDto link, string operand)
+        {
+            if (AggregateType != AggregateOperationType.Avg)
+                return $"{AggregateType}({operand})";
+            var destination = direction == LinkDirection.ManyToOne ? link.ParentTable : link.ChildTable;
+            destination.ColumnLookup.TryGetValue(FinalColumnName, out var column);
+            return dialect.Average(operand, column?.DataType);
         }
     }
     public enum LinkDirection

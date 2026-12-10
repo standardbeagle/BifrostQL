@@ -406,6 +406,17 @@ public interface ISqlDialect
         => throw new NotSupportedException("This dialect does not support internal table provisioning.");
 
     /// <summary>
+    /// <c>AVG</c> of a column (or column expression) of database type <paramref name="dataType"/>,
+    /// as the dialect computes it exactly: the average of 6 and 7 is 6.5. The default is plain
+    /// <c>AVG(expr)</c>, which PostgreSQL, MySQL and SQLite already return as a fraction for an
+    /// integer column. SQL Server returns the operand's own type, so its dialect widens an
+    /// integer operand first.
+    /// </summary>
+    /// <param name="operand">The escaped column reference or expression to average.</param>
+    /// <param name="dataType">The averaged column's database type, or null when unknown.</param>
+    string Average(string operand, string? dataType) => $"AVG({operand})";
+
+    /// <summary>
     /// Whether a column of the given database type cannot be materialized directly by
     /// the provider (read as a CLR object) and must be cast to text in the SELECT.
     /// Defaults to false. PostgreSQL returns true for 'USER-DEFINED' types such as

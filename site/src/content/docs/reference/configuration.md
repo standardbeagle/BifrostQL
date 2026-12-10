@@ -55,12 +55,14 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `BifrostQL:Http3:ListenAddress` | IP address | `127.0.0.1` | Address both HTTP/3 endpoints bind to. Set `0.0.0.0` to expose them beyond loopback (the plaintext port too) |
 | `BifrostQL:Mcp:Http:Enabled` | bool | `false` | Enable the Streamable HTTP MCP endpoint in `BifrostQL.Host`. See [MCP Server](/BifrostQL/guides/mcp-server/) |
 | `BifrostQL:Mcp:Http:Path` | string | `/mcp` | Route path for the Streamable HTTP MCP endpoint when enabled |
+| `BifrostQL:Mcp:Http:Profile` | string | none | A registered profile (`BifrostQL:Profiles`) every MCP tool call runs under; the client cannot choose another. An unregistered name stops startup. See [MCP Server](/BifrostQL/guides/mcp-server/) |
 | `BifrostQL:Chat:Enabled` | bool | `false` | Enable the LLM chat endpoints in `BifrostQL.Host`; startup fails without an API key. See [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/) |
 | `BifrostQL:Chat:ApiKey` | string | none | Anthropic API key for the built-in chat completion service. Falls back to the `ANTHROPIC_API_KEY` environment variable |
 | `BifrostQL:Chat:Model` | string | `claude-opus-4-8` | Default model ID for chat completions |
 | `BifrostQL:Chat:MaxTokens` | int | `64000` | Default maximum output tokens for chat completions; must be a positive integer |
 | `BifrostQL:Chat:BaseUrl` | string | none | Optional absolute `https` base URL for Anthropic-Messages-compatible gateways |
 | `BifrostQL:Chat:SystemPrompt` | string | none | Optional system prompt prepended to every chat completion |
+| `BifrostQL:Chat:Profile` | string | none | A registered profile (`BifrostQL:Profiles`) every chat request runs under; the client cannot choose another. An unregistered name stops startup. See [Pin a profile](/BifrostQL/guides/llm-chat/#pin-a-profile) |
 | `BifrostQL:DevIdentity` | string | none | Development/demo-only subject stamped on every request in `BifrostQL.Host`. Refuses to start outside the `Development` and `ChatDemo` environments |
 | `JwtSettings` | object | *required when auth is on* | JWT bearer and OIDC settings (`Authority`, `Audience`, `ClientId`, `ClientSecret`, `Scopes`, `Callback`, `ClaimsIssuer`, `Mapper`, `SignOutPath`, `SignOutOfProvider`, `Bearer`). When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is absent, startup throws `ArgumentOutOfRangeException` |
 | `JwtSettings:Mapper` | string | none | OIDC claim mapper for the issuer `JwtSettings:Authority` names: `google` or `microsoft365` (case-insensitive). Any other value, or a `Mapper` with no `Authority`, stops startup with `InvalidOperationException`. See [OIDC providers](/BifrostQL/guides/authentication/#oidc-providers-microsoft-365-and-google) |

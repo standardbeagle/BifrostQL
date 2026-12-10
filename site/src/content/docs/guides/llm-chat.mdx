@@ -95,6 +95,7 @@ app.UseBifrostChat(chat =>
     chat.SystemPrompt = "You answer questions about the ACME order database.";
     // chat.GraphQlEndpoint = "/graphql";  // required only with multiple endpoints; a path no
     //                                     // endpoint is registered under refuses to start
+    // chat.Profile = "assistant";          // optional; see "Pin a profile" below
 });
 app.UseBifrostEndpoints();
 
@@ -102,6 +103,32 @@ await app.RunAsync();
 ```
 
 `UseBifrostChat` validates its configuration at startup: it resolves the completion service eagerly, so a deployment with chat endpoints registered and no API key fails at startup instead of on the first request.
+
+### Pin a profile
+
+By default the chat tools see the endpoint's base schema. Set `Profile` to the name of a registered [profile](/BifrostQL/guides/profiles/) and every chat request runs under that profile instead. The profile's metadata overlay then decides which tables and columns the model's tools describe, and every read and write those tools run applies its hidden columns, read-only tables, row filters and policy. This is how you give the assistant a curated, sanitized shape of the database while your GraphQL clients keep theirs.
+
+```csharp
+builder.Services.AddBifrostEndpoints(options =>
+{
+    // ... endpoint as above ...
+    options.AddProfile(new BifrostProfile
+    {
+        Name = "assistant",
+        Modules = Array.Empty<string>(),
+        RequireRole = "analyst",                                // optional
+        Metadata = new[] { "dbo.customers.email { visibility: hidden }" },
+    });
+});
+
+app.UseBifrostChat(chat => chat.Profile = "assistant");
+```
+
+- The server chooses the profile. On `/_chat` the client's `X-BifrostQL-Profile` header and `?profile=` query parameter are ignored, so a caller can't widen the chat back to the base schema or switch to another profile.
+- If the profile sets `RequireRole`, a caller without that role gets `403 forbidden` before the request body is read. Nothing is stored and the model is not called.
+- A name that is not registered stops the host at `UseBifrostChat`.
+- If your `IBifrostAuthContextFactory` already assigns callers a profile, a caller assigned a different one gets `403` rather than being switched to the chat's profile.
+- An overlay may only tighten the base rules (see [Profiles](/BifrostQL/guides/profiles/)), so a pinned profile can hide more but never un-hide a base-hidden column or drop a base tenant filter.
 
 ### Completion service configuration
 
@@ -283,7 +310,7 @@ All non-stream errors return `{ "code": "…", "message": "…" }`.
 |---|---|
 | `400 invalid-request` | Malformed JSON, missing/blank `content`, `content` longer than `MaxMessageLength`, missing/non-boolean `approve`, or confirmation `reason` longer than 500 characters. |
 | `401 unauthenticated` | Anonymous caller — checked after HTTP method validation, before the request body is read and before any store or provider call. |
-| `403 denied` / `403 forbidden` | Fail-closed authorization denial (e.g. authenticated caller without the tenant claim a `tenant-filter` table requires) / unmapped OIDC issuer or multi-valued tenant claim on confirmations. |
+| `403 denied` / `403 forbidden` | Fail-closed authorization denial (e.g. authenticated caller without the tenant claim a `tenant-filter` table requires) / unmapped OIDC issuer, multi-valued tenant claim on confirmations, or a caller without the pinned profile's `RequireRole` (checked before the body is read). |
 | `404 not-found` | Conversation, confirmation, or media outside the caller's row scope. A cross-tenant target and a nonexistent one return the same `404`. |
 | `405 method-not-allowed` | Wrong HTTP method: `POST` for conversations, messages, and confirmations; `GET` for media. Checked before authentication, with an `Allow` header. |
 | `409 stream-in-progress` | A completion is already streaming for this conversation. |

@@ -98,7 +98,8 @@ namespace BifrostQL.Server.Test
             IChatConnector[]? connectors = null, bool messagesAsExploreConnector = false,
             string[]? extraMetadata = null, Action<IServiceCollection>? configureServices = null,
             Action<BifrostChatOptions>? configureChat = null, string? defaultAuthScheme = null,
-            Action<IApplicationBuilder>? configureApp = null, string? secondEndpointPath = null)
+            Action<IApplicationBuilder>? configureApp = null, string? secondEndpointPath = null,
+            Action<BifrostMultiDbOptions>? configureEndpoints = null)
         {
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             var builder = new HostBuilder().ConfigureWebHost(web =>
@@ -144,6 +145,7 @@ namespace BifrostQL.Server.Test
                             });
                         if (observers is not null)
                             o.AddQueryObservers(observers);
+                        configureEndpoints?.Invoke(o);
                     });
                 });
                 web.Configure(app =>
@@ -222,6 +224,9 @@ namespace BifrostQL.Server.Test
         /// <summary>Each value becomes one raw <c>org_id</c> claim (a model may name it as its tenant-context-key).</summary>
         public const string OrgHeader = "X-Test-Org";
 
+        /// <summary>Each value becomes one <see cref="ClaimTypes.Role"/> claim.</summary>
+        public const string RoleHeader = "X-Test-Role";
+
         public HeaderAuthHandler(
             IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
             : base(options, logger, encoder)
@@ -240,6 +245,8 @@ namespace BifrostQL.Server.Test
                 claims.Add(new Claim(BifrostQL.Server.Auth.LocalAuthClaims.Tenant, tenant));
             foreach (var org in Request.Headers[OrgHeader])
                 claims.Add(new Claim("org_id", org!));
+            foreach (var role in Request.Headers[RoleHeader])
+                claims.Add(new Claim(ClaimTypes.Role, role!));
 
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));

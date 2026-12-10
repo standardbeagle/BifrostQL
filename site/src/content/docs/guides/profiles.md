@@ -45,11 +45,15 @@ Request profiles apply to the GraphQL execution pipeline: HTTP GraphQL (`UseBifr
 `UseBifrostEndpoints`, `UseBifrostGraphQL` / `UseBifrostFrontend`) and the binary WebSocket
 transport (`UseBifrostBinary`). On a binary WebSocket connection, the header or query string
 is read once from the WebSocket upgrade request and reused for every message on that
-connection. Non-GraphQL protocol adapters (pgwire, RESP, LDAP, gRPC, OData, S3, MCP) execute
-through `IQueryIntentExecutor` and `IMutationIntentExecutor` against the endpoint's base model
-and do not read `X-BifrostQL-Profile` or `?profile=`. Those requests run under the default
-profile, like a GraphQL request that names none: security and data-integrity modules run, and
-named application modules stay off. BifrostQL does not
+connection. Non-GraphQL front doors (pgwire, RESP, LDAP, gRPC, OData, S3, MCP, the LLM chat)
+execute through `IQueryIntentExecutor` and `IMutationIntentExecutor` and do not read
+`X-BifrostQL-Profile` or `?profile=`. A request on them runs under a profile only when the
+server assigns one: your `IBifrostAuthContextFactory` stamps it on the caller, or the mount pins
+one (`BifrostChatOptions.Profile` for the [LLM chat](/BifrostQL/guides/llm-chat/#pin-a-profile),
+`McpAuthOptions.Profile` for [MCP](/BifrostQL/guides/mcp-server/)). The profile's metadata
+overlay then binds every read and write they run. Otherwise they run under the default profile,
+like a GraphQL request that names none: the endpoint's base model, security and data-integrity
+modules on, and named application modules off. BifrostQL does not
 generate a GraphQL subscription type.
 
 ## Declaring profiles

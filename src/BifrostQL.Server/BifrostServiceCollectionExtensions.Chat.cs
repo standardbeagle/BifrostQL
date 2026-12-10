@@ -53,6 +53,9 @@ namespace BifrostQL.Server
             MountAuthRequirement.RequireOneServedEndpoint(services, options.GraphQlEndpoint,
                 nameof(UseBifrostChat), $"{nameof(BifrostChatOptions)}.{nameof(BifrostChatOptions.GraphQlEndpoint)}");
 
+            options.PinnedProfile = ChatProfileBinding.RequireRegistered(services, options.Profile,
+                nameof(UseBifrostChat), $"{nameof(BifrostChatOptions)}.{nameof(BifrostChatOptions.Profile)}");
+
             // Startup health gate: constructing the completion service performs its
             // fail-fast configuration checks (e.g. the Anthropic api-key check).
             _ = services.GetRequiredService<IChatCompletionService>();

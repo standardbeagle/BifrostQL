@@ -76,6 +76,23 @@ namespace BifrostQL.Server
         /// entering memory. Default: 16 MiB.
         /// </summary>
         public int MaxMediaBytes { get; set; } = 16 * 1024 * 1024;
+
+        /// <summary>
+        /// A registered profile every chat request runs under: its metadata overlay (hidden tables
+        /// and columns, read-only tables, row filters, policy) shapes the tools the model is given
+        /// and every read and write those tools run. The client cannot choose another profile on
+        /// the chat mount: <c>X-BifrostQL-Profile</c> and <c>?profile=</c> are ignored. A caller
+        /// without the profile's <c>requireRole</c> gets 403 before the request body is read.
+        /// Null (the default) runs chat under the caller's projected context, which is the
+        /// endpoint's base model unless the host's identity projection stamps a profile.
+        /// <para>A name the profile registry does not hold stops the host at <c>UseBifrostChat</c>.
+        /// When the host's <see cref="IBifrostAuthContextFactory"/> already stamps a different
+        /// profile on a caller, that caller is refused with 403 rather than switched.</para>
+        /// </summary>
+        public string? Profile { get; set; }
+
+        /// <summary>The <see cref="Profile"/> resolved at <c>UseBifrostChat</c>.</summary>
+        internal BifrostProfile? PinnedProfile { get; set; }
     }
 
     /// <summary>
@@ -219,6 +236,12 @@ namespace BifrostQL.Server
             if (outcome == BifrostIdentityOutcome.Unprojectable)
             {
                 await WriteUnacceptedIdentityAsync(context);
+                return;
+            }
+            // A server-pinned profile (BifrostChatOptions.Profile), before the body is read.
+            if (ChatProfileBinding.Stamp(_options.PinnedProfile, context.User, userContext, _logger) == ProfilePinOutcome.Refused)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "forbidden", "The caller may not use this chat.");
                 return;
             }
 

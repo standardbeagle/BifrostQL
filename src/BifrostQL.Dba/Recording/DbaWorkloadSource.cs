@@ -1,5 +1,6 @@
 using System.Globalization;
 using BifrostQL.Dba.Contracts;
+using BifrostQL.Dba.Queries;
 using BifrostQL.Dba.Session;
 
 namespace BifrostQL.Dba.Recording;
@@ -98,9 +99,9 @@ public sealed class DbaWorkloadSource : IDbaWorkloadSource
                 .Select(r => new DbaWorkloadStatement(
                     DbaFingerprint.Of(r.TextPreview),
                     r.TextPreview,
-                    Number(r.Values, "executions") ?? 1,
-                    Number(r.Values, "durationUs") ?? (Number(r.Values, "durationMs") ?? Number(r.Values, "duration") ?? 0) * 1000,
-                    Number(r.Values, "reads") ?? Number(r.Values, "logicalReads"),
+                    (long?)Number(r.Values, TopQueryShape.ExecutionsKey) ?? 1,
+                    (long)Math.Round((Number(r.Values, TopQueryShape.DurationMsKey) ?? 0) * 1000m),
+                    (long?)Number(r.Values, TopQueryShape.LogicalReadsKey),
                     r.Database))
                 .ToArray();
             return new DbaSection<IReadOnlyList<DbaWorkloadStatement>>(section.Status, rows, null, section.Partial);
@@ -110,10 +111,11 @@ public sealed class DbaWorkloadSource : IDbaWorkloadSource
             : DbaSection<IReadOnlyList<DbaWorkloadStatement>>.Missing(DbaUnavailable.NotApplicable(DbaFeatures.TopQueries, NoInputSentence));
     }
 
-    private static long? Number(IReadOnlyDictionary<string, object?> values, string key) =>
+    // Decimal, not long: a duration of 0.4 ms is 400 µs, not 0.
+    private static decimal? Number(IReadOnlyDictionary<string, object?> values, string key) =>
         values.TryGetValue(key, out var v) && v is not null && v is not string
-        && decimal.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var d)
-            ? (long)d
+        && decimal.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out var d)
+            ? d
             : null;
 
     private sealed class Family(string fingerprint)

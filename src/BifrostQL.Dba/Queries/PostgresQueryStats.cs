@@ -24,20 +24,29 @@ public sealed class PostgresQueryStats : IDbaQueryStats
     public const string HiddenText = "<insufficient privilege>";
     public const string HiddenPreview = "(statement text hidden by the server)";
 
+    /// <summary>
+    /// Leads every statement the Performance pane runs against pg_stat_statements, which keeps
+    /// the comment in its text, so the top-queries list leaves the pane's own reads out.
+    /// Other DBA statements may lead with it too.
+    /// </summary>
+    public const string OwnQueryTag = "/* bifrostui-dba */";
+
+    internal const string OwnQueryPattern = OwnQueryTag + "%";
+
     internal const string TopSql = """
-        SELECT s.queryid, s.dbid::bigint, s.userid::bigint, d.datname, s.query, s.calls, s./*TIME*/, s.rows,
+        /* bifrostui-dba */ SELECT s.queryid, s.dbid::bigint, s.userid::bigint, d.datname, s.query, s.calls, s./*TIME*/, s.rows,
                s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written, s.temp_blks_written,
                r.rolname
         FROM pg_stat_statements AS s
         LEFT JOIN pg_database AS d ON d.oid = s.dbid
         LEFT JOIN pg_roles AS r ON r.oid = s.userid
-        WHERE s.queryid IS NOT NULL /*TOPLEVEL*/
+        WHERE s.queryid IS NOT NULL AND s.query NOT LIKE @own_tag /*TOPLEVEL*/
         ORDER BY /*ORDER*/ DESC NULLS LAST, s.queryid
         LIMIT @take
         """;
 
     internal const string DetailSql = """
-        SELECT s.query, d.datname, r.rolname, s.calls, s./*TIME*/, s.rows,
+        /* bifrostui-dba */ SELECT s.query, d.datname, r.rolname, s.calls, s./*TIME*/, s.rows,
                s.shared_blks_hit, s.shared_blks_read, s.shared_blks_dirtied, s.shared_blks_written,
                s.temp_blks_read, s.temp_blks_written
         FROM pg_stat_statements AS s
@@ -47,7 +56,7 @@ public sealed class PostgresQueryStats : IDbaQueryStats
         LIMIT 1
         """;
 
-    internal const string SinceSql = "SELECT stats_reset FROM pg_stat_statements_info";
+    internal const string SinceSql = "/* bifrostui-dba */ SELECT stats_reset FROM pg_stat_statements_info";
 
     private static readonly IReadOnlyDictionary<string, (string Total, bool PerCall)> Orders = new Dictionary<string, (string, bool)>(StringComparer.Ordinal)
     {
@@ -94,6 +103,7 @@ public sealed class PostgresQueryStats : IDbaQueryStats
         await using (var cmd = session.Command(conn, Shape(session, TopSql).Replace(OrderToken, Shape(session, orderSql), StringComparison.Ordinal)))
         {
             DbaSession.Param(cmd, "@take", request.Limit + 1);
+            DbaSession.Param(cmd, "@own_tag", OwnQueryPattern);
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
             {

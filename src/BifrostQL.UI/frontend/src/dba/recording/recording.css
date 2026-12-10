@@ -123,9 +123,7 @@
   color: var(--accent-action-text);
 }
 
-.dba-recording__saved-list,
-.dba-recording__plan-tree,
-.dba-recording__plan-tree ul {
+.dba-recording__saved-list {
   margin: 0;
   padding-left: 18px;
 }

@@ -4,7 +4,6 @@ import { dbaPlan } from '../dba-bridge';
 import { DbaRequestStatus, DbaSectionView } from '../DbaUnavailableCard';
 import type { DbaPlanResult, DbaSection } from '../types';
 import { PlanView } from './PlanView';
-import './plan.css';
 
 /** What to show a plan for: a stored plan, or a statement to explain (estimated or run). */
 export type PlanTarget =

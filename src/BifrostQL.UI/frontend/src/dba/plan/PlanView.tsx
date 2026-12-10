@@ -15,6 +15,7 @@ import {
   rowsOut,
   touchedObjects,
 } from './plan-model';
+import './plan.css';
 
 type PlanTab = 'graph' | 'operators' | 'icicle' | 'raw';
 

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installFlowMeasurement } from '../../erd/flow-test-env';
 import { PaneActiveScope } from '../../PaneDeck';
 import type { DbaCapturedStatement, DbaRecordingPollResponse } from '../types';
 
@@ -32,6 +33,8 @@ const { bridge, store } = vi.hoisted(() => ({
   store: { list: vi.fn(), put: vi.fn(), get: vi.fn(), remove: vi.fn() },
 }));
 vi.mock('../dba-bridge', () => bridge);
+// The plan viewer draws with @xyflow/react, which measures nodes (jsdom has no layout).
+beforeAll(() => { installFlowMeasurement(); });
 
 vi.mock('./recording-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./recording-store')>();
@@ -169,7 +172,8 @@ describe('RecordingView', () => {
     const table = await screen.findByRole('region', { name: 'Statement table' });
     fireEvent.click(await within(table).findByRole('button', { name: /^Plan for statement/ }));
     await waitFor(() => expect(bridge.dbaPlan).toHaveBeenCalledWith({ statement: 'SELECT * FROM orders WHERE total > 5', mode: 'estimated' }, expect.anything()));
-    expect(await screen.findByText(/Clustered Index Scan on dbo\.orders, about 20 rows, 100% of the cost/)).toBeTruthy();
+    // The plan viewer (dba/plan/PlanView): the operator as a graph button naming its object, cost and rows.
+    expect(await screen.findByRole('button', { name: 'Clustered Index Scan, on dbo.orders, 100% of the cost, 20 rows' })).toBeTruthy();
     expect(document.activeElement?.textContent).toBe('Estimated plan');
   });
 });

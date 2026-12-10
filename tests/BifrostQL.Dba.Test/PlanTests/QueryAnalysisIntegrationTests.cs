@@ -168,7 +168,20 @@ public sealed class QueryAnalysisIntegrationTests
         data.Rows.Should().NotBeEmpty();
         data.Rows.Select(r => Convert.ToDouble(r.Values["executions"], CultureInfo.InvariantCulture)).Should().BeInDescendingOrder();
         data.Sources.Select(s => s.Key).Should().Contain([data.Source, "recording"]);
-        data.Columns.Select(c => c.Key).Should().Contain("executions");
+        if (engine == BifrostDbProvider.PostgreSql)
+        {
+            // The pane's own reads lead with the tag, pg_stat_statements keeps it, and the list
+            // leaves them out.
+            Convert.ToInt64(await db.ScalarAsync(
+                "SELECT COUNT(*) FROM pg_stat_statements WHERE query LIKE '/* bifrostui-dba */%'"), CultureInfo.InvariantCulture)
+                .Should().BePositive("pg_stat_statements keeps the pane's leading tag");
+            data.Rows.Should().NotContain(r => r.TextPreview.StartsWith(PostgresQueryStats.OwnQueryTag, StringComparison.Ordinal));
+        }
+
+        // The keys the advisor's workload source reads (TopQueryWorkloadJoinTests pins the reader).
+        data.Columns.Select(c => c.Key).Should().Contain([TopQueryShape.ExecutionsKey, TopQueryShape.DurationMsKey]);
+        if (engine != BifrostDbProvider.MySql)
+            data.Columns.Select(c => c.Key).Should().Contain(TopQueryShape.LogicalReadsKey);
 
         if (engine == BifrostDbProvider.MySql && await DigestTableFullAsync(db))
         {

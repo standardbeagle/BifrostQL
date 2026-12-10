@@ -16,6 +16,14 @@ internal static class TopQueryShape
 {
     public const int PreviewLength = 300;
 
+    // Value keys every engine's top-query row uses for the figures the workload source
+    // (Recording/DbaWorkloadSource) reads back: executions, total duration in milliseconds
+    // (fractional), and total logical reads where the engine counts them (SQL Server, PG;
+    // MySQL reports rows examined instead, so its rows carry no LogicalReadsKey).
+    public const string ExecutionsKey = "executions";
+    public const string DurationMsKey = "durationMs";
+    public const string LogicalReadsKey = "logicalReads";
+
     public static readonly IReadOnlyDictionary<string, string> OrderLabels = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["cpu"] = "CPU time",

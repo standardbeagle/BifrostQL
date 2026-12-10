@@ -6,8 +6,9 @@ import {
 } from '../dba-bridge';
 import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
 import { DdlPreviewDialog } from '../ddl/DdlPreviewDialog';
+import { PlanView } from '../plan/PlanView';
 import type {
-  DbaAggregateDelta, DbaCapturedStatement, DbaDdlPreviewResponse, DbaFlag, DbaPlanNode, DbaPlanResult, DbaRecordingStopResponse,
+  DbaAggregateDelta, DbaCapturedStatement, DbaDdlPreviewResponse, DbaFlag, DbaRecordingStopResponse,
   DbaStopReason, DbaUnavailable,
 } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
@@ -522,32 +523,10 @@ function StatementPlan({ row, onClose }: { row: RecordingRow; onClose: () => voi
       <pre className="dba-ddl-preview__sql"><code>{statement}</code></pre>
       <DbaRequestStatus loading={plan.loading} error={plan.error} onRetry={plan.reload} />
       {plan.data && (plan.data.data
-        ? <PlanSummary result={plan.data.data} />
+        ? <PlanView result={plan.data.data} />
         : plan.data.unavailable && <DbaUnavailableCard reason={plan.data.unavailable} title="Plan" />)}
       <button type="button" className="dba-link-button" onClick={onClose}>Close plan</button>
     </section>
   );
 }
 
-function PlanSummary({ result }: { result: DbaPlanResult }) {
-  return (
-    <>
-      {result.plan.warnings.length > 0 && (
-        <ul className="dba-partial" aria-label="Plan warnings">{result.plan.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
-      )}
-      <ul className="dba-recording__plan-tree" aria-label="Plan operators"><PlanNodeItem node={result.plan.root} /></ul>
-    </>
-  );
-}
-
-function PlanNodeItem({ node }: { node: DbaPlanNode }) {
-  const object = node.object?.table ? ` on ${[node.object.schema, node.object.table].filter(Boolean).join('.')}` : '';
-  const rows = node.estimatedRows !== null ? `, about ${Math.round(node.estimatedRows)} rows` : '';
-  const cost = node.selfCostPct !== null ? `, ${Math.round(node.selfCostPct)}% of the cost` : '';
-  return (
-    <li>
-      {node.operator}{object}{rows}{cost}
-      {node.children.length > 0 && <ul>{node.children.map((c) => <PlanNodeItem key={c.id} node={c} />)}</ul>}
-    </li>
-  );
-}

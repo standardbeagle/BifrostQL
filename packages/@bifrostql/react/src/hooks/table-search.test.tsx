@@ -304,7 +304,9 @@ describe('useBifrostTable search: searchVia', () => {
   it('a refetch that fails after an answer leaves the list standing, with the notice', async () => {
     let failing = false;
     const server = createServer(() =>
-      failing ? Promise.reject(new Error('down')) : { rows: [{ client_id: 7 }] },
+      failing
+        ? Promise.reject(new Error('down'))
+        : { rows: [{ client_id: 7 }] },
     );
     install(server);
     const queryClient = new QueryClient({

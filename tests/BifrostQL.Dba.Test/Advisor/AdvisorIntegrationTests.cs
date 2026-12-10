@@ -122,6 +122,10 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
         await registry.StopAsync(started.RecordingId);
 
         found.Should().NotBeNull($"the recording's statement gives a suggestion keyed on total (notes: {string.Join(" | ", last?.Notes ?? [])})");
+        // One need, one suggestion: on SQL Server the plan's missing-index hint (which leaves out
+        // created_at) confirms the statement's own read instead of adding a key-only twin.
+        last!.Suggestions.Where(s => s.TableName.EndsWith("orders", StringComparison.Ordinal) && s.KeyColumns[0].Column == "total")
+            .Should().ContainSingle("the statement has one read of orders seeking on total");
         found!.IncludeColumns.Should().Contain("created_at");
         if (engine == BifrostDbProvider.MySql)
             found.Rationale.Should().Contain(r => r.StartsWith("The engine ran it with no index", StringComparison.Ordinal),

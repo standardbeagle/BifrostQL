@@ -237,6 +237,7 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
                 continue;
             }
             var executions = Math.Max(1, s.Executions);
+            var firstOfStatement = patterns.Count;
             DbaPlan? plan = null;
             var isRead = accesses.All(a => !a.IsWriteTarget);
             if (plansWork && isRead && plansLeft-- > 0)
@@ -267,12 +268,46 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
                     var range = hint.InequalityColumns.Select(Unquote).Where(c => table.Column(c) is not null).Select(c => table.Column(c)!.Name).ToList();
                     var include = hint.IncludeColumns.Select(Unquote).Where(c => table.Column(c) is not null).Select(c => table.Column(c)!.Name);
                     if (eq.Count + range.Count == 0) continue;
-                    patterns.Add(new AccessPattern(table, eq, range, [], eq.Concat(range).Concat(include).ToHashSet(StringComparer.Ordinal), false,
+                    var hinted = eq.Concat(range).Concat(include).ToHashSet(StringComparer.Ordinal);
+                    // The statement's own read of that table seeks on the same columns: the engine
+                    // confirms that need, so it is one pattern that keeps every column the statement
+                    // reads. A second, engine-only pattern made a second suggestion for the same
+                    // need without the columns the statement selects (SQL Server often leaves them
+                    // out of the hint), and that key-only one could rank first.
+                    var own = OwnRead(patterns, firstOfStatement, table, eq.Concat(range));
+                    if (own >= 0)
+                    {
+                        var p = patterns[own];
+                        patterns[own] = p with
+                        {
+                            Referenced = p.Referenced.Union(hinted, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal),
+                            Basis = "engine",
+                            CostBefore = p.CostBefore ?? plan.Root.EstimatedSubtreeCost,
+                        };
+                        continue;
+                    }
+                    patterns.Add(new AccessPattern(table, eq, range, [], hinted, false,
                         executions, s.Fingerprint, "engine", plan.Root.EstimatedSubtreeCost));
                 }
             }
         }
         return unmatched;
+    }
+
+    /// <summary>
+    /// The index of this statement's read pattern on <paramref name="table"/> whose seek columns
+    /// (equality and range) are exactly <paramref name="seek"/>; -1 when there is none.
+    /// </summary>
+    private static int OwnRead(List<AccessPattern> patterns, int from, AdvisorTable table, IEnumerable<string> seek)
+    {
+        var wanted = seek.ToHashSet(StringComparer.Ordinal);
+        for (var i = from; i < patterns.Count; i++)
+        {
+            var p = patterns[i];
+            if (!p.IsWrite && (ReferenceEquals(p.Table, table) || (Same(p.Table.Name, table.Name) && Same(p.Table.Schema, table.Schema))) && wanted.SetEquals(p.Equality.Concat(p.Range)))
+                return i;
+        }
+        return -1;
     }
 
     private static async Task<(DbaPlan? Plan, bool KeepAsking)> PlanAsync(DbaSession session, string statement, CancellationToken ct)

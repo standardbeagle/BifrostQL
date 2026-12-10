@@ -420,7 +420,7 @@ Validate a configuration file before starting the server with the `bifrost` CLI 
 # Parse JSON shape and every metadata rule without connecting to a database
 bifrost config-validate --config appsettings.json
 
-# Also load the live schema and run ModelConfigValidator
+# Also load the live schema, run ModelConfigValidator and refuse a selector that matches no table or column
 bifrost config-validate --config appsettings.json --connection-string "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
 ```
 

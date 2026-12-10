@@ -141,6 +141,92 @@ public sealed class MetadataBridgeHandlerTests : IAsyncLifetime
         result.GetProperty("problems").GetArrayLength().Should().Be(0);
     }
 
+    // H-52: a selector the runtime matches to nothing was reported valid and saved; the rule then
+    // had no effect, so a misspelled table in a tenant or soft-delete rule left its rows unscoped.
+    [Theory]
+    [InlineData("main.no_such_table { tenant-filter: tenant_id }", "main.no_such_table", "no table")]
+    [InlineData("main.Product.no_such_col { visibility: hidden }", "main.Product.no_such_col", "no column")]
+    [InlineData("nosuchschema.Product { soft-delete: deleted_at }", "nosuchschema.Product", "no table")]
+    [InlineData("main.Prod* | has(tenant_id) { tenant-filter: tenant_id }", "main.Prod* | has(tenant_id)", "no table")]
+    [InlineData("main { visibility: hidden }", "main", "':root'")]
+    [InlineData("main.Product.id.extra { visibility: hidden }", "main.Product.id.extra", "three parts")]
+    public async Task Validate_refuses_a_selector_that_matches_nothing(string rule, string selector, string why)
+    {
+        var result = await Call("metadata-validate", Profile("sales", Expose, rule));
+
+        result.GetProperty("ok").GetBoolean().Should().BeFalse();
+        var problem = result.GetProperty("problems").EnumerateArray().Single();
+        problem.GetProperty("ruleIndex").GetInt32().Should().Be(1);
+        problem.GetProperty("message").GetString().Should()
+            .Contain($"Selector '{selector}' matches nothing").And.Contain(why);
+    }
+
+    [Fact]
+    public async Task Validate_names_only_the_selector_of_a_list_that_matches_nothing()
+    {
+        var result = await Call("metadata-validate",
+            Profile("sales", "main.Product, main.Prodcut { chat-connector: explore }"));
+
+        var message = result.GetProperty("problems").EnumerateArray().Single().GetProperty("message").GetString();
+        message.Should().Contain("'main.Prodcut'").And.NotContain("'main.Product'");
+    }
+
+    [Theory]
+    [InlineData(":root { policy-default: deny }")]
+    [InlineData("* { policy-default: deny }")]
+    [InlineData("main.prod* { chat-connector: explore }")]
+    [InlineData("*.*|has(unit_cost) { chat-connector: explore }")]
+    [InlineData("main.PRODUCT.Unit_Cost { visibility: hidden }")]
+    public async Task Validate_passes_selectors_the_runtime_matches(string rule)
+    {
+        var result = await Call("metadata-validate", Profile("sales", rule));
+
+        result.GetProperty("problems").EnumerateArray().Select(p => p.GetProperty("message").GetString())
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Save_refuses_a_rule_on_a_missing_table()
+    {
+        var act = () => Call("metadata-profile-save", Profile("sales", "main.no_such_table { tenant-filter: tenant_id }"));
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.Message.Should().Contain("main.no_such_table");
+        File.Exists(ProfileActivation.UserProfilePath(_state, _state.Active!)).Should().BeFalse();
+    }
+
+    // Seen in the bug hunt: two profiles could carry one label, and the profile picker lists them
+    // by label, so they could not be told apart there.
+    [Theory]
+    [InlineData("Sales assistant")]
+    [InlineData("  sales ASSISTANT ")]
+    public async Task A_label_another_profile_shows_is_refused(string label)
+    {
+        await Call("metadata-profile-save", Profile("sales", Expose));
+
+        var result = await Call("metadata-validate", new { profile = new { name = "support", label, metadata = new[] { Expose } } });
+
+        var problem = result.GetProperty("problems").EnumerateArray().Single();
+        problem.GetProperty("ruleIndex").ValueKind.Should().Be(JsonValueKind.Null);
+        problem.GetProperty("message").GetString().Should().Contain("already lists a profile as 'Sales assistant' (profile 'sales')");
+        var save = () => Call("metadata-profile-save", new { profile = new { name = "support", label, metadata = new[] { Expose } } });
+        await save.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task A_label_is_checked_against_names_and_the_raw_database_but_not_its_own_saved_copy()
+    {
+        await Call("metadata-profile-save", new { profile = new { name = "sales", metadata = new[] { Expose } } });
+
+        (await Call("metadata-validate", new { profile = new { name = "support", label = "SALES", metadata = new[] { Expose } } }))
+            .GetProperty("ok").GetBoolean().Should().BeFalse("an unlabelled profile is listed by its name");
+        (await Call("metadata-validate", new { profile = new { name = "support", label = "Database (raw)", metadata = new[] { Expose } } }))
+            .GetProperty("ok").GetBoolean().Should().BeFalse();
+        (await Call("metadata-validate", new { profile = new { name = "sales", label = "sales", metadata = new[] { Expose } } }))
+            .GetProperty("ok").GetBoolean().Should().BeTrue("a profile's own saved copy is not another profile");
+        (await Call("metadata-validate", new { profile = new { name = "support", label = "Support desk", metadata = new[] { Expose } } }))
+            .GetProperty("ok").GetBoolean().Should().BeTrue();
+    }
+
     [Theory]
     [InlineData("default")]
     [InlineData(".system")]

@@ -18,8 +18,11 @@ This page lists every key model load accepts, generated from the validator's own
 the description from the key's definition. A key used at a scope not listed for it, or a key not on
 this page at all, fails model load. A deliberate custom key opts out by starting with `x-`. The rule
 parser also accepts the spellings `min-length` and `max-length` for `minlength` and `maxlength`. A
-rule whose selector matches no table or column is not checked, because no object receives its keys.
-`bifrost config-validate --connection-string <connection>` runs the same check without starting a host; without a connection string it only checks that each rule parses.
+rule whose selector matches no table or column is not checked at model load, because no object
+receives its keys; the host drops it without a word. `bifrost config-validate --connection-string
+<connection>` runs the same check without starting a host and also refuses a selector that matches
+nothing (`Selector 'dbo.ordrs' matches nothing`), as the desktop Metadata pane does; without a
+connection string it only checks that each rule parses.
 
 **Applies to:** `model` keys go in the `:root` rule, `table` keys in a `schema.table` rule, and
 `column` keys in a `schema.table.column` rule.

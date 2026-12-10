@@ -91,6 +91,43 @@ public sealed class ConfigValidateCommandTests : IDisposable
         json.GetProperty("modelValidated").GetBoolean().Should().BeTrue();
     }
 
+    // H-52 sibling: a selector that matches no table or column was "valid against the database
+    // schema"; the server then dropped the rule without a word.
+    [Theory]
+    [InlineData("main.ordrs { tenant-filter: title }", "main.ordrs")]
+    [InlineData("main.orders.tenant { visibility: hidden }", "main.orders.tenant")]
+    public async Task WithConnection_ASelectorThatMatchesNothing_IsAnError(string rule, string selector)
+    {
+        var connectionString = await CreateDatabaseAsync();
+
+        var (exit, json) = await RunAsync(connectionString, "main.orders.title { visibility: hidden }", rule);
+
+        exit.Should().Be(1, json.ToString());
+        Messages(json).Should().ContainSingle().Which.Should().Contain($"Selector '{selector}' matches nothing");
+    }
+
+    [Fact]
+    public async Task WithConnection_AProfileSelectorThatMatchesNothing_NamesTheProfile()
+    {
+        var connectionString = await CreateDatabaseAsync();
+        var config = JsonSerializer.Serialize(new
+        {
+            BifrostQL = new
+            {
+                Profiles = new Dictionary<string, object>
+                {
+                    ["partner"] = new { metadata = new[] { "main.order { visibility: hidden }" } },
+                },
+            },
+        });
+
+        var (exit, json) = await RunRawAsync(connectionString, config);
+
+        exit.Should().Be(1, json.ToString());
+        Messages(json).Should().ContainSingle().Which.Should()
+            .StartWith("Profile 'partner': ").And.Contain("Selector 'main.order' matches nothing");
+    }
+
     [Fact]
     public async Task MalformedConfigJson_IsReportedAsJson()
     {

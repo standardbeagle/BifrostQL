@@ -95,6 +95,32 @@ namespace BifrostQL.UI.Web
         /// <summary>The id <c>/api/profiles</c> gives the raw database; no profile may take it.</summary>
         public const string RawDefaultId = "default";
 
+        /// <summary>What the profile picker calls the raw database.</summary>
+        public const string RawDefaultLabel = "Database (raw)";
+
+        /// <summary>What the profile picker shows for a profile: its label, else its name.</summary>
+        public static string PickerLabel(string name, string? label)
+            => string.IsNullOrWhiteSpace(label) ? name : label.Trim();
+
+        /// <summary>
+        /// Why <paramref name="profile"/>'s label cannot be used, or null when it can: the profile
+        /// picker lists profiles by label, so two that show the same text (or one that shows the raw
+        /// database's) cannot be told apart there. Compared case-insensitively against every other
+        /// profile of this database, bundled or the user's; the profile's own saved copy does not count.
+        /// </summary>
+        public static string? LabelProblem(ProfileDef profile, IEnumerable<ProfileDef> others)
+        {
+            var shown = PickerLabel(profile.Name, profile.Label);
+            if (string.Equals(shown, RawDefaultLabel, StringComparison.OrdinalIgnoreCase))
+                return $"'{RawDefaultLabel}' is what the profile picker calls the raw database; choose another label.";
+            var clash = others.FirstOrDefault(other =>
+                !string.Equals(other.Name, profile.Name, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(PickerLabel(other.Name, other.Label), shown, StringComparison.OrdinalIgnoreCase));
+            return clash is null
+                ? null
+                : $"The profile picker already lists a profile as '{PickerLabel(clash.Name, clash.Label)}' (profile '{clash.Name}'); choose another label.";
+        }
+
         /// <summary>
         /// Rebinds the registry from <paramref name="connection"/>'s sources: the bundled profiles of
         /// its <see cref="ActiveConnection.ProfileSchema"/> and the user's file for it. Null, or a

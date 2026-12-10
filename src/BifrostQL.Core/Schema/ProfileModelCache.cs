@@ -182,6 +182,17 @@ namespace BifrostQL.Core.Schema
             return BuildModel(profile);
         }
 
+        /// <summary>
+        /// The selectors of <paramref name="rules"/> that match no table or column of this cache's
+        /// database read, by the runtime's own matching (<see cref="MetadataLoader.UnmatchedSelectors"/>).
+        /// Throws what <see cref="MetadataLoader"/> throws for a rule it cannot parse.
+        /// </summary>
+        public IReadOnlyList<string> UnmatchedSelectors(IReadOnlyCollection<string> rules)
+        {
+            ArgumentNullException.ThrowIfNull(rules);
+            return new MetadataLoader(rules).UnmatchedSelectors(_read.Tables);
+        }
+
         private (IDbModel Model, ISchema Schema) Build(BifrostProfile profile)
         {
             OnBuilding?.Invoke(profile.Name);

@@ -81,6 +81,9 @@ public sealed class ConfigValidateCommand : ICommand
                 {
                     var loader = new DbModelLoader(connFactory, new MetadataLoader(rules));
                     var read = await loader.ReadAsync();
+                    issues.AddRange(UnmatchedSelectors(rules, read, null));
+                    foreach (var profile in profiles)
+                        issues.AddRange(UnmatchedSelectors(profile.Metadata ?? Array.Empty<string>(), read, profile.Name));
                     var baseModel = loader.BuildModel(read, new MetadataLoader(rules), null);
                     issues.AddRange(ValidateProfiles(loader, read, rules, baseModel, profiles));
                     modelValidated = true;
@@ -199,6 +202,21 @@ public sealed class ConfigValidateCommand : ICommand
             }
         }
         return issues;
+    }
+
+    // A selector the runtime matches to nothing drops its rule without a word, so a misspelled
+    // table in a tenant or soft-delete rule would leave its rows unscoped. The runtime's own
+    // matching (MetadataLoader.UnmatchedSelectors) decides, one rule at a time.
+    private static IEnumerable<ConfigIssue> UnmatchedSelectors(IReadOnlyCollection<string> rules, SchemaData read, string? profileName)
+    {
+        foreach (var rule in rules)
+        {
+            foreach (var selector in new MetadataLoader(new[] { rule }).UnmatchedSelectors(read.Tables))
+            {
+                var message = MetadataLoader.UnmatchedSelectorMessage(selector);
+                yield return new ConfigIssue(rule, profileName is null ? message : $"Profile '{profileName}': {message}");
+            }
+        }
     }
 
     // Parses each rule on its own through the runtime parser, so every malformed rule is

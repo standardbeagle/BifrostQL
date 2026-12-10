@@ -30,7 +30,9 @@ const errorText = (reason: unknown) => (reason instanceof Error ? reason.message
 
 const newDraft = (from?: ProfileDefinition, name = ''): Draft => ({
   name,
-  label: from?.label ?? '',
+  // A copy keeps the original's rules but not its label: the profile picker lists profiles by
+  // label, and the server refuses a second profile that shows the same one.
+  label: from ? `${from.label || from.name} (copy)` : '',
   form: rulesToForm(from?.metadata ?? []),
   saved: null,
 });

@@ -460,7 +460,22 @@ The sink sends `POST https://api.postmarkapp.com/email/withTemplate` with this b
 | `TemplateModel` | payload `TemplateModel`; when absent, the whole payload minus the fields in this table |
 | `Cc`, `Bcc`, `ReplyTo`, `Tag` | the payload fields of the same name, when present |
 | `MessageStream` | payload `MessageStream`, else `Cdc:Postmark:MessageStream`, else omitted |
+| `Attachments` | payload `Attachments`, when present: an array of `{Name, Content, ContentType, ContentID?}`, `Content` base64, forwarded unchanged |
 | `Metadata` | `{"bifrost-event-id": "<outbox id>"}`, so a redelivered email can be matched to its row |
+
+An attachment rides in the payload, so SQL can attach a document it built. Postgres encodes bytes
+with `encode(..., 'base64')`; strip the line breaks it inserts every 76 characters:
+
+```sql
+INSERT INTO __outbox (aggregate, op, payload)
+VALUES ('email.einvoice', 'insert', jsonb_build_object(
+  'To', 'billing@client.example',
+  'TemplateModel', jsonb_build_object('number', 'INV-0042'),
+  'Attachments', jsonb_build_array(jsonb_build_object(
+    'Name', 'INV-0042.xml',
+    'Content', translate(encode(convert_to(invoice_xml, 'UTF8'), 'base64'), E'\n', ''),
+    'ContentType', 'application/xml'))));
+```
 
 Payload field names match case-insensitively (`to` works as well as `To`). An aggregate such as
 `email.invitation` names no table, so the row is an application event: its CloudEvents `subject`
@@ -474,6 +489,7 @@ How each response is handled:
 | 2xx | Delivered; the row is stamped `dispatched_at`. |
 | 422 with `ErrorCode` 300 (invalid request, such as a bad `To`), 402, 403, 406 (inactive recipient), 1101 (template not found), 1109, 1122 or 1123 | Dead-lettered at once: no retry can send this message. |
 | A payload with no `To`, a non-text `To`, `Cc`, `Bcc` or `ReplyTo`, or an aggregate with nothing after the prefix | Dead-lettered at once, without calling Postmark. |
+| `Attachments` that is not an array of objects with a text `Name`, `Content` and `ContentType`, a `Content` that is not padded base64, or attachments over 10 MB (decoded) in total | Dead-lettered at once, without calling Postmark. |
 | 401, any other 422 code (unconfirmed sender, pending account, unknown stream), 429, 5xx, a timeout (30 seconds) or a network fault | Transient: the dispatcher backs off and retries, and dead-letters after 5 attempts. |
 
 After you fix the cause (create the template, confirm the sender), replay a dead-lettered row as

@@ -166,6 +166,7 @@ The editor shell switches between several panes, each driven by the live schema:
 - **Form builder** — an Access-style pane for laying out single-record data-entry forms: pick a table, choose control types per column, set labels, required/read-only flags, a 1–4 column grid layout, and see a live preview.
 - **Many-to-many picker** — attach and detach junction-table links directly, with optional payload-column editing on the join row.
 - **Raw SQL console** — arbitrary SQL (including DML/DDL) over the same in-process execution path the builder uses.
+- **Assistant** — ask the LLM assistant about the database and get live tables, charts, pivots and dashboards back. See [The Assistant pane](#the-assistant-pane).
 
 ### Logins with limited grants
 
@@ -407,6 +408,29 @@ bifrostui "Data Source=larkspur.db"
 **Profile.** The chat runs under the [profile](/BifrostQL/guides/profiles/) selected in the header's profile picker. The app sends it as `?profile=<name>` on `/_chat` and `/api/health`, the same way it selects the GraphQL schema. The app pins the chat to that profile (`BifrostChatOptions.Profile`), so the model's tools see only what the profile exposes. A profile that needs a role (`requireRole`) answers `403`, because the desktop identity holds no roles. A profile name that isn't registered answers `404`. With no profile selected, the chat sees the raw database.
 
 **`--expose`.** The chat is never served beyond loopback. Starting `bifrostui --expose` while `ANTHROPIC_API_KEY` is set exits with code `2` and says why. Unset the key or drop `--expose`.
+
+### The Assistant pane
+
+The **Assistant** pane is the chat's user interface. It asks `/api/health` about the profile selected in the header, and shows one of these states:
+
+- **The assistant needs an API key**: `ANTHROPIC_API_KEY` is not set. Start `bifrostui` with it set.
+- **&lt;profile&gt; has no chat tables**: the profile has no chat table pair. The pane also says that the assistant reads only tables marked `chat-connector: explore`. Add them to a profile in the [Metadata pane](#metadata-pane), or choose a profile that has them. **Check again** asks the server again; so does returning to the pane.
+- **Ask about &lt;database&gt;**: the chat is ready. Type a question and press Enter (Shift+Enter starts a new line), or pick a suggestion.
+
+An answer streams into the conversation. Each tool the assistant runs shows as a chip with its tool name, and each view it shows (`show_grid`, `show_chart`, `show_pivot`, `build_dashboard`) becomes a card:
+
+| Card | What it does |
+|---|---|
+| Table | One page of rows at a time, sortable. **Open in Data** opens the same filter in the Data grid. |
+| Chart | The Charts pane's chart. **Data** shows its numbers as a table. Click a bar or slice (or **Show rows** in the table) and the rows behind it open in a grid under the chart, filtered on that category. **Open in Charts** opens it there to edit and save. A top-N chart with more groups says so; a chart with more than 100 groups asks for a narrower question instead of drawing. |
+| Pivot | The Pivot pane's matrix. Click a cell to open its rows under it. |
+| Dashboard | The tiles, filter bar and cross-filtering of the Dashboards pane, read-only: a click on a bar filters the other tiles. **Save to Dashboards** saves it as a dashboard. |
+
+Every card ends with **Live from &lt;database&gt;, as &lt;profile&gt;**. The card reads its rows itself through `/graphql`, under the selected profile (the `X-BifrostQL-Profile` header), every time it is shown. Nothing the model typed is shown as data. The card checks the view's spec first: a name that is not a GraphQL name, or a filter typed for another table, shows **This view could not be shown.** and queries nothing.
+
+When the assistant proposes `pin_to_dashboard`, a card asks **Pin "&lt;view&gt;" to "&lt;dashboard&gt;"?**. Nothing is saved until you click **Pin**. The pin is saved as an ordinary dashboard of the Dashboards pane: the view's tiles are added below the tiles of the dashboard of that name, or a new dashboard is made. A pivot can't be pinned, because dashboards have no pivot tile. A write the assistant plans (a `plan_<table>` tool) waits for **Approve** or **Deny** in the same way.
+
+**New conversation** starts over. Switching the profile starts a new conversation under that profile.
 
 ## Light and dark themes
 

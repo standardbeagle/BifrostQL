@@ -34,6 +34,18 @@ describe('fetchHealth', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('asks for a profile by name, and never shares a request across profiles', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ chat: 'no-tables' })),
+      new Response(JSON.stringify({ chat: 'ready' })),
+    );
+
+    const [raw, sales] = await Promise.all([fetchHealth(), fetchHealth('sales & co')]);
+
+    expect(fetchMock.mock.calls.map((call) => (call as unknown[])[0])).toEqual(['/api/health', '/api/health?profile=sales%20%26%20co']);
+    expect([raw.chat, sales.chat]).toEqual(['no-tables', 'ready']);
+  });
+
   it('rejects every sharer on a non-2xx answer, then tries again', async () => {
     const fetchMock = stubFetch(new Response('down', { status: 503 }), new Response('{}'));
 

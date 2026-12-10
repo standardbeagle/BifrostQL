@@ -310,7 +310,7 @@ Namespace `BifrostQL.Server`. Configuration for `SpaHostingExtensions.UseBifrost
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `AssetDirectory` | `string?` | — | Directory containing the built SPA assets (the folder holding `index.html`). When null or empty, the host's default web root (`wwwroot`) is used. |
-| `ExcludedPathPrefixes` | `IReadOnlyCollection<string>` | `/graphql, /api, /health` | Path prefixes that bypass the SPA `index.html` fallback so that GraphQL, the GraphQL playground, health checks, and API routes are not shadowed. Defaults to `/graphql`, `/api`, and `/health`. |
+| `ExcludedPathPrefixes` | `IReadOnlyCollection<string>` | `/graphql, /api, /health, /hooks` | Path prefixes that bypass the SPA `index.html` fallback so that GraphQL, the GraphQL playground, health checks, and API routes are not shadowed. Defaults to `/graphql`, `/api`, `/health`, and `/hooks` (inbound hooks). |
 
 ### `FeedEndpointOptions`
 

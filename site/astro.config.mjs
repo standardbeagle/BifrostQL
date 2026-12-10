@@ -117,6 +117,7 @@ export default defineConfig({
 						{ label: 'Approval Workflows', slug: 'guides/approval-workflows' },
 						{ label: 'Deferred Effects', slug: 'guides/deferred-effects' },
 						{ label: 'Emitting Change Events (CDC)', slug: 'guides/cdc-events' },
+						{ label: 'Inbound Hooks', slug: 'guides/inbound-hooks' },
 						{ label: 'Recording Change History', slug: 'guides/change-history' },
 						{ label: 'Rotating Field-Encryption Keys', slug: 'guides/field-encryption' },
 						{ label: 'Data Retention & Right-to-Erasure', slug: 'guides/retention' },

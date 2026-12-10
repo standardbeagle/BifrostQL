@@ -60,6 +60,9 @@ namespace BifrostQL.Server
             // still sign out, and is never sent to the provider's login first.
             if (useAuth)
                 BifrostQL.Server.Auth.OidcSignOutEndpoint.MapIfConfigured(app);
+            // Inbound hooks (a root `Hooks` section) sit ahead of the login gate too: each route
+            // declares its own authentication, and a provider or a link holder has no session.
+            BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, useAuth);
             app.IfFluent(useAuth && gateAllRoutes, a => a.UseUiAuth());
             // BifrostRoutes: the playground keeps the interactive login redirect, matched on its
             // exact path (it defaults to "/", which a prefix match would turn into every route).

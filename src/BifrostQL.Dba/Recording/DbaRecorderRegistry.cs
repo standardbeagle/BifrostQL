@@ -51,6 +51,8 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
 {
     public const string AlreadyRunningMessage = "A recording is already running on this connection. Stop it first.";
     public const string UnknownRecordingMessage = "This recording no longer exists. Start a new one.";
+    /// <summary>The start of the refusal of a recording that could capture nothing.</summary>
+    public const string NothingToRecordMessage = "This recording would capture nothing:";
     public const int MaxWarnings = 20;
 
     private readonly DbaRecorderRegistryOptions _options;
@@ -91,6 +93,11 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
     /// </summary>
     public async Task<DbaRecordingStartResponse> StartAsync(DbaSession session, DbaRecordingStartRequest request, CancellationToken ct)
     {
+        // Without bifrostui's own statements, only server capture can fill it. Refuse a recording
+        // that would sit empty and later read as "no workload".
+        if (!request.IncludeOwn && NoServerCapture(session, request) is { } nothing)
+            throw new ArgumentException($"{NothingToRecordMessage} {nothing} Turn on bifrostui's own statements.");
+
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
         var recording = new Recording(this, id, session.ConnectionKey, _clock.GetUtcNow(), request,
             session.Engine, DbaSessionDatabase.Of(session));
@@ -133,6 +140,18 @@ public sealed class DbaRecorderRegistry : IDbaWorkloadSink, IAsyncDisposable
             }
         }
         return new DbaRecordingStartResponse(id, serverCapture, Iso(recording.StartedAt));
+    }
+
+    /// <summary>Why server capture cannot fill this recording, or null when it can.</summary>
+    private static string? NoServerCapture(DbaSession session, DbaRecordingStartRequest request)
+    {
+        if (!request.IncludeServer)
+            return "server capture is off.";
+        var probed = session.Capabilities.ServerCapture;
+        if (probed.Status == DbaStatus.Unavailable)
+            return probed.Unavailable?.Sentence ?? "server capture is unavailable.";
+        var available = session.Provider.Recorders.Availability(session);
+        return available.Status == DbaStatus.Unavailable ? available.Unavailable?.Sentence ?? "server capture is unavailable." : null;
     }
 
     /// <summary>The events after <paramref name="afterSeq"/> (at most <paramref name="max"/>); renews the lease.</summary>

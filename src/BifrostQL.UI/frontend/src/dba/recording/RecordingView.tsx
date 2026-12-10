@@ -176,6 +176,16 @@ export function RecordingView() {
   const engine = caps.data?.engine ?? null;
   const capture = active?.serverCapture ?? caps.data?.recording.serverCapture ?? null;
   const running = active !== null && captured.running;
+  // Without bifrostui's own statements only server capture fills a recording; where the engine
+  // has none (SQLite) or it is unticked, the recording would stay empty. The host refuses it too.
+  const serverCapture = caps.data?.recording.serverCapture ?? null;
+  const nothingToRecord = includeOwn
+    ? null
+    : !includeServer
+      ? 'Server capture is off.'
+      : serverCapture?.status === 'unavailable'
+        ? serverCapture.unavailable?.sentence ?? 'Server capture is unavailable.'
+        : null;
 
   return (
     <div className="dba-view dba-recording">
@@ -199,7 +209,7 @@ export function RecordingView() {
       <form
         className="dba-recording__form"
         aria-labelledby={`${ids.form}-title`}
-        onSubmit={(e) => { e.preventDefault(); if (!running && !busy) void start(); }}
+        onSubmit={(e) => { e.preventDefault(); if (!running && !busy && nothingToRecord === null) void start(); }}
       >
         <h4 id={`${ids.form}-title`} className="dba-recording__heading">New recording</h4>
         <div className="dba-recording__fields">
@@ -234,7 +244,12 @@ export function RecordingView() {
         <div className="dba-recording__actions">
           {running
             ? <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={() => void stop()} disabled={busy}>Stop recording</button>
-            : <button type="submit" className="bifrost-btn bifrost-btn--primary" disabled={busy}>Start recording</button>}
+            : (
+              <button type="submit" className="bifrost-btn bifrost-btn--primary" disabled={busy || nothingToRecord !== null}
+                aria-describedby={nothingToRecord !== null ? `${ids.form}-nothing` : undefined}>
+                Start recording
+              </button>
+            )}
           {engine === 'mysql' && !running && (
             <button type="button" className="dba-link-button" onClick={() => void askHistoryLong('mysql-history-long-on')}>
               Enable full history…
@@ -248,6 +263,11 @@ export function RecordingView() {
                 : ''}
           </span>
         </div>
+        {nothingToRecord !== null && !running && (
+          <p id={`${ids.form}-nothing`} role="note" className="dba-request-error">
+            Nothing would be recorded: {nothingToRecord} Tick bifrostui&apos;s own statements to record what bifrostui runs.
+          </p>
+        )}
         {polling.error && <p className="dba-request-error">Reading the recording failed: {polling.error}. Retrying.</p>}
         {actionError && <p className="dba-request-error" role="alert">{actionError}</p>}
       </form>

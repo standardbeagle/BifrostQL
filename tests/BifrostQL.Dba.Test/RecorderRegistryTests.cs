@@ -19,18 +19,18 @@ public sealed class RecorderRegistryTests
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.Parse("2026-12-09T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
     private readonly object _connection = new();
 
-    private static DbaRecordingStartRequest Request(bool includeServer = false, int minDurationMs = 0) =>
-        new(minDurationMs, false, includeServer, true, 250);
+    private static DbaRecordingStartRequest Request(bool includeServer = false, int minDurationMs = 0, bool includeOwn = true) =>
+        new(minDurationMs, false, includeServer, includeOwn, 250);
 
     private DbaRecorderRegistry Registry(DbaRecorderRegistryOptions? options = null) =>
         new(options ?? new DbaRecorderRegistryOptions { TickInterval = TimeSpan.FromHours(1) }, _clock);
 
     /// <summary>A session whose provider's recorder factory is <paramref name="recorders"/>.</summary>
-    private DbaSession Session(DbaRecorderRegistry registry, IDbaRecorderFactory? recorders = null, object? key = null)
+    private DbaSession Session(DbaRecorderRegistry registry, IDbaRecorderFactory? recorders = null, object? key = null, DbaCapabilities? capabilities = null)
     {
         var sqlite = DbaProviders.For(BifrostDbProvider.Sqlite);
         var provider = recorders is null ? sqlite : sqlite with { Recorders = recorders };
-        var caps = DbaCapabilities.Unprobed(BifrostDbProvider.Sqlite) with { ServerCapture = DbaFlag.Ok() };
+        var caps = capabilities ?? DbaCapabilities.Unprobed(BifrostDbProvider.Sqlite) with { ServerCapture = DbaFlag.Ok() };
         return new DbaSession(provider, "Data Source=:memory:", caps, key ?? _connection, 30,
             new DbaSessionServices(new Plans.DbaPlanSource(), new DbaWorkloadSource(registry)), null);
     }
@@ -64,6 +64,44 @@ public sealed class RecorderRegistryTests
         await registry.StartAsync(Session(registry), Request(), CancellationToken.None);
         var second = () => registry.StartAsync(Session(registry), Request(), CancellationToken.None);
         await second.Should().ThrowAsync<ArgumentException>().WithMessage(DbaRecorderRegistry.AlreadyRunningMessage);
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_recording_without_own_statements_is_refused_with_the_reason()
+    {
+        await using var registry = Registry();
+        // The real SQLite probe: it reports that server capture does not apply.
+        var probed = await new BifrostQL.Dba.Probe.SqliteProbe().ProbeAsync(Session(registry), CancellationToken.None);
+        probed.ServerCapture.Status.Should().Be(DbaStatus.Unavailable);
+        var sqlite = Session(registry, capabilities: probed);
+
+        var empty = () => registry.StartAsync(sqlite, Request(includeServer: true, includeOwn: false), CancellationToken.None);
+        (await empty.Should().ThrowAsync<ArgumentException>())
+            .Which.Message.Should().Be($"{DbaRecorderRegistry.NothingToRecordMessage} {probed.ServerCapture.Unavailable!.Sentence} Turn on bifrostui's own statements.");
+        registry.IsRecording.Should().BeFalse("nothing was registered");
+
+        // Control: the same session with own statements on starts, and records the console.
+        var started = await registry.StartAsync(sqlite, Request(includeServer: true, includeOwn: true), CancellationToken.None);
+        registry.Report(Console("SELECT 1"));
+        registry.Poll(started.RecordingId, 0, 10).Events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task With_neither_source_a_recording_is_refused_on_any_engine()
+    {
+        await using var registry = Registry();
+        var recorder = new FakeRecorder();
+        var session = Session(registry, new FakeFactory(recorder));
+
+        var empty = () => registry.StartAsync(session, Request(includeServer: false, includeOwn: false), CancellationToken.None);
+        (await empty.Should().ThrowAsync<ArgumentException>())
+            .Which.Message.Should().StartWith(DbaRecorderRegistry.NothingToRecordMessage).And.Contain("server capture is off");
+
+        // Control: server capture alone is enough where the engine has it.
+        var started = await registry.StartAsync(session, Request(includeServer: true, includeOwn: false), CancellationToken.None);
+        registry.Poll(started.RecordingId, 0, 10).State.Should().Be(DbaRecordingState.Running);
+        registry.Report(Console("SELECT 1"));
+        registry.Poll(started.RecordingId, 0, 10).Events.Should().BeEmpty("own statements were not asked for");
     }
 
     [Fact]

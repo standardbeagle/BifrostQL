@@ -176,4 +176,39 @@ describe('RecordingView', () => {
     expect(await screen.findByRole('button', { name: 'Clustered Index Scan, on dbo.orders, 100% of the cost, 20 rows' })).toBeTruthy();
     expect(document.activeElement?.textContent).toBe('Estimated plan');
   });
+
+  it('on SQLite will not start a recording without its own statements, and says why', async () => {
+    const sentence = "SQLite runs inside bifrostui, so only bifrostui's own statements are recorded.";
+    bridge.dbaCapabilities.mockResolvedValue({
+      ...caps('sqlite'),
+      recording: { serverCapture: { status: 'unavailable', data: null, unavailable: { code: 'notApplicable', sentence, remedy: null, feature: 'recording' }, partial: [] }, mysqlHistoryLongLeftOn: null },
+    });
+    render(<RecordingView />);
+    const start = await screen.findByRole('button', { name: 'Start recording' });
+    await screen.findByText(sentence);
+    expect(start).toHaveProperty('disabled', false);
+    expect(screen.queryByText(/Nothing would be recorded/)).toBeNull();
+
+    fireEvent.click(screen.getByLabelText(/bifrostui's own statements/));
+    expect(start).toHaveProperty('disabled', true);
+    const why = screen.getByText(/Nothing would be recorded/);
+    expect(why.textContent).toContain(sentence);
+    expect(start.getAttribute('aria-describedby')).toBe(why.id);
+    fireEvent.submit(start.closest('form')!);
+    expect(bridge.dbaRecordingStart).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText(/bifrostui's own statements/));
+    expect(start).toHaveProperty('disabled', false);
+    expect(screen.queryByText(/Nothing would be recorded/)).toBeNull();
+  });
+
+  it('with server capture available, unticking own statements alone still records; unticking both does not', async () => {
+    render(<RecordingView />);
+    const start = await screen.findByRole('button', { name: 'Start recording' });
+    fireEvent.click(screen.getByLabelText(/bifrostui's own statements/));
+    expect(start).toHaveProperty('disabled', false);
+    fireEvent.click(screen.getByLabelText(/Statements from other applications/));
+    expect(start).toHaveProperty('disabled', true);
+    expect(screen.getByText(/Nothing would be recorded: Server capture is off\./)).toBeTruthy();
+  });
 });

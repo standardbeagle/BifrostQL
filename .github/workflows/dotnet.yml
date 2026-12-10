@@ -44,19 +44,6 @@ jobs:
           --health-retries 20
           --health-start-period 30s
 
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: bifrost_ci_test
-          POSTGRES_DB: bifrost_ci
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
       mysql:
         # The default max_connections of 151 was exhausted by the parallel
         # xunit fixtures (each test class opens its own DB), so bump to 500
@@ -76,6 +63,23 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - name: Start Postgres (pg_stat_statements preloaded, loopback only)
+        # Not a service container: services take no server args, and
+        # shared_preload_libraries only takes effect at server start, so the DBA
+        # top-queries path (pg_stat_statements) could not run in CI. The flags
+        # match docker-compose.test.yml; the port binds to 127.0.0.1 only.
+        run: |
+          docker run -d --name bifrost-pg -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_PASSWORD=bifrost_ci_test -e POSTGRES_DB=bifrost_ci \
+            postgres:16 \
+            -c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+            -c shared_preload_libraries=pg_stat_statements -c compute_query_id=on -c track_io_timing=on
+          for i in $(seq 1 60); do
+            docker exec bifrost-pg pg_isready -U postgres -h 127.0.0.1 && exit 0
+            sleep 1
+          done
+          docker logs bifrost-pg
+          exit 1
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
@@ -154,13 +158,6 @@ jobs:
         # docker-compose.test.yml's durability flags (skip-log-bin and
         # innodb-doublewrite=0 need a restart): commits stop waiting for the disk.
         run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1; SET GLOBAL innodb_flush_log_at_trx_commit=0; SET GLOBAL sync_binlog=0;"
-      - name: Configure Postgres (test durability)
-        # docker-compose.test.yml's -c flags, applied at runtime (service containers
-        # take no server args): all three reload without a restart. Throwaway test
-        # databases lose nothing if the container dies.
-        run: |
-          pg=$(docker ps -q --filter ancestor=postgres:16)
-          docker exec "$pg" psql -U postgres -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
 
       - name: Test Integration (Sqlite + SqlServer + Postgres + MySQL)
         # Sqlite tests use in-memory shared cache and always run. The other
@@ -172,6 +169,14 @@ jobs:
           BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
           BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred;AllowLoadLocalInfile=true"
         run: dotnet test tests/BifrostQL.Integration.Test/BifrostQL.Integration.Test.csproj --no-build --verbosity normal --configuration Release
+      - name: Test Dba (Performance pane, all engines)
+        # Includes the Postgres top-queries facts, which need the preloaded
+        # pg_stat_statements started above.
+        env:
+          BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"
+          BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
+          BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred;AllowLoadLocalInfile=true"
+        run: dotnet test tests/BifrostQL.Dba.Test/BifrostQL.Dba.Test.csproj --no-build --verbosity normal --configuration Release
 
   # Release tier: the pre-release gate. Runs only on version tags and
   # releases, restores the full net9/net10/net11 target matrix
@@ -199,19 +204,6 @@ jobs:
           --health-retries 20
           --health-start-period 30s
 
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: bifrost_ci_test
-          POSTGRES_DB: bifrost_ci
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
       mysql:
         image: mysql:8.4
         env:
@@ -228,6 +220,23 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - name: Start Postgres (pg_stat_statements preloaded, loopback only)
+        # Not a service container: services take no server args, and
+        # shared_preload_libraries only takes effect at server start, so the DBA
+        # top-queries path (pg_stat_statements) could not run in CI. The flags
+        # match docker-compose.test.yml; the port binds to 127.0.0.1 only.
+        run: |
+          docker run -d --name bifrost-pg -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_PASSWORD=bifrost_ci_test -e POSTGRES_DB=bifrost_ci \
+            postgres:16 \
+            -c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+            -c shared_preload_libraries=pg_stat_statements -c compute_query_id=on -c track_io_timing=on
+          for i in $(seq 1 60); do
+            docker exec bifrost-pg pg_isready -U postgres -h 127.0.0.1 && exit 0
+            sleep 1
+          done
+          docker logs bifrost-pg
+          exit 1
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
@@ -269,17 +278,6 @@ jobs:
         run: dotnet build --no-restore --configuration Release -p:ReleaseTests=true
       - name: Configure MySQL (max_connections, local_infile, durability)
         run: mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot -pbifrost_ci_test -e "SET GLOBAL max_connections=500; SET GLOBAL local_infile=1; SET GLOBAL innodb_flush_log_at_trx_commit=0; SET GLOBAL sync_binlog=0;"
-      - name: Configure Postgres (max_connections, durability)
-        # The net9/net10/net11 test hosts run in parallel and exhaust Postgres's
-        # default 100 connections ("sorry, too many clients already"). Service
-        # containers take no server args and max_connections needs a restart, so
-        # set it with ALTER SYSTEM and restart the container. fsync, synchronous_commit
-        # and full_page_writes mirror docker-compose.test.yml's test durability flags.
-        run: |
-          pg=$(docker ps -q --filter ancestor=postgres:16)
-          docker exec "$pg" psql -U postgres -c "ALTER SYSTEM SET max_connections = 500" -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET synchronous_commit = off" -c "ALTER SYSTEM SET full_page_writes = off"
-          docker restart "$pg"
-          until docker exec "$pg" pg_isready -U postgres; do sleep 1; done
       - name: Test (full matrix, all engines, including Fuzz)
         env:
           BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"

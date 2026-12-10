@@ -54,11 +54,18 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" Condition="'$(TargetFramework)'=='net10.0'" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" Condition="'$(TargetFramework)'=='net11.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" Condition="'$(TargetFramework)'=='net10.0'" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.0" Condition="'$(TargetFramework)'=='net11.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
+    <!-- Explicit transitive pin, every TFM.
+         JwtBearer/OpenIdConnect pull Microsoft.IdentityModel.Tokens, which floors
+         Microsoft.Bcl.Cryptography at 10.0.2, covered by GHSA-jhxf-6qff-p2jg
+         ([10.0.0, 10.0.15] and 11.0.0). Even JwtBearer 10.0.16/11.0.1 and
+         IdentityModel.Tokens 8.25.0 keep that floor, so no direct bump clears it.
+         Drop this once IdentityModel floors Microsoft.Bcl.Cryptography at >= 10.0.16. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- ASP.NET Core GraphQL server transports + GraphiQL UI. Previously pulled
          in transitively via Core; now referenced directly since Core narrowed to
          the GraphQL engine only. -->
@@ -71,9 +78,9 @@
          Grpc.Reflection message types the identity-filtered reflection service reuses. -->
     <PackageReference Include="Grpc.AspNetCore" Version="2.85.0" />
     <PackageReference Include="Grpc.AspNetCore.Server.Reflection" Version="2.85.0" />
-    <PackageReference Include="System.IO.Hashing" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.15" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

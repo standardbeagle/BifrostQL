@@ -326,7 +326,10 @@ active light or dark theme:
   colour; the legend, tooltip and data table still name each one.
 - **Sequential** (`--chart-seq-1` to `--chart-seq-5`, low to high) and
   **diverging** (`--chart-div-neg-3` to `--chart-div-pos-3` around
-  `--chart-div-mid`) scales for colouring by magnitude.
+  `--chart-div-mid`) scales for colouring by magnitude. The diverging scale is
+  red below the midpoint and blue above it, and a waterfall's rises and falls
+  use the same two sides, so a gain reads blue and a loss red on every chart
+  and pivot.
 
 `--ui-border` draws cartesian grid lines and `--text-secondary` the axes and
 sankey labels.

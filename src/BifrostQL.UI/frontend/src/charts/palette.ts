@@ -20,6 +20,13 @@ export const DIVERGING_COLORS: readonly string[] = [
   "var(--chart-div-mid)",
   "var(--chart-div-pos-1)", "var(--chart-div-pos-2)", "var(--chart-div-pos-3)",
 ];
+/**
+ * A gain and a loss as single marks (a waterfall's rise and fall): the middle
+ * step of the arm divergingColor gives a value of the same sign, so "up" is
+ * one colour on every chart and pivot of a dashboard.
+ */
+export const GAIN_COLOR = DIVERGING_COLORS[5];
+export const LOSS_COLOR = DIVERGING_COLORS[1];
 
 /**
  * The colour of the series (or pie slice) at `index`, in the fixed order.

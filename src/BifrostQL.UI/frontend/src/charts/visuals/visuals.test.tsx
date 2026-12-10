@@ -10,17 +10,18 @@ import { gaugeScale } from "./GaugeChart";
 import { squarify } from "./TreemapChart";
 import { waterfallSteps } from "./WaterfallChart";
 import { scatterPoints } from "./ScatterChart";
+import { cellColors } from "../../pivot/matrix-format";
 
 // Recharts draws nothing in jsdom; the mock surfaces what each series is given.
 vi.mock("recharts", async () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   const Chart = (kind: string) => ({ children, stackOffset }: { children?: ReactNode; stackOffset?: string }) => <div data-chart={kind} data-stack-offset={stackOffset}>{children}</div>;
-  const Series = (kind: string) => ({ name, stackId, yAxisId, dataKey, fill, stroke }: { name?: string; stackId?: string; yAxisId?: string; dataKey?: string; fill?: string; stroke?: string }) =>
-    <span data-testid="series" data-kind={kind} data-stack={stackId ?? ""} data-axis={yAxisId} data-key={dataKey} data-color={fill ?? stroke}>{name}</span>;
+  const Series = (kind: string) => ({ name, stackId, yAxisId, dataKey, fill, stroke, children }: { name?: string; stackId?: string; yAxisId?: string; dataKey?: string; fill?: string; stroke?: string; children?: ReactNode }) =>
+    <><span data-testid="series" data-kind={kind} data-stack={stackId ?? ""} data-axis={yAxisId} data-key={dataKey} data-color={fill ?? stroke}>{name}</span>{children}</>;
   const Axis = ({ yAxisId, orientation }: { yAxisId?: string; orientation?: string }) => <i data-testid="axis" data-axis={yAxisId} data-orientation={orientation ?? ""} />;
   return {
     Area: Series("area"), AreaChart: Chart("area"), Bar: Series("bar"), BarChart: Chart("bar"), ComposedChart: Chart("composed"), Line: Series("line"), LineChart: Chart("line"),
-    CartesianGrid: Box, Cell: Box, Legend: Box, Tooltip: Box, XAxis: Box, YAxis: Axis, ZAxis: Box, ReferenceLine: Box, ResponsiveContainer: Box, Scatter: Series("scatter"), ScatterChart: Chart("scatter"),
+    CartesianGrid: Box, Cell: ({ fill }: { fill?: string }) => <b data-testid="cell" data-color={fill} />, Legend: Box, Tooltip: Box, XAxis: Box, YAxis: Axis, ZAxis: Box, ReferenceLine: Box, ResponsiveContainer: Box, Scatter: Series("scatter"), ScatterChart: Chart("scatter"),
     Pie: Box, PieChart: Box, Sankey: Box,
   };
 });
@@ -119,6 +120,20 @@ describe("waterfall", () => {
     expect(waterfallSteps({ kind: "cartesian", points: [] }, { op: "avg", column: "total" })).toEqual({ refused: expect.stringMatching(/count or a sum/) });
     render(<ChartPreview type="waterfall" data={{ kind: "cartesian", points: [point("Jan", { "avg:total": 3 })] }} measures={[{ op: "avg", column: "total" }]} />);
     expect(screen.getByRole("status").textContent).toMatch(/count or a sum/);
+  });
+
+  // One dashboard, one meaning: a rise is painted on the arm the pivot's
+  // colour scale gives a positive cell, a fall on the arm of a negative one.
+  it("paints a rise and a fall on the diverging arms a positive and a negative pivot cell take", () => {
+    render(<ChartPreview type="waterfall" data={{ kind: "cartesian", points: [point("Jan", { "sum:total": 100 }), point("Feb", { "sum:total": -30 })] }} measures={[revenue]} />);
+    const [rise, fall, total] = screen.getAllByTestId("cell").map((cell) => cell.getAttribute("data-color"));
+    const scale = { min: -100, max: 100, diverging: true };
+    const arm = (color: string | null | undefined) => /--chart-div-(pos|neg)-/.exec(color ?? "")?.[1];
+    expect(arm(rise)).toBe("pos");
+    expect(arm(rise)).toBe(arm(cellColors(100, scale)?.background));
+    expect(arm(fall)).toBe("neg");
+    expect(arm(fall)).toBe(arm(cellColors(-30, scale)?.background));
+    expect(total).toBe("var(--chart-other)");
   });
 });
 

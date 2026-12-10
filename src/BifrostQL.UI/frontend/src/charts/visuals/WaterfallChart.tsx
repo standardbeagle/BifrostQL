@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { ChartData, ChartMeasure } from "../chart-model";
 import { categoryAxisLayout } from "../chart-axis";
+import { GAIN_COLOR, LOSS_COLOR, OTHER_COLOR } from "../palette";
 import { formatPlotted, plotKey, plotLabel } from "../derived-measures";
 import { categoryClick } from "./CartesianChart";
 import { CategoryTick, CHART_MARGIN, ChartBox, showNumber, VALUE_AXIS_WIDTH } from "./chart-frame";
@@ -38,7 +39,8 @@ export function waterfallSteps(data: ChartData, measure: ChartMeasure): { steps:
   return { steps };
 }
 
-const STEP_COLOR = { up: "var(--chart-div-neg-2)", down: "var(--chart-div-pos-2)", total: "var(--chart-other)" } as const;
+/** A rise is a gain and a fall a loss: the diverging arms the pivot's colour scale gives the same signs. */
+export const STEP_COLOR: Record<WaterfallStep["kind"], string> = { up: GAIN_COLOR, down: LOSS_COLOR, total: OTHER_COLOR };
 
 /** A waterfall of the first measure: rises and falls in the drawn order, then the total. */
 export function WaterfallChart(props: ChartVisualProps) {

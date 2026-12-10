@@ -245,6 +245,7 @@ type database {
   ordersAggregate(limit: Int, offset: Int, filter: TableFilterordersInput, groupBy: [ordersEnum!], orderBy: [orders_aggregateOrder!]): [orders_aggregate!]!
   ordersPivot(rowKeys: [ordersEnum!]!, pivotColumn: ordersEnum!, valueColumn: ordersEnum!, aggregate: PivotAggregate! = count, filter: TableFilterordersInput): JSON!
   _dbSchema(graphQlName: String): [dbTableSchema!]!
+  _canCreate(table: String!, values: JSON): Boolean!
   _grants: [String!]!
   _policyGrants: [String!]!
   _maxQueryRows: Int!

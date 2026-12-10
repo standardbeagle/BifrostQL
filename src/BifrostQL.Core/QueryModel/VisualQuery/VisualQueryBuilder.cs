@@ -237,10 +237,12 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
 
                 case FilterOperators.Contains:
                 {
-                    var name = ctx.AddParameter(crit.Value);
+                    // The value matches literally, as TableFilter's _contains does: its LIKE
+                    // metacharacters are escaped and the escape character declared.
+                    var name = ctx.AddParameter(crit.Value is string text ? ctx.Dialect.EscapeLikeValue(text) : crit.Value);
                     var patternRef = ctx.PatternColumnRef(crit.Table, crit.Column);
                     var collatedPattern = plan.Collation is null ? patternRef : ctx.Dialect.CollateText(patternRef, plan.Collation);
-                    var like = $"{collatedPattern} LIKE {ctx.Dialect.LikePattern(name, LikePatternType.Contains)}";
+                    var like = $"{collatedPattern} LIKE {ctx.Dialect.LikePattern(name, LikePatternType.Contains)}{ctx.Dialect.LikeEscapeClause}";
                     return plan.RequiredCharacters.Count == 0 ? like : Require(like, patternRef, plan.RequiredCharacters);
                 }
 

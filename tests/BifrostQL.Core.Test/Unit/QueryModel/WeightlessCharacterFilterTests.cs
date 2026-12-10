@@ -258,7 +258,7 @@ public sealed class WeightlessCharacterFilterTests
         const string vsc = "[t0].[name] COLLATE Latin1_General_100_CI_AS_SC";
         const string exact = "CHARINDEX(@p1, CONVERT(nvarchar(max), [t0].[name]) COLLATE Latin1_General_100_BIN2) > 0";
         Where(Leaf(FilterOperators.Eq, "ab😀")).Should().Be($"{vsc} = @p0");
-        Where(Leaf(FilterOperators.Contains, "😀")).Should().Be($"{vsc} LIKE '%' + @p0 + '%'");
+        Where(Leaf(FilterOperators.Contains, "😀")).Should().Be($"{vsc} LIKE '%' + @p0 + '%' ESCAPE '\\'");
         Where(Leaf(FilterOperators.Eq, "a✨")).Should().Be($"({vsc} = @p0 AND {exact})");
         Where(Leaf(FilterOperators.Neq, "a✨")).Should().Be($"NOT ({vsc} = @p0 AND {exact})");
         Where(Leaf(FilterOperators.In, new List<object?> { "a✨", "b" })).Should().Be($"(({vsc} = @p0 AND {exact}) OR ({vsc} = @p2))");

@@ -42,6 +42,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** A built-in count or table tile's config: only schema-shaped names, which reach a query document. */
 function validTileConfig(kind: string, config: unknown): boolean {
   if (kind === "chart") return parseChartDefinition(config) !== null;
+  // A slicer's names and values were checked by parseDashboardDefinition, which refuses the file otherwise.
+  if (kind === "slicer") return true;
   if (!isRecord(config) || !isName(config.table)) return false;
   if (config.filterType !== undefined && !isName(config.filterType)) return false;
   if (config.filter !== undefined && !isRecord(config.filter)) return false;

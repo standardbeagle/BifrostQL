@@ -47,6 +47,15 @@ describe("dashboard file", () => {
     expect(() => parseDashboardFile(JSON.stringify({ ...file, version: 2 }))).toThrow(/newer version/);
   });
 
+  it("round-trips a dashboard with a slicer, and refuses a slicer naming something that is not a GraphQL name", () => {
+    const slicer = { id: "t3", kind: "slicer" as const, title: "Region", config: { target: { table: "orders", column: "region" }, control: "dropdown" as const, default: { op: "_eq" as const, values: ["West"] } }, layout: { x: 6, y: 0, w: 3, h: 2 } };
+    const withSlicer: DashboardDefinition = { ...dashboard, version: 2, tiles: [...dashboard.tiles, slicer], interactions: { crossFilter: true } };
+    const file = buildDashboardFile("Sales", withSlicer, saved);
+    expect(parseDashboardFile(JSON.stringify(file)).dashboard.definition).toEqual(withSlicer);
+    const injected = { ...file, dashboard: { ...file.dashboard, definition: { ...withSlicer, tiles: [...dashboard.tiles, { ...slicer, config: { ...slicer.config, target: { table: "orders", column: "region){ x" } } }] } } };
+    expect(() => parseDashboardFile(JSON.stringify(injected))).toThrow(/is not valid/);
+  });
+
   it("refuses to export a tile bound to a deleted object", () => {
     expect(() => buildDashboardFile("Sales", dashboard, saved.slice(1))).toThrow(/no longer exist/);
   });

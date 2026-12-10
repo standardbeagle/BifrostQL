@@ -12,14 +12,17 @@ saves as a [saved object](/BifrostQL/concepts/saved-objects/) of
 <DemoVideo
   scene="workbench-sankey-dashboard"
   title="A saved sankey becomes a dashboard tile"
-  description="Switch the flow's measure from count to revenue, save it, and bind a dashboard tile to the saved chart. Reopen the saved chart and click a band to open the data grid filtered to that category pair; dashboard chart tiles render as read-only previews."
+  description="Switch the flow's measure from count to revenue, save it, and bind a dashboard tile to the saved chart. Reopen the saved chart and click a band to open the data grid filtered to that category pair."
 />
 
 ## Tiles
 
-- **Chart** — renders a [chart](/BifrostQL/guides/workbench/charts/) as a
-  read-only preview (click-to-drill works in the chart panel; dashboard chart
-  tiles do not drill into the grid). In edit mode each chart tile shows a
+- **Chart** — renders a [chart](/BifrostQL/guides/workbench/charts/). A click
+  on a bar or slice filters the other tiles (see
+  [Filter the dashboard](#filter-the-dashboard)); a chart with drill levels
+  shows its breadcrumb and a **Drill on click** toggle, and drills within the
+  tile without filtering the others. **Data** shows the chart's numbers with a
+  **Filter** and a **Show rows** button per category. In edit mode each chart tile shows a
   saved-chart picker: selecting a saved chart points the tile at it by reference
   and updates the tile title to match the chart name. When the dashboard reloads
   after that chart is re-saved, the tile renders the updated definition.
@@ -37,6 +40,13 @@ saves as a [saved object](/BifrostQL/concepts/saved-objects/) of
   single-table, join-free saved query referenced by `ref`. Each table tile
   renders an **Open full grid** button that opens the backing table in the data
   grid.
+- **Slicer** — a control that filters every tile it reaches: a **date range**
+  (From and To days, or a **Period**: last 30 days, quarter to date, year to
+  date, last year), a **dropdown** of the column's values, or a **search**
+  (contains, applied after a 300 ms pause). In edit mode choose its column and
+  control. A dropdown lists the values the server groups, most frequent first,
+  each with its row count, a foreign key named by its linked row; past 100
+  values it says so and offers a search box that searches on the server.
 
 In edit mode every tile has a **Table** picker, and a new tile starts on the
 first table in the loaded schema with focus on that picker, so you can choose its
@@ -76,6 +86,34 @@ setting), with its own loading and error state and an optional per-tile
    mode with every tile's `{ x, y, w, h }` coordinates restored and refetches
    each tile's data.
 
+## Filter the dashboard
+
+A dashboard has one set of filters every tile runs under: the slicers' values
+and what you selected by clicking a visual.
+
+- **Click** a bar, slice or sankey band to filter the other tiles by that
+  value. **Ctrl+click** (Cmd+click on macOS) adds a value to the selection
+  (`Region: West or North`); clicking the only selected value again clears it.
+  The tile you clicked keeps showing every value, with a **Selected** chip.
+  From the keyboard, the chart's **Data** table has a **Filter** toggle per
+  category (Ctrl+Enter adds).
+- **Slicers** hold their value until changed or cleared.
+- The **Filters** bar above the grid lists every filter as a chip with where
+  it came from; **×** removes one and **Clear all filters** removes them all.
+
+A filter reaches a tile on its own table directly, and a tile on another table
+through its many-to-one links, up to two links away: a click on a customer's
+region filters an order-items tile as `{ order: { customer: { region: … } } }`.
+Each tile re-queries the server under the filters (aggregates stay on the
+server). A tile no link reaches is left unfiltered and shows
+**Not affected by: Region**. Drill-down inside a chart tile never filters the
+others.
+
+Turn off **Click filters other tiles** in edit mode and a click on a mark opens
+the rows behind it in the grid instead (with the filters on the chart's own
+table applied). Slicer values are saved with the dashboard; click selections
+are not.
+
 ## Share, print and export
 
 The toolbar's export actions work in edit and view mode:
@@ -112,15 +150,20 @@ persists those exact coordinates.
 ## Dashboard definition schema
 
 Persisted dashboards are validated before rendering. The top-level definition
-requires `kind: "bifrost.dashboard"`, `version: 1`, `grid: { cols }` (positive
-number; defaults to `12` for a new dashboard), and a `tiles` array.
+requires `kind: "bifrost.dashboard"`, `version: 1` or `2`, `grid: { cols }` (positive
+number; defaults to `12` for a new dashboard), and a `tiles` array. Version 2
+adds slicer tiles and `interactions: { crossFilter: boolean }` (default
+`true`); a dashboard that uses neither is saved as version 1, so an older
+build still opens it. A slicer tile's `config` is
+`{ target: { table, column }, control: "date-range" | "dropdown" | "search", default?: { op, values, labels? } }`
+with `op` one of `_eq`, `_in`, `_between` (two values), `_contains`, `_null`.
 
 Each tile accepts these fields:
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `string` | Yes | Non-empty unique identifier for the tile. |
-| `kind` | `"chart" \| "count" \| "table"` | Yes | Tile renderer and query mode. |
+| `kind` | `"chart" \| "count" \| "table" \| "slicer"` | Yes | Tile renderer and query mode (`slicer`: version 2 only). |
 | `title` | `string` | Yes | Heading displayed at the top of the tile. |
 | `layout` | `{ x, y, w, h }` | Yes | 0-based grid coordinates (`x`, `y`) and positive spans (`w > 0`, `h > 0`). |
 | `ref` | `string` | Conditional | Saved-object `id` to resolve. Takes precedence over `config`. A tile must provide `ref` or `config`. |

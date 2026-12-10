@@ -656,7 +656,7 @@ export default function App() {
       case 'pivot':
         return editorFetcher ? <PivotPane fetcher={editorFetcher} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'dashboards':
-        return editorFetcher ? <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} /> : connectingPlaceholder;
+        return editorFetcher ? <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'erd':
         return editorFetcher
           ? <ErdPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} initialFilter={erdFocusTable} onInitialFilterConsumed={() => setErdFocusTable(null)} />

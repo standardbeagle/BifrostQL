@@ -175,9 +175,8 @@ public sealed class QueryAnalysisIntegrationTests
             Convert.ToInt64(await db.ScalarAsync(
                 "SELECT COUNT(*) FROM pg_stat_statements WHERE query LIKE '/* bifrostui-dba */%'"), CultureInfo.InvariantCulture)
                 .Should().BePositive("pg_stat_statements keeps the pane's leading tag");
-            data.Rows.Should().NotContain(r => r.TextPreview.StartsWith(PostgresQueryStats.OwnQueryTag, StringComparison.Ordinal));
-            // The pane's few calls never rank inside the window on a shared server, so the check
-            // above alone holds either way: run the production statement over the whole view.
+            // The pane's few calls rarely rank inside the returned window on a shared server, so
+            // run the production statement over the whole view.
             await using var conn = db.CreateConnection();
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
@@ -188,6 +187,7 @@ public sealed class QueryAnalysisIntegrationTests
             DbaSession.Param(cmd, "@own_tag", PostgresQueryStats.OwnQueryPattern);
             Convert.ToInt64(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture)
                 .Should().Be(0, "the top-queries statement leaves out every row that starts with the pane's tag");
+            data.Rows.Should().NotContain(r => r.TextPreview.StartsWith(PostgresQueryStats.OwnQueryTag, StringComparison.Ordinal));
         }
 
         // The keys the advisor's workload source reads (TopQueryWorkloadJoinTests pins the reader).

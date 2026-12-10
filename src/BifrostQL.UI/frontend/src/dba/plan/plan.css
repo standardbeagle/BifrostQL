@@ -216,8 +216,11 @@
   font-weight: 600;
 }
 
-.dba-plan-node__warn {
+.dba-plan-node__warn,
+.dba-plan__warn-icon {
   color: var(--status-warning-text);
+  vertical-align: -2px;
+  margin-right: 4px;
 }
 
 .dba-plan-node__object {

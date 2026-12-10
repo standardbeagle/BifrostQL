@@ -16,6 +16,7 @@ import {
   touchedObjects,
 } from './plan-model';
 import './plan.css';
+import { WarningIcon } from '../../lib/icons';
 
 type PlanTab = 'graph' | 'operators' | 'icicle' | 'raw';
 
@@ -44,7 +45,7 @@ export function PlanNodeDetail({ node, hasCostModel }: { node: DbaPlanNode; hasC
     ...(node.actualTimeMs !== null ? [['Actual time (ms)', num(node.actualTimeMs, 3)] as [string, string]] : []),
   ];
   return (
-    <div className="dba-plan-detail" aria-label={`Operator ${node.operator}`}>
+    <div className="dba-plan-detail" role="group" aria-label={`Operator ${node.operator}`}>
       <h4 className="dba-plan-detail__title">{node.operator}</h4>
       {isMisestimate(node) && (
         <p className="dba-plan-detail__misestimate" role="note">The actual row count differs from the estimate by more than 10 times: statistics may be stale.</p>
@@ -185,7 +186,7 @@ export function PlanView({ result }: { result: DbaPlanResult }) {
       </p>
       {plan.warnings.length > 0 && (
         <ul className="dba-plan__warnings" aria-label="Plan warnings">
-          {plan.warnings.map((w, i) => <li key={i}>⚠ {w}</li>)}
+          {plan.warnings.map((w, i) => <li key={i}><WarningIcon className="dba-plan__warn-icon" size={12} aria-hidden="true" /> {w}</li>)}
         </ul>
       )}
       {plan.missingIndexes.length > 0 && (

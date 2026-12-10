@@ -4,6 +4,7 @@ import '@xyflow/react/dist/style.css';
 import { useResolvedTheme } from '../../hooks/useTheme';
 import type { DbaPlan } from '../types';
 import { formatPct, formatRows, layoutPlan, objectLabel, planGraph, rowsOut, type PlanFlowEdge, type PlanFlowNode } from './plan-model';
+import { WarningIcon } from '../../lib/icons';
 
 export interface PlanGraphProps {
   plan: DbaPlan;
@@ -42,7 +43,7 @@ function PlanOpNode({ data, selected }: NodeProps<PlanFlowNode>) {
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <button type="button" className="dba-plan-node__button" aria-label={description} aria-pressed={selected} onClick={() => select?.(node.id)}>
         <span className="dba-plan-node__op">
-          {node.warnings.length > 0 && <span className="dba-plan-node__warn" aria-hidden="true">⚠ </span>}
+          {node.warnings.length > 0 && <WarningIcon className="dba-plan-node__warn" size={12} aria-hidden="true" />}
           {node.operator}
         </span>
         {object && <span className="dba-plan-node__object">{object}</span>}

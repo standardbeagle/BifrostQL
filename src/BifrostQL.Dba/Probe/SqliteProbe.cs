@@ -16,6 +16,15 @@ public sealed class SqliteProbe : IDbaProbe
     /// <summary>The read-only reason; E2E asserts it as Apply's accessible description.</summary>
     public const string ReadOnlyReason = "This database is open read-only.";
 
+    /// <summary>
+    /// Space without the dbstat virtual table (the bundled <c>e_sqlite3</c> has none): object
+    /// sizes come from reading the database file and its committed WAL frames
+    /// (<see cref="Catalog.SqliteBtreeSizes"/>), which an in-memory database or a file over the
+    /// walk's limit cannot give.
+    /// </summary>
+    public const string NoDbStatSentence =
+        "This SQLite build has no dbstat; object sizes are read from the database file and its WAL, up to 1 GB. In-memory databases and larger files show file totals only.";
+
     public const string NoServerStatistics = "SQLite keeps no server statistics; this view uses what bifrostui ran.";
 
     public async Task<DbaCapabilities> ProbeAsync(DbaSession session, CancellationToken ct)
@@ -42,8 +51,7 @@ public sealed class SqliteProbe : IDbaProbe
 
         if (!dbstat)
         {
-            const string sentence = "This SQLite build has no dbstat; sizes come from page_count only.";
-            b.Partial(DbaFeatures.Space, DbaReasonCode.BuildOption, sentence);
+            b.Partial(DbaFeatures.Space, DbaReasonCode.BuildOption, NoDbStatSentence);
         }
         b.Partial(DbaFeatures.IndexUsage, DbaReasonCode.NotApplicable, NoServerStatistics);
         b.Partial(DbaFeatures.TopQueries, DbaReasonCode.NotApplicable, NoServerStatistics);

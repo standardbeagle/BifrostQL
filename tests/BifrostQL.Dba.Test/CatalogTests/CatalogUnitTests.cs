@@ -189,6 +189,30 @@ public sealed class CatalogUnitTests
         }
     }
 
+    [Fact]
+    public async Task Sqlite_probe_without_dbstat_says_sizes_come_from_the_file_up_to_the_walk_limit()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"bifrost-dba-probe-{Guid.NewGuid():N}.db");
+        try
+        {
+            var session = await new DbaSessionFactory(new BifrostQL.Dba.Recording.DbaRecorderRegistry())
+                .CreateAsync(new object(), $"Data Source={file};Pooling=False", BifrostDbProvider.Sqlite, 30, false, CancellationToken.None);
+
+            // The bundled e_sqlite3 has no dbstat, so the Explorer sizes come from SqliteBtreeSizes.
+            session.Capabilities.Has(DbaCapabilityFlags.DbStat).Should().BeFalse();
+            var space = session.Capabilities.Features[DbaFeatures.Space];
+            space.Partial.Should().ContainSingle().Which.Sentence.Should().Be(BifrostQL.Dba.Probe.SqliteProbe.NoDbStatSentence);
+            // The sentence names the walk's limit; it must move with the constant.
+            SqliteBtreeSizes.MaxFileBytes.Should().Be(1L << 30);
+            BifrostQL.Dba.Probe.SqliteProbe.NoDbStatSentence.Should().Contain("1 GB").And.NotContain("page_count");
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+
     private static DbaSession SqlServerSession() =>
         new(DbaProviders.For(BifrostDbProvider.SqlServer), "Server=unused", DbaCapabilities.Unprobed(BifrostDbProvider.SqlServer), new object(), 30,
             new DbaSessionServices(null!, null!), null);

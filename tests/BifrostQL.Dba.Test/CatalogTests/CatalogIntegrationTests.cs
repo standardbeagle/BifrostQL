@@ -81,8 +81,7 @@ public sealed class CatalogIntegrationTests
         var ix = Named(indexes, "ix_orders_customer");
         ix.Ref.Kind.Should().Be(DbaNodeKinds.Index);
         Named(indexes, "ix_orders_customer_dup");
-        if (engine != BifrostDbProvider.Sqlite)
-            ix.Metrics.ReservedBytes.Should().BeGreaterThan(0);
+        ix.Metrics.ReservedBytes.Should().BeGreaterThan(0);
 
         var count = await session.Provider.Catalog.ExactCountAsync(session, new DbaNodeRequest(orders.Ref), Ct);
         count.Data!.Rows.Should().Be(DbaTestDb.OrderRows);
@@ -123,12 +122,15 @@ public sealed class CatalogIntegrationTests
         treeIndexes.Should().NotBeEmpty();
     }
 
+    /// <summary>The engines with table partitioning; SQLite has none, and its fixture has no <c>events</c>.</summary>
+    public static TheoryData<BifrostDbProvider> PartitioningEngines =>
+        [BifrostDbProvider.SqlServer, BifrostDbProvider.PostgreSql, BifrostDbProvider.MySql];
+
     [SkippableTheory]
-    [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
+    [MemberData(nameof(PartitioningEngines))]
     public async Task The_partitioned_events_table_shows_three_partitions(BifrostDbProvider engine)
     {
         SkipUnlessConfigured(engine);
-        Skip.If(engine == BifrostDbProvider.Sqlite, "SQLite has no partitions.");
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-parts");
         var session = await db.SessionAsync();
 
@@ -227,7 +229,6 @@ public sealed class CatalogIntegrationTests
     public async Task A_low_privilege_principal_gets_partial_or_unavailable_sections_not_exceptions(BifrostDbProvider engine)
     {
         SkipUnlessConfigured(engine);
-        Skip.If(engine == BifrostDbProvider.Sqlite, "SQLite has no principals; read-only is covered by the probe.");
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-lowpriv");
         var principal = "lp_" + Guid.NewGuid().ToString("N")[..10];
         try
@@ -235,6 +236,20 @@ public sealed class CatalogIntegrationTests
             var session = await LowPrivilegeSessionAsync(db, principal);
             switch (engine)
             {
+                case BifrostDbProvider.Sqlite:
+                {
+                    // SQLite has no principals; the lowest privilege is a read-only open, which the
+                    // whole tree serves: sizes come from reading the file, counts from a SELECT.
+                    var (_, main) = await TablesLevelAsync(session);
+                    var section = await session.Provider.Catalog.TreeChildrenAsync(session, new DbaTreeChildrenRequest(main.Ref, 0, 100), Ct);
+                    section.Status.Should().Be(DbaStatus.Ok);
+                    var orders = Named(section.Data!, "orders");
+                    orders.Metrics.ReservedBytes.Should().BeGreaterThan(0);
+                    var count = await session.Provider.Catalog.ExactCountAsync(session, new DbaNodeRequest(orders.Ref), Ct);
+                    count.Data!.Rows.Should().Be(DbaTestDb.OrderRows);
+                    session.Capabilities.CanWriteDdl.Should().Be(DbaWriteAbility.No);
+                    break;
+                }
                 case BifrostDbProvider.SqlServer:
                 {
                     var (_, schema) = await TablesLevelAsync(session);
@@ -301,6 +316,9 @@ public sealed class CatalogIntegrationTests
         var connectionString = db.ConnectionString;
         switch (db.Engine)
         {
+            case BifrostDbProvider.Sqlite:
+                connectionString = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(db.ConnectionString) { Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly }.ConnectionString;
+                break;
             case BifrostDbProvider.SqlServer:
                 await db.ExecuteAsync($"CREATE USER [{principal}] WITHOUT LOGIN; GRANT SELECT TO [{principal}];");
                 factory.AfterOpen = (conn, ct) => RunAsync(conn, $"EXECUTE AS USER = '{principal}'", ct);

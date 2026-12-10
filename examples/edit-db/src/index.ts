@@ -58,3 +58,12 @@ export type { CellFormatter } from './lib/format-value';
 export { fetchForeignLabels, FOREIGN_LABEL_BATCH } from './lib/foreign-labels';
 export type { ForeignLabelLookup, ForeignLabelMap } from './lib/foreign-labels';
 export { unmatchedKeyText } from './lib/row-label';
+// Binary inspection (hex, PDF, broken-image diagnosis), shared with the desktop SQL console.
+export { BinaryViewer } from './components/binary/BinaryViewer';
+export type { BinaryViewerProps } from './components/binary/BinaryViewer';
+export { bytesSource, base64Source, blobUrlSource } from './components/binary/binary-source';
+export type { BinarySource, BinaryChunk } from './components/binary/binary-source';
+export { setPdfWorkerSrc } from './components/binary/PdfView';
+export { diagnoseBinary, detectFormat, base64ToBytes } from './lib/binary-diagnose';
+export type { BinaryDiagnosis, DiagnoseInput } from './lib/binary-diagnose';
+export { isBinaryDbType } from './lib/content-detect';

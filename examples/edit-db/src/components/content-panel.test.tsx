@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { ContentPanel, type ContentPanelTarget } from './content-panel';
 import { reformatJsonText } from '../lib/json-text';
@@ -79,5 +79,23 @@ describe('ContentPanel unsaved edit on close', () => {
         render(<ContentPanel target={target('hello')} onClose={onClose} onNavigate={() => {}} onSave={vi.fn()} canNavigatePrev={false} canNavigateNext={false} />);
         fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
         expect(onClose).toHaveBeenCalledTimes(1);
+    });
+});
+
+// G3: a binary value opens in the shared BinaryViewer (Hex view on every value); before the
+// mount the panel showed only a size card with "Use Download to save and open the file".
+describe('ContentPanel binary values', () => {
+    // A truncated PNG: the signature and the IHDR start, no image data.
+    const truncatedPng = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52));
+    const binary = (value: string): ContentPanelTarget => ({ ...target(value), dbType: 'varbinary(max)', columnLabel: 'Content' });
+
+    it('opens a binary value in the shared viewer with a Hex view and the header Download only', async () => {
+        render(<ContentPanel target={binary(truncatedPng)} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />);
+        const viewer = await screen.findByTestId('binary-viewer');
+        // The panel header carries Download; the viewer's toolbar does not add a second one.
+        expect(within(viewer).getByRole('group', { name: 'View as' })).not.toHaveTextContent('Download');
+        fireEvent.click(within(viewer).getByRole('group', { name: 'View as' }).querySelector('button[aria-pressed="false"]')!);
+        // The ASCII column of the first hex row: the PNG signature and the IHDR chunk name.
+        expect(await within(viewer).findByText('.PNG........IHDR')).toBeInTheDocument();
     });
 });

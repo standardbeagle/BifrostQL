@@ -10,7 +10,7 @@
  * There is no virtualization dependency in this package, so this is a
  * hand-rolled fixed-row-height window rather than e.g. @tanstack/react-virtual.
  */
-import { useRef, useState, useCallback, useLayoutEffect, useMemo } from "react";
+import { lazy, Suspense, useRef, useState, useCallback, useLayoutEffect, useMemo } from "react";
 import {
   resultCellFormatter,
   buildCsv,
@@ -18,8 +18,13 @@ import {
   downloadTextFile,
   filenameFor,
   mimeFor,
+  isBinaryDbType,
   type ExportFormat,
 } from "@standardbeagle/edit-db";
+import { isInspectableBinary, type BinaryCell } from "./BinaryCellDialog.helpers";
+
+// The viewer (and pdf.js behind it) loads only when a binary cell is opened.
+const BinaryCellDialog = lazy(() => import("./BinaryCellDialog").then((m) => ({ default: m.BinaryCellDialog })));
 
 export interface ResultColumn {
   name: string;
@@ -107,6 +112,9 @@ export function ResultGrid({
   const visibleRows = rows.slice(firstVisible, lastVisible);
   // One formatter per column, from its driver type: the grid's formatting.
   const formatters = useMemo(() => columns.map((col) => resultCellFormatter(col.type)), [columns]);
+  // Binary columns (by the driver's type name) get a cell action that opens the binary viewer.
+  const binaryColumns = useMemo(() => columns.map((col) => isBinaryDbType(col.type ?? "")), [columns]);
+  const [openCell, setOpenCell] = useState<BinaryCell | null>(null);
 
   return (
     <div style={styles.wrap}>
@@ -163,8 +171,20 @@ export function ResultGrid({
                   const raw = rawText(cell);
                   // Long text is clipped to the cell with its full value in the
                   // tooltip; unclipped it ran the row past every other column.
+                  const inspectable = isInspectableBinary(binaryColumns[c] ?? false, cell);
                   return (
-                    <td key={c} style={styles.td} title={raw.length > LONG_CELL_CHARS ? raw : undefined}>
+                    <td key={c} style={styles.td} title={!inspectable && raw.length > LONG_CELL_CHARS ? raw : undefined}>
+                      {inspectable ? (
+                        <button
+                          type="button"
+                          className="bifrost-btn result-grid__binary"
+                          style={styles.binaryButton}
+                          aria-label={`Inspect ${columns[c]?.name || `col${c + 1}`} of row ${r + 1}`}
+                          onClick={() => setOpenCell({ column: columns[c]?.name ?? "", type: columns[c]?.type ?? "", row: r, base64: cell })}
+                        >
+                          Inspect
+                        </button>
+                      ) : null}
                       {(formatters[c] ?? resultCellFormatter(undefined))(cell)}
                     </td>
                   );
@@ -180,6 +200,11 @@ export function ResultGrid({
         </tbody>
       </table>
       </div>
+      {openCell && (
+        <Suspense fallback={null}>
+          <BinaryCellDialog cell={openCell} onClose={() => setOpenCell(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -214,6 +239,7 @@ const styles: Record<string, React.CSSProperties> = {
     // Values read as the grid's do (proportional, tabular figures), not a terminal.
     fontVariantNumeric: "tabular-nums",
   },
+  binaryButton: { padding: "0 6px", marginRight: 6, fontSize: 12 },
   spacer: {
     padding: 0,
     border: "none",

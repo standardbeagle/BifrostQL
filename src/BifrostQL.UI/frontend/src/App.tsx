@@ -49,6 +49,7 @@ import { ThemeSwitch } from './ThemeSwitch';
 import { ShellNotice } from './ShellNotice';
 import { DbaPane } from './dba/DbaPane';
 import type { DbaTableFocus } from './dba/dba-navigation';
+import './lib/pdf-worker';
 import './connection/connection.css';
 import './app.css';
 

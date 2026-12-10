@@ -18,7 +18,8 @@ public sealed record DbaDdlPlan(
     bool CanApply,
     string? CannotApplyReason,
     DbaDdlEstimate Estimate,
-    DbaIndexBuild? IndexBuild = null);
+    DbaIndexBuild? IndexBuild = null,
+    int? SessionId = null);
 
 /// <summary>The index a plan creates: its table (by ref) and its name, as the renderer generated it.</summary>
 public sealed record DbaIndexBuild(DbaNodeRef Table, string IndexName);

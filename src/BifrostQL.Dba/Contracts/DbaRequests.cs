@@ -73,7 +73,8 @@ public sealed record DbaMonitorRequest(IReadOnlySet<string> Include)
 
 public sealed record DbaIndexSuggestionsRequest(int Level, DbaNodeRef? Scope, string? RecordingId, bool TopQueries, bool? ReadMostly);
 
-public sealed record DbaDdlOptions(bool? Online, int? FillFactor, string? Compression, bool? Concurrently);
+/// <summary>Preview options; <paramref name="SessionId"/> names the session a session-cancel / session-kill acts on.</summary>
+public sealed record DbaDdlOptions(bool? Online, int? FillFactor, string? Compression, bool? Concurrently, int? SessionId = null);
 
 public sealed record DbaDdlPreviewRequest(
     string Action,
@@ -85,6 +86,7 @@ public sealed record DbaDdlPreviewRequest(
     [
         "create-index", "drop-index", "rebuild", "reorganize", "update-statistics", "reindex",
         "vacuum", "analyze", "optimize", "mysql-history-long-on", "mysql-history-long-restore",
+        "session-cancel", "session-kill",
     ];
 
     /// <summary>The actions slice B renders (maintenance half of the DDL renderer).</summary>

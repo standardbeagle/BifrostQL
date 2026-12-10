@@ -158,13 +158,24 @@ namespace BifrostQL.Core.Resolvers
             if (id is not null)
                 idColumn = IdColumnOf(table) ?? throw Auth.LinkRead.Refused();
 
+            // The row scope comes from the read funnel, as for a link read: the link value, ANDed
+            // with every transformer that does not bind an identity (soft-delete, a host's own
+            // row filter). A link caller never reaches a row a link read of the object would not.
+            var chain = await TableReadChain.ForAsync(
+                context.RequestServices, model, table, context.UserContext, ReadProjection.Client,
+                QueryType.Single, cancellationToken: context.CancellationToken,
+                requestFilter: TableFilterFactory.Equals(table, linkColumn.ColumnName, presented));
+            chain.AssertReadable(new[] { fileColumn.DbName });
+            var rowFilter = chain.RowFilter ?? throw Auth.LinkRead.Refused();
+
             var dialect = connFactory.Dialect;
-            var where = $"{dialect.EscapeIdentifier(linkColumn.ColumnName)} = @link";
-            var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["link"] = presented };
+            var sqlParameters = new SqlParameterCollection();
+            var where = $"({rowFilter.RenderForMutation(dialect, sqlParameters).Sql})";
+            var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             if (idColumn is not null)
             {
-                where += $" AND {dialect.EscapeIdentifier(idColumn.ColumnName)} = @id";
-                parameters["id"] = Auth.ContextValueCoercer.ConvertToClrType(model.TypeMapper, id!, idColumn);
+                where += $" AND {dialect.EscapeIdentifier(idColumn.ColumnName)} = @link_row_id";
+                parameters["link_row_id"] = Auth.ContextValueCoercer.ConvertToClrType(model.TypeMapper, id!, idColumn);
             }
 
             var found = new List<(object? Link, object? File)>(2);
@@ -178,6 +189,7 @@ namespace BifrostQL.Core.Resolvers
                         $"SELECT {dialect.EscapeIdentifier(linkColumn.ColumnName)}, {dialect.EscapeIdentifier(fileColumn.ColumnName)} " +
                         $"FROM {dialect.TableReference(table.TableSchema, table.DbName)} WHERE {where}";
                     DbParameterBinder.AddParameters(cmd, parameters);
+                    DbParameterBinder.AddExtraParameters(cmd, sqlParameters.Parameters);
                     await using var reader = await cmd.ExecuteReaderAsync(context.CancellationToken);
                     // Two rows are enough to know the value names more than one.
                     while (found.Count < 2 && await reader.ReadAsync(context.CancellationToken))

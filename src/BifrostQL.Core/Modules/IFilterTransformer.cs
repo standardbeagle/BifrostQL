@@ -166,11 +166,16 @@ public sealed class FilterTransformersWrap : IFilterTransformers
 
         // A link object (link-read) and a link caller are decided here, at the funnel every read
         // surface shares, whatever transformers the host or profile composed: a link caller's
-        // read of a link object is scoped to its exact link value and nothing else applies; a
-        // strict link caller reaches no other object; anyone else reads a link object only
-        // through its policy lines (Auth.LinkRead.TryScope).
-        if (Auth.LinkRead.TryScope(table, context, out var linkScope))
-            return linkScope;
+        // read of a link object is scoped to its exact link value; a strict link caller reaches
+        // no other object; anyone else reads a link object only through its policy lines
+        // (Auth.LinkRead.TryScope). The identity-bound transformers (tenant, auto-filter,
+        // policy) do not apply to a link read, since the caller has no identity; every other
+        // one (soft-delete, a host's own row filter) still narrows it.
+        var linkRead = Auth.LinkRead.TryScope(table, context, out var linkScope);
+        if (linkRead)
+            applicableTransformers = applicableTransformers
+                .Where(t => !Auth.LinkRead.BindsIdentity(t))
+                .OrderBy(t => t.Priority);
 
         // The approval queue is tenant- and audience-scoped on every read, whatever transformers the host
         // composed: it is applied here, at the one funnel every read surface shares, the read
@@ -178,6 +183,8 @@ public sealed class FilterTransformersWrap : IFilterTransformers
         TableFilter? combined = Approval.PendingChangeStore.IsApprovalQueue(context.Model, table)
             ? Approval.PendingChangeStore.ReadScopeFilter(context.Model, table, context.UserContext)
             : null;
+        if (linkRead)
+            combined = combined == null ? linkScope : CombineFilters(combined, linkScope!);
         foreach (var transformer in applicableTransformers)
         {
             var filter = transformer.GetAdditionalFilter(table, context);

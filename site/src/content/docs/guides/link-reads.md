@@ -42,7 +42,7 @@ public.invoice_link_files { link-read: token }
 public.invoice_link_files.attachment { storage: `provider:s3;bucket:invoice-files` }
 ```
 
-The email links to `https://app.example.com/i/<token>`. With `UseBifrostSpa`, that path serves your app's shell to a browser with no session. The page reads the token from its URL and asks:
+The email links to `https://app.example.com/i/#<token>`. With `UseBifrostSpa`, `/i/` serves your app's shell to a browser with no session. Put the token in the fragment (after `#`): a browser never sends the fragment to the server, so it stays out of request logs, proxy logs and APM traces. `/i/<token>` works too, but then every log that records request paths holds the token. The page reads the token from its URL and asks:
 
 ```graphql
 query Invoice($token: String!) {
@@ -72,35 +72,35 @@ query File($token: String!, $id: String!) {
 A caller with no sign-in is a *link caller*. Its GraphQL request is answered only when it is a link read:
 
 - **One query.** No mutation or subscription, and no introspection.
-- **Root fields are link objects.** Each root field is a `link-read` object's list field, or `_fileDownload`. Aggregates (`<table>Aggregate`), pivots, history and every other root field are refused.
-- **The object's own columns.** A link read selects `data { … }` columns, `total`, `offset` and `limit` only. Joins, `_agg`, `_can` and computed fields are refused.
+- **Root fields are link objects.** Each root field is a `link-read` object's list field, or `_fileDownload`, at most four of them (`BifrostLinkOptions.MaxRootFields`). Aggregates (`<table>Aggregate`), pivots, history and every other root field are refused.
+- **The object's own columns.** A link read takes `filter`, `limit` and `sort`, and selects `data { … }` columns, `total`, `offset` and `limit` only. `offset`, `_primaryKey`, joins, `_agg`, `_can` and computed fields are refused.
 - **An exact value.** The `filter` has exactly one predicate on the link column: an `_eq` with a string of at least 32 characters. It may be ANDed with plain predicates on the object's other columns. `_neq`, `_in`, `_contains`, `_like`, an `or` anywhere, a relationship filter, `_search`, `_primaryKey` and a second predicate on the link column are refused. The rule is checked after variables are bound, so a value passed as a variable is held to it too.
 
 Anything else answers **401** with one constant message, `This request is not permitted without sign-in.`, whatever refused it. A value that matches nothing is not refused: it answers an empty list (or `null` from `_fileDownload`), so a wrong token and a right one take the same path.
 
-No tenant filter, auto-filter or policy applies to a link read: the caller has no tenant, claims or roles. That is why model load refuses `link-read` on an object that carries `tenant-filter` or `auto-filter`, and on a column that is not a string. The view decides what the link shows.
+No tenant filter, auto-filter or policy applies to a link read: the caller has no tenant, claims or roles. That is why model load refuses `link-read` on an object that carries `tenant-filter` or `auto-filter`, and on a column that is not a string. Every other row filter still applies: a `soft-delete` object's deleted rows read nothing through their link, and neither does a row your own filter transformer hides (a transformer that needs the caller's identity refuses the read). The view decides what the link shows.
 
-A **signed-in** caller reads a `link-read` object only through the object's policy lines (see [Authorization Policies](/BifrostQL/guides/authorization/)). An object with none is refused to every signed-in caller, so staff do not read every client's link rows through it by accident. Read the underlying tables instead.
+A **signed-in** caller (including one whose identity projects to an empty context) reads a `link-read` object only through the object's policy lines (see [Authorization Policies](/BifrostQL/guides/authorization/)). An object with none is refused to every signed-in caller, so staff do not read every client's link rows through it by accident. Read the underlying tables instead.
 
 ## How the value is matched
 
-The database finds the rows with `column = @value`, a bound parameter. BifrostQL then compares each row's stored value with the presented one, exactly and in constant time: both are hashed with SHA-256 and the digests compared with `CryptographicOperations.FixedTimeEquals`. If any row's value is not byte-for-byte the presented one, the read answers no rows. This catches what a collation lets `=` match: a value that differs only in case (SQL Server's default collations, MySQL, a `NOCASE` column) or in trailing spaces.
+The database finds the rows with `column = @value`, a bound parameter. BifrostQL then compares each row's stored value with the presented one, exactly and in constant time: both are hashed with SHA-256 and the digests compared with `CryptographicOperations.FixedTimeEquals`. If any row's value is not byte-for-byte the presented one, or no row comes back, the read answers no rows and a `total` of 0. This catches what a collation lets `=` match: a value that differs only in case (SQL Server's default collations, MySQL, a `NOCASE` column) or in trailing spaces.
 
 The database's own lookup is an index search, and its time is not constant. The defences against guessing are the value's size (at least 32 characters, which should be random: 32 random bytes as hex is 64), and the rate limit below.
 
 ## Rate limiting
 
-With auth on, a GraphQL request the login gate lets through without sign-in counts against a per-address limit: 60 a minute by default. The next one answers **429** with `Retry-After`. Signed-in requests and link-page `GET`s do not count. Tune it by registering your own options before `AddBifrostQL`:
+With auth on, a GraphQL request the login gate lets through without sign-in counts against a per-address limit: 60 a minute by default. The next one answers **429** with `Retry-After`. Each request holds at most four lookups, so one address can try at most 240 values a minute. Signed-in requests and link-page `GET`s do not count. Tune it by registering your own options before `AddBifrostQL`:
 
 ```csharp
-builder.Services.AddSingleton(new BifrostLinkOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) });
+builder.Services.AddSingleton(new BifrostLinkOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), MaxRootFields = 2 });
 ```
 
-The address is `HttpContext.Connection.RemoteIpAddress`. Behind a reverse proxy, run `UseForwardedHeaders` first, or every client shares the proxy's budget. `PermitLimit = 0` turns the limit off; then rely on your host's or proxy's rate limiting. With auth off there is no login gate, so this limit does not run, and you rely on the host's.
+The address is `HttpContext.Connection.RemoteIpAddress`: an IPv4 address, or an IPv6 address's /64, since one host commonly holds a whole /64. Behind a reverse proxy, run `UseForwardedHeaders` first, or every client shares the proxy's budget. `PermitLimit = 0` turns the limit off; then rely on your host's or proxy's rate limiting. With auth off there is no login gate, so this limit does not run, and you rely on the host's.
 
 ## Link pages and the login gate
 
-`link-paths` prefixes start and end with `/` (`/i/`). Model load refuses `/` alone, an empty or dot segment, `\`, `%`, `?`, `#` and a space. Only `GET` and `HEAD` pass. The GraphQL endpoint and the playground are never covered, even under a prefix. The GraphQL endpoint lets an anonymous `POST` through only as a possible link read, and only when the model has a `link-read` object.
+`link-paths` prefixes start and end with `/` (`/i/`). Model load refuses `/` alone, an empty or dot segment, `\`, `%`, `?`, `#` and a space. Only `GET` and `HEAD` pass. The GraphQL endpoint and the playground are never covered, even under a prefix. Any other route under a prefix (yours, or a BifrostQL mount such as OData or MCP) does pass without sign-in for `GET`, so choose a prefix only your link pages use. The GraphQL endpoint lets an anonymous `POST` through only as a possible link read, and only when the model has a `link-read` object.
 
 Every response to a link page, and to a link caller's GraphQL request, carries `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The page's URL holds the token, so it must not be cached or sent on to a site the page links to.
 
@@ -112,5 +112,6 @@ Link reads are served by the single-database host (`AddBifrostQL` / `UseBifrostQ
 - **Rotate a token by updating the column.** The old link reads nothing from the next request on. There is no cache to clear.
 - **Put only what the link should show in the view.** The view is the whole boundary: a column it selects is readable by whoever holds the link. Filter the view to the states a link may see (a draft's or a void's token reads nothing).
 - **Never mark a table that has the tenant column.** Model load refuses it. Mark a view over it that leaves the tenant column out.
-- **BifrostQL never logs the value.** It is a bound parameter, never SQL text. A link request's GraphQL errors are logged by code and path only, since a validation error can quote the literal it rejected. Your host's request log is yours. ASP.NET Core's request logging writes the path, and a link page's path holds the token, so keep `Microsoft.AspNetCore.Hosting.Diagnostics` above `Information`, or filter `/i/` out.
+- **BifrostQL never logs the value.** It is a bound parameter, never SQL text. A link request's GraphQL errors are logged by code and path only, since a validation error can quote the literal it rejected. Your host's request log is yours: ASP.NET Core's request logging, proxies and APM tools record paths. Keep the token in the URL's fragment (`/i/#<token>`), which is never sent; if it must be in the path, keep `Microsoft.AspNetCore.Hosting.Diagnostics` above `Information` and filter `/i/` out of every other log.
+- **Revoke a link by changing its token, or by deleting the row.** A soft-deleted row reads nothing through its link.
 - **A link read is not a write.** Every write by a link caller is refused (401).

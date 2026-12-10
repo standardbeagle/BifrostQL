@@ -34,15 +34,16 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
     // constant-time re-check keeps that from reading the row.
     private const string Schema =
         "CREATE TABLE invoices (id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, number TEXT NOT NULL, " +
-        "  token TEXT COLLATE NOCASE NOT NULL, secret_note TEXT NULL);" +
+        "  token TEXT COLLATE NOCASE NOT NULL, secret_note TEXT NULL, deleted_at TEXT NULL);" +
         "CREATE TABLE invoice_files (id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL, attachment TEXT NULL);" +
-        "CREATE VIEW invoice_link AS SELECT id, number, token FROM invoices;" +
-        "CREATE VIEW invoice_link_files AS SELECT f.id AS id, i.token AS token, f.attachment AS attachment, i.secret_note AS note " +
+        "CREATE VIEW invoice_link AS SELECT id, number, token, deleted_at FROM invoices;" +
+        "CREATE VIEW invoice_link_files AS SELECT f.id AS id, i.token AS token, f.attachment AS attachment, i.secret_note AS note, i.deleted_at AS deleted_at " +
         "  FROM invoice_files f JOIN invoices i ON i.id = f.invoice_id;";
 
     private const string Token = "tok_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6";
     private const string OtherToken = "tok_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4";
     private const string WrongToken = "tok_000000000000000000000000000000000";
+    private const string DeletedToken = "tok_DELETEDdeleted0123456789abcdefgh";
     private const string Audience = "bifrost-api";
     private const string Issuer = "https://api-issuer.test";
     private const string SigningKey = "link-read-http-tests-key-0123456789abcdef";
@@ -59,8 +60,10 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         Directory.CreateDirectory(_spaDir);
         await File.WriteAllTextAsync(Path.Combine(_spaDir, "index.html"), "<html><body>spa-shell</body></html>");
         await ExecAsync(Schema +
-            $"INSERT INTO invoices VALUES (1, 'acme', 'INV-1', '{Token}', 'acme only');" +
-            $"INSERT INTO invoices VALUES (2, 'globex', 'INV-2', '{OtherToken}', 'globex only');" +
+            $"INSERT INTO invoices VALUES (1, 'acme', 'INV-1', '{Token}', 'acme only', NULL);" +
+            $"INSERT INTO invoices VALUES (2, 'globex', 'INV-2', '{OtherToken}', 'globex only', NULL);" +
+            $"INSERT INTO invoices VALUES (3, 'acme', 'INV-3', '{DeletedToken}', NULL, '2026-12-01');" +
+            $"INSERT INTO invoice_files VALUES (30, 3, '{StoredFile("acme/deleted.pdf")}');" +
             $"INSERT INTO invoice_files VALUES (10, 1, '{StoredFile("acme/a.pdf")}');" +
             $"INSERT INTO invoice_files VALUES (11, 1, '{StoredFile("acme/b.pdf")}');" +
             $"INSERT INTO invoice_files VALUES (20, 2, '{StoredFile("globex/c.pdf")}');");
@@ -126,6 +129,10 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         new object[] { "_contains", """{ invoice_link(filter: { token: { _contains: "tok_" } }) { data { number } } }""" },
         new object[] { "an or around the _eq", $$"""{ invoice_link(filter: { or: [{ token: { _eq: "{{Token}}" } }, { number: { _neq: "x" } }] }) { data { number } } }""" },
         new object[] { "a short value", $$"""{ invoice_link(filter: { token: { _eq: "{{Token[..31]}}" } }) { data { number } } }""" },
+        new object[] { "offset", $$"""{ invoice_link(filter: { token: { _eq: "{{Token}}" } }, offset: 1) { total } }""" },
+        new object[] { "more lookups than one request may hold", string.Concat("{ ", string.Join(" ",
+            Enumerable.Range(0, 5).Select(i => $$"""a{{i}}: invoice_link(filter: { token: { _eq: "{{WrongToken}}" } }) { total }""")), " }") },
+        new object[] { "lookups spread from a fragment", $$"""query { ...F ...F } fragment F on Query { a: invoice_link(filter: { token: { _eq: "{{WrongToken}}" } }) { total } b: invoice_link(filter: { token: { _eq: "{{WrongToken}}" } }) { total } c: invoice_link(filter: { token: { _eq: "{{WrongToken}}" } }) { total } d: invoice_link(filter: { token: { _eq: "{{WrongToken}}" } }) { total } e: invoice_link(filter: { token: { _eq: "{{WrongToken}}" } }) { total } }""" },
         new object[] { "_primaryKey", $$"""{ invoice_link(filter: { token: { _eq: "{{Token}}" } }, _primaryKey: ["2"]) { data { number } } }""" },
         new object[] { "the tenant table", "{ invoices { data { number secret_note } } }" },
         new object[] { "the tenant table by the token", $$"""{ invoices(filter: { token: { _eq: "{{Token}}" } }) { data { secret_note } } }""" },
@@ -165,8 +172,52 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         using var own = await PostAsync("{ invoices { data { number } } }", bearer: BearerToken("acme"));
         var ownJson = await JsonAsync(own);
         ownJson.TryGetProperty("errors", out _).Should().BeFalse(ownJson.ToString());
-        Rows(ownJson, "invoices").Select(r => r.GetProperty("number").GetString()).Should().Equal("INV-1");
+        Rows(ownJson, "invoices").Select(r => r.GetProperty("number").GetString()).Should().Equal("INV-1", "INV-3");
     }
+
+    [Fact]
+    public async Task Anonymous_MayHoldUpToFourLookups()
+    {
+        var query = string.Concat("{ ", string.Join(" ",
+            Enumerable.Range(0, 4).Select(i => $$"""a{{i}}: invoice_link(filter: { token: { _eq: "{{Token}}" } }) { total }""")), " }");
+
+        using var reply = await PostAsync(query);
+
+        reply.StatusCode.Should().Be(HttpStatusCode.OK, await reply.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(Token)]
+    [InlineData("TOK_A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6")]
+    public async Task Anonymous_AnEmptyWindowReportsNoTotal(string value)
+    {
+        // limit: 0 returns no row, so no value was checked exactly; the database's count of a case
+        // variant must not confirm it.
+        using var reply = await PostAsync($$"""{ invoice_link(filter: { token: { _eq: "{{value}}" } }, limit: 0) { total } }""");
+
+        reply.StatusCode.Should().Be(HttpStatusCode.OK, await reply.Content.ReadAsStringAsync());
+        (await JsonAsync(reply)).GetProperty("data").GetProperty("invoice_link").GetProperty("total").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Anonymous_ReadsNothing_OfASoftDeletedRow()
+    {
+        using var read = await PostAsync($$"""{ invoice_link(filter: { token: { _eq: "{{DeletedToken}}" } }) { data { number } } }""");
+        using var file = await PostAsync(FileDownload($"""link: "{DeletedToken}", id: "30" """));
+
+        read.StatusCode.Should().Be(HttpStatusCode.OK, await read.Content.ReadAsStringAsync());
+        Rows(await JsonAsync(read), "invoice_link").Should().BeEmpty("soft-delete still narrows a link read");
+        file.StatusCode.Should().Be(HttpStatusCode.OK, await file.Content.ReadAsStringAsync());
+        (await JsonAsync(file)).GetProperty("data").GetProperty("_fileDownload").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Theory]
+    [InlineData("203.0.113.7", "203.0.113.7")]
+    [InlineData("::ffff:203.0.113.7", "203.0.113.7")]
+    [InlineData("2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64")]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:2::/64")]
+    public void RateLimit_KeysIPv6ByItsSlash64(string address, string partition)
+        => LinkRateLimiter.PartitionOf(IPAddress.Parse(address)).Should().Be(partition);
 
     // ---- files -------------------------------------------------------------------------------
 
@@ -308,8 +359,8 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         {
             ":root { link-paths: /i/ }",
             "main.invoices { tenant-filter: tenant_id }",
-            "main.invoice_link { link-read: token }",
-            "main.invoice_link_files { link-read: token }",
+            "main.invoice_link { link-read: token; soft-delete: deleted_at }",
+            "main.invoice_link_files { link-read: token; soft-delete: deleted_at }",
             $"main.invoice_link_files.attachment {{ storage: `provider:local;bucket:{bucketDir}` }}",
         };
         var values = new Dictionary<string, string?>

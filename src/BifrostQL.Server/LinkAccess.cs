@@ -31,6 +31,12 @@ namespace BifrostQL.Server
 
         /// <summary>The window the limit counts over (default one minute).</summary>
         public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+
+        /// <summary>
+        /// The most link lookups (root fields) one link request may hold (default 4). With the
+        /// permit limit this bounds the values one address can try: by default 240 a minute.
+        /// </summary>
+        public int MaxRootFields { get; set; } = 4;
     }
 
     /// <summary>
@@ -64,13 +70,30 @@ namespace BifrostQL.Server
             retryAfter = _window;
             if (_limiter is null)
                 return true;
-            var address = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var address = PartitionOf(context.Connection.RemoteIpAddress);
             using var lease = _limiter.AttemptAcquire(address);
             if (lease.IsAcquired)
                 return true;
             if (lease.TryGetMetadata(MetadataName.RetryAfter, out var after))
                 retryAfter = after;
             return false;
+        }
+
+        /// <summary>
+        /// The budget an address draws on: an IPv4 address, or an IPv6 address's /64 (one host
+        /// commonly holds a whole /64, so a /128 key would give it unlimited budgets).
+        /// </summary>
+        internal static string PartitionOf(System.Net.IPAddress? address)
+        {
+            if (address is null)
+                return "unknown";
+            if (address.IsIPv4MappedToIPv6)
+                address = address.MapToIPv4();
+            if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+                return address.ToString();
+            var bytes = address.GetAddressBytes();
+            Array.Clear(bytes, 8, 8);
+            return new System.Net.IPAddress(bytes) + "/64";
         }
 
         public void Dispose() => _limiter?.Dispose();
@@ -194,7 +217,9 @@ namespace BifrostQL.Server
     /// </summary>
     internal sealed class LinkReadDocumentRule : ValidationRuleBase
     {
-        private static readonly HashSet<string> RootArguments = new(StringComparer.Ordinal) { "filter", "limit", "offset", "sort" };
+        // No offset: a window past the rows would read the database's count without any row's
+        // value being checked exactly.
+        private static readonly HashSet<string> RootArguments = new(StringComparer.Ordinal) { "filter", "limit", "sort" };
         private static readonly HashSet<string> PagedFields = new(StringComparer.Ordinal) { "data", "total", "offset", "limit" };
         private const string FileDownloadField = "_fileDownload";
         private const string FileDownloadResultType = "FileDownloadResult";
@@ -204,8 +229,11 @@ namespace BifrostQL.Server
         private readonly HashSet<string> _pagedTypes = new(StringComparer.Ordinal);
         private readonly INodeVisitor _visitor;
 
-        public LinkReadDocumentRule(IDbModel model)
+        private readonly int _maxRootFields;
+
+        public LinkReadDocumentRule(IDbModel model, int maxRootFields)
         {
+            _maxRootFields = Math.Max(1, maxRootFields);
             foreach (var table in model.Tables)
             {
                 if (LinkRead.ColumnFor(table) is null)
@@ -219,6 +247,14 @@ namespace BifrostQL.Server
                 {
                     if (operation.Operation != OperationType.Query)
                         Refuse(context, operation);
+                }),
+                new MatchingNodeVisitor<GraphQLDocument>((document, context) =>
+                {
+                    // Every root field is a lookup the database runs. Counted over the whole
+                    // document, fragments spread at the root included, so aliases cannot turn one
+                    // rate-limit permit into thousands of guesses.
+                    if (CountRootFields(document) > _maxRootFields)
+                        Refuse(context, document);
                 }),
                 new MatchingNodeVisitor<GraphQLField>(CheckField));
         }
@@ -267,6 +303,39 @@ namespace BifrostQL.Server
             if (parent.Name == FileDownloadResultType)
                 return;
             Refuse(context, field);
+        }
+
+        private static int CountRootFields(GraphQLDocument document)
+        {
+            var fragments = document.Definitions.OfType<GraphQLFragmentDefinition>()
+                .ToDictionary(f => f.FragmentName.Name.StringValue, StringComparer.Ordinal);
+            var count = 0;
+            foreach (var operation in document.Definitions.OfType<GraphQLOperationDefinition>())
+                count += Count(operation.SelectionSet, new HashSet<string>(StringComparer.Ordinal));
+            return count;
+
+            int Count(GraphQLSelectionSet? set, HashSet<string> seen)
+            {
+                var total = 0;
+                foreach (var selection in set?.Selections ?? new List<ASTNode>())
+                {
+                    switch (selection)
+                    {
+                        case GraphQLField field when field.Name.StringValue != "__typename":
+                            total++;
+                            break;
+                        case GraphQLInlineFragment inline:
+                            total += Count(inline.SelectionSet, seen);
+                            break;
+                        case GraphQLFragmentSpread spread
+                            when fragments.TryGetValue(spread.FragmentName.Name.StringValue, out var fragment)
+                                && seen.Add(fragment.FragmentName.Name.StringValue):
+                            total += Count(fragment.SelectionSet, seen);
+                            break;
+                    }
+                }
+                return total;
+            }
         }
 
         private static void Refuse(ValidationContext context, ASTNode node)

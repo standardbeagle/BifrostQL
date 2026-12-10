@@ -64,7 +64,10 @@ namespace BifrostQL.Server
             // a referrer: its URL carries the link value. With auth on it passes the login gate.
             app.Use(async (context, next) =>
             {
-                if (await LinkAdmission.IsLinkPageAsync(context, endpointPath, playgroundPath))
+                // Only a request with no sign-in is a link page's visitor; a signed-in one needs no
+                // pass, and skipping it keeps the model load off signed-in traffic.
+                if (!(context.User?.Identity?.IsAuthenticated ?? false)
+                    && await LinkAdmission.IsLinkPageAsync(context, endpointPath, playgroundPath))
                 {
                     context.Items[LinkPageItemKey] = true;
                     LinkAdmission.AddResponseHeaders(context);

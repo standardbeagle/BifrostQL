@@ -151,8 +151,8 @@ public static class LinkRead
     /// <summary>
     /// The link rules for one read of <paramref name="table"/>, at the read funnel every surface
     /// shares. Returns true when the rules decided the read: <paramref name="scope"/> is then the
-    /// whole row filter and no other transformer applies (a link caller has no tenant, claims or
-    /// policy identity). Returns false when the ordinary transformers decide. Throws
+    /// link-value filter, and only transformers that do not bind an identity
+    /// (<see cref="BindsIdentity"/>) are ANDed to it. Returns false when the ordinary transformers decide. Throws
     /// <see cref="Refused"/> when the read is not allowed.
     /// <list type="bullet">
     /// <item>A strict link caller reaches link objects only.</item>
@@ -190,6 +190,15 @@ public static class LinkRead
         scope = TableFilterFactory.Equals(table, column.ColumnName, value);
         return true;
     }
+
+    /// <summary>
+    /// Whether <paramref name="transformer"/> scopes rows by the caller's identity (tenant,
+    /// auto-filter claims, policy). Those do not apply to a link read: the caller has none, and
+    /// the object is refused at model load when it carries a tenant or auto filter. Every other
+    /// transformer (soft-delete, a host's own row filter) still narrows a link read.
+    /// </summary>
+    public static bool BindsIdentity(IFilterTransformer transformer)
+        => transformer is TenantFilterTransformer or AutoFilterTransformer or PolicyFilterTransformer;
 
     /// <summary>
     /// The link value a link caller's filter presents for <paramref name="table"/>, or a

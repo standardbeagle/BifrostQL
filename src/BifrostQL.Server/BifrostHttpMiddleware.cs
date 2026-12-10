@@ -85,7 +85,9 @@ namespace BifrostQL.Server
             // that (auth on), it is strict: it reaches link objects and nothing else, and every
             // refusal answers 401. No claim can stamp the marker: it is an object, set only here.
             var strictLink = context.Items.ContainsKey(LinkAdmission.GraphQlItemKey);
-            if (outcome == BifrostIdentityOutcome.Anonymous)
+            // A principal that authenticated but projects to an empty context is not a link
+            // caller: it signed in, so it reads a link object only through policy lines.
+            if (outcome == BifrostIdentityOutcome.Anonymous && !(context.User?.Identity?.IsAuthenticated ?? false))
             {
                 LinkRead.MarkCaller(userContext, strictLink);
                 LinkAdmission.AddResponseHeaders(context);
@@ -267,7 +269,9 @@ namespace BifrostQL.Server
             // A strict link caller (auth on, not signed in) may send only a link read.
             if (LinkRead.CallerOf(userContext) is { Strict: true })
                 options.ValidationRules = GraphQL.Validation.DocumentValidator.CoreRules
-                    .Append(new LinkReadDocumentRule(setup.Model)).ToList();
+                    .Append(new LinkReadDocumentRule(setup.Model,
+                        services.GetService<BifrostLinkOptions>()?.MaxRootFields ?? new BifrostLinkOptions().MaxRootFields))
+                    .ToList();
             return await _documentExecutor.ExecuteAsync(options);
         }
 

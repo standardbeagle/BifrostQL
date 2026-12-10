@@ -1313,8 +1313,8 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// Answers a link read as empty unless every row's stored link value is exactly the
-        /// presented one (<see cref="Auth.LinkRead.ValueMatches"/>). The database's <c>=</c> found the
+        /// Answers a link read as empty (rows and total) unless it returned rows and every row's
+        /// stored link value is exactly the presented one (<see cref="Auth.LinkRead.ValueMatches"/>). The database's <c>=</c> found the
         /// rows; under a case- or pad-insensitive collation it also finds values that differ, which
         /// this exact, constant-time comparison does not accept.
         /// </summary>
@@ -1331,7 +1331,10 @@ namespace BifrostQL.Core.Resolvers
                 // Every row is compared, so the time taken does not show where a mismatch was.
                 allMatch &= Auth.LinkRead.ValueMatches(presented, row[at] is DBNull ? null : row[at]);
             }
-            if (allMatch)
+            // A read that returns no row reports a total of 0 too: otherwise a window past the
+            // rows (`limit: 0`) would let the database's count confirm a value the exact match
+            // never checked.
+            if (allMatch && rows.data.Count > 0)
                 return;
             data[query.KeyName] = (rows.index, new List<object?[]>());
             var countKey = query.KeyName + "=>count";

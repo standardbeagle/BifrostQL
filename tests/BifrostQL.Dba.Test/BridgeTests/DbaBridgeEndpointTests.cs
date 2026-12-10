@@ -107,8 +107,12 @@ public sealed class DbaBridgeEndpointTests : IAsyncLifetime
         await Ok("dba-recording-stop", $$"""{"recordingId":"{{id}}"}""");
         await Ok("dba-monitor-snapshot", "{}");
         await Ok("dba-index-suggestions", "{}");
-        var preview = await Ok("dba-ddl-preview", $$"""{"action":"{{DbaDdlPreviewRequest.Actions[0]}}","target":{{node}}}""");
-        preview.GetProperty("status").GetString().Should().Be("unavailable");
+        // create-index renders only a suggestion the host stored (slice E): one it never made is the
+        // caller's 400, which still proves the route.
+        var (previewed, previewBody) = await PostAsync("dba-ddl-preview", $$"""{"action":"create-index","target":{{node}},"suggestionId":"sg_0000000000000000"}""");
+        previewed.Should().Be(HttpStatusCode.BadRequest, previewBody.ToString());
+        previewBody.ToString().Should().Contain("no longer available");
+        answered.Add("dba-ddl-preview");
 
         // Apply runs only a stored preview: an unknown token is the caller's 400, which still proves the route.
         var (applied, applyBody) = await PostAsync("dba-ddl-apply", """{"previewToken":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","confirm":true}""");

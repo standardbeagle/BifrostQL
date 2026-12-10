@@ -1,0 +1,33 @@
+{
+  "description": "A read-mostly workload on the standard DBA fixture: two hot read families on orders, one on order_lines, and a trickle of inserts (0.2% of executions). Plain lowercase SQL that every engine runs as written.",
+  "statements": [
+    {
+      "fingerprint": "orders-paid-day",
+      "text": "SELECT id, total, customer_id FROM orders WHERE status = 'paid' AND created_at >= '2025-12-31' AND created_at < '2026-01-01' ORDER BY created_at",
+      "executions": 400,
+      "totalDurationUs": 4000000,
+      "logicalReads": 40000
+    },
+    {
+      "fingerprint": "orders-by-customer",
+      "text": "SELECT o.total, o.created_at FROM orders o WHERE o.customer_id = 42 ORDER BY o.created_at DESC",
+      "executions": 300,
+      "totalDurationUs": 900000,
+      "logicalReads": 15000
+    },
+    {
+      "fingerprint": "lines-by-sku",
+      "text": "SELECT order_id, qty, price FROM order_lines WHERE sku = 'SKU-7'",
+      "executions": 250,
+      "totalDurationUs": 2500000,
+      "logicalReads": 25000
+    },
+    {
+      "fingerprint": "orders-insert",
+      "text": "INSERT INTO orders (customer_id, status, total, created_at) VALUES (1, 'open', 1.5, '2026-01-02')",
+      "executions": 2,
+      "totalDurationUs": 400,
+      "logicalReads": 6
+    }
+  ]
+}

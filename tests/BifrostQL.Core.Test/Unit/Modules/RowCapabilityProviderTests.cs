@@ -119,8 +119,10 @@ public sealed class RowCapabilityProviderTests
     [Fact]
     public async Task Provider_SelfDenyRefusesUpdateOnTheCallersOwnRow_AdminIncluded()
     {
-        // policy-self-column defaults to user_id when omitted (PolicyConfigCollector).
-        var table = TestTable("policy-actions: update, delete; policy-self-deny: profile_id; policy-admin-role: admin");
+        // policy-self-column defaults to user_id when omitted (PolicyConfigCollector). The list
+        // names every column the caller could write besides the self column, so no update of the
+        // caller's own row can succeed.
+        var table = TestTable("policy-actions: update, delete; policy-self-deny: profile_id, household_id; policy-admin-role: admin");
         var provider = new RowCapabilityProvider();
 
         // The read projects SelfDeny.RenderNotOwnRow as 1/0 (no projection when the caller has
@@ -138,9 +140,43 @@ public sealed class RowCapabilityProviderTests
     }
 
     [Fact]
+    public async Task Provider_SelfDenyLeavesUpdateOnTheCallersOwnRow_WhenAnotherColumnIsWritable()
+    {
+        // The write refuses only an update that writes profile_id or the self column on the
+        // caller's own row; an update of household_id succeeds, so _can.update says so.
+        var table = TestTable("policy-actions: update, delete; policy-self-deny: profile_id; policy-admin-role: admin");
+        var provider = new RowCapabilityProvider();
+
+        var own = await Compute(provider, table, NotOwnRow(Row(user: 1, profile: 5), 0), Caller(userId: 1));
+        var adminOwn = await Compute(provider, table, NotOwnRow(Row(user: 1, profile: 5), 0), Admin(userId: 1));
+        var missing = await Compute(provider, table, Row(user: 2, profile: 5), Caller(userId: null));
+
+        own.Update.Should().BeTrue("household_id is writable and not listed");
+        adminOwn.Update.Should().BeTrue();
+        missing.Update.Should().BeFalse("a row with no projected owner answer still fails closed");
+    }
+
+    [Fact]
+    public async Task Provider_SelfDenyCountsOnlyTheColumnsThisCallerMayWrite()
+    {
+        // household_id is write-denied for everyone, so profile_id (listed) and user_id (the
+        // self column) are all an update could set: the caller's own row has no update.
+        var denied = TestTable("policy-actions: update; policy-self-deny: profile_id; policy-write-deny: household_id");
+        // household_id is denied only to contractors: anyone else can still update their own row.
+        var roleDenied = TestTable("policy-actions: update; policy-self-deny: profile_id; policy-write-deny: household_id; policy-write-deny-roles: contractor");
+        var provider = new RowCapabilityProvider();
+        var ownRow = NotOwnRow(Row(user: 1, profile: 5), 0);
+
+        (await Compute(provider, denied, ownRow, Caller(userId: 1))).Update.Should().BeFalse();
+        (await Compute(provider, roleDenied, ownRow, Caller(userId: 1, null, "contractor"))).Update.Should().BeFalse("nothing unlisted is writable for a contractor");
+        (await Compute(provider, roleDenied, ownRow, Caller(userId: 1))).Update.Should().BeTrue();
+        (await Compute(provider, denied, NotOwnRow(Row(user: 2, profile: 5), 1), Caller(userId: 1))).Update.Should().BeTrue("another person's row");
+    }
+
+    [Fact]
     public async Task Provider_SelfDenyComposesWithRowScope()
     {
-        var table = TestTable("policy-row-scope: user_id = {user_id}; policy-actions: update, delete; policy-self-deny: profile_id");
+        var table = TestTable("policy-row-scope: user_id = {user_id}; policy-actions: update, delete; policy-self-deny: profile_id, household_id");
         var provider = new RowCapabilityProvider();
 
         var own = await Compute(provider, table, NotOwnRow(Row(user: 1, profile: 5), 0), Caller(userId: 1));

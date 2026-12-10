@@ -11,8 +11,9 @@ namespace BifrostQL.Core.Modules;
 /// (<c>policy-row-scope</c>), a self deny (<c>policy-self-deny</c>) and/or a write scope
 /// (<c>policy-write-scope</c>). The answer composes the same rules the mutation path
 /// enforces: the table's action allow-list, the row-scope match (or its admin /
-/// exempt-grant / role bypass), the self-deny refusal of the caller's own row, which no
-/// bypass lifts, and the write scope over the stored row (or its admin / exempt-grant
+/// exempt-grant / role bypass), the self-deny refusal of the caller's own row when the
+/// listed columns are every column the caller could otherwise write (no bypass lifts it),
+/// and the write scope over the stored row (or its admin / exempt-grant
 /// bypass, <see cref="WriteScope.Binds"/>).
 ///
 /// <para>The write scope and the self-deny rule are SQL, so they are not evaluated here: the
@@ -86,7 +87,7 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
         // The database login's grants narrow the answer as they narrow _dbSchema.allowedActions.
         var update = _evaluator.CanAct(policy, PolicyAction.Update, identity).Allowed
             && context.Table.LoginGrants.Allows(PolicyAction.Update)
-            && !(selfDeny && SelfDenied(context))
+            && !(selfDeny && SelfDenied(context, policy, identity))
             && (!scoped || WithinScope(context, policy, scope, identity))
             && inWriteScope;
         var delete = _evaluator.CanAct(policy, PolicyAction.Delete, identity).Allowed
@@ -154,13 +155,42 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
 
     /// <summary>
     /// The self-deny rule narrows update only, and the admin bypass is deliberately not
-    /// consulted (PolicyMutationTransformer). The answer is the projected
+    /// consulted (PolicyMutationTransformer). Whose row it is comes from the projected
     /// <see cref="SelfDeny.RenderNotOwnRow"/>, the predicate the update itself carries, so a row
     /// whose self column is NULL is nobody's own row on both sides. No projection (a missing
     /// user id, a read that did not project it) fails closed.
+    /// <para>On the caller's own row the write refuses only an update that writes a listed column
+    /// or the self column, so the row answers "no update" only when those are every column the
+    /// caller could otherwise write (<see cref="SelfDenyCoversEveryWritableColumn"/>). Otherwise an
+    /// update that writes none of them succeeds, and <c>update</c> follows the other rules.</para>
     /// </summary>
-    private static bool SelfDenied(ComputedColumnContext context)
-        => !ProjectedTrue(context, NotOwnRowColumn);
+    private bool SelfDenied(ComputedColumnContext context, TablePolicy policy, AppIdentity identity)
+    {
+        if (!context.Row.TryGetValue(NotOwnRowColumn, out var value) || value is null or DBNull)
+            return true;
+        if (ProjectedTrue(context, NotOwnRowColumn))
+            return false;
+        return SelfDenyCoversEveryWritableColumn(context.Table, policy, identity);
+    }
+
+    /// <summary>
+    /// Whether every column an update of <paramref name="table"/> can SET, and that
+    /// <paramref name="identity"/> may write by the column policy, is one the self-deny rule
+    /// refuses on the caller's own row: a <c>policy-self-deny</c> column, or the self column when
+    /// it is not a key (the rule the write applies, PolicyMutationTransformer "Self deny").
+    /// </summary>
+    private bool SelfDenyCoversEveryWritableColumn(IDbTable table, TablePolicy policy, AppIdentity identity)
+    {
+        foreach (var column in Schema.TableSchemaGenerator.UpdateSetColumns(table))
+        {
+            if (policy.SelfDenyColumns.Contains(column.ColumnName)
+                || string.Equals(column.ColumnName, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (_evaluator.IsColumnAllowed(policy, column.ColumnName, PolicyDirection.Write, identity).Allowed)
+                return false;
+        }
+        return true;
+    }
 
     private bool WithinScope(ComputedColumnContext context, TablePolicy policy, RowScopeTerm scope, AppIdentity identity)
     {

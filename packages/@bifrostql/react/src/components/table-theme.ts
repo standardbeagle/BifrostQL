@@ -68,6 +68,13 @@ export interface ThemeTokens {
   disabledBg?: string;
   disabledColor?: string;
   disabledBorder?: string;
+  /**
+   * The border of text inputs (the toolbar search, the filter builder). An
+   * input's boundary is how it is found, so it needs 3:1 against the
+   * background it sits on (WCAG 1.4.11); `buttonBorder` is decoration on a
+   * labelled button and need not.
+   */
+  inputBorderColor?: string;
   padding?: string;
   densePadding?: string;
   shadow?: string;
@@ -88,8 +95,10 @@ const defaultTokens: Required<ThemeTokens> = {
   hoverBg: '#f9fafb',
   stripedBg: '#f8fafc',
   accentColor: '#3b82f6',
-  errorColor: '#dc2626',
-  mutedColor: '#9ca3af',
+  // An inline cell error sits on the hover row: #dc2626 was 4.4:1 there.
+  errorColor: '#b91c1c',
+  // #9ca3af was 2.5:1 on white: pagination, empty and loading text failed AA.
+  mutedColor: '#6b7280',
   surfaceBg: '#fff',
   overlayBg: 'rgba(255, 255, 255, 0.7)',
   buttonBg: '#fff',
@@ -98,6 +107,7 @@ const defaultTokens: Required<ThemeTokens> = {
   disabledBg: '#f9fafb',
   disabledColor: '#9ca3af',
   disabledBorder: '#e5e7eb',
+  inputBorderColor: '#6b7280',
   padding: '12px 16px',
   densePadding: '4px 8px',
   shadow: 'none',
@@ -148,6 +158,8 @@ function buildThemeFromTokens(tokens: Required<ThemeTokens>): TableTheme {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: '8px',
       padding: tokens.padding,
       borderTop: `1px solid ${tokens.borderColor}`,
       fontSize: tokens.fontSize,
@@ -237,6 +249,8 @@ function buildThemeFromTokens(tokens: Required<ThemeTokens>): TableTheme {
       display: 'flex',
       justifyContent: 'flex-end',
       gap: '8px',
+      // Wraps rather than widening the page at 320px (WCAG 1.4.10).
+      flexWrap: 'wrap',
       borderBottom: `1px solid ${tokens.borderColor}`,
     },
     toolbarButton: {
@@ -291,7 +305,7 @@ function buildThemeFromTokens(tokens: Required<ThemeTokens>): TableTheme {
       flex: '1 1 auto',
       maxWidth: '320px',
       padding: '4px 8px',
-      border: `1px solid ${tokens.buttonBorder}`,
+      border: `1px solid ${tokens.inputBorderColor}`,
       borderRadius: tokens.borderRadius,
       fontSize: tokens.fontSize,
       color: tokens.bodyColor,
@@ -500,7 +514,7 @@ const darkTokens: Required<ThemeTokens> = {
   hoverBg: '#1f2937',
   stripedBg: '#1a2332',
   accentColor: '#60a5fa',
-  errorColor: '#f87171',
+  errorColor: '#fca5a5',
   mutedColor: '#9ca3af',
   surfaceBg: '#1f2937',
   overlayBg: 'rgba(17, 24, 39, 0.7)',
@@ -510,6 +524,7 @@ const darkTokens: Required<ThemeTokens> = {
   disabledBg: '#1f2937',
   disabledColor: '#6b7280',
   disabledBorder: '#374151',
+  inputBorderColor: '#6b7280',
   padding: '12px 16px',
   densePadding: '4px 8px',
   shadow: 'none',

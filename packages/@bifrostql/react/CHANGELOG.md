@@ -147,6 +147,19 @@ the call-site update it requires.
 
 ### Added
 
+- **`BifrostTable` accessibility props: `tableLabel`, `rowLabel` and
+  `labels`.** `tableLabel` names the table (a visually hidden `<caption>`),
+  the scroll region around it and its pagination landmark; it defaults to
+  "`<table>` data table", so give each table on a page its own. `rowLabel(row)`
+  is the row's name in its controls ("Select Alice", "Expand Alice", "Actions
+  for Alice"); it defaults to the first data column's text, else the row key.
+  `labels` (type `TableLabels`, defaults in `DEFAULT_TABLE_LABELS`) rewords or
+  translates every string the table gives assistive technology. `TableHeader`
+  and `Pagination` take `labels`, `Pagination` takes `label`, `ColumnSelector`
+  takes `label`, and `FilterBuilder` takes `labels` (`FilterBuilderLabels`).
+  `CellEditorProps.errorId` gives a custom `editorComponent` the id of its
+  cell's error text, for `aria-describedby`.
+
 - **`@bifrostql/react/chat`: the client for the BifrostQL chat endpoints.** A new entry point with no React and no TanStack Query: `createChatClient({ fetchFn, basePath, headers, credentials })` returns `createConversation`, `streamMessage` (an async iterator of `ChatStreamEvent`s), `resolveConfirmation`, `mediaFetchPath` and `resolveMediaUrl`. `fetchFn` is required, as `(url, init) => fetch(url, init)` or a function that adds your profile header: outside the GraphQL client's transport this package makes no request of its own. `parseSseStream` is the SSE parser underneath. `ChatStreamEvent` adds two events: `view` (a live grid, chart, pivot or dashboard a chat tool produced, as a spec of GraphQL names and filter values to fetch through your own GraphQL client) and `pin-proposal` (the model proposes pinning a view to a dashboard; nothing is saved until the user acts). `parseChatView` and `parseChatPinProposal` drop a malformed envelope, so an unknown view kind never reaches a renderer. The client moved here from `examples/chat`, which now imports it.
 
 - **`labelSortTokens(link, direction, members)`: sort a foreign-key column by its label.** The sort tokens for a foreign-key column that shows its linked row's label: the server's `<link>__<label>` member, then the key columns, or the key columns alone when `members` (from `SORT_MEMBERS_QUERY`, read with `readSortMembers`) does not offer it. `sortEnumTypeName(table)` names the enum to read.
@@ -455,6 +468,57 @@ the call-site update it requires.
 
 ### Fixed
 
+- **`BifrostTable` meets WCAG 2.2 AA in the parts an app inherits.**
+  - _Headers._ The select, expand and actions columns have names (visually
+    hidden "Select" and "Expand", visible "Actions"), so none is an empty
+    header (axe `empty-table-header`). `aria-sort` is set only on a column the
+    user can sort: a checkbox, expand, actions or unsortable column used to
+    carry `aria-sort="none"`. The sort arrow is hidden from assistive
+    technology; its state is the header's `aria-sort`. The headless
+    `a11y.getHeaderCellProps` follows the same rule.
+  - _Selection._ Each row checkbox is named for its row ("Select Alice", was
+    "Select row" on every row); the header checkbox shows the mixed state when
+    some rows are selected.
+  - _Expand toggles_ are named for their row and, while open, point at the
+    details row with `aria-controls`.
+  - _Row actions menu_ follows the WAI-ARIA menu button pattern: the button is
+    named for its row ("Actions for Alice", visible text unchanged), opening
+    moves focus to the first item (ArrowUp: the last), arrows, Home and End
+    move between items, and Escape or a choice closes it and returns focus to
+    the button. The panel is positioned against the viewport, so the table's
+    scroll region no longer clips it. A disabled action whose label had a
+    space lost its reason: its `aria-describedby` id was split in two.
+  - _Keyboard._ A row with `onRowClick` is a tab stop that runs it on Enter,
+    and an editable cell is a tab stop that opens its editor on Enter or F2;
+    both were mouse-only. When the inline editor closes (Enter, Escape),
+    focus returns to its cell instead of the page.
+  - _Inline editor errors._ The editor is `aria-invalid` and described by its
+    error text while there is one, and shows a thicker red border, so the
+    error is not carried by colour alone. Its focus ring is no longer removed.
+  - _Pagination_ is a `<nav>` landmark named "`<table label>`, Pagination";
+    the page text is `aria-current="page"`, the buttons are named "Previous
+    page" and "Next page", and when a button disables itself under the
+    keyboard, focus moves to the other one.
+  - _Reflow._ The table scrolls inside its own focusable, named region
+    instead of widening the page at 320 px; the toolbar and pagination wrap.
+  - _Status._ A polite live region announces "Loading rows" while a read is
+    in flight and then "Showing 25 rows of 120, page 2" (or "No rows to show"),
+    plus a search notice, so a page, sort, filter or search change is heard.
+    The table is `aria-busy` meanwhile.
+  - _Target size._ Every button, checkbox and input the table, filter builder,
+    column selector, export menu and pagination draw is at least 24 x 24 px.
+  - _`FilterBuilder`_ is a named group whose column picker and value input
+    have labels; its input's focus ring is no longer removed.
+  - _`ColumnSelector` and `ExportMenu`_ report `aria-expanded` and
+    `aria-controls`, and Escape closes them and returns focus to their button.
+- **Theme defaults meet AA contrast, light and dark.** `mutedColor` was
+  `#9ca3af` (2.5:1 on white) on the pagination, empty, loading and notice
+  text; it is `#6b7280`. `errorColor` is `#b91c1c` (light) and `#fca5a5`
+  (dark), which hold 4.5:1 on a hovered row. Text inputs take a new
+  `inputBorderColor` token (`#6b7280`), 3:1 against the background, instead of
+  the decorative `buttonBorder`. A test computes the ratio of every default
+  pair in every theme, so a token change cannot regress it.
+
 - **`sqlLiteral` classifies a long digit run in linear time.** Its number
   check let a run of digits split between two quantifiers, so text such as
   50,000 zeros followed by `x` in a number column backtracked quadratically
@@ -550,6 +614,16 @@ the call-site update it requires.
   `-5` are left alone.
 
 ### Changed
+
+- **Accessible text in `BifrostTable` changed; update tests that query it.**
+  The sort arrow's `aria-label` ("sorted ascending", "unsorted") is gone:
+  assert the header's `aria-sort` instead. Row checkboxes are "Select
+  <row>", expand toggles "Expand <row>" / "Collapse <row>", the
+  `rowActionsMenu` button "<label> for <row>", and the pagination buttons
+  "Previous page" / "Next page" (visible text unchanged). `Pagination`
+  renders a `<nav>` where it rendered a `<div>`. The table now sits inside a
+  `role="region"` wrapper, and a visually hidden status region and caption
+  are rendered beside it. Test ids are unchanged.
 
 - **No longer experimental.** `@bifrostql/react` is BifrostQL's supported hook and client layer, and `@standardbeagle/edit-db` is moving its data layer onto it, so each breaking change here is listed with its call-site update and reaches the shipped editor. The package description and README say so; the React Native guide no longer says `useBifrostMutation` needs a `crypto.randomUUID()` polyfill (write keys come from `randomUuid()`, which falls back on its own).
 

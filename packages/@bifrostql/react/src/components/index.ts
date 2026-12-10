@@ -12,6 +12,7 @@ export {
   ColumnSelector,
   FilterBuilder,
   ExportMenu,
+  DEFAULT_TABLE_LABELS,
 } from './bifrost-table';
 export type {
   BifrostTableProps,
@@ -31,6 +32,8 @@ export type {
   TableGroupBy,
   TableToolbarActions,
   SelectAllControl,
+  TableLabels,
+  FilterBuilderLabels,
 } from './bifrost-table';
 export {
   getTheme,

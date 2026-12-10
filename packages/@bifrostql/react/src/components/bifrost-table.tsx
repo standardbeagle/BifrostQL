@@ -2,12 +2,14 @@ import {
   useState,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useId,
   createContext,
   useContext,
 } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { useBifrostTable } from '../hooks/use-bifrost-table';
 import type {
   ColumnConfig,
@@ -102,13 +104,136 @@ function getSortDirection(
   return entry?.direction ?? null;
 }
 
+/**
+ * The sort glyph. Decorative: the header's `aria-sort` carries the state to
+ * assistive technology, and an `aria-label` on a bare span is not exposed.
+ * The arrow's shape, not its colour, tells sighted users the direction.
+ */
 function SortArrow({ direction }: { direction: 'asc' | 'desc' | null }) {
-  if (direction === 'asc')
-    return <span aria-label="sorted ascending">{'\u2191'}</span>;
-  if (direction === 'desc')
-    return <span aria-label="sorted descending">{'\u2193'}</span>;
-  return <span aria-label="unsorted">{'\u2195'}</span>;
+  const glyph =
+    direction === 'asc' ? '\u2191' : direction === 'desc' ? '\u2193' : '\u2195';
+  return (
+    <span aria-hidden="true" data-sort-direction={direction ?? 'none'}>
+      {glyph}
+    </span>
+  );
 }
+
+// ---------------------------------------------------------------------------
+// Accessibility: labels, hidden text, target size
+// ---------------------------------------------------------------------------
+
+/**
+ * The English text the table gives assistive technology and its controls.
+ * Pass `labels` to `BifrostTable` (or a sub-component) to translate or
+ * reword any of it; what you leave out keeps its default.
+ */
+export interface TableLabels {
+  /** Hidden heading of the row-selection column. */
+  selectColumn: string;
+  /** Name of the header checkbox that selects every row on the page. */
+  selectAll: string;
+  /** Name of one row's checkbox, given the row's name (see `rowLabel`). */
+  selectRow: (rowName: string) => string;
+  /** Hidden heading of the expand-toggle column. */
+  expandColumn: string;
+  /** Name of a collapsed row's expand toggle. */
+  expandRow: (rowName: string) => string;
+  /** Name of an expanded row's toggle. */
+  collapseRow: (rowName: string) => string;
+  /** Heading of the row-actions column. */
+  actionsColumn: string;
+  /** Name of a row's `rowActionsMenu` button: its visible label, then the row. */
+  rowActionsMenu: (menuLabel: string, rowName: string) => string;
+  /** Name of the pagination landmark; the table's label is put before it. */
+  pagination: string;
+  /** Name of the previous-page button (its visible text is "Previous"). */
+  previousPage: string;
+  /** Name of the next-page button (its visible text is "Next"). */
+  nextPage: string;
+  /** The current-page text, 1-based. */
+  page: (page: number) => string;
+  /**
+   * What the table's status region says when a read settles: rows shown,
+   * the matching total when the server reports it, and the 1-based page.
+   */
+  rowsSummary: (
+    shown: number,
+    page: number,
+    total: number | undefined,
+  ) => string;
+  /** What the status region says while a read is in flight. */
+  loading: string;
+  /** Description of a cell that takes an inline edit. */
+  editHint: string;
+}
+
+export const DEFAULT_TABLE_LABELS: TableLabels = {
+  selectColumn: 'Select',
+  selectAll: 'Select all rows on this page',
+  selectRow: (rowName) => `Select ${rowName}`,
+  expandColumn: 'Expand',
+  expandRow: (rowName) => `Expand ${rowName}`,
+  collapseRow: (rowName) => `Collapse ${rowName}`,
+  actionsColumn: 'Actions',
+  rowActionsMenu: (menuLabel, rowName) => `${menuLabel} for ${rowName}`,
+  pagination: 'Pagination',
+  previousPage: 'Previous page',
+  nextPage: 'Next page',
+  page: (page) => `Page ${page}`,
+  rowsSummary: (shown, page, total) => {
+    if (shown === 0) return 'No rows to show';
+    const rows = `${shown} ${shown === 1 ? 'row' : 'rows'}`;
+    const of = total !== undefined && total > shown ? ` of ${total}` : '';
+    return `Showing ${rows}${of}, page ${page}`;
+  },
+  loading: 'Loading rows',
+  editHint: 'Press Enter to edit',
+};
+
+function resolveLabels(labels: Partial<TableLabels> | undefined): TableLabels {
+  return labels ? { ...DEFAULT_TABLE_LABELS, ...labels } : DEFAULT_TABLE_LABELS;
+}
+
+/** Visually hidden, still read by assistive technology. */
+const VISUALLY_HIDDEN: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  border: 0,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+};
+
+/**
+ * The smallest pointer target WCAG 2.2 AA allows (2.5.8). Spread before a
+ * theme's style so a theme that sizes a control larger still wins.
+ */
+const MIN_TARGET: CSSProperties = { minWidth: '24px', minHeight: '24px' };
+
+/** A 24x24 clickable box around a native checkbox, which is smaller. */
+const CHECKBOX_TARGET: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minWidth: '24px',
+  minHeight: '24px',
+  cursor: 'pointer',
+};
+
+/** A layout effect in the browser; a plain effect (no SSR warning) on the server. */
+const useIsoLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+/** The `selectable` checkbox column's synthetic field. */
+const SELECT_FIELD = '__select';
+/** The expand-toggle column's synthetic field. */
+const EXPAND_FIELD = '__expand';
+/** The row-actions column's synthetic field. */
+const ACTIONS_FIELD = '__actions';
 
 // ---------------------------------------------------------------------------
 // Composable sub-components
@@ -124,6 +249,11 @@ const SORT_BUTTON_STYLE: CSSProperties = {
   color: 'inherit',
   textAlign: 'inherit',
   cursor: 'pointer',
+  // At least 24x24 (WCAG 2.5.8) while still looking like header text.
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: '24px',
+  minWidth: '24px',
 };
 
 /** The header checkbox of a `selectable` table: every row on the page. */
@@ -148,6 +278,8 @@ export interface TableHeaderProps {
    * dotted.
    */
   canSort?: (field: string) => boolean;
+  /** Text for the synthetic columns' headings; see {@link TableLabels}. */
+  labels?: Partial<TableLabels>;
 }
 
 export function TableHeader({
@@ -158,8 +290,10 @@ export function TableHeader({
   children,
   selectAll,
   canSort,
+  labels: labelsProp,
 }: TableHeaderProps) {
   const theme = useTableTheme();
+  const labels = resolveLabels(labelsProp);
 
   if (children) {
     return <thead style={style}>{children}</thead>;
@@ -176,17 +310,24 @@ export function TableHeader({
                 style={{ ...theme.headerCell, ...theme.selectCell }}
                 role="columnheader"
               >
+                {/* A heading with no text is announced as nothing at all
+                    (axe empty-table-header): name the column, hidden. */}
+                <span style={VISUALLY_HIDDEN}>{labels.selectColumn}</span>
                 {selectAll && (
-                  <input
-                    type="checkbox"
-                    aria-label="Select all rows on this page"
-                    data-testid="select-all"
-                    checked={selectAll.checked}
-                    ref={(el) => {
-                      if (el) el.indeterminate = selectAll.indeterminate;
-                    }}
-                    onChange={selectAll.onToggle}
-                  />
+                  <label style={CHECKBOX_TARGET}>
+                    <input
+                      type="checkbox"
+                      aria-label={labels.selectAll}
+                      data-testid="select-all"
+                      checked={selectAll.checked}
+                      ref={(el) => {
+                        // `indeterminate` is the native mixed state, exposed
+                        // as aria-checked="mixed".
+                        if (el) el.indeterminate = selectAll.indeterminate;
+                      }}
+                      onChange={selectAll.onToggle}
+                    />
+                  </label>
                 )}
               </th>
             );
@@ -195,14 +336,25 @@ export function TableHeader({
           // Sorting runs on the server: a dotted field is offered only when
           // the server's sort enum has its `<link>__<column>` member.
           const isSortable =
-            col.field !== '__actions' &&
-            col.field !== '__expand' &&
+            col.field !== ACTIONS_FIELD &&
+            col.field !== EXPAND_FIELD &&
             (canSort
               ? canSort(col.field)
               : Boolean(col.sortable) && !isNestedField(col.field));
+          const heading =
+            col.field === EXPAND_FIELD && !col.header ? (
+              <span style={VISUALLY_HIDDEN}>{labels.expandColumn}</span>
+            ) : col.field === ACTIONS_FIELD ? (
+              col.header || labels.actionsColumn
+            ) : col.header ? (
+              col.header
+            ) : (
+              // A column given no heading still needs a name.
+              <span style={VISUALLY_HIDDEN}>{col.field}</span>
+            );
           const label = (
             <>
-              {col.header}
+              {heading}
               {isSortable && (
                 <span style={theme.sortIndicator}>
                   <SortArrow direction={sortDir} />
@@ -218,12 +370,16 @@ export function TableHeader({
                 ...(col.width ? { width: col.width } : {}),
               }}
               role="columnheader"
+              // Only a column the user can sort says how it is sorted; a
+              // header that cannot be sorted carries no aria-sort at all.
               aria-sort={
-                sortDir === 'asc'
-                  ? 'ascending'
-                  : sortDir === 'desc'
-                    ? 'descending'
-                    : 'none'
+                !isSortable
+                  ? undefined
+                  : sortDir === 'asc'
+                    ? 'ascending'
+                    : sortDir === 'desc'
+                      ? 'descending'
+                      : 'none'
               }
             >
               {/* A real button, so the sort is reachable by Tab and fires on
@@ -232,6 +388,7 @@ export function TableHeader({
                 <button
                   type="button"
                   style={SORT_BUTTON_STYLE}
+                  data-testid={`sort-${col.field}`}
                   onClick={() => onSort(col.field)}
                 >
                   {label}
@@ -359,6 +516,14 @@ export interface PaginationProps {
   onPrevious: () => void;
   onNext: () => void;
   style?: CSSProperties;
+  /**
+   * The landmark's accessible name. Make it unique on a page with more than
+   * one table; `BifrostTable` passes "<table label> pagination". Defaults to
+   * `labels.pagination` ("Pagination").
+   */
+  label?: string;
+  /** Button names and page text; see {@link TableLabels}. */
+  labels?: Partial<TableLabels>;
 }
 
 export function Pagination({
@@ -368,40 +533,133 @@ export function Pagination({
   onPrevious,
   onNext,
   style,
+  label,
+  labels: labelsProp,
 }: PaginationProps) {
   const theme = useTableTheme();
+  const labels = resolveLabels(labelsProp);
+  const prevRef = useRef<HTMLButtonElement>(null);
+  const nextRef = useRef<HTMLButtonElement>(null);
+  const atStart = page === 0;
+  const atEnd = dataLength < pageSize;
+
+  // A button that disables itself under the keyboard drops focus to the
+  // page body. Hand it to the other button instead (WCAG 2.4.3).
+  const lastPressed = useRef<'prev' | 'next' | null>(null);
+  useIsoLayoutEffect(() => {
+    const pressed = lastPressed.current;
+    if (!pressed) return;
+    // The browser may still report the disabled button as focused until its
+    // next focus fix-up, or may already have dropped focus to <body>.
+    const pressedButton =
+      pressed === 'next' ? nextRef.current : prevRef.current;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== pressedButton) return;
+    if (pressed === 'next' && atEnd && !atStart) prevRef.current?.focus();
+    if (pressed === 'prev' && atStart && !atEnd) nextRef.current?.focus();
+  }, [atStart, atEnd]);
 
   return (
-    <div style={{ ...theme.pagination, ...style }} data-testid="pagination">
+    <nav
+      aria-label={label ?? labels.pagination}
+      style={{ ...theme.pagination, ...style }}
+      data-testid="pagination"
+    >
       <button
+        ref={prevRef}
         type="button"
-        style={
-          page === 0 ? theme.paginationButtonDisabled : theme.paginationButton
-        }
-        disabled={page === 0}
-        onClick={onPrevious}
+        aria-label={labels.previousPage}
+        style={{
+          ...MIN_TARGET,
+          ...(atStart
+            ? theme.paginationButtonDisabled
+            : theme.paginationButton),
+        }}
+        disabled={atStart}
+        onClick={() => {
+          lastPressed.current = 'prev';
+          onPrevious();
+        }}
         data-testid="pagination-prev"
       >
         Previous
       </button>
-      <span style={theme.paginationInfo} data-testid="pagination-info">
-        Page {page + 1}
+      <span
+        style={theme.paginationInfo}
+        aria-current="page"
+        data-testid="pagination-info"
+      >
+        {labels.page(page + 1)}
       </span>
       <button
+        ref={nextRef}
         type="button"
-        style={
-          dataLength < pageSize
-            ? theme.paginationButtonDisabled
-            : theme.paginationButton
-        }
-        disabled={dataLength < pageSize}
-        onClick={onNext}
+        aria-label={labels.nextPage}
+        style={{
+          ...MIN_TARGET,
+          ...(atEnd ? theme.paginationButtonDisabled : theme.paginationButton),
+        }}
+        disabled={atEnd}
+        onClick={() => {
+          lastPressed.current = 'next';
+          onNext();
+        }}
         data-testid="pagination-next"
       >
         Next
       </button>
-    </div>
+    </nav>
   );
+}
+
+/**
+ * Open/close state for a toolbar disclosure (Columns, Export): Escape closes
+ * it and puts focus back on its button, as does a click outside.
+ */
+function useDisclosure() {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const hadFocus = rootRef.current?.contains(document.activeElement);
+      setOpen(false);
+      if (hadFocus) buttonRef.current?.focus();
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  }, []);
+
+  return {
+    open,
+    rootRef,
+    panelId,
+    close,
+    buttonProps: {
+      ref: buttonRef,
+      'aria-expanded': open,
+      'aria-controls': open ? panelId : undefined,
+      onClick: () => setOpen((v) => !v),
+    },
+  };
 }
 
 export interface ColumnSelectorProps {
@@ -409,6 +667,8 @@ export interface ColumnSelectorProps {
   visibleFields: Set<string>;
   onToggle: (field: string) => void;
   style?: CSSProperties;
+  /** The button's text and the panel's group name. Defaults to "Columns". */
+  label?: string;
 }
 
 export function ColumnSelector({
@@ -416,25 +676,30 @@ export function ColumnSelector({
   visibleFields,
   onToggle,
   style,
+  label = 'Columns',
 }: ColumnSelectorProps) {
   const theme = useTableTheme();
-  const [open, setOpen] = useState(false);
+  const { open, rootRef, panelId, buttonProps } = useDisclosure();
 
   return (
     <div
+      ref={rootRef}
       style={{ position: 'relative', ...style }}
       data-testid="column-selector"
     >
       <button
         type="button"
-        style={theme.toolbarButton}
-        onClick={() => setOpen((v) => !v)}
+        style={{ ...MIN_TARGET, ...theme.toolbarButton }}
+        {...buttonProps}
         data-testid="column-selector-toggle"
       >
-        Columns
+        {label}
       </button>
       {open && (
         <div
+          id={panelId}
+          role="group"
+          aria-label={label}
           style={{
             position: 'absolute',
             right: 0,
@@ -455,6 +720,7 @@ export function ColumnSelector({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
+                minHeight: '24px',
                 padding: '4px 0',
                 fontSize: '13px',
                 color: theme.bodyCell.color as string,
@@ -467,7 +733,7 @@ export function ColumnSelector({
                 onChange={() => onToggle(col.field)}
                 data-testid={`column-toggle-${col.field}`}
               />
-              {col.header}
+              {col.header || col.field}
             </label>
           ))}
         </div>
@@ -476,14 +742,42 @@ export function ColumnSelector({
   );
 }
 
+/** The filter builder's text; see {@link FilterBuilderProps.labels}. */
+export interface FilterBuilderLabels {
+  /** Name of the group holding the controls. */
+  group: string;
+  /** Label of the column picker. */
+  field: string;
+  /** Label of the value input. */
+  value: string;
+  /** The apply button's text. */
+  apply: string;
+}
+
+const DEFAULT_FILTER_LABELS: FilterBuilderLabels = {
+  group: 'Filter',
+  field: 'Filter column',
+  value: 'Filter value',
+  apply: 'Apply',
+};
+
 export interface FilterBuilderProps {
   columns: ColumnConfig[];
   onApply: (filter: TableFilter) => void;
   style?: CSSProperties;
+  /** Labels of the group and its controls, in English by default. */
+  labels?: Partial<FilterBuilderLabels>;
 }
 
-export function FilterBuilder({ columns, onApply, style }: FilterBuilderProps) {
+export function FilterBuilder({
+  columns,
+  onApply,
+  style,
+  labels: labelsProp,
+}: FilterBuilderProps) {
   const theme = useTableTheme();
+  const labels = { ...DEFAULT_FILTER_LABELS, ...labelsProp };
+  const id = useId();
   const filterableColumns = columns.filter((c) => c.filterable);
   const [field, setField] = useState(filterableColumns[0]?.field ?? '');
   const [value, setValue] = useState('');
@@ -496,18 +790,37 @@ export function FilterBuilder({ columns, onApply, style }: FilterBuilderProps) {
 
   if (filterableColumns.length === 0) return null;
 
+  // The input's own theme (`searchInput`), whose border meets 3:1, minus the
+  // toolbar-search sizing.
+  const controlStyle: CSSProperties = {
+    ...MIN_TARGET,
+    ...theme.searchInput,
+    flex: undefined,
+    maxWidth: undefined,
+    fontSize: '12px',
+  };
+
   return (
     <div
-      style={{ display: 'flex', gap: '4px', alignItems: 'center', ...style }}
+      role="group"
+      aria-label={labels.group}
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '4px',
+        alignItems: 'center',
+        ...style,
+      }}
       data-testid="filter-builder"
     >
+      <label htmlFor={`${id}-field`} style={VISUALLY_HIDDEN}>
+        {labels.field}
+      </label>
       <select
+        id={`${id}-field`}
         value={field}
         onChange={(e) => setField(e.target.value)}
-        style={{
-          ...theme.toolbarButton,
-          padding: '4px 8px',
-        }}
+        style={controlStyle}
         data-testid="filter-field-select"
       >
         {filterableColumns.map((col) => (
@@ -516,7 +829,11 @@ export function FilterBuilder({ columns, onApply, style }: FilterBuilderProps) {
           </option>
         ))}
       </select>
+      <label htmlFor={`${id}-value`} style={VISUALLY_HIDDEN}>
+        {labels.value}
+      </label>
       <input
+        id={`${id}-value`}
         type="text"
         value={value}
         onChange={(e) => setValue(e.target.value)}
@@ -524,22 +841,16 @@ export function FilterBuilder({ columns, onApply, style }: FilterBuilderProps) {
         onKeyDown={(e) => {
           if (e.key === 'Enter') handleApply();
         }}
-        style={{
-          padding: '4px 8px',
-          border: `1px solid ${theme.actionButton.borderColor ?? '#d1d5db'}`,
-          borderRadius: theme.actionButton.borderRadius as string,
-          fontSize: '12px',
-          outline: 'none',
-        }}
+        style={controlStyle}
         data-testid="filter-value-input"
       />
       <button
         type="button"
-        style={theme.toolbarButton}
+        style={{ ...MIN_TARGET, ...theme.toolbarButton }}
         onClick={handleApply}
         data-testid="filter-apply-button"
       >
-        Apply
+        {labels.apply}
       </button>
     </div>
   );
@@ -568,31 +879,38 @@ export function ExportMenu({
   style,
 }: ExportMenuProps) {
   const theme = useTableTheme();
-  const [open, setOpen] = useState(false);
+  const { open, rootRef, panelId, close, buttonProps } = useDisclosure();
 
   const handleExportCsv = () => {
     downloadRowsAsCsv(data, columns, queryName);
-    setOpen(false);
+    close();
   };
 
   const handleExportJson = () => {
     const json = JSON.stringify(data, null, 2);
     triggerDownload(json, `${queryName}-export.json`, 'application/json');
-    setOpen(false);
+    close();
   };
 
   return (
-    <div style={{ position: 'relative', ...style }} data-testid="export-menu">
+    <div
+      ref={rootRef}
+      style={{ position: 'relative', ...style }}
+      data-testid="export-menu"
+    >
       <button
         type="button"
-        style={theme.toolbarButton}
-        onClick={() => setOpen((v) => !v)}
+        style={{ ...MIN_TARGET, ...theme.toolbarButton }}
+        {...buttonProps}
         data-testid="export-menu-toggle"
       >
         Export
       </button>
       {open && (
         <div
+          id={panelId}
+          role="group"
+          aria-label="Export"
           style={{
             position: 'absolute',
             right: 0,
@@ -610,6 +928,7 @@ export function ExportMenu({
             <button
               type="button"
               style={{
+                ...MIN_TARGET,
                 ...theme.toolbarButton,
                 display: 'block',
                 width: '100%',
@@ -626,6 +945,7 @@ export function ExportMenu({
             <button
               type="button"
               style={{
+                ...MIN_TARGET,
                 ...theme.toolbarButton,
                 display: 'block',
                 width: '100%',
@@ -646,9 +966,6 @@ export function ExportMenu({
 
 /** What a cell shows when policy withholds its value, so it never reads as null. */
 const MASKED_CELL = '\u2014';
-
-/** The `selectable` checkbox column's synthetic field. */
-const SELECT_FIELD = '__select';
 
 /**
  * Group rows for `BifrostTable`'s `groupBy`: a full-width row before each run
@@ -695,59 +1012,159 @@ interface RowActionsMenuProps<T> {
   row: T;
   actions: RowAction<T>[];
   label: string;
+  /** The button's accessible name: its label and the row it acts on. */
+  accessibleName: string;
   rowId: string;
 }
 
+/** The enabled-or-not menu items of a menu, in order. */
+function menuItems(menu: HTMLElement | null): HTMLElement[] {
+  return menu
+    ? Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    : [];
+}
+
 /**
- * The row's actions in one dropdown. Closes on a choice, on Escape and on a
- * click outside it.
+ * The row's actions in one dropdown, as a WAI-ARIA menu button. Opening
+ * moves focus to the first item (the last with ArrowUp); arrows, Home and End
+ * move between items; Escape, a choice or a click outside closes it, and
+ * focus goes back to the button unless the user moved it elsewhere. The panel
+ * is positioned against the viewport so the table's scroll region cannot clip
+ * it.
  */
 function RowActionsMenu<T>({
   row,
   actions,
   label,
+  accessibleName,
   rowId,
 }: RowActionsMenuProps<T>) {
   const theme = useTableTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<false | 'first' | 'last'>(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const menuId = `${id}-menu`;
+  const triggerId = `${id}-trigger`;
+
+  const close = useCallback((returnFocus: boolean) => {
+    setOpen(false);
+    if (returnFocus) triggerRef.current?.focus();
+  }, []);
+
+  // Pin the panel to the viewport under (or, near the bottom, over) its
+  // button. Written to the node, not state: it follows scroll and resize.
+  const place = useCallback(() => {
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    if (!trigger || !menu) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuHeight = menu.offsetHeight;
+    const below =
+      rect.bottom + menuHeight <= window.innerHeight || rect.top < menuHeight;
+    Object.assign(menu.style, {
+      position: 'fixed',
+      left: 'auto',
+      right: `${Math.max(0, window.innerWidth - rect.right)}px`,
+      top: below ? `${rect.bottom}px` : 'auto',
+      bottom: below ? 'auto' : `${window.innerHeight - rect.top}px`,
+    });
+  }, []);
+
+  // Place the panel, then move focus into it. preventScroll keeps the focus
+  // move from scrolling the table's region under the panel.
+  useIsoLayoutEffect(() => {
+    if (!open) return;
+    place();
+    const items = menuItems(menuRef.current);
+    const target = open === 'last' ? items[items.length - 1] : items[0];
+    target?.focus({ preventScroll: true });
+  }, [open, place]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
+        close(false);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const hadFocus =
+        ref.current?.contains(document.activeElement) ||
+        document.activeElement === document.body;
+      close(Boolean(hadFocus));
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
     };
-  }, [open]);
+  }, [open, close, place]);
 
   if (actions.length === 0) return null;
+
+  const onTriggerKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setOpen('first');
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setOpen('last');
+    }
+  };
+
+  const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const items = menuItems(menuRef.current);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    let next: HTMLElement | undefined;
+    if (e.key === 'ArrowDown') next = items[(index + 1) % items.length];
+    else if (e.key === 'ArrowUp')
+      next = items[(index - 1 + items.length) % items.length];
+    else if (e.key === 'Home') next = items[0];
+    else if (e.key === 'End') next = items[items.length - 1];
+    else if (e.key === 'Tab') {
+      // Tab leaves the menu: close it and let focus move on.
+      setOpen(false);
+      return;
+    }
+    if (next) {
+      e.preventDefault();
+      next.focus({ preventScroll: true });
+    }
+  };
 
   return (
     <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
       <button
+        ref={triggerRef}
+        id={triggerId}
         type="button"
-        style={theme.actionButton}
+        style={{ ...MIN_TARGET, ...theme.actionButton }}
+        aria-label={accessibleName}
         aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        aria-expanded={Boolean(open)}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => (open ? close(false) : setOpen('first'))}
+        onKeyDown={onTriggerKeyDown}
         data-testid={`row-actions-menu-${rowId}`}
       >
-        {label} {'\u25be'}
+        {label} <span aria-hidden="true">{'\u25be'}</span>
       </button>
       {open && (
         <div
+          ref={menuRef}
+          id={menuId}
           role="menu"
+          aria-labelledby={triggerId}
           style={theme.actionMenu}
+          onKeyDown={onMenuKeyDown}
           data-testid={`row-actions-list-${rowId}`}
         >
           {actions.map((action) => (
@@ -755,10 +1172,9 @@ function RowActionsMenu<T>({
               key={action.label}
               action={action}
               row={row}
-              rowId={rowId}
               role="menuitem"
-              style={theme.actionMenuItem}
-              onDone={() => setOpen(false)}
+              style={{ ...MIN_TARGET, ...theme.actionMenuItem }}
+              onDone={() => close(true)}
             />
           ))}
         </div>
@@ -859,22 +1275,11 @@ function disabledReason<T>(action: RowAction<T>, row: T): string | null {
   return typeof reason === 'string' ? reason : null;
 }
 
-/** Visually hidden, still read by assistive technology. */
-const VISUALLY_HIDDEN: CSSProperties = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-};
-
 const DISABLED_ACTION: CSSProperties = { opacity: 0.5, cursor: 'not-allowed' };
 
 interface RowActionButtonProps<T> {
   action: RowAction<T>;
   row: T;
-  rowId: string;
   style: CSSProperties;
   role?: 'menuitem';
   /** Runs after the action (closes the menu). */
@@ -888,18 +1293,21 @@ interface RowActionButtonProps<T> {
 function RowActionButton<T>({
   action,
   row,
-  rowId,
   style,
   role,
   onDone,
 }: RowActionButtonProps<T>) {
   const reason = disabledReason(action, row);
   const testId = `action-${action.label.toLowerCase()}`;
-  const reasonId = `${testId}-${rowId}-reason`;
+  // useId, not the label: a label with a space split the old id in two and
+  // aria-describedby pointed at nothing.
+  const reasonId = `${useId()}-reason`;
   return (
     <button
       type="button"
       role={role}
+      // A menu's items are reached with the arrow keys, not Tab.
+      tabIndex={role === 'menuitem' ? -1 : undefined}
       style={reason === null ? style : { ...style, ...DISABLED_ACTION }}
       aria-disabled={reason === null ? undefined : true}
       aria-describedby={reason === null ? undefined : reasonId}
@@ -913,7 +1321,8 @@ function RowActionButton<T>({
     >
       {action.label}
       {reason !== null && (
-        <span id={reasonId} style={VISUALLY_HIDDEN}>
+        // Hidden from the name (it is the description, via aria-describedby).
+        <span id={reasonId} style={VISUALLY_HIDDEN} aria-hidden="true">
           {reason}
         </span>
       )}
@@ -952,6 +1361,11 @@ interface TableRowsProps<T> {
     { isSelected: (row: T) => boolean; toggle: (row: T) => void } | undefined;
   /** The dropdown's button label when `rowActionsMenu` is on. */
   rowActionsMenuLabel: string | undefined;
+  labels: TableLabels;
+  /** A row's name in control labels ("Select Alice"). */
+  rowLabel: (row: T) => string;
+  /** The id of the hidden "Press Enter to edit" text editable cells cite. */
+  editHintId: string;
 }
 
 interface HoverableRowProps {
@@ -997,6 +1411,11 @@ function HoverableRow({
   );
 }
 
+/** The key an editable cell is registered under for focus return. */
+function editableCellKey(rowKey: string, field: string): string {
+  return `${rowKey}\u0000${field}`;
+}
+
 /**
  * Renders the data rows (and their expanded child rows) of a BifrostTable.
  * Extracted from BifrostTable so the main component body stays composition
@@ -1022,12 +1441,33 @@ function TableRows<T>({
   groupBy,
   selection,
   rowActionsMenuLabel,
+  labels,
+  rowLabel,
+  editHintId,
 }: TableRowsProps<T>) {
   const theme = useTableTheme();
   const runs = useMemo(
     () => (groupBy ? groupRuns(data, groupBy.field) : undefined),
     [data, groupBy],
   );
+  const detailsIdPrefix = useId();
+
+  // The editable cells, so focus can go back to the cell an editor closed in.
+  // Enter, Escape and a commit unmount the input under the keyboard; without
+  // this, focus fell to the page body (WCAG 2.4.3).
+  const editableCells = useRef(new Map<string, HTMLTableCellElement>());
+  const { editingCell } = editing;
+  const lastEditing = useRef(editingCell);
+  useEffect(() => {
+    const previous = lastEditing.current;
+    lastEditing.current = editingCell;
+    if (!previous || editingCell) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    editableCells.current
+      .get(editableCellKey(previous.rowKey, previous.field))
+      ?.focus();
+  }, [editingCell]);
 
   return (
     <>
@@ -1050,17 +1490,29 @@ function TableRows<T>({
           }
         };
 
-        const handleRowKeyDown = expandable
-          ? (e: React.KeyboardEvent) => {
-              if (e.key === 'ArrowRight' && !isExpanded) {
-                e.preventDefault();
-                handleExpandToggle();
-              } else if (e.key === 'ArrowLeft' && isExpanded) {
-                e.preventDefault();
-                handleExpandToggle();
+        const handleRowKeyDown =
+          expandable || onRowClick
+            ? (e: React.KeyboardEvent) => {
+                if (expandable && e.key === 'ArrowRight' && !isExpanded) {
+                  e.preventDefault();
+                  handleExpandToggle();
+                } else if (expandable && e.key === 'ArrowLeft' && isExpanded) {
+                  e.preventDefault();
+                  handleExpandToggle();
+                } else if (
+                  onRowClick &&
+                  e.key === 'Enter' &&
+                  e.target === e.currentTarget
+                ) {
+                  // A clickable row answers the keyboard too (WCAG 2.1.1);
+                  // Enter on a control inside the row stays that control's.
+                  e.preventDefault();
+                  onRowClick(row);
+                }
               }
-            }
-          : undefined;
+            : undefined;
+        const rowName = rowLabel(row);
+        const detailsId = `${detailsIdPrefix}-details-${rowIndex}`;
 
         const rows: ReactNode[] = [];
 
@@ -1097,7 +1549,7 @@ function TableRows<T>({
             key={key}
             style={rowStyle}
             hoverStyle={hoverable ? theme.bodyRowHover : undefined}
-            tabIndex={expandable ? 0 : undefined}
+            tabIndex={expandable || onRowClick ? 0 : undefined}
             onClick={onRowClick ? () => onRowClick(row) : undefined}
             onKeyDown={handleRowKeyDown}
             testId={`table-row-${key}`}
@@ -1111,21 +1563,23 @@ function TableRows<T>({
                     role="cell"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <input
-                      type="checkbox"
-                      aria-label="Select row"
-                      checked={selection.isSelected(row)}
-                      onChange={() => selection.toggle(row)}
-                      data-testid={`select-row-${key}`}
-                    />
+                    <label style={CHECKBOX_TARGET}>
+                      <input
+                        type="checkbox"
+                        aria-label={labels.selectRow(rowName)}
+                        checked={selection.isSelected(row)}
+                        onChange={() => selection.toggle(row)}
+                        data-testid={`select-row-${key}`}
+                      />
+                    </label>
                   </td>
                 );
               }
 
-              if (col.field === '__expand') {
+              if (col.field === EXPAND_FIELD) {
                 return (
                   <td
-                    key="__expand"
+                    key={EXPAND_FIELD}
                     style={theme.bodyCell}
                     role="cell"
                     onClick={(e) => {
@@ -1135,21 +1589,27 @@ function TableRows<T>({
                   >
                     <button
                       type="button"
-                      style={theme.expandToggle}
+                      style={{ ...MIN_TARGET, ...theme.expandToggle }}
                       aria-expanded={isExpanded}
-                      aria-label={isExpanded ? 'Collapse row' : 'Expand row'}
+                      // Only while the details row exists to point at.
+                      aria-controls={isExpanded ? detailsId : undefined}
+                      aria-label={
+                        isExpanded
+                          ? labels.collapseRow(rowName)
+                          : labels.expandRow(rowName)
+                      }
                       data-testid={`expand-toggle-${key}`}
                     >
-                      {isExpanded ? '▼' : '▶'}
+                      <span aria-hidden="true">{isExpanded ? '▼' : '▶'}</span>
                     </button>
                   </td>
                 );
               }
 
-              if (col.field === '__actions' && rowActionsForRow) {
+              if (col.field === ACTIONS_FIELD && rowActionsForRow) {
                 return (
                   <td
-                    key="__actions"
+                    key={ACTIONS_FIELD}
                     style={theme.bodyCell}
                     role="cell"
                     onClick={(e) => e.stopPropagation()}
@@ -1159,6 +1619,10 @@ function TableRows<T>({
                         row={row}
                         actions={rowActionsForRow}
                         label={rowActionsMenuLabel}
+                        accessibleName={labels.rowActionsMenu(
+                          rowActionsMenuLabel,
+                          rowName,
+                        )}
                         rowId={key}
                       />
                     ) : (
@@ -1167,8 +1631,7 @@ function TableRows<T>({
                           key={action.label}
                           action={action}
                           row={row}
-                          rowId={key}
-                          style={theme.actionButton}
+                          style={{ ...MIN_TARGET, ...theme.actionButton }}
                         />
                       ))
                     )}
@@ -1186,6 +1649,11 @@ function TableRows<T>({
                 isCellEditable &&
                 editing.editingCell?.rowKey === key &&
                 editing.editingCell?.field === col.field;
+              const cellError = isEditing
+                ? editing.getCellError(key, col.field)
+                : undefined;
+              const errorId = `${detailsIdPrefix}-error-${rowIndex}-${col.field}`;
+              const cellKey = editableCellKey(key, col.field);
 
               return (
                 <td
@@ -1195,6 +1663,31 @@ function TableRows<T>({
                   onDoubleClick={
                     isCellEditable
                       ? () => editing.startEditing(key, col.field)
+                      : undefined
+                  }
+                  // Double-click is mouse-only: an editable cell is also a
+                  // tab stop that opens its editor on Enter or F2.
+                  tabIndex={isCellEditable && !isEditing ? 0 : undefined}
+                  aria-describedby={
+                    isCellEditable && !isEditing ? editHintId : undefined
+                  }
+                  onKeyDown={
+                    isCellEditable && !isEditing
+                      ? (e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === 'F2') {
+                            e.preventDefault();
+                            editing.startEditing(key, col.field);
+                          }
+                        }
+                      : undefined
+                  }
+                  ref={
+                    isCellEditable
+                      ? (el) => {
+                          if (el) editableCells.current.set(cellKey, el);
+                          else editableCells.current.delete(cellKey);
+                        }
                       : undefined
                   }
                 >
@@ -1212,9 +1705,11 @@ function TableRows<T>({
                           void editing.commitCell();
                         }}
                         onCancel={() => editing.discardRow(key)}
+                        errorId={cellError ? errorId : undefined}
                       />
-                      {editing.getCellError(key, col.field) && (
+                      {cellError && (
                         <div
+                          id={errorId}
                           role="alert"
                           data-testid={`cell-error-${key}-${col.field}`}
                           style={{
@@ -1223,7 +1718,7 @@ function TableRows<T>({
                             marginTop: '2px',
                           }}
                         >
-                          {editing.getCellError(key, col.field)}
+                          {cellError}
                         </div>
                       )}
                     </>
@@ -1251,6 +1746,7 @@ function TableRows<T>({
           rows.push(
             <tr
               key={`${key}-expanded`}
+              id={detailsId}
               style={theme.expandedRow}
               role="row"
               data-testid={`expanded-row-${key}`}
@@ -1416,6 +1912,22 @@ export interface BifrostTableProps<
   searchPlaceholder?: string;
   /** Milliseconds between the last keystroke and the search query. Defaults to 300. */
   searchDebounceMs?: number;
+  /**
+   * The table's accessible name: its hidden caption, which also names the
+   * scrollable region around it and the pagination landmark. Defaults to
+   * "<table> data table". Give each table on a page its own.
+   */
+  tableLabel?: string;
+  /**
+   * A row's name in its controls' labels ("Select Alice", "Actions for
+   * Alice"). Defaults to the first data column's text, else the row key.
+   */
+  rowLabel?: (row: T) => string;
+  /**
+   * The English text the table gives assistive technology; override any of
+   * it to reword or translate. See {@link TableLabels}.
+   */
+  labels?: Partial<TableLabels>;
 }
 
 /** What `BifrostTable`'s `renderToolbar` receives. */
@@ -1497,8 +2009,14 @@ export function BifrostTable<T = Record<string, unknown>>(
     renderLoading,
     renderError,
     renderToolbar,
+    tableLabel: tableLabelProp,
+    rowLabel: rowLabelProp,
+    labels: labelsProp,
     ...bifrostOptions
   } = props;
+  const tableLabel = tableLabelProp ?? `${tableName} data table`;
+  const labels = useMemo(() => resolveLabels(labelsProp), [labelsProp]);
+  const tableId = useId();
 
   const expandable = expandableProp || defaultExpanded;
 
@@ -1541,6 +2059,7 @@ export function BifrostTable<T = Record<string, unknown>>(
     searchFields,
     searchVia,
     searchDebounceMs,
+    tableLabel,
     ...bifrostOptions,
   });
 
@@ -1621,8 +2140,27 @@ export function BifrostTable<T = Record<string, unknown>>(
     ? (typeof rowActionsMenu === 'object' && rowActionsMenu.label) || 'Actions'
     : undefined;
 
+  // The first data column a row shows, for its controls' names.
+  const { isColumnMasked } = table;
+  const rowLabel = useCallback(
+    (row: T): string => {
+      if (rowLabelProp) return rowLabelProp(row);
+      const record = row as Record<string, unknown>;
+      for (const col of columns) {
+        if (isColumnMasked(col.field)) continue;
+        const text = formatCellValue(readField(record, col.field)).trim();
+        if (text) return text;
+      }
+      return `row ${rowId(row)}`;
+    },
+    [rowLabelProp, columns, isColumnMasked, rowId],
+  );
+
   const withExpand = expandable
-    ? [{ field: '__expand', header: '', width: 40 } as ColumnConfig, ...columns]
+    ? [
+        { field: EXPAND_FIELD, header: '', width: 40 } as ColumnConfig,
+        ...columns,
+      ]
     : columns;
   const baseColumns = selectable
     ? [{ field: SELECT_FIELD, header: '' } as ColumnConfig, ...withExpand]
@@ -1632,7 +2170,10 @@ export function BifrostTable<T = Record<string, unknown>>(
     rowActions && rowActions.length > 0
       ? [
           ...baseColumns,
-          { field: '__actions', header: 'Actions' } as ColumnConfig,
+          {
+            field: ACTIONS_FIELD,
+            header: labels.actionsColumn,
+          } as ColumnConfig,
         ]
       : baseColumns;
 
@@ -1688,6 +2229,26 @@ export function BifrostTable<T = Record<string, unknown>>(
       ? 'Too many related matches: some rows may be missing. Narrow the search.'
       : null;
 
+  // What the table's own polite live region says (WCAG 4.1.3). It changes on
+  // every read: "Loading..." while one is in flight (first load, or a page,
+  // sort, filter or search change showing the previous rows), then the rows
+  // shown, so each settled read is announced even when the count is the same.
+  const busy = table.loading || table.isPlaceholderData;
+  const statusMessage = busy
+    ? labels.loading
+    : [
+        labels.rowsSummary(
+          table.data.length,
+          table.pagination.page + 1,
+          table.totalRows,
+        ),
+        searchNotice,
+      ]
+        .filter(Boolean)
+        .join('. ');
+  const editHintId = `${tableId}-edit-hint`;
+  const captionId = `${tableId}-caption`;
+
   return (
     <TableThemeContext.Provider value={themeContextValue}>
       <div style={theme.container} data-testid="bifrost-table">
@@ -1724,6 +2285,7 @@ export function BifrostTable<T = Record<string, unknown>>(
               padding: '8px 16px',
               display: 'flex',
               justifyContent: 'flex-end',
+              flexWrap: 'wrap',
               gap: '8px',
             }}
           >
@@ -1733,18 +2295,16 @@ export function BifrostTable<T = Record<string, unknown>>(
                 role="searchbox"
                 aria-label={searchPlaceholder}
                 placeholder={searchPlaceholder}
-                style={theme.searchInput}
+                style={{ ...MIN_TARGET, ...theme.searchInput }}
                 value={searchText}
                 onChange={(e) => setSearch(e.target.value)}
                 data-testid="table-search"
               />
             )}
             {searchNotice && (
-              <span
-                role="status"
-                style={theme.searchNotice}
-                data-testid="search-notice"
-              >
+              // Announced through the table's status region, not here: a
+              // live region inserted with its text is often not read.
+              <span style={theme.searchNotice} data-testid="search-notice">
                 {searchNotice}
               </span>
             )}
@@ -1757,7 +2317,7 @@ export function BifrostTable<T = Record<string, unknown>>(
               <>
                 <button
                   type="button"
-                  style={theme.actionButton}
+                  style={{ ...MIN_TARGET, ...theme.actionButton }}
                   onClick={handleExpandAll}
                   data-testid="expand-all-button"
                 >
@@ -1765,7 +2325,7 @@ export function BifrostTable<T = Record<string, unknown>>(
                 </button>
                 <button
                   type="button"
-                  style={theme.actionButton}
+                  style={{ ...MIN_TARGET, ...theme.actionButton }}
                   onClick={handleCollapseAll}
                   data-testid="collapse-all-button"
                 >
@@ -1776,7 +2336,7 @@ export function BifrostTable<T = Record<string, unknown>>(
             {exportable && table.data.length > 0 && (
               <button
                 type="button"
-                style={theme.actionButton}
+                style={{ ...MIN_TARGET, ...theme.actionButton }}
                 onClick={handleExport}
                 data-testid="export-button"
               >
@@ -1785,67 +2345,98 @@ export function BifrostTable<T = Record<string, unknown>>(
             )}
           </div>
         ) : null}
-        <table style={theme.table} role="table">
-          {renderHeader ? (
-            <TableHeader
-              columns={visibleColumns}
-              sortState={table.sorting.current}
-            >
-              <>{renderHeader(visibleColumns, table.sorting.current)}</>
-            </TableHeader>
-          ) : (
-            <TableHeader
-              columns={visibleColumns}
-              sortState={table.sorting.current}
-              onSort={table.sorting.toggleSort}
-              canSort={table.sorting.canSort}
-              selectAll={
-                selectable
-                  ? {
-                      checked: allPageSelected,
-                      indeterminate: pageSelectedCount > 0 && !allPageSelected,
-                      onToggle: toggleSelectAll,
-                    }
-                  : undefined
-              }
-            />
-          )}
-          <tbody>
-            {table.data.length === 0 && !table.loading ? (
-              <tr role="row">
-                <td
-                  colSpan={visibleColumns.length}
-                  style={theme.emptyContainer}
-                  role="cell"
-                >
-                  {renderEmpty ? renderEmpty() : emptyMessage}
-                </td>
-              </tr>
+        {/* The table scrolls inside its own region instead of widening the
+            page at 320px (WCAG 1.4.10); the region is focusable and named so
+            a keyboard user can scroll it (axe scrollable-region-focusable). */}
+        <div
+          role="region"
+          aria-labelledby={captionId}
+          tabIndex={0}
+          style={{ overflowX: 'auto', maxWidth: '100%' }}
+          data-testid="table-scroll-region"
+        >
+          <table style={theme.table} role="table" aria-busy={busy || undefined}>
+            <caption id={captionId} style={VISUALLY_HIDDEN}>
+              {tableLabel}
+            </caption>
+            {renderHeader ? (
+              <TableHeader
+                columns={visibleColumns}
+                sortState={table.sorting.current}
+              >
+                <>{renderHeader(visibleColumns, table.sorting.current)}</>
+              </TableHeader>
             ) : (
-              <TableRows<T>
-                data={table.data}
-                visibleColumns={visibleColumns}
-                rowId={rowId}
-                striped={striped}
-                hoverable={hoverable}
-                rowCan={table.rowCan}
-                isColumnMasked={table.isColumnMasked}
-                expandable={expandable}
-                childQuery={childQuery}
-                expansion={table.expansion}
-                onRowClick={onRowClick}
-                rowActions={rowActions}
-                renderRow={renderRow}
-                renderCell={renderCell}
-                renderExpandedRow={renderExpandedRow}
-                editing={table.editing}
-                groupBy={groupBy}
-                selection={rowSelection}
-                rowActionsMenuLabel={rowActionsMenuLabel}
+              <TableHeader
+                columns={visibleColumns}
+                sortState={table.sorting.current}
+                onSort={table.sorting.toggleSort}
+                canSort={table.sorting.canSort}
+                labels={labels}
+                selectAll={
+                  selectable
+                    ? {
+                        checked: allPageSelected,
+                        indeterminate:
+                          pageSelectedCount > 0 && !allPageSelected,
+                        onToggle: toggleSelectAll,
+                      }
+                    : undefined
+                }
               />
             )}
-          </tbody>
-        </table>
+            <tbody>
+              {table.data.length === 0 && !table.loading ? (
+                <tr role="row">
+                  <td
+                    colSpan={visibleColumns.length}
+                    style={theme.emptyContainer}
+                    role="cell"
+                  >
+                    {renderEmpty ? renderEmpty() : emptyMessage}
+                  </td>
+                </tr>
+              ) : (
+                <TableRows<T>
+                  data={table.data}
+                  visibleColumns={visibleColumns}
+                  rowId={rowId}
+                  striped={striped}
+                  hoverable={hoverable}
+                  rowCan={table.rowCan}
+                  isColumnMasked={table.isColumnMasked}
+                  expandable={expandable}
+                  childQuery={childQuery}
+                  expansion={table.expansion}
+                  onRowClick={onRowClick}
+                  rowActions={rowActions}
+                  renderRow={renderRow}
+                  renderCell={renderCell}
+                  renderExpandedRow={renderExpandedRow}
+                  editing={table.editing}
+                  groupBy={groupBy}
+                  selection={rowSelection}
+                  rowActionsMenuLabel={rowActionsMenuLabel}
+                  labels={labels}
+                  rowLabel={rowLabel}
+                  editHintId={editHintId}
+                />
+              )}
+            </tbody>
+          </table>
+        </div>
+        <span id={editHintId} style={VISUALLY_HIDDEN} aria-hidden="true">
+          {labels.editHint}
+        </span>
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          style={VISUALLY_HIDDEN}
+          data-testid="table-status"
+        >
+          {statusMessage}
+        </div>
         {showPagination && (
           <Pagination
             page={table.pagination.page}
@@ -1853,6 +2444,8 @@ export function BifrostTable<T = Record<string, unknown>>(
             dataLength={table.data.length}
             onPrevious={table.pagination.previousPage}
             onNext={table.pagination.nextPage}
+            label={`${tableLabel}, ${labels.pagination}`}
+            labels={labels}
           />
         )}
         {renderFooter && (

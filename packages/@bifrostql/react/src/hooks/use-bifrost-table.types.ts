@@ -180,6 +180,12 @@ export interface CellEditorProps {
   column: ColumnConfig;
   /** The full row data. */
   row: Record<string, unknown>;
+  /**
+   * The id of the element showing the cell's validation error, set only
+   * while there is one. Put it on your control as `aria-describedby` and
+   * mark the control `aria-invalid` so the error is announced with it.
+   */
+  errorId?: string;
 }
 
 /** Configuration for persisting table state to `localStorage`. */

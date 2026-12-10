@@ -64,13 +64,23 @@ function toInputText(value: unknown): string {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+// No `outline: none`: the browser's focus ring is the editor's focus
+// indicator (WCAG 2.4.7). The border meets 3:1 on white and on the dark
+// themes' backgrounds (WCAG 1.4.11).
 const inputStyle: CSSProperties = {
   width: '100%',
+  minHeight: '24px',
   padding: '2px 4px',
-  border: '1px solid #3b82f6',
+  border: '1px solid #2563eb',
   borderRadius: '2px',
-  outline: 'none',
   fontSize: 'inherit',
+};
+
+// An invalid value is marked by a thicker border and the error text, not by
+// colour alone (WCAG 1.4.1).
+const invalidInputStyle: CSSProperties = {
+  ...inputStyle,
+  border: '2px solid #dc2626',
 };
 
 export interface InlineCellEditorProps {
@@ -83,6 +93,11 @@ export interface InlineCellEditorProps {
   onChange: (value: unknown) => void;
   onCommit: () => void;
   onCancel: () => void;
+  /**
+   * The id of the element showing this cell's validation error, when there
+   * is one. The editor is marked `aria-invalid` and described by it.
+   */
+  errorId?: string;
 }
 
 /**
@@ -98,6 +113,7 @@ export function InlineCellEditor({
   onChange,
   onCommit,
   onCancel,
+  errorId,
 }: InlineCellEditorProps) {
   if (column.editorComponent) {
     return column.editorComponent({
@@ -107,6 +123,7 @@ export function InlineCellEditor({
       onCancel,
       column,
       row,
+      errorId,
     }) as ReactElement;
   }
 
@@ -126,8 +143,10 @@ export function InlineCellEditor({
     onKeyDown,
     autoFocus: true,
     'data-testid': 'edit-input',
-    'aria-label': column.header,
-    style: inputStyle,
+    'aria-label': column.header || column.field,
+    'aria-invalid': errorId ? true : undefined,
+    'aria-describedby': errorId,
+    style: errorId ? invalidInputStyle : inputStyle,
   };
 
   if (editorType === 'checkbox') {

@@ -73,6 +73,8 @@ jobs:
         run: scripts/check-lockfiles.sh
       - name: Check files committed in two places are identical
         run: scripts/check-copied-files.sh
+      - name: Check no Playwright suite is in the pnpm -r test fan-out
+        run: node scripts/check-e2e-out-of-fanout.mjs
 
   js-drift:
     name: Format, lint and committed build output

@@ -2,9 +2,9 @@
   "name": "bifrostql-e2e",
   "private": true,
   "scripts": {
-    "test": "pnpm exec playwright test",
-    "test:headed": "pnpm exec playwright test --headed",
-    "test:debug": "pnpm exec playwright test --debug",
+    "e2e": "pnpm exec playwright test",
+    "e2e:headed": "pnpm exec playwright test --headed",
+    "e2e:debug": "pnpm exec playwright test --debug",
     "install:browsers": "pnpm exec playwright install chromium"
   },
   "devDependencies": {

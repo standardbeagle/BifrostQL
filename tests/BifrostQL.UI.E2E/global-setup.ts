@@ -13,6 +13,9 @@ const PROJECT_PATH = path.join(__dirname, '../../src/BifrostQL.UI/BifrostQL.UI.c
 // once built (see the explicit build step below), so this only needs to cover
 // runtime startup — not a cold compile.
 const STARTUP_TIMEOUT = 120_000;
+// A cold build of the UI host and its project references takes a few minutes on
+// a loaded runner; one that is still going after this has hung.
+const BUILD_TIMEOUT = 15 * 60_000;
 
 async function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -65,11 +68,18 @@ export default async function globalSetup() {
   // under the old 60s cap in clean/CI environments. With the build done, the
   // spawned `dotnet run --no-build` only needs to boot the runtime.
   console.log('Building BifrostQL.UI...');
+  // spawnSync blocks the event loop, so the config's globalTimeout cannot fire
+  // while it waits: a build that hangs (a stuck restore, a locked file) would
+  // hold the run forever. It gets its own bound.
   const build = spawnSync('dotnet', ['build', PROJECT_PATH, '-c', 'Debug', '--nologo', '-v', 'quiet'], {
     stdio: 'inherit',
+    timeout: BUILD_TIMEOUT,
+    killSignal: 'SIGKILL',
   });
-  if (build.status !== 0) {
-    throw new Error(`dotnet build failed with exit code ${build.status}`);
+  if (build.error || build.status !== 0) {
+    throw new Error(build.error
+      ? `dotnet build did not finish within ${BUILD_TIMEOUT / 60_000} min: ${build.error.message}`
+      : `dotnet build failed with exit code ${build.status}`);
   }
 
   const port = await findFreePort();

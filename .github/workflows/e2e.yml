@@ -58,7 +58,9 @@ jobs:
         # --headless mode with no connection string. Specs drive the bundled
         # "Try it now" quickstart schemas, which seed an in-memory SQLite DB
         # from embedded SQL resources — no external DB or GUI required.
-        run: pnpm --dir tests/BifrostQL.UI.E2E test
+        # The script is `e2e`, not `test`: the suite runs on its own, never
+        # inside `pnpm -r test` (scripts/check-e2e-out-of-fanout.mjs).
+        run: pnpm --dir tests/BifrostQL.UI.E2E e2e
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v7

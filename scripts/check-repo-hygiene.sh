@@ -12,6 +12,7 @@
 #   - no commit since main flips a file's line endings
 #   - one lockfile: the root pnpm-lock.yaml
 #   - files committed in two places are identical
+#   - no Playwright suite runs as a package's `test` (the pnpm -r test fan-out)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,6 +20,7 @@ node scripts/check-workspace-build-order.mjs
 node scripts/check-line-endings.mjs
 scripts/check-lockfiles.sh
 scripts/check-copied-files.sh
+node scripts/check-e2e-out-of-fanout.mjs
 
 if [[ "${1:-}" == "--full" ]]; then
   pnpm install --frozen-lockfile --prefer-offline

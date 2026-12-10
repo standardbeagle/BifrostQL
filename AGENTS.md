@@ -12,6 +12,7 @@ dotnet test                                   # epic tier
 dotnet test --filter "FullyQualifiedName=TestName"
 scripts/test-epic.sh                          # epic tier, excludes Category=Fuzz
 scripts/test-release.sh                       # release tier: net9/10/11 + Fuzz (-p:ReleaseTests=true)
+scripts/build-ui-spa.sh && pnpm --dir tests/BifrostQL.UI.E2E e2e   # desktop E2E, on its own (never in pnpm -r test)
 ./dev-ui.sh [--port 5000]                     # desktop UI dev mode (edit-db watch + backend + Vite)
 dotnet run --project src/BifrostQL.Host --framework net10.0       # web server
 ./scripts/kill-dev-processes.sh [--kill]      # stray dev processes for this checkout (dry-run default)
@@ -21,6 +22,7 @@ scripts/check-repo-hygiene.sh [--full]        # Repo Hygiene workflow locally: b
 - Both test scripts start `docker-compose.test.yml` (loopback ports 51433/55440/53306, `restart: "no"`; a bare `dotnet test` of Integration.Test or Server.Test starts the ones it needs, `LocalTestServices`) and run `scripts/build-ui-spa.sh`, because `BifrostQL.UI.Tests` serves the SPA; a bare `dotnet test` skips the SPA build. `tests/BifrostQL.Integration.Test/local-databases.runsettings` is the one copy of the `BIFROST_TEST_*` connection strings; a bare `dotnet test` reads it outside CI. An env-gated skip locally means the containers are down and could not be started (the run's stderr says why).
 - Epic tier builds net10.0 only. If you touch `src/BifrostQL.Server/`, `src/BifrostQL.Core/` or `src/BifrostQL.Abstractions/` (multi-TFM), run `dotnet build BifrostQL.sln` before finishing: net10- or net11-only BCL APIs pass epic and break release.
 - A test that needs its own SQL Server/Postgres/MySQL database gets it from `TestDatabases.CreateAsync` (`tests/BifrostQL.TestDb`), never an ad-hoc `CREATE DATABASE`: it names, tunes, keeps-on-failure and sweeps them, and the containers are shared by every checkout. A failed test's database stays (its output names it) until a later run's sweep after 24 h.
+- Desktop E2E (`tests/BifrostQL.UI.E2E`) runs alone: its script is `e2e`, so `pnpm -r test` leaves it out (`scripts/check-e2e-out-of-fanout.mjs`), with the config's one worker. Its `globalTimeout` is a hang ceiling, not a speed budget; raise it in the config when the suite outgrows it, never per run.
 - Tag fuzz tests `[Trait("Category", "Fuzz")]` with pinned `InlineData` seeds.
 - A test still running after 10 min fails the run, naming it, with a mini dump in `TestResults` (`VSTestBlameHang*` in `Directory.Build.props`). Raise it for one run with `-p:VSTestBlameHangTimeout=...`, never in the props.
 - Tests: xUnit + NSubstitute + FluentAssertions; SQL validation via `Microsoft.SqlServer.TransactSql.ScriptDom`.

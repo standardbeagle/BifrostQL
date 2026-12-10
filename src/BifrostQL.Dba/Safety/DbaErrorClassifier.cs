@@ -52,7 +52,7 @@ public static class DbaErrorClassifier
     private static DbaUnavailable? FromSqlServer(SqlException ex, string? feature) => ex.Number switch
     {
         300 => new DbaUnavailable(DbaReasonCode.Permission, PermissionSentence, ViewServerStateRemedy, feature),
-        229 or 230 or 297 or 916 or 15247 => new DbaUnavailable(DbaReasonCode.Permission, PermissionSentence, null, feature),
+        229 or 230 or 262 or 297 or 916 or 15247 => new DbaUnavailable(DbaReasonCode.Permission, PermissionSentence, null, feature),
         -2 => new DbaUnavailable(DbaReasonCode.Timeout, TimeoutSentence, null, feature),
         _ => null,
     };

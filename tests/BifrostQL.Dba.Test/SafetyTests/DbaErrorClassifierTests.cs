@@ -22,6 +22,8 @@ public sealed class DbaErrorClassifierTests
     [Theory]
     [InlineData(229, DbaReasonCode.Permission)]
     [InlineData(230, DbaReasonCode.Permission)]
+    // 262: "VIEW DATABASE PERFORMANCE STATE permission denied in database" (dm_db_partition_stats on 2022+).
+    [InlineData(262, DbaReasonCode.Permission)]
     [InlineData(297, DbaReasonCode.Permission)]
     [InlineData(300, DbaReasonCode.Permission)]
     [InlineData(916, DbaReasonCode.Permission)]

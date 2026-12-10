@@ -29,7 +29,9 @@ afterEach(() => { cleanup(); });
 describe('MonitorView', () => {
   it('on SQLite samples once: the server tiles explain themselves and the files tile lists the files', async () => {
     bridge.dbaCapabilities.mockResolvedValue({ engine: 'sqlite' });
-    bridge.dbaMonitorSnapshot.mockResolvedValue({
+    // The snapshot lands a tick after the capabilities: the files region already shows
+    // "Waiting for the first sample" in between, so the test waits for the files, not the region.
+    bridge.dbaMonitorSnapshot.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({
       sampledAt: '2026-12-09T10:00:00Z',
       sections: {
         throughput: notApplicable('Not applicable: SQLite runs inside bifrostui, so there is no server to watch.'),
@@ -40,10 +42,10 @@ describe('MonitorView', () => {
           rows: [{ ref: null, values: { key: 'main', database: 'main', sizeBytes: 3 * 1024 * 1024 } }],
         }),
       },
-    });
+    }), 20)));
     render(<MonitorView />);
     const files = await screen.findByRole('region', { name: 'Database files' });
-    expect(within(files).getByText('3.00 MiB')).toBeTruthy();
+    expect(await within(files).findByText('3.00 MiB')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Sessions' })).getByRole('note').textContent).toContain('no server sessions');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByLabelText('Refresh every')).toBeNull();

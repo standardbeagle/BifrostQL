@@ -17,7 +17,7 @@ namespace BifrostQL.Server.Hooks
 
     /// <summary>
     /// Verifies an inbound hook's request signature over the raw body bytes. Every comparison is
-    /// constant-time (<see cref="CryptographicOperations.FixedTimeEquals"/>) and every configured
+    /// constant-time (<c>CryptographicOperations.FixedTimeEquals</c>) and every configured
     /// secret is tried, so the time taken does not say which secret, or how much of a signature,
     /// matched. The secrets are UTF-8 keys exactly as configured (Stripe's <c>whsec_…</c> included).
     /// </summary>

@@ -1,0 +1,109 @@
+/* The shared DBA heatmap (dba/viz/Heatmap.tsx). Theme tokens only. */
+
+.dba-heatmap {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dba-heatmap__caption {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  font-weight: 600;
+}
+
+.dba-heatmap__scroll {
+  overflow: auto;
+  max-height: 420px;
+}
+
+.dba-heatmap__grid {
+  --dba-heat-cell: 22px;
+  border-collapse: separate;
+  border-spacing: 2px;
+}
+
+.dba-heatmap__cell {
+  width: var(--dba-heat-cell);
+  min-width: var(--dba-heat-cell);
+  height: var(--dba-heat-cell);
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 3px;
+  cursor: default;
+}
+
+.dba-heatmap__cell--empty {
+  border-style: dashed;
+  opacity: 0.5;
+}
+
+.dba-heatmap__cell:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 1px;
+}
+
+.dba-heatmap__rowhead {
+  max-width: 220px;
+  padding: 0 8px 0 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: normal;
+  font-size: 12px;
+  color: var(--ui-foreground);
+}
+
+.dba-heatmap__colhead {
+  height: 90px;
+  padding: 0;
+  vertical-align: bottom;
+  font-weight: normal;
+  font-size: 12px;
+  color: var(--ui-foreground);
+}
+
+.dba-heatmap__colhead span {
+  display: inline-block;
+  max-height: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.dba-heatmap__legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.dba-heatmap__ramp {
+  display: inline-block;
+  width: 140px;
+  height: 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 3px;
+}
+
+.dba-heatmap__table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dba-heatmap__table th,
+.dba-heatmap__table td {
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--ui-border);
+  text-align: left;
+}
+
+.dba-heatmap__empty {
+  color: var(--ui-muted-foreground);
+}

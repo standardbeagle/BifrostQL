@@ -206,6 +206,23 @@ The tabs are being filled in. A tab that isn't ready yet says so.
 
 ### Index health and maintenance
 
+**Index health** lists every index in the database with its size, pages, fragmentation, page density and usage, joined into one table. A quick scan runs when the tab opens; it reads allocation metadata only, so it takes seconds on a large database. **Sampled** reads a sample of leaf pages and measures page density. **Detailed** reads every page of every index and asks first, naming how many bytes and pages it will read. **Rescan** on a row rescans just that table in Sampled mode. Values the engine only estimates are marked `≈`.
+
+Filters show what needs attention, the unused indexes and the overlapping ones. An index is flagged for maintenance when it has at least 1,000 pages and is more than 30 % fragmented or less than 70 % full (and, on SQL Server, reorganize is suggested from 5 %). An index is flagged unused when the usage counters show writes but no reads; primary keys, unique and constraint indexes are never flagged. When the counters started less than 7 days ago (a server restart, a statistics reset) the badge says the window is short. The usage line names when the counters started.
+
+Duplicate and overlapping indexes are grouped with a suggestion: an exact duplicate (same keys, includes, filter and uniqueness), a redundant left prefix of a wider index, or two indexes with the same keys and different includes. A group that names an index to drop offers **Preview drop**.
+
+Each row has a maintenance menu (the suggested action first) and **Preview**, which shows the exact statements in the DDL preview. Nothing runs until you confirm; the result line gives the elapsed time and the tab rescans.
+
+| Engine | Measures | Maintenance |
+|---|---|---|
+| SQL Server | `sys.dm_db_index_physical_stats` (Quick: no density), per partition; `sys.dm_db_index_usage_stats` since the last restart | `ALTER INDEX … REBUILD` (`ONLINE = ON` where the edition allows), `REORGANIZE`, `UPDATE STATISTICS`; needs `ALTER` on the table |
+| PostgreSQL | Quick estimates density from `pg_stats`; Sampled and Detailed use `pgstattuple` (`CREATE EXTENSION pgstattuple;`); `pg_stat_user_indexes` since the last stats reset | `REINDEX [CONCURRENTLY]`, `VACUUM (ANALYZE)`, `ANALYZE`; needs ownership (or `MAINTAIN` on 17+) |
+| MySQL | Fragmentation estimated from `DATA_FREE`; sizes from `mysql.innodb_index_stats`; usage from `performance_schema` since server start | `OPTIMIZE TABLE`, `ANALYZE TABLE` (per table) |
+| SQLite | Fragmentation and density measured page by page from the database file (Quick skips files over 25,000 pages); no usage counters (a recorded workload's plans are used instead) | `REINDEX`, `ANALYZE`, `VACUUM` |
+
+The charts are a page-density heatmap (a row per table, a cell per index), a usage heatmap of reads against writes, size against reads, and a fragmentation histogram. Each has **Show as table**. The heatmaps are one Tab stop; the arrow keys move between cells and each cell reads its index and value.
+
 ### Queries and plans
 
 ### Recording

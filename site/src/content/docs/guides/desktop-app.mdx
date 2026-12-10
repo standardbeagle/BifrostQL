@@ -232,6 +232,20 @@ Nothing a recording puts on the server outlives it. Stopping drops the SQL Serve
 
 ### Index advisor
 
+The **Advisor** tab suggests indexes and shows what each one costs. Pick a level, where the statements come from, and whether the workload is read-mostly, then press **Analyze**.
+
+| Level | What it reads | What you get |
+|---|---|---|
+| Engine advice | The database's own advice: SQL Server's missing-index DMVs, PostgreSQL's `pg_stat_statements`, MySQL's statement digests that used no index | One suggestion per piece of advice. SQLite has none, and says so. |
+| From the workload | Top queries, or a recording from the Recording tab (SQLite's only source) | One index per family of statements: equality columns first (most selective first), then a range or the sort, then the other columns the statements read as covered columns |
+| Covering set | The same statements | A small set of covering indexes for the whole workload: families that share a leading column share one index, and an existing index that becomes a plain prefix of a new one is listed to drop |
+
+Each suggestion shows its key columns, its covered columns, its estimated size, the page reads it saves and the page writes it adds per run of the workload, and why. **Preview DDL** shows the exact `CREATE INDEX` statement; it runs only after you confirm. The statement is built on the host from the catalog's own names, never from text the page sends.
+
+- **Read-mostly.** On a read-only connection, or when writes are under 1% of the statements, the advisor favours covering indexes: every column a query reads is in the index, so the query never touches the table. With read-mostly off, an index that costs more in writes than it saves in reads is dropped (and a note says so), and a wide covering index may come back as key-only.
+- **Covered columns per engine.** SQL Server uses `INCLUDE`, with a 1700-byte, 32-column key limit, and builds `ONLINE` where the edition can. PostgreSQL 11+ uses `INCLUDE` with `CREATE INDEX CONCURRENTLY`, which keeps the table writable; if it is cancelled or fails it leaves an INVALID index, which the next analysis lists to drop. Before 11 the covered columns join the key. MySQL and SQLite have no `INCLUDE`, so covered columns follow the key columns; InnoDB adds the primary key to every index, so the advisor leaves it out, and MySQL builds with `ALGORITHM=INPLACE, LOCK=NONE`. `TEXT`, `BLOB` and `JSON` columns are never covered, and the suggestion says so.
+- **Read-only logins** get the same advice and the same statements to copy. **Create index** stays disabled and says why: the connection is read-only, or the login can't alter that table.
+
 ### Monitor
 
 The **Monitor** tab is a live dashboard. It samples the server every 2 seconds (choose 1 to 30 seconds, or **Pause**). Sampling stops while the tab or window is hidden, and after the window has been in the background for a minute. The server returns raw counters and the pane works out the rates itself, so a counter that resets (a restart, cleared statistics) starts its sparkline over instead of drawing a spike. Sparklines keep the last 15 minutes.

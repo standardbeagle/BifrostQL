@@ -27,7 +27,9 @@ namespace BifrostQL.Core.Schema
                 || !SelectsMutation(options))
                 return next(options);
 
-            var error = new ExecutionError(ReadOnlyCaller.Message) { Code = ReadOnlyCaller.Code };
+            // A fixed, curated sentence: no exception text reaches the wire.
+            const string refusal = ReadOnlyCaller.Message;
+            var error = new ExecutionError(refusal) { Code = ReadOnlyCaller.Code };
             return Task.FromResult(new ExecutionResult { Errors = new ExecutionErrors { error }, Executed = false });
         }
 

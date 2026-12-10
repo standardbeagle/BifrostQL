@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { unmatchedKeyText } from '@standardbeagle/edit-db';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DbaOrphans } from '../types';
+import type { DbaColumnProfile, DbaOrphans } from '../types';
 
 const orphans: DbaOrphans = {
   linksChecked: 2,
@@ -59,7 +59,7 @@ vi.mock('../../lib/builder-bridge', () => ({
   }),
 }));
 
-const { DataIssuesView, orphanRowsFilter, orphanText, sparkline } = await import('./DataIssuesView');
+const { DataIssuesView, NullMap, orphanRowsFilter, orphanText, sparkline } = await import('./DataIssuesView');
 const { DbaNavigationContext } = await import('../dba-navigation');
 
 afterEach(cleanup);
@@ -108,5 +108,20 @@ describe('DataIssuesView orphans', () => {
       { column: 'orderRegion', operator: '_eq', value: 'eu' },
       { column: 'orderNo', operator: '_eq', value: '9007199254740993' },
     ]);
+  });
+
+  it('draws the null map on the shared heatmap: one Tab stop, a gridcell per column with its text', () => {
+    const column = (name: string, nulls: number, rows: number) => ({ column: name, rows, nulls } as DbaColumnProfile);
+    render(<NullMap columns={[column('rating', 0, 40), column('body', 10, 40), column('empty', 0, 0)]} />);
+    const grid = screen.getByRole('grid', { name: 'Empty values per column' });
+    const cells = within(grid).getAllByRole('gridcell');
+    expect(cells.map((c) => c.getAttribute('aria-label'))).toEqual([
+      'Empty, rating: rating: 0 NULL (0.0%)',
+      'Empty, body: body: 10 NULL (25.0%)',
+      'Empty, empty: empty: 0 NULL (0.0%)',
+    ]);
+    expect(cells.filter((c) => c.tabIndex === 0)).toHaveLength(1);
+    expect(within(grid).queryAllByRole('rowheader')).toHaveLength(0);
+    expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['rating', 'body', 'empty']);
   });
 });

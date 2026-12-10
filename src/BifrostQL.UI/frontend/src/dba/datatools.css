@@ -24,8 +24,7 @@
 .dba-dt-input:focus-visible,
 .dba-dt-hit:focus-visible,
 .dba-dt-table-wrap:focus-visible,
-.dba-dt-drawer pre:focus-visible,
-.dba-dt-heatmap__cell:focus-visible {
+.dba-dt-drawer pre:focus-visible {
   outline: 2px solid var(--ui-ring);
   outline-offset: 2px;
 }
@@ -202,15 +201,6 @@
 .dba-dt-orphans { margin: 0; padding-left: 1.2rem; }
 
 .dba-dt-spark { font-family: var(--font-mono); letter-spacing: -1px; color: var(--ui-foreground); }
-
-.dba-dt-heatmap { border-collapse: collapse; font-size: 0.75rem; }
-.dba-dt-heatmap th { padding: 2px 4px; font-weight: normal; color: var(--ui-muted-foreground); }
-.dba-dt-heatmap__cell {
-  min-width: 1.4rem;
-  height: 1.2rem;
-  border: 1px solid var(--ui-border);
-  /* background: the cell's share of the warning colour, set inline (heatmap-slot.tsx). */
-}
 
 .dba-dt-sr {
   position: absolute;

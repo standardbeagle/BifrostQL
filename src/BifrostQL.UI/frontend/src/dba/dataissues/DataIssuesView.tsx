@@ -8,7 +8,7 @@ import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
 import { TablePicker, useBuilderSchema, type PickedTable } from '../datatools/TablePicker';
 import type { DbaColumnProfile, DbaValue } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
-import { Heatmap } from './heatmap-slot';
+import { Heatmap } from '../viz/Heatmap';
 
 type Finder = 'orphans' | 'duplicates' | 'profile';
 const FINDERS: readonly [Finder, string][] = [['orphans', 'Orphans'], ['duplicates', 'Duplicates'], ['profile', 'Profile']];
@@ -228,6 +228,29 @@ function statLine(c: DbaColumnProfile): string {
   return parts.join('; ');
 }
 
+/**
+ * The null map: one strip of the shared heatmap, a cell per column shaded by its share of
+ * NULLs (0 to 100 %), each cell read as "<column>: <n> NULL (<share>)".
+ */
+export function NullMap({ columns }: { columns: readonly DbaColumnProfile[] }) {
+  return (
+    <Heatmap
+      title="Empty values per column"
+      rows={[{ key: 'null', label: 'Empty' }]}
+      columns={columns.map((c) => ({ key: c.column, label: c.column }))}
+      cells={columns.map((c) => {
+        const share = c.rows > 0 ? c.nulls / c.rows : 0;
+        return { row: 'null', column: c.column, value: share, label: `${c.column}: ${c.nulls} NULL (${(share * 100).toFixed(1)}%)` };
+      })}
+      domain={[0, 1]}
+      lowLabel="No NULLs"
+      highLabel="All NULL"
+      formatValue={(v) => `${(v * 100).toFixed(1)}%`}
+      hideRowHeaders
+    />
+  );
+}
+
 function ProfilePanel({ table }: { table: PickedTable | null }) {
   const [sample, setSample] = useState<'auto' | 'full'>('auto');
   const [run, setRun] = useState(0);
@@ -259,15 +282,7 @@ function ProfilePanel({ table }: { table: PickedTable | null }) {
           <p role="status" className="dba-dt-count">
             {result.rows} rows{result.sampled ? ` (figures from a sample: ${result.sampleNote ?? 'sampled'})` : ''}.
           </p>
-          <Heatmap
-            title="Empty values per column"
-            rows={['NULL']}
-            columns={result.columns.map((c) => c.column)}
-            cells={result.columns.map((c) => {
-              const share = c.rows > 0 ? c.nulls / c.rows : 0;
-              return { row: 'NULL', column: c.column, value: share, label: `${c.column}: ${c.nulls} NULL (${(share * 100).toFixed(1)}%)` };
-            })}
-          />
+          <NullMap columns={result.columns} />
           <table className="dba-dt-table">
             <thead>
               <tr>

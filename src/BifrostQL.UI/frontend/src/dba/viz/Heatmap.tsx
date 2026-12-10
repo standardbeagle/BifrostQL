@@ -118,8 +118,8 @@ export function Heatmap({
   const [lo, hi] = range;
   return (
     <figure className="dba-heatmap">
-      <figcaption id={captionId} className="dba-heatmap__caption">
-        <span>{title}</span>
+      <figcaption className="dba-heatmap__caption">
+        <span id={captionId}>{title}</span>
         <button type="button" className="dba-link-button" aria-pressed={asTable} onClick={() => setAsTable((v) => !v)}>
           {asTable ? 'Show as heatmap' : 'Show as table'}
         </button>

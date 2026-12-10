@@ -49,7 +49,7 @@ describe('heatmap model', () => {
 describe('Heatmap', () => {
   it('is a grid with one Tab stop and a text equivalent on every cell', () => {
     render(<Heatmap title="Index usage" rows={rows} columns={columns} cells={cells} scale="diverging" />);
-    const grid = screen.getByRole('grid', { name: /Index usage/ });
+    const grid = screen.getByRole('grid', { name: 'Index usage' });
     const gridcells = within(grid).getAllByRole('gridcell');
     expect(gridcells).toHaveLength(4);
     expect(gridcells.filter((c) => c.tabIndex === 0)).toHaveLength(1);
@@ -85,7 +85,7 @@ describe('Heatmap', () => {
     render(<Heatmap title="Index usage" rows={rows} columns={columns} cells={cells} />);
     fireEvent.click(screen.getByRole('button', { name: 'Show as table' }));
     expect(screen.queryByRole('grid')).toBeNull();
-    const table = screen.getByRole('table', { name: /Index usage/ });
+    const table = screen.getByRole('table', { name: 'Index usage' });
     expect(within(table).getAllByRole('row')).toHaveLength(4);
     expect(table.textContent).toContain('ix_orders_email: 0 reads, 40 writes');
     expect(screen.getByRole('button', { name: 'Show as heatmap' }).getAttribute('aria-pressed')).toBe('true');

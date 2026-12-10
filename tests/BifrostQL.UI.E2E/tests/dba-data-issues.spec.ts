@@ -57,7 +57,9 @@ test('duplicates and the column profile', async ({ page }) => {
   await expect(rating).toContainText('0 (0.0%)');
   await expect(rating.getByRole('img', { name: /Histogram of rating/ })).toBeVisible();
   // The null map's cells are focusable, each with its text.
-  await expect(panel.getByRole('table', { name: 'Empty values per column' }).getByRole('cell', { name: /rating: 0 NULL/ })).toBeVisible();
+  const nullMap = panel.getByRole('grid', { name: 'Empty values per column' });
+  await expect(nullMap.getByRole('gridcell', { name: /rating: 0 NULL/ })).toBeVisible();
+  await expect(nullMap.locator('[role="gridcell"][tabindex="0"]')).toHaveCount(1);
 
   await expectAxeCleanInBothThemes(page, '.dba-pane');
 });

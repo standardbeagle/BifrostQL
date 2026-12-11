@@ -89,6 +89,44 @@ export function paneColumnLabel(table: Pick<PaneTable, 'columns'> | undefined, c
   return table?.columns.find((item) => item.graphQlName === column)?.label ?? columnLabel({ dbName: column });
 }
 
+/** The GraphQL scalars the server's `_sum`/`_avg`/`_min`/`_max` take (AggregateSurface.IsNumeric). */
+const NUMERIC_SCALARS = new Set(['Int', 'Short', 'Byte', 'BigInt', 'Decimal', 'Float']);
+
+/**
+ * Whether a column can be summed or averaged: its filter scalar is one the
+ * server's aggregates count as numeric. A chart offered Sum of a text column
+ * and showed the server's "Cannot query field 'status' on type
+ * '…_aggregateFields'" (H-43). Unknown type: not numeric.
+ */
+export function isNumericColumn(column: Pick<PaneColumn, 'paramType'> | undefined): boolean {
+  return NUMERIC_SCALARS.has((column?.paramType ?? '').replace('!', '').trim());
+}
+
+const BINARY_TYPE = /binary|blob|bytea|image/i;
+/** Whether a column holds bytes (varbinary, image, blob, bytea): read as base64 text, which nobody reads. */
+export function isBinaryColumn(column: Pick<PaneColumn, 'dbType'> | undefined): boolean {
+  return BINARY_TYPE.test(column?.dbType ?? '');
+}
+
+/**
+ * A binary cell as text: its size, `(binary, 2,048 bytes)`, never the base64
+ * the server sends it as (a report printed 140 KB of it for one PNG, H-49).
+ * NULL is empty, as any NULL cell is.
+ */
+export function binaryCellText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'string') return '(binary)';
+  const base64 = value.replace(/\s/g, '');
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const bytes = Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+  return `(binary, ${bytes.toLocaleString('en-US')} byte${bytes === 1 ? '' : 's'})`;
+}
+
+/** A column map for labelling (GraphQL name to label), for data that outlives the table it came from. */
+export function columnLabelsOf(table: Pick<PaneTable, 'columns'> | undefined): Record<string, string> {
+  return Object.fromEntries((table?.columns ?? []).map((column) => [column.graphQlName, column.label]));
+}
+
 const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
 type ForeignLabels = Readonly<Record<string, PaneForeignLabel>>;
 

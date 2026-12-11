@@ -424,7 +424,9 @@ function StatementResult({ index, outcome, source }: { index: number; outcome: S
 }
 
 export function summarize(result: SqlResult): string {
-  if (result.columns.length === 0) return `${result.rowsAffected} row(s) affected`;
+  // A driver reports -1 for a statement that changes no rows by count (SQL
+  // Server and Postgres DDL): "-1 row(s) affected" read as a failure.
+  if (result.columns.length === 0) return result.rowsAffected < 0 ? 'Statement completed' : `${result.rowsAffected} row(s) affected`;
   // The bridge stops reading at its row cap and says so, but it cannot know the
   // full count without running the query again. Say what was cut and how to
   // see the rest, instead of a bare "(truncated)" (UI-037).

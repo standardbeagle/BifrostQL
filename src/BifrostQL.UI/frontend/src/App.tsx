@@ -53,6 +53,7 @@ import { DbaPane } from './dba/DbaPane';
 import { MetadataPane } from './metadata/MetadataPane';
 import { AssistantPane } from './assistant/AssistantPane';
 import type { DbaTableFocus } from './dba/dba-navigation';
+import { useSchemaReloaded } from './lib/schema-reload';
 import './lib/pdf-worker';
 import './connection/connection.css';
 import './app.css';
@@ -215,6 +216,13 @@ export default function App() {
   // every unknown path, so any route reaches this.
   const [editorPath, setEditorPath] = useState(initialEditorPath);
   const [editorRouteToken, setEditorRouteToken] = useState(0);
+
+  // The editor reads the schema once per mount. After a schema reload (DDL in
+  // the SQL pane, the Metadata pane's reload) it would keep showing the old
+  // tables and columns, so it remounts on the route the user is on.
+  useSchemaReloaded(useCallback(() => guardEditorRemount('Discard and reload', () => {
+    setEditorRouteToken((token) => token + 1);
+  }), [guardEditorRemount]));
 
   const handleOpenTableView = useCallback((tableName: string, filters?: ChartDrillFilter[]) => guardEditorRemount('Discard and open table', () => {
     setEditorPane('graphql');

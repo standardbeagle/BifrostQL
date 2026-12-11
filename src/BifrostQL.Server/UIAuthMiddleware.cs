@@ -13,8 +13,9 @@ namespace BifrostQL.Server
     {
         /// <summary>
         /// The login gate <c>UseBifrostQL</c> installs when auth is on. An unauthenticated API caller
-        /// (bearer token or JSON request) gets 401; a browser is sent to the OIDC login. Authenticated
-        /// requests continue.
+        /// (bearer token or JSON request) gets 401; a browser is sent to the OIDC login, which returns
+        /// it to <c>/</c>, or to the local path and query it asked for when
+        /// <c>JwtSettings:RetainRequestUrl</c> is true. Authenticated requests continue.
         /// </summary>
         public static IApplicationBuilder UseUiAuth(this IApplicationBuilder app)
         {
@@ -35,9 +36,11 @@ namespace BifrostQL.Server
                         return;
                     }
 
+                    // After sign-in the provider returns the browser to "/", or, with
+                    // JwtSettings:RetainRequestUrl, to the local path and query it asked for.
                     await context.ChallengeAsync(OidcSignOutEndpoint.OidcScheme, new AuthenticationProperties()
                     {
-                        RedirectUri = "/"
+                        RedirectUri = LoginReturnUrl.For(context)
                     });
                 }
                 else
@@ -141,6 +144,21 @@ namespace BifrostQL.Server
                 return true;
 
             var normalized = LocalAuthEndpoint.BuildPrincipal(identity);
+            // The user-context-function's claim: arguments (Keycloak's amr, identity_provider,
+            // organization) describe this sign-in, and the normalized shape has no slot for them:
+            // keep them on the session cookie so every later request passes them too.
+            var carried = await UserContextFunctionStep.CarriedClaimTypesAsync(context.RequestServices).ConfigureAwait(false);
+            if (carried.Count > 0 && normalized.Identity is ClaimsIdentity normalizedIdentity)
+            {
+                foreach (var claim in principal.Claims)
+                {
+                    // Never the issuer: on the normalized cookie it would route the principal
+                    // back through the provider's mapper.
+                    if (carried.Contains(claim.Type) && claim.Type != "iss"
+                        && !normalizedIdentity.HasClaim(claim.Type, claim.Value))
+                        normalizedIdentity.AddClaim(new Claim(claim.Type, claim.Value, claim.ValueType));
+                }
+            }
 
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, normalized)
                 .ConfigureAwait(false);

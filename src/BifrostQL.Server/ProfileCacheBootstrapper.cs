@@ -41,6 +41,9 @@ namespace BifrostQL.Server
             // Pre-load enum lookup values once (async DB read) so the
             // synchronous per-profile cache can attach the enum map.
             var baseModel = loader.BuildModel(read, new MetadataLoader(metadataRules), additionalMetadata);
+            // Checks that read the catalog (a user-context-function whose parameters do not match its
+            // configured arguments) fail the endpoint's load, like any metadata error.
+            await loader.VerifyCatalogAsync(baseModel);
             var enumValues = await loader.LoadEnumValuesAsync(baseModel);
             var profileCache = new ProfileModelCache(
                 loader, read, metadataRules, additionalMetadata, registry, enumValues, operations);

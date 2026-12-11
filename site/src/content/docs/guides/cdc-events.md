@@ -505,6 +505,142 @@ Declaring any `subscription-*` key delivers only the tables on `subscription-tab
 allow-list accepts only real tables, so an active subscription drops `email.*` rows. Do not combine
 the Postmark sink with a subscription.
 
+### HTTP connector sink
+
+Add a `Cdc:Http` section to turn outbox rows into authenticated HTTP requests to third-party APIs, with the response handed back to a SQL function. A trigger or a job asks a provider for something by inserting one row; BifrostQL sends it, retries what is transient, and calls your function with the final outcome. No application code sits between the database and the provider.
+
+```json
+{
+  "Cdc": {
+    "Http": { "AggregatePrefix": "http.", "ResultFunction": "public.http_result", "TimeoutSeconds": 30 }
+  },
+  "Connectors": {
+    "ConnectionsTable": "public.integration_connections",
+    "Providers": {
+      "keycloak": {
+        "BaseUrl": "https://auth.example.com/admin/realms/app", "Auth": "client-credentials",
+        "TokenUrl": "https://auth.example.com/realms/app/protocol/openid-connect/token",
+        "ClientId": "app-admin", "ClientSecret": "<secret>"
+      },
+      "quickbooks": {
+        "BaseUrl": "https://quickbooks.api.intuit.com/v3", "Auth": "oauth2",
+        "TokenUrl": "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
+        "ClientId": "<client id>", "ClientSecret": "<secret>"
+      },
+      "stripe": {
+        "BaseUrl": "https://api.stripe.com", "Auth": "platform-bearer",
+        "ApiKey": "<platform key>", "AccountHeader": "Stripe-Account"
+      },
+      "dns": { "BaseUrl": "https://cloudflare-dns.com", "Auth": "none" }
+    }
+  }
+}
+```
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `Cdc:Http:ResultFunction` | yes | none | `schema.function` called with `(payload jsonb, status int, headers jsonb, body text)` for every final outcome. |
+| `Cdc:Http:AggregatePrefix` | no | `http.` | Rows whose `aggregate` starts with it are HTTP requests. A blank value fails startup. |
+| `Cdc:Http:TimeoutSeconds` | no | `30` | Per request, token requests included (1 to 300). A timeout is transient, status `0`. |
+| `Cdc:Http:AllowedHosts` | no | any public host | For requests with an absolute `url`: the hosts they may reach (`hooks.example.com`, `*.example.com`), as a comma list or an array. |
+| `Cdc:Http:AllowPrivateNetworks` | no | `false` | For requests with an absolute `url`: allow loopback, private and link-local addresses. |
+| `Connectors:ConnectionsTable` | for `connection_id` | none | The table holding each connection's credentials (below); `Cdc:Http:ConnectionsTable` is read when it is absent. |
+| `Connectors:Providers:<name>:BaseUrl` | to send | none | The provider's https address (plain http only for loopback). A request's `path` is resolved under it and may not leave it. A provider that is only connected, never called, may leave it out. |
+| `Connectors:Providers:<name>:Auth` | no | `none` | `oauth2`, `platform-bearer`, `client-credentials`, `credentials` or `none` (below). |
+| `…:TokenUrl` / `…:TokenPath` | by mode | none | The OAuth token endpoint, absolute or as a path under `BaseUrl`. |
+| `…:ClientId`, `…:ClientSecret` | by mode | none | The operator's OAuth client at the provider. Never logged. `TokenUrl`, `ClientId` and `ClientSecret` may instead sit under the provider's `OAuth` subsection, where the provider connect flow keeps them; one `Connectors` section serves both features. |
+| `…:ClientAuth` | no | `body` | How the client authenticates at the token endpoint: `body` (form fields) or `basic` (HTTP Basic). Also read under `OAuth`. |
+| `…:ApiKey` (or `…:PlatformKey`) | `platform-bearer` | none | The operator's own key. Never logged. |
+| `…:AccountHeader` | no | none | `platform-bearer`: the header that carries the connection's `external_account_id` (`Stripe-Account`). |
+| `…:TenantHeader` | no | none | Any mode: a header that carries the connection's `external_account_id` (`Xero-tenant-id`). |
+
+A section missing what its mode needs fails startup with an error naming the key, never a secret's value. Keep secrets in environment variables (`Connectors__Providers__stripe__ApiKey`) or a secret store.
+
+#### The request row
+
+The `aggregate` is the prefix followed by any name you choose (`http.quickbooks.upsert_invoice`); the part after the prefix is logged as the operation. The payload is the request:
+
+```sql
+INSERT INTO __outbox (aggregate, op, payload, tenant)
+VALUES ('http.quickbooks.upsert_invoice', 'insert', jsonb_build_object(
+  'request_id', '0d6f…',                          -- yours: the result function finds its row by it
+  'connection_id', 'c1a2…',                       -- or 'provider', or neither (an absolute url)
+  'request', jsonb_build_object(
+     'method', 'POST', 'path', 'company/123/invoice',
+     'query', jsonb_build_object('minorversion', '70'),
+     'headers', jsonb_build_object('Accept', 'application/json'),
+     'body', jsonb_build_object('Line', '[]'::jsonb), 'body_format', 'json'))::text,
+  'acct-7');
+```
+
+| Field | Meaning |
+|---|---|
+| `connection_id` | A row of `Connectors:ConnectionsTable`. Its `provider` column names the provider; the URL is that provider's `BaseUrl` + `path`, and the credentials are the row's and the provider's. An absolute `url` is refused. |
+| `provider` | Without a connection: an installation-level provider, `BaseUrl` + `path`, credentials from configuration only (a `client-credentials` provider uses its own `ClientId`/`ClientSecret`). An absolute `url` is refused. |
+| neither | `request.url` must be an absolute `https` address (loopback `http` is allowed in the Development environment), on `AllowedHosts` when set. The connection is refused when the host resolves to a loopback, private, link-local or carrier-grade NAT address, checked after DNS resolution at connect time, unless `AllowPrivateNetworks` is on. |
+| `request.method` | Default `GET`. |
+| `request.path` | Relative to the provider's `BaseUrl`; a leading `/` does not leave it, and `..`, `//`, a scheme or a backslash is refused. |
+| `request.query` | An object; each value (or each item of an array value) is URL-encoded and appended. |
+| `request.headers` | An object. `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and similar are refused, and so is `Authorization` (and the provider's account or tenant header) when the sink authenticates the request. `Content-Type` sets the body's type. |
+| `request.body`, `request.body_format` | `json` (default when there is a body: the value serialized), `form` (an object, URL-encoded), `xml` (a string), or `none`. |
+| `sign` | `{scheme: "hmac-sha256", header, secret, timestamp}`: signs the exact body bytes. With `timestamp` (the default) the header is `t=<unix seconds>,v1=<hex>`, the HMAC-SHA256 of `"<t>.<body>"` keyed on the secret, the form inbound hooks verify as `timestamped-hmac-sha256`; without, it is the hex HMAC of the body alone. |
+
+A row the sink cannot send (no `request`, an unknown provider, a refused path, URL or header) is not sent at all: the result function receives status `0` and a body `{"error":"request_refused","reason":"…"}`.
+
+#### Authentication modes
+
+| `Auth` | What the request carries |
+|---|---|
+| `oauth2` | `Authorization: Bearer <access_token>` from the connection row. When `token_expires_at` has passed (30 seconds early), or the provider answers `401`, BifrostQL refreshes it once at `TokenUrl` with the row's `refresh_token` and the provider's client, writes the new tokens back to the row (encrypted, below), and sends again. A `401` after the refresh is final; so is a refresh the token endpoint refuses, which the result function sees as a `401`. |
+| `platform-bearer` | `Authorization: Bearer <ApiKey>` (the operator's key) and `AccountHeader: <external_account_id>` of the connection. |
+| `client-credentials` | A token from `TokenUrl`/`TokenPath` by the client-credentials grant: with a connection, its `api_key` and `api_secret`; without, the provider's `ClientId` and `ClientSecret`. Cached until it expires (30 seconds early); a `401` drops it and fetches a new one once. |
+| `credentials` | `Authorization: Bearer <api_key>` of the connection. |
+| `none` | Nothing. |
+
+#### The connections table
+
+`Connectors:ConnectionsTable` names a table with an `id` key and any of these columns: `provider` (a `Connectors:Providers` key), `access_token`, `refresh_token`, `token_expires_at`, `external_account_id`, `api_key`, `api_secret`. BifrostQL reads and writes them as the system, outside the GraphQL write path. A column marked for [field encryption](/BifrostQL/guides/field-encryption/) (`encrypt: aes-256-gcm; key-ref: …`) is decrypted on read and encrypted on write with its own key, so a refreshed token is never stored as plain text. Hide the secret columns from every API caller (`visibility: hidden`).
+
+#### The outcome and the result function
+
+| Outcome | What happens |
+|---|---|
+| 2xx | Final. The result function is called and the row is stamped `dispatched_at` in one transaction. |
+| 408, 429, 5xx, a timeout or a network failure (status `0`) | Transient: the dispatcher retries with back-off. A `Retry-After` header is honoured, up to the five-minute back-off ceiling. On the last attempt the outcome is final: the result function is called with that status and the row is dead-lettered, in one transaction. |
+| Any other status (redirects are not followed) | Final at once. The result function is called and the row is stamped `dispatched_at`: the function has handled the failure, so the row is not dead-lettered. |
+
+The result function runs in its own transaction on the dispatcher's connection, as the system (no user context, no row policies), with the transaction setting `bifrost.tenant` set to the row's `tenant` (read it with `current_setting('bifrost.tenant', true)`). It receives the row's payload, the status, the response headers as a JSON object of lowercase names, and the body as text, cut at 1 MiB. Its call and the row's stamp commit together: when the function raises, both roll back, and the row is retried like a transient failure, so the request is sent again. Make the provider call idempotent where the provider allows it (an idempotency key from your `request_id`). The result function needs PostgreSQL, where it receives `jsonb`.
+
+```sql
+CREATE FUNCTION public.http_result(payload jsonb, status int, headers jsonb, body text)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE provider_requests
+     SET http_status = status, response = body, completed_at = now(),
+         status = CASE WHEN status BETWEEN 200 AND 299 THEN 'done' ELSE 'failed' END
+   WHERE id = (payload->>'request_id')::uuid;
+  PERFORM pg_notify('bifrost_await', 'provider_requests:' || (payload->>'request_id'));
+END $$;
+```
+
+Log lines name the event id, the provider, the operation and the status. They never include a credential, a header value, a query string or a body. As with Postmark, an active subscription (`subscription-*`) delivers only real tables, so it drops `http.*` rows: do not combine the two.
+
+### Waking the dispatcher on commit
+
+The dispatcher drains the outbox every 5 seconds when it is idle. When a caller is waiting on the outcome (an inbound hook that awaits a `NOTIFY`), name a channel and have the database notify it after each insert, and the dispatcher drains as soon as the row commits:
+
+```text
+":root { outbox-table: public.__outbox; outbox-wake-channel: bifrost_outbox }"
+```
+
+```sql
+CREATE FUNCTION outbox_notify() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN PERFORM pg_notify('bifrost_outbox', ''); RETURN NULL; END $$;
+CREATE TRIGGER outbox_wake AFTER INSERT ON __outbox FOR EACH STATEMENT EXECUTE FUNCTION outbox_notify();
+```
+
+The dispatcher listens on its own connection and reconnects with back-off when it is lost; until then it drains at the poll interval. A notification only ends an idle wait: a dispatcher backing off after a failure keeps its back-off. The channel is a lowercase identifier, and the key needs PostgreSQL.
+
 ### Diagnosing and replaying failed deliveries
 
 Inspect `__outbox` alongside the host logs to separate capture issues from

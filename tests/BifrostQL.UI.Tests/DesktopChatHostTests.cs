@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Chat;
 using BifrostQL.Sqlite;
 using BifrostQL.UI.Web;
 using FluentAssertions;
@@ -190,6 +191,58 @@ public sealed class DesktopChatHostTests
         }
     }
 
+    // ---- The embedding seam (the desktop E2E suite's scripted model, C5) -------------------------
+
+    [Fact]
+    public async Task HostRegisteredModel_NoKey_ServesTheChatOnThatModel()
+    {
+        var dir = NewScratchDir();
+        try
+        {
+            var db = Path.Combine(dir, "c5-chat.db");
+            await CreateChatDatabaseAsync(db);
+            var model = new SilentModel();
+            await using var host = await InProcessHost.StartAsync(db, apiKey: null,
+                hostServices: services => services.AddSingleton<IChatCompletionService>(model));
+            host.Registry.ReplaceAll([ChatProfile("chatty")]);
+
+            (await host.HealthChatAsync("chatty")).Should().Be("ready", "a host-registered model enables the chat with no key");
+            using var created = await host.PostConversationAsync("?profile=chatty");
+            created.StatusCode.Should().Be(HttpStatusCode.OK, await created.Content.ReadAsStringAsync());
+            host.Services.GetRequiredService<IChatCompletionService>().Should().BeSameAs(model,
+                "the app resolves the host's model, not the Anthropic client");
+        }
+        finally
+        {
+            TryDelete(dir);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void HostRegisteredModel_IsNeverServedOnAnExposedHost(bool expose, bool enabled)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IChatCompletionService>(new SilentModel());
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+
+        DesktopChat.Configure(services, configuration, new ConnectionState(), apiKey: null, expose).Enabled
+            .Should().Be(enabled);
+    }
+
+    private sealed class SilentModel : IChatCompletionService
+    {
+        public async IAsyncEnumerable<ChatCompletionEvent> StreamAsync(
+            IReadOnlyList<ChatCompletionMessage> history,
+            ChatCompletionRequestOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            yield return new ChatCompletionResult("", ChatCompletionStopReason.Complete, null, 0, 0);
+        }
+    }
+
     // ---- Desktop principal ----------------------------------------------------------------------
 
     [Theory]
@@ -318,14 +371,16 @@ public sealed class DesktopChatHostTests
 
         public BifrostProfileRegistry Registry => _app.Services.GetRequiredService<BifrostProfileRegistry>();
 
-        public static async Task<InProcessHost> StartAsync(string dbPath, string? apiKey)
+        public IServiceProvider Services => _app.Services;
+
+        public static async Task<InProcessHost> StartAsync(string dbPath, string? apiKey, Action<IServiceCollection>? hostServices = null)
         {
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             var connectionString = $"Data Source={dbPath}";
             var state = new ConnectionState();
             state.SetInitial(connectionString, BifrostDbProvider.Sqlite);
             var ssh = new SshTunnelManager();
-            var app = BifrostUiWebHost.Build(connectionString, 0, state, ssh, expose: false, chatApiKey: apiKey);
+            var app = BifrostUiWebHost.Build(connectionString, 0, state, ssh, expose: false, chatApiKey: apiKey, hostServices);
             var failure = await HostStartup.TryStartAsync(app, 0, CancellationToken.None);
             failure.Should().BeNull();
             var address = new Uri(app.Urls.Single());

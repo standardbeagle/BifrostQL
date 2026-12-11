@@ -94,6 +94,14 @@ namespace BifrostQL.Core.Model
                 }
                 try
                 {
+                    Modules.Cdc.OutboxWakeChannel.FromModel(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Cdc.OutboxWakeChannel}]: {ex.Message}");
+                }
+                try
+                {
                     Schema.SchemaReloadChannel.FromModel(model);
                 }
                 catch (InvalidOperationException ex)

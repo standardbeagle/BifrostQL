@@ -375,24 +375,68 @@ namespace BifrostQL.Server
                 client.BaseAddress = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultBaseAddress;
                 client.Timeout = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultTimeout;
             });
+            // A `Cdc:Http` section puts the HTTP connector sink in front of all of that the same way:
+            // rows whose aggregate starts with its prefix become HTTP requests (X-90). Two clients,
+            // neither following redirects: providers' own hosts, and absolute URLs, whose connections
+            // are refused to private addresses unless the section allows them (OutboundAddressGuard).
+            services.AddHttpClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.ProviderClientName, client =>
+                    client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
+                .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.SocketsHttpHandler { AllowAutoRedirect = false });
+            services.AddHttpClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.UrlClientName, client =>
+                    client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
+                .ConfigurePrimaryHttpMessageHandler(sp =>
+                {
+                    var settings = HttpSinkSettingsFor(sp);
+                    var handler = new System.Net.Http.SocketsHttpHandler { AllowAutoRedirect = false };
+                    if (settings is null || !settings.AllowPrivateNetworks)
+                    {
+                        // A proxy would make the connection, so the guard could not see the address.
+                        handler.UseProxy = false;
+                        handler.ConnectCallback = BifrostQL.Core.Modules.Cdc.OutboundAddressGuard.ConnectCallback(
+                            allowLoopback: settings?.AllowLoopbackUrls == true);
+                    }
+                    return handler;
+                });
             services.TryAddSingleton<BifrostQL.Core.Modules.Cdc.IEventSink>(sp =>
             {
                 var config = sp.GetRequiredService<IConfiguration>();
                 var postmark = BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings.FromConfiguration(config);
-                var defaultSink = SelectDefaultCdcSink(sp, config);
-                if (postmark is null)
-                    return defaultSink!; // null when nothing is configured — the dispatcher tolerates a null sink and idles.
+                var http = HttpSinkSettingsFor(sp);
+                var sink = SelectDefaultCdcSink(sp, config);
 
-                var postmarkSink = new BifrostQL.Core.Modules.Cdc.PostmarkEventSink(
-                    sp.GetRequiredService<System.Net.Http.IHttpClientFactory>()
-                        .CreateClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName),
-                    postmark,
-                    sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
-                return new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
-                    postmark.AggregatePrefix,
-                    postmarkSink,
-                    defaultSink,
-                    sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
+                if (postmark is not null)
+                {
+                    var postmarkSink = new BifrostQL.Core.Modules.Cdc.PostmarkEventSink(
+                        sp.GetRequiredService<System.Net.Http.IHttpClientFactory>()
+                            .CreateClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName),
+                        postmark,
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
+                    sink = new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
+                        postmark.AggregatePrefix,
+                        postmarkSink,
+                        sink,
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
+                }
+
+                if (http is not null)
+                {
+                    var clients = sp.GetRequiredService<System.Net.Http.IHttpClientFactory>();
+                    var httpSink = new BifrostQL.Core.Modules.Cdc.HttpConnectorSink(
+                        clients.CreateClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.ProviderClientName),
+                        clients.CreateClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.UrlClientName),
+                        http,
+                        BifrostQL.Core.Modules.Connectors.ConnectorSettings.FromConfiguration(config),
+                        () => sp.GetService<BifrostQL.Core.Crypto.EnvelopeKeyManager>(),
+                        sp.GetService<TimeProvider>(),
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.HttpConnectorSink>>());
+                    sink = new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
+                        http.AggregatePrefix,
+                        httpSink,
+                        sink,
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
+                }
+
+                return sink!; // null when nothing is configured — the dispatcher tolerates a null sink and idles.
             });
 
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Cdc.OutboxDispatcher(
@@ -420,6 +464,17 @@ namespace BifrostQL.Server
             // purge delete is pipeline-routed and per-tenant-scoped; a host with no retain/ttl
             // metadata idles without touching the database and picks up a reload that adds one.
             RegisterRetentionPurgeServices(services);
+        }
+
+        // The `Cdc:Http` section, with loopback URLs allowed only in the Development environment.
+        private static BifrostQL.Core.Modules.Cdc.HttpSinkSettings? HttpSinkSettingsFor(IServiceProvider sp)
+        {
+            var settings = BifrostQL.Core.Modules.Cdc.HttpSinkSettings.FromConfiguration(sp.GetRequiredService<IConfiguration>());
+            if (settings is null)
+                return null;
+            var development = sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName
+                is { } name && string.Equals(name, "Development", StringComparison.OrdinalIgnoreCase);
+            return development ? settings.WithLoopbackUrls() : settings;
         }
 
         // The single webhook/NATS choice (CdcSinkSelector): NATS, then webhook, then none (null).
@@ -762,10 +817,14 @@ namespace BifrostQL.Server
             // JwtSettings:SignOutPath / SignOutOfProvider: the OIDC login's sign-out route. Parsed
             // whenever the section is bound; UseBifrostQL maps it when the settings are registered.
             var signOut = jwtConfig is null ? null : BifrostQL.Server.Auth.OidcSignOutSettings.FromConfiguration(jwtConfig);
+            // JwtSettings:RetainRequestUrl: where the login gate returns a browser after sign-in.
+            // Parsed whenever the section is bound, like the sign-out settings.
+            var loginReturn = jwtConfig is null ? null : BifrostQL.Server.Auth.LoginReturnSettings.FromConfiguration(jwtConfig);
 
             if (isAuthEnabled && jwtConfig is not null)
             {
                 services.AddSingleton(signOut!);
+                services.AddSingleton(loginReturn!);
                 var scopes = new HashSet<string>() { "openid" };
                 foreach (var scope in (jwtConfig["Scopes"] ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {

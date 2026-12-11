@@ -84,6 +84,15 @@ namespace BifrostQL.Core.Model
         public string ParameterDataType => UserDefinedTypeName ?? DataType;
 
         /// <summary>
+        /// The column's collation as the engine names it (<c>SQL_Latin1_General_CP1_CI_AS</c>,
+        /// <c>utf8mb4_general_ci</c>), read from the optional <c>COLLATION_NAME</c> column. Null
+        /// for a non-text column, a column on the database default where the engine reports none,
+        /// and on SQLite. Text filters pass it to
+        /// <see cref="QueryModel.ISqlDialect.PlanTextComparison"/>.
+        /// </summary>
+        public string? Collation { get; init; }
+
+        /// <summary>
         /// Declared maximum length in characters (character types) or bytes (binary
         /// types), from INFORMATION_SCHEMA CHARACTER_MAXIMUM_LENGTH or the SQLite
         /// declared type. Null for unbounded (MAX/text/blob) and non-length types.
@@ -183,6 +192,7 @@ namespace BifrostQL.Core.Model
                 NativeDataType = HasColumn(reader, "NATIVE_DATA_TYPE") && !reader.IsDBNull(reader.GetOrdinal("NATIVE_DATA_TYPE"))
                     ? (string)reader["NATIVE_DATA_TYPE"] : null,
                 UserDefinedTypeName = ResolveUserDefinedTypeName(reader),
+                Collation = ReadOptionalString(reader, "COLLATION_NAME"),
                 // INFORMATION_SCHEMA facts the readers already select. SQL Server
                 // reports -1 for MAX types and MySQL reports lengths beyond
                 // int.MaxValue for LONGTEXT/LONGBLOB; both mean "unbounded" → null.
@@ -242,6 +252,14 @@ namespace BifrostQL.Core.Model
                 return null;
             static string Quote(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
             return $"{Quote((string)reader["UDT_SCHEMA"])}.{Quote((string)reader["UDT_NAME"])}";
+        }
+
+        private static string? ReadOptionalString(IDataReader reader, string name)
+        {
+            for (var i = 0; i < reader.FieldCount; i++)
+                if (string.Equals(reader.GetName(i), name, StringComparison.OrdinalIgnoreCase))
+                    return reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture);
+            return null;
         }
 
         private static bool HasColumn(IDataReader reader, string name)

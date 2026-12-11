@@ -76,7 +76,7 @@ namespace BifrostQL.Server.Auth.ApiTokens
             if (!authenticator.Settings.HasPrefix(token))
                 return AuthenticateResult.NoResult();
 
-            var principal = await authenticator.AuthenticateAsync(Context.RequestServices, token, email: null, Context.RequestAborted);
+            var principal = await authenticator.AuthenticateAsync(Context, token, email: null, Context.RequestAborted);
             return principal is null
                 ? AuthenticateResult.Fail("The API token is not valid.")
                 : AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
@@ -118,10 +118,13 @@ namespace BifrostQL.Server.Auth.ApiTokens
         /// <summary>
         /// The principal <paramref name="token"/> authenticates, or null. With <paramref name="email"/>
         /// (OData Basic's username) the token's person must also have that email.
+        /// <paramref name="context"/> is the request the token came on: the user-context function's
+        /// <c>cookie:</c> and <c>header:</c> arguments are read from it, as the projection reads them.
         /// </summary>
         public async Task<ClaimsPrincipal?> AuthenticateAsync(
-            IServiceProvider services, string token, string? email, CancellationToken cancellationToken)
+            HttpContext context, string token, string? email, CancellationToken cancellationToken)
         {
+            var services = context.RequestServices;
             if (!ApiTokenSecret.IsWellFormed(token, Settings.Prefix))
                 return Refuse("malformed");
 
@@ -140,7 +143,26 @@ namespace BifrostQL.Server.Auth.ApiTokens
             if (email is not null && !string.Equals(email.Trim(), row.Email?.Trim(), StringComparison.OrdinalIgnoreCase))
                 return Refuse("email does not match");
 
-            var (declared, contextRow) = await UserContextFunctionStep.ProbeAsync(services, row.Subject, row.Email, cancellationToken);
+            // The principal the call will run as, built before the probe: the function's claim:
+            // arguments are read from it, exactly as the projection that follows reads them. A token
+            // caller carries no sign-in, so a claim only a sign-in brings (amr, an IdP's scope) is
+            // NULL; the token's own claims (bifrost:provider = api-token, bifrost:read_only, …) are
+            // there for a function that answers token callers differently.
+            var claims = new List<Claim>
+            {
+                new(ClaimTypes.NameIdentifier, row.Subject),
+                new(LocalAuthClaims.Provider, ApiTokenClaims.Provider),
+                new(ApiTokenClaims.TokenId, Convert.ToString(row.Id, System.Globalization.CultureInfo.InvariantCulture) ?? ""),
+                new(ApiTokenClaims.PersonId, Convert.ToString(row.PersonId, System.Globalization.CultureInfo.InvariantCulture) ?? ""),
+            };
+            if (!string.IsNullOrWhiteSpace(row.Email))
+                claims.Add(new Claim(ClaimTypes.Email, row.Email));
+            if (row.ReadOnly)
+                claims.Add(new Claim(ApiTokenClaims.ReadOnly, "true"));
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, ApiTokenSettings.Scheme));
+
+            var (declared, contextRow) = await UserContextFunctionStep.ProbeAsync(
+                context, principal, row.Subject, row.Email, cancellationToken);
             if (declared)
             {
                 if (contextRow is null)
@@ -164,18 +186,7 @@ namespace BifrostQL.Server.Auth.ApiTokens
                 _logger?.LogWarning("API token last_used_at could not be written ({Error}).", ex.GetType().Name);
             }
 
-            var claims = new List<Claim>
-            {
-                new(ClaimTypes.NameIdentifier, row.Subject),
-                new(LocalAuthClaims.Provider, ApiTokenClaims.Provider),
-                new(ApiTokenClaims.TokenId, Convert.ToString(row.Id, System.Globalization.CultureInfo.InvariantCulture) ?? ""),
-                new(ApiTokenClaims.PersonId, Convert.ToString(row.PersonId, System.Globalization.CultureInfo.InvariantCulture) ?? ""),
-            };
-            if (!string.IsNullOrWhiteSpace(row.Email))
-                claims.Add(new Claim(ClaimTypes.Email, row.Email));
-            if (row.ReadOnly)
-                claims.Add(new Claim(ApiTokenClaims.ReadOnly, "true"));
-            return new ClaimsPrincipal(new ClaimsIdentity(claims, ApiTokenSettings.Scheme));
+            return principal;
         }
 
         /// <summary>

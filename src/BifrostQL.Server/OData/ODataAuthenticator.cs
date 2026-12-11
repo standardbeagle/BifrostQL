@@ -151,7 +151,7 @@ namespace BifrostQL.Server.OData
                     : null);
                 if (!_basicAttempts.TryAttempt(tokenSource, username, out var tokenAdmission))
                     throw ODataProtocolException.TooManyAuthenticationAttempts();
-                var tokenPrincipal = await tokens.AuthenticateAsync(context.RequestServices, password, username, ct);
+                var tokenPrincipal = await tokens.AuthenticateAsync(context, password, username, ct);
                 if (tokenPrincipal is null)
                     throw ODataProtocolException.Unauthorized("Invalid credentials.");
                 _basicAttempts.RefundVerified(tokenAdmission);

@@ -112,6 +112,12 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string? ListenStatement(string channel) => null;
 
     /// <inheritdoc />
+    public virtual string? FunctionArityQuery => null;
+
+    /// <inheritdoc />
+    public virtual string? TransactionSettingStatement => null;
+
+    /// <inheritdoc />
     /// <remarks>False here; each shipped dialect overrides it with its own date and date-time types.</remarks>
     public virtual bool SupportsDateGrain(string dataType) => false;
 
@@ -216,6 +222,17 @@ public abstract class SqlDialectBase : ISqlDialect
     /// <inheritdoc />
     public virtual string CaseInsensitiveLike(string columnRef, string patternExpression) =>
         $"LOWER({columnRef}) LIKE LOWER({patternExpression})";
+
+    /// <inheritdoc />
+    public virtual TextComparisonPlan PlanTextComparison(string? columnCollation, IReadOnlyList<string> comparedText)
+        => TextComparisonPlan.Unchanged;
+
+    /// <inheritdoc />
+    public virtual string CollateText(string textExpression, string collation) => $"{textExpression} COLLATE {collation}";
+
+    /// <inheritdoc />
+    public virtual string TextContainsExactly(string textExpression, string parameterReference)
+        => throw new NotSupportedException($"{GetType().Name} plans no required characters.");
 
     /// <inheritdoc />
     public virtual string GetOperator(string op) => op switch

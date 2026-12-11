@@ -93,8 +93,8 @@ describe('BulkEditDialog', () => {
         await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
         // Call 1: one fresh-read query over BOTH composite keys.
         expect(query.mock.calls[0][0]).toContain('GetRowsByPk_orders');
-        // Call 2: ONE delta document — every payload echoes required columns, keys
-        // stay composite and BigInt-string, the change overlays each row.
+        // Call 2: ONE delta document — every payload carries the change alone, keys
+        // stay composite and BigInt-string.
         expect(query.mock.calls[1][0]).toContain('mutation Delta($delta: orders_delta)');
         expect(query.mock.calls[1][1]).toEqual({
             delta: {
@@ -103,6 +103,35 @@ describe('BulkEditDialog', () => {
                     { order_id: '9007199254740993', line_no: 2, status: 'archived' },
                 ],
             },
+        });
+    });
+
+    // H-34: the payload echoed every NOT NULL column from a fresh read, so a value
+    // the grid could not carry exactly (jsonb 'null', a rounded decimal) was
+    // written back over the row by an edit to another column.
+    it('writes only the chosen column: an untouched NOT NULL column is neither read nor sent', async () => {
+        const { query, wrapper } = harness(async (q: string) => {
+            if (q.includes('GetRowsByPk_orders')) {
+                return { value: { data: [{ order_id: '7', line_no: 1, status: 'new' }] } };
+            }
+            return 1;
+        });
+
+        render(createElement(BulkEditDialog, {
+            table: orders,
+            pks: [{ order_id: '7', line_no: 1 }],
+            onClose: vi.fn(),
+        }), { wrapper: wrapper as never });
+
+        fireEvent.click(screen.getByLabelText('note'));
+        const inputs = screen.getAllByRole('textbox').filter((el) => !(el as HTMLInputElement).disabled);
+        fireEvent.change(inputs[0], { target: { value: 'checked' } });
+        fireEvent.click(screen.getByRole('button', { name: /Apply to 1 row/ }));
+
+        await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+        expect(query.mock.calls[0][0]).not.toMatch(/\bstatus\b/);
+        expect(query.mock.calls[1][1]).toEqual({
+            delta: { updated: [{ order_id: '7', line_no: 1, note: 'checked' }] },
         });
     });
 

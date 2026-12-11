@@ -78,6 +78,10 @@ export function coerceDetail(
 ): Record<string, unknown> {
     const coerced = { ...detail };
     for (const { column: col } of editColumns) {
+        // A sparse update (only the changed fields, see changedFields) leaves
+        // an absent column out: coercing it would write a NULL or false the
+        // user never asked for over the stored value.
+        if (!isInsert && !(col.name in coerced)) continue;
         // Explicit NULL (e.g. an FK/enum cleared via "(none)") — send null on
         // update to clear it, omit on insert so the DB default applies.
         if (coerced[col.name] === null) {
@@ -153,12 +157,14 @@ export function coerceDetail(
 
 /**
  * Builds the `updated:` payload list for a bulk edit: for each FRESH row
- * snapshot, echo every write-set column from the snapshot (the server's
- * `Update_<t>` input requires all non-nullable columns), overlay the shared
- * change set, validate, and coerce — with the primary key taken from the
- * snapshot itself, composite-safe, so a payload can never retarget another row.
- * Throws (never silently skips) when a row's key cannot be resolved or a merged
- * payload fails validation: a bulk edit either stages every selected row or none.
+ * snapshot, the shared change set alone, validated and coerced, with the
+ * primary key taken from the snapshot itself (composite-safe), so a payload can
+ * never retarget another row. An update is sparse on the server (`Update_<t>`
+ * requires only the key): echoing the snapshot's other columns wrote back
+ * whatever the read could not carry exactly (a jsonb `'null'` read as NULL was
+ * written as SQL NULL, H-34) and reverted a concurrent writer's change. Throws
+ * (never silently skips) when a row's key cannot be resolved or the change set
+ * fails validation: a bulk edit either stages every selected row or none.
  */
 export function buildBulkUpdatePayloads(
     table: Pick<Table, 'primaryKeys'>,
@@ -167,28 +173,26 @@ export function buildBulkUpdatePayloads(
     freshRows: readonly Record<string, unknown>[],
     changes: Record<string, unknown>,
 ): Record<string, unknown>[] {
-    const editColumns: ColumnJoin[] = writeColumns.map((column) => ({ column }));
+    const changed = writeColumns.filter((column) => column.name in changes);
+    const editColumns: ColumnJoin[] = changed.map((column) => ({ column }));
     return freshRows.map((row) => {
         const pkFilter = pkFilterFor(row, table);
         if (!pkFilter) throw new Error('Cannot bulk edit: a selected row has no resolvable primary key.');
         const detail: Record<string, unknown> = {};
-        for (const column of writeColumns) detail[column.name] = row[column.name] ?? null;
-        Object.assign(detail, changes);
-        const validationErrors = validateRowValues(writeColumns, detail);
+        for (const column of changed) detail[column.name] = changes[column.name];
+        const validationErrors = validateRowValues(changed, detail);
         if (validationErrors.length > 0) throw new Error(validationErrors.join(' '));
         return coerceDetail(detail, editColumns, idColumns, pkFilter, false);
     });
 }
 
 /**
- * Builds the `updated:` payload list for STAGED inline cell edits: unlike the
- * shared-change bulk edit, each row carries its OWN change map. Per fresh row:
- * the write set is every non-nullable editable column plus that row's changed
- * columns (the server's `Update_<t>` input requires the non-nullable echo), the
- * snapshot fills the echo, the row's changes overlay it, and the primary key
- * comes from the snapshot itself. Throws — never skips — when a fetched row has
- * no staged changes or a merged payload fails validation: Save all either
- * stages every edited row or none.
+ * Builds the `updated:` payload list for STAGED inline cell edits: each row
+ * carries its OWN change map, and its payload is that map alone (validated and
+ * coerced) plus the primary key from the fresh snapshot. No other column is
+ * echoed, for the reason {@link buildBulkUpdatePayloads} gives. Throws — never
+ * skips — when a fetched row has no staged changes or its changes fail
+ * validation: Save all either stages every edited row or none.
  */
 export function buildStagedUpdatePayloads(
     table: Pick<Table, 'primaryKeys'>,
@@ -203,10 +207,9 @@ export function buildStagedUpdatePayloads(
             throw new Error('Cannot save: a fetched row carries no staged changes.');
         const pkFilter = pkFilterFor(row, table);
         if (!pkFilter) throw new Error('Cannot save: an edited row has no resolvable primary key.');
-        const writeColumns = editableColumns.filter((c) => !c.isNullable || c.name in changes);
+        const writeColumns = editableColumns.filter((c) => c.name in changes);
         const detail: Record<string, unknown> = {};
-        for (const column of writeColumns) detail[column.name] = row[column.name] ?? null;
-        Object.assign(detail, changes);
+        for (const column of writeColumns) detail[column.name] = changes[column.name];
         const validationErrors = validateRowValues(writeColumns, detail);
         if (validationErrors.length > 0) throw new Error(validationErrors.join(' '));
         return coerceDetail(detail, writeColumns.map((column) => ({ column })), idColumns, pkFilter, false);
@@ -260,6 +263,30 @@ export function restoreBlankNulls(
         if (!column.isNullable || out[column.name] !== '' || offersExplicitNull(column)) continue;
         const original = originalRow[column.name];
         if (original === null || original === undefined || isDateColumn(column)) out[column.name] = null;
+    }
+    return out;
+}
+
+/**
+ * The part of an update a form actually changed: each field whose form value
+ * differs from the value the form was seeded with, taken from `detail` (the
+ * payload after NULL and date restoration). An update is sparse on the server
+ * (`Update_<t>` requires only the key), so an untouched field stays out of the
+ * write and keeps whatever the row holds, including a value the form could
+ * not show exactly (a jsonb `'null'` read as NULL, a datetimeoffset trimmed to
+ * the minute). The key columns are added by {@link coerceDetail} from the
+ * route, never from here.
+ */
+export function changedFields(
+    detail: Record<string, unknown>,
+    formValues: Record<string, unknown>,
+    seeded: Record<string, unknown>,
+): Record<string, unknown> {
+    const same = (a: unknown, b: unknown) =>
+        a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b));
+    const out: Record<string, unknown> = {};
+    for (const name of Object.keys(formValues)) {
+        if (!same(formValues[name], seeded[name])) out[name] = detail[name];
     }
     return out;
 }

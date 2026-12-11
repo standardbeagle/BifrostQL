@@ -36,6 +36,7 @@ export function TablePalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search tables"
+            className="bifrost-control bifrost-control--compact"
             style={styles.searchInput}
           />
         </div>
@@ -70,7 +71,8 @@ const styles: Record<string, React.CSSProperties> = {
   palette: { width: 220, borderRight: "1px solid var(--ui-border)", overflow: "auto", flexShrink: 0 },
   header: { fontWeight: 600, padding: "8px 12px", fontSize: 13, borderBottom: "1px solid var(--ui-border)" },
   search: { padding: "6px 12px", borderBottom: "1px solid var(--ui-border)" },
-  searchInput: { width: "100%", boxSizing: "border-box", fontSize: 13, padding: "4px 6px" },
+  // Look (border token, font, padding) from the shared .bifrost-control; only the fit here.
+  searchInput: { width: "100%", boxSizing: "border-box" },
   visuallyHidden: { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" },
   list: { listStyle: "none", margin: 0, padding: 0 },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 12px", fontSize: 13 },

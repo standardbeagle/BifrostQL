@@ -103,3 +103,26 @@ describe('MetadataPane', () => {
     expect(bridge.saveProfile.mock.invocationCallOrder[0]).toBeLessThan(bridge.applyProfile.mock.invocationCallOrder[0]);
   });
 });
+
+// H-25: dbo.Customer and sales.Customer both read "Visible: Customer", so the
+// two switches could not be told apart on screen or by a screen reader.
+describe('MetadataPane table names', () => {
+  it('qualifies a table name with its schema only when another schema shares it', async () => {
+    const columns = [{ name: 'id', graphQlName: 'id', dataType: 'int', isKey: true }];
+    bridge.getProfiles.mockResolvedValue({
+      ...STATE,
+      tables: [
+        { schema: 'dbo', name: 'Customer', graphQlName: 'Customer', columns },
+        { schema: 'sales', name: 'Customer', graphQlName: 'sales_Customer', columns },
+        { schema: 'dbo', name: 'Product', graphQlName: 'Product', columns },
+      ],
+    });
+    render(<MetadataPane onApplied={onApplied} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New profile' }));
+
+    expect(screen.getByRole('switch', { name: 'Visible: dbo.Customer' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Visible: sales.Customer' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Visible: Product' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Visible: Customer' })).toBeNull();
+  });
+});

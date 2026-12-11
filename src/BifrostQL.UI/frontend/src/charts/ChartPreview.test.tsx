@@ -31,7 +31,7 @@ describe("ChartPreview", () => {
 
   it("colours each measure's series from the chart palette in order", () => {
     render(<ChartPreview type="bar" data={points("north")} measures={[{ op: "count" }, { op: "sum", column: "amount" }]} />);
-    expect(screen.getAllByTestId("series").map((series) => [series.textContent, series.getAttribute("data-fill")])).toEqual([["Count", "var(--chart-cat-1)"], ["Sum of amount", "var(--chart-cat-2)"]]);
+    expect(screen.getAllByTestId("series").map((series) => [series.textContent, series.getAttribute("data-fill")])).toEqual([["Count", "var(--chart-cat-1)"], ["Sum of Amount", "var(--chart-cat-2)"]]);
   });
 
   it("has a visual for every chart type, and draws every one of them", () => {

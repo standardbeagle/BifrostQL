@@ -37,9 +37,10 @@ interface FieldState {
  * Jira-style bulk edit: apply one shared set of field changes to every selected
  * row, saved as ONE `delta: { updated }` document — one server transaction (a
  * failure anywhere applies nothing) that rides the set-based bulk fast path at
- * batch scale. Before saving, the selected rows are re-read fresh in a single
- * query so echoed non-nullable columns reflect current server state (the grid's
- * projection excludes large values and may be stale).
+ * batch scale. Each payload is the chosen changes and the row's key, nothing
+ * else (an update is sparse; echoing other columns wrote back what the grid
+ * could not read exactly, H-34). Before saving, the selected keys are re-read
+ * in one query, so a row deleted meanwhile refuses the whole save.
  */
 export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
     const fetcher = useFetcher();
@@ -49,16 +50,10 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
     const [error, setError] = useState<string | null>(null);
     const [isFetching, setIsFetching] = useState(false);
 
-    // Binary columns cannot round-trip through the fresh-read echo, so they are
-    // not offered; a NOT NULL binary column makes the echo set unbuildable at all.
+    // Binary columns take no typed value here, so they are not offered.
     const editableColumns = useMemo(
         () => table.columns.filter((c: Column) =>
             !c.isReadOnly && !c.isIdentity && !c.isPrimaryKey && !isBinaryDbType(c.dbType)),
-        [table],
-    );
-    const blockedByBinary = useMemo(
-        () => table.columns.some((c: Column) =>
-            !c.isReadOnly && !c.isIdentity && !c.isPrimaryKey && !c.isNullable && isBinaryDbType(c.dbType)),
         [table],
     );
     const idColumns = useMemo(() => pkColumnsOf(table), [table]);
@@ -90,15 +85,10 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
             const changes: Record<string, unknown> = {};
             for (const column of enabledColumns) changes[column.name] = changeValue(column);
 
-            // The write set: every non-nullable editable column (the Update_<t> input
-            // requires them) plus the changed columns; keys ride along for identity.
-            const writeColumns = editableColumns.filter(
-                (c) => !c.isNullable || changes[c.name] !== undefined,
-            );
-            const fetchFields = [
-                ...new Set([...(table.primaryKeys ?? []), ...writeColumns.map((c) => c.name)]),
-            ];
-            const rowsQuery = buildRowsByPkQuery(table, pks, fetchFields);
+            // The write set is the changed columns alone; the keys are read
+            // back to confirm every selected row still exists.
+            const writeColumns = enabledColumns;
+            const rowsQuery = buildRowsByPkQuery(table, pks, [...(table.primaryKeys ?? [])]);
             if (!rowsQuery) throw new Error('The selected rows have no resolvable primary keys.');
             const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(
                 rowsQuery.query, rowsQuery.variables);
@@ -128,66 +118,60 @@ export function BulkEditDialog({ table, pks, onClose }: BulkEditDialogProps) {
                         transaction — if any row fails, nothing changes.
                     </DialogDescription>
                 </DialogHeader>
-                {blockedByBinary ? (
-                    <p className="text-sm text-destructive">
-                        This table has a required binary column, which bulk edit cannot echo. Edit rows individually.
-                    </p>
-                ) : (
-                    <div className="flex flex-col gap-2 max-h-80 overflow-y-auto py-1">
-                        {editableColumns.map((column) => {
-                            const state = fields[column.name] ?? { enabled: false, value: '', setNull: false };
-                            const isBoolean = column.paramType.startsWith('Boolean');
-                            return (
-                                <div key={column.name} className="flex items-center gap-2">
-                                    <Checkbox
-                                        id={`bulk-${column.name}`}
-                                        checked={state.enabled}
-                                        onCheckedChange={(checked) => setField(column.name, { enabled: checked === true })}
+                <div className="flex flex-col gap-2 max-h-80 overflow-y-auto py-1">
+                    {editableColumns.map((column) => {
+                        const state = fields[column.name] ?? { enabled: false, value: '', setNull: false };
+                        const isBoolean = column.paramType.startsWith('Boolean');
+                        return (
+                            <div key={column.name} className="flex items-center gap-2">
+                                <Checkbox
+                                    id={`bulk-${column.name}`}
+                                    checked={state.enabled}
+                                    onCheckedChange={(checked) => setField(column.name, { enabled: checked === true })}
+                                />
+                                <Label htmlFor={`bulk-${column.name}`} className="w-40 truncate" title={column.label ?? column.name}>
+                                    {column.label ?? column.name}
+                                </Label>
+                                {isBoolean ? (
+                                    <select
+                                        aria-label={`New value for ${column.label ?? column.name}`}
+                                        className="h-8 rounded-md border bg-transparent px-2 text-sm flex-1"
+                                        disabled={!state.enabled || state.setNull}
+                                        value={state.value === 'true' ? 'true' : 'false'}
+                                        onChange={(e) => setField(column.name, { value: e.target.value })}
+                                    >
+                                        <option value="true">true</option>
+                                        <option value="false">false</option>
+                                    </select>
+                                ) : (
+                                    <Input
+                                        aria-label={`New value for ${column.label ?? column.name}`}
+                                        className="h-8 flex-1"
+                                        disabled={!state.enabled || state.setNull}
+                                        value={state.value}
+                                        onChange={(e) => setField(column.name, { value: e.target.value })}
                                     />
-                                    <Label htmlFor={`bulk-${column.name}`} className="w-40 truncate" title={column.label ?? column.name}>
-                                        {column.label ?? column.name}
-                                    </Label>
-                                    {isBoolean ? (
-                                        <select
-                                            aria-label={`New value for ${column.label ?? column.name}`}
-                                            className="h-8 rounded-md border bg-transparent px-2 text-sm flex-1"
-                                            disabled={!state.enabled || state.setNull}
-                                            value={state.value === 'true' ? 'true' : 'false'}
-                                            onChange={(e) => setField(column.name, { value: e.target.value })}
-                                        >
-                                            <option value="true">true</option>
-                                            <option value="false">false</option>
-                                        </select>
-                                    ) : (
-                                        <Input
-                                            aria-label={`New value for ${column.label ?? column.name}`}
-                                            className="h-8 flex-1"
-                                            disabled={!state.enabled || state.setNull}
-                                            value={state.value}
-                                            onChange={(e) => setField(column.name, { value: e.target.value })}
+                                )}
+                                {column.isNullable && (
+                                    <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                                        <Checkbox
+                                            checked={state.setNull}
+                                            disabled={!state.enabled}
+                                            onCheckedChange={(checked) => setField(column.name, { setNull: checked === true })}
                                         />
-                                    )}
-                                    {column.isNullable && (
-                                        <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                                            <Checkbox
-                                                checked={state.setNull}
-                                                disabled={!state.enabled}
-                                                onCheckedChange={(checked) => setField(column.name, { setNull: checked === true })}
-                                            />
-                                            null
-                                        </label>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
+                                        null
+                                    </label>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
                 {error && <p className="text-sm text-destructive">{error}</p>}
                 <DialogFooter>
                     <Button variant="outline" onClick={onClose} disabled={isPending}>
                         Cancel
                     </Button>
-                    <Button onClick={handleSave} disabled={isPending || blockedByBinary}>
+                    <Button onClick={handleSave} disabled={isPending}>
                         {isPending ? 'Saving…' : `Apply to ${pks.length} ${pks.length === 1 ? 'row' : 'rows'}`}
                     </Button>
                 </DialogFooter>

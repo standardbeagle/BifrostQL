@@ -96,8 +96,11 @@ public static class FinderSql
         return $"(SELECT * FROM {name}{d.Sql.Pagination(keys, 0, sampleRows)}) s";
     }
 
-    public static string NumberStats(FinderDialect d, string src, string c) =>
-        $"SELECT {d.CountAll}, {d.Count(c)}, {d.CountDistinct(c)}, MIN({c}), MAX({c}), AVG({d.Float(c)}), AVG({d.Float(c)} * {d.Float(c)}) FROM {src}";
+    /// <summary>Count, non-null, distinct, min, max, mean and mean square; with <paramref name="moments"/> off the last two are NULL.</summary>
+    public static string NumberStats(FinderDialect d, string src, string c, bool moments = true) =>
+        $"SELECT {d.CountAll}, {d.Count(c)}, {d.CountDistinct(c)}, MIN({c}), MAX({c}), " +
+        (moments ? $"AVG({d.Float(c)}), AVG({d.Float(c)} * {d.Float(c)})" : "NULL, NULL") +
+        $" FROM {src}";
 
     /// <summary>The non-null value at <c>@offset</c> in ascending order (one percentile probe).</summary>
     public static string NthValue(FinderDialect d, string src, string c, long offset) =>

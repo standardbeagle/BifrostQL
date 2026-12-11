@@ -161,19 +161,19 @@ test.describe('Power-user grid features (Blog)', () => {
     await page.keyboard.press('Control+g');
     const dialog = page.getByRole('dialog', { name: 'Go to record' });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByLabel('Post Id')).toBeFocused();
+    await expect(dialog.getByLabel('Post ID')).toBeFocused();
 
     // A key no row has: the dialog says so and stays open.
-    await dialog.getByLabel('Post Id').fill('99999');
-    await dialog.getByLabel('Tag Id').fill(String(tagId));
-    await dialog.getByLabel('Tag Id').press('Enter');
-    await expect(dialog.getByRole('alert')).toHaveText(`No Post Tags row has Post Id 99999, Tag Id ${tagId}.`);
+    await dialog.getByLabel('Post ID').fill('99999');
+    await dialog.getByLabel('Tag ID').fill(String(tagId));
+    await dialog.getByLabel('Tag ID').press('Enter');
+    await expect(dialog.getByRole('alert')).toHaveText(`No Post Tags row has Post ID 99999, Tag ID ${tagId}.`);
 
-    await dialog.getByLabel('Post Id').fill(String(postId));
-    await dialog.getByLabel('Tag Id').press('Enter');
+    await dialog.getByLabel('Post ID').fill(String(postId));
+    await dialog.getByLabel('Tag ID').press('Enter');
     await expect(dialog).toBeHidden();
     await expect.poll(() => new URL(page.url()).pathname).toMatch(new RegExp(`/post_tags/${postId}::${tagId}$`));
-    await expect(page.getByTestId('record-scope')).toContainText(`Post Tags row Post Id ${postId}, Tag Id ${tagId}`);
+    await expect(page.getByTestId('record-scope')).toContainText(`Post Tags row Post ID ${postId}, Tag ID ${tagId}`);
     await gridSettled(page);
     await expect(dataRows(page)).toHaveCount(1);
 

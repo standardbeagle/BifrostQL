@@ -15,6 +15,7 @@ import type { DrillFrame } from "../lib/drill-stack";
 import { Button } from "../components/ui/button";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "../components/ui/hover-card";
 import { ContentViewer } from "../components/content-viewer";
+import { isJsonNullCell, useNullProbe } from "./useNullProbe";
 import { EmptyValue, UnmatchedKey } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
 import { defaultColumnWidth } from "./useColumnSizingPersistence";
@@ -41,7 +42,7 @@ import { rowIdOf, encodeRouteParts } from "../lib/row-id";
 import { joinedRowLabel, ownRowLabel, hasOwnLabel } from "../lib/row-label";
 import { isComposite, fkDestinationColumnFor, anchorJoinFor } from "../lib/fk";
 import { exportAllRows, type ExportRunner } from "../lib/export";
-import { GRID_SORT_PARAM, gridLabelSortLink, gridSortTokens, parseGridSort, serializeGridSort, type GridLabelSort } from "../lib/grid-sort";
+import { GRID_SORT_PARAM, gridLabelSortLink, gridSortTokens, isSortableColumn, parseGridSort, serializeGridSort, type GridLabelSort } from "../lib/grid-sort";
 import { readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from "@bifrostql/react";
 import { fetchForeignLabels, gridForeignLabelLookup } from "../lib/foreign-labels";
 import { buildGridGroupingRequest, buildGridGroupMemberRequest, DEFAULT_GROUPING_SORT, GRID_GROUP_BY_PARAM, GRID_GROUP_SUM_PARAM, groupingColumnFromUrl, groupingSumColumnFromUrl, readGroupingResult, withGroupingUrlParam, withoutGroupingUrlParams, type GridGroupMemberRequest, type GroupingRow, type GroupingSort } from "../lib/grid-grouping";
@@ -333,12 +334,16 @@ function buildScalarColumn(
             id: c.name,
             accessorFn: (row) => (c.name ? String(row?.[c.name] ?? "") : ""),
             header: ({ column, table: t }) => <DataTableColumnHeader column={column} table={t} title={c.label} />,
-            enableSorting: true,
+            // The database cannot ORDER BY a blob, long text or JSON: the arrow
+            // was offered, the read refused the sort, and the grid dropped the
+            // sort it had (H-38). A small binary column still sorts.
+            enableSorting: isSortableColumn(c),
             meta: columnMeta(c, operators, { dbType: c.dbType }),
             cell: ({ row }) => (
                 <ContentViewer
                     value={row.original[c.name]}
                     dbType={c.dbType}
+                    jsonNull={isJsonNullCell(row.original, c.name)}
                     // Large binary values are excluded from the grid SELECT, so a
                     // missing value means "not fetched", not NULL. Large text is
                     // selected: its NULL is NULL.
@@ -595,7 +600,7 @@ export function resolveConfiguredSort(
     const entry = defaultSort[table.name] ?? defaultSort['*'];
     if (!entry) return [];
     const column = table.columns.find((c) => c.name === entry.column);
-    if (!column || isLargeValueColumn(column) || isJsonColumn(column)) return [];
+    if (!column || !isSortableColumn(column)) return [];
     return [{ id: column.name, desc: entry.desc === true }];
 }
 
@@ -730,11 +735,9 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         // the physical row order — then unique, then any). An arbitrary column
         // forces the database to re-sort the whole table on EVERY page: observed
         // 8.7s/page on a 13M-row keyless table vs milliseconds on an indexed one.
-        const indexed = pickIndexedSortColumn(table, (c) => !isLargeValueColumn(c) && !isJsonColumn(c));
+        const indexed = pickIndexedSortColumn(table, isSortableColumn);
         if (indexed) return indexed;
-        const sortable = table.columns.find(
-            (c) => !isLargeValueColumn(c) && !isJsonColumn(c),
-        );
+        const sortable = table.columns.find(isSortableColumn);
         return sortable?.name ?? table.columns.at(0)?.name ?? 'id';
     }, [table]);
 
@@ -877,6 +880,8 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         rows = tableData?.data ?? [];
         totalRows = tableData?.total ?? 0;
     }
+    // NULL large binaries and JSON nulls, which the page read cannot tell apart.
+    const probedRows = useNullProbe(table, rows);
     const pageCount = Math.max(1, Math.ceil(totalRows / pageSize));
 
     // Clamp the page index into range. The table-change reset above zeroes it on
@@ -1061,7 +1066,7 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
         pageIndex,
         pageSize,
         pageCount,
-        rows,
+        rows: probedRows,
         totalRows,
         grouping,
         exportRows,

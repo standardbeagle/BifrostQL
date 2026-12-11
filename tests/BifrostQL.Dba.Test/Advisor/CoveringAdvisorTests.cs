@@ -1,6 +1,7 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Dba.Advisor;
 using BifrostQL.Dba.Contracts;
+using BifrostQL.Dba.Session;
 using FluentAssertions;
 using Xunit;
 using static BifrostQL.Dba.Test.Advisor.AdvisorTables;
@@ -252,5 +253,92 @@ public sealed class CoveringAdvisorTests
 
         CoveringAdvisor.SuggestionId(orders, a).Should().Be(CoveringAdvisor.SuggestionId(orders, b));
         CoveringAdvisor.SuggestionId(orders, a).Should().NotBe(CoveringAdvisor.SuggestionId(orders, other));
+    }
+
+    [Fact]
+    public void Two_alternative_indexes_for_the_same_statements_become_one_and_their_saving_counts_once()
+    {
+        // H-01: Severity = 3 AND LoggedAt > ? AND Payload LIKE 'xx%'. The statement's own pattern
+        // and the engine's pattern list the two ranges in different orders, so one candidate keys
+        // (customer_id, created_at) and the other (customer_id, total). Each serves both.
+        var orders = Orders();
+        var statement = Read(orders, ["customer_id"], ["status"], executions: 6, range: ["created_at", "total"], fingerprint: "stmt");
+        var engine = Read(orders, ["customer_id"], ["status"], executions: 6, range: ["total", "created_at"], fingerprint: "mi:customer_id@orders");
+        var byDate = CoveringAdvisor.Candidate(statement, SqlServer, out _)!;
+        var byTotal = CoveringAdvisor.Candidate(engine, SqlServer, out _)!;
+        byDate.Keys.Select(k => k.Column).Should().Equal("customer_id", "created_at");
+        byTotal.Keys.Select(k => k.Column).Should().Equal("customer_id", "total");
+
+        var notes = new List<string>();
+        var set = CoveringAdvisor.Consolidate([byDate, byTotal], SqlServer, readMostly: true, tableWrites: 0, notes);
+        var result = CoveringAdvisor.Finish(3, set, [statement, engine], SqlServer, (true, "on", null), 0, notes);
+
+        var only = result.Suggestions.Should().ContainSingle().Subject;
+        only.Benefit.Queries.Should().BeEquivalentTo(["stmt", "mi:customer_id@orders"]);
+        // Each family's saving once: what the better index saves on it, not once per index.
+        var once = new[] { statement, engine }.Sum(p =>
+            (CoveringAdvisor.CurrentPages(p, SqlServer) - Math.Min(
+                CoveringAdvisor.AccessPages(p, byDate.Keys, byDate.Includes.ToArray(), false, SqlServer),
+                CoveringAdvisor.AccessPages(p, byTotal.Keys, byTotal.Includes.ToArray(), false, SqlServer))) * p.Executions);
+        result.Summary.ReadsSaved.Should().BeApproximately(once, 0.1);
+        result.Summary.TotalSizeBytes.Should().Be(only.Cost.EstSizeBytes);
+        notes.Should().ContainSingle(n => n.Contains("already serves the same statements"));
+    }
+
+    [Fact]
+    public void Two_indexes_that_serve_different_statements_are_both_kept()
+    {
+        // Control for the cover: disjoint families keep one index each.
+        var orders = Orders();
+        var byCustomer = CoveringAdvisor.Candidate(Read(orders, ["customer_id"], ["total"], fingerprint: "a"), SqlServer, out _)!;
+        var byDate = CoveringAdvisor.Candidate(Read(orders, [], ["total"], range: ["created_at"], fingerprint: "b"), SqlServer, out _)!;
+
+        var set = CoveringAdvisor.Consolidate([byCustomer, byDate], SqlServer, readMostly: true, tableWrites: 0, []);
+
+        set.Should().HaveCount(2);
+        set.Select(c => c.Patterns.Single().Fingerprint).Should().BeEquivalentTo(["a", "b"]);
+    }
+
+    [Fact]
+    public void A_missing_index_entry_that_seeks_what_a_statement_seeks_folds_into_that_statement()
+    {
+        var orders = Orders();
+        var statement = Read(orders, ["customer_id"], ["status"], executions: 6, range: ["created_at"], fingerprint: "stmt");
+        var dmv = Read(orders, ["customer_id"], ["total"], executions: 6, range: ["created_at"], fingerprint: "mi:customer_id,created_at@orders") with { Basis = "engine", CostBefore = 2.5 };
+        var unrelated = Read(orders, ["status"], [], executions: 3, fingerprint: "mi:status@orders") with { Basis = "engine" };
+
+        var patterns = IndexAdvisorSource.FoldEngineAdvice([dmv, unrelated], [statement]);
+
+        patterns.Select(p => p.Fingerprint).Should().BeEquivalentTo(["stmt", "mi:status@orders"]);
+        var folded = patterns.Single(p => p.Fingerprint == "stmt");
+        folded.Basis.Should().Be("engine");
+        folded.CostBefore.Should().Be(2.5);
+        folded.Referenced.Should().Contain(["status", "total"]);
+        folded.Executions.Should().Be(6);
+    }
+
+    [Theory]
+    [InlineData(DbaReasonCode.ExtensionMissing)]
+    [InlineData(DbaReasonCode.Permission)]
+    public void The_advisor_keeps_the_workload_s_real_reason_so_heading_and_sentence_agree(DbaReasonCode code)
+    {
+        // H-19: the heading came from "extension missing" while the sentence said "no workload".
+        var why = new DbaUnavailable(code, "pg_stat_statements is not installed.", "CREATE EXTENSION pg_stat_statements;", DbaFeatures.TopQueries);
+
+        var reason = IndexAdvisorSource.WorkloadReason(why, IndexAdvisorSource.NoInputSentence);
+
+        reason.Code.Should().Be(code);
+        reason.Sentence.Should().StartWith("pg_stat_statements is not installed.");
+        reason.Remedy.Should().Be(why.Remedy);
+        reason.Feature.Should().Be(DbaFeatures.Advisor);
+    }
+
+    [Fact]
+    public void With_no_real_reason_the_advisor_says_not_applicable_with_its_own_sentence()
+    {
+        var reason = IndexAdvisorSource.WorkloadReason(DbaUnavailable.NotApplicable(DbaFeatures.TopQueries, "Choose a recording."), IndexAdvisorSource.FallbackSentence);
+        reason.Code.Should().Be(DbaReasonCode.NotApplicable);
+        reason.Sentence.Should().Be(IndexAdvisorSource.FallbackSentence);
+        IndexAdvisorSource.WorkloadReason(null, IndexAdvisorSource.NoInputSentence).Code.Should().Be(DbaReasonCode.NotApplicable);
     }
 }

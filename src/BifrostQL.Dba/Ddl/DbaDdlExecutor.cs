@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Dba.Advisor;
 using BifrostQL.Dba.Contracts;
+using BifrostQL.Dba.Monitor;
 using BifrostQL.Dba.Session;
 using Microsoft.Data.SqlClient;
 using MySqlConnector;
@@ -25,6 +26,8 @@ public static class DbaDdlExecutor
 
     public static async Task<DbaDdlApplyResponse> ExecuteAsync(DbaSession session, DbaDdlPlan plan, CancellationToken ct)
     {
+        if (DbaSessionActions.Owns(plan.Action))
+            return await DbaSessionActions.ApplyAsync(session, plan, ct);
         var gated = DbaDdlRenderer.ApplyGate(plan, session.Capabilities);
         if (!gated.CanApply)
             throw new ArgumentException(gated.CannotApplyReason ?? DbaDdlRenderer.NoDdlPermissionReason);

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { parse } from 'graphql';
-import { buildReportCsv, formatReportTimestamp, reportBandSort, reportFileBase, reportPageClass, ReportRunner, runReport } from './report-runner';
+import { buildReportCsv, formatReportTimestamp, reportBandSort, reportCellText, reportFileBase, reportGroupValue, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 import { paneCellText, toPaneTables } from '../lib/pane-schema';
 
@@ -72,11 +72,11 @@ describe('runReport', () => {
       ] : [] } };
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getByText('Region: east subtotal Sum of Amount: 10')).toBeTruthy());
-    expect(screen.getByText('Owner: a subtotal Sum of Amount: 7')).toBeTruthy();
-    expect(screen.getByText('Owner: b subtotal Sum of Amount: 3')).toBeTruthy();
-    expect(screen.getByText('Region: west subtotal Sum of Amount: 11')).toBeTruthy();
-    expect(screen.getByText('Owner: c subtotal Sum of Amount: 11')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Region: east, Subtotal Sum of Amount: 10')).toBeTruthy());
+    expect(screen.getByText('Owner: a, Subtotal Sum of Amount: 7')).toBeTruthy();
+    expect(screen.getByText('Owner: b, Subtotal Sum of Amount: 3')).toBeTruthy();
+    expect(screen.getByText('Region: west, Subtotal Sum of Amount: 11')).toBeTruthy();
+    expect(screen.getByText('Owner: c, Subtotal Sum of Amount: 11')).toBeTruthy();
   });
 
   // 98d864e9's sibling: money arrives as decimal text padded to the scale;
@@ -92,7 +92,7 @@ describe('runReport', () => {
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
     const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(5000);
-    await waitFor(() => expect(screen.getByText(`Region: east subtotal Sum of Amount: ${money}`)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(`Region: east, Subtotal Sum of Amount: ${money}`)).toBeTruthy());
     expect(screen.getByText(money, { selector: 'td' })).toBeTruthy();
     expect(screen.getByText('1151', { selector: 'td' })).toBeTruthy();
     expect(screen.queryByText('5000.0000')).toBeNull();
@@ -149,7 +149,7 @@ describe('runReport', () => {
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
     await waitFor(() => expect(screen.getAllByText('Region: east')).toHaveLength(1));
-    expect(screen.getAllByText('Region: east subtotal Sum of Amount: 10')).toHaveLength(1);
+    expect(screen.getAllByText('Region: east, Subtotal Sum of Amount: 10')).toHaveLength(1);
     expect(document.querySelectorAll('.bifrost-report__band')).toHaveLength(5);
     expect(document.querySelectorAll('.bifrost-report__subtotal')).toHaveLength(5);
   });
@@ -239,8 +239,8 @@ describe('runReport', () => {
       return { orders: { total: 2, data: [{ region: 'east', owner: 'a', amount: 10 }, { region: 'west', owner: 'c', amount: 11 }] } };
     });
     render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getByText('Region: east subtotal Sum of Amount: 10')).toBeTruthy());
-    expect(screen.getByText('Region: west subtotal unavailable (server group limit reached)')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Region: east, Subtotal Sum of Amount: 10')).toBeTruthy());
+    expect(screen.getByText('Region: west, Subtotal unavailable (server group limit reached)')).toBeTruthy();
     const totals = String(query.mock.calls.find(([text]) => String(text).includes('ordersAggregate'))?.[0]);
     // Without a limit the server answers only the first 100 groups.
     expect(totals).toMatch(/band0: ordersAggregate\(limit: \d+, groupBy: \[region\]\)/);
@@ -310,7 +310,7 @@ describe('runReport', () => {
       await screen.findByText('ada@example.test', { selector: 'td' });
       fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
       await waitFor(() => expect(blobs).toHaveLength(1));
-      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order Id,Customer', '1,ada@example.test', '2,9 (no matching Customers row)']);
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order ID,Customer', '1,ada@example.test', '2,9 (no matching Customers row)']);
     } finally {
       URL.createObjectURL = create;
       URL.revokeObjectURL = revoke;
@@ -337,9 +337,9 @@ describe('runReport', () => {
       ] } };
     });
     const { container } = render(<ReportRunner definition={counted} fetcher={{ query } as GraphQLFetcher} />);
-    await waitFor(() => expect(screen.getByText('Country: (blank)')).toBeTruthy());
-    expect(screen.getByText('Country: (blank) subtotal Count: 2, Sum of Credit Limit: 5')).toBeTruthy();
-    expect(screen.getByText('Country: Brazil subtotal Count: 1, Sum of Credit Limit: 7')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Country: (null)')).toBeTruthy());
+    expect(screen.getByText('Country: (null), Subtotal Count: 2, Sum of Credit Limit: 5')).toBeTruthy();
+    expect(screen.getByText('Country: Brazil, Subtotal Count: 1, Sum of Credit Limit: 7')).toBeTruthy();
     expect(screen.getByText('Total Count: 3')).toBeTruthy();
     expect(container.textContent).not.toMatch(/_count|_sum/);
   });
@@ -371,15 +371,15 @@ describe('runReport', () => {
       ] } };
     });
     const { container } = render(<ReportRunner definition={report} fetcher={{ query } as GraphQLFetcher} presentation={{ table }} />);
-    await waitFor(() => expect(Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual(['Order Id', 'Customer Id', 'Placed']));
+    await waitFor(() => expect(Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual(['Order ID', 'Customer ID', 'Placed']));
     const detail = query.mock.calls.map(([text]) => String(text)).find((text) => !text.includes('Aggregate') && !text.includes('__type'))!;
     expect(detail).toContain('data { order_id customer_id ordered_at customers { email } }');
     // The band prints the customer's email, so it sorts by it, then by the key.
     expect(detail).toContain('sort: [customers__email_asc, customer_id_asc]');
     expect(() => parse(detail)).not.toThrow();
     expect(screen.getAllByText('ada@example.test', { selector: 'td' })).toHaveLength(2);
-    expect(screen.getByText('Customer Id: ada@example.test')).toBeTruthy();
-    expect(screen.getByText('Customer Id: ada@example.test subtotal Count: 2')).toBeTruthy();
+    expect(screen.getByText('Customer ID: ada@example.test')).toBeTruthy();
+    expect(screen.getByText('Customer ID: ada@example.test, Subtotal Count: 2')).toBeTruthy();
     // A row whose key names no linked row keeps its key rather than going
     // blank, marked as matching nothing so it never reads as a real row (T-07).
     expect(screen.getByText('9 (no matching Customers row)', { selector: 'td' })).toBeTruthy();
@@ -440,5 +440,28 @@ describe('runReport', () => {
     print.focus();
     fireEvent.keyDown(print, { key: 'ArrowRight' });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Re-run report' }));
+  });
+});
+
+// H-49: a report printed ~140 KB of base64 for one PNG, and a NULL group read "(blank)".
+describe('report cell and group text', () => {
+  const [attachment] = toPaneTables([{ schema: 'dbo', dbName: 'attachment', graphQlName: 'attachment', primaryKeys: ['id'], columns: [
+    { dbName: 'id', graphQlName: 'id', dbType: 'int' },
+    { dbName: 'name', graphQlName: 'name', dbType: 'varchar' },
+    { dbName: 'content', graphQlName: 'content', dbType: 'varbinary' },
+  ] }]);
+
+  it('prints a binary cell as its size, never its base64', () => {
+    expect(reportCellText({ content: 'aGVsbG8gd29ybGQ=' }, 'content', attachment)).toBe('(binary, 11 bytes)');
+    expect(reportCellText({ content: 'AA==' }, 'content', attachment)).toBe('(binary, 1 byte)');
+    expect(reportCellText({ content: null }, 'content', attachment)).toBe('');
+    // Control: a text column prints as it is.
+    expect(reportCellText({ name: 'big.png' }, 'name', attachment)).toBe('big.png');
+  });
+
+  it('names a NULL group "(null)" and an empty-text group "(empty)"', () => {
+    expect(reportGroupValue(null)).toBe('(null)');
+    expect(reportGroupValue('')).toBe('(empty)');
+    expect(reportGroupValue('image/png')).toBe('image/png');
   });
 });

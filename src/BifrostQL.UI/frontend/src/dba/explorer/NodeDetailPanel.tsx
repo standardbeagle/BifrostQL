@@ -76,7 +76,7 @@ export function NodeDetailPanel({ node, onShowSpace }: { node: DbaNode; onShowSp
                   ))}
                 </tbody>
               </table>
-              <Definition ddl={d.ddl} openTable={d.openTable} />
+              <Definition key={node.ref.id} ddl={d.ddl} openTable={d.openTable} />
             </>
           )}
         </DbaSectionView>

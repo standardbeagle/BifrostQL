@@ -12,7 +12,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import type { ColumnFilterValue } from '@/hooks/useDataTable';
-import { TEXT_OPERATOR_LABELS } from '@/lib/filter-operators';
+import { TEXT_OPERATOR_LABELS, isNullCheckOperator, nullCheckFilter, pickerOperatorOf, pickerOperators } from '@/lib/filter-operators';
 import { useDebouncedCommit } from '../../hooks/useDebouncedCommit';
 
 // One home with the filter chips' operator words (lib/filter-operators).
@@ -26,10 +26,10 @@ interface TextFilterProps<TData extends RowData, TValue> {
 
 export function TextFilter<TData extends RowData, TValue>({ column }: TextFilterProps<TData, TValue>) {
     const operators = (column.columnDef.meta as { filterOperators?: string[] })?.filterOperators ?? [];
-    const stringOperators = operators.filter((op) => op in operatorLabels);
+    const stringOperators = pickerOperators(operators, operatorLabels);
 
     const currentFilter = column.getFilterValue() as ColumnFilterValue | undefined;
-    const [operator, setOperator] = useState(currentFilter?.operator ?? '_contains');
+    const [operator, setOperator] = useState(() => pickerOperatorOf(currentFilter, '_contains'));
     const [inputValue, setInputValue] = useState(
         currentFilter?.operator === '_null' ? '' : String(currentFilter?.value ?? '')
     );
@@ -37,12 +37,12 @@ export function TextFilter<TData extends RowData, TValue>({ column }: TextFilter
     // menu closes (Radix unmounts the content) isn't silently dropped.
     const { schedule, cancel } = useDebouncedCommit(DEBOUNCE_MS);
 
-    const isNullOperator = operator === '_null';
+    const isNullOperator = isNullCheckOperator(operator);
 
     const applyFilter = (op: string, val: string) => {
-        if (op === '_null') {
+        if (isNullCheckOperator(op)) {
             cancel();
-            column.setFilterValue({ operator: '_null', value: true } as ColumnFilterValue);
+            column.setFilterValue(nullCheckFilter(op) as ColumnFilterValue);
             return;
         }
 
@@ -57,9 +57,9 @@ export function TextFilter<TData extends RowData, TValue>({ column }: TextFilter
 
     const handleOperatorChange = (newOp: string) => {
         setOperator(newOp);
-        if (newOp === '_null') {
+        if (isNullCheckOperator(newOp)) {
             setInputValue('');
-            applyFilter('_null', '');
+            applyFilter(newOp, '');
         } else if (inputValue) {
             applyFilter(newOp, inputValue);
         } else {

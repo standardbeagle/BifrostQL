@@ -1,4 +1,4 @@
-import { columnLabel, formatCellForDisplay, humanizeTableName } from '@bifrostql/react';
+import { columnLabel, formatCellForDisplay, humanizeTableName, tableLabels } from '@bifrostql/react';
 import { fetchForeignLabels as fetchEditorForeignLabels, unmatchedKeyText, type ForeignLabelMap, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { tableFilterTypeName } from './visual-filter';
 
@@ -47,13 +47,9 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
   // One table name in two schemas (dbo.orders, sales.orders) humanizes to the
   // same "Orders": every pane's table picker then offered two identical
   // options. A shared label carries its schema: "Orders (sales)".
-  const baseLabel = (table: WireTable) => humanizeTableName(table.dbName ?? table.graphQlName);
-  const uses = new Map<string, number>();
-  for (const table of wire) uses.set(baseLabel(table), (uses.get(baseLabel(table)) ?? 0) + 1);
-  const labelOf = (table: WireTable) => {
-    const label = baseLabel(table);
-    return (uses.get(label) ?? 0) > 1 && table.schema ? `${label} (${table.schema})` : label;
-  };
+  const labels = tableLabels(wire.map((table) => ({ name: table.dbName ?? table.graphQlName, schema: table.schema })));
+  const labelByTable = new Map(wire.map((table, index) => [table, labels[index]]));
+  const labelOf = (table: WireTable) => labelByTable.get(table) ?? humanizeTableName(table.dbName ?? table.graphQlName);
   return wire.map((table) => {
     const foreignLabels: Record<string, PaneForeignLabel> = {};
     for (const join of table.singleJoins ?? []) {
@@ -91,6 +87,44 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
 /** A column's label in `table`, or the humanized name when the table does not know it. */
 export function paneColumnLabel(table: Pick<PaneTable, 'columns'> | undefined, column: string): string {
   return table?.columns.find((item) => item.graphQlName === column)?.label ?? columnLabel({ dbName: column });
+}
+
+/** The GraphQL scalars the server's `_sum`/`_avg`/`_min`/`_max` take (AggregateSurface.IsNumeric). */
+const NUMERIC_SCALARS = new Set(['Int', 'Short', 'Byte', 'BigInt', 'Decimal', 'Float']);
+
+/**
+ * Whether a column can be summed or averaged: its filter scalar is one the
+ * server's aggregates count as numeric. A chart offered Sum of a text column
+ * and showed the server's "Cannot query field 'status' on type
+ * '…_aggregateFields'" (H-43). Unknown type: not numeric.
+ */
+export function isNumericColumn(column: Pick<PaneColumn, 'paramType'> | undefined): boolean {
+  return NUMERIC_SCALARS.has((column?.paramType ?? '').replace('!', '').trim());
+}
+
+const BINARY_TYPE = /binary|blob|bytea|image/i;
+/** Whether a column holds bytes (varbinary, image, blob, bytea): read as base64 text, which nobody reads. */
+export function isBinaryColumn(column: Pick<PaneColumn, 'dbType'> | undefined): boolean {
+  return BINARY_TYPE.test(column?.dbType ?? '');
+}
+
+/**
+ * A binary cell as text: its size, `(binary, 2,048 bytes)`, never the base64
+ * the server sends it as (a report printed 140 KB of it for one PNG, H-49).
+ * NULL is empty, as any NULL cell is.
+ */
+export function binaryCellText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'string') return '(binary)';
+  const base64 = value.replace(/\s/g, '');
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const bytes = Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+  return `(binary, ${bytes.toLocaleString('en-US')} byte${bytes === 1 ? '' : 's'})`;
+}
+
+/** A column map for labelling (GraphQL name to label), for data that outlives the table it came from. */
+export function columnLabelsOf(table: Pick<PaneTable, 'columns'> | undefined): Record<string, string> {
+  return Object.fromEntries((table?.columns ?? []).map((column) => [column.graphQlName, column.label]));
 }
 
 const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;

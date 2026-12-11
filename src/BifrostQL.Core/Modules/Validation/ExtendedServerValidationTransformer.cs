@@ -133,8 +133,16 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             // ValidatePlaintext. The schema-derived checks below still run here, on the
             // stored value, so an envelope too long for the column is refused.
             if (!EncryptOnWriteMutationTransformer.IsEncrypted(column))
-                ValidateDeclaredRules(column, rules, mutationType, valuePresent, value, errors,
+            {
+                var beforeDeclared = errors.Count;
+                var enumRefused = ValidateDeclaredRules(column, rules, mutationType, valuePresent, value, errors,
                     IsNumericScalar(typeMapper.GetGraphQlType(column.EffectiveDataType)));
+                // A label the native enum type lacks is refused on the grounds the database would
+                // refuse it (22P02, MySQL's truncation), so it answers with the same code
+                // (protocol-adapter-security invariant 10). Only when it is the column's only refusal.
+                if (enumRefused && rules.EnumValuesAreNative && errors.Count - beforeDeclared == 1)
+                    unreadableValues++;
+            }
 
             if (!valuePresent || IsMissing(value))
                 continue;
@@ -170,7 +178,8 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         ValidateDeclaredRules(column, ValidationRules.ForColumn(column), mutationType, valuePresent, value, errors, numeric: false);
     }
 
-    private static void ValidateDeclaredRules(ColumnDto column, ValidationRules rules, MutationType mutationType,
+    /// <returns>Whether the accepted-values list refused the value.</returns>
+    private static bool ValidateDeclaredRules(ColumnDto column, ValidationRules rules, MutationType mutationType,
         bool valuePresent, object? value, List<string> errors, bool numeric)
     {
         if (rules.RequiredExplicit && (mutationType == MutationType.Insert || valuePresent))
@@ -180,7 +189,7 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         }
 
         if (!valuePresent || value is null or DBNull)
-            return;
+            return false;
 
         // A blank string is a value the column stores, not a missing one: it skips length,
         // range, pattern and input type the way an empty HTML input does, but it is not in the
@@ -192,26 +201,27 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             ValidatePattern(column, rules, value, errors);
             ValidateInputType(column, rules, value, errors);
         }
-        ValidateEnum(column, rules, value, errors, numeric);
+        return ValidateEnum(column, rules, value, errors, numeric);
     }
 
     // The list is ValidationRules.EnumValues, the one _dbSchema publishes as enumValues.
     // On a numeric column (an Int, Short, Byte, BigInt, Float or Decimal field) the list is a
     // set of numbers: 1.0 is the listed 1, as the column stores it. Any other column compares
     // the value's invariant text ordinally. The client's validateRow applies the same rule.
-    private static void ValidateEnum(ColumnDto column, ValidationRules rules, object? value, List<string> errors, bool numeric)
+    private static bool ValidateEnum(ColumnDto column, ValidationRules rules, object? value, List<string> errors, bool numeric)
     {
         if (rules.EnumValues is not { Count: > 0 } allowed)
-            return;
+            return false;
 
         var text = Convert.ToString(value, CultureInfo.InvariantCulture);
         if (text == null)
-            return;
+            return false;
         var listed = numeric && TryEnumNumber(text, out var number)
             ? allowed.Any(entry => TryEnumNumber(entry, out var entryNumber) && entryNumber == number)
             : allowed.Contains(text, StringComparer.Ordinal);
         if (!listed)
             errors.Add($"{column.GraphQlName} must be one of: {string.Join(", ", allowed)}.");
+        return !listed;
     }
 
     private static bool IsNumericScalar(string graphQlType)

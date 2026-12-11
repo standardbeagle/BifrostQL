@@ -116,6 +116,27 @@
   background: var(--ui-card);
 }
 
+/* Text columns (keys, included columns, the recommendation) wrap: one long value on one line
+   made the table 2137 px wide in an 1886 px pane and pushed Maintenance out of view (H-15). */
+.dba-indexes__table td.dba-indexes__text {
+  white-space: normal;
+  min-width: 8rem;
+  max-width: 22rem;
+  overflow-wrap: anywhere;
+}
+
+/* Maintenance stays in view at the right edge while the rest scrolls under it. */
+.dba-indexes__table .dba-indexes__actions {
+  position: sticky;
+  right: 0;
+  background: var(--ui-card);
+  box-shadow: -1px 0 0 var(--ui-border);
+}
+
+.dba-indexes__table thead th.dba-indexes__actions {
+  z-index: 2;
+}
+
 .dba-indexes__table tbody th {
   font-weight: 600;
 }

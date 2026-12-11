@@ -1,4 +1,5 @@
 using BifrostQL.Dba.Contracts;
+using BifrostQL.Dba.Monitor;
 using BifrostQL.Dba.Session;
 
 namespace BifrostQL.Dba.Ddl;
@@ -30,6 +31,10 @@ public sealed class DbaDdlRenderer : IDbaDdlRenderer
 
     public async Task<DbaSection<DbaDdlPlan>> RenderAsync(DbaSession session, DbaDdlPreviewRequest request, CancellationToken ct)
     {
+        // Ending a session is not a schema change: the DDL write gate does not apply, and the
+        // permission it needs is the session action's own check.
+        if (DbaSessionActions.Owns(request.Action))
+            return await DbaSessionActions.RenderAsync(session, request, ct);
         var owner = request.Action switch
         {
             "create-index" or "drop-index" => _indexes,

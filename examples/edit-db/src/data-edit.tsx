@@ -9,7 +9,9 @@ import { useCompositeTableRef } from "./hooks/useCompositeTableRef";
 import { useFetcher } from "./common/fetcher";
 import { useEditorQueryKey } from './lib/query-keys';
 import { useTableMutation } from "./hooks/useTableMutation";
-import { parsePkRoute, buildPkEqFilter, encodeRouteParts, pkColumnsOf } from "./lib/row-id";
+import { parsePkRoute, buildPkEqFilter, encodeRouteParts, pkColumnsOf, type PkFilter } from "./lib/row-id";
+import { describeRecordKey } from "./lib/record-key";
+import { changedFields } from "./lib/mutation-payload";
 import { fieldDisplayMessages, validateFieldValue } from "./lib/field-validation";
 import { tableWriteAccess } from "./lib/table-access";
 import { isComposite } from "./lib/fk";
@@ -167,11 +169,45 @@ interface ColumnJoin {
     fkRole: FkRole;
 }
 
-function useTable(schema: SchemaContextValue, tableName: string) {
+/**
+ * The columns a record form writes. A key column the database does not
+ * generate is written on insert (a natural or composite key: `Course(Code,
+ * Year, Section)`), and never on update, where it is the row's address, not a
+ * value: the form shows it read-only instead ({@link KeyFields}). Exported for
+ * its test.
+ */
+export function formEditColumns(table: Pick<Table, 'columns'>, isInsert: boolean): Column[] {
+    return table.columns.filter((c: Column) => !c.isReadOnly && !c.isIdentity && (isInsert || !c.isPrimaryKey));
+}
+
+/**
+ * The record dialog's title: "<table>: <row label>" when the table has a label
+ * column of its own, else the key as a person reads it ("Enrollment: Course
+ * Code BIO101, Year 2026, Section 2"). The encoded route (`BIO101::2026::2`) is
+ * never shown. A single-column key keeps its bare value ("Orders: 7").
+ */
+export function editDialogTitle(
+    table: Pick<Table, 'label' | 'labelColumn' | 'primaryKeys' | 'columns'>,
+    row: Record<string, unknown> | undefined,
+    pk: PkFilter | null,
+    editId: string,
+): string {
+    const keys = table.primaryKeys ?? [];
+    const labelColumn = table.labelColumn;
+    const own = row?.[labelColumn];
+    if (labelColumn && !keys.includes(labelColumn) && own !== null && own !== undefined && own !== '') {
+        return `${table.label}: ${String(own)}`;
+    }
+    if (pk && keys.length > 1) return `${table.label}: ${describeRecordKey(table, pk)}`;
+    if (pk && keys.length === 1) return `${table.label}: ${String(pk[keys.at(0)!])}`;
+    return `${table.label}: ${editId}`;
+}
+
+function useTable(schema: SchemaContextValue, tableName: string, isInsert: boolean) {
     return useMemo(() => {
         const table = schema?.data?.find((x: { graphQlName: string | undefined; }) => x.graphQlName === tableName);
         if (!table) throw new Error(`useTable: table '${tableName}' not found in schema`);
-        const editColumns = table.columns.filter((c: Column) => !c.isReadOnly && !c.isIdentity);
+        const editColumns = formEditColumns(table, isInsert);
         const editColumnsJoin: ColumnJoin[] = editColumns.map((c: Column) => {
             const anchorJoin = table.singleJoins.find((j: Join) => j.sourceColumnNames[0] === c.graphQlName);
             if (anchorJoin) {
@@ -193,7 +229,7 @@ function useTable(schema: SchemaContextValue, tableName: string) {
             editColumnsJoin,
             idColumns,
         ] as [Table, ColumnJoin[], Column[]];
-    }, [schema, tableName]);
+    }, [schema, tableName, isInsert]);
 }
 
 /**
@@ -202,7 +238,7 @@ function useTable(schema: SchemaContextValue, tableName: string) {
  * `defaultValues` (with type-correct NULL handling for dates, nullable booleans,
  * JSON, and FK/enum columns), and `pkResolveFailed` for a malformed/stale editId.
  */
-function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: string) {
+function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], idColumns: Column[], editId: string) {
     const fetcher = useFetcher();
     const editorKey = useEditorQueryKey();
     const isInsert = editId === undefined || editId === '';
@@ -225,12 +261,15 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: stri
 
     const queryStr = useMemo(() => {
         const paramDecls = pkEq.params.length > 0 ? pkEq.params.join(", ") : "";
+        // The key columns too: the form shows them read-only, and the title
+        // names the row by them when the table has no label column.
+        const fields = [...idColumns.map((c) => c.name), ...editColumns.map(({ column: c }) => c.name)];
         return `query GetSingleEdit_${dataTable.name}(${paramDecls}){
             value: ${dataTable.name}(filter: ${pkEq.filterText || "{}"}) {
-                data { ${editColumns.map(({ column: c }) => c.name).join(" ")} }
+                data { ${[...new Set(fields)].join(" ")} }
             }
         }`;
-    }, [dataTable, editColumns, pkEq]);
+    }, [dataTable, editColumns, idColumns, pkEq]);
 
     const { isLoading, error, data } = useQuery({
         // The projected columns are part of the key: a cached row read with a
@@ -293,13 +332,12 @@ function useEditRecord(dataTable: Table, editColumns: ColumnJoin[], editId: stri
         return values;
     }, [value, editColumns, isInsert]);
 
-    return { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound };
+    return { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound, parsedPk };
 }
 
 function DataEditDetail({ table, schema, editId, onClose }: { table: string, schema: SchemaContextValue, editId: string, onClose: () => void }) {
     const isInsert = editId === undefined || editId === '';
-    const [dataTable, editColumns, idColumns] = useTable(schema, table);
-    const labelColumn = dataTable.labelColumn;
+    const [dataTable, editColumns, idColumns] = useTable(schema, table, isInsert);
     const label = dataTable.label;
 
     const mutation = useTableMutation(dataTable, editColumns, idColumns, editId);
@@ -310,7 +348,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
     const saveRefusal = isInsert ? access.reason.create : access.reason.update;
     const saveReasonId = useId();
 
-    const { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound } = useEditRecord(dataTable, editColumns, editId);
+    const { isLoading, error, value, defaultValues, pkResolveFailed, recordNotFound, parsedPk } = useEditRecord(dataTable, editColumns, idColumns, editId);
 
     const form = useForm({
         defaultValues,
@@ -323,7 +361,18 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
             // field cannot shift the stored instant.
             // NULLs the form showed as '' go back as null, never as ''.
             const columns = editColumns.map(({ column: c }) => c);
-            const detail = restoreBlankNulls(preserveUntouchedDateValues(formValues, value, columns), value, columns);
+            const restored = restoreBlankNulls(preserveUntouchedDateValues(formValues, value, columns), value, columns);
+            // An update sends only the fields the user changed (the server's
+            // Update_<t> takes a sparse row; the key comes from the route). Sent
+            // whole, a value the form cannot show exactly was written back over
+            // the row on an unrelated edit: a Postgres jsonb 'null' came back as
+            // NULL, seeded the field empty and was saved as SQL NULL (H-34).
+            const detail = isInsert ? restored : changedFields(restored, formValues, defaultValues);
+            // Nothing changed: there is nothing to write.
+            if (!isInsert && Object.keys(detail).length === 0) {
+                onClose();
+                return;
+            }
             const mutate = isInsert ? mutation.insert : mutation.update;
             try {
                 await mutate(detail);
@@ -340,11 +389,19 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
             onClose();
         },
         listeners: {
-            // A server refusal is about the value it was given: editing the
-            // field clears it.
+            // A server refusal, the refusal Create/Save gave, and the one the
+            // last blur gave are about the value they judged: editing the field
+            // clears them, and the onChange validator judges the new value. The
+            // blur's "Label is required." (Create took focus from the empty
+            // field) stayed under a field the user had since filled, until the
+            // next blur or submit (H-33).
             onChange: ({ fieldApi }) => {
-                if (fieldApi.state.meta.errorMap.onServer === undefined) return;
-                fieldApi.setMeta((meta) => ({ ...meta, errorMap: { ...meta.errorMap, onServer: undefined } }));
+                const { onServer, onSubmit, onBlur } = fieldApi.state.meta.errorMap;
+                if (onServer === undefined && onSubmit === undefined && onBlur === undefined) return;
+                fieldApi.setMeta((meta) => ({
+                    ...meta,
+                    errorMap: { ...meta.errorMap, onServer: undefined, onSubmit: undefined, onBlur: undefined },
+                }));
             },
         },
     });
@@ -415,7 +472,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
         );
     }
 
-    const labelIdValue = (value?.[labelColumn] as string | number | undefined) ?? editId;
+    const title = isInsert ? `New row in ${label}` : editDialogTitle(dataTable, value, parsedPk, editId);
 
     // One grid in the table's column order: a long-text/content field spans both
     // columns and a boolean takes a cell like any other field. Grouping by kind
@@ -433,7 +490,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                 <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-muted/30 shrink-0">
                     <div className="min-w-0">
                         <DialogTitle className="text-sm font-semibold truncate">
-                            {isInsert ? `New row in ${label}` : `${label}: ${labelIdValue}`}
+                            {title}
                         </DialogTitle>
                         <DialogDescription className="sr-only">
                             {isInsert ? `Create a row in ${label}` : `Edit a row in ${label}`}
@@ -491,6 +548,7 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
                 >
                     <div className="flex-1 overflow-y-auto px-5 py-4">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+                            {!isInsert && <KeyFields columns={idColumns} row={value} />}
                             {editColumns.map(({ column: ec, join, fkRole }: ColumnJoin) => {
                                 const kind = fieldKind(ec);
                                 if (kind === 'boolean') return <div key={ec.name} className="self-end"><BooleanField column={ec} form={form} isInsert={isInsert} /></div>;
@@ -623,6 +681,38 @@ export function DataEditDialog({ table, editId, onClose }: { table: string; edit
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyReactFormApi = ReactFormExtendedApi<Record<string, unknown>, any, any, any, any, any, any, any, any, any, any, any>;
+
+/**
+ * The row's key on an edit form: each key column with its value, read-only. A
+ * key addresses the row (an update cannot change it), but a composite key's
+ * values are what tell an Enrollment row apart, so the form shows them instead
+ * of leaving the reader with only Grade and Enrolled On (H-28).
+ */
+function KeyFields({ columns, row }: { columns: Column[]; row: Record<string, unknown> }) {
+    return (
+        <>
+            {columns.map((c) => {
+                const id = `key-${c.name}`;
+                const raw = row[c.name];
+                return (
+                    <div key={id} className="grid gap-1" data-testid="key-field">
+                        <Label htmlFor={id} className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <Lock className="size-3" aria-hidden="true" />
+                            {c.label}
+                        </Label>
+                        <Input
+                            id={id}
+                            value={raw === null || raw === undefined ? '' : String(raw)}
+                            readOnly
+                            aria-readonly="true"
+                            className="h-8 text-sm bg-muted/40"
+                        />
+                    </div>
+                );
+            })}
+        </>
+    );
+}
 
 interface EditFieldProps {
     column: Column;

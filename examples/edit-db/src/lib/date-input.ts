@@ -9,13 +9,15 @@
  * stored '…+02:00' instant as an offset-less string and shift it).
  */
 import type { Column } from '../types/schema';
-import { resolveDisplayFormat } from './format-value';
+import { columnDateKind, resolveDisplayFormat } from './format-value';
 
-const DATE_PARAM_TYPES = new Set(['DateTime', 'DateTime!']);
-
-/** True for any date-ish column (bare date or datetime). */
+/**
+ * True for any date-ish column (bare date or datetime), by type on every
+ * engine. Only `DateTime` used to count, so a SQL Server `date` (sent as
+ * String) and a `datetimeoffset` (DateTimeOffset) got a plain text box.
+ */
 export function isDateColumn(column: Column): boolean {
-    return DATE_PARAM_TYPES.has(column.paramType);
+    return columnDateKind(column) !== null;
 }
 
 /** True when a date-ish column carries a time-of-day component (datetime, not a bare date). */
@@ -27,14 +29,14 @@ export function isDateTimeColumn(column: Column): boolean {
  * Normalizes a stored date/datetime string into the value an `<input type="date">`
  * or `<input type="datetime-local">` expects. For datetime columns the time-of-day
  * is preserved (fractional seconds and timezone offset are trimmed) so re-saving an
- * unrelated field does not overwrite the time with midnight. Returns '' for the
- * SQL "zero" date and unparseable input.
+ * unrelated field does not overwrite the time with midnight. Returns '' for
+ * unparseable input. 0001-01-01 is a date like any other: blanking it hid a
+ * stored value, as the grid's "unset" did (H-29).
  */
 export function toDateInputValue(raw: string | undefined, withTime: boolean): string {
     if (!raw) return '';
     const m = raw.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/);
     if (!m) return '';
-    if (m[1] === '0001-01-01') return '';
     if (!withTime) return m[1];
     if (!m[2]) return m[1]; // datetime column with no time part stored
     const time = m[2].length === 5 ? `${m[2]}:00` : m[2];

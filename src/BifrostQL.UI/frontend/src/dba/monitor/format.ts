@@ -1,15 +1,7 @@
 import type { DbaUnit, DbaValue } from '../types';
 
-const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
-
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes)) return '–';
-  let value = Math.abs(bytes);
-  let unit = 0;
-  while (value >= 1024 && unit < BYTE_UNITS.length - 1) { value /= 1024; unit += 1; }
-  const shown = unit === 0 ? value.toFixed(0) : value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
-  return `${bytes < 0 ? '-' : ''}${shown} ${BYTE_UNITS[unit]}`;
-}
+import { formatBytes } from '../bytes';
+import { formatTimestamp } from '../time';
 
 export function formatCount(value: number): string {
   if (!Number.isFinite(value)) return '–';
@@ -36,10 +28,7 @@ export function formatValue(value: DbaValue | undefined, unit: DbaUnit): string 
   if (value === null || value === undefined) return '–';
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (typeof value === 'string') {
-    if (unit === 'time') {
-      const at = new Date(value);
-      return Number.isNaN(at.getTime()) ? value : at.toLocaleString();
-    }
+    if (unit === 'time') return formatTimestamp(value);
     return value;
   }
   switch (unit) {

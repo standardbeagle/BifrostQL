@@ -1,4 +1,5 @@
 using System.Data.Common;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Dba.Contracts;
 using BifrostQL.Dba.Session;
 
@@ -31,6 +32,16 @@ public sealed class MySqlMonitor : DbaMonitorBase
         WHERE COUNT_STAR > 0 AND EVENT_NAME <> 'idle'
         ORDER BY SUM_TIMER_WAIT DESC, EVENT_NAME
         LIMIT @cap
+        """;
+
+    // Waits in progress: the summary counts an event only when it ends. InnoDB row-lock waits are
+    // not wait events at all; information_schema.innodb_trx has them (needs PROCESS).
+    internal const string WaitingNowSql = """
+        SELECT 'innodb/row_lock_wait' AS waitType, COUNT(*) AS waitingNow,
+               MAX(TIMESTAMPDIFF(MICROSECOND, trx_wait_started, NOW(6))) / 1000 AS waitingNowMs
+        FROM information_schema.innodb_trx
+        WHERE trx_state = 'LOCK WAIT' AND trx_mysql_thread_id <> CONNECTION_ID()
+        HAVING COUNT(*) > 0
         """;
 
     internal const string WaitInstrumentsSql = """
@@ -131,6 +142,7 @@ public sealed class MySqlMonitor : DbaMonitorBase
         new("waitsTotal", "Waits", DbaUnit.Count),
         new("waitTimeMsTotal", "Wait time", DbaUnit.Milliseconds),
         new("maxWaitMs", "Longest wait", DbaUnit.Milliseconds),
+        .. WaitingNowColumns,
     ];
 
     public static readonly IReadOnlyList<DbaColumnSpec> SessionColumns =
@@ -220,6 +232,16 @@ public sealed class MySqlMonitor : DbaMonitorBase
             case "waits":
             {
                 var (rows, truncated) = await ReadAsync(session, conn, WaitsSql, ct, cmd => DbaSession.Param(cmd, "@cap", RowCap + 1));
+                try
+                {
+                    var (now, _) = await ReadAsync(session, conn, WaitingNowSql, ct);
+                    rows = WithWaitingNow(rows, now);
+                }
+                catch (DbException ex)
+                {
+                    // Without PROCESS the row-lock waits are hidden; the cumulative waits still show.
+                    BifrostErrorSink.Handled(nameof(MySqlMonitor), "in-progress row-lock waits were not readable", ex);
+                }
                 foreach (var row in rows)
                     row[KeyColumn] = row["waitType"];
                 var partial = new List<DbaUnavailable>();

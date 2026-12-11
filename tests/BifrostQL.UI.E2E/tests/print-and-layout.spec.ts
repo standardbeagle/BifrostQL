@@ -28,10 +28,20 @@ const box = async (locator: Locator): Promise<Box> => {
 };
 const overlaps = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
 
+/**
+ * Opens an editor pane. Below 640 px the pane buttons are hidden and one "Editor pane"
+ * select takes their place (H-51), so switch through whichever the window shows.
+ */
 async function openPane(page: Page, name: string): Promise<void> {
   const button = page.getByRole('button', { name, exact: true });
-  await expect(button).toBeVisible({ timeout: 20_000 });
-  await button.click();
+  const select = page.getByRole('combobox', { name: 'Editor pane', exact: true });
+  await expect(button.or(select).first()).toBeVisible({ timeout: 20_000 });
+  if (await button.isVisible()) {
+    await button.click();
+    return;
+  }
+  await select.selectOption({ label: name });
+  await expect(select.locator('option:checked')).toHaveText(name);
 }
 
 test.describe('Printing (E-commerce)', () => {
@@ -47,7 +57,7 @@ test.describe('Printing (E-commerce)', () => {
     await editor.getByLabel('Report table').selectOption({ label: 'Products' });
     // compare_at_price is NULL on part of the seed: the NULL group's heading.
     await editor.getByLabel('Report group by').selectOption('compare_at_price');
-    for (const column of ['Name', 'Sku', 'Price']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
+    for (const column of ['Name', 'SKU', 'Price']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
     await editor.getByRole('button', { name: 'Save report' }).click();
 
     const report = page.locator('.bifrost-report');
@@ -68,8 +78,8 @@ test.describe('Printing (E-commerce)', () => {
     expect(all).not.toContain('Page0of0');
     // R1-08: totals by name, and the NULL group says so.
     expect(all).not.toContain('_count');
-    expect(all).toContain('subtotalCount:');
-    expect(all).toContain('CompareAtPrice:(blank)');
+    expect(all).toContain('SubtotalCount:');
+    expect(all).toContain('CompareAtPrice:(null)');
     expect(all).toMatch(/TotalCount:\d+/);
     // The report alone: no shell, no actions.
     expect(all).not.toContain('Querybuilder');
@@ -90,18 +100,18 @@ test.describe('Printing (E-commerce)', () => {
     await editor.getByLabel('Report name').fill('Orders by customer');
     await editor.getByLabel('Report table').selectOption({ label: 'Orders' });
     await editor.getByLabel('Report group by').selectOption('customer_id');
-    for (const column of ['Order Id', 'Status', 'Total', 'Ordered At']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
+    for (const column of ['Order ID', 'Status', 'Total', 'Ordered At']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
     await editor.getByRole('button', { name: 'Save report' }).click();
 
     const report = page.locator('.bifrost-report');
     await expect(report.locator('tbody td').first()).toBeVisible({ timeout: 20_000 });
-    await expect(report.locator('thead th')).toHaveText(['Order Id', 'Status', 'Total', 'Ordered At']);
+    await expect(report.locator('thead th')).toHaveText(['Order ID', 'Status', 'Total', 'Ordered At']);
     const headings = await report.locator('.bifrost-report__band th').allTextContents();
     expect(headings.length).toBeGreaterThan(5);
     for (const heading of headings) {
-      expect(heading).toMatch(/^Customer Id: /);
+      expect(heading).toMatch(/^Customer ID: /);
       // The linked customer's label, not its numeric key.
-      expect(heading).not.toMatch(/^Customer Id: \d+$/);
+      expect(heading).not.toMatch(/^Customer ID: \d+$/);
     }
     const bandTexts = [...new Set(headings.map(compact))];
 
@@ -202,7 +212,7 @@ test.describe('Grid headers (E-commerce categories)', () => {
     await runQuickstart(page, 'E-commerce');
     await openTable(page, 'categories');
     const header = page.locator('th[data-col-id="parent_category_id"]');
-    await expect(header.getByRole('button', { name: 'Parent Category Id', exact: true })).toHaveText('Parent Category Id');
+    await expect(header.getByRole('button', { name: 'Parent Category ID', exact: true })).toHaveText('Parent Category ID');
     await expect(page.locator('th').filter({ hasText: 'Parent Parent' })).toHaveCount(0);
     // Every header's control ends inside its own cell (R1-13: "...IdImage Url").
     const spill = await page.locator('table:has(td[data-col-id]) th[data-col-id]').evaluateAll((ths) => ths.flatMap((th) => {
@@ -322,16 +332,18 @@ test.describe('Connection error banner', () => {
   });
 
   test('sits above the screen it reports on instead of covering it', async ({ page }) => {
+    // A connect that fails raises the banner over the form it came from. A server
+    // provider no longer gets that far in a browser (H-55: Connect is disabled and a
+    // note says a server needs the desktop app), so fail the one connect a browser
+    // tab makes: a SQLite file that is not there (/api/sqlite/connect refuses it).
     await page.goto('/');
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    await page.getByRole('button', { name: /PostgreSQL/ }).first().click();
+    await page.getByRole('button', { name: /SQLite/ }).first().click();
     const form = page.getByRole('form');
     await expect(form).toBeVisible();
-    await form.locator('#host').fill('127.0.0.1');
-    await form.locator('#port').fill('1');
-    await form.locator('#username').fill('nobody');
-    const database = form.locator('#database');
-    if (await database.count()) await database.fill('nothing');
+    await form.getByRole('checkbox', { name: 'Use connection string' }).check();
+    await form.getByRole('textbox', { name: 'Connection String' })
+      .fill('Data Source=/nonexistent-bifrost-e2e/no-such-dir/missing.db');
     await form.getByRole('button', { name: 'Connect', exact: true }).click();
     const banner = page.locator('.bifrost-error-banner');
     await expect(banner).toBeVisible({ timeout: 30_000 });

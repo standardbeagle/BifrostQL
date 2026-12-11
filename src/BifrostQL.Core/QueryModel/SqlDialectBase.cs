@@ -112,6 +112,12 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string? ListenStatement(string channel) => null;
 
     /// <inheritdoc />
+    public virtual string? FunctionArityQuery => null;
+
+    /// <inheritdoc />
+    public virtual string? TransactionSettingStatement => null;
+
+    /// <inheritdoc />
     /// <remarks>False here; each shipped dialect overrides it with its own date and date-time types.</remarks>
     public virtual bool SupportsDateGrain(string dataType) => false;
 
@@ -278,6 +284,12 @@ public abstract class SqlDialectBase : ISqlDialect
     /// <inheritdoc />
     public virtual string CreateTableIfNotExistsSql(string tableReference, IReadOnlyList<SqlColumnDefinition> columns)
         => $"CREATE TABLE IF NOT EXISTS {tableReference} ({RenderTableColumns(columns)})";
+
+    /// <inheritdoc />
+    public virtual string Average(string operand, string? dataType) => $"AVG({operand})";
+
+    /// <inheritdoc />
+    public virtual string? ChangedRowCountSql => null;
 
     /// <inheritdoc />
     public virtual bool RequiresTextCast(string dataType) => false;

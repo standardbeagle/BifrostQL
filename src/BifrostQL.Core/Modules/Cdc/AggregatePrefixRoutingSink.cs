@@ -17,7 +17,7 @@ namespace BifrostQL.Core.Modules.Cdc
     /// dispatcher dead-letters it: it stays in the outbox for an operator to inspect or replay,
     /// and it does not back the loop off (which would delay the prefixed events).</para>
     /// </summary>
-    public sealed class AggregatePrefixRoutingSink : IEventSink
+    public sealed class AggregatePrefixRoutingSink : IOutcomeEventSink
     {
         private readonly string _prefix;
         private readonly IEventSink _prefixed;
@@ -55,6 +55,21 @@ namespace BifrostQL.Core.Modules.Cdc
                 "CDC event {Id} (aggregate {Aggregate}) matches no configured sink; dead-lettering.",
                 idempotencyKey, aggregate);
             return ValueTask.FromResult(EventDeliveryResult.PermanentFailure);
+        }
+
+        /// <inheritdoc />
+        /// <remarks>Routes as the plain overload does; a target that is an
+        /// <see cref="IOutcomeEventSink"/> gets the context, any other target its plain delivery.</remarks>
+        public async ValueTask<EventDelivery> DeliverAsync(
+            JsonObject envelope, string idempotencyKey, EventDeliveryContext context, CancellationToken cancellationToken)
+        {
+            if (envelope is null) throw new ArgumentNullException(nameof(envelope));
+
+            var aggregate = envelope["source"]?.GetValue<string>() ?? "";
+            var target = aggregate.StartsWith(_prefix, StringComparison.Ordinal) ? _prefixed : _fallback;
+            if (target is IOutcomeEventSink outcome)
+                return await outcome.DeliverAsync(envelope, idempotencyKey, context, cancellationToken);
+            return new EventDelivery(await DeliverAsync(envelope, idempotencyKey, cancellationToken));
         }
     }
 }

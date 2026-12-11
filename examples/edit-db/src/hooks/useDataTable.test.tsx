@@ -284,10 +284,13 @@ describe('getTableColumns: type-based cell rendering', () => {
         expect(def('maybeAt').accessorFn({ maybeAt: '2024-06-15T10:30:00Z' })).toBe('2024-06-15T10:30:00Z');
     });
 
-    it('shows a sentinel instant in a nullable DateTime as unset, not a blank cell', () => {
-        const container = cellText('maybeAt', '0001-01-01T00:00:00');
-        expect(container.textContent).toBe('unset');
-        expect(container.querySelector('[title]')!.getAttribute('title')).toBe('0001-01-01T00:00:00');
+    // H-29: a stored 0001-01-01 is a value, shown as one: in the column's own
+    // format (relative here), with the exact year-1 instant on hover.
+    it('shows a year-0001 instant in a nullable DateTime as its value', () => {
+        const container = cellText('maybeAt', '0001-01-01T12:00:00');
+        expect(container.textContent).not.toBe('unset');
+        expect(container.textContent).toMatch(/^[\d,]+ years ago$/);
+        expect(container.querySelector('[title]')!.getAttribute('title')).toMatch(/\b1\b/);
     });
 
     it('renders a Boolean cell as a glyph that still reads as the value', () => {

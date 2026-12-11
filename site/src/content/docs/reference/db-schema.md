@@ -80,7 +80,7 @@ Per-caller projection of `_dbSchema`, the `allowedActions`, `readable`, and `wri
 | `paramType` | `String!` | GraphQL type string for the column's effective data type, including `!` when non-null (for example `Int!`, `String`, `DateTime!`). |
 | `dbType` | `String!` | Raw database column data type name. |
 | `isNullable` | `Boolean!` | `true` when the database column permits `NULL`. |
-| `isReadOnly` | `Boolean!` | `true` when the column is a primary key, identity, computed/generated column, or carries an auto-populate marker (`created-on`, `created-by`, `updated-on`, `updated-by`, `deleted-on`, `deleted-by`). |
+| `isReadOnly` | `Boolean!` | `true` when the caller can never write a value to the column: an identity, a computed/generated column, or one that carries an auto-populate marker (`created-on`, `created-by`, `updated-on`, `updated-by`, `deleted-on`, `deleted-by`). A primary key that is none of these is `false`: an insert supplies it. Read `isPrimaryKey` to tell a key, which an update cannot change. |
 | `isPrimaryKey` | `Boolean!` | `true` when the column is part of the primary key. |
 | `isUnique` | `Boolean!` | `true` when the column has a unique constraint. |
 | `isIdentity` | `Boolean!` | `true` when the database auto-generates identity or auto-increment values for the column. |

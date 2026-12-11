@@ -214,9 +214,7 @@ namespace BifrostQL.Core.QueryModel
             if (!node.Sort.Any())
                 return null;
 
-            var dialect = ctx.Dialect;
             var table = node.DbTable;
-            var prefix = alias == null ? "" : $"{dialect.EscapeIdentifier(alias)}.";
             // A column named twice orders by its FIRST token: a later token could only break
             // ties the first already broke. SQL Server refuses a repeated ORDER BY column
             // (error 169) where the other engines ignore it, so the repeat is dropped here.
@@ -228,8 +226,35 @@ namespace BifrostQL.Core.QueryModel
                 if (LinkSortColumns.TryResolveExists(table, graphQlName, out var exists))
                     return $"{ExistsSortExpression(ctx, node, exists, alias)} {direction}";
                 var (dbName, _) = ParseSortToken(table, s);
-                return $"{prefix}{dialect.EscapeIdentifier(dbName)} {direction}";
+                return $"{SortColumnReference(ctx, node, dbName, alias)} {direction}";
             }).ToList();
+        }
+
+        /// <summary>
+        /// The ORDER BY reference to one of <paramref name="node"/>'s own columns, so the sort
+        /// orders by the stored value under the column's native ordering. Under an
+        /// <paramref name="alias"/> it is <c>alias.col</c>. At the unaliased root a bare
+        /// <c>col</c> is not enough for a column the read projects as text
+        /// (<see cref="ColumnReadProjection"/>: on PostgreSQL an enum, inet, interval, money,
+        /// a temporal type): the SELECT names that projection <c>col</c> too, and PostgreSQL
+        /// binds a bare ORDER BY name to the output column first, so the rows sorted by the
+        /// label text (an enum's <c>'high' &lt; 'low' &lt; 'medium'</c>, not its declared
+        /// order; <c>'10.0.0.10' &lt; '10.0.0.2'</c>). Such a column is qualified with the
+        /// table reference the FROM names, which always means the input column. The filter
+        /// operators compare the native value as well, so a sort and a range filter agree.
+        /// </summary>
+        private static string SortColumnReference(SqlBuildContext ctx, GqlObjectQuery node, string dbName, string? alias)
+        {
+            var dialect = ctx.Dialect;
+            var escaped = dialect.EscapeIdentifier(dbName);
+            if (alias != null)
+                return $"{dialect.EscapeIdentifier(alias)}.{escaped}";
+            var table = node.DbTable;
+            if (table != null
+                && table.ColumnLookup.TryGetValue(dbName, out var column)
+                && ColumnReadProjection.ReadsAsText(ctx.Model, dialect, column))
+                return $"{dialect.TableReference(node.SchemaName, node.TableName)}.{escaped}";
+            return escaped;
         }
 
         /// <summary>
@@ -436,18 +461,18 @@ namespace BifrostQL.Core.QueryModel
         /// </summary>
         private static IEnumerable<string>? RenderPagedSortColumns(SqlBuildContext ctx, GqlObjectQuery node, string? alias = null)
         {
-            var dialect = ctx.Dialect;
             var table = node.DbTable;
             var rendered = RenderSortColumns(ctx, node, alias) ?? new List<string>();
             if (table == null)
                 return rendered.Count > 0 ? rendered : null;
 
-            var prefix = alias == null ? "" : $"{dialect.EscapeIdentifier(alias)}.";
             var sorted = new HashSet<string>(
                 node.Sort.Select(s => ParseSortToken(table, s).DbName), SqlNameComparer.Instance);
+            // The tie-break orders as the restricted window (alias "b") does: by the native key,
+            // never its text projection, so the two windows select the same rows.
             rendered.AddRange(table.KeyColumns
                 .Where(c => !sorted.Contains(c.DbName))
-                .Select(c => $"{prefix}{dialect.EscapeIdentifier(c.DbName)} asc"));
+                .Select(c => $"{SortColumnReference(ctx, node, c.DbName, alias)} asc"));
 
             return rendered.Count > 0 ? rendered : null;
         }

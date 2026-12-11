@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import { ResponsiveContainer } from "recharts";
 import { formatNumberForDisplay } from "@bifrostql/react";
 import { CATEGORY_TICK_FONT_PX, shortenLabel } from "../chart-axis";
@@ -13,8 +13,36 @@ export const showNumber = (value: unknown): string => formatNumberForDisplay(val
  */
 export function ChartBox({ fill, onWidth, children }: { fill?: boolean; onWidth?: (width: number) => void; children: ReactElement }) {
   const onResize = onWidth ? (width: number) => onWidth(width) : undefined;
-  if (!fill) return <div className="bifrost-chart-preview" data-theme-palette="tokens"><ResponsiveContainer width="100%" height={320} onResize={onResize}>{children}</ResponsiveContainer></div>;
-  return <div className="bifrost-chart-preview bifrost-chart-preview--fill" data-theme-palette="tokens"><div className="bifrost-chart-preview__frame"><ResponsiveContainer width="100%" height="100%" onResize={onResize}>{children}</ResponsiveContainer></div></div>;
+  const box = useRef<HTMLDivElement>(null);
+  const shown = useHasWidth(box);
+  // Hidden (a pane kept mounted behind another, a collapsed card), the box is
+  // 0 wide, and Recharts drew into it anyway and logged "The width(0) and
+  // height(0) of chart should be greater than 0" for every chart. It draws
+  // once the box has a width again.
+  const chart = (height: number | `${number}%`) => shown ? <ResponsiveContainer width="100%" height={height} onResize={onResize}>{children}</ResponsiveContainer> : null;
+  if (!fill) return <div ref={box} className="bifrost-chart-preview" data-theme-palette="tokens" style={shown ? undefined : { minHeight: 320 }}>{chart(320)}</div>;
+  return <div className="bifrost-chart-preview bifrost-chart-preview--fill" data-theme-palette="tokens"><div ref={box} className="bifrost-chart-preview__frame">{chart("100%")}</div></div>;
+}
+
+/**
+ * Whether `ref`'s element is wider than 0: measured before paint and kept up
+ * to date by a ResizeObserver. With no ResizeObserver (jsdom) it stays true.
+ * Exported for tests.
+ */
+export function useHasWidth(ref: RefObject<HTMLElement | null>): boolean {
+  const [hasWidth, setHasWidth] = useState(true);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    setHasWidth(element.getBoundingClientRect().width > 0);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) setHasWidth(entry.contentRect.width > 0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return hasWidth;
 }
 
 /** The plot's margins and value-axis width, the part of the box the category axis does not get. */

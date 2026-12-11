@@ -26,7 +26,9 @@ describe('buildBulkUpdatePayloads', () => {
     const qty = col('qty', 'Int!');
     const table = { primaryKeys: ['order_id', 'line_no'] };
 
-    it('echoes the snapshot, overlays the change set, and keys each payload from its own row', () => {
+    // H-34's sibling: the snapshot echo wrote back what the read could not
+    // carry exactly (a jsonb 'null' read as NULL went back as SQL NULL).
+    it('sends only the change set, keyed from each row', () => {
         const payloads = buildBulkUpdatePayloads(
             table,
             [status, qty],
@@ -40,8 +42,8 @@ describe('buildBulkUpdatePayloads', () => {
         );
 
         expect(payloads).toEqual([
-            { order_id: '9007199254740993', line_no: 1, status: 'archived', qty: 5 },
-            { order_id: '9007199254740993', line_no: 2, status: 'archived', qty: 9 },
+            { order_id: '9007199254740993', line_no: 1, status: 'archived' },
+            { order_id: '9007199254740993', line_no: 2, status: 'archived' },
         ]);
         // Precision proof: the key survived as a string, not a rounded number.
         expect(typeof payloads[0].order_id).toBe('string');
@@ -86,11 +88,10 @@ describe('buildStagedUpdatePayloads', () => {
             (row) => changesByKey[`${row.order_id}|${row.line_no}`],
         );
 
-        // Row 1 changed status: nullable note is NOT echoed (outside the write set).
+        // Each row sends its own change and its key, nothing else: no column
+        // is echoed from the snapshot.
         expect(payloads[0]).toEqual({ order_id: '1', line_no: 1, status: 'a2' });
-        // Row 2 changed the nullable note: it joins the write set alongside the
-        // required non-nullable echo of status.
-        expect(payloads[1]).toEqual({ order_id: '1', line_no: 2, status: 'b', note: 'touched' });
+        expect(payloads[1]).toEqual({ order_id: '1', line_no: 2, note: 'touched' });
     });
 
     it('throws when a fetched row has no staged changes — never a silent no-op payload', () => {
@@ -188,14 +189,16 @@ describe('coerceDetail Boolean columns', () => {
 
     // UI-002: an Add with is_active untouched wrote false over the column's
     // DEFAULT TRUE. A NOT NULL column the database fills (required: false)
-    // is left out of the insert; on update an untouched value is still false.
+    // is left out of the insert. On update an absent column stays absent: a
+    // sparse update leaves the stored value alone (H-34).
     it('leaves an untouched NOT NULL Boolean with a DEFAULT out of an insert', () => {
         const defaulted = col('is_active', 'Boolean!', { required: false });
         const out = coerceDetail({}, [{ column: defaulted }], [id], null, true);
         expect(out).not.toHaveProperty('is_active', false);
         expect(out.is_active).toBeUndefined();
         expect(coerceDetail({ is_active: false }, [{ column: defaulted }], [id], null, true).is_active).toBe(false);
-        expect(coerceDetail({}, [{ column: defaulted }], [id], { id: 1 }, false).is_active).toBe(false);
+        expect(coerceDetail({}, [{ column: defaulted }], [id], { id: 1 }, false)).not.toHaveProperty('is_active');
+        expect(coerceDetail({ is_active: 'false' }, [{ column: defaulted }], [id], { id: 1 }, false).is_active).toBe(false);
     });
 
     it('leaves a blank field over a column with a DEFAULT out of an insert', () => {

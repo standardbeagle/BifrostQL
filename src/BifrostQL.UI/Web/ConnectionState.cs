@@ -16,7 +16,29 @@ namespace BifrostQL.UI.Web
     /// connection serves, or null for none. Set by <see cref="ConnectionState.ActivateAsync"/>, so a
     /// later profile apply rebinds the same bundled set (<see cref="ProfileActivation.ApplyAsync"/>).
     /// </param>
-    public sealed record ActiveConnection(string ConnectionString, BifrostDbProvider Provider, string? SavedObjectScope = null, string? ProfileSchema = null);
+    public sealed record ActiveConnection(string ConnectionString, BifrostDbProvider Provider, string? SavedObjectScope = null, string? ProfileSchema = null)
+    {
+        /// <summary>
+        /// <paramref name="connection"/> with the identity its database already has. A SQLite
+        /// quickstart file reopened by its path (Connect SQLite, a recent connection, the command
+        /// line) is the database Quick Start made, so it takes the quickstart's saved-object scope
+        /// and bundled profiles instead of a second identity of its own (H-53). Anything else, and
+        /// a connection whose scope the caller set, is returned as it is.
+        /// </summary>
+        public static ActiveConnection Identify(ActiveConnection connection)
+        {
+            ArgumentNullException.ThrowIfNull(connection);
+            if (connection.Provider != BifrostDbProvider.Sqlite || connection.SavedObjectScope is not null)
+                return connection;
+            string? source;
+            try { source = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connection.ConnectionString).DataSource; }
+            catch (ArgumentException) { return connection; }
+            var schema = QuickstartSchemas.SchemaOfFile(source);
+            return schema is null
+                ? connection
+                : connection with { SavedObjectScope = SavedObjectScopes.Quickstart(schema), ProfileSchema = connection.ProfileSchema ?? schema };
+        }
+    }
 
     /// <summary>
     /// Shared-by-reference holder for the host's active database connection. A single
@@ -90,7 +112,7 @@ namespace BifrostQL.UI.Web
         /// </summary>
         public void SetInitial(string connectionString, BifrostDbProvider provider)
         {
-            var initial = new ActiveConnection(connectionString, provider);
+            var initial = ActiveConnection.Identify(new ActiveConnection(connectionString, provider));
             Volatile.Write(ref _initial, initial);
             Volatile.Write(ref _active, initial);
         }
@@ -105,6 +127,20 @@ namespace BifrostQL.UI.Web
             connection is not null && ReferenceEquals(connection, Volatile.Read(ref _initial));
 
         /// <summary>
+        /// Reads the active database's schema again, without reconnecting: a table made or altered
+        /// in the SQL pane is invisible until this runs, because the schema is read once per
+        /// connect. Rebinds the profiles (a reload also picks up a profile file edited on disk) and
+        /// drops the cached schema, so the next request reads the database again. Serialized with
+        /// activations, so it never reloads one database's schema onto another's connection.
+        /// </summary>
+        public Task ReloadSchemaAsync(IServiceProvider services, CancellationToken ct)
+            => RunExclusiveAsync(async active =>
+            {
+                await ProfileActivation.RebindProfilesAsync(services, this, active, ct);
+                Options?.ResetSchema(services);
+            }, ct);
+
+        /// <summary>
         /// Makes <paramref name="connection"/> the active database: swaps the snapshot, rebinds
         /// the BifrostQL options, rebinds profiles from <paramref name="profileSchema"/>'s bundled
         /// config (null clears them) and resets the schema cache.
@@ -114,7 +150,7 @@ namespace BifrostQL.UI.Web
             await _activation.WaitAsync(ct);
             try
             {
-                connection = connection with { ProfileSchema = profileSchema };
+                connection = ActiveConnection.Identify(connection with { ProfileSchema = profileSchema });
                 Volatile.Write(ref _active, connection);
                 Options?.BindConnectionString(connection.ConnectionString);
                 Options?.BindProvider(connection.Provider.ToString().ToLowerInvariant());

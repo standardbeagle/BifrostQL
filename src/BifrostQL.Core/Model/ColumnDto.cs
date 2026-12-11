@@ -86,6 +86,15 @@ namespace BifrostQL.Core.Model
         public string ParameterDataType => UserDefinedTypeName ?? DataType;
 
         /// <summary>
+        /// The values a native enum column accepts, in declaration order: a PostgreSQL enum type's
+        /// labels (<c>pg_enum</c>, read as the optional <c>ENUM_VALUES</c> text array) or a MySQL
+        /// <c>ENUM(...)</c> column's members (parsed from the optional <c>ENUM_COLUMN_TYPE</c>, the
+        /// column's <c>COLUMN_TYPE</c>). Null for every other column. An <c>enum-values</c> rule on
+        /// the column overrides it (<see cref="Modules.Validation.ValidationRules.ForColumn"/>).
+        /// </summary>
+        public IReadOnlyList<string>? NativeEnumValues { get; init; }
+
+        /// <summary>
         /// The column's collation as the engine names it (<c>SQL_Latin1_General_CP1_CI_AS</c>,
         /// <c>utf8mb4_general_ci</c>), read from the optional <c>COLLATION_NAME</c> column. Null
         /// for a non-text column, a column on the database default where the engine reports none,
@@ -195,6 +204,7 @@ namespace BifrostQL.Core.Model
                 NativeDataType = HasColumn(reader, "NATIVE_DATA_TYPE") && !reader.IsDBNull(reader.GetOrdinal("NATIVE_DATA_TYPE"))
                     ? (string)reader["NATIVE_DATA_TYPE"] : null,
                 UserDefinedTypeName = ResolveUserDefinedTypeName(reader, dataType),
+                NativeEnumValues = ReadNativeEnumValues(reader),
                 Collation = ReadOptionalString(reader, "COLLATION_NAME"),
                 // INFORMATION_SCHEMA facts the readers already select. SQL Server
                 // reports -1 for MAX types and MySQL reports lengths beyond
@@ -261,6 +271,83 @@ namespace BifrostQL.Core.Model
                 return null;
             static string Quote(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
             return $"{Quote((string)reader["UDT_SCHEMA"])}.{Quote((string)reader["UDT_NAME"])}";
+        }
+
+        private static IReadOnlyList<string>? ReadNativeEnumValues(IDataReader reader)
+        {
+            if (HasColumn(reader, "ENUM_VALUES") && !reader.IsDBNull(reader.GetOrdinal("ENUM_VALUES"))
+                && reader["ENUM_VALUES"] is System.Collections.IEnumerable labels and not string)
+            {
+                var values = labels.Cast<object?>().Select(v => Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "").ToArray();
+                return values.Length > 0 ? values : null;
+            }
+            return ParseEnumColumnType(ReadOptionalString(reader, "ENUM_COLUMN_TYPE"));
+        }
+
+        /// <summary>
+        /// The members of a MySQL/MariaDB <c>enum('a','b')</c> column type, as the catalog prints
+        /// it in <c>COLUMN_TYPE</c>: each member single-quoted, a quote inside one doubled
+        /// (<c>'it''s'</c>) and a backslash escaping the next character (<c>\\</c> for a backslash,
+        /// <c>\n</c> for a newline). Null for anything that is not an enum type, or that does not parse.
+        /// </summary>
+        public static IReadOnlyList<string>? ParseEnumColumnType(string? columnType)
+        {
+            if (columnType is null)
+                return null;
+            var text = columnType.Trim();
+            if (!text.StartsWith("enum(", StringComparison.OrdinalIgnoreCase) || !text.EndsWith(')'))
+                return null;
+            var body = text[5..^1];
+            var values = new List<string>();
+            var i = 0;
+            while (i < body.Length)
+            {
+                if (body[i] != '\'')
+                    return null;
+                i++;
+                var value = new System.Text.StringBuilder();
+                while (true)
+                {
+                    if (i >= body.Length)
+                        return null;
+                    if (body[i] == '\'')
+                    {
+                        if (i + 1 < body.Length && body[i + 1] == '\'')
+                        {
+                            value.Append('\'');
+                            i += 2;
+                            continue;
+                        }
+                        i++;
+                        break;
+                    }
+                    if (body[i] == '\\')
+                    {
+                        // The server escapes as append_unescaped does: \\ \0 \n \r \Z.
+                        if (i + 1 >= body.Length)
+                            return null;
+                        value.Append(body[i + 1] switch
+                        {
+                            '0' => '\0',
+                            'n' => '\n',
+                            'r' => '\r',
+                            'Z' => '\x1A',
+                            var other => other,
+                        });
+                        i += 2;
+                        continue;
+                    }
+                    value.Append(body[i]);
+                    i++;
+                }
+                values.Add(value.ToString());
+                if (i == body.Length)
+                    break;
+                if (body[i] != ',')
+                    return null;
+                i++;
+            }
+            return values.Count > 0 ? values : null;
         }
 
         private static string? ReadOptionalString(IDataReader reader, string name)

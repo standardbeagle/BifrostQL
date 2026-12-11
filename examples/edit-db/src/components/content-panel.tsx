@@ -5,6 +5,7 @@ import { binaryDataUrl, detectContentKind, formatBinaryPreview, sniffBinaryConte
 import { BinaryViewer } from './binary/BinaryViewer';
 import { base64Source } from './binary/binary-source';
 import { useSaveFile } from '../hooks/useSaveFile';
+import { contentDownloadName } from '../lib/content-download';
 import { reformatJsonText } from '../lib/json-text';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -79,6 +80,12 @@ export interface ContentPanelTarget {
      *  refetch that merely moves the row within the page keeps an open edit. */
     rowKey: string;
     isReadOnly: boolean;
+    /** The value is SQL NULL, not an empty string or zero bytes. */
+    isNull?: boolean;
+    /** Which row this is, as a person reads it ("invoice.pdf", "Order ID 7"). */
+    rowLabel?: string;
+    /** The row's stored file name, when its table keeps one; names the download. */
+    fileName?: unknown;
 }
 
 interface ContentPanelProps {
@@ -127,7 +134,8 @@ export function ContentPanel({
     const saveFile = useSaveFile();
     const handleDownload = useCallback(() => {
         if (!target || !sniffed) return;
-        saveFile(`${target.columnName}${sniffed.extension}`, value, sniffed.mime, 'base64')
+        const name = contentDownloadName({ fileName: target.fileName, rowLabel: target.rowLabel, columnName: target.columnName, extension: sniffed.extension });
+        saveFile(name, value, sniffed.mime, 'base64')
             .catch((e: unknown) => toast(`Download failed: ${e instanceof Error ? e.message : String(e)}`, 'error'));
     }, [target, sniffed, value, saveFile, toast]);
 
@@ -228,7 +236,10 @@ export function ContentPanel({
     const canFormat = kind === 'json' || kind === 'xml';
     // Only offer editing when a save handler is actually wired — otherwise the
     // Save button would silently discard the edit.
+    // Never on binary, NULL or empty included: the editor is a textarea, and
+    // its text saved into varbinary/bytea as UTF-16 bytes (H-36).
     const canEdit = !!onSave && !target?.isReadOnly && kind !== 'binary';
+    const isNull = !!target?.isNull;
 
     const headerContent = (
         <div className="flex items-center gap-2 min-w-0">
@@ -238,8 +249,14 @@ export function ContentPanel({
                 {sniffed ? (sniffed.kind === 'image' ? sniffed.mime.replace('image/', '').toUpperCase() + ' image' : sniffed.kind === 'pdf' ? 'PDF document' : kindLabels[kind]) : kindLabels[kind]}
             </span>
             <span className="text-xs text-muted-foreground shrink-0">
-                {sniffed ? formatBinaryPreview(value) : `${value.length} chars`}
+                {isNull ? 'NULL' : kind === 'binary' ? formatBinaryPreview(value) : `${value.length} chars`}
             </span>
+            {target?.rowLabel && (
+                // Which row: after Next row the header named only the column (H-41).
+                <span data-testid="content-panel-row" className="truncate text-xs text-muted-foreground min-w-0">
+                    · {target.rowLabel}
+                </span>
+            )}
         </div>
     );
 
@@ -364,6 +381,10 @@ export function ContentPanel({
                     onDownload={handleDownload}
                     showDownload={false}
                 />
+            ) : isNull || (kind === 'binary' && value === '') ? (
+                <p data-testid="content-panel-empty" className="text-xs italic text-muted-foreground">
+                    {isNull ? 'NULL' : 'Empty (0 bytes)'}
+                </p>
             ) : (
                 <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap break-all">
                     {formatted}

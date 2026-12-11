@@ -86,6 +86,8 @@ bifrostui "Server=localhost;Database=mydb;..." --headless --port 8080
 
 This gives you the same GraphQL endpoint and playground at `http://localhost:8080/graphql` and `http://localhost:8080/graphiql`, plus the connection management API — useful for remote servers or Docker containers.
 
+In a browser, the connection screen connects SQLite files and the servers already in the vault (**Saved Servers**). A new database server needs the desktop window, which asks for its password in a window of its own; the browser form says so before anything is typed. To use a new server from a browser, add it with `bifrostui vault add` (below), then choose it under **Saved Servers**.
+
 ## Credentials and vault
 
 A connection string passed on the command line is bound directly in-process. The UI never sends a database password over HTTP: a remote server is connected by its vault entry name (`POST /api/vault/connect`), and remote database passwords stay in the native host inside an encrypted local vault (`~/.config/bifrost/vault.json.enc` by default, or the path passed to `--vault`).
@@ -165,7 +167,7 @@ The editor shell switches between several panes, each driven by the live schema:
 - **[Visual Query Builder](/BifrostQL/concepts/visual-query-builder/)** — an Access-style designer: pick tables, let FK auto-join wire the relationships (composite-aware), set criteria and sort in a grid, preview the parameterized SQL, and run it over the in-process bridge — no SQL required.
 - **Form builder** — an Access-style pane for laying out single-record data-entry forms: pick a table, choose control types per column, set labels, required/read-only flags, a 1–4 column grid layout, and see a live preview.
 - **Many-to-many picker** — attach and detach junction-table links directly, with optional payload-column editing on the join row.
-- **Raw SQL console** — arbitrary SQL (including DML/DDL) over the same in-process execution path the builder uses.
+- **Raw SQL console** — arbitrary SQL (including DML/DDL) over the same in-process execution path the builder uses. The schema is read once per connect, so after a `CREATE`, `ALTER`, `DROP` or `RENAME` the console offers **Reload schema**, which reads the tables and columns again without reconnecting so every pane sees the change; the button is also in the toolbar and in the Metadata pane.
 - **Assistant** — ask the LLM assistant about the database and get live tables, charts, pivots and dashboards back. See [The Assistant pane](#the-assistant-pane).
 
 ### Logins with limited grants
@@ -360,7 +362,7 @@ The **Metadata** pane makes API profiles for the connected database without writ
 1. **New profile**, then give it a name (letters, digits, `-` and `_`) and a label for the picker. A quickstart database's bundled profiles are listed under **Ships with this database**; choosing one opens an editable copy.
 2. In **Tables**, the **Visible** switch hides a table and **Expose to assistant** gives it the chat tools (`chat-connector: explore`, so `explore_<table>` and `aggregate_<table>`). **Edit** opens the table's label, description and **Soft-delete column**, and a row per column with its own **Visible** switch, label and description.
 3. **Rules** shows the [metadata rules](/BifrostQL/reference/metadata-keys/) the switches write, one per line, for example `main.Product.unit_cost { visibility: hidden }`. You can edit them there; a rule the switches do not cover is kept as written.
-4. **Validate** checks the profile with the server's own rule parser and model validator, against the database's schema. A refused rule is named by its number and text, with the validator's message, for example `Rule 2 … [visibilty]: unrecognized column metadata key`.
+4. **Validate** checks the profile with the server's own rule parser and model validator, against the database's schema. A refused rule is named by its number and text, with the validator's message, for example `Rule 2 … [visibilty]: unrecognized column metadata key`. A selector that names no table or column of the database is refused too (`Selector 'main.no_such_table' matches nothing`), because the runtime would drop the rule silently. Two profiles may not show the same label in the picker; a copy of a bundled profile is labelled `<label> (copy)`.
 5. **What the assistant sees** lists the chat tools the profile gives the assistant, each with the columns it can name. It compares them with the profile as last applied (or, before the first apply, with the same tables with nothing hidden): a column the profile now hides is struck through in red, and a tool it adds or drops is marked.
 6. **Apply** shows the rules it adds and removes, saves the profile and binds it. The header's picker switches to it and the Data grid reloads under it.
 7. **Copy for server** puts the profile on the clipboard as a `BifrostQL.Host` settings section, so a server applies the same rules:
@@ -381,7 +383,7 @@ The **Metadata** pane makes API profiles for the connected database without writ
 
    `BifrostQL:Chat:Profile` pins `/_chat` to the profile (see the LLM chat guide's "Pin a profile"). The rules name the schema as the desktop sees it (`main` on SQLite), so check them against the server's database.
 
-Profiles are saved per database in `profiles/<fingerprint>.bifrost.json`, beside the vault file (`~/.config/bifrost/` by default, or the folder of `--vault`). The file uses the bundled `<schema>.bifrost.json` format, and each save writes a temporary file and renames it into place. The fingerprint is a hash of the provider, server, port and database (a quickstart database is named by its schema), never of the login or password. The pane saves a profile only once it validates, and refuses a profile that would loosen the base rules unless that profile already sets `allowWidening`. The saved profiles are bound again whenever the app connects to that database (a quickstart, a vault server or a SQLite file).
+Profiles are saved per database in `profiles/<fingerprint>.bifrost.json`, beside the vault file (`~/.config/bifrost/` by default, or the folder of `--vault`). The file uses the bundled `<schema>.bifrost.json` format, and each save writes a temporary file and renames it into place. The fingerprint is a hash of the provider, server, port and database (a quickstart database is named by its schema), never of the login or password. The pane saves a profile only once it validates, and refuses a profile that would loosen the base rules unless that profile already sets `allowWidening`. The saved profiles are bound again whenever the app connects to that database (a quickstart, a vault server or a SQLite file). A quickstart file opened again by its path (Connect SQLite, a recent connection or the command line) is still that quickstart: it keeps its bundled profiles, its saved profiles and its saved charts, dashboards, reports and queries.
 
 ## Chat assistant
 

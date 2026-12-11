@@ -32,10 +32,15 @@ describe('date-only values west of UTC', () => {
         expect(shown('2026-05-11')).toBe(expected);
     });
 
-    it('keeps the date-only epoch and year-0001 markers as unset, and a real 1969 day as data', () => {
-        expect(shown('1970-01-01')).toBe('unset');
-        expect(shown('0001-01-01')).toBe('unset');
-        expect(shown('1969-12-31')).not.toBe('unset');
-        expect(shown('1970-01-02')).not.toBe('unset');
+    // H-29: a real 0001-01-01 or 1970-01-01 read "unset", hiding stored data.
+    it('shows the epoch and year-0001 days as the dates they are', () => {
+        const day = (y: number, m: number, d: number) => {
+            const at = new Date(Date.UTC(2000, 0, 1));
+            at.setUTCFullYear(y, m - 1, d);
+            return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(at);
+        };
+        expect(shown('1970-01-01')).toBe(day(1970, 1, 1));
+        expect(shown('0001-01-01')).toBe(day(1, 1, 1));
+        expect(shown('1969-12-31')).toBe(day(1969, 12, 31));
     });
 });

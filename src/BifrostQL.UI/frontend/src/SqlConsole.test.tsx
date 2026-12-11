@@ -123,6 +123,13 @@ describe('SqlConsole errors', () => {
 });
 
 describe('summarize', () => {
+  // H-45: CREATE TABLE read "-1 row(s) affected" on SQL Server and Postgres.
+  it('says a statement with no row count completed, not -1 rows', () => {
+    expect(summarize({ columns: [], rows: [], rowsAffected: -1, truncated: false } as never)).toBe('Statement completed');
+    // Control: a counted write keeps its count, zero included.
+    expect(summarize({ columns: [], rows: [], rowsAffected: 2, truncated: false } as never)).toBe('2 row(s) affected');
+    expect(summarize({ columns: [], rows: [], rowsAffected: 0, truncated: false } as never)).toBe('0 row(s) affected');
+  });
   it('says a capped result shows only its first rows and how to narrow it', () => {
     const text = summarize({ columns: [{ name: 'id', type: 'int' }], rows: Array.from({ length: 1000 }, (_, i) => [i]), rowsAffected: -1, truncated: true } as never);
     expect(text).toMatch(/^1000 row\(s\): the first 1000 only, the result has more/);

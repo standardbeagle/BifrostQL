@@ -28,18 +28,26 @@ public static class PivotSqlGenerator
     /// <param name="tableRef">Fully qualified table reference.</param>
     /// <param name="pivotValues">Distinct values from the pivot column.</param>
     /// <param name="filter">Optional WHERE clause filter.</param>
+    /// <param name="valueDataType">
+    /// The value column's database type. An average goes through the dialect's
+    /// <see cref="ISqlDialect.Average"/>, which on SQL Server widens an integer column so its
+    /// average keeps the fraction; without the type it is a plain <c>AVG</c>.
+    /// </param>
     /// <returns>Parameterized SQL for the cross-tab query.</returns>
     public static ParameterizedSql GeneratePivot(
         ISqlDialect dialect,
         PivotQueryConfig config,
         string tableRef,
         IReadOnlyList<object?> pivotValues,
-        ParameterizedSql? filter = null)
+        ParameterizedSql? filter = null,
+        string? valueDataType = null)
     {
         if (pivotValues.Count == 0)
             return GenerateEmptyPivot(dialect, config, tableRef, filter);
 
-        var aggFunc = config.AggregateFunction.ToString().ToUpperInvariant();
+        string Aggregate(string operand) => config.AggregateFunction == PivotAggregateFunction.Avg
+            ? dialect.Average(operand, valueDataType)
+            : $"{config.AggregateFunction.ToString().ToUpperInvariant()}({operand})";
         var groupByCols = string.Join(", ", config.GroupByColumns.Select(c => dialect.EscapeIdentifier(c)));
         var pivotCol = dialect.EscapeIdentifier(config.PivotColumn);
         var valueCol = dialect.EscapeIdentifier(config.ValueColumn);
@@ -62,13 +70,13 @@ public static class PivotSqlGenerator
 
             if (value == null)
             {
-                caseWhen = $"{aggFunc}(CASE WHEN {pivotCol} IS NULL THEN {valueCol} END)";
+                caseWhen = Aggregate($"CASE WHEN {pivotCol} IS NULL THEN {valueCol} END");
             }
             else
             {
                 var paramName = $"@p{nextParamIndex++}";
                 parameters.Add(new SqlParameterInfo(paramName, value));
-                caseWhen = $"{aggFunc}(CASE WHEN {pivotCol} = {paramName} THEN {valueCol} END)";
+                caseWhen = Aggregate($"CASE WHEN {pivotCol} = {paramName} THEN {valueCol} END");
             }
 
             caseColumns.Add($"{caseWhen} AS {dialect.EscapeIdentifier(ColumnAlias(position))}");

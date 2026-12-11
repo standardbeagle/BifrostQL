@@ -113,6 +113,111 @@ public sealed class SchemaDerivedValidationTests
         result.Errors.Should().ContainSingle(e => e.Contains("StartedAt") && e.Contains("valid date/time"));
     }
 
+    /// <summary>
+    /// H-30: text that is not a GUID in a uniqueidentifier / uuid column reached the
+    /// engine and came back as "A database error occurred" with no field named.
+    /// </summary>
+    [Theory]
+    [InlineData("ExternalGuid", "not-a-guid")]
+    [InlineData("ExternalGuid", "3f2504e0-4f89-11d3-9a0c-0305e82c330")]
+    [InlineData("RowUuid", "zzzzzzzz-4f89-11d3-9a0c-0305e82c3301")]
+    [InlineData("RowUuid", "aaaaa-aaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa")]
+    public async Task Transform_RefusesTextThatIsNotAGuid(string column, string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { [column] = value });
+
+        result.Errors.Should().ContainSingle(e => e.StartsWith(column + " must be a valid GUID"));
+    }
+
+    [Theory]
+    [InlineData("ExternalGuid", "3f2504e0-4f89-11d3-9a0c-0305e82c3301")]
+    [InlineData("ExternalGuid", "{3F2504E0-4F89-11D3-9A0C-0305E82C3301}")]
+    [InlineData("RowUuid", "3f2504e04f8911d39a0c0305e82c3301")]
+    // PostgreSQL reads a hyphen after any group of four hex digits as the same uuid.
+    [InlineData("RowUuid", "aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa")]
+    [InlineData("RowUuid", "{3f2504e0-4f8911d3-9a0c0305-e82c3301}")]
+    [InlineData("ClientIp", "192.168.10.20")]
+    [InlineData("ClientIp", "10.0.0.0/8")]
+    [InlineData("ClientIp", "2001:db8::1/64")]
+    public async Task Transform_AcceptsGuidAndAddressText(string column, string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { [column] = value });
+
+        result.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("not-an-ip")]
+    [InlineData("300.1.1.1")]
+    [InlineData("10.0.0.0/33")]
+    [InlineData("1")]
+    public async Task Transform_RefusesTextThatIsNotAnIpAddress(string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { ["ClientIp"] = value });
+
+        result.Errors.Should().ContainSingle(e => e.StartsWith("ClientIp must be a valid IP address"));
+    }
+
+    /// <summary>
+    /// A PostgreSQL interval column takes text on the wire, like a GUID or an address: text the
+    /// engine cannot read came back as INVALID_VALUE with no field named.
+    /// </summary>
+    [Theory]
+    [InlineData("soon")]
+    [InlineData("1 fortnight")]
+    [InlineData("1 day xyz")]
+    [InlineData("10:00:00:00")]
+    [InlineData("P")]
+    [InlineData("PT")]
+    [InlineData("P1DT")]
+    [InlineData("P1Q")]
+    [InlineData("1 day\nDROP")]
+    public async Task Transform_RefusesTextThatIsNotAnInterval(string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { ["Span"] = value });
+
+        result.Errors.Should().ContainSingle(e => e == "Span " + SchemaDerivedValueValidator.IntervalMessage);
+    }
+
+    /// <summary>Every form PostgreSQL reads (verbose, time, year-month, ISO 8601 both ways) passes.</summary>
+    [Theory]
+    [InlineData("1 day")]
+    [InlineData("1day")]
+    [InlineData("3 hours 20 minutes")]
+    [InlineData("-1.5 hours")]
+    [InlineData("1 year 2 mons 3 days")]
+    [InlineData("@ 2 weeks ago")]
+    [InlineData("10:00:00")]
+    [InlineData("1 10:00:00.5")]
+    [InlineData("-00:30")]
+    [InlineData("1-2")]
+    [InlineData("5")]
+    [InlineData("2 centuries 1 millennium 3 decades")]
+    [InlineData("250 ms 10 us")]
+    [InlineData("P1Y2M3DT4H5M6S")]
+    [InlineData("PT1H")]
+    [InlineData("P1W")]
+    [InlineData("pt30m")]
+    [InlineData("P0001-02-03T04:05:06")]
+    public async Task Transform_AcceptsIntervalText(string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { ["Span"] = value });
+
+        result.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void IntervalMatcher_IsLinearTime_WithNoWallClockTimeout()
+    {
+        var field = typeof(SchemaDerivedValueValidator).GetField("IntervalText",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var regex = (System.Text.RegularExpressions.Regex)field!.GetValue(null)!;
+
+        regex.Options.Should().HaveFlag(System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+        regex.MatchTimeout.Should().Be(System.Text.RegularExpressions.Regex.InfiniteMatchTimeout,
+            "a wall-clock timeout turns host load into validation errors (invariant 1)");
+    }
+
     [Fact]
     public async Task Transform_AcceptsParseableDatetimeString()
     {
@@ -399,7 +504,11 @@ public sealed class SchemaDerivedValidationTests
                     .WithColumn("Quantity", "int", isNullable: true)
                     .WithColumn("Price", "decimal", isNullable: true, numericPrecision: 5, numericScale: 2)
                     .WithColumn("Thumb", "varbinary", isNullable: true, characterMaxLength: 4)
-                    .WithColumn("Code", "nvarchar", isNullable: true, characterMaxLength: 5);
+                    .WithColumn("Code", "nvarchar", isNullable: true, characterMaxLength: 5)
+                    .WithColumn("ExternalGuid", "uniqueidentifier", isNullable: true)
+                    .WithColumn("RowUuid", "uuid", isNullable: true)
+                    .WithColumn("ClientIp", "inet", isNullable: true)
+                    .WithColumn("Span", "interval", isNullable: true);
                 if (optOutColumn != null)
                     t.WithColumnMetadata(optOutColumn, MetadataKeys.Validation.Server, "off");
             });

@@ -19,6 +19,7 @@ import { ErdPane } from './erd/ErdPane';
 import { ChartPane } from './charts/ChartPane';
 import type { ChartDefinition, ChartDrillFilter } from './charts/chart-model';
 import { PivotPane } from './pivot/PivotPane';
+import type { PivotDefinition } from './pivot/pivot-model';
 import { DashboardPane } from './dashboards/DashboardPane';
 import './erd/erd.css';
 import { runFormsMigrationOnce } from './forms/forms-migration-boot';
@@ -51,13 +52,13 @@ import { DbaPane } from './dba/DbaPane';
 import { MetadataPane } from './metadata/MetadataPane';
 import { AssistantPane } from './assistant/AssistantPane';
 import type { DbaTableFocus } from './dba/dba-navigation';
+import { useSchemaReloaded } from './lib/schema-reload';
 import './lib/pdf-worker';
 import './connection/connection.css';
 import './app.css';
 
 type AppView = 'welcome' | 'quickstart' | 'provider-select' | 'connect' | 'editor' | 'about';
 
-/** The editor route the window was opened on: the address bar's path and query. */
 /** Reports the embedded editor's staged grid edits into the shell's unsaved-work seam. */
 function GridEditsReport({ dirty }: { dirty: boolean }) {
   useReportUnsavedWork(GRID_EDITS_LABEL, dirty);
@@ -110,7 +111,9 @@ export default function App() {
   // Editor pane toggle: GraphQL editor (default) vs raw SQL console. The SQL
   // console rides the Photino bridge, so it's only offered inside the desktop app.
   const [editorPane, setEditorPane] = useState<EditorPane>('graphql');
-  const [chartToOpen, setChartToOpen] = useState<ChartDefinition | null>(null);
+  const [chartToOpen, setChartToOpen] = useState<{ definition: ChartDefinition; title?: string } | null>(null);
+  const [pivotToOpen, setPivotToOpen] = useState<{ definition: PivotDefinition; title?: string } | null>(null);
+  const [dashboardToOpen, setDashboardToOpen] = useState<string | null>(null);
   // "Edit as query": the table the builder pane should seed a fresh design from.
   // One-shot, cleared by the pane once consumed (same replay rationale as
   // savedQueryToOpen below).
@@ -213,6 +216,13 @@ export default function App() {
   const [editorPath, setEditorPath] = useState(initialEditorPath);
   const [editorRouteToken, setEditorRouteToken] = useState(0);
 
+  // The editor reads the schema once per mount. After a schema reload (DDL in
+  // the SQL pane, the Metadata pane's reload) it would keep showing the old
+  // tables and columns, so it remounts on the route the user is on.
+  useSchemaReloaded(useCallback(() => guardEditorRemount('Discard and reload', () => {
+    setEditorRouteToken((token) => token + 1);
+  }), [guardEditorRemount]));
+
   const handleOpenTableView = useCallback((tableName: string, filters?: ChartDrillFilter[]) => guardEditorRemount('Discard and open table', () => {
     setEditorPane('graphql');
     // The `cf` query param is the grid's source of truth for column filters
@@ -312,7 +322,7 @@ export default function App() {
       const detail = (event as CustomEvent<{ table?: string; filter?: Record<string, unknown>; filterType?: string }>).detail;
       const table = detail?.table;
       if (!table) return;
-      setChartToOpen({ kind: 'bifrost.chart', version: 1, source: { kind: 'table', table, filter: detail.filter, filterType: detail.filter ? detail.filterType : undefined }, dimensions: [], measures: [{ op: 'count' }], chartType: 'bar', limit: 100 });
+      setChartToOpen({ definition: { kind: 'bifrost.chart', version: 1, source: { kind: 'table', table, filter: detail.filter, filterType: detail.filter ? detail.filterType : undefined }, dimensions: [], measures: [{ op: 'count' }], chartType: 'bar', limit: 100 } });
       setEditorPane('charts');
     };
     window.addEventListener('bifrostql:visualize', visualize);
@@ -438,11 +448,19 @@ export default function App() {
   const { transportMode, toggleTransport, transportConnected, editorFetcher } =
     useTransport(graphqlPath, binaryPath);
   // The Assistant's way out to the panes its cards came from.
-  const handleOpenChart = useCallback((definition: ChartDefinition) => {
-    setChartToOpen(definition);
+  // Each opens under the card's own title, or on the dashboard the card saved (H-48, H-50).
+  const handleOpenChart = useCallback((definition: ChartDefinition, title?: string) => {
+    setChartToOpen({ definition, title });
     setEditorPane('charts');
   }, []);
-  const handleOpenDashboards = useCallback(() => setEditorPane('dashboards'), []);
+  const handleOpenPivot = useCallback((definition: PivotDefinition, title?: string) => {
+    setPivotToOpen({ definition, title });
+    setEditorPane('pivot');
+  }, []);
+  const handleOpenDashboards = useCallback((dashboardId?: string) => {
+    setDashboardToOpen(dashboardId ?? null);
+    setEditorPane('dashboards');
+  }, []);
   const handleOpenMetadata = useCallback(() => setEditorPane('metadata'), []);
   const handleToggleTransport = useCallback(
     () => guardEditorRemount('Discard and switch transport', toggleTransport),
@@ -665,6 +683,7 @@ export default function App() {
             connectionName={connectionInfo?.name}
             onOpenTable={handleOpenTableView}
             onOpenChart={handleOpenChart}
+            onOpenPivot={handleOpenPivot}
             onOpenDashboards={handleOpenDashboards}
             onOpenMetadata={sqlBridgeAvailable ? handleOpenMetadata : undefined}
           />
@@ -693,12 +712,12 @@ export default function App() {
         return editorFetcher ? <ReportsPane fetcher={editorFetcher} /> : connectingPlaceholder;
       case 'charts':
         return editorFetcher
-          ? <ChartPane fetcher={editorFetcher} initialDefinition={chartToOpen} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
+          ? <ChartPane fetcher={editorFetcher} initialDefinition={chartToOpen?.definition ?? null} initialName={chartToOpen?.title} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
           : connectingPlaceholder;
       case 'pivot':
-        return editorFetcher ? <PivotPane fetcher={editorFetcher} onDrill={handleOpenTableView} /> : connectingPlaceholder;
+        return editorFetcher ? <PivotPane fetcher={editorFetcher} initialDefinition={pivotToOpen?.definition ?? null} initialName={pivotToOpen?.title} onInitialDefinitionConsumed={() => setPivotToOpen(null)} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'dashboards':
-        return editorFetcher ? <DashboardPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} onDrill={handleOpenTableView} /> : connectingPlaceholder;
+        return editorFetcher ? <DashboardPane fetcher={editorFetcher} openDashboardId={dashboardToOpen} onOpenDashboardConsumed={() => setDashboardToOpen(null)} onOpenTable={handleOpenDiagramTable} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'erd':
         return editorFetcher
           ? <ErdPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} initialFilter={erdFocusTable} onInitialFilterConsumed={() => setErdFocusTable(null)} />

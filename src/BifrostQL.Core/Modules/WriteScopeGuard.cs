@@ -132,6 +132,22 @@ internal static class WriteScopeGuard
                 throw Denied();
         }
 
+        /// <summary>
+        /// Whether a row holding <paramref name="data"/> would be in scope, judged before it exists
+        /// (<c>_canCreate</c>): the same terms and caller values this check holds, rendered over
+        /// <see cref="WriteScope.ProposedRow"/> by the same <see cref="WriteScope.Render"/>, in one
+        /// <c>SELECT</c> that reads the membership tables and writes nothing. A column the values
+        /// leave out is NULL and matches no term; a default or trigger the database would apply is
+        /// not seen, so such a row can still be refused, or admitted, at the write.
+        /// </summary>
+        public async ValueTask<bool> ProposedRowInScopeAsync(IReadOnlyDictionary<string, object?> data)
+        {
+            var parameters = new SqlParameterCollection();
+            var predicate = WriteScope.Render(_terms, _values, WriteScope.ProposedRow(data), _context.Dialect!, parameters);
+            var sql = $"SELECT CASE WHEN ({predicate}) THEN 1 ELSE 0 END;";
+            return IsOne(await ScalarAsync(_context, sql, parameters, keyData: null));
+        }
+
         private static BifrostExecutionError Denied()
             => new(WriteScope.DeniedMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
     }

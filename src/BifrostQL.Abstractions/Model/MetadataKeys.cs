@@ -286,15 +286,18 @@ namespace BifrostQL.Core.Model
             /// Comma-separated list of the values a column accepts. A write of any other
             /// value is refused (<c>&lt;field&gt; must be one of: a, b.</c>) unless
             /// <c>server-validation</c> is off; <c>null</c> on a nullable column is allowed.
-            /// <c>_dbSchema</c> publishes the same list as <c>enumValues</c>.
+            /// <c>_dbSchema</c> publishes the same list as <c>enumValues</c>. A native enum column
+            /// (a PostgreSQL enum type, a MySQL <c>ENUM</c>) publishes and enforces its own values
+            /// without this key; set it to offer fewer of them.
             /// </summary>
             public const string Values = "enum-values";
 
             /// <summary>
             /// Comma-separated display labels for the <c>enum-values</c> of the same rule, one per
             /// value in the same order (<c>enum-values: open, closed; enum-labels: Open, Closed</c>).
-            /// <c>_dbSchema</c> publishes them as <c>enumLabels</c>. Model load refuses labels
-            /// without <c>enum-values</c>, or a label count that differs from the value count.
+            /// On a native enum column they label its own values, in declared order. <c>_dbSchema</c>
+            /// publishes them as <c>enumLabels</c>. Model load refuses labels with no values to
+            /// label, or a label count that differs from the value count.
             /// </summary>
             public const string Labels = "enum-labels";
 
@@ -437,6 +440,50 @@ namespace BifrostQL.Core.Model
             /// invoked by the default <c>IBifrostAuthContextFactory</c> before the grant resolver.</para>
             /// </summary>
             public const string UserContextFunction = "user-context-function";
+
+            /// <summary>
+            /// Model-level ordered list of extra arguments passed to the <c>user-context-function</c>
+            /// after its two fixed ones (user id, verified email), e.g.
+            /// <c>cookie:five_account, header:X-Five-Account, claim:amr</c>. Each entry is
+            /// <c>cookie:&lt;name&gt;</c> (a request cookie), <c>header:&lt;name&gt;</c> (a request header) or
+            /// <c>claim:&lt;type&gt;</c> (a claim of the signed-in identity). Each arrives as a bound
+            /// <c>text</c> parameter: a missing value is NULL, a claim with several values (repeated,
+            /// or a JSON array) is its values joined with single spaces, a JSON object claim is its
+            /// keys joined with spaces, and a value longer than 256 characters is NULL. Cookies and
+            /// headers are read only on HTTP front doors; gRPC, MCP and the raw wire logins pass NULL.
+            /// The values are what the caller sent: the function decides what they may select, never
+            /// the client.
+            /// <para>Parsed by <c>UserContextFunctionConfig.Parse</c>. Model load refuses an unknown
+            /// source kind, the key without <c>user-context-function</c>, and (on PostgreSQL) a function
+            /// whose parameter count does not match.</para>
+            /// </summary>
+            public const string UserContextFunctionArgs = "user-context-function-args";
+
+            /// <summary>
+            /// Table- or view-level string column that holds a link's secret value. A caller with no
+            /// sign-in may read rows of the object when, and only when, the request's filter has an
+            /// <c>_eq</c> on this column with a value of at least 32 characters (other column
+            /// predicates may be ANDed); the value must match the stored one exactly. Only the
+            /// object's own columns can be selected: no joins, aggregates, writes or other objects.
+            /// No tenant filter, auto-filter or policy applies to such a read, so model load refuses
+            /// the key on an object that carries <c>tenant-filter</c> or <c>auto-filter</c> and on a
+            /// column that is not a string. A signed-in caller reads the object only through its
+            /// policy lines, and an object with none is refused to every signed-in caller.
+            /// <para>Parsed by <c>LinkRead.ColumnFor</c> (model load and every read); enforced in
+            /// <c>FilterTransformersWrap.GetCombinedFilter</c>, the read funnel every surface shares.</para>
+            /// </summary>
+            public const string LinkRead = "link-read";
+
+            /// <summary>
+            /// Model-level comma-separated path prefixes (<c>/i/, /e/</c>) the login gate lets
+            /// through without sign-in for a <c>GET</c> or <c>HEAD</c>, so a hosted single-page app
+            /// can serve its shell to someone who opened a link. Each prefix starts and ends with
+            /// <c>/</c>; <c>/</c> alone, and a prefix covering the GraphQL endpoint or playground,
+            /// are refused. Responses under a prefix carry <c>Cache-Control: no-store</c> and
+            /// <c>Referrer-Policy: no-referrer</c>.
+            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate).</para>
+            /// </summary>
+            public const string LinkPaths = "link-paths";
         }
 
         /// <summary>
@@ -549,6 +596,18 @@ namespace BifrostQL.Core.Model
             /// writable columns).
             /// </summary>
             public const string WriteRequires = "write-requires";
+
+            /// <summary>
+            /// Column-level sentence a caller is told when a write is refused only because they
+            /// hold none of the column's <see cref="WriteRequires"/> grants, in place of the generic
+            /// column-write denial. The code stays <c>ACCESS_DENIED</c> and nothing is written. A
+            /// write also refused for another column without this same sentence, or for this
+            /// column's deny list or <see cref="WritableValues"/>, keeps the generic sentence. Example:
+            ///   "public.people.profile_id { write-requires: people.permissions; write-requires-message: You can't assign profiles. }"
+            /// <para>Model load refuses it on a column without <see cref="WriteRequires"/> and an
+            /// empty sentence.</para>
+            /// </summary>
+            public const string WriteRequiresMessage = "write-requires-message";
 
             /// <summary>Column-level comma-separated literal values permitted on write.</summary>
             public const string WritableValues = "writable-values";
@@ -735,12 +794,45 @@ namespace BifrostQL.Core.Model
             public const string Transitions = "transitions";
 
             /// <summary>
-            /// Comma-separated <c>from-&gt;to:column</c> rules: the caller whose audit actor
-            /// (<c>user-audit-key</c>) equals the row's <c>column</c> may not take that transition
-            /// — the "approver is not the author" rule. The transition must be declared in
-            /// <see cref="Transitions"/>; an unknown author or caller is refused.
+            /// Comma-separated <c>from-&gt;to:column</c> rules: a caller the row's <c>column</c>
+            /// names may not take that transition, the "approver is not the author" rule. The
+            /// column is either a <c>populate: created-by</c> column (the caller's audit actor,
+            /// <c>user-audit-key</c>, equals it) or a <see cref="TransitionActors"/> column recording
+            /// the transition's from state (the caller is one of the actors it lists). A transition
+            /// may be listed once per column, and every listed column must clear the caller. The
+            /// transition must be declared in <see cref="Transitions"/>; an unknown author, an
+            /// unrecorded or empty record, and an unknown caller are refused. The row's
+            /// <c>_availableTransitions</c> leaves out a transition the rule would refuse.
             /// </summary>
             public const string TransitionNotBy = "transition-not-by";
+
+            /// <summary>
+            /// Table-level sentences for <see cref="TransitionNotBy"/> refusals, entries separated
+            /// by <c>|</c>, each <c>from-&gt;to = Sentence.</c> When a caller is refused that
+            /// transition because a listed column names them, the error answers the sentence
+            /// instead of "State transition is not permitted.". Every other transition refusal, an
+            /// unknown author or caller included, keeps the generic sentence. Example:
+            /// <c>transition-not-by-messages: submitted-&gt;approved = You submitted this week, so another approver has to approve it.</c>
+            /// <para>Model load refuses an entry without <c>=</c> or a sentence, a transition with
+            /// no <see cref="TransitionNotBy"/> rule, and a transition listed twice.</para>
+            /// </summary>
+            public const string TransitionNotByMessages = "transition-not-by-messages";
+
+            /// <summary>
+            /// Table-level comma-separated <c>state:column</c> entries: BifrostQL keeps in
+            /// <c>column</c> a JSON array of the audit actors (<c>user-audit-key</c>) who moved the
+            /// row into <c>state</c>, for <see cref="TransitionNotBy"/> to name. In the write's own
+            /// transaction, an insert into the state records <c>[caller]</c> and an insert into any
+            /// other state <c>[]</c>; an update into the state adds the caller to the list; every
+            /// other write keeps it. A null record stays null (the earlier entrants are unknown),
+            /// and a move into the state by a caller with no audit actor sets it null. A client
+            /// value for the column is dropped on every write, the admin role's included.
+            /// Example: <c>transition-actors: submitted:submitted_by</c>.
+            /// <para>Model load refuses an undeclared state, a missing column, a column that is not
+            /// nullable or has a database default, a key, state or populate-stamped column, a
+            /// column listed twice, and a model without <c>user-audit-key</c>.</para>
+            /// </summary>
+            public const string TransitionActors = "transition-actors";
         }
 
         /// <summary>
@@ -1489,6 +1581,18 @@ namespace BifrostQL.Core.Model
             /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
             public const string OutboxTable = "outbox-table";
+
+            /// <summary>
+            /// Model-level notification channel (PostgreSQL <c>LISTEN</c>) that wakes the outbox
+            /// dispatcher as soon as a row commits, instead of at its next idle poll (5 s). The
+            /// database sends it: add a trigger on the outbox that runs
+            /// <c>pg_notify('&lt;channel&gt;', '')</c> after insert. A lowercase plain identifier;
+            /// model load refuses another value, and the key on a database without notifications.
+            /// A notification only ends an idle wait: a dispatcher backing off after a failure keeps
+            /// its back-off.
+            /// <para>Parsed by <c>OutboxWakeChannel.Parse</c> (model load and the dispatcher).</para>
+            /// </summary>
+            public const string OutboxWakeChannel = "outbox-wake-channel";
 
             /// <summary>
             /// Model-level shared secret that signs webhook deliveries of outbox events. Each

@@ -35,6 +35,23 @@ import {
 } from "./native-bridge";
 
 /**
+ * Why a new database server cannot be connected from this window: the desktop app saves a
+ * server (and collects its password in its own child window, so no password crosses HTTP),
+ * and a plain browser tab has no desktop app behind it. The connection form says this before
+ * anything is typed; {@link requestCredential} and {@link saveVaultEntry} throw it.
+ */
+export const DESKTOP_ONLY_SERVER_CONNECT =
+  "Connecting to a new database server needs the BifrostQL desktop app: it asks for the password in its own window, so the password never passes through this browser tab. To use a server here, add it from a terminal with `bifrostui vault add`, then choose it under Saved Servers.";
+
+/**
+ * Whether this window can save a new server connection (the desktop app's native bridge). A
+ * server already in the vault connects from any window through `/api/vault/connect`.
+ */
+export function canSaveServerConnection(): boolean {
+  return isBridgeAvailable();
+}
+
+/**
  * Non-sensitive connection metadata passed to the credential prompt. The
  * password is deliberately NOT part of this shape — it's collected by the
  * isolated child window and never crosses this module.
@@ -120,10 +137,8 @@ const CANCEL_MESSAGE_PATTERN = /cancel/i;
 export async function requestCredential(
   info: BridgeConnectionInfo
 ): Promise<CredentialPromptResult> {
-  if (!isBridgeAvailable()) {
-    throw new Error(
-      "Native bridge unavailable. Run the desktop app (bifrostui) instead of a plain browser, or add credentials via `bifrostui vault add` from the CLI."
-    );
+  if (!canSaveServerConnection()) {
+    throw new Error(DESKTOP_ONLY_SERVER_CONNECT);
   }
 
   try {
@@ -147,10 +162,8 @@ export async function requestCredential(
 export async function saveVaultEntry(
   info: BridgeConnectionInfo
 ): Promise<CredentialPromptResult> {
-  if (!isBridgeAvailable()) {
-    throw new Error(
-      "Native bridge unavailable. Run the desktop app (bifrostui) instead of a plain browser, or add credentials via `bifrostui vault add` from the CLI."
-    );
+  if (!canSaveServerConnection()) {
+    throw new Error(DESKTOP_ONLY_SERVER_CONNECT);
   }
 
   return sendBridgeRequest<CredentialPromptResult>(

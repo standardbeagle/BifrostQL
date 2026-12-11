@@ -40,6 +40,20 @@ namespace BifrostQL.UI.NativeBridge
             bridge.Register("metadata-profile-save", SaveAsync);
             bridge.Register("metadata-apply", ApplyAsync);
             bridge.Register("assistant-tools-preview", ToolsPreviewAsync);
+            bridge.Register("schema-reload", ReloadSchemaAsync);
+        }
+
+        /// <summary>
+        /// Reads the connected database's schema again (<see cref="ConnectionState.ReloadSchemaAsync"/>)
+        /// and loads it before answering, so the answer is the new model's table count, and a schema
+        /// that no longer builds fails here, in the pane that asked, rather than on the next query.
+        /// </summary>
+        private async Task<object?> ReloadSchemaAsync(JsonElement payload, CancellationToken ct)
+        {
+            _state.RequireActive();
+            await _state.ReloadSchemaAsync(_services, ct);
+            var model = await BridgeModel.ResolveAsync(_services);
+            return new { tables = model.Tables.Count() };
         }
 
         /// <summary>One problem: the 0-based rule it belongs to (null for the profile as a whole) and the runtime's message.</summary>
@@ -163,16 +177,21 @@ namespace BifrostQL.UI.NativeBridge
 
         private async Task<IReadOnlyList<Problem>> ValidateAsync(ActiveConnection active, ProfileDef profile)
         {
-            var bundled = (await ProfileActivation.LoadBundledAsync(active.ProfileSchema)).Select(b => b.Name);
-            var nameProblem = ProfileActivation.NameProblem(profile.Name, bundled);
+            var bundled = await ProfileActivation.LoadBundledAsync(active.ProfileSchema);
+            var nameProblem = ProfileActivation.NameProblem(profile.Name, bundled.Select(b => b.Name));
             if (nameProblem != null)
                 return new[] { new Problem(null, nameProblem) };
+            var user = await ProfileActivation.LoadUserAsync(_state, active);
+            var labelProblem = ProfileActivation.LabelProblem(profile, bundled.Concat(user));
+            if (labelProblem != null)
+                return new[] { new Problem(null, labelProblem) };
             return Validate(await ProfileModelsAsync(), profile);
         }
 
         /// <summary>
         /// The runtime's verdict on <paramref name="profile"/>'s rules: every rule that
-        /// <see cref="MetadataLoader"/> cannot parse, else every rule whose model
+        /// <see cref="MetadataLoader"/> cannot parse or whose selector matches no table or column
+        /// (<see cref="ProfileModelCache.UnmatchedSelectors"/>), else every rule whose model
         /// <paramref name="cache"/> refuses. A refusal no single rule causes (two rules that conflict)
         /// is reported for the profile as a whole.
         /// </summary>
@@ -190,14 +209,20 @@ namespace BifrostQL.UI.NativeBridge
                     problems.Add(new Problem(i, "A rule cannot be empty."));
                     continue;
                 }
+                IReadOnlyList<string> unmatched;
                 try
                 {
-                    _ = new MetadataLoader(new[] { rules[i] });
+                    unmatched = cache.UnmatchedSelectors(new[] { rules[i] });
                 }
                 catch (ArgumentException ex)
                 {
                     problems.Add(new Problem(i, ex.Message));
+                    continue;
                 }
+                // A rule that selects nothing is dropped by the runtime without a word, so a
+                // misspelled table in a tenant or soft-delete rule would leave its rows unscoped.
+                foreach (var selector in unmatched)
+                    problems.Add(new Problem(i, MetadataLoader.UnmatchedSelectorMessage(selector)));
             }
             if (problems.Count > 0)
                 return problems;
@@ -224,7 +249,9 @@ namespace BifrostQL.UI.NativeBridge
                 return null;
             }
             // ModelConfigValidationException and ProfileOverlayWideningException are both
-            // InvalidOperationExceptions; a rule naming a missing column throws ArgumentException.
+            // InvalidOperationExceptions; a key that names a missing column (a soft-delete or
+            // tenant column) throws ArgumentException. A selector that names a missing table or
+            // column does not throw here at all: the runtime skips it, so Validate checks it first.
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {
                 return ex.Message;

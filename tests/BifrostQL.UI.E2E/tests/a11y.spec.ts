@@ -163,9 +163,9 @@ for (const theme of ['dark', 'light'] as const) {
         await openTable(page, 'post_tags');
         await page.getByRole('button', { name: 'Go to record' }).click();
         const dialog = page.getByRole('dialog', { name: 'Go to record' });
-        await dialog.getByLabel('Post Id').fill('99999');
-        await dialog.getByLabel('Tag Id').fill('1');
-        await dialog.getByLabel('Tag Id').press('Enter');
+        await dialog.getByLabel('Post ID').fill('99999');
+        await dialog.getByLabel('Tag ID').fill('1');
+        await dialog.getByLabel('Tag ID').press('Enter');
         await expect(dialog.getByRole('alert')).toContainText('No Post Tags row has');
         await expectNoSeriousViolations(page, 'go to record dialog');
         await page.keyboard.press('Escape');

@@ -7,6 +7,8 @@ import { FlowsPanel } from './FlowsPanel';
 import { advance, EMPTY_MONITOR, type MonitorState } from './monitor-model';
 import { BlockingTile, CacheTile, IoTile, RunningTile, SessionsTile, ThroughputTile, WaitsTile } from './MonitorTiles';
 import './monitor.css';
+import { formatTimeOfDay } from '../time';
+import { useSessionActions } from './SessionActions';
 
 const LIVE_PARTS: DbaMonitorPart[] = ['throughput', 'cache', 'waits', 'sessions', 'blocking', 'io', 'running'];
 const INTERVALS_S = [1, 2, 5, 10, 30] as const;
@@ -44,6 +46,7 @@ export function MonitorView() {
   const engine = capabilities.data?.engine ?? '';
   const sqlite = engine === 'sqlite';
   const intervalId = useId();
+  const sessionActions = useSessionActions(engine);
 
   const tick = useCallback(async (signal: AbortSignal) => {
     const snapshot = await dbaMonitorSnapshot({ include: LIVE_PARTS }, { signal });
@@ -53,7 +56,7 @@ export function MonitorView() {
   const polling = usePolling(tick, { intervalMs: intervalS * 1000, enabled: !userPaused && !unfocused && !sqlite && capabilities.data !== null });
   const sampleOnce = useDbaRequest((signal) => tick(signal), [sqlite], { enabled: sqlite });
 
-  const sampledAt = state.last ? new Date(state.last.at).toLocaleTimeString() : null;
+  const sampledAt = state.last ? formatTimeOfDay(state.last.at) : null;
   const statusText = polling.error
     ? `The last sample failed (${polling.error}); retrying in ${Math.round(polling.nextDelayMs / 1000)} s.`
     : sqlite ? (sampledAt ? `Sampled at ${sampledAt}.` : 'Sampling…')
@@ -71,18 +74,20 @@ export function MonitorView() {
             <select id={intervalId} value={intervalS} onChange={(e) => setIntervalS(Number(e.target.value))}>
               {INTERVALS_S.map((s) => <option key={s} value={s}>{s} s</option>)}
             </select>
-            <button type="button" aria-pressed={userPaused} onClick={() => setUserPaused((v) => !v)}>{userPaused ? 'Resume' : 'Pause'}</button>
+            <button type="button" className="dba-dt-button" aria-pressed={userPaused} onClick={() => setUserPaused((v) => !v)}>{userPaused ? 'Resume' : 'Pause'}</button>
           </>
         )}
-        {sqlite && <button type="button" onClick={sampleOnce.reload}>Refresh</button>}
+        {sqlite && <button type="button" className="dba-dt-button" onClick={sampleOnce.reload}>Refresh</button>}
         <span role="status" className="dba-status-line">{statusText}</span>
       </div>
       {capabilities.error && <p className="dba-request-error">{capabilities.error}</p>}
+      {sessionActions.note}
+      {sessionActions.dialog}
       <div className="dba-mon-grid">
         <ThroughputTile state={state} />
         <CacheTile state={state} />
-        <SessionsTile state={state} />
-        <BlockingTile state={state} />
+        <SessionsTile state={state} sessionActions={sessionActions.api} />
+        <BlockingTile state={state} sessionActions={sessionActions.api} />
         <WaitsTile state={state} />
         <IoTile state={state} sqlite={sqlite} />
         <RunningTile state={state} />

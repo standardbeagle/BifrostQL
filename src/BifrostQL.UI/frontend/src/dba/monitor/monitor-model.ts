@@ -1,4 +1,4 @@
-import type { DbaMonitorData, DbaMonitorSnapshot, DbaRow, DbaSection } from '../types';
+import type { DbaColumnSpec, DbaMonitorData, DbaMonitorSnapshot, DbaRow, DbaSection } from '../types';
 
 /**
  * The monitor's delta and rate engine (spec 2g). The host returns raw cumulative counters
@@ -134,6 +134,10 @@ export interface WaitDelta {
   sampled: boolean;
   /** Waits per second (cumulative engines). */
   waitsPerSecond: number | null;
+  /** Tasks waiting on this type right now: a wait counts in the cumulative views only when it ends. */
+  waitingNow: number;
+  /** The longest of those waits so far, in milliseconds. */
+  waitingNowMs: number | null;
 }
 
 /** The top waits by delta wait time (spec: top 10); before the second sample, by cumulative time. */
@@ -151,14 +155,18 @@ export function topWaits(state: MonitorState, limit = 10): WaitDelta[] {
       sampled: sampled !== undefined,
       waitsPerSecond: rates[key]?.waitsTotal ?? null,
       cumulative: numeric(row.values.waitTimeMsTotal) ?? 0,
+      waitingNow: numeric(row.values.waitingNow) ?? 0,
+      waitingNowMs: numeric(row.values.waitingNowMs) ?? null,
     };
   });
   const haveRates = Object.values(rates).some((perColumn) => perColumn.waitTimeMsTotal !== undefined);
   return rows
-    .sort((a, b) => (haveRates || a.sampled ? b.value - a.value : b.cumulative - a.cumulative) || a.waitType.localeCompare(b.waitType))
-    .filter((row) => !haveRates || row.sampled || row.value > 0)
+    .sort((a, b) => b.waitingNow - a.waitingNow
+      || (haveRates || a.sampled ? b.value - a.value : b.cumulative - a.cumulative)
+      || a.waitType.localeCompare(b.waitType))
+    .filter((row) => !haveRates || row.sampled || row.value > 0 || row.waitingNow > 0)
     .slice(0, limit)
-    .map(({ waitType, value, sampled, waitsPerSecond }) => ({ waitType, value, sampled, waitsPerSecond }));
+    .map(({ waitType, value, sampled, waitsPerSecond, waitingNow, waitingNowMs }) => ({ waitType, value, sampled, waitsPerSecond, waitingNow, waitingNowMs }));
 }
 
 export interface FileIo {
@@ -173,6 +181,19 @@ export interface FileIo {
 }
 
 /** I/O by file: bytes per second and average stall per operation over the last interval, busiest first. */
+/** The row values that name an I/O row, in the order its label joins them. */
+const IO_LABEL_KEYS = ['database', 'file', 'path', 'backendType', 'object', 'context'] as const;
+
+/**
+ * The header over the I/O rows' names, from the columns the engine sent: "File" on SQL Server
+ * and MySQL, "Backend · Object · Context" for Postgres pg_stat_io and "Schema · Table" for its
+ * per-table fallback. It said "File" over pg_stat_io's backend types.
+ */
+export function ioLabelHeader(columns: readonly DbaColumnSpec[]): string {
+  const labels = IO_LABEL_KEYS.map((k) => columns.find((c) => c.key === k)?.label).filter((l): l is string => !!l);
+  return labels.length ? labels.join(' · ') : 'File';
+}
+
 export function fileIo(state: MonitorState): FileIo[] {
   const section = state.last ? data(state.last.snapshot.sections.io) : null;
   if (!section) return [];
@@ -184,7 +205,7 @@ export function fileIo(state: MonitorState): FileIo[] {
       const key = rowKey(row) ?? '';
       const r = rates[key] ?? {};
       const v = row.values;
-      const label = [v.database, v.file ?? v.path, v.backendType, v.object, v.context]
+      const label = IO_LABEL_KEYS.map((k) => v[k])
         .filter((part) => typeof part === 'string' && part.length > 0).join(' · ') || key;
       return {
         key,

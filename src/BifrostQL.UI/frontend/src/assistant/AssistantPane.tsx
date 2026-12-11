@@ -2,10 +2,13 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { GraphQLFetcher, SavedObjectsClient } from "@standardbeagle/edit-db";
 import type { ChatClient, ChatView } from "@bifrostql/react/chat";
 import { fetchHealth, type Health } from "../lib/health";
+import { canReloadSchema, reloadSchema, useSchemaReloaded } from "../lib/schema-reload";
+import { bridgeErrorText } from "../lib/native-bridge";
 import { PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from "../lib/pane-schema";
 import { usePaneReturn } from "../PaneDeck";
 import { dashboardStore } from "../dashboards/dashboard-store";
 import type { ChartDefinitionV2, ChartDrillFilter } from "../charts/chart-model";
+import type { PivotDefinition } from "../pivot/pivot-model";
 import { CheckIcon, KeyIcon, SendIcon, SparklesIcon, StopIcon, TableIcon, WarningIcon } from "../lib/icons";
 import { assistantChatClient, profileFetcher } from "./assistant-fetcher";
 import { useAssistantChat, viewsById, type Turn, type TurnItem, type TurnNotice } from "./use-assistant-chat";
@@ -26,8 +29,12 @@ export interface AssistantPaneProps {
   /** For tests: the chat client (default: same-origin `/_chat` with the profile header). */
   client?: ChatClient;
   onOpenTable?: (table: string, filters?: ChartDrillFilter[]) => void;
-  onOpenChart?: (definition: ChartDefinitionV2) => void;
-  onOpenDashboards?: () => void;
+  /** Opens a chart card's spec in the Charts pane, under the card's title. */
+  onOpenChart?: (definition: ChartDefinitionV2, title?: string) => void;
+  /** Opens a pivot card's spec in the Pivot pane, under the card's title. */
+  onOpenPivot?: (definition: PivotDefinition, title?: string) => void;
+  /** Opens the Dashboards pane on the dashboard a card was saved or pinned to. */
+  onOpenDashboards?: (dashboardId?: string) => void;
   onOpenMetadata?: () => void;
 }
 
@@ -49,11 +56,28 @@ function useChatReadiness(serverProfile: string | null | undefined) {
   }, [serverProfile, token]);
   // Kept mounted across pane switches: a key or tables added meanwhile show on return.
   usePaneReturn(recheck);
-  return { readiness, recheck };
+  // A reload from another pane (the SQL pane after a CREATE TABLE) may have brought the chat tables.
+  useSchemaReloaded(recheck);
+  // "Check again" on missing chat tables: tables made since the connect (in the SQL pane) are not
+  // in the schema the server holds, so a recheck alone would answer "no tables" forever. Read the
+  // schema again first when this window can (the desktop bridge); the reload's event rechecks.
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const reloadAndRecheck = useCallback(async () => {
+    setReloadError(null);
+    if (!canReloadSchema()) { recheck(); return; }
+    setReadiness({ state: "checking" });
+    try {
+      await reloadSchema();
+    } catch (reason) {
+      setReloadError(bridgeErrorText(reason));
+      recheck();
+    }
+  }, [recheck]);
+  return { readiness, recheck, reloadAndRecheck, reloadError };
 }
 
-export function AssistantPane({ fetcher, serverProfile, profileLabel, connectionName, store = dashboardStore, client: givenClient, onOpenTable, onOpenChart, onOpenDashboards, onOpenMetadata }: AssistantPaneProps) {
-  const { readiness, recheck } = useChatReadiness(serverProfile);
+export function AssistantPane({ fetcher, serverProfile, profileLabel, connectionName, store = dashboardStore, client: givenClient, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards, onOpenMetadata }: AssistantPaneProps) {
+  const { readiness, recheck, reloadAndRecheck, reloadError } = useChatReadiness(serverProfile);
   const database = (readiness.state === "ready" ? readiness.health.database : null) ?? connectionName ?? "this database";
   return <section className="assistant-pane" aria-labelledby="assistant-pane-title">
     <header className="assistant-pane__header">
@@ -78,16 +102,18 @@ export function AssistantPane({ fetcher, serverProfile, profileLabel, connection
           <li>at least one table exposed with <code>chat-connector: explore</code>: the only tables the assistant can read.</li>
         </ul>
         <p>Add them to a profile in the Metadata pane, or choose a profile that has them in the Profile picker.</p>
+        {reloadError && <p role="alert">The schema could not be reloaded: {reloadError}</p>}
         <div className="assistant-notready__actions">
           {onOpenMetadata && <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={onOpenMetadata}>Open Metadata</button>}
-          <button type="button" className="bifrost-btn" onClick={recheck}>Check again</button>
+          <button type="button" className="bifrost-btn" onClick={() => void reloadAndRecheck()}
+            title="Reads the database's tables again, then checks the assistant.">Check again</button>
         </div>
       </NotReady>
       : readiness.state === "unreachable" ? <NotReady icon={<WarningIcon size={22} />} title="The assistant could not be checked" alert>
         <p role="alert">The server did not answer: {readiness.error}</p>
         <button type="button" className="bifrost-btn" onClick={recheck}>Try again</button>
       </NotReady>
-      : fetcher ? <Conversation key={serverProfile ?? ""} fetcher={fetcher} serverProfile={serverProfile} profileLabel={profileLabel} database={database} store={store} givenClient={givenClient} onUnavailable={recheck} onOpenTable={onOpenTable} onOpenChart={onOpenChart} onOpenDashboards={onOpenDashboards} />
+      : fetcher ? <Conversation key={serverProfile ?? ""} fetcher={fetcher} serverProfile={serverProfile} profileLabel={profileLabel} database={database} store={store} givenClient={givenClient} onUnavailable={recheck} onOpenTable={onOpenTable} onOpenChart={onOpenChart} onOpenPivot={onOpenPivot} onOpenDashboards={onOpenDashboards} />
       : <p className="assistant-pane__checking" role="status">Connecting…</p>}
   </section>;
 }
@@ -107,7 +133,7 @@ const SUGGESTIONS = [
   "Build me a dashboard of the key numbers.",
 ];
 
-function Conversation({ fetcher: panesFetcher, serverProfile, profileLabel, database, store, givenClient, onUnavailable, onOpenTable, onOpenChart, onOpenDashboards }: { fetcher: GraphQLFetcher; serverProfile?: string | null; profileLabel: string; database: string; store: SavedObjectsClient; givenClient?: ChatClient; onUnavailable: () => void; onOpenTable?: AssistantPaneProps["onOpenTable"]; onOpenChart?: AssistantPaneProps["onOpenChart"]; onOpenDashboards?: () => void }) {
+function Conversation({ fetcher: panesFetcher, serverProfile, profileLabel, database, store, givenClient, onUnavailable, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards }: { fetcher: GraphQLFetcher; serverProfile?: string | null; profileLabel: string; database: string; store: SavedObjectsClient; givenClient?: ChatClient; onUnavailable: () => void; onOpenTable?: AssistantPaneProps["onOpenTable"]; onOpenChart?: AssistantPaneProps["onOpenChart"]; onOpenPivot?: AssistantPaneProps["onOpenPivot"]; onOpenDashboards?: AssistantPaneProps["onOpenDashboards"] }) {
   const client = useMemo(() => givenClient ?? assistantChatClient(serverProfile), [givenClient, serverProfile]);
   const fetcher = useMemo(() => profileFetcher(panesFetcher, serverProfile), [panesFetcher, serverProfile]);
   const { turns, streaming, send, cancel, decide, reset } = useAssistantChat(client, onUnavailable);
@@ -122,7 +148,7 @@ function Conversation({ fetcher: panesFetcher, serverProfile, profileLabel, data
       .catch(() => { if (live) setTables([]); });
     return () => { live = false; };
   }, [fetcher]);
-  const cards = useMemo<AssistantCardContext>(() => ({ fetcher, tables, database, profileLabel, cacheScope: `assistant:${serverProfile ?? ""}`, store, onOpenTable, onOpenChart, onOpenDashboards }), [fetcher, tables, database, profileLabel, serverProfile, store, onOpenTable, onOpenChart, onOpenDashboards]);
+  const cards = useMemo<AssistantCardContext>(() => ({ fetcher, tables, database, profileLabel, cacheScope: `assistant:${serverProfile ?? ""}`, store, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards }), [fetcher, tables, database, profileLabel, serverProfile, store, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards]);
   const views = useMemo(() => viewsById(turns), [turns]);
 
   const [draft, setDraft] = useState("");

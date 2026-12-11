@@ -1,3 +1,4 @@
+import { formatBytes } from '../bytes';
 /**
  * Pure shaping of the `dba-index-health` answer for the Index health view: one row per
  * index (or partition) joining the physical and usage sections, the filters, the heatmap of
@@ -6,6 +7,7 @@
  */
 import type { DbaColumnSpec, DbaIndexHealthResponse, DbaNodeRef, DbaRow, DbaUnit, DbaValue } from '../types';
 import type { HeatmapAxis, HeatmapCell } from '../viz/heatmap-model';
+import { formatTimestamp } from '../time';
 
 /** One displayed row: the ref to act on and the joined values. */
 export interface IndexHealthRow {
@@ -91,7 +93,7 @@ export function isUnused(row: IndexHealthRow): boolean {
 }
 
 export function overlaps(row: IndexHealthRow): boolean {
-  return list(row.values[KEY.badges]).some((b) => b === 'duplicate' || b === 'redundant' || b === 'overlapping');
+  return list(row.values[KEY.badges]).some((b) => b === 'duplicate' || b === 'duplicate (keep)' || b === 'redundant' || b === 'overlapping');
 }
 
 export function needsAttention(row: IndexHealthRow): boolean {
@@ -125,16 +127,6 @@ export function visibleColumns(columns: DbaColumnSpec[], rows: IndexHealthRow[])
   return columns.filter((c) => c.key === KEY.index || rows.some((r) => r.values[c.key] !== null && r.values[c.key] !== undefined));
 }
 
-export function formatBytesShort(bytes: number): string {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unit = 0;
-  while (Math.abs(value) >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
-}
 
 /** A value as the column's unit says, "≈"-prefixed when the column is an estimate. */
 export function formatValue(value: DbaValue | undefined, unit: DbaUnit, estimated: boolean | null = null): string {
@@ -143,21 +135,34 @@ export function formatValue(value: DbaValue | undefined, unit: DbaUnit, estimate
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (typeof value === 'number') {
     switch (unit) {
-      case 'bytes': return approx + formatBytesShort(value);
+      case 'bytes': return approx + formatBytes(value);
       case 'pct': return `${approx}${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} %`;
       case 'ms': return `${approx}${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ms`;
       case 'µs': return `${approx}${value.toLocaleString(undefined, { maximumFractionDigits: 0 })} µs`;
       default: return approx + value.toLocaleString(undefined, { maximumFractionDigits: 2 });
     }
   }
-  if (unit === 'time') {
-    const at = new Date(value);
-    return Number.isNaN(at.getTime()) ? value : at.toLocaleString();
-  }
+  if (unit === 'time') return formatTimestamp(value);
   return value;
 }
 
 /** Totals for the summary tiles. */
+/**
+ * A log axis over values stored as `value + 1` (so zero plots): ticks at the round values
+ * 0, 1, base, base², … (shifted by one) up to the first one above the largest point, which is
+ * also the domain's top. Recharts' `[1, 'auto']` ended the axis at the largest point, which cut
+ * its bubble in half, and put ticks at powers of ten that read "9.8 KB" (H-16).
+ */
+export function logAxis(maxShifted: number, base: number): { domain: [number, number]; ticks: number[] } {
+  const ticks = [1, 2];
+  let round = 1;
+  while (round + 1 <= maxShifted) {
+    round *= base;
+    ticks.push(round + 1);
+  }
+  return { domain: [1, ticks[ticks.length - 1]], ticks };
+}
+
 export function summarize(rows: IndexHealthRow[], overlapGroups: number) {
   const indexes = new Set(rows.map((r) => text(r.values[KEY.indexKey]))).size;
   return {

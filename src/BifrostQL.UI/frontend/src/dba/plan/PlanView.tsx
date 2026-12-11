@@ -241,10 +241,16 @@ export function PlanView({ result }: { result: DbaPlanResult }) {
         </div>
         <aside className="dba-plan__side" aria-label="Selected operator">
           {selected ? <PlanNodeDetail node={selected} hasCostModel={plan.hasCostModel} /> : <p>Select an operator to see its details.</p>}
-          {touched.length > 0 && (
+          {touched.writes.length > 0 && (
+            <>
+              <h5>Tables and indexes it writes</h5>
+              <ul className="dba-plan__touched" aria-label="Tables and indexes it writes">{touched.writes.map((t) => <li key={t}>{t}</li>)}</ul>
+            </>
+          )}
+          {touched.reads.length > 0 && (
             <>
               <h5>Tables and indexes it reads</h5>
-              <ul className="dba-plan__touched">{touched.map((t) => <li key={t}>{t}</li>)}</ul>
+              <ul className="dba-plan__touched" aria-label="Tables and indexes it reads">{touched.reads.map((t) => <li key={t}>{t}</li>)}</ul>
             </>
           )}
         </aside>

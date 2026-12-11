@@ -61,9 +61,9 @@ public sealed class ConstraintMessagesScopeTests
         AssertWorded(await host.PostAsync("mutation { owners_a(delete: { id: 1 }) }"),
             OwnerSentence, BifrostExecutionError.ForeignKeyViolationCode, "owner_fk");
         AssertDefaultLink(await host.PostAsync("mutation { pets_b(insert: { id: 2, owner_id: 99 }) }"), "owner_fk",
-            "Owner Id must match an existing Owners B record.");
+            "Owner ID must match an existing Owners B record.");
         AssertDefaultLink(await host.PostAsync("mutation { owners_b(delete: { id: 1 }) }"), "owner_fk",
-            "This Owners B record is still referenced by Pets B (Owner Id). Delete or reassign those Pets B first.");
+            "This Owners B record is still referenced by Pets B (Owner ID). Delete or reassign those Pets B first.");
     }
 
     // ---- SQL Server: names are unique per schema, so the repeats live in two schemas ----------
@@ -113,9 +113,9 @@ public sealed class ConstraintMessagesScopeTests
         AssertWorded(await host.PostAsync("mutation { owners_a(delete: { id: 1 }) }"),
             OwnerSentence, BifrostExecutionError.ForeignKeyViolationCode, "fk_owner");
         AssertDefaultLink(await host.PostAsync("mutation { pets_b(insert: { id: 2, owner_id: 99 }) }"), "fk_owner",
-            "Owner Id must match an existing Owners B record.");
+            "Owner ID must match an existing Owners B record.");
         AssertDefaultLink(await host.PostAsync("mutation { owners_b(delete: { id: 1 }) }"), "fk_owner",
-            "This Owners B record is still referenced by Pets B (Owner Id). Delete or reassign those Pets B first.");
+            "This Owners B record is still referenced by Pets B (Owner ID). Delete or reassign those Pets B first.");
     }
 
     private static void AssertWorded(JsonDocument reply, string sentence, string code, string constraint, params string[] columns)

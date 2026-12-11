@@ -44,6 +44,34 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
         s.KeyColumns.Select(k => k.Column).Should().Contain("created_at");
         s.KeyColumns.Concat(s.IncludeColumns.Select(c => new DbaIndexKeyColumn(c, false))).Select(k => k.Column).Should().Contain("total");
         s.Level.Should().Be(1);
+        // H-22: the start time is written as every other timestamp of the pane, not raw ISO.
+        section.Data.Notes.Should().Contain(n => System.Text.RegularExpressions.Regex.IsMatch(n,
+            @"since the server started \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\);"));
+    }
+
+    [SkippableFact]
+    public async Task Level_3_counts_a_statement_once_when_the_missing_index_dmv_records_the_same_seek()
+    {
+        // H-01: the statement's own read and SQL Server's missing-index entry for that read stood
+        // side by side, so one statement's executions were counted twice and the covering set
+        // carried a second "mi:" family for it.
+        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-advisor-fold");
+        const string query = "SELECT c.region, SUM(o.total) FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.created_at >= '2025-12-30' AND o.created_at < '2025-12-31' GROUP BY c.region";
+        for (var i = 0; i < 10; i++)
+            await db.ScalarAsync(query);
+        var plain = await db.SessionAsync();
+        // The control: level 1 alone lists the DMV's entry for orders under its own "mi:" family.
+        var engineOnly = (await plain.Provider.AdvisorSource.SuggestAsync(plain, new DbaIndexSuggestionsRequest(1, null, null, false, null), CancellationToken.None)).Data!;
+        engineOnly.Suggestions.SelectMany(s => s.Benefit.Queries).Should().Contain(q => q.StartsWith("mi:", StringComparison.Ordinal) && q.EndsWith("@orders", StringComparison.Ordinal));
+        var session = WithWorkload(plain, new FixtureWorkload([new DbaWorkloadStatement("orders-region-day", query, 10, 10_000, 5_000, null)]));
+
+        var result = (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(3, null, null, true, null), CancellationToken.None)).Data!;
+
+        var queries = result.Suggestions.SelectMany(s => s.Benefit.Queries).ToList();
+        queries.Should().Contain("orders-region-day");
+        queries.Should().NotContain(q => q.StartsWith("mi:", StringComparison.Ordinal) && q.EndsWith("@orders", StringComparison.Ordinal),
+            "the DMV entry is that statement's own need, folded into it");
     }
 
     [SkippableTheory]
@@ -334,62 +362,5 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
 
         public Task<DbaSection<IReadOnlyList<DbaWorkloadStatement>>> GetWorkloadAsync(DbaSession session, string? recordingId, bool topQueries, CancellationToken ct) =>
             Task.FromResult(DbaSection<IReadOnlyList<DbaWorkloadStatement>>.Ok(statements));
-    }
-
-    /// <summary>
-    /// A login that may read the fixture and nothing more: SQLite opened read-only, a SQL Server
-    /// user without login (EXECUTE AS USER on every connection), a Postgres role (SET ROLE), and a
-    /// MySQL account granted SELECT only. Server-wide principals are dropped on dispose.
-    /// </summary>
-    private sealed class ReadOnlyLogin : IAsyncDisposable
-    {
-        private readonly Func<Task> _drop;
-
-        private ReadOnlyLogin(DbaSession session, Func<Task> drop)
-        {
-            Session = session;
-            _drop = drop;
-        }
-
-        public DbaSession Session { get; }
-
-        public static async Task<ReadOnlyLogin> CreateAsync(DbaTestDb db, object key)
-        {
-            var name = "dba_ro_" + Guid.NewGuid().ToString("N")[..12];
-            var factory = new DbaSessionFactory(new DbaRecorderRegistry());
-            switch (db.Engine)
-            {
-                case BifrostDbProvider.SqlServer:
-                    await db.ExecuteAsync($"CREATE USER {name} WITHOUT LOGIN; GRANT SELECT TO {name}; GRANT SHOWPLAN TO {name};");
-                    factory.AfterOpen = (conn, ct) => Run(conn, $"EXECUTE AS USER = '{name}'", ct);
-                    // An impersonating connection cannot be reset for reuse: keep it out of the pool.
-                    var unpooled = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(db.ConnectionString) { Pooling = false }.ConnectionString;
-                    return new ReadOnlyLogin(await factory.CreateAsync(key, unpooled, db.Engine, 60, false, CancellationToken.None), () => Task.CompletedTask);
-                case BifrostDbProvider.PostgreSql:
-                    await db.ExecuteAsync($"CREATE ROLE {name} NOLOGIN; GRANT USAGE ON SCHEMA public TO {name}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO {name}; GRANT {name} TO current_user");
-                    factory.AfterOpen = (conn, ct) => Run(conn, $"SET ROLE {name}", ct);
-                    return new ReadOnlyLogin(await factory.CreateAsync(key, db.ConnectionString, db.Engine, 60, false, CancellationToken.None),
-                        () => db.ExecuteAsync($"DROP OWNED BY {name}; DROP ROLE {name}"));
-                case BifrostDbProvider.MySql:
-                    var password = Guid.NewGuid().ToString("N");
-                    var builder = new MySqlConnectionStringBuilder(db.ConnectionString);
-                    await db.ExecuteAsync($"CREATE USER '{name}'@'%' IDENTIFIED BY '{password}'; GRANT SELECT ON `{builder.Database}`.* TO '{name}'@'%'");
-                    var cs = new MySqlConnectionStringBuilder(db.ConnectionString) { UserID = name, Password = password }.ConnectionString;
-                    return new ReadOnlyLogin(await factory.CreateAsync(key, cs, db.Engine, 60, false, CancellationToken.None),
-                        () => db.ExecuteAsync($"DROP USER '{name}'@'%'"));
-                default:
-                    var ro = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(db.ConnectionString) { Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly }.ConnectionString;
-                    return new ReadOnlyLogin(await factory.CreateAsync(key, ro, db.Engine, 60, false, CancellationToken.None), () => Task.CompletedTask);
-            }
-        }
-
-        private static async Task Run(DbConnection conn, string sql, CancellationToken ct)
-        {
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
-            await cmd.ExecuteNonQueryAsync(ct);
-        }
-
-        public async ValueTask DisposeAsync() => await _drop();
     }
 }

@@ -142,6 +142,57 @@ public sealed class DataToolsIntegrationTests
     }
 
     [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer, "xml")]
+    [InlineData(BifrostDbProvider.PostgreSql, "json")]
+    public async Task Duplicates_on_a_type_the_engine_cannot_group_says_so_in_words(BifrostDbProvider engine, string type)
+    {
+        // H-07: SQL Server answered "The XML data type cannot be compared or sorted…" raw.
+        await using var db = await SeededAsync(engine, "dt-dupes-xml");
+        await db.ExecuteAsync($"CREATE TABLE docs (id int NOT NULL PRIMARY KEY, doc {type} NULL, title varchar(20) NULL)");
+        await db.ExecuteAsync("INSERT INTO docs (id, doc, title) VALUES (1, NULL, 'a'), (2, NULL, 'a')");
+        var model = await DataToolsSeed.ModelAsync(db);
+        var session = await db.SessionAsync();
+        var table = DataToolsBridgeHandlers.ResolveTable(model, DataToolsSeed.Schema(db), "docs", "test");
+
+        var refused = await session.Provider.Finders.FindDuplicatesAsync(session, table, DataToolsBridgeHandlers.ResolveColumns(table, ["doc"], "test"),
+            new DbaFindDuplicatesRequest(DataToolsSeed.Schema(db), "docs", ["doc"], true, 50), CancellationToken.None);
+
+        refused.Data.Should().BeNull();
+        refused.Unavailable!.Code.Should().Be(DbaReasonCode.NotApplicable);
+        refused.Unavailable.Sentence.Should().StartWith("The database cannot compare or group doc (");
+
+        // Control: a groupable column on the same table still finds its duplicate.
+        var titles = await session.Provider.Finders.FindDuplicatesAsync(session, table, DataToolsBridgeHandlers.ResolveColumns(table, ["title"], "test"),
+            new DbaFindDuplicatesRequest(DataToolsSeed.Schema(db), "docs", ["title"], false, 50), CancellationToken.None);
+        titles.Data!.TotalGroups.Should().Be(1);
+    }
+
+    [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer, "float")]
+    [InlineData(BifrostDbProvider.PostgreSql, "double precision")]
+    [InlineData(BifrostDbProvider.MySql, "double")]
+    public async Task Profile_of_values_near_the_float_range_keeps_the_range_and_drops_only_the_mean(BifrostDbProvider engine, string type)
+    {
+        // H-20: AVG(x * x) over 1e300 overflows; the column got "cannot be compared or grouped".
+        await using var db = await SeededAsync(engine, "dt-profile-huge");
+        await db.ExecuteAsync($"CREATE TABLE huge (id int NOT NULL PRIMARY KEY, v {type} NULL)");
+        await db.ExecuteAsync("INSERT INTO huge (id, v) VALUES (1, 1e300), (2, 2e300), (3, -1e300), (4, 5)");
+        var model = await DataToolsSeed.ModelAsync(db);
+        var session = await db.SessionAsync();
+        var table = DataToolsBridgeHandlers.ResolveTable(model, DataToolsSeed.Schema(db), "huge", "test");
+
+        var profile = await session.Provider.Finders.ProfileAsync(session, table, table.Columns.ToList(),
+            new DbaProfileColumnsRequest(DataToolsSeed.Schema(db), "huge", null, "full", 40), CancellationToken.None);
+
+        var v = profile.Data!.Columns.Single(c => c.Column == "v");
+        v.Note.Should().BeNull();
+        Convert.ToDouble(v.Max, System.Globalization.CultureInfo.InvariantCulture).Should().Be(2e300);
+        Convert.ToDouble(v.Min, System.Globalization.CultureInfo.InvariantCulture).Should().Be(-1e300);
+        v.Distinct.Should().Be(4);
+        v.Stddev.Should().BeNull();
+    }
+
+    [SkippableTheory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Profile_gives_exact_null_counts_and_per_family_statistics(BifrostDbProvider engine)
     {

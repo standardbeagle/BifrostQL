@@ -254,6 +254,23 @@ public sealed class DataToolsUnitTests
     ], DataToolsSeed.Rules);
 
     [Fact]
+    public async Task A_column_whose_api_name_differs_only_in_case_is_not_renamed()
+    {
+        // H-18: "Renamed in API" sat on every PascalCase column.
+        var model = await SqliteModelAsync(["CREATE TABLE \"Orders\" (\"OrderId\" INTEGER PRIMARY KEY, \"CustomerId\" INTEGER, \"sale-price\" REAL)"], []);
+        var orders = model.GetTableFromDbName("main", "Orders");
+
+        var customer = DiffReasoner.ColumnReason(orders, orders.Columns.Single(c => c.DbName == "CustomerId"));
+        customer.Api!.GraphQlName.Should().NotBe("CustomerId", "the fixture needs an API name that differs from the column");
+        customer.Api.GraphQlName.Should().BeEquivalentTo("CustomerId", "and differs only in case");
+        customer.Reason.Should().BeNull();
+
+        // Control: a real rename (a character GraphQL cannot carry) still says so.
+        var price = DiffReasoner.ColumnReason(orders, orders.Columns.Single(c => c.DbName == "sale-price"));
+        price.Reason.Should().Be("renamed");
+    }
+
+    [Fact]
     public async Task Diff_reasons_name_the_rule_that_hides_a_row_or_a_column()
     {
         var model = await DiffModelAsync();

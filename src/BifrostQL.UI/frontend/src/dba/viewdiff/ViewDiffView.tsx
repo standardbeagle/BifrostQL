@@ -2,10 +2,11 @@ import { useEffect, useId, useState } from 'react';
 import { dbaViewDiff } from '../dba-bridge';
 import { useDbaNavigation, type DbaTableFocus } from '../dba-navigation';
 import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
+import { DbaValueText, dbaValueString } from '../datatools/DbaValueText';
 import { TablePicker, useBuilderSchema, type PickedTable } from '../datatools/TablePicker';
 import { DEFAULT_PROFILES, fetchProfiles } from '../../profiles/api-profiles';
 import type { ApiProfile } from '../../profiles/types';
-import type { DbaValue, DbaViewDiff, DbaViewDiffRow } from '../types';
+import type { DbaViewDiff, DbaViewDiffRow } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
 
 export type ViewDiffMode = 'raw' | 'api' | 'diff';
@@ -30,8 +31,6 @@ export function rowsFor(diff: DbaViewDiff, mode: ViewDiffMode): DbaViewDiffRow[]
   if (mode === 'api') return diff.rows.filter((r) => r.inApi);
   return diff.rows.filter((r) => !r.inApi || r.diffCells.length > 0);
 }
-
-const cellText = (v: DbaValue | undefined) => (v === null || v === undefined ? 'NULL' : String(v));
 
 /**
  * One table as the database holds it beside the API's view of it (spec G2). Raw shows every
@@ -170,9 +169,9 @@ export function ViewDiffView({ focus }: { focus?: DbaTableFocus | null }) {
                       return (
                         <td key={c.name}
                           className={[c.reason === 'hidden' ? 'dba-dt-striped' : '', changed ? 'dba-dt-changed' : ''].join(' ').trim() || undefined}
-                          title={changed ? `API: ${cellText(row.api?.[c.name])}` : undefined}>
-                          {cellText(value)}
-                          {changed && mode !== 'api' && <span className="dba-dt-sr"> (API shows {cellText(row.api?.[c.name])})</span>}
+                          title={changed ? `API: ${dbaValueString(row.api?.[c.name])}` : undefined}>
+                          <DbaValueText value={value} />
+                          {changed && mode !== 'api' && <span className="dba-dt-sr"> (API shows {dbaValueString(row.api?.[c.name])})</span>}
                         </td>
                       );
                     })}

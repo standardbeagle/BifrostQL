@@ -102,8 +102,25 @@ namespace BifrostQL.Core.QueryModel
                 .Which.Should().Equal(new Dictionary<string, string> {
                     { "work__shops", "SELECT [id] [id] FROM [dbo].[work shops] ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY"},
                     { "work__shops=>count", "SELECT CASE WHEN EXISTS (SELECT 1 FROM sys.partitions p WHERE p.object_id = OBJECT_ID(N'[dbo].[work shops]') AND p.index_id IN (0, 1)) THEN (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = OBJECT_ID(N'[dbo].[work shops]') AND p.index_id IN (0, 1)) ELSE (SELECT COUNT(*) FROM [dbo].[work shops]) END"},
-                    { "work__shops=>agg__agg", "SELECT [src].[srcId], Avg([next].[value]) [_agg] FROM (SELECT [next].[sid] AS [joinId], [src].[srcId] FROM (SELECT [work shops].[id] AS [joinId], [work shops].[id] AS [srcId] FROM [dbo].[work shops] ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY) [src] INNER JOIN [dbo].[sessions] [next] ON [src].[joinId] = [next].[workshopid]) [src] INNER JOIN [dbo].[entry] [next] ON [src].[joinId] = [next].[session_id] GROUP BY [src].[srcId]"}
+                    { "work__shops=>agg__agg", "SELECT [src].[srcId], AVG([next].[value]) [_agg] FROM (SELECT [next].[sid] AS [joinId], [src].[srcId] FROM (SELECT [work shops].[id] AS [joinId], [work shops].[id] AS [srcId] FROM [dbo].[work shops] ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY) [src] INNER JOIN [dbo].[sessions] [next] ON [src].[joinId] = [next].[workshopid]) [src] INNER JOIN [dbo].[entry] [next] ON [src].[joinId] = [next].[session_id] GROUP BY [src].[srcId]"}
                 });
+        }
+
+        // A nested _agg average over an int column runs through the same dialect seam as the
+        // grouped and pivot averages, so SQL Server keeps its fraction here too (6 and 7 → 6.5).
+        [Fact]
+        public async Task DoubleJoinAvgOfAnIntColumnKeepsItsFractionOnSqlServer()
+        {
+            var ctx = new SqlContext();
+            var visitor = new SqlVisitor();
+
+            var model = new DbModel { Tables = GetFakeTables(entryValueType: "int") };
+            var ast = Parser.Parse("query { work__shops { data { id _agg(value: { sessions: {entry: value } } operation: avg) } } }");
+            await visitor.VisitAsync(ast, ctx);
+            var sqls = GetSqls(ctx, model);
+            sqls.Should().ContainSingle()
+                .Which["work__shops=>agg__agg"].Should().StartWith(
+                    "SELECT [src].[srcId], AVG(CAST([next].[value] AS decimal(38, 10))) [_agg] FROM ");
         }
 
         [Fact]
@@ -120,7 +137,7 @@ namespace BifrostQL.Core.QueryModel
                 .Which.Should().Equal(new Dictionary<string, string> {
                     { "work__shops", "SELECT [id] [id] FROM [dbo].[work shops] WHERE [work shops].[id] = @p0 ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY"},
                     { "work__shops=>count", "SELECT COUNT(*) FROM [dbo].[work shops] WHERE [work shops].[id] = @p0"},
-                    { "work__shops=>agg__agg", "SELECT [src].[srcId], Avg([next].[value]) [_agg] FROM (SELECT [next].[sid] AS [joinId], [src].[srcId] FROM (SELECT [work shops].[id] AS [joinId], [work shops].[id] AS [srcId] FROM [dbo].[work shops] WHERE [work shops].[id] = @p0 ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY) [src] INNER JOIN [dbo].[sessions] [next] ON [src].[joinId] = [next].[workshopid]) [src] INNER JOIN [dbo].[entry] [next] ON [src].[joinId] = [next].[session_id] GROUP BY [src].[srcId]"}
+                    { "work__shops=>agg__agg", "SELECT [src].[srcId], AVG([next].[value]) [_agg] FROM (SELECT [next].[sid] AS [joinId], [src].[srcId] FROM (SELECT [work shops].[id] AS [joinId], [work shops].[id] AS [srcId] FROM [dbo].[work shops] WHERE [work shops].[id] = @p0 ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY) [src] INNER JOIN [dbo].[sessions] [next] ON [src].[joinId] = [next].[workshopid]) [src] INNER JOIN [dbo].[entry] [next] ON [src].[joinId] = [next].[session_id] GROUP BY [src].[srcId]"}
                 });
         }
 
@@ -533,7 +550,7 @@ namespace BifrostQL.Core.QueryModel
         }
 
 
-        public static List<DbTable> GetFakeTables()
+        public static List<DbTable> GetFakeTables(string? entryValueType = null)
         {
             var workshopColumns = new Dictionary<string, ColumnDto> {
                 { "id", new ColumnDto { TableName = "work shops", ColumnName= "id", GraphQlName= "id", IsPrimaryKey= true } },
@@ -582,7 +599,7 @@ namespace BifrostQL.Core.QueryModel
             };
             var entryColumns = new Dictionary<string, ColumnDto> {
                 { "id", new ColumnDto { TableName = "entry", ColumnName="id", GraphQlName= "id", IsPrimaryKey= true } },
-                { "value", new ColumnDto { TableName = "entry", ColumnName= "value", GraphQlName= "value", IsPrimaryKey= false } },
+                { "value", new ColumnDto { TableName = "entry", ColumnName= "value", GraphQlName= "value", IsPrimaryKey= false, DataType = entryValueType! } },
                 { "session_id", new ColumnDto { TableName = "entry", ColumnName= "session_id", GraphQlName= "session_id", IsPrimaryKey= false } },
             };
             var entries = new DbTable
@@ -657,7 +674,8 @@ namespace BifrostQL.Core.QueryModel
                 ColumnName = kv.Value.ColumnName,
                 NormalizedName = kv.Value.ColumnName,
                 GraphQlName = System.Text.RegularExpressions.Regex.Replace(kv.Value.GraphQlName ?? kv.Key, "[^A-Za-z0-9_]", "_"),
-                IsPrimaryKey = kv.Value.IsPrimaryKey
+                IsPrimaryKey = kv.Value.IsPrimaryKey,
+                DataType = kv.Value.DataType,
             });
         }
         public static IDictionary<string, ColumnDto> ToGraphQlLookup(this IDictionary<string, ColumnDto> lookup)
@@ -668,7 +686,8 @@ namespace BifrostQL.Core.QueryModel
                 ColumnName = kv.Value.ColumnName,
                 NormalizedName = kv.Value.NormalizedName,
                 GraphQlName = System.Text.RegularExpressions.Regex.Replace(kv.Value.GraphQlName ?? kv.Key, "[^A-Za-z0-9_]", "_"),
-                IsPrimaryKey = kv.Value.IsPrimaryKey
+                IsPrimaryKey = kv.Value.IsPrimaryKey,
+                DataType = kv.Value.DataType,
             });
         }
     }

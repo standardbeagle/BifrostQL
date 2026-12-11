@@ -141,7 +141,7 @@ function resolveTile(tile: DashboardTile, saved: Map<string, SavedObject>, schem
   return tile.kind === "count" ? { kind: "count", config: config as CountTileConfig } : { kind: "table", config: config as TableTileConfig };
 }
 
-export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable, onDrill }: { fetcher: GraphQLFetcher; store?: SavedObjectsClient; onOpenTable?: (table: string) => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void }) {
+export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId, onOpenDashboardConsumed, onOpenTable, onDrill }: { fetcher: GraphQLFetcher; store?: SavedObjectsClient; /** A saved dashboard to show (one the Assistant just saved or pinned to), opened once it is listed. */ openDashboardId?: string | null; onOpenDashboardConsumed?: () => void; onOpenTable?: (table: string) => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void }) {
   const [objects, setObjects] = useState<SavedObject[]>([]);
   const [active, setActive] = useState<SavedObject | null>(null);
   const [definition, setDefinition] = useState<DashboardDefinition>(blankDashboard);
@@ -172,6 +172,15 @@ export function DashboardPane({ fetcher, store = dashboardStore, onOpenTable, on
     if (!parsed) return;
     setActive(object); setDefinition(parsed); setName(object.name); setEditMode(false); setError(null); setSelections([]);
   };
+  // "Open in Dashboards" on an Assistant card landed on whatever dashboard was open (H-48).
+  // The pane reloads its list on return, so the id waits until the saved dashboard is in it.
+  useEffect(() => {
+    if (!openDashboardId) return;
+    const object = objects.find((candidate) => candidate.id === openDashboardId);
+    if (!object) return;
+    open(object);
+    onOpenDashboardConsumed?.();
+  }, [openDashboardId, objects]);
   const save = async () => {
     try {
       const dashboardName = name || "Untitled dashboard";
@@ -522,20 +531,28 @@ function CountTile({ fetcher, config: own, refreshSeconds, contextKey }: { fetch
  * A table root field is paged: `<table>(limit, offset) { total data { ... } }`.
  * Selecting the columns straight under it asked the paged type for fields it
  * does not have, so every Table tile failed with "Cannot query field 'x' on
- * type '<table>_paged'" (UI-032).
+ * type '<table>_paged'" (UI-032). `total` says how many rows match, so a
+ * tile that shows fewer says so.
  */
 export function buildTableTileQuery(table: string, columns: readonly string[], declaration = "", argument = "", links: readonly string[] = []): string {
-  return `query DashboardTable($limit: Int!, $offset: Int!${declaration}) { ${table}(limit: $limit, offset: $offset${argument}) { data { ${[...columns, ...links].join(" ")} } } }`;
+  return `query DashboardTable($limit: Int!, $offset: Int!${declaration}) { ${table}(limit: $limit, offset: $offset${argument}) { total data { ${[...columns, ...links].join(" ")} } } }`;
+}
+
+/** The note under a table tile that shows only some of its rows, or null when it shows them all. */
+export function tableTileNote(shown: number, total: number | null | undefined): string | null {
+  return typeof total === "number" && total > shown ? `Showing ${formatNumberForDisplay(shown)} of ${formatNumberForDisplay(total)} rows.` : null;
 }
 
 function TableTile({ fetcher, config: own, refreshSeconds, contextKey, onOpenTable, table }: { fetcher: GraphQLFetcher; config: TableTileConfig; refreshSeconds?: number; contextKey: string; onOpenTable?: (table: string) => void; table?: PaneTable }) {
   const config = useMemo(() => withContext(own, own.table, contextKey), [own, contextKey]);
   const columns = config.columns;
-  const request = useMemo(() => () => { if (columns.length === 0) throw new Error("Table tile has no columns to show."); assertDashboardName(config.table, "table"); columns.forEach((column) => assertDashboardName(column, "table field")); if (config.filter && !config.filterType) throw new Error("Table filter is missing its schema-derived type."); if (config.filterType) assertDashboardName(config.filterType, "filter type"); const declaration = config.filter ? `, $filter: ${config.filterType}` : ""; const argument = config.filter ? ", filter: $filter" : ""; return fetcher.query<Record<string, { data?: Record<string, unknown>[] }>>(buildTableTileQuery(config.table, columns, declaration, argument, foreignLinkFields(foreignLinkSelections(columns, table?.foreignLabels))), { limit: Math.min(Math.max(config.limit ?? 10, 1), 100), offset: 0, ...(config.filter ? { filter: config.filter } : {}) }).then((data) => data[config.table]?.data ?? []); }, [fetcher, config, columns, table]);
-  const { value, error } = useTileRequest<Record<string, unknown>[]>(request, refreshSeconds);
+  const request = useMemo(() => () => { if (columns.length === 0) throw new Error("Table tile has no columns to show."); assertDashboardName(config.table, "table"); columns.forEach((column) => assertDashboardName(column, "table field")); if (config.filter && !config.filterType) throw new Error("Table filter is missing its schema-derived type."); if (config.filterType) assertDashboardName(config.filterType, "filter type"); const declaration = config.filter ? `, $filter: ${config.filterType}` : ""; const argument = config.filter ? ", filter: $filter" : ""; return fetcher.query<Record<string, { total?: number | null; data?: Record<string, unknown>[] }>>(buildTableTileQuery(config.table, columns, declaration, argument, foreignLinkFields(foreignLinkSelections(columns, table?.foreignLabels))), { limit: Math.min(Math.max(config.limit ?? 10, 1), 100), offset: 0, ...(config.filter ? { filter: config.filter } : {}) }).then((data) => ({ rows: data[config.table]?.data ?? [], total: data[config.table]?.total ?? null })); }, [fetcher, config, columns, table]);
+  const { value, error } = useTileRequest<{ rows: Record<string, unknown>[]; total: number | null }>(request, refreshSeconds);
   if (error) return <p className="bifrost-dashboard-error" role="alert">Table failed: {error}</p>;
   if (!value) return <p>Loading table…</p>;
-  return <><table className="bifrost-dashboard-table"><thead><tr>{columns.map((column) => <th key={column}>{paneColumnLabel(table, column)}</th>)}</tr></thead><tbody>{value.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column}>{paneCellText(row, column, table?.foreignLabels)}</td>)}</tr>)}</tbody></table>{onOpenTable && <button type="button" onClick={() => onOpenTable(config.table)}>Open full grid</button>}</>;
+  // A tile showing 25 of 30 rows said nothing about the other 5.
+  const note = tableTileNote(value.rows.length, value.total);
+  return <><table className="bifrost-dashboard-table"><thead><tr>{columns.map((column) => <th key={column}>{paneColumnLabel(table, column)}</th>)}</tr></thead><tbody>{value.rows.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column}>{paneCellText(row, column, table?.foreignLabels)}</td>)}</tr>)}</tbody></table>{note && <p className="bifrost-dashboard-table__note" role="status">{note}</p>}{onOpenTable && <button type="button" onClick={() => onOpenTable(config.table)}>Open full grid</button>}</>;
 }
 
 /** A slicer tile's control, its values listed under the dashboard's other filters. */

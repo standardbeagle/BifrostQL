@@ -24,6 +24,25 @@ export async function listRecordings(client: SavedObjectsClient, signal?: AbortS
   return out.sort((a, b) => b.recording.startedAt.localeCompare(a.recording.startedAt));
 }
 
+/** The saved recording already called `name` (names compare without case or edge spaces), if any. */
+export function sameName(list: readonly SavedRecordingEntry[], name: string, except?: string): SavedRecordingEntry | undefined {
+  const wanted = name.trim().toLocaleLowerCase();
+  return list.find((e) => e.id !== except && e.name.trim().toLocaleLowerCase() === wanted);
+}
+
+/** The sentence for a name another saved recording already has. */
+export const duplicateNameText = (name: string) =>
+  `A saved recording is already called “${name.trim()}”. Choose another name, or rename or delete that one.`;
+
+/** Renames a saved recording in place (same id, its current version, so a concurrent change is refused). */
+export function renameRecording(client: SavedObjectsClient, entry: SavedRecordingEntry, name: string): Promise<SavedObject> {
+  return client.put({ id: entry.id, type: RECORDING_SAVED_OBJECT_TYPE, name: name.trim(), definition: entry.recording, version: entry.version });
+}
+
+export function deleteRecording(client: SavedObjectsClient, entry: SavedRecordingEntry): Promise<void> {
+  return client.remove(RECORDING_SAVED_OBJECT_TYPE, entry.id);
+}
+
 export function saveRecording(client: SavedObjectsClient, name: string, recording: SavedRecording, id?: string): Promise<SavedObject> {
   const newId = id ?? (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `rec-${Date.now()}`);
   return client.put({ id: newId, type: RECORDING_SAVED_OBJECT_TYPE, name, definition: recording, version: 0 });

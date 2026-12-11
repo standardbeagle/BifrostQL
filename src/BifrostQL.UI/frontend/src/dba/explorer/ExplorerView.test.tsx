@@ -83,7 +83,7 @@ describe('ExplorerView', () => {
     expect(orders.getAttribute('aria-level')).toBe('3');
     expect(orders.getAttribute('aria-expanded')).toBe('false');
     expect(within(orders).getByText('≈ 20,000')).toBeTruthy();
-    expect(within(orders).getByText('320 KB')).toBeTruthy();
+    expect(within(orders).getByText('320 KiB')).toBeTruthy();
     expect(within(orders).getByText('80 %')).toBeTruthy();
     expect(screen.getByRole('treegrid')).toBeTruthy();
     expect(tree.mock.calls.map(([r]) => r.parent?.id ?? '')).toEqual(['', 'sqlite', 'db:main']);

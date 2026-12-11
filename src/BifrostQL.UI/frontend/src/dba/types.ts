@@ -475,7 +475,11 @@ export type DbaDdlAction =
   | 'analyze'
   | 'optimize'
   | 'mysql-history-long-on'
-  | 'mysql-history-long-restore';
+  | 'mysql-history-long-restore'
+  | DbaSessionAction;
+
+/** Cancel a session's statement, or end the session (the host refuses bifrostui's own). */
+export type DbaSessionAction = 'session-cancel' | 'session-kill';
 
 export interface DbaDdlEstimate {
   sizeBytes: number | null;
@@ -513,6 +517,8 @@ export interface DbaDdlOptions {
   fillFactor?: number;
   compression?: 'none' | 'row' | 'page';
   concurrently?: boolean;
+  /** The session a session-cancel / session-kill acts on. */
+  sessionId?: number;
 }
 
 // ---- data tools (slice G) ----------------------------------------------------------------
@@ -664,6 +670,7 @@ export interface DbaColumnProfile {
   maxLength: number | null;
   blanks: number | null;
   futureCount: number | null;
+  /** Placeholder dates: on or before 1970-01-01 (0001-01-01 and 1900-01-01 sentinels count too). */
   epochZeroCount: number | null;
   topValues: DbaTopValue[];
   histogram: number[];

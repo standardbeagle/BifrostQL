@@ -10,7 +10,7 @@
  * height). tests/BifrostQL.UI.E2E/tests/layout-fit.spec.ts measures it.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { EditorHeader } from './EditorHeader';
 // Vite's ?raw import (typed by vite/client) rather than node:fs, which the
 // frontend's tsconfig has no types for.
@@ -99,7 +99,8 @@ describe('EditorHeader rows', () => {
         // Control: the pane group is the twelve-button row, and both rows share the header.
         expect(paneGroup.querySelectorAll('button')).toHaveLength(12);
         expect(header.contains(paneGroup)).toBe(true);
-        expect(header.children).toHaveLength(2);
+        // The session bar, the pane buttons, and the narrow window's pane select.
+        expect(header.children).toHaveLength(3);
     });
 
     it('stacks the two rows, and each row wraps and grows rather than holding a fixed height', () => {
@@ -118,14 +119,31 @@ describe('EditorHeader rows', () => {
         expect(cssRuleFor(paneGroup.classList[0]).get('flex-wrap')).toBe('wrap');
     });
 
-    // R2-24: at 375 px the nine pane buttons wrapped to two or three rows above
-    // the grid. Below 640 px they are one row that scrolls sideways.
-    it('keeps the pane buttons on one scrolling row in a narrow window', () => {
-        const { paneGroup } = renderHeader();
-        const narrow = cssRuleFor(paneGroup.classList[0], 'max-width: 639.98px');
-        expect(narrow.get('flex-wrap')).toBe('nowrap');
-        expect(narrow.get('overflow-x')).toBe('auto');
-        expect(cssRuleFor('bifrost-pane-button', 'max-width: 639.98px').get('flex-shrink')).toBe('0');
+    // R2-24: at 375 px the pane buttons wrapped to two or three rows above the
+    // grid. H-51: on one sideways-scrolling row instead, Assistant sat at
+    // x=818 of 375 with nothing to say it was there. Below 640 px one select
+    // names the open pane and lists them all; the button row is hidden.
+    it('switches panes with one select in a narrow window, the buttons hidden', () => {
+        const { paneGroup } = renderHeader('sql');
+        const select = screen.getByRole('combobox', { name: 'Editor pane' }) as HTMLSelectElement;
+        const wrapper = select.parentElement!;
+        expect(select.value).toBe('sql');
+        expect([...select.options].map((option) => option.textContent))
+            .toEqual([...paneGroup.querySelectorAll('button')].map((button) => button.textContent));
+        expect(cssRuleFor(wrapper.classList[0]).get('display')).toBe('none');
+        expect(cssRuleFor(wrapper.classList[0], 'max-width: 639.98px').get('display')).toBe('block');
+        expect(cssRuleFor(paneGroup.classList[0], 'max-width: 639.98px').get('display')).toBe('none');
+    });
+
+    it('opens the pane chosen in the narrow select', () => {
+        const chosen: string[] = [];
+        render(
+            <EditorHeader connectionInfo={null} apiProfiles={[]} activeProfileId="" onSelectProfile={() => {}}
+                transportMode="http" transportConnected={false} onToggleTransport={() => {}} sqlBridgeAvailable
+                editorPane="graphql" onSelectPane={(pane) => chosen.push(pane)} onShowAbout={() => {}} onDisconnect={() => {}} />,
+        );
+        fireEvent.change(screen.getByRole('combobox', { name: 'Editor pane' }), { target: { value: 'assistant' } });
+        expect(chosen).toEqual(['assistant']);
     });
 
     it('marks the active pane through the stylesheet, not an inline literal colour', () => {

@@ -55,9 +55,17 @@ namespace BifrostQL.Server.Logging
 
                 if (result.Errors?.Count > 0)
                 {
+                    // A link caller's error text may quote its link value (a validation error
+                    // echoes the literal it rejected), and the value is a bearer secret: log the
+                    // code and path only.
+                    var linkCaller = options.UserContext is IDictionary<string, object?> userContext
+                        && BifrostQL.Core.Auth.LinkRead.CallerOf(userContext) is not null;
                     foreach (var error in result.Errors)
                     {
-                        _loggingModule.HandleGraphQLError(error);
+                        if (linkCaller)
+                            _loggingModule.HandleLinkRequestError(error);
+                        else
+                            _loggingModule.HandleGraphQLError(error);
                     }
                 }
 

@@ -12,3 +12,5 @@
 .bifrost-pivot-subtotal th, .bifrost-pivot-subtotal td { background: var(--void-elevated); }
 .bifrost-pivot-subtotal th { font-weight: 600; color: var(--text-bright); }
 .bifrost-pivot-grid tfoot th, .bifrost-pivot-grid tfoot td { border-top: 2px solid var(--ui-border); color: var(--text-bright); font-weight: 700; }
+/* The value columns hold numbers, right-aligned: their headers sit over them, not at the far left (a 4-wide header over a 9,999.00 column read as belonging to the cell before). */
+.bifrost-pivot-grid th.bifrost-pivot-colhead { text-align: right; }

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow, Background, Controls, MiniMap, getBezierPath, type EdgeProps, type NodeProps } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow, Background, Controls, MiniMap, getBezierPath, useNodesInitialized, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
-import { humanizeTableName } from '@bifrostql/react';
+import { tableLabels } from '@bifrostql/react';
 import type { ErdSchemaTable, ErdTable as Table } from './types';
 import { useResolvedTheme } from '../hooks/useTheme';
 import type { ResolvedTheme } from '../lib/theme';
@@ -11,12 +11,19 @@ import { layoutErd, mapSchemaToErd, neighborhood, schemaName, type ErdEdge, type
 
 export const GET_ERD_SCHEMA = `query ErdSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys isEditable metadata { key value } columns { dbName graphQlName paramType dbType isPrimaryKey isIdentity isNullable isReadOnly metadata { key value } } multiJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } singleJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } manyToManyJoins { name targetTable junctionTable junctionTargetField sourceColumnNames junctionSourceColumnNames junctionTargetColumnNames targetColumnNames hasPayload } } }`;
 
-/** Matches edit-db's schema normalization before graph mapping consumes it. */
+/**
+ * Matches edit-db's schema normalization before graph mapping consumes it. A
+ * table is labelled by react's one table-list rule (`tableLabels`), so
+ * `dbo.Customer` and `sales.Customer` read "Customer (dbo)" and
+ * "Customer (sales)" on their boxes and in the Table select, not two
+ * identical "Customer" entries.
+ */
 export function normalizeErdSchema(tables: ErdSchemaTable[]): Table[] {
-  return tables.map((table) => ({
+  const labels = tableLabels(tables.map((table) => ({ name: table.dbName, schema: table.schema })));
+  return tables.map((table, index) => ({
     ...table,
     name: table.graphQlName,
-    label: humanizeTableName(table.dbName),
+    label: labels[index],
     columns: table.columns.map((column) => ({ ...column, name: column.graphQlName })),
   }));
 }
@@ -85,6 +92,24 @@ function RelationshipEdge({ data, source, target, sourceX, sourceY, sourcePositi
 }
 
 const edgeTypes = { relationship: RelationshipEdge };
+
+/**
+ * Fits the viewport to what is shown whenever the shown set changes (a table filter, a hop
+ * count, a schema cluster), not only on mount: `<ReactFlow fitView>` fits once, so picking
+ * one table out of 269 left the viewport on the old layout's corner and the canvas looked
+ * empty (its nodes sat thousands of pixels away). It waits for the nodes to be measured, and
+ * for the frame after, so it fits the new node set rather than the one being replaced.
+ */
+function FitToShown({ shown }: { shown: string }) {
+  const { fitView } = useReactFlow();
+  const measured = useNodesInitialized();
+  useEffect(() => {
+    if (!measured) return undefined;
+    const frame = requestAnimationFrame(() => { void fitView({ padding: 0.15 }); });
+    return () => cancelAnimationFrame(frame);
+  }, [shown, measured, fitView]);
+  return null;
+}
 
 const NODE_WIDTH = 220;
 const NODE_HEIGHT = 90;
@@ -164,7 +189,8 @@ export function ErdPane({ fetcher, onOpenTable, initialFilter, onInitialFilterCo
   const display = useMemo(() => filter ? neighborhood(clustered, filter, hops) : clustered, [clustered, filter, hops]);
   const nodes = useMemo(() => display.nodes.map((node) => ({ ...node, data: { table: node.data, onOpenTable } })), [display.nodes, onOpenTable]);
   const edges = useMemo(() => display.edges.map((edge) => ({ ...edge, type: 'relationship' })), [display.edges]);
+  const shown = useMemo(() => display.nodes.map((node) => node.id).join('\u0000'), [display.nodes]);
   const exportPng = async () => { const edgePaths = [...document.querySelectorAll('.erd-canvas .react-flow__edge-path')].map((path) => path.getAttribute('d') ?? '').filter(Boolean); const blob = new Blob([buildErdExportSvg(display.nodes, edgePaths, ERD_EXPORT_PALETTES[theme])], { type: 'image/svg+xml' }); const image = new Image(); image.onload = () => { const canvas = document.createElement('canvas'); canvas.width = image.width || 1200; canvas.height = image.height || 800; canvas.getContext('2d')?.drawImage(image, 0, 0); canvas.toBlob((png) => { if (!png) { setExportStatus('Export failed: the diagram could not be drawn.'); return; } saveBlobFile('bifrostql-erd.png', png).then((path) => setExportStatus(path ? `Saved ${path}` : null)).catch((reason: unknown) => setExportStatus(`Export failed: ${reason instanceof Error ? reason.message : String(reason)}`)); }, 'image/png'); }; image.src = URL.createObjectURL(blob); };
   if (error) return <div role="alert">Could not load diagram: {error}</div>;
-  return <section className="erd-pane"><div className="erd-toolbar bifrost-controls" role="group" aria-label="Diagram tools"><label>Table <select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All tables</option>{graph.nodes.map((node) => <option key={node.id} value={node.id}>{node.data.label || node.id}</option>)}</select></label><label>N-hop <input aria-label="N-hop neighbors" type="number" min="1" max="10" value={hops} onChange={(event) => setHops(Number(event.target.value))} /></label>{graph.nodes.length > 100 && <label>Schema cluster <select value={cluster} onChange={(event) => setCluster(event.target.value)}><option value="">All schemas</option>{schemaNames.map((name) => <option key={name}>{name}</option>)}</select></label>}<button type="button" className="bifrost-btn" onClick={() => { setExportStatus(null); void exportPng(); }}>Export PNG</button><span role="status">{exportStatus}</span></div><div className="erd-canvas"><ReactFlow nodes={nodes} edges={edges} nodeTypes={{ table: TableNode }} edgeTypes={edgeTypes} forceColorMode={theme} fitView><MiniMap /><Controls /><Background /></ReactFlow></div></section>;
+  return <section className="erd-pane"><div className="erd-toolbar bifrost-controls" role="group" aria-label="Diagram tools"><label>Table <select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All tables</option>{graph.nodes.map((node) => <option key={node.id} value={node.id}>{node.data.label || node.id}</option>)}</select></label><label>N-hop <input aria-label="N-hop neighbors" type="number" min="1" max="10" value={hops} onChange={(event) => setHops(Number(event.target.value))} /></label>{graph.nodes.length > 100 && <label>Schema cluster <select value={cluster} onChange={(event) => setCluster(event.target.value)}><option value="">All schemas</option>{schemaNames.map((name) => <option key={name}>{name}</option>)}</select></label>}<button type="button" className="bifrost-btn" onClick={() => { setExportStatus(null); void exportPng(); }}>Export PNG</button><span role="status">{exportStatus}</span></div><div className="erd-canvas"><ReactFlow nodes={nodes} edges={edges} nodeTypes={{ table: TableNode }} edgeTypes={edgeTypes} forceColorMode={theme} fitView><FitToShown shown={shown} /><MiniMap /><Controls /><Background /></ReactFlow></div></section>;
 }

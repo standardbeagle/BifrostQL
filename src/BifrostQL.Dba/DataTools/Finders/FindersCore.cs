@@ -25,6 +25,20 @@ public abstract class FindersCore : IDbaDataFinders
     /// <summary>The note on a link or column whose statement the database refused.</summary>
     public const string RefusedNote = "The database could not run this check on these columns (their types cannot be compared or grouped).";
 
+    /// <summary>The note on a column whose statistics overflowed the engine's arithmetic (values near the float range).</summary>
+    public const string OverflowNote = "The database overflowed while computing this column's statistics: its values are too large to sum or average.";
+
+    /// <summary>The duplicates section when the engine cannot group the chosen columns (xml, json, LOBs).</summary>
+    public static string NotGroupableSentence(IEnumerable<ColumnDto> columns) =>
+        $"The database cannot compare or group {string.Join(", ", columns.Select(c => $"{c.DbName} ({c.DataType})"))}, so it cannot find duplicates on them. Choose other columns.";
+
+    /// <summary>
+    /// True for an arithmetic overflow: SQLSTATE 22003 (Postgres, MySQL) or SQL Server's
+    /// "Arithmetic overflow" (8115), which carries no SQLSTATE.
+    /// </summary>
+    internal static bool IsOverflow(DbException ex) =>
+        ex.SqlState == "22003" || ex.Message.Contains("overflow", StringComparison.OrdinalIgnoreCase);
+
     public const string EnforcedNote = "The database enforces this foreign key, so it can have no orphans.";
 
     // ---- orphans ------------------------------------------------------------------------
@@ -113,23 +127,34 @@ public abstract class FindersCore : IDbaDataFinders
         var groups = new List<(object?[] Values, long Count)>();
         long totalGroups = 0, totalRows = 0;
         var truncated = false;
-        await using (var cmd = session.Command(conn, FinderSql.DuplicateGroups(Dialect, table, columns, request.NullsEqual, window)))
-        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        try
         {
-            while (await reader.ReadAsync(ct))
+            await using (var cmd = session.Command(conn, FinderSql.DuplicateGroups(Dialect, table, columns, request.NullsEqual, window)))
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
             {
-                totalGroups = DataValues.ToLong(reader.GetValue(columns.Count + 1));
-                totalRows = DataValues.ToLong(reader.GetValue(columns.Count + 2));
-                if (groups.Count == request.Limit)
+                while (await reader.ReadAsync(ct))
                 {
-                    truncated = true;
-                    break;
+                    totalGroups = DataValues.ToLong(reader.GetValue(columns.Count + 1));
+                    totalRows = DataValues.ToLong(reader.GetValue(columns.Count + 2));
+                    if (groups.Count == request.Limit)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    var values = new object?[columns.Count];
+                    for (var i = 0; i < columns.Count; i++)
+                        values[i] = reader.GetValue(i);
+                    groups.Add((values, DataValues.ToLong(reader.GetValue(columns.Count))));
                 }
-                var values = new object?[columns.Count];
-                for (var i = 0; i < columns.Count; i++)
-                    values[i] = reader.GetValue(i);
-                groups.Add((values, DataValues.ToLong(reader.GetValue(columns.Count))));
             }
+        }
+        catch (DbException ex) when (!IsClassified(ex, session))
+        {
+            // A type the engine cannot GROUP BY (SQL Server xml, Postgres json): the section says
+            // so in words, as orphans and profile do, instead of the engine's raw error.
+            BifrostErrorSink.Handled(nameof(FindersCore),
+                $"duplicate scan of {table.TableSchema}.{table.DbName} was refused; reported as a reason.", ex);
+            return DbaSection<DbaDuplicates>.Missing(DbaUnavailable.NotApplicable(DbaFeatures.DataFinders, NotGroupableSentence(columns)));
         }
 
         var keys = table.KeyColumns.ToList();
@@ -195,7 +220,7 @@ public abstract class FindersCore : IDbaDataFinders
             {
                 BifrostErrorSink.Handled(nameof(FindersCore),
                     $"profile of {table.TableSchema}.{table.DbName}.{column.DbName} was refused; reported as a note.", ex);
-                profiles.Add(Empty(column, Family(column), RefusedNote));
+                profiles.Add(Empty(column, Family(column), IsOverflow(ex) ? OverflowNote : RefusedNote));
             }
         }
         return DbaSection<DbaTableProfile>.Ok(new DbaTableProfile(
@@ -219,7 +244,18 @@ public abstract class FindersCore : IDbaDataFinders
         {
             case TypeFamilies.Number:
             {
-                var r = await RowAsync(session, conn, FinderSql.NumberStats(d, src, c), ct);
+                object?[] r;
+                try
+                {
+                    r = await RowAsync(session, conn, FinderSql.NumberStats(d, src, c), ct);
+                }
+                catch (DbException ex) when (IsOverflow(ex))
+                {
+                    // Mean and spread square the values; near the float range that overflows. The
+                    // counts, range, percentiles and histogram do not: read them without the moments.
+                    BifrostErrorSink.Handled(nameof(FindersCore), $"mean of {column.DbName} overflowed; profiled without it.", ex);
+                    r = await RowAsync(session, conn, FinderSql.NumberStats(d, src, c, moments: false), ct);
+                }
                 var nonNull = DataValues.ToLong(r[1]);
                 var mean = DataValues.ToDouble(r[5]);
                 var meanSq = DataValues.ToDouble(r[6]);

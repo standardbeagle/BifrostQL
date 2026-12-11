@@ -10,6 +10,14 @@ the call-site update it requires.
 
 ### Breaking changes
 
+- **`humanizeName`, `humanizeColumnName` and `humanizeTableName` spell
+  acronyms and split digits from letters.** `customer_id` and `CustomerID`
+  read "Customer ID" (was "Customer Id"); `external_guid` "External GUID";
+  `api_url` "API URL"; `client_ipv4` "Client IPv4"; `Wide001` "Wide 001".
+  An all-capitals run in a mixed-case name stays as written, and `IDs` stays
+  "IDs". A `v`/`vw` view prefix is dropped like `tbl` (`vOpenOrders` reads
+  "Open Orders"). Code or tests that match the old labels need the new text;
+  a `label` from metadata is unchanged.
 - **A plain `toggleSort(field)` on one key of a multi-column sort makes it the
   only key.** It used to flip that key's direction and keep the other keys, so
   a single click could never leave a multi-column sort. It now steps the field
@@ -147,6 +155,15 @@ the call-site update it requires.
 
 ### Added
 
+- **`tableLabels(tables)` and `tableLabel(table, all)`.** Display labels for a
+  list of `{ name, schema }` tables, unique where names collide: two
+  `Customer` tables read "Customer (dbo)" and "Customer (sales)"; a table
+  whose name is unique keeps its plain label. When the schema does not tell
+  them apart either, the database name is added.
+- **`validateRow` refuses a malformed GUID or IP address** in a
+  `uniqueidentifier`/`uuid` or `inet`/`cidr` column, in the server's words
+  ("x must be a valid GUID (for example …)."), mirroring the server's new
+  schema-derived check.
 - **`BifrostTable` accessibility props: `tableLabel`, `rowLabel` and
   `labels`.** `tableLabel` names the table (a visually hidden `<caption>`),
   the scroll region around it and its pagination landmark; it defaults to

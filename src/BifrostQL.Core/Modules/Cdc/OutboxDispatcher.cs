@@ -67,6 +67,10 @@ namespace BifrostQL.Core.Modules.Cdc
         // True while the endpoint model keeps failing to load, so a failure is logged once per
         // streak rather than every pass.
         private bool _modelLoadFailing;
+        // Released by an outbox-wake-channel notification; ends an idle wait early.
+        private readonly SemaphoreSlim _wake = new(0, 1);
+        // The running wake listen, restarted when the model names another channel or database.
+        private (string Channel, IDbNotificationListener Listener, CancellationTokenSource Stop)? _wakeListen;
 
         /// <summary>The wait between passes when there is nothing to drain (tests shorten it).</summary>
         internal TimeSpan PollInterval { get; init; } = DefaultPollInterval;
@@ -109,11 +113,13 @@ namespace BifrostQL.Core.Modules.Cdc
             while (!cancellationToken.IsCancellationRequested)
             {
                 var delay = PollInterval;
+                var idle = true;
                 try
                 {
                     var (model, connFactory) = await ResolveAsync();
                     if (model is not null && connFactory is not null)
                     {
+                        EnsureWakeListen(model, connFactory, cancellationToken);
                         var outboxName = model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
                         if (string.IsNullOrWhiteSpace(outboxName))
                         {
@@ -137,6 +143,7 @@ namespace BifrostQL.Core.Modules.Cdc
                             WarnOnceWithoutClaimColumns(model, connFactory.Dialect, outboxName);
                             var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize, _maxAttempts, cancellationToken);
                             delay = NextDelay(outcome, BatchSize, _jitter, PollInterval);
+                            idle = outcome.FailedAttempts is null;
                         }
                     }
                 }
@@ -152,12 +159,108 @@ namespace BifrostQL.Core.Modules.Cdc
 
                 try
                 {
-                    await Task.Delay(delay, Time, cancellationToken);
+                    if (idle && _wakeListen is not null)
+                        await WaitIdleAsync(delay, cancellationToken);
+                    else
+                        await Task.Delay(delay, Time, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
+            }
+            _wakeListen?.Stop.Cancel();
+            _wakeListen = null;
+        }
+
+        // An idle wait that a wake-channel notification ends early. A back-off after a failure
+        // never takes this path, so a notification cannot hurry a retry the downstream refused.
+        private async Task WaitIdleAsync(TimeSpan delay, CancellationToken cancellationToken)
+        {
+            if (delay <= TimeSpan.Zero)
+                return;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var sleep = Task.Delay(delay, Time, linked.Token);
+            var wake = _wake.WaitAsync(linked.Token);
+            await Task.WhenAny(sleep, wake);
+            linked.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        private void Wake()
+        {
+            try
+            {
+                if (_wake.CurrentCount == 0)
+                    _wake.Release();
+            }
+            catch (SemaphoreFullException)
+            {
+                // Already signalled.
+            }
+        }
+
+        // Starts, restarts or stops the LISTEN on the model's outbox-wake-channel. A model without
+        // the key, or a database without notifications, runs on the poll interval alone.
+        private void EnsureWakeListen(IDbModel model, IDbConnFactory connFactory, CancellationToken stopping)
+        {
+            string? channel;
+            try
+            {
+                channel = OutboxWakeChannel.FromModel(model);
+            }
+            catch (InvalidOperationException)
+            {
+                channel = null; // Model load refuses a bad value; a hand-built model just polls.
+            }
+            var listener = channel is null ? null : connFactory.NotificationListener;
+            if (_wakeListen is { } current && current.Channel == channel && Equals(current.Listener, listener))
+                return;
+            _wakeListen?.Stop.Cancel();
+            _wakeListen = null;
+            if (channel is null || listener is null)
+                return;
+            var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            _wakeListen = (channel, listener, stop);
+            _ = Task.Run(() => WakeListenLoopAsync(channel, listener, stop.Token), CancellationToken.None);
+        }
+
+        private async Task WakeListenLoopAsync(string channel, IDbNotificationListener listener, CancellationToken stop)
+        {
+            var retry = TimeSpan.FromSeconds(1);
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    // Once listening, drain: a row committed before LISTEN began sent its
+                    // notification to nobody.
+                    await listener.ListenAsync(channel, () =>
+                    {
+                        retry = TimeSpan.FromSeconds(1);
+                        Wake();
+                        return Task.CompletedTask;
+                    }, Wake, TimeSpan.FromMinutes(1), stop);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(
+                        "CDC outbox wake channel '{Channel}' stopped listening ({Error}); reconnecting in {Delay}. " +
+                        "Until then rows are drained at the poll interval.",
+                        channel, ex.GetType().Name, retry);
+                }
+                try
+                {
+                    await Task.Delay(retry, Time, stop);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                retry = retry < TimeSpan.FromMinutes(1) ? retry + retry : TimeSpan.FromMinutes(1);
             }
         }
 
@@ -173,7 +276,14 @@ namespace BifrostQL.Core.Modules.Cdc
         internal static TimeSpan NextDelay(DrainOutcome outcome, int batchSize, Func<double> jitter, TimeSpan? pollInterval = null)
         {
             if (outcome.FailedAttempts is int attempts)
-                return ComputeBackoff(attempts, jitter(), BaseBackoff, MaxBackoff);
+            {
+                var backoff = ComputeBackoff(attempts, jitter(), BaseBackoff, MaxBackoff);
+                // A downstream that said when to come back (HTTP 429/503 Retry-After) is not
+                // retried sooner, up to the back-off ceiling.
+                return outcome.RetryAfter is { } asked && asked > backoff
+                    ? (asked < MaxBackoff ? asked : MaxBackoff)
+                    : backoff;
+            }
             // Rows the subscription routed to nobody were stamped too: they used up batch
             // slots, so a batch full of them still means more rows are queued.
             // Rows dead-lettered on a permanent refusal likewise used up slots.
@@ -347,6 +457,7 @@ namespace BifrostQL.Core.Modules.Cdc
             var delivered = 0;
             var deadLettered = 0;
             var failedAttemptCounts = new List<int>();
+            TimeSpan? longestRetryAfter = null;
             // Keys this pass may not deliver past: a failed head row, a held event, or a row
             // another host holds (claimed, or being claimed right now). Their later rows stay
             // pending (same-key order), and when the batch came back full the pass reads on past
@@ -471,7 +582,7 @@ namespace BifrostQL.Core.Modules.Cdc
                         }
 
                         var currentAttempts = ToInt(row[MetadataKeys.Cdc.ColAttempts]);
-                        EventDeliveryResult result;
+                        EventDelivery delivery;
                         try
                         {
                             var subject = ComputeSubject(model, row);
@@ -485,7 +596,10 @@ namespace BifrostQL.Core.Modules.Cdc
                             var envelope = CloudEventEnvelope.Build(row, subject);
                             // The CloudEvents id is the at-least-once delivery idempotency key.
                             var idempotencyKey = envelope[MetadataKeys.Cdc.ColId]!.ToString();
-                            result = await sink.DeliverAsync(envelope, idempotencyKey, cancellationToken);
+                            delivery = sink is IOutcomeEventSink outcomeSink
+                                ? await outcomeSink.DeliverAsync(envelope, idempotencyKey,
+                                    new EventDeliveryContext(model, connFactory, currentAttempts + 1, maxAttempts), cancellationToken)
+                                : new EventDelivery(await sink.DeliverAsync(envelope, idempotencyKey, cancellationToken));
                         }
                         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                         {
@@ -495,29 +609,68 @@ namespace BifrostQL.Core.Modules.Cdc
                         {
                             // Never leak payload/exception detail onto a wire; log server-side only.
                             logger?.LogError(ex, "CDC event delivery failed for outbox row id {Id}; will retry.", id);
+                            delivery = new EventDelivery(EventDeliveryResult.TransientFailure);
+                        }
+                        var result = delivery.Result;
+                        if (delivery.RetryAfter is { } retryAfter && result == EventDeliveryResult.TransientFailure
+                            && (longestRetryAfter is null || retryAfter > longestRetryAfter))
+                            longestRetryAfter = retryAfter;
+
+                        // An outcome to apply (an HTTP response a SQL function records) commits with
+                        // the row's stamp, once the outcome is final. A failing step rolls both back
+                        // and the row is retried as a transient failure.
+                        var final = result != EventDeliveryResult.TransientFailure || currentAttempts + 1 >= maxAttempts;
+                        if (delivery.Complete is not null && final)
+                        {
+                            var completed = await CompleteAsync(conn, dialect, outbox, token is not null, clock(), id,
+                                delivery.Complete, dead: result == EventDeliveryResult.TransientFailure, logger, cancellationToken);
+                            if (completed && result != EventDeliveryResult.TransientFailure)
+                            {
+                                if (result == EventDeliveryResult.Delivered)
+                                    delivered++;
+                                else
+                                    consumed++;
+                                continue;
+                            }
+                            if (completed)
+                            {
+                                // Dead-lettered on its last transient attempt, outcome applied.
+                                logger?.LogWarning(
+                                    "CDC event dead-lettered after {Attempts} attempts: aggregate={Aggregate} op={Op} id={Id}.",
+                                    currentAttempts + 1, row[MetadataKeys.Cdc.ColAggregate], row[MetadataKeys.Cdc.ColOp], id);
+                                failedAttemptCounts.Add(currentAttempts + 1);
+                                blocked.Add(group.Key);
+                                if (token is not null)
+                                    await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken);
+                                break;
+                            }
+                            // The step failed: fall through to the transient path below.
                             result = EventDeliveryResult.TransientFailure;
                         }
-
-                        if (result == EventDeliveryResult.Delivered)
+                        else
                         {
-                            await StampDispatchedAsync(conn, null, dialect, outbox, token is not null, clock(), id, cancellationToken);
-                            delivered++;
-                            continue; // Same key may have a later row; deliver it next, still in id order.
-                        }
+                            if (result == EventDeliveryResult.Delivered)
+                            {
+                                await StampDispatchedAsync(conn, null, dialect, outbox, token is not null, clock(), id, cancellationToken);
+                                delivered++;
+                                continue; // Same key may have a later row; deliver it next, still in id order.
+                            }
 
-                        if (result == EventDeliveryResult.PermanentFailure)
-                        {
-                            // The downstream refused this event for good: dead-letter it now rather
-                            // than spending the attempt budget and backing the whole loop off. The
-                            // dead row no longer holds its key, so the key's next row goes next.
-                            await MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
-                            deadLettered++;
-                            logger?.LogWarning(
-                                "CDC event dead-lettered: the sink refused it permanently: aggregate={Aggregate} op={Op} id={Id}.",
-                                row[MetadataKeys.Cdc.ColAggregate],
-                                row[MetadataKeys.Cdc.ColOp],
-                                id);
-                            continue;
+                            if (result == EventDeliveryResult.PermanentFailure)
+                            {
+                                // The downstream refused this event for good: dead-letter it now rather
+                                // than spending the attempt budget and backing the whole loop off. The
+                                // dead row no longer holds its key, so the key's next row goes next.
+                                await MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
+                                deadLettered++;
+                                logger?.LogWarning(
+                                    "CDC event dead-lettered: the sink refused it permanently: aggregate={Aggregate} op={Op} id={Id}.",
+                                    row[MetadataKeys.Cdc.ColAggregate],
+                                    row[MetadataKeys.Cdc.ColOp],
+                                    id);
+                                continue;
+                            }
+
                         }
 
                         // Transient failure: bump attempts, leave dispatched_at null. Dead-letter
@@ -559,7 +712,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // Feed the SOONEST-eligible failing key into the backoff so the loop retries as
             // soon as the least-delayed key is due; null when the pass had no failures.
             var failedAttempts = failedAttemptCounts.Count == 0 ? (int?)null : failedAttemptCounts.Min();
-            return new DrainOutcome(delivered, failedAttempts, consumed, deadLettered);
+            return new DrainOutcome(delivered, failedAttempts, consumed, deadLettered, longestRetryAfter);
         }
 
         // The (aggregate, subject) grouping key. The __outbox table is SHARED across all tracked
@@ -805,11 +958,47 @@ namespace BifrostQL.Core.Modules.Cdc
             }, cancellationToken: ct);
         }
 
+        // Runs a sink's outcome step and the row's stamp in one transaction: dispatched_at for a
+        // final outcome, or the dead flag for a last transient attempt. True when both committed;
+        // false when the step threw (rolled back, logged by type only: its message can quote the
+        // response or the payload), and the caller retries the row as a transient failure.
+        private static async Task<bool> CompleteAsync(
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox, bool clearClaim, DateTime dispatchedAt, object? id,
+            Func<DbConnection, DbTransaction, CancellationToken, Task> complete, bool dead, ILogger? logger,
+            CancellationToken ct)
+        {
+            await using var transaction = await conn.BeginTransactionAsync(ct);
+            try
+            {
+                await complete(conn, transaction, ct);
+                if (dead)
+                    await MarkDeadAsync(conn, dialect, outbox, clearClaim, id, ct, transaction);
+                else
+                    await StampDispatchedAsync(conn, transaction, dialect, outbox, clearClaim, dispatchedAt, id, ct);
+                await transaction.CommitAsync(ct);
+                return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                logger?.LogError(
+                    "CDC event outcome could not be applied for outbox row id {Id} ({Error}); the row is retried.",
+                    id, ex.GetType().Name);
+                return false;
+            }
+        }
+
         // Dead-letter: increment the attempt counter AND raise the dead flag in one write, so
         // the eligible read excludes the row from every future pass. The row is left in place
         // (never deleted) for operator inspection.
         private static async Task MarkDeadAsync(
-            DbConnection conn, ISqlDialect dialect, IDbTable outbox, bool clearClaim, object? id, CancellationToken ct)
+            DbConnection conn, ISqlDialect dialect, IDbTable outbox, bool clearClaim, object? id, CancellationToken ct,
+            DbTransaction? transaction = null)
         {
             var attemptsCol = dialect.EscapeIdentifier(MetadataKeys.Cdc.ColAttempts);
             var deadCol = dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDead);
@@ -818,7 +1007,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 $"UPDATE {tableRef} SET {attemptsCol} = {attemptsCol} + 1, {deadCol} = @dead" +
                 (clearClaim ? $", {ClearClaimSql(dialect)} " : " ") +
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id;";
-            await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, new Dictionary<string, object?>
+            await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, new Dictionary<string, object?>
             {
                 ["dead"] = true,
                 ["id"] = id,
@@ -925,7 +1114,8 @@ namespace BifrostQL.Core.Modules.Cdc
     /// the row that hit a transient failure (null when the pass had none), which the loop feeds
     /// into <see cref="OutboxDispatcher.ComputeBackoff"/>.
     /// </summary>
-    internal readonly record struct DrainOutcome(int Delivered, int? FailedAttempts, int Consumed = 0, int DeadLettered = 0)
+    internal readonly record struct DrainOutcome(
+        int Delivered, int? FailedAttempts, int Consumed = 0, int DeadLettered = 0, TimeSpan? RetryAfter = null)
     {
         public static readonly DrainOutcome Idle = new(0, null);
     }

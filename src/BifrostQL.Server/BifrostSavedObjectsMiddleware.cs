@@ -153,6 +153,15 @@ namespace BifrostQL.Server
 
             var segments = remaining.Value?.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>();
 
+            // A read-only caller (a read-only API token, a user-context row marked read_only)
+            // lists and reads saved objects but saves and deletes none.
+            if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method)
+                && BifrostQL.Core.Auth.ReadOnlyCaller.IsReadOnly(userContext))
+            {
+                await WriteError(context, StatusCodes.Status403Forbidden, BifrostQL.Core.Auth.ReadOnlyCaller.Message);
+                return;
+            }
+
             try
             {
                 await DispatchAsync(context, store, owner, segments);

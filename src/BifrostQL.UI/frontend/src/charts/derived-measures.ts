@@ -1,5 +1,5 @@
 import { formatNumberForDisplay } from "@bifrostql/react";
-import { measureKey, measureLabel, type ChartData, type ChartMeasure, type ChartPoint, type DerivedMeasure } from "./chart-model";
+import { measureKey, measureLabel, type ChartColumnLabels, type ChartData, type ChartMeasure, type ChartPoint, type DerivedMeasure } from "./chart-model";
 
 /**
  * Measures computed from a chart's aggregate result: percent of total, a ratio
@@ -28,14 +28,14 @@ const DERIVED_NAME: Record<DerivedMeasure["kind"], string> = {
   "period-over-period": "Change vs previous period",
 };
 
-/** The legend and table name of what a measure plots ("Running total of Sum of total"). */
-export function plotLabel(measure: ChartMeasure, measures: readonly ChartMeasure[] = []): string {
-  const base = measureLabel(measure);
+/** The legend and table name of what a measure plots ("Running total of Sum of Total"), its column named by `labels`. */
+export function plotLabel(measure: ChartMeasure, measures: readonly ChartMeasure[] = [], labels?: ChartColumnLabels): string {
+  const base = measureLabel(measure, labels);
   const derived = measure.derived;
   if (!derived) return base;
   if (derived.kind === "ratio") {
     const denominator = measures[derived.denominator];
-    return denominator ? `${base} per ${measureLabel(denominator)}` : `Ratio of ${base}`;
+    return denominator ? `${base} per ${measureLabel(denominator, labels)}` : `Ratio of ${base}`;
   }
   if (derived.kind === "running-total") return `Running total of ${base}`;
   return `${DERIVED_NAME[derived.kind]}: ${base}`;

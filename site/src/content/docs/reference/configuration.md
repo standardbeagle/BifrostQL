@@ -3,7 +3,7 @@ title: "BifrostQL Configuration & Metadata Syntax Reference"
 description: "Configure BifrostQL via appsettings.json: connection strings, provider detection, query limits, HTTP/3, and CSS-like metadata selector syntax."
 ---
 
-This page covers the core `appsettings.json` keys and the metadata rule syntax. BifrostQL reads configuration from `appsettings.json` or any ASP.NET Core configuration source, mostly under the `BifrostQL` section alongside root sections such as `ConnectionStrings`, `JwtSettings`, `Cors`, and `Cdc`. For all 171 built-in metadata keys see [Metadata Key Reference](/BifrostQL/reference/metadata-keys/); for C# registration methods, multi-database hosting (`AddBifrostEndpoints`), and protocol adapter options classes see [Host Options Reference](/BifrostQL/reference/host-options/).
+This page covers the core `appsettings.json` keys and the metadata rule syntax. BifrostQL reads configuration from `appsettings.json` or any ASP.NET Core configuration source, mostly under the `BifrostQL` section alongside root sections such as `ConnectionStrings`, `JwtSettings`, `Cors`, and `Cdc`. For every built-in metadata key see [Metadata Key Reference](/BifrostQL/reference/metadata-keys/); for C# registration methods, multi-database hosting (`AddBifrostEndpoints`), and protocol adapter options classes see [Host Options Reference](/BifrostQL/reference/host-options/).
 
 ## Full example
 
@@ -81,6 +81,39 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
 | `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |
 | `Cdc:Postmark:MessageStream` | string | Postmark default | Message stream used when the row's payload names none |
+| `Cdc:Http:ResultFunction` | string | none | `schema.function` called with `(payload jsonb, status int, headers jsonb, body text)` for every final outcome; turns on the HTTP connector sink for outbox rows whose `aggregate` starts with `Cdc:Http:AggregatePrefix`. See [HTTP connector sink](/BifrostQL/guides/cdc-events/#http-connector-sink) |
+| `Cdc:Http:AggregatePrefix` | string | `http.` | Outbox `aggregate` prefix sent as HTTP requests |
+| `Cdc:Http:TimeoutSeconds` | int | `30` | Per-request timeout, 1 to 300 |
+| `Cdc:Http:AllowedHosts` | string or array | any public host | Hosts a request with an absolute `url` may reach (`*.example.com` for subdomains) |
+| `Cdc:Http:AllowPrivateNetworks` | bool | `false` | Lets a request with an absolute `url` connect to loopback, private and link-local addresses |
+| `ApiTokens:Table` | string | none | Turns on personal API tokens looked up in this table; requires auth on. See [API tokens from a table](/BifrostQL/guides/authentication/#api-tokens-from-a-table) |
+| `ApiTokens:Prefix` | string | *required in the section* | Prefix every token starts with (3 to 32 letters, digits or `_`, starting with a letter) |
+| `ApiTokens:People:Table`, `ApiTokens:People:Key` | string | the target of `person_id`'s foreign key | People table and key column, when `person_id` has no foreign key |
+| `ApiTokens:People:SubjectColumn` | string | `auth_subject` | The person's stored sign-in subject |
+| `ApiTokens:People:EmailColumn` | string | `email` | The person's email |
+| `ApiTokens:PersonContextKey` | string | `person_id` | User-context key the `user-context-function` returns the person's id under |
+| `ApiTokens:Path` | string | `/auth/api-tokens` | The mint endpoint (`POST`, signed-in session only) |
+| `ApiTokens:Endpoint` | string | the single endpoint | GraphQL endpoint whose database holds the table |
+| `OData:Enabled` | bool | `false` | Mount the OData endpoint from configuration (`UseBifrostQL` mounts it). Every other `OData:*` key binds to the `ODataOptions` property of the same name. See [Enabling the endpoint by configuration](/BifrostQL/guides/odata/#enabling-the-endpoint-by-configuration) |
+| `OData:BasicFromApiTokens` | bool | `false` | Accept Basic `<email>:<API token>` on OData; needs an `ApiTokens` section |
+| `Connectors:ConnectionsTable` | string | `Cdc:Http:ConnectionsTable` | `schema.table` of connection rows (`id`, `provider`, `access_token`, `refresh_token`, `token_expires_at`, `external_account_id`, `api_key`, `api_secret`). The HTTP connector sink reads a request's credentials from it, and naming it turns on the provider connect endpoints (requires auth on). See [HTTP connector sink](/BifrostQL/guides/cdc-events/#http-connector-sink) and [Provider Connections](/BifrostQL/guides/provider-connections/) |
+| `Connectors:PublicBaseUrl` | string | *required with an OAuth provider* | Public origin the OAuth redirect URI is built on |
+| `Connectors:PathPrefix` | string | `/connect` | Where the connect endpoints are mounted |
+| `Connectors:ConnectRequires` | string | none | Grant an account connection needs; with none, no account connection can be made |
+| `Connectors:PersonContextKey` | string | `person_id` | User-context key holding the caller's person id (person connections) |
+| `Connectors:OnConnectedFunction` | string | none | `schema.function(connection_id)` called after a connect |
+| `Connectors:Providers:<name>` | object | none | A provider's connect flow: `OAuth` (`AuthorizeUrl`, `TokenUrl`, `ClientId`, `ClientSecret`, `Scopes`, `RevokeUrl`, `Pkce`, `ClientAuth`, `Extra`, `AccountIdField`, `AccountNameField`, `AccountIdParam`, `AccountIdFrom`), `Credentials`, `Scope`, `ConnectRequires`, `OnConnectedFunction` |
+| `Connectors:Providers:<name>:BaseUrl` | string | none | A provider's https base address; requests name a `path` under it |
+| `Connectors:Providers:<name>:Auth` | string | `none` | `oauth2`, `platform-bearer`, `client-credentials`, `credentials` or `none`, with `TokenUrl`/`TokenPath`, `ClientId`, `ClientSecret`, `ApiKey`, `AccountHeader` and `TenantHeader` as the mode needs. See [Authentication modes](/BifrostQL/guides/cdc-events/#authentication-modes) |
+| `Encryption:RootKey` | string | none | Base64 32-byte root key that wraps field-encryption data keys, for a host configured without code. Keep it in a secret store. Needs `KeyDirectory`. See [Encryption keys](/BifrostQL/guides/provider-connections/#encryption-keys) |
+| `Encryption:KeyDirectory` | string | none | Directory the wrapped data keys are kept in (`FileDataEncryptionKeyStore`) |
+| `Hooks:Path` | string | `/hooks` | Where the inbound hook routes are mounted. See [Inbound Hooks](/BifrostQL/guides/inbound-hooks/) |
+| `Hooks:Endpoint` | string | the only endpoint | GraphQL endpoint path whose database the hooks use, when the host serves several |
+| `Hooks:Inbox:Table` | string | none | The inbox table `inbox` routes insert into (PostgreSQL; columns `source`, `received_at`, `delivery_id`, `payload`, `processed_at`, `error`, a unique `(source, delivery_id)`, optional `headers`) |
+| `Hooks:AwaitChannel` | string | `bifrost_await` | `NOTIFY` channel an awaiting `function` route waits on |
+| `Hooks:MaxWaiters` | int | `500` | Most calls waiting on a notification at once; past it, `503` |
+| `Hooks:MaxWaitersPerCaller` | int | `10` | Most waiting calls one caller (a signed-in user, else a client address) holds at once |
+| `Hooks:Routes` | object[] | none | Route table: `Name`, `Methods`, `Auth` (`anonymous`, `session`, `basic` with `Username`/`Password`), `RateLimitPerMinute`, `Signature` (`Scheme` `hmac-sha256`, `timestamped-hmac-sha256` or `slack-v0`; `Header`; `Secrets`, comma-separated; `ToleranceSeconds`), `Handler` (`inbox` with `Source`, `DeliveryIdPath`, `DeliveryIdHeader`; `function` with `Function`, `ResumeFunction`, `MaxAwaitSeconds`), `MaxBodyBytes`. An invalid table stops startup, naming every problem. See [Inbound Hooks](/BifrostQL/guides/inbound-hooks/#configuration) |
 
 ### Environment variables
 
@@ -316,6 +349,7 @@ key below is defined in `MetadataKeys.Cdc`.
 | `event-sink` | `outbox` | table | Durable sink. Only `outbox` is recognized; defaults to `outbox` when omitted |
 | `event-payload` | `full`/`changed`/`keys` | table | How much of the row is captured in `payload`. Defaults to `full` |
 | `outbox-table` | qualified table name | model | The transactional outbox table events are written to. Required once any table sets `emit-events`; the table must exist and carry the outbox column contract |
+| `outbox-wake-channel` | channel name | model | PostgreSQL notification channel that wakes the dispatcher when an outbox row commits, instead of its 5-second idle poll. The database sends it from a trigger on the outbox. See [Waking the dispatcher on commit](/BifrostQL/guides/cdc-events/#waking-the-dispatcher-on-commit) |
 | `webhook-secret` | comma list of secrets | model | HMAC signing secret(s) for the webhook sink. Multiple values enable zero-downtime secret rotation |
 | `subscription-tables` | comma list of qualified tables | model | Fail-closed delivery allow-list: an event delivers only if its `aggregate` is listed. Presence of any `subscription-*` key activates the subscription; an empty allow-list delivers nothing |
 | `subscription-tenant` | tenant id | model | Binds the subscription to one tenant — only outbox rows whose `tenant` equals it are delivered; null/unknown-tenant rows never are |
@@ -324,7 +358,7 @@ key below is defined in `MetadataKeys.Cdc`.
 With no `subscription-*` key every event is delivered (deliver-all). Unknown
 `subscription-*` keys and a `subscription-tables` entry naming a non-existent
 table fail at model load. The delivery-sink host settings (`Cdc:WebhookUrl`,
-`Cdc:NatsUrl`, `Cdc:Postmark`) live in application configuration, not metadata — see the
+`Cdc:NatsUrl`, `Cdc:Postmark`, `Cdc:Http`, `Connectors`) live in application configuration, not metadata — see the
 [guide](/BifrostQL/guides/cdc-events/#delivery).
 
 ```json
@@ -421,7 +455,7 @@ Validate a configuration file before starting the server with the `bifrost` CLI 
 # Parse JSON shape and every metadata rule without connecting to a database
 bifrost config-validate --config appsettings.json
 
-# Also load the live schema and run ModelConfigValidator
+# Also load the live schema, run ModelConfigValidator and refuse a selector that matches no table or column
 bifrost config-validate --config appsettings.json --connection-string "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
 ```
 

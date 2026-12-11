@@ -48,9 +48,10 @@ namespace BifrostQL.UI.NativeBridge
             return sb.ToString();
         }
 
-        /// <summary>The column's declared type (<see cref="DeclaredTypeFacts.Render"/>), or
-        /// <c>sql_variant</c> for a column the reader could not type.</summary>
+        /// <summary>The column's declared type (<see cref="DeclaredTypeFacts.Render"/>). A column
+        /// the reader could not type says so in a comment: <c>sql_variant</c> was a SQL Server type
+        /// printed for every engine, and a guess that runs is worse than a gap that shows.</summary>
         private static string RenderType(ColumnDto column)
-            => string.IsNullOrWhiteSpace(column.DataType) ? "sql_variant" : DeclaredTypeFacts.Render(column);
+            => string.IsNullOrWhiteSpace(column.DataType) ? "/* type unknown */" : DeclaredTypeFacts.Render(column);
     }
 }

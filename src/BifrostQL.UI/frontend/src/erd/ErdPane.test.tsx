@@ -7,15 +7,16 @@ import { themeStore } from '../lib/theme';
 import { layoutErd, mapSchemaToErd, schemaName } from './model';
 import type { ErdSchemaTable } from './types';
 import erdCss from './erd.css?raw';
+const { fitView } = vi.hoisted(() => ({ fitView: vi.fn(() => Promise.resolve(true)) }));
 vi.mock('@xyflow/react', async () => {
   return {
-    ReactFlow: ({ nodes, edges, nodeTypes, edgeTypes }: { nodes: Array<{ id: string; type: string; data: unknown }>; edges: Array<{ id: string; type?: string; data: unknown; label?: unknown }>; nodeTypes: Record<string, ComponentType<{ data: unknown }> >; edgeTypes: Record<string, ComponentType<{ data: unknown; label?: unknown; sourceX?: number; sourceY?: number; targetX?: number; targetY?: number }>> }) => <div>{nodes.map((node) => {
+    ReactFlow: ({ nodes, edges, nodeTypes, edgeTypes, children }: { children?: React.ReactNode; nodes: Array<{ id: string; type: string; data: unknown }>; edges: Array<{ id: string; type?: string; data: unknown; label?: unknown }>; nodeTypes: Record<string, ComponentType<{ data: unknown }> >; edgeTypes: Record<string, ComponentType<{ data: unknown; label?: unknown; sourceX?: number; sourceY?: number; targetX?: number; targetY?: number }>> }) => <div>{nodes.map((node) => {
       const Node = nodeTypes[node.type];
       return <Node key={node.id} data={node.data} />;
     })}{edges.map((edge) => {
       const Edge = edgeTypes[edge.type ?? 'default'];
       return <Edge key={edge.id} data={edge.data} label={edge.label} sourceX={0} sourceY={0} targetX={100} targetY={100} />;
-    })}</div>,
+    })}{children}</div>,
     Background: () => null,
     Controls: () => null,
     MiniMap: () => null,
@@ -30,6 +31,8 @@ vi.mock('@xyflow/react', async () => {
     // in this file can observe that.
     Handle: ({ type }: { type: string }) => <div data-testid={`handle-${type}`} />,
     Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
+    useReactFlow: () => ({ fitView }),
+    useNodesInitialized: () => true,
   };
 });
 
@@ -189,6 +192,42 @@ describe('ErdPane relationships and export', () => {
   });
 });
 
+/** One table name in two schemas, plus a junction that shares a name with another schema's table. */
+const sameNameSchemaFixture: ErdSchemaTable[] = [
+  { schema: 'dbo', dbName: 'Customer', graphQlName: 'Customer', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [],
+    manyToManyJoins: [{ name: 'Tag', targetTable: 'Tag', junctionTable: 'sales_CustomerTag', junctionTargetField: 'tag', sourceColumnNames: ['id'], junctionSourceColumnNames: ['customerId'], junctionTargetColumnNames: ['tagId'], targetColumnNames: ['id'], hasPayload: false }] },
+  { schema: 'sales', dbName: 'Customer', graphQlName: 'sales_Customer', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+  { schema: 'dbo', dbName: 'Tag', graphQlName: 'Tag', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+  { schema: 'dbo', dbName: 'CustomerTag', graphQlName: 'CustomerTag', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+  { schema: 'sales', dbName: 'CustomerTag', graphQlName: 'sales_CustomerTag', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+];
+
+describe('ErdPane table labels', () => {
+  afterEach(() => cleanup());
+
+  it('tells same-named tables in two schemas apart on their boxes and in the Table select', async () => {
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: sameNameSchemaFixture }) };
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    await screen.findByTitle('Open sales_Customer in editor');
+
+    const select = screen.getByRole('combobox', { name: 'Table' });
+    const options = [...select.querySelectorAll('option')].map((option) => option.textContent);
+    expect(options).toContain('Customer (dbo)');
+    expect(options).toContain('Customer (sales)');
+    expect(options).not.toContain('Customer');
+    expect(screen.getByTitle('Open Customer in editor').textContent).toContain('Customer (dbo)');
+    expect(screen.getByTitle('Open sales_Customer in editor').textContent).toContain('Customer (sales)');
+    // A table whose name is unique keeps its plain label.
+    expect(options).toContain('Tag');
+  });
+
+  it('names an M2M junction by its own schema-qualified label', () => {
+    const graph = mapSchemaToErd(normalizeErdSchema(sameNameSchemaFixture));
+    const m2m = graph.edges.filter((edge) => edge.data?.kind === 'many-to-many');
+    expect(m2m.map((edge) => edge.label)).toEqual(['M2M via Customer Tag (sales)']);
+  });
+});
+
 describe('ER diagram export follows the theme', () => {
   afterEach(() => { cleanup(); act(() => themeStore.setPreference('system')); localStorage.clear(); });
 
@@ -240,6 +279,29 @@ describe('ER diagram export follows the theme', () => {
       }
     });
   }
+});
+
+describe('ErdPane viewport', () => {
+  afterEach(cleanup);
+
+  it('fits the view to the tables a filter leaves, not only on mount (H-09)', async () => {
+    // Picking one table out of many left the viewport on the old layout: the canvas looked empty.
+    fitView.mockClear();
+    // A third table outside orders' neighbourhood, so the filter changes what is shown.
+    const auditLog: ErdSchemaTable = {
+      dbName: 'dbo.audit_log', graphQlName: 'auditLog', labelColumn: 'id', primaryKeys: ['id'],
+      columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], multiJoins: [], singleJoins: [],
+    };
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: [...liveSchemaFixture, auditLog] }) };
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    await screen.findByTitle('Open orders in editor');
+    await waitFor(() => expect(fitView).toHaveBeenCalled());
+    const before = fitView.mock.calls.length;
+
+    fireEvent.change(screen.getByLabelText(/Table/), { target: { value: 'orders' } });
+    await waitFor(() => expect(fitView.mock.calls.length).toBeGreaterThan(before));
+    expect(fitView).toHaveBeenLastCalledWith({ padding: 0.15 });
+  });
 });
 
 describe('ErdPane initialFilter (Open in ERD)', () => {

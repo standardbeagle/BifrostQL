@@ -47,11 +47,15 @@ vi.mock('../../lib/builder-bridge', () => ({
     tables: [
       { schema: 'main', name: 'sales', qualified: 'main.sales', graphQlName: 'sales' },
       { schema: 'main', name: 'products', qualified: 'main.products', graphQlName: 'products' },
+      // Same name in another schema: the orphan wording must say which products.
+      { schema: 'archive', name: 'products', qualified: 'archive.products', graphQlName: 'archive_products' },
       { schema: 'main', name: 'lines', qualified: 'main.lines', graphQlName: 'lines' },
       { schema: 'main', name: 'orders', qualified: 'main.orders', graphQlName: 'orders' },
     ],
     columns: [
       { table: 'main.sales', name: 'product_id', graphQlName: 'productId', type: 'int', nullable: true, isPrimaryKey: false },
+      { table: 'main.sales', name: 'note', graphQlName: 'note', type: 'nvarchar', nullable: true, isPrimaryKey: false },
+      { table: 'main.sales', name: 'doc', graphQlName: 'doc', type: 'xml', nullable: true, isPrimaryKey: false },
       { table: 'main.lines', name: 'order_region', graphQlName: 'orderRegion', type: 'text', nullable: false, isPrimaryKey: false },
       { table: 'main.lines', name: 'order_no', graphQlName: 'orderNo', type: 'bigint', nullable: false, isPrimaryKey: false },
     ],
@@ -59,7 +63,8 @@ vi.mock('../../lib/builder-bridge', () => ({
   }),
 }));
 
-const { DataIssuesView, NullMap, orphanRowsFilter, orphanText, sparkline } = await import('./DataIssuesView');
+const { DataIssuesView, NullMap, isGroupable, orphanRowsFilter, orphanText, plural, sparkline, statLine } = await import('./DataIssuesView');
+const bridge = await import('../dba-bridge');
 const { DbaNavigationContext } = await import('../dba-navigation');
 
 afterEach(cleanup);
@@ -98,7 +103,7 @@ describe('DataIssuesView orphans', () => {
     await vi.waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(run);
 
-    expect(await screen.findByText('17 (no matching Products row)')).toBeTruthy();
+    expect(await screen.findByText('17 (no matching Products (main) row)')).toBeTruthy();
     expect(screen.getByText('inferred by name')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open rows: the 2 sales rows holding 17' }));
     expect(openTable).toHaveBeenCalledWith('sales', [{ column: 'productId', operator: '_eq', value: 17 }]);
@@ -123,5 +128,90 @@ describe('DataIssuesView orphans', () => {
     expect(cells.filter((c) => c.tabIndex === 0)).toHaveLength(1);
     expect(within(grid).queryAllByRole('rowheader')).toHaveLength(0);
     expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['rating', 'body', 'empty']);
+  });
+});
+
+describe('DataIssuesView duplicates', () => {
+  const duplicates = {
+    table: { schema: 'main', name: 'sales' }, columns: ['note'], keyColumns: ['id'],
+    groups: [
+      { values: [null], count: 2, sampleKeys: ['1', '2'] },
+      { values: ['NULL'], count: 2, sampleKeys: ['3', '4'] },
+    ],
+    totalGroups: 2, totalRows: 4, truncated: false,
+  };
+
+  it("clears the result and the spinner when the table changes, never showing the last table's rows (H-08)", async () => {
+    vi.mocked(bridge.dbaFindDuplicates).mockImplementation(() => Promise.resolve({ status: 'ok', data: duplicates, unavailable: null, partial: [] }) as never);
+    render(<DataIssuesView focus={{ tab: 'dataissues', schema: 'main', table: 'sales', nonce: 1 }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicates' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'note' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find duplicates' }));
+    expect(await screen.findByText('2 duplicated values across 4 rows.')).toBeTruthy();
+
+    // H-05: the SQL NULL group is marked; the text 'NULL' is plain text.
+    const cells = screen.getAllByText('NULL');
+    expect(cells.map((c) => c.className)).toEqual(['dba-null', 'dba-dt-value']);
+
+    fireEvent.change(screen.getByLabelText('Table'), { target: { value: 'main\u0000lines' } });
+    expect(screen.queryByText('2 duplicated values across 4 rows.')).toBeNull();
+    expect(screen.queryByText('Loading…')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'note' })).toBeNull();
+    expect(vi.mocked(bridge.dbaFindDuplicates)).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a column the engine cannot group disabled, saying why (H-07)', async () => {
+    render(<DataIssuesView focus={{ tab: 'dataissues', schema: 'main', table: 'sales', nonce: 1 }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicates' }));
+    const doc = await screen.findByRole('checkbox', { name: /doc/ });
+    expect((doc as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/xml: cannot be compared/)).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: 'note' }) as HTMLInputElement).disabled).toBe(false);
+    expect(isGroupable('XML')).toBe(false);
+    expect(isGroupable('nvarchar(200)')).toBe(true);
+  });
+});
+
+describe('wording', () => {
+  it('pluralises counts (H-21)', () => {
+    expect(plural(1, 'row')).toBe('1 row');
+    expect(plural(2, 'row')).toBe('2 rows');
+    expect(plural(1, 'duplicated value')).toBe('1 duplicated value');
+  });
+
+  it('says one orphan row holds one value', async () => {
+    render(<DataIssuesView />);
+    const run = await screen.findByRole('button', { name: 'Find orphans in every table' });
+    await vi.waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(run);
+    expect(await screen.findByText('1 row holds 1 value with no matching Orders row.')).toBeTruthy();
+    expect(screen.getByText('2 rows hold 1 value with no matching Products (main) row.')).toBeTruthy();
+  });
+
+  it("tells SQL NULL from the text 'NULL' in running text: orphan values and the min … max line", () => {
+    expect(orphanText([null, 4], 'Orders')).toBe('NULL · 4 (no matching Orders row)');
+    expect(orphanText(['NULL', 4], 'Orders')).toBe("'NULL' · 4 (no matching Orders row)");
+    const range = (min: string | null) => ({ column: 'note', rows: 3, nulls: 0, min, max: 'zebra', mean: null, p50: null, maxLength: null } as DbaColumnProfile);
+    expect(statLine(range(null))).toContain('NULL … zebra');
+    expect(statLine(range('NULL'))).toContain("'NULL' … zebra");
+  });
+
+  it("marks a SQL NULL top value apart from the text 'NULL' in the profile table", async () => {
+    const column = { column: 'note', dataType: 'nvarchar', family: 'text', rows: 4, nulls: 2, distinct: 2, distinctApprox: false, min: null, max: null, mean: null, p50: null, outliers: 0, maxLength: null, minLength: null, blanks: 0, histogram: [], note: null,
+      topValues: [{ value: null, count: 2 }, { value: 'NULL', count: 2 }] } as unknown as DbaColumnProfile;
+    vi.mocked(bridge.dbaProfileColumns).mockImplementation(() => Promise.resolve({ status: 'ok', data: { rows: 4, sampled: false, sampleNote: null, columns: [column] }, unavailable: null, partial: [] }) as never);
+    render(<DataIssuesView focus={{ tab: 'dataissues', schema: 'main', table: 'sales', nonce: 1 }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Profile sales' }));
+    const row = (await screen.findByRole('rowheader', { name: 'note' })).closest('tr')!;
+    const top = row.lastElementChild as HTMLElement;
+    expect(top.textContent).toBe('NULL (2), NULL (2)');
+    expect(within(top).getAllByText('NULL').map((c) => c.className)).toEqual(['dba-null', 'dba-dt-value']);
+  });
+
+  it('labels the placeholder-date count as on or before 1970-01-01, not at it (H-20)', () => {
+    const date = { column: 'born', rows: 3, nulls: 0, min: '0001-01-01', max: '2020-01-01', mean: null, p50: null, maxLength: null, epochZeroCount: 1 } as DbaColumnProfile;
+    expect(statLine(date)).toContain('1 on or before 1970-01-01');
+    expect(statLine(date)).not.toContain('at 1970-01-01');
   });
 });

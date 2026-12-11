@@ -64,8 +64,10 @@ export function cell(row: Locator, colId: string): Locator {
 
 /**
  * The heading label the editor derives from a raw table name — the E2E mirror
- * of edit-db's `humanizeName` (examples/edit-db/src/lib/humanize.ts): split on
- * underscores/hyphens/camelCase, Title Case each word, join with spaces.
+ * of `@bifrostql/react`'s `humanizeTableName` for the plain names these
+ * fixtures use: split on underscores/hyphens/camelCase, Title Case each word,
+ * join with spaces. The real one also spells acronyms (ID, URL) and splits
+ * digits ("Wide 001"); no table opened here has either.
  */
 export function humanizeTableName(name: string): string {
   return name

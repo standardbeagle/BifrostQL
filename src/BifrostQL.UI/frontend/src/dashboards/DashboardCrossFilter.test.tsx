@@ -213,7 +213,7 @@ describe("dashboard slicers", () => {
 
   it("names a foreign-key value by its linked row and filters by its key, as a number", async () => {
     const { sent } = await openDashboard(dashboard([slicer("customer_id")]));
-    const select = await screen.findByRole("combobox", { name: "Customer Id" });
+    const select = await screen.findByRole("combobox", { name: "Customer ID" });
     await waitFor(() => expect(within(select).getByRole("option", { name: "Cy (2)" })).toBeTruthy());
     const index = within(select).getAllByRole("option").findIndex((option) => option.textContent === "Cy (2)") - 1;
     fireEvent.change(select, { target: { value: String(index) } });

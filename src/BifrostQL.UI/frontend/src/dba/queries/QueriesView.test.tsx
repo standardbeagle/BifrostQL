@@ -121,7 +121,7 @@ describe('formatStat', () => {
     expect(formatStat(12.345, 'ms')).toBe('12.35 ms');
     expect(formatStat(1500, 'ms')).toBe('1.50 s');
     expect(formatStat(2500, 'µs')).toBe('2.5 ms');
-    expect(formatStat(2048, 'bytes')).toBe('2.0 KB');
+    expect(formatStat(2048, 'bytes')).toBe('2.00 KiB');
     expect(formatStat(99.5, 'pct')).toBe('99.5%');
     expect(formatStat(true, 'count')).toBe('Yes');
   });

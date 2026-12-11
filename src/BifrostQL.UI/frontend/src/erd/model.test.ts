@@ -25,6 +25,16 @@ describe('ER diagram schema mapping', () => {
     expect(graph.edges.find((edge) => edge.data?.kind === 'polymorphic')?.label).toContain('polymorphic');
   });
 
+  it('draws a composite foreign key as one edge that names every column pair', () => {
+    // The bug-hunt lead: Enrollment (CourseCode, Term) → Course. One relationship is one edge;
+    // its join columns carry both pairs, in order.
+    const course = table('course', { primaryKeys: ['courseCode', 'term'] });
+    const enrollment = table('enrollment', { singleJoins: [{ name: 'course', sourceColumnNames: ['courseCode', 'term'], destinationTable: 'course', destinationColumnNames: ['courseCode', 'term'], relationshipKind: 'foreign-key' }] });
+    const graph = mapSchemaToErd([course, enrollment]);
+    expect(graph.edges).toHaveLength(1);
+    expect(graph.edges[0]).toMatchObject({ source: 'enrollment', target: 'course', data: { kind: 'foreign-key', columns: 'courseCode, term → courseCode, term' } });
+  });
+
   it('lays out 100 tables and filters a N-hop neighborhood', async () => {
     const tables = Array.from({ length: 100 }, (_, index) => table(`t${index}`, { dbName: `${index < 50 ? 'sales' : 'ops'}.t${index}`, singleJoins: index ? [{ name: `t${index - 1}`, sourceColumnNames: ['id'], destinationTable: `t${index - 1}`, destinationColumnNames: ['id'] }] : [] }));
     const graph = mapSchemaToErd(tables);

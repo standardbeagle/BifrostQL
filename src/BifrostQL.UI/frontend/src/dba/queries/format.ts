@@ -1,16 +1,14 @@
+import { formatBytes } from '../bytes';
 import type { DbaColumnSpec, DbaUnit, DbaValue } from '../types';
+import { formatTimestamp } from '../time';
 
-const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 
 /** A statistic in its column's unit, for a table cell or a detail row. Null and missing are blank. */
 export function formatStat(value: DbaValue | undefined, unit: DbaUnit): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (unit === 'time' || unit === 'text' || typeof value === 'string') {
-    if (unit === 'time' && typeof value === 'string') {
-      const at = new Date(value);
-      return Number.isNaN(at.getTime()) ? value : at.toLocaleString();
-    }
+    if (unit === 'time' && typeof value === 'string') return formatTimestamp(value);
     return String(value);
   }
   switch (unit) {
@@ -20,12 +18,8 @@ export function formatStat(value: DbaValue | undefined, unit: DbaUnit): string {
       return value >= 1000 ? formatStat(value / 1000, 'ms') : `${round(value)} µs`;
     case 'pct':
       return `${round(value)}%`;
-    case 'bytes': {
-      let unitIndex = 0;
-      let v = value;
-      while (v >= 1024 && unitIndex < BYTE_UNITS.length - 1) { v /= 1024; unitIndex += 1; }
-      return `${unitIndex === 0 ? v : v.toFixed(1)} ${BYTE_UNITS[unitIndex]}`;
-    }
+    case 'bytes':
+      return formatBytes(value);
     default:
       return Number.isInteger(value) ? value.toLocaleString() : round(value).toLocaleString();
   }

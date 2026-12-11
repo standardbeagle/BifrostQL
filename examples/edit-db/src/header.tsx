@@ -27,6 +27,13 @@ interface HeaderRouteParams {
     [key: string]: string | undefined;
 }
 
+/**
+ * A quick-search hint or refusal: a bubble under the search box, laid over
+ * the content below rather than in the header's flow.
+ */
+const QUICK_SEARCH_MESSAGE_CLASS =
+    'absolute left-0 right-0 top-full z-30 mt-1 rounded-md border border-border bg-popover px-2 py-1 text-xs shadow-sm';
+
 interface ColumnOption {
     key: string;
     value: string;
@@ -220,8 +227,13 @@ export function Header() {
                 box shrank below the column select + input minimums, Filter and (with a
                 quick search active) Clear, and overflow-hidden cut Clear off under Home
                 or past the window's edge; now the group wraps to its own line. */}
+            {/* The search group and its messages share one box: a message floats
+                under the search, over the grid's top edge, instead of taking a
+                line of the header. As a full-width line it wrapped Home/Add onto
+                a third row and pushed the grid down ~60 px for one sentence (H-31). */}
             {options && options.length > 0 && (
-                <div data-print="hide" className="flex items-center border border-border rounded-md overflow-hidden flex-[2_2_16rem] min-w-min max-w-full max-sm:order-1">
+                <div data-print="hide" data-testid="quick-search" className="relative flex-[2_2_16rem] min-w-min max-w-full max-sm:order-1">
+                <div className="flex items-center border border-border rounded-md overflow-hidden w-full">
                     <Select value={column} onValueChange={setColumn}>
                         <SelectTrigger size="sm" aria-label="Search column" className="w-auto min-w-[6rem] max-w-[45%] shrink border-0 rounded-none border-r border-border h-8 text-xs">
                             <SelectValue />
@@ -272,16 +284,17 @@ export function Header() {
                         </Button>
                     )}
                 </div>
-            )}
-            {searchError && (
-                <p id="quick-search-error" role="alert" data-print="hide" className="basis-full text-xs text-destructive max-sm:order-1">
-                    {searchError}
-                </p>
-            )}
-            {searchHint && !searchError && (
-                <p id="quick-search-hint" role="status" data-print="hide" className="basis-full text-xs text-muted-foreground max-sm:order-1">
-                    {searchHint}
-                </p>
+                {searchError && (
+                    <p id="quick-search-error" role="alert" className={QUICK_SEARCH_MESSAGE_CLASS + ' text-destructive'}>
+                        {searchError}
+                    </p>
+                )}
+                {searchHint && !searchError && (
+                    <p id="quick-search-hint" role="status" className={QUICK_SEARCH_MESSAGE_CLASS + ' text-muted-foreground'}>
+                        {searchHint}
+                    </p>
+                )}
+                </div>
             )}
             {tableSchema && (
                 <div data-print="hide" className="flex items-center gap-px border border-border rounded-md overflow-hidden shrink-0">

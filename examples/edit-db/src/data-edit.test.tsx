@@ -45,6 +45,19 @@ vi.mock('@/components/ui/label', () => ({
 }));
 
 // Test the validation logic directly
+/**
+ * The form field with this id, once the dialog has rendered it. A bare
+ * `waitFor(() => document.getElementById(id)!)` resolves at once with null
+ * (the `!` throws nothing), so a slow render fired events at no element.
+ */
+async function fieldById(id: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const el = document.getElementById(id);
+    if (!el) throw new Error(`no field #${id} yet`);
+    return el;
+  });
+}
+
 function validateField(
   value: unknown,
   column: Partial<Column>,
@@ -960,7 +973,9 @@ describe('DataEditDialog explicit NULL for nullable text', () => {
     expect(updateDetail()!.notes).toBe('');
   });
 
-  it('a NULL the user did not touch saves as NULL and shows the control as already NULL', async () => {
+  // H-34: an untouched field is not in the update at all, so the NULL stays
+  // NULL in the database without the form writing it back.
+  it('a NULL the user did not touch stays out of the update and shows the control as already NULL', async () => {
     await renderWithRow({ id: 1, title: 't', notes: null });
     const control = screen.getByRole('button', { name: 'Set NULL for notes' });
     expect(control).toBeDisabled();
@@ -968,7 +983,7 @@ describe('DataEditDialog explicit NULL for nullable text', () => {
     fireEvent.change(document.getElementById('title')!, { target: { value: 'renamed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updateDetail()).toBeDefined());
-    expect(updateDetail()).toMatchObject({ title: 'renamed', notes: null });
+    expect(updateDetail()).toEqual({ id: 1, title: 'renamed' });
   });
 
   it('offers no Set NULL control on a NOT NULL text column', async () => {
@@ -1134,7 +1149,7 @@ describe('DataEditDialog insert leaves database defaults to the database', () =>
   // Create, while the grid's inline edit refused it as it was typed.
   it('flags a value a number column cannot take as it is typed, before blur', async () => {
     renderAdd([column('name'), column('credit_limit', { paramType: 'Decimal', dbType: 'decimal(10,2)', isNullable: true, required: false })]);
-    const credit = await waitFor(() => document.getElementById('credit_limit')!);
+    const credit = await fieldById('credit_limit');
     fireEvent.change(credit, { target: { value: '12abc' } });
     await waitFor(() => expect(credit).toHaveAttribute('aria-invalid', 'true'));
     // An empty required field still waits for blur or submit.
@@ -1205,7 +1220,7 @@ describe('DataEditDialog with the login grants', () => {
 
   it('refuses Create with the reason when the login cannot insert', async () => {
     renderAdd(['read', 'update', 'delete']);
-    const name = await waitFor(() => document.getElementById('name')!);
+    const name = await fieldById('name');
     fireEvent.change(name, { target: { value: 'Ada' } });
 
     const create = screen.getByRole('button', { name: 'Create' });
@@ -1221,7 +1236,7 @@ describe('DataEditDialog with the login grants', () => {
   it('creates the row when the login can insert', async () => {
     // Control: the same dialog with the grant sends the insert.
     renderAdd(['read', 'create']);
-    const name = await waitFor(() => document.getElementById('name')!);
+    const name = await fieldById('name');
     fireEvent.change(name, { target: { value: 'Ada' } });
 
     const create = screen.getByRole('button', { name: 'Create' });
@@ -1260,7 +1275,7 @@ describe('DataEditDialog required-field message', () => {
         <DataEditDialog table="products" editId="" onClose={() => {}} />
       </FetcherProvider></QueryClientProvider>,
     );
-    const name = await waitFor(() => document.getElementById('name')!);
+    const name = await fieldById('name');
     // The repro: Create on the empty form. A submit runs the blur validator
     // too, and each keeps its own entry in the field's errorMap.
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
@@ -1297,5 +1312,174 @@ describe('isContentColumn', () => {
     expect(isContentColumn(text({ dbType: 'blob', isLargeValue: true }))).toBe(true);
     expect(isContentColumn(text({ dbType: 'text', paramType: 'JSON', isLargeValue: false }))).toBe(true);
     expect(isContentColumn(text({ dbType: 'varchar(40)' }))).toBe(false);
+  });
+});
+
+// H-27 / H-28: natural and composite keys on the record form.
+describe('DataEditDialog key columns', () => {
+  const column = (name: string, label: string, over: Record<string, unknown> = {}) => ({
+    dbName: name, graphQlName: name, name, label,
+    paramType: 'String!', dbType: 'nvarchar(20)',
+    isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {},
+    required: true,
+    ...over,
+  });
+  // dbo.Enrollment: a composite natural key, no identity, no label column of its own.
+  const enrollment = {
+    name: 'enrollment', graphQlName: 'enrollment', dbName: 'Enrollment', label: 'Enrollment', labelColumn: 'course_code',
+    primaryKeys: ['course_code', 'year'], singleJoins: [], multiJoins: [],
+    columns: [
+      column('course_code', 'Course Code', { isPrimaryKey: true }),
+      column('year', 'Year', { isPrimaryKey: true, paramType: 'Int!', dbType: 'int' }),
+      column('grade', 'Grade', { isNullable: true, required: false, paramType: 'String' }),
+    ],
+  };
+
+  function renderDialog(editId: string, row?: Record<string, unknown>) {
+    schemaMock.schema.data = [enrollment];
+    schemaMock.schema.findTable.mockReturnValue(enrollment);
+    fetcherQuery.mockReset();
+    fetcherQuery.mockImplementation((query: string) =>
+      query.trimStart().startsWith('mutation') ? Promise.resolve({ enrollment: 1 }) : Promise.resolve({ value: { data: row ? [row] : [] } }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="enrollment" editId={editId} onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+  }
+
+  function mutationDetail(): Record<string, unknown> {
+    const call = fetcherQuery.mock.calls.find(([q]) => String(q).trimStart().startsWith('mutation'))!;
+    return (call[1] as { detail: Record<string, unknown> }).detail;
+  }
+
+  // H-27: Add on Course/SalesOrder showed only Title; the insert could never
+  // carry its key ("No value provided for a non-null variable").
+  it('asks for every key column on Add and sends them in the insert', async () => {
+    renderDialog('');
+    const code = await fieldById('course_code');
+    const year = document.getElementById('year')!;
+    expect(code).not.toHaveAttribute('readonly');
+    fireEvent.change(code, { target: { value: 'BIO101' } });
+    fireEvent.change(year, { target: { value: '2026' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(fetcherQuery.mock.calls.some(([q]) => String(q).includes('insertSingle'))).toBe(true));
+    expect(mutationDetail()).toMatchObject({ course_code: 'BIO101', year: 2026 });
+  });
+
+  // H-28: the edit dialog was titled "BIO101::2026" and showed only Grade.
+  it('titles an edit by its key and shows the key values read-only', async () => {
+    renderDialog('BIO101::2026', { course_code: 'BIO101', year: 2026, grade: 'A' });
+    expect(await screen.findByRole('dialog', { name: 'Enrollment: Course Code BIO101, Year 2026' })).toBeInTheDocument();
+    expect(screen.queryByText(/BIO101::2026/)).not.toBeInTheDocument();
+    const keys = screen.getAllByTestId('key-field');
+    expect(keys.map((k) => k.textContent)).toEqual(['Course Code', 'Year']);
+    const code = document.getElementById('key-course_code') as HTMLInputElement;
+    expect(code.value).toBe('BIO101');
+    expect(code).toHaveAttribute('readonly');
+    expect((document.getElementById('key-year') as HTMLInputElement).value).toBe('2026');
+    // No editable input for a key column on an edit.
+    expect(document.getElementById('course_code')).toBeNull();
+    expect(document.getElementById('year')).toBeNull();
+  });
+
+  it('saves only the changed field, addressed by the route key', async () => {
+    renderDialog('BIO101::2026', { course_code: 'BIO101', year: 2026, grade: 'A' });
+    const grade = await fieldById('grade');
+    fireEvent.change(grade, { target: { value: 'B' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => expect(fetcherQuery.mock.calls.some(([q]) => String(q).includes('updateSingle'))).toBe(true));
+    expect(mutationDetail()).toEqual({ course_code: 'BIO101', year: 2026, grade: 'B' });
+  });
+});
+
+// H-34: Postgres jsonb 'null' arrives as null, the form seeded meta empty,
+// and saving a change to Tag alone wrote SQL NULL over it.
+describe('DataEditDialog sends only what changed', () => {
+  const column = (name: string, over: Record<string, unknown> = {}) => ({
+    dbName: name, graphQlName: name, name, label: name,
+    paramType: 'String', dbType: 'text',
+    isPrimaryKey: false, isIdentity: false, isNullable: true, isReadOnly: false, metadata: {},
+    isLargeValue: false, required: false,
+    ...over,
+  });
+  const note = {
+    name: 'note', graphQlName: 'note', dbName: 'note', label: 'Note', labelColumn: 'tag',
+    primaryKeys: ['id'], singleJoins: [], multiJoins: [],
+    columns: [
+      column('id', { isPrimaryKey: true, isIdentity: true, isReadOnly: true, isNullable: false, paramType: 'Int!', dbType: 'integer' }),
+      column('tag'),
+      column('meta', { paramType: 'JSON', dbType: 'jsonb' }),
+      column('due_on', { paramType: 'DateTime', dbType: 'date' }),
+      column('score', { paramType: 'Float', dbType: 'double precision' }),
+      column('is_pinned', { paramType: 'Boolean', dbType: 'boolean' }),
+    ],
+  };
+
+  it('leaves untouched fields, a JSON null among them, out of the update', async () => {
+    schemaMock.schema.data = [note];
+    schemaMock.schema.findTable.mockReturnValue(note);
+    fetcherQuery.mockReset();
+    fetcherQuery.mockImplementation((query: string) =>
+      query.trimStart().startsWith('mutation')
+        ? Promise.resolve({ note: 1 })
+        : Promise.resolve({ value: { data: [{ id: 5, tag: 'old', meta: null, due_on: null, score: null, is_pinned: null }] } }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="note" editId="5" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+    const tag = await waitFor(() => {
+      const input = screen.getAllByTestId('mock-input').find((i) => (i as HTMLInputElement).value === 'old');
+      if (!input) throw new Error('tag not rendered');
+      return input;
+    });
+    fireEvent.change(tag, { target: { value: 'new' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => expect(fetcherQuery.mock.calls.some(([q]) => String(q).includes('updateSingle'))).toBe(true));
+    const call = fetcherQuery.mock.calls.find(([q]) => String(q).includes('updateSingle'))!;
+    const detail = (call[1] as { detail: Record<string, unknown> }).detail;
+    expect(detail).toEqual({ id: 5, tag: 'new' });
+    expect(detail).not.toHaveProperty('meta');
+  });
+});
+
+// H-33: Create on an empty required field said "Label is required."; typing
+// "abc" (and leaving the field) kept the message until the next submit.
+describe('DataEditDialog submit refusal clears when the field is edited', () => {
+  it('drops "is required" once the field has a value', async () => {
+    const table = {
+      name: 'empty_thing', graphQlName: 'empty_thing', dbName: 'EmptyThing', label: 'Empty Thing', labelColumn: 'label',
+      primaryKeys: ['id'], singleJoins: [], multiJoins: [],
+      columns: [
+        { dbName: 'id', graphQlName: 'id', name: 'id', label: 'ID', paramType: 'Int!', dbType: 'int', isPrimaryKey: true, isIdentity: true, isNullable: false, isReadOnly: true, metadata: {}, required: false },
+        { dbName: 'label', graphQlName: 'label', name: 'label', label: 'Label', paramType: 'String!', dbType: 'nvarchar(40)', isPrimaryKey: false, isIdentity: false, isNullable: false, isReadOnly: false, metadata: {}, required: true },
+      ],
+    };
+    schemaMock.schema.data = [table];
+    schemaMock.schema.findTable.mockReturnValue(table);
+    fetcherQuery.mockReset();
+    fetcherQuery.mockResolvedValue({ empty_thing: 1 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
+        <DataEditDialog table="empty_thing" editId="" onClose={() => {}} />
+      </FetcherProvider></QueryClientProvider>,
+    );
+    const label = await fieldById('label');
+    // The dialog focuses the empty field; pressing Create takes focus from it,
+    // so blur judges it as well as submit (the real browser's order).
+    fireEvent.focus(label);
+    fireEvent.blur(label);
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(label).toHaveAttribute('aria-invalid', 'true'));
+    expect(screen.getByText('Label is required.')).toBeInTheDocument();
+
+    // Typing alone clears it: no blur, no second Create.
+    fireEvent.change(label, { target: { value: 'abc' } });
+    await waitFor(() => expect(label).toHaveAttribute('aria-invalid', 'false'));
+    expect(screen.queryByText('Label is required.')).not.toBeInTheDocument();
   });
 });

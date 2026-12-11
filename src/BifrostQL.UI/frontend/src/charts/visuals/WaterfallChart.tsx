@@ -62,7 +62,7 @@ export function WaterfallChart(props: ChartVisualProps) {
     <YAxis width={VALUE_AXIS_WIDTH} stroke="var(--text-secondary)" tickFormatter={showNumber} />
     <ReferenceLine y={0} stroke="var(--text-secondary)" />
     <Tooltip formatter={tooltip} />
-    <Bar dataKey="span" name={plotLabel(measure, measures)} isAnimationActive={false} onClick={(entry: { payload?: WaterfallStep }) => { if (click && entry?.payload?.kind !== "total") click(entry); }} cursor={click ? "pointer" : undefined}>
+    <Bar dataKey="span" name={plotLabel(measure, measures, data.labels)} isAnimationActive={false} onClick={(entry: { payload?: WaterfallStep }) => { if (click && entry?.payload?.kind !== "total") click(entry); }} cursor={click ? "pointer" : undefined}>
       {result.steps.map((step, index) => <Cell key={index} fill={STEP_COLOR[step.kind]} />)}
     </Bar>
   </BarChart></ChartBox>;

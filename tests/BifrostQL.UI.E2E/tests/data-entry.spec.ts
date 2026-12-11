@@ -25,6 +25,25 @@ test.describe('Add leaves column defaults to the database (E-commerce)', () => {
       .poll(async () => sqlRows(page, `SELECT country, type, is_default FROM addresses WHERE street = '${stamp}'`))
       .toEqual([{ country: 'US', type: 'shipping', is_default: 0 }]);
   });
+
+  // H-33: Create on an empty form said "Street is required."; typing a street
+  // left the message (and the red border) under the filled field, through blur,
+  // until the next Create.
+  test('a required-field refusal from Create goes once the field is filled', async ({ page }) => {
+    await openTable(page, 'addresses');
+    const dialog = await openAddRow(page);
+    const street = dialog.locator('#street');
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    await expect(street).toHaveAttribute('aria-invalid', 'true');
+    await expect(dialog.getByText(/^Street is required/)).toBeVisible();
+
+    await street.pressSequentially('abc');
+    await expect(street).toHaveAttribute('aria-invalid', 'false');
+    await expect(dialog.getByText(/^Street is required/)).toHaveCount(0);
+    await dialog.locator('#city').focus();
+    await expect(street).toHaveAttribute('aria-invalid', 'false');
+    await expect(dialog.getByText(/^Street is required/)).toHaveCount(0);
+  });
 });
 
 /**

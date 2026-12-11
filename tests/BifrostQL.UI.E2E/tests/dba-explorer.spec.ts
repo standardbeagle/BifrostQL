@@ -19,6 +19,10 @@ async function openExplorer(page: Page) {
   return { panel, tree };
 }
 
+// The DBA pane's one byte formatter (src/dba/bytes.ts, H-14): whole bytes, then binary units with
+// three significant digits ("8.00 KiB", "12.5 KiB", "512 KiB").
+const BYTES = /^(\d{1,4} B|\d\.\d{2} (KiB|MiB)|\d{2}\.\d (KiB|MiB)|\d{3,4} (KiB|MiB))$/;
+
 const nodeRow = (scope: ReturnType<Page['locator']>, kind: string, name: string) =>
   scope.locator(`tr[data-node-kind="${kind}"][data-node-name="${name}"]`);
 
@@ -32,7 +36,7 @@ test('the object tree shows main, its tables with rows and size, and a table\'s 
   const customers = nodeRow(tree, 'table', 'customers');
   await expect(customers).toHaveAttribute('aria-level', '3');
   await expect(customers.locator('td[data-col="rows"]')).toHaveText(/\d/);
-  await expect(customers.locator('td[data-col="reservedBytes"]')).toHaveText(/\d+(\.\d)? (B|KB|MB)/);
+  await expect(customers.locator('td[data-col="reservedBytes"]')).toHaveText(BYTES);
 
   // Keyboard: focus the row, open it with ArrowRight, step into the first index, back out.
   await customers.click();

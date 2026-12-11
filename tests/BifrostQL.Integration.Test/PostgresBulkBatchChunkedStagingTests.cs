@@ -27,7 +27,9 @@ public sealed class PostgresBulkBatchChunkedStagingTests : IAsyncLifetime
             CREATE TYPE fill_side AS ENUM ('buy', 'sell');
             CREATE TABLE fills (id INT PRIMARY KEY, side fill_side NOT NULL, trade_day DATE NOT NULL, quantity INT NOT NULL);
             """,
-            new[] { "public.fills { bulk-batch-threshold: 50 }" },
+            // server-validation off on side: its native enum labels would otherwise refuse "hold"
+            // before the batch is staged, and the control below needs PostgreSQL to refuse it.
+            new[] { "public.fills { bulk-batch-threshold: 50 }", "public.fills.side { server-validation: off }" },
             services: s => s.AddSingleton<ILoggerProvider>(_logs));
     }
 

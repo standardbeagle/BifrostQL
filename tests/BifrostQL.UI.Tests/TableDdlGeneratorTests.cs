@@ -82,4 +82,19 @@ public sealed class TableDdlGeneratorTests : IDisposable
         ddl.Should().MatchRegex(@"""title""\s+VARCHAR\(80\)\s+NOT NULL");
         ddl.Should().Contain("PRIMARY KEY (\"id\")");
     }
+
+    [Fact]
+    public async Task Generate_UntypedColumn_SaysTheTypeIsUnknownInsteadOfASqlServerType()
+    {
+        // SQLite lets a column have no declared type. The sketch printed sql_variant, a SQL
+        // Server type, for every engine: DDL that looked real and would not run.
+        var model = await SeedAndLoadAsync("CREATE TABLE notes (id INTEGER PRIMARY KEY, body)");
+        var table = model.GetTableFromDbName("notes");
+
+        var ddl = TableDdlGenerator.Generate(table, _factory.Dialect);
+
+        ddl.Should().MatchRegex(@"""body""\s+/\* type unknown \*/");
+        ddl.Should().NotContain("sql_variant");
+        ddl.Should().MatchRegex(@"""id""\s+INTEGER", "a typed column keeps its declared type");
+    }
 }

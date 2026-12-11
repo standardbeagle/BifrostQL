@@ -21,7 +21,7 @@
 // {columns, rows}, and the page prints a table; `hero: {column: 'DeletedDt'}`
 // lifts one cell of the first row into the readout. A GraphQL answer with
 // errors prints them in red and the readout shows the first message.
-// `hero.text` shows a fixed word in the readout instead of the value (the
+// `hero.bad` paints the readout red (a wrong value). `hero.text` shows a fixed word in the readout instead of the value (the
 // real answer stays in the response pane). `rows: {path, total}` prints the
 // array at `path` of a GraphQL answer as a table (and the number at `total`
 // above it) instead of the JSON, so a page of rows fits; `hit` (a column)
@@ -51,6 +51,7 @@ export function consolePage({title = 'Console'} = {}) {
   table{border-collapse:collapse;font:18px 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace}
   th{color:var(--mut);text-align:left;font-weight:600;padding:4px 18px 4px 0;border-bottom:1px solid var(--line)}
   td{padding:6px 18px 6px 0}td.hit{color:var(--ok);font-weight:700}
+  body.badhit .res .hit{background:rgba(248,81,73,.16);outline-color:var(--bad)}body.badhit td.hit{color:var(--bad)}
   .hero{display:none;flex-wrap:wrap;min-width:0;align-items:baseline;gap:4px 16px;padding:16px 18px 20px;border-top:1px solid var(--line);background:var(--panel)}
   .hero.on{display:flex}
   .hero span{white-space:nowrap;font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
@@ -262,9 +263,10 @@ export function consolePage({title = 'Console'} = {}) {
       } else if (cfg.hero && value != null) {
         $('heroLabel').textContent = bad ? (cfg.hero.label || 'error') : (cfg.hero.label || cfg.hero.column || '');
         $('heroValue').textContent = cfg.hero.text || String(value);
-        hero.className = 'hero on' + (bad ? ' bad' : '') + (cfg.hero.small ? ' small' : '');
+        hero.className = 'hero on' + (bad || cfg.hero.bad ? ' bad' : '') + (cfg.hero.small ? ' small' : '');
         void hero.offsetWidth; hero.classList.add('flash');
       }
+      document.body.classList.toggle('badhit', !!(cfg.hero && (bad || cfg.hero.bad))); // a bad readout's row is red too
       if (cfg.check) await check(true, read);
       window.consoleRuns++;
     } finally { clearTimeout(shown); clearInterval(tick); $('run').disabled = false; }

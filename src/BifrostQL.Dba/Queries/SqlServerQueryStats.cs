@@ -42,13 +42,17 @@ public sealed class SqlServerQueryStats : IDbaQueryStats
             SUBSTRING(st.text, (qs.statement_start_offset / 2) + 1,
                 ((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END
                   - qs.statement_start_offset) / 2) + 1),
-            DB_NAME(st.dbid),
+            DB_NAME(COALESCE(st.dbid, pdb.dbid)),
             qs.execution_count, qs.total_worker_time, qs.total_elapsed_time, qs.total_logical_reads,
             qs.total_physical_reads, qs.total_logical_writes, qs.total_rows, /*SPILLS*/,
             qs.min_elapsed_time, qs.max_elapsed_time, qs.last_execution_time, qs.creation_time,
             CONVERT(varchar(34), qs.query_hash, 1), CONVERT(varchar(34), qs.query_plan_hash, 1)
         FROM sys.dm_exec_query_stats AS qs
         CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
+        -- Ad hoc and prepared statements have no st.dbid; the plan's dbid names the database, as
+        -- the list (CacheTopSql) reads it.
+        OUTER APPLY (SELECT TOP (1) CAST(pa.value AS int) AS dbid
+                     FROM sys.dm_exec_plan_attributes(qs.plan_handle) AS pa WHERE pa.attribute = 'dbid') AS pdb
         WHERE qs.plan_handle = @plan_handle AND qs.statement_start_offset = @start AND qs.statement_end_offset = @end
         """;
 

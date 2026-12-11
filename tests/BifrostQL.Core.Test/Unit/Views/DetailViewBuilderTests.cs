@@ -57,7 +57,7 @@ public class DetailViewBuilderTests
 
         var html = builder.GenerateDetailView("Users", data);
 
-        Assert.Contains("<dt>Id</dt>", html);
+        Assert.Contains("<dt>ID</dt>", html);
         Assert.Contains("<dd>42</dd>", html);
         Assert.Contains("<dt>Name</dt>", html);
         Assert.Contains("<dd>Alice</dd>", html);

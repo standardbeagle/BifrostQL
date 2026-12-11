@@ -9,8 +9,10 @@ namespace BifrostQL.Core.Modules;
 /// row it reads the current state-column value, asks the table's
 /// <see cref="StateMachineDefinition"/> for outgoing transitions, filters them
 /// to the set the caller's roles permit (reusing <see cref="StateMachineRoleGate"/>,
-/// the same rule the mutation enforcement path uses), and returns the distinct
-/// list of reachable target state names.
+/// the same rule the mutation enforcement path uses) and the set no
+/// <c>transition-not-by</c> rule refuses the caller (<see cref="TransitionActors.Judge"/>,
+/// the write's own comparison), and returns the distinct list of reachable target
+/// state names.
 /// </summary>
 public sealed class StateMachineTransitionsProvider : IComputedColumnProvider
 {
@@ -43,10 +45,13 @@ public sealed class StateMachineTransitionsProvider : IComputedColumnProvider
 
         var identity = StateMachineRoleGate.BuildIdentity(context.UserContext);
         var adminRole = PolicyConfigCollector.AdminRoleOf(context.Table);
+        var actor = new Lazy<string?>(() => ReadActor(context));
 
         var targets = definition.Transitions
             .Where(t => string.Equals(t.From, currentState.Trim(), StringComparison.OrdinalIgnoreCase))
             .Where(t => StateMachineRoleGate.CanUseTransition(t, identity, _evaluator, adminRole))
+            .Where(t => t.DistinctActorColumns.Count == 0
+                        || TransitionActors.Judge(definition, t, column => ReadColumn(context, column), actor.Value) == NotByVerdict.Clears)
             .Select(t => t.To)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -55,18 +60,39 @@ public sealed class StateMachineTransitionsProvider : IComputedColumnProvider
     }
 
     private static string? ReadCurrentState(ComputedColumnContext context, string stateColumn)
-    {
-        // The synthesized definition declares the state column (DB name) as its
-        // only dependency, so the projected row is keyed by that name. Fall back
-        // to the GraphQL name lookup defensively.
-        if (context.Row.TryGetValue(stateColumn, out var value) && value is not null)
-            return value.ToString();
+        => ReadColumn(context, stateColumn)?.ToString();
 
-        if (context.Table.ColumnLookup.TryGetValue(stateColumn, out var byDb)
+    /// <summary>
+    /// A dependency column's value. The synthesized definition declares the state column and
+    /// every <c>transition-not-by</c> column (DB names) as dependencies, so the projected row is
+    /// keyed by those names. Falls back to the GraphQL name lookup defensively.
+    /// </summary>
+    private static object? ReadColumn(ComputedColumnContext context, string column)
+    {
+        if (context.Row.TryGetValue(column, out var value) && value is not null and not DBNull)
+            return value;
+
+        if (context.Table.ColumnLookup.TryGetValue(column, out var byDb)
             && context.Row.TryGetValue(byDb.GraphQlName, out var graphQlValue)
-            && graphQlValue is not null)
-            return graphQlValue.ToString();
+            && graphQlValue is not null and not DBNull)
+            return graphQlValue;
 
         return null;
+    }
+
+    /// <summary>
+    /// The caller's audit actor, or null when it cannot be read (no claim, or a claim the write
+    /// would refuse). A read never fails for it: the rule's transitions are left out instead.
+    /// </summary>
+    private static string? ReadActor(ComputedColumnContext context)
+    {
+        try
+        {
+            return TransitionActors.ActorText(context.Model, context.UserContext);
+        }
+        catch (Resolvers.BifrostExecutionError)
+        {
+            return null;
+        }
     }
 }

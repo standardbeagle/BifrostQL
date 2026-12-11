@@ -227,6 +227,12 @@ public sealed class QueryAnalysisIntegrationTests(ITestOutputHelper output)
         detail.Data!.Text.Should().Contain(marker);
         Convert.ToInt64(detail.Data.Stats["executions"], CultureInfo.InvariantCulture).Should().BeGreaterThanOrEqualTo(5);
         detail.Data.StatColumns.Select(c => c.Key).Should().BeEquivalentTo(detail.Data.Stats.Keys);
+        if (engine == BifrostDbProvider.SqlServer)
+        {
+            // H-11: an ad hoc batch has no text dbid, so the detail named no database while the
+            // list, which falls back to the plan's dbid, did.
+            detail.Data.Stats["database"].Should().Be(await db.ScalarAsync("SELECT DB_NAME()"));
+        }
 
         var planRef = detail.Data.Plans.Should().NotBeEmpty().And.Subject.First().PlanRef;
         var plan = await session.Provider.QueryStats.StoredPlanAsync(session, planRef, CancellationToken.None);

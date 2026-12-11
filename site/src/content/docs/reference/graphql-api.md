@@ -47,7 +47,9 @@ endpoint. Use this page for the rules and naming, and your printed schema for yo
 - **Schema-description root fields.** `_dbSchema` (tables and columns as the caller may see them,
   see [_dbSchema Reference](/BifrostQL/reference/db-schema/)), `_grants` (the caller's own grants),
   `_policyGrants` (every grant name referenced by the model's policy metadata or listed in
-  `policy-extra-grants`, regardless of who holds them), and `_maxQueryRows` (the row ceiling).
+  `policy-extra-grants`, regardless of who holds them), `_maxQueryRows` (the row ceiling), and
+  `_canCreate(table: String!, values: JSON): Boolean!` (whether the caller's insert of those
+  values would pass policy, see [Ask before a create](/BifrostQL/guides/authorization/#ask-before-a-create)).
 
 The examples below come from this sample database and metadata:
 
@@ -357,7 +359,7 @@ Example error response for a PostgreSQL foreign-key violation:
   "data": { "orders": null },
   "errors": [
     {
-      "message": "Customer Id must match an existing Customers record.",
+      "message": "Customer ID must match an existing Customers record.",
       "path": ["orders"],
       "extensions": {
         "code": "FOREIGN_KEY_VIOLATION",
@@ -403,6 +405,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `SCHEMA_ERROR` | Set by `BifrostExecutionError.SchemaError`: the schema could not be loaded or read. |
 | `SCHEMA_RELOADED` | The `BifrostExecutionError.ErrorCode` of the `The schema was reloaded while this request ran; send the request again.` refusal. Every front door answers it as retryable rather than as an internal error: OData 503 with `Retry-After`, pgwire SQLSTATE 40001, RESP `-TRYAGAIN`, LDAP busy, gRPC UNAVAILABLE, MCP `schema_reloaded`. |
 | `STATEMENT_TIMEOUT` | A statement the database cancelled at its own time limit (`BifrostExecutionError.IsStatementTimeout`). The GraphQL HTTP middleware throws such a request to the host as `Resolvers.BifrostStatementTimeoutException`; every other front door answers with this code, which the caller may retry. |
+| `TOKEN_READ_ONLY` | A read-only caller (a read-only API token, or a user-context row with `read_only` true) sent a mutation, `_batch` or file upload; queries are answered. |
 | `VALIDATION_FAILED` | A database error whose code the model lists in `:root { db-error-passthrough: … }`, such as a trigger's `RAISE EXCEPTION` (`P0001`): the message is the one the SQL wrote, verbatim, and `extensions.constraint` carries the name given with `RAISE ... USING CONSTRAINT` when there is one. |
 <!-- generated:end error-codes -->
 

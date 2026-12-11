@@ -680,11 +680,50 @@ export function buildDependentCountsQuery(
     return request ? { ...request, links } : null;
 }
 
+/**
+ * Which cells of a page hold SQL NULL, for the columns the page read could not
+ * tell: a large binary the grid does not select (H-37, every such cell said
+ * "content"), and a JSON column, whose JSON `null` and SQL NULL both arrive as
+ * null (H-34). One alias per column, `n<i>`, each the page's rows AND
+ * `{<column>: {_null: true}}`, selecting the key columns. Null for a keyless
+ * table, an empty page or no columns.
+ */
+export function buildNullProbeQuery(
+    table: Pick<Table, 'name' | 'primaryKeys' | 'columns'>,
+    pks: readonly PkFilter[],
+    columns: readonly string[],
+): { query: string; variables: Record<string, unknown>; columns: readonly string[] } | null {
+    if (columns.length === 0) return null;
+    const rows = rowsByPkFilter(table, pks);
+    if (!rows) return null;
+    const keys = table.primaryKeys ?? [];
+    const selections = columns.map((column, i) => {
+        assertGraphQlName(column, 'null probe column');
+        return `n${i}: ${table.name}(filter: {and: [${rows.filterText}, {${column}: {_null: true}}]} limit: ${pks.length}) { data { ${keys.join(' ')} } }`;
+    });
+    return {
+        query: `query NullProbe_${table.name}(${rows.params.join(', ')}) { ${selections.join(' ')} }`,
+        variables: rows.variables,
+        columns,
+    };
+}
+
 function rowsByPkRequest(
     table: Pick<Table, 'name' | 'primaryKeys' | 'columns'>,
     pks: readonly PkFilter[],
     selection: string,
 ): { query: string; variables: Record<string, unknown> } | null {
+    const rows = rowsByPkFilter(table, pks);
+    if (!rows) return null;
+    const query = `query GetRowsByPk_${table.name}(${rows.params.join(', ')}) { value: ${table.name}(filter: ${rows.filterText} limit: ${pks.length}) { data { ${selection} } } }`;
+    return { query, variables: rows.variables };
+}
+
+/** `{or: [pkEq, ...]}` over `pks`, with its variable declarations and values. Null for a keyless table or no rows. */
+function rowsByPkFilter(
+    table: Pick<Table, 'name' | 'primaryKeys' | 'columns'>,
+    pks: readonly PkFilter[],
+): { params: string[]; variables: Record<string, unknown>; filterText: string } | null {
     assertGraphQlName(table.name, 'rows-by-pk table name');
     const keys = table.primaryKeys ?? [];
     if (keys.length === 0 || pks.length === 0) return null;
@@ -706,8 +745,7 @@ function rowsByPkRequest(
         rowClauses.push(clauses.length === 1 ? clauses[0] : `{and: [${clauses.join(', ')}]}`);
     });
     const filterText = rowClauses.length === 1 ? rowClauses[0] : `{or: [${rowClauses.join(', ')}]}`;
-    const query = `query GetRowsByPk_${table.name}(${params.join(', ')}) { value: ${table.name}(filter: ${filterText} limit: ${pks.length}) { data { ${selection} } } }`;
-    return { query, variables };
+    return { params, variables, filterText };
 }
 
 /**

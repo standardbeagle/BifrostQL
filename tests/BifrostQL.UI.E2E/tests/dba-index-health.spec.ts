@@ -33,8 +33,11 @@ test('lists indexes with density, flags the duplicate, and reindexes through the
   const row = panel.locator(`tr[data-index="${INDEX}"]`);
   await expect(row).toBeVisible();
   await expect(row).toContainText('%');
-  // Two identical indexes: one is badged as the droppable duplicate, the other kept.
-  await expect(panel.locator('tr[data-index^="ix_e2e_orders_status"]').filter({ hasText: 'duplicate' })).toHaveCount(1);
+  // Two identical indexes: both rows say so (H-15). The first by name is kept and badged
+  // "duplicate (keep)"; its twin is the droppable "duplicate". Exactly that pair, no more.
+  await expect(row.locator('.dba-indexes__badge')).toHaveText(['duplicate (keep)']);
+  await expect(panel.locator(`tr[data-index="${DUPLICATE}"] .dba-indexes__badge`)).toHaveText(['duplicate']);
+  await expect(panel.locator('.dba-indexes__badge').filter({ hasText: /^duplicate( \(keep\))?$/ })).toHaveCount(2);
   await expect(panel.getByRole('note').filter({ hasText: 'SQLite keeps no usage counters.' })).toBeVisible();
   await expect(panel.getByRole('alert')).toHaveCount(0);
 

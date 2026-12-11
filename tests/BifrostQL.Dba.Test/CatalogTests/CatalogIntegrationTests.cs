@@ -150,6 +150,100 @@ public sealed class CatalogIntegrationTests
         count.Data!.Rows.Should().Be(999, "the first range holds ids 1..999");
     }
 
+    [SkippableFact]
+    public async Task A_partitioned_tables_detail_sums_its_partitions_as_the_tree_does()
+    {
+        // The detail of a Postgres partitioned table read the parent's own size and tuples: 0 B and
+        // 0 rows beside the tree's sums.
+        const BifrostDbProvider engine = BifrostDbProvider.PostgreSql;
+        SkipUnlessConfigured(engine);
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-partdetail");
+        var session = await db.SessionAsync();
+        var (_, parent) = await TablesLevelAsync(session);
+        var events = Named(await ChildrenAsync(session, parent.Ref), "events");
+        events.Metrics.ReservedBytes.Should().BeGreaterThan(0, "the tree sums the partitions");
+
+        var detail = (await session.Provider.Catalog.NodeDetailAsync(session, new DbaNodeRequest(events.Ref), Ct)).Data!;
+
+        string? Value(string label) => detail.Properties.Single(p => p.Label == label).Value;
+        long.Parse(Value("Total size")!, System.Globalization.CultureInfo.InvariantCulture).Should().Be(events.Metrics.ReservedBytes);
+        long.Parse(Value("Rows (estimate)")!, System.Globalization.CultureInfo.InvariantCulture).Should().Be(events.Metrics.Rows);
+        long.Parse(Value("Live rows")!, System.Globalization.CultureInfo.InvariantCulture).Should().BeGreaterThan(0);
+        detail.Properties.Should().Contain(p => p.Label == "Partition key" && p.Value == "RANGE (id)");
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
+    public async Task A_tables_definition_comes_from_the_catalog_with_its_key_foreign_key_and_indexes(BifrostDbProvider engine)
+    {
+        // H-04: the definition held only columns, NULL/NOT NULL and an unnamed key.
+        SkipUnlessConfigured(engine);
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-ddl");
+        var session = await db.SessionAsync();
+        var (_, parent) = await TablesLevelAsync(session);
+        var orders = Named(await ChildrenAsync(session, parent.Ref), "orders");
+
+        var ddl = (await session.Provider.Catalog.NodeDetailAsync(session, new DbaNodeRequest(orders.Ref), Ct)).Data!.Ddl;
+
+        ddl.Should().NotBeNull();
+        // The editor's "Copy DDL" (get-table-ddl) reads the same text by name.
+        var schema = engine switch
+        {
+            BifrostDbProvider.SqlServer => "dbo",
+            BifrostDbProvider.PostgreSql => "public",
+            BifrostDbProvider.MySql => (string)(await db.ScalarAsync("SELECT DATABASE()"))!,
+            _ => "main",
+        };
+        (await BifrostQL.Dba.Catalog.DbaTableDefinition.ReadAsync(session, schema, "orders", Ct)).Should().Be(ddl);
+        (await BifrostQL.Dba.Catalog.DbaTableDefinition.ReadAsync(session, schema, "no_such_table", Ct)).Should().BeNull();
+        ddl.Should().Contain("CREATE TABLE");
+        foreach (var index in new[] { "ix_orders_customer", "ix_orders_customer_dup", "ix_orders_customer_status" })
+            ddl.Should().Contain(index, "every index on the table is part of its definition");
+        ddl.Should().Contain("REFERENCES");
+        if (engine != BifrostDbProvider.Sqlite)
+            ddl.Should().Contain("FOREIGN KEY");
+        ddl.Should().Contain("PRIMARY KEY");
+        switch (engine)
+        {
+            case BifrostDbProvider.SqlServer:
+                ddl.Should().Contain("IDENTITY(1, 1)").And.Contain("CONSTRAINT [PK__orders").And.Contain("PRIMARY KEY CLUSTERED")
+                    .And.Contain("[total] decimal(12, 2) NOT NULL").And.Contain("[status] nvarchar(20) NOT NULL");
+                break;
+            case BifrostDbProvider.PostgreSql:
+                ddl.Should().Contain("DEFAULT nextval(").And.Contain("CONSTRAINT \"orders_pkey\" PRIMARY KEY (id)")
+                    .And.Contain("CREATE INDEX ix_orders_customer ON public.orders USING btree (customer_id);");
+                break;
+            case BifrostDbProvider.MySql:
+                ddl.Should().Contain("AUTO_INCREMENT").And.Contain("CONSTRAINT `fk_orders_customer`");
+                break;
+        }
+    }
+
+    [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer)]
+    [InlineData(BifrostDbProvider.PostgreSql)]
+    public async Task A_tables_definition_keeps_defaults_and_the_partition_key(BifrostDbProvider engine)
+    {
+        SkipUnlessConfigured(engine);
+        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-ddl2");
+        var session = await db.SessionAsync();
+        var (_, parent) = await TablesLevelAsync(session);
+        var tables = await ChildrenAsync(session, parent.Ref);
+
+        if (engine == BifrostDbProvider.SqlServer)
+        {
+            var fragmented = Named(tables, "fragmented");
+            var ddl = (await session.Provider.Catalog.NodeDetailAsync(session, new DbaNodeRequest(fragmented.Ref), Ct)).Data!.Ddl;
+            ddl.Should().Contain("DEFAULT (newid())").And.Contain("[payload] char(200) NOT NULL");
+        }
+        else
+        {
+            var events = Named(tables, "events");
+            var ddl = (await session.Provider.Catalog.NodeDetailAsync(session, new DbaNodeRequest(events.Ref), Ct)).Data!.Ddl;
+            ddl.Should().Contain("PARTITION BY RANGE (id)");
+        }
+    }
+
     [SkippableTheory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Paging_a_level_carries_the_sentinel_and_the_next_offset(BifrostDbProvider engine)

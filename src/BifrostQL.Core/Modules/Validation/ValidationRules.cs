@@ -55,11 +55,19 @@ public sealed record ValidationRules
 
     /// <summary>
     /// The values a column accepts, from its <c>enum-values</c> metadata (comma-separated,
-    /// each entry trimmed). <c>_dbSchema</c> publishes this list as <c>enumValues</c> and
-    /// server validation refuses a value outside it, so the two never disagree. Null when
-    /// the column declares none.
+    /// each entry trimmed), else from the column's native enum type
+    /// (<see cref="Model.ColumnDto.NativeEnumValues"/>). <c>_dbSchema</c> publishes this list as
+    /// <c>enumValues</c> and server validation refuses a value outside it, so the two never
+    /// disagree. Null when the column has neither.
     /// </summary>
     public IReadOnlyList<string>? EnumValues { get; init; }
+
+    /// <summary>
+    /// True when <see cref="EnumValues"/> is the column's native enum type, not an
+    /// <c>enum-values</c> rule: a value outside it is one the database itself refuses, so server
+    /// validation answers it with the database's code (<c>INVALID_VALUE</c>), not a rule's.
+    /// </summary>
+    public bool EnumValuesAreNative { get; init; }
 
     /// <summary>
     /// Display labels for <see cref="EnumValues"/>, from <c>enum-labels</c>: one per value, in
@@ -131,7 +139,10 @@ public sealed record ValidationRules
 
     public static ValidationRules ForColumn(ColumnDto column)
     {
-        var enumValues = ParseEnumValues(column.GetMetadataValue(MetadataKeys.Enum.Values));
+        // An enum-values rule wins; else a native enum's own values (a PostgreSQL enum type, a
+        // MySQL ENUM column), which the database enforces anyway.
+        var declaredEnumValues = ParseEnumValues(column.GetMetadataValue(MetadataKeys.Enum.Values));
+        var enumValues = declaredEnumValues ?? column.NativeEnumValues;
         var metadataMaxLength = Utils.MetadataNumber.PositiveIntOrNull(
             column.GetMetadataValue(MetadataKeys.Validation.MaxLength), MetadataKeys.Validation.MaxLength);
         // The captured schema length counts characters for character types and
@@ -157,6 +168,7 @@ public sealed record ValidationRules
             PatternMessage = Clean(column.GetMetadataValue(MetadataKeys.Validation.PatternMessage))
                 ?? Clean(column.GetMetadataValue(MetadataKeys.DataType.Title)),
             EnumValues = enumValues,
+            EnumValuesAreNative = declaredEnumValues is null && enumValues is not null,
             EnumLabels = ParseEnumLabels(enumValues, column.GetMetadataValue(MetadataKeys.Enum.Labels)),
             InputType = Clean(column.GetMetadataValue(MetadataKeys.Validation.InputType)),
             // Recognize the shared on/off switch vocabulary (true/on/yes/1/enabled…)
@@ -253,7 +265,7 @@ public sealed record ValidationRules
         return TemporalKind.None;
     }
 
-    private static string BaseTypeName(string? dataType)
+    internal static string BaseTypeName(string? dataType)
     {
         var normalized = StringNormalizer.NormalizeType(dataType);
         var paren = normalized.IndexOf('(');

@@ -48,7 +48,7 @@ namespace BifrostQL.UI.Web
                 var registry = http.RequestServices.GetService<BifrostProfileRegistry>();
                 var result = new List<object>
                 {
-                    new { id = "default", label = "Database (raw)", serverProfile = (string?)null },
+                    new { id = ProfileActivation.RawDefaultId, label = ProfileActivation.RawDefaultLabel, serverProfile = (string?)null },
                 };
                 if (registry != null)
                 {
@@ -57,7 +57,7 @@ namespace BifrostQL.UI.Web
                         result.Add(new
                         {
                             id = profile.Name,
-                            label = profile.Label ?? profile.Name,
+                            label = ProfileActivation.PickerLabel(profile.Name, profile.Label),
                             serverProfile = profile.Name,
                         });
                     }

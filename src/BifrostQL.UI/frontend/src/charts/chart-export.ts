@@ -10,13 +10,13 @@ import { plotKey, plotLabel, plotsPercent } from "./derived-measures";
 export function chartCsv(data: ChartData, measures: readonly ChartMeasure[], dimensionLabel: string, flowLabel = "To"): string {
   if (data.kind === "sankey") {
     const measure = measures[0] ?? { op: "count" as const };
-    return buildCsv([dimensionLabel, flowLabel, measureLabel(measure)], data.links.map((link) => [data.nodes[link.source]?.name ?? "", data.nodes[link.target]?.name ?? "", link.value]));
+    return buildCsv([dimensionLabel, flowLabel, measureLabel(measure, data.labels)], data.links.map((link) => [data.nodes[link.source]?.name ?? "", data.nodes[link.target]?.name ?? "", link.value]));
   }
   if (data.series) {
     return buildCsv([dimensionLabel, ...data.series.map((segment) => segment.label)], data.points.map((point) => [point.category, ...data.series!.map((segment) => point.values[segment.key] ?? null)]));
   }
   const percent = (measure: ChartMeasure, value: number | null | undefined) => value == null ? null : plotsPercent(measure) ? Math.round(value * 1_000_000) / 10_000 : value;
-  const headers = [dimensionLabel, ...measures.map((measure) => `${plotLabel(measure, measures)}${plotsPercent(measure) ? " (%)" : ""}`)];
+  const headers = [dimensionLabel, ...measures.map((measure) => `${plotLabel(measure, measures, data.labels)}${plotsPercent(measure) ? " (%)" : ""}`)];
   if (data.points.length === 0 && data.totals) return buildCsv(headers, [["Total", ...measures.map((measure) => data.totals![measureKey(measure)] ?? null)]]);
   return buildCsv(headers, data.points.map((point) => [point.category, ...measures.map((measure) => percent(measure, point.values[plotKey(measure)]))]));
 }

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { exactNumericScale, formatNumberForDisplay } from '@bifrostql/react';
 import { Check, X } from 'lucide-react';
 import { EmptyValue } from '../components/empty-value';
-import { binaryByteLength, formatBinaryPreview, isBinaryDbType } from './content-detect';
+import { binaryByteLength, binaryHex, formatBinaryPreview, isBinaryDbType, isRowVersionColumn } from './content-detect';
 import type { Column } from '../types/schema';
 
 /**
@@ -74,6 +74,19 @@ function isDateTimeType({ param, db }: { param: string; db: string }): boolean {
         || (db === 'timestamp' && param !== 'string');
 }
 /**
+ * Whether a column holds a date or a date-time by its type alone, on any
+ * engine: `DateTime`/`DateTimeOffset`, and the ones the server sends as
+ * String (SQL Server and Postgres `date`, Postgres `timestamp[tz]`). Null for
+ * any other column, display-format metadata notwithstanding.
+ */
+export function columnDateKind(column: Pick<Column, 'paramType' | 'dbType'>): 'date' | 'datetime' | null {
+    const t = baseType(column as Column);
+    if (isDateTimeType(t)) return 'datetime';
+    if (isDateType(t)) return 'date';
+    return null;
+}
+
+/**
  * Resolve the effective format: an explicit override key wins, then the main
  * `display-format` metadata, else inferred from the column type. Passing
  * `formatKey` lets a context default to the main template when its own is unset.
@@ -114,17 +127,6 @@ function toDate(value: unknown): Date | null {
         return isNaN(d.getTime()) ? null : d;
     }
     return null;
-}
-
-/**
- * The two values a date column stores to mean "not set": the Unix epoch
- * (timestamp 0, or the calendar date 1970-01-01) and .NET/SQL
- * DateTime.MinValue (year 0001). Only these exact markers count; real
- * historical dates (1900, 1969) are real data.
- */
-function isUnsetSentinel(date: Date, raw: unknown): boolean {
-    if (typeof raw === 'string' && DATE_ONLY.test(raw)) return raw === '1970-01-01' || date.getFullYear() <= 1;
-    return date.getTime() === 0 || date.getUTCFullYear() <= 1;
 }
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -247,7 +249,6 @@ function formatterFor(fmt: DisplayFormat | null): (value: unknown) => ReactNode 
             return (value) => {
                 const date = toDate(value);
                 if (!date) return String(value); // unparseable → show raw rather than hide it
-                if (isUnsetSentinel(date, value)) return <EmptyValue kind="unset" title={String(value)} />;
                 return <span title={exactFmt.format(date)}>{display.format(date)}</span>;
             };
         }
@@ -255,7 +256,6 @@ function formatterFor(fmt: DisplayFormat | null): (value: unknown) => ReactNode 
             return (value) => {
                 const date = toDate(value);
                 if (!date) return String(value);
-                if (isUnsetSentinel(date, value)) return <EmptyValue kind="unset" title={String(value)} />;
                 return (
                     <span title={exactFmt.format(date)} className="cursor-help underline decoration-dotted decoration-muted-foreground/40 underline-offset-2">
                         {formatRelative(date)}
@@ -309,6 +309,12 @@ function formatBinary(value: unknown): ReactNode {
     );
 }
 
+/** A rowversion: the counter as SQL Server prints it, 0x00000000000007D9 (H-40). */
+function formatRowVersion(value: unknown): ReactNode {
+    if (typeof value !== 'string') return String(value);
+    return <span className="font-mono text-xs">{binaryHex(value)}</span>;
+}
+
 function compileColumnFormatter(column: Column, formatKey: string | undefined): CellFormatter {
     // Enum columns often store codes (0, 1, 2) whose meaning lives in the labels.
     const labels = enumLabelMap(column);
@@ -316,7 +322,9 @@ function compileColumnFormatter(column: Column, formatKey: string | undefined): 
     // With no explicit format, a boolean column renders as a glyph and an exact
     // numeric one without the database's scale padding.
     const numericScale = displayFormat === null ? exactNumericScale(baseType(column).db, column.scale) : null;
-    const format = displayFormat === null && isBinaryDbType(column.dbType ?? '')
+    const format = displayFormat === null && isRowVersionColumn({ dbType: column.dbType ?? '', paramType: column.paramType })
+        ? formatRowVersion
+        : displayFormat === null && isBinaryDbType(column.dbType ?? '')
         ? formatBinary
         : displayFormat === null && baseType(column).param === 'boolean'
         ? formatBoolean

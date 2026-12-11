@@ -25,7 +25,7 @@ public sealed class PostgresCatalog : IDbaCatalog
     /// A parameter; an object id (<see cref="uint"/>) goes as the <c>oid</c> type, which Npgsql
     /// does not infer from a CLR <see cref="uint"/>.
     /// </summary>
-    private static void Param(DbCommand cmd, string name, object? value)
+    internal static void Param(DbCommand cmd, string name, object? value)
     {
         if (value is uint oid)
         {
@@ -117,6 +117,36 @@ public sealed class PostgresCatalog : IDbaCatalog
          WHERE {where}
          ORDER BY total DESC NULLS LAST, c.relname
          LIMIT @lim OFFSET @off
+        """;
+
+    /// <summary>
+    /// A table's or partition's detail. A partitioned table holds no rows or pages of its own,
+    /// so its counts, sizes and statistics are its leaf partitions' summed, as the tree's row is
+    /// (<see cref="TablesSql"/>); reading the parent's own showed 0 B / 0 rows beside the tree's
+    /// 1.9 MB / 20,000.
+    /// </summary>
+    internal const string TableDetailSql = """
+        SELECT pg_get_userbyid(c.relowner), COALESCE(t.spcname, '(database default)'), c.relpersistence::text,
+               CASE WHEN c.relkind = 'p' AND a.analyzed THEN a.tuples WHEN c.relkind = 'p' THEN -1 ELSE c.reltuples END::bigint,
+               a.live, a.dead, a.seq, a.idx, a.ins, a.upd, a.del, a.hot, a.vacuumed, a.analyzed_at,
+               a.total, a.tbl, a.idxsize,
+               pg_relation_filepath(c.oid), pg_get_expr(c.relpartbound, c.oid),
+               CASE WHEN c.relkind = 'p' THEN pg_get_partkeydef(c.oid) END
+          FROM pg_class c
+          LEFT JOIN pg_tablespace t ON t.oid = c.reltablespace
+          CROSS JOIN LATERAL (
+              SELECT SUM(GREATEST(l.reltuples, 0)) AS tuples, bool_or(l.reltuples >= 0) AS analyzed,
+                     SUM(s.n_live_tup) AS live, SUM(s.n_dead_tup) AS dead, SUM(s.seq_scan) AS seq, SUM(s.idx_scan) AS idx,
+                     SUM(s.n_tup_ins) AS ins, SUM(s.n_tup_upd) AS upd, SUM(s.n_tup_del) AS del, SUM(s.n_tup_hot_upd) AS hot,
+                     MAX(GREATEST(s.last_vacuum, s.last_autovacuum)) AS vacuumed, MAX(GREATEST(s.last_analyze, s.last_autoanalyze)) AS analyzed_at,
+                     SUM(pg_total_relation_size(l.oid)) AS total, SUM(pg_table_size(l.oid)) AS tbl, SUM(pg_indexes_size(l.oid)) AS idxsize
+                FROM pg_class l
+                LEFT JOIN pg_stat_user_tables s ON s.relid = l.oid
+               WHERE l.oid = ANY (CASE WHEN c.relkind = 'p'
+                                       THEN ARRAY(SELECT pt.relid FROM pg_partition_tree(c.oid) pt WHERE pt.isleaf)
+                                       ELSE ARRAY[c.oid] END)
+          ) a
+         WHERE c.oid = @r
         """;
 
     private const string TablesInSchema = "c.relnamespace = @n AND c.relkind IN ('r', 'p', 'm', 'f') AND NOT c.relispartition AND (@r::oid IS NULL OR c.oid = @r)";
@@ -434,19 +464,7 @@ public sealed class PostgresCatalog : IDbaCatalog
             {
                 var r = id.Number(R);
                 var rel = await ResolveRelationAsync(session, dbConn, node, r, ct);
-                var lastVacuum = "GREATEST(s.last_vacuum, s.last_autovacuum)";
-                var props = await FirstAsync(session, dbConn, $"""
-                    SELECT pg_get_userbyid(c.relowner), COALESCE(t.spcname, '(database default)'), c.relpersistence::text, c.reltuples::bigint,
-                           s.n_live_tup, s.n_dead_tup, s.seq_scan, s.idx_scan, s.n_tup_ins, s.n_tup_upd, s.n_tup_del, s.n_tup_hot_upd,
-                           {lastVacuum}, GREATEST(s.last_analyze, s.last_autoanalyze),
-                           pg_total_relation_size(c.oid), pg_table_size(c.oid), pg_indexes_size(c.oid),
-                           pg_relation_filepath(c.oid), pg_get_expr(c.relpartbound, c.oid),
-                           CASE WHEN c.relkind = 'p' THEN pg_get_partkeydef(c.oid) END
-                      FROM pg_class c
-                      LEFT JOIN pg_tablespace t ON t.oid = c.reltablespace
-                      LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
-                     WHERE c.oid = @r
-                    """, cmd => Param(cmd, "@r", (uint)r), x => new List<DbaProperty>
+                var props = await FirstAsync(session, dbConn, TableDetailSql, cmd => Param(cmd, "@r", (uint)r), x => new List<DbaProperty>
                 {
                     Prop("Table", $"{rel.Schema}.{rel.Name}"), Prop("Kind", RelKind(rel.Kind)), Prop("Owner", x.Str(0)), Prop("Tablespace", x.Str(1)),
                     Prop("Persistence", x.Str(2) switch { "u" => "unlogged", "t" => "temporary", _ => "permanent" }),
@@ -460,7 +478,8 @@ public sealed class PostgresCatalog : IDbaCatalog
                 }, ct) ?? throw Gone(node, nameof(PostgresCatalog));
                 props.RemoveAll(p => p.Value is null && p.Label.StartsWith("Partition", StringComparison.Ordinal));
                 var open = db.Current && node.Kind == DbaNodeKinds.Table ? new DbaTableName(rel.Schema, rel.Name) : null;
-                return DbaSection<DbaNodeDetail>.Ok(new DbaNodeDetail(props, null, open, IndexColumns));
+                var ddl = await DbaTableDdl.TryAsync(async () => await DbaTableDdl.PostgresAsync(session, dbConn, r, rel.Schema, rel.Name, ct), nameof(PostgresCatalog));
+                return DbaSection<DbaNodeDetail>.Ok(new DbaNodeDetail(props, ddl, open, IndexColumns));
             }
             case DbaNodeKinds.Index or DbaNodeKinds.Partition:
             {

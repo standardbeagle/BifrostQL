@@ -87,8 +87,9 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
         }
 
         // Level 3 consolidates the engine's own measured suggestions with the workload's.
-        var patterns = new List<AccessPattern>(request.Level != 2 ? engine.Patterns : []);
-        var unmatched = await PatternsAsync(session, statements, tables, null, patterns, ct);
+        var fromStatements = new List<AccessPattern>();
+        var unmatched = await PatternsAsync(session, statements, tables, null, fromStatements, ct);
+        var patterns = FoldEngineAdvice(request.Level != 2 ? engine.Patterns : [], fromStatements);
         if (unmatched > 0)
             notes.Add($"{unmatched} statement{(unmatched == 1 ? "" : "s")} touched no table in this scope and {(unmatched == 1 ? "was" : "were")} skipped.");
 
@@ -153,7 +154,7 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
         if (fromRecording)
             return (null, workload.Unavailable);
 
-        var fallback = new DbaUnavailable(workload.Unavailable?.Code ?? DbaReasonCode.NotImplemented, FallbackSentence, null, DbaFeatures.Advisor);
+        var fallback = WorkloadReason(workload.Unavailable, FallbackSentence);
         var top = await TopQueriesAsync(session, ct);
         if (top.Count > 0)
         {
@@ -165,8 +166,19 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
             partial.Add(fallback);
             return (engine.Statements, null);
         }
-        return (null, new DbaUnavailable(workload.Unavailable?.Code ?? DbaReasonCode.NotApplicable, NoInputSentence, null, DbaFeatures.Advisor));
+        return (null, WorkloadReason(workload.Unavailable, NoInputSentence));
     }
+
+    /// <summary>
+    /// The advisor's reason when the workload seam had nothing. The card's heading comes from the
+    /// code and its body from the sentence, so they must tell one story: a real cause (a missing
+    /// extension, a permission) keeps its own sentence and remedy, with <paramref name="sentence"/>
+    /// after it; with no real cause the code is "not applicable" and the sentence is ours alone.
+    /// </summary>
+    internal static DbaUnavailable WorkloadReason(DbaUnavailable? why, string sentence) =>
+        why is { Code: not (DbaReasonCode.NotApplicable or DbaReasonCode.NotImplemented) }
+            ? new DbaUnavailable(why.Code, $"{why.Sentence} {sentence}", why.Remedy, DbaFeatures.Advisor)
+            : new DbaUnavailable(DbaReasonCode.NotApplicable, sentence, null, DbaFeatures.Advisor);
 
     private async Task<IReadOnlyList<DbaWorkloadStatement>> TopQueriesAsync(DbaSession session, CancellationToken ct)
     {
@@ -292,6 +304,37 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
             }
         }
         return unmatched;
+    }
+
+    /// <summary>
+    /// Joins the engine's own advice (SQL Server's missing-index DMVs) to the statements' patterns.
+    /// A DMV entry that seeks exactly the columns a statement's read of the same table seeks is the
+    /// engine's record of that statement's need, not a second need: it folds into the statement's
+    /// pattern (which gains the hinted columns and the engine basis) instead of standing beside it,
+    /// where the same executions were counted twice and drew a second index for one statement.
+    /// </summary>
+    internal static List<AccessPattern> FoldEngineAdvice(IReadOnlyList<AccessPattern> engineAdvice, IReadOnlyList<AccessPattern> fromStatements)
+    {
+        var statements = fromStatements.ToList();
+        var result = new List<AccessPattern>();
+        foreach (var e in engineAdvice)
+        {
+            var own = OwnRead(statements, 0, e.Table, e.Equality.Concat(e.Range));
+            if (own < 0)
+            {
+                result.Add(e);
+                continue;
+            }
+            var p = statements[own];
+            statements[own] = p with
+            {
+                Referenced = p.Referenced.Union(e.Referenced, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal),
+                Basis = "engine",
+                CostBefore = p.CostBefore ?? e.CostBefore,
+            };
+        }
+        result.AddRange(statements);
+        return result;
     }
 
     /// <summary>

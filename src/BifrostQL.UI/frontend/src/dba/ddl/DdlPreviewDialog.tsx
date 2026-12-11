@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { ConfirmDialog } from '@standardbeagle/edit-db';
 import { bridgeErrorText } from '../../lib/native-bridge';
 import { dbaDdlApply } from '../dba-bridge';
+import { formatBytes } from '../bytes';
 import type { DbaDdlApplyResponse, DbaDdlPreviewResponse } from '../types';
 
 export interface DdlPreviewDialogProps {
@@ -98,13 +99,3 @@ export function DdlPreviewDialog({ preview, actionLabel, destructive, onClose, o
   );
 }
 
-export function formatBytes(bytes: number): string {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
-}

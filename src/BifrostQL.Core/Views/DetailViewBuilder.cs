@@ -152,28 +152,8 @@ namespace BifrostQL.Core.Views
             return tableName;
         }
 
-        private static string FormatLabel(string columnName)
-        {
-            var sb = new StringBuilder(columnName.Length + 4);
-            for (var i = 0; i < columnName.Length; i++)
-            {
-                var c = columnName[i];
-                if (c == '_' || c == '-')
-                {
-                    sb.Append(' ');
-                    continue;
-                }
-                if (i == 0)
-                {
-                    sb.Append(char.ToUpperInvariant(c));
-                    continue;
-                }
-                if (char.IsUpper(c) && i > 0 && !char.IsUpper(columnName[i - 1]))
-                    sb.Append(' ');
-                sb.Append(c);
-            }
-            return sb.ToString();
-        }
+        // The one server label rule (H-26): a copy here read "Department Id" beside the editor's "Department ID".
+        private static string FormatLabel(string columnName) => Utils.DisplayNames.Humanize(columnName);
 
         private static string Encode(string value) => WebUtility.HtmlEncode(value);
     }

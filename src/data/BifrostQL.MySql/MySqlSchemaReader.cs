@@ -71,6 +71,9 @@ SELECT
         WHEN c.data_type = 'bit' AND c.numeric_precision > 1 THEN CONCAT('bit(', c.numeric_precision, ')')
         ELSE NULL
     END AS CHAR) AS native_data_type,
+    -- An ENUM column's members are only in its COLUMN_TYPE (enum('a','b')); ColumnDto parses
+    -- them into NativeEnumValues so forms offer a select. SET is a multi-value type, not offered.
+    CASE WHEN c.data_type = 'enum' THEN c.column_type ELSE NULL END AS enum_column_type,
     c.character_maximum_length,
     c.character_octet_length,
     c.numeric_precision,

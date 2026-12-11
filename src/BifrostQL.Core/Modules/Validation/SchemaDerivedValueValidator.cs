@@ -28,6 +28,96 @@ public static class SchemaDerivedValueValidator
         ValidateIntegerRange(label, column, value, typeMapper, errors);
         ValidateDecimalPrecision(label, rules, value, errors);
         ValidateBinaryLength(label, rules, value, errors);
+        ValidateIdentifierText(label, column, value, errors);
+    }
+
+    /// <summary>
+    /// A GUID column (<c>uniqueidentifier</c>, <c>uuid</c>) and a network-address column
+    /// (<c>inet</c>, <c>cidr</c>) take text on the wire. Text that is not a GUID or an IP
+    /// address reached the engine and came back as the generic "A database error occurred",
+    /// with no field named (H-30). A PostgreSQL <c>interval</c> column is the same case: text
+    /// the engine cannot read came back INVALID_VALUE with no field named. Refused here with
+    /// the field's own message; the client's <c>validateField</c> (<c>@bifrostql/react</c>)
+    /// applies the same rule.
+    /// </summary>
+    private static void ValidateIdentifierText(string label, ColumnDto column, object? value, List<string> errors)
+    {
+        if (value is not string text || string.IsNullOrWhiteSpace(text))
+            return;
+        switch (ValidationRules.BaseTypeName(column.EffectiveDataType))
+        {
+            case "uniqueidentifier" or "uuid":
+                if (!Guid.TryParse(text.Trim(), out _) && !PostgresUuidText.IsMatch(text.Trim()))
+                    errors.Add($"{label} must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).");
+                break;
+            case "inet" or "cidr":
+                if (!IsNetworkAddress(text.Trim()))
+                    errors.Add($"{label} must be a valid IP address (for example 192.168.0.1 or 10.0.0.0/8).");
+                break;
+            case "interval":
+                if (!IsInterval(text.Trim()))
+                    errors.Add($"{label} {IntervalMessage}");
+                break;
+        }
+    }
+
+    /// <summary>
+    /// PostgreSQL's uuid input beyond <see cref="Guid.TryParse(string?, out Guid)"/>'s forms: 32 hex
+    /// digits with a hyphen allowed after any group of four (<c>aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa</c>),
+    /// optionally in braces. PostgreSQL reads it as the same uuid, so it is not refused.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex PostgresUuidText = new(
+        "^(?:[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}|\\{[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}\\})\\z",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant
+        | System.Text.RegularExpressions.RegexOptions.NonBacktracking,
+        System.Text.RegularExpressions.Regex.InfiniteMatchTimeout);
+
+    /// <summary>The refusal for text that is not an interval; the client's <c>validateField</c> words it the same.</summary>
+    internal const string IntervalMessage = "must be a valid interval (for example 1 day 02:30:00, 3 hours or P1DT2H30M).";
+
+    // PostgreSQL's interval input (8.5.4): `[@] quantity unit [quantity unit ...] [ago]`, where a
+    // quantity is a signed number with an optional unit (1 day, 1day, 3 hrs, -1.5 hours; a bare
+    // number is seconds), a time (10:00, 1:02:03.5) or a year-month pair (1-2), and ISO 8601 with
+    // designators (P1Y2M3DT4H5M6S, PT1H, P1W) or in the alternative form (P0001-02-03T04:05:06).
+    // Broad on purpose: refusing text the engine would read is worse than letting it refuse.
+    // The value is the client's, so the match is linear-time with no wall-clock timeout
+    // (protocol-adapter-security invariant 1), which rules out lookarounds: an ISO form's
+    // "at least one part" is spelled as alternatives.
+    private const string IntervalNumber = @"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)";
+    private const string IntervalUnit =
+        @"(?:microseconds?|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|centur(?:y|ies)|millenni(?:um|ums|a)"
+        + @"|usecs?|us|msecs?|ms|secs?|s|mins?|m|hrs?|h|d|w|mons?|yrs?|y|decs?|cent|c|mils?)";
+    private const string IntervalToken =
+        @"(?:[+-]?[0-9]+:[0-9]+(?::[0-9]+(?:\.[0-9]*)?)?|[+-]?[0-9]+-[0-9]+|" + IntervalNumber + @"(?:\s*" + IntervalUnit + ")?)";
+    private const string N = IntervalNumber;
+    private const string IsoDate = "(?:" + N + "Y(?:" + N + "M)?(?:" + N + "W)?(?:" + N + "D)?|" + N + "M(?:" + N + "W)?(?:" + N + "D)?|" + N + "W(?:" + N + "D)?|" + N + "D)";
+    private const string IsoTime = "T(?:" + N + "H(?:" + N + "M)?(?:" + N + "S)?|" + N + "M(?:" + N + "S)?|" + N + "S)";
+    private static readonly System.Text.RegularExpressions.Regex IntervalText = new(
+        @"^(?:@\s*)?" + IntervalToken + @"(?:\s+" + IntervalToken + @")*(?:\s+ago)?\z"
+        + "|^P(?:" + IsoDate + "(?:" + IsoTime + ")?|" + IsoTime + @")\z"
+        + @"|^P[0-9]+-[0-9]+-[0-9]+(?:T[0-9]+:[0-9]+:[0-9]+(?:\.[0-9]*)?)?\z",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant
+        | System.Text.RegularExpressions.RegexOptions.NonBacktracking,
+        System.Text.RegularExpressions.Regex.InfiniteMatchTimeout);
+
+    /// <summary>Whether <paramref name="text"/> reads as a PostgreSQL <c>interval</c> (see <see cref="IntervalText"/>).</summary>
+    internal static bool IsInterval(string text) => IntervalText.IsMatch(text);
+
+    private static bool IsNetworkAddress(string text)
+    {
+        var slash = text.IndexOf('/');
+        var address = slash >= 0 ? text[..slash] : text;
+        if (!System.Net.IPAddress.TryParse(address, out var ip))
+            return false;
+        // TryParse also reads "1" as 0.0.0.1 and "10.1" as 10.0.0.1; the engine
+        // wants four dotted parts or colon notation.
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && address.Split('.').Length != 4)
+            return false;
+        if (slash < 0)
+            return true;
+        var max = ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32;
+        return int.TryParse(text[(slash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var prefix)
+            && prefix >= 0 && prefix <= max;
     }
 
     /// <summary>

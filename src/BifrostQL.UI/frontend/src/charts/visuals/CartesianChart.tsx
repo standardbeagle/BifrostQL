@@ -39,7 +39,7 @@ function plotSeries(props: ChartVisualProps): PlotSeries[] {
   }
   const base = type === "line" ? "line" : type === "area" || type === "area-stacked" ? "area" : "bar";
   return measures.map((measure, index) => ({
-    key: plotKey(measure), name: plotLabel(measure, measures), color: seriesColor(index), measure,
+    key: plotKey(measure), name: plotLabel(measure, measures, data.labels), color: seriesColor(index), measure,
     as: type === "combo" ? measure.as ?? (index === 0 ? "bar" : "line") : base,
     axis: type === "combo" && measure.axis === "right" ? "right" : "left",
   }));

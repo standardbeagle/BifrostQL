@@ -1,0 +1,575 @@
+[
+{
+"id": "H-01",
+"sev": "P1",
+"kind": "bug",
+"title": "Advisor: \"Covering set\" double-counts",
+"fix": [
+"bf2e1c07f",
+"346724134"
+],
+"tests": 3
+},
+{
+"id": "H-02",
+"sev": "P2",
+"kind": "bug",
+"title": "Monitor: Waits says \"Nothing is waiting.\" during a live block",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-03",
+"sev": "P1",
+"kind": "bug",
+"title": "Explorer: \"Show DDL\" keeps the previous table's DDL",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-04",
+"sev": "P2",
+"kind": "feature-gap",
+"title": "Generated DDL is incomplete",
+"fix": [
+"899b815a6"
+],
+"tests": 3
+},
+{
+"id": "H-05",
+"sev": "P2",
+"kind": "bug",
+"title": "View diff: SQL NULL and the text 'NULL' look identical",
+"fix": [
+"2485e322c",
+"cec55a1c2"
+],
+"tests": 13
+},
+{
+"id": "H-06",
+"sev": "P2",
+"kind": "bug",
+"title": "View diff: one long value blows up the table",
+"fix": [
+"2485e322c",
+"ab545e425"
+],
+"tests": 13
+},
+{
+"id": "H-07",
+"sev": "P2",
+"kind": "bug",
+"title": "Data issues: Duplicates on an XML column shows the raw engine error",
+"fix": [
+"51331ed60"
+],
+"tests": 3
+},
+{
+"id": "H-08",
+"sev": "P2",
+"kind": "bug",
+"title": "Data issues: switching table leaves the old result under \"Loading…\"",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-09",
+"sev": "P2",
+"kind": "bug",
+"title": "ER diagram: filtering to a table shows a blank canvas",
+"fix": [
+"34651a076"
+],
+"tests": 2
+},
+{
+"id": "H-10",
+"sev": "P2",
+"kind": "feature-gap",
+"title": "Saved recordings: no delete or rename, duplicate names allowed",
+"fix": [
+"06691aa0f"
+],
+"tests": 1
+},
+{
+"id": "H-11",
+"sev": "P3",
+"kind": "bug",
+"title": "Queries detail: Database is blank while the list row says BugHunt",
+"fix": [
+"d6e2c9f39"
+],
+"tests": 3
+},
+{
+"id": "H-12",
+"sev": "P3",
+"kind": "bug",
+"title": "Monitor Sessions tile: \"Idle in transaction\" value overlaps the \"Blocked\" label",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-13",
+"sev": "P3",
+"kind": "bug",
+"title": "Unstyled plain-text buttons",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-14",
+"sev": "P3",
+"kind": "naming",
+"title": "Byte units mixed: Monitor shows MiB, other tabs MB, for the same numbers",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-15",
+"sev": "P3",
+"kind": "bug",
+"title": "Index health: table wider than the viewport; duplicate badge on one index of each pair",
+"fix": [
+"d6e2c9f39",
+"2485e322c"
+],
+"tests": 16
+},
+{
+"id": "H-16",
+"sev": "P3",
+"kind": "bug",
+"title": "Index health scatter: top bubble clipped, ticks read \"9.8 KB\" / \"976.6 KB\"",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-17",
+"sev": "P3",
+"kind": "bug",
+"title": "Plan dialog: plan too small, dialog pinned top-left, INSERT targets listed as \"reads\"",
+"fix": [
+"c93d6a717"
+],
+"tests": 2
+},
+{
+"id": "H-18",
+"sev": "P3",
+"kind": "naming",
+"title": "View diff: \"Renamed in API\" on every column whose name differs only in case",
+"fix": [
+"51331ed60"
+],
+"tests": 3
+},
+{
+"id": "H-19",
+"sev": "P3",
+"kind": "naming",
+"title": "Advisor on Postgres: heading says \"needs an extension\", body says \"no workload\"",
+"fix": [
+"bf2e1c07f"
+],
+"tests": 3
+},
+{
+"id": "H-20",
+"sev": "P3",
+"kind": "bug",
+"title": "Profile: a 0001-01-01 date counted as \"1 at 1970-01-01\"; float refusal note gives the wrong reason",
+"fix": [
+"51331ed60"
+],
+"tests": 3
+},
+{
+"id": "H-21",
+"sev": "P3",
+"kind": "naming",
+"title": "Pluralisation: \"1 rows hold 1 values\", \"1 duplicated values\"",
+"fix": [
+"2485e322c"
+],
+"tests": 13
+},
+{
+"id": "H-22",
+"sev": "P3",
+"kind": "naming",
+"title": "Three timestamp formats across tabs",
+"fix": [
+"bf2e1c07f",
+"2485e322c"
+],
+"tests": 16
+},
+{
+"id": "H-23",
+"sev": "P3",
+"kind": "feature-gap",
+"title": "No kill or cancel for a blocking session",
+"fix": [
+"d346907ed",
+"2485e322c"
+],
+"tests": 14
+},
+{
+"id": "H-24",
+"sev": "P1",
+"kind": "bug",
+"title": "Same table name in two schemas: the sidebar shows two identical \"Customer\" entries",
+"fix": [
+"a6b0c71b2",
+"1cfd63b3d"
+],
+"note": "hunt text said \"appears once\"; at 89e63773b the sidebar lists both, with no schema to tell them apart (re-verified for the film)",
+"tests": 13
+},
+{
+"id": "H-25",
+"sev": "P2",
+"kind": "naming/a11y",
+"title": "Metadata profile table list: two identical \"Customer\" rows",
+"fix": [
+"a6b0c71b2",
+"1cfd63b3d"
+],
+"tests": 13
+},
+{
+"id": "H-26",
+"sev": "P2",
+"kind": "naming",
+"title": "\"Id/Guid/Url/Ip\" instead of ID/GUID/URL/IP",
+"fix": [
+"afa64354a",
+"a6b0c71b2"
+],
+"tests": 7
+},
+{
+"id": "H-27",
+"sev": "P1",
+"kind": "bug",
+"title": "Add row omits key columns that aren't identity, so the insert can never succeed",
+"fix": [
+"8764e48b8",
+"75f83cd50"
+],
+"tests": 6
+},
+{
+"id": "H-28",
+"sev": "P2",
+"kind": "bug",
+"title": "Composite-key edit dialog titled BIO101::2026::2, key values hidden",
+"fix": [
+"75f83cd50"
+],
+"tests": 5
+},
+{
+"id": "H-29",
+"sev": "P1",
+"kind": "bug",
+"title": "Real dates 0001-01-01 and 1970-01-01 show as \"unset\"",
+"fix": [
+"09094aed7",
+"fc4242b1b"
+],
+"tests": 8
+},
+{
+"id": "H-30",
+"sev": "P2",
+"kind": "bug",
+"title": "Bad UNIQUEIDENTIFIER gives a generic \"A database error occurred\", no field marked",
+"fix": [
+"96cc7b061",
+"173141e0a",
+"cdce9ec2e"
+],
+"tests": 2
+},
+{
+"id": "H-31",
+"sev": "P3",
+"kind": "bug",
+"title": "Search hint pushes the header down and wraps Home/Add",
+"fix": [
+"d20e5b5b8"
+],
+"tests": 1
+},
+{
+"id": "H-32",
+"sev": "P2",
+"kind": "feature-gap",
+"title": "Table with no PK is silently read-only, and Add is hidden too",
+"fix": [
+"e54bfd042"
+],
+"tests": 1
+},
+{
+"id": "H-33",
+"sev": "P2",
+"kind": "bug",
+"title": "\"Label is required.\" stays after the field is filled and after blur",
+"fix": [
+"75f83cd50"
+],
+"tests": 5
+},
+{
+"id": "H-34",
+"sev": "P1",
+"kind": "bug",
+"title": "Postgres jsonb 'null' shown as SQL NULL; editing another field writes SQL NULL over it",
+"fix": [
+"09094aed7",
+"75f83cd50"
+],
+"tests": 10
+},
+{
+"id": "H-35",
+"sev": "P3",
+"kind": "bug",
+"title": "Data pane is blank before a table is picked",
+"fix": [
+"2ba6782ca",
+"9ba4569b0",
+"d6591818c"
+],
+"tests": 6
+},
+{
+"id": "H-36",
+"sev": "P1",
+"kind": "bug",
+"title": "NULL or empty binary opens as \"Text 0 chars\" with Edit; saving writes UTF-16 text into varbinary/bytea",
+"fix": [
+"09094aed7"
+],
+"tests": 5
+},
+{
+"id": "H-37",
+"sev": "P2",
+"kind": "bug",
+"title": "Binary grid cells say \"content\" even when NULL",
+"fix": [
+"09094aed7"
+],
+"tests": 5
+},
+{
+"id": "H-38",
+"sev": "P2",
+"kind": "bug",
+"title": "Sort arrow on a LOB/binary column does nothing and clears the current sort",
+"fix": [
+"09094aed7"
+],
+"tests": 5
+},
+{
+"id": "H-39",
+"sev": "P3",
+"kind": "feature-gap",
+"title": "Binary download is always named <column>.<ext>",
+"fix": [
+"09094aed7"
+],
+"tests": 5
+},
+{
+"id": "H-40",
+"sev": "P3",
+"kind": "bug",
+"title": "rowversion shows as base64 (AAAAAAAAB9k=), not 0x…07D9",
+"fix": [
+"09094aed7"
+],
+"tests": 5
+},
+{
+"id": "H-41",
+"sev": "P3",
+"kind": "feature-gap",
+"title": "Content panel doesn't say which row it is showing",
+"fix": [
+"09094aed7"
+],
+"tests": 5
+},
+{
+"id": "H-42",
+"sev": "P1",
+"kind": "bug",
+"title": "AVG of an integer column is truncated on SQL Server",
+"fix": [
+"835ef7dad"
+],
+"tests": 2
+},
+{
+"id": "H-43",
+"sev": "P2",
+"kind": "bug",
+"title": "Charts offers Sum/Average of text and date columns, then shows a raw GraphQL error",
+"fix": [
+"1c5e314ea",
+"83ee7fe99",
+"8bac09531"
+],
+"tests": 9
+},
+{
+"id": "H-44",
+"sev": "P3",
+"kind": "naming",
+"title": "Chart legend and table use raw GraphQL names; first header always \"Category\"",
+"fix": [
+"8bac09531"
+],
+"tests": 7
+},
+{
+"id": "H-45",
+"sev": "P2",
+"kind": "bug",
+"title": "SQL console reports \"60 row(s) affected\" for CREATE/DROP TABLE on SQLite",
+"fix": [
+"4e11b39ca",
+"25f2c2f95"
+],
+"tests": 2
+},
+{
+"id": "H-46",
+"sev": "P2",
+"kind": "bug",
+"title": "Assistant \"Show rows\" drill leaves out the measured column",
+"fix": [
+"7f7bf7911"
+],
+"tests": 3
+},
+{
+"id": "H-47",
+"sev": "P2",
+"kind": "bug",
+"title": "Assistant makes the whole page scroll and pushes the app header off-screen",
+"fix": [
+"7f7bf7911"
+],
+"tests": 3
+},
+{
+"id": "H-48",
+"sev": "P2",
+"kind": "bug",
+"title": "\"Open in Dashboards\" after a pin lands on an empty \"Untitled dashboard\"",
+"fix": [
+"70466afe7",
+"7f7bf7911"
+],
+"tests": 4
+},
+{
+"id": "H-49",
+"sev": "P2",
+"kind": "bug",
+"title": "Reports print binary columns as base64 walls; NULL group reads \"(blank)\"",
+"fix": [
+"33aa5e0e1"
+],
+"tests": 3
+},
+{
+"id": "H-50",
+"sev": "P3",
+"kind": "bug",
+"title": "\"Open in Charts\" from an Assistant card drops the title (\"Untitled chart\")",
+"fix": [
+"83ee7fe99",
+"7f7bf7911"
+],
+"tests": 4
+},
+{
+"id": "H-51",
+"sev": "P2",
+"kind": "a11y",
+"title": "At 375 px the pane tabs overflow with no sign that more exist",
+"fix": [
+"d20e5b5b8",
+"9ba4569b0"
+],
+"tests": 3
+},
+{
+"id": "H-52",
+"sev": "P2",
+"kind": "bug",
+"title": "Metadata \"Validate\" passes rules naming tables or columns that don't exist",
+"fix": [
+"003514b2a"
+],
+"tests": 2
+},
+{
+"id": "H-53",
+"sev": "P2",
+"kind": "feature-gap + bug",
+"title": "Tables made in the SQL pane stay invisible until reconnect; reconnecting a Quick Start by path loses its profiles",
+"fix": [
+"3578a98bd"
+],
+"tests": 5
+},
+{
+"id": "H-54",
+"sev": "P2",
+"kind": "feature-gap",
+"title": "Postgres enum and MySQL ENUM columns are free-text inputs",
+"fix": [
+"b7bc316e7"
+],
+"tests": 7
+},
+{
+"id": "H-55",
+"sev": "P2",
+"kind": "feature-gap",
+"title": "Headless/browser connect to a password server fails only after the whole form is filled",
+"fix": [
+"503852cb3"
+],
+"tests": 2
+}
+]

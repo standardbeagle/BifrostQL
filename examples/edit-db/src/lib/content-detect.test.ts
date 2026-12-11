@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { binaryByteLength, detectContentKind, isBinaryDbType, isJsonDbType, isLongTextDbType } from './content-detect';
+import { binaryByteLength, binaryHex, detectContentKind, isBinaryColumn, isBinaryDbType, isJsonDbType, isLongTextDbType, isRowVersionColumn } from './content-detect';
 
 describe('isJsonDbType', () => {
     it('recognizes native JSON dbTypes case-insensitively', () => {
@@ -59,4 +59,32 @@ describe('binaryByteLength', () => {
         '%s decodes to %i bytes', (base64, bytes) => {
             expect(binaryByteLength(base64)).toBe(bytes);
         });
+});
+
+// H-36: a NULL or 0x varbinary was 'text' because the emptiness test ran first.
+describe('detectContentKind on an empty binary value', () => {
+    it.each(['varbinary(max)', 'bytea', 'image', 'blob', 'binary(16)'])('keeps %s binary when it is empty', (dbType) => {
+        expect(detectContentKind('', dbType)).toBe('binary');
+    });
+
+    it('leaves an empty text value text', () => {
+        expect(detectContentKind('', 'nvarchar(max)')).toBe('text');
+        expect(detectContentKind('')).toBe('text');
+    });
+});
+
+// H-40: a SQL Server rowversion showed as base64 (AAAAAAAAB9k=).
+describe('rowversion columns', () => {
+    it('tells a SQL Server rowversion from a MySQL timestamp by its paramType', () => {
+        expect(isRowVersionColumn({ dbType: 'rowversion', paramType: 'String!' })).toBe(true);
+        expect(isRowVersionColumn({ dbType: 'timestamp', paramType: 'String!' })).toBe(true);
+        expect(isRowVersionColumn({ dbType: 'timestamp', paramType: 'DateTime' })).toBe(false);
+        expect(isRowVersionColumn({ dbType: 'timestamp' })).toBe(false);
+        expect(isBinaryColumn({ dbType: 'timestamp', paramType: 'String' })).toBe(true);
+        expect(isBinaryColumn({ dbType: 'datetime2', paramType: 'DateTime' })).toBe(false);
+    });
+
+    it('prints the counter as SQL Server does', () => {
+        expect(binaryHex('AAAAAAAAB9k=')).toBe('0x00000000000007D9');
+    });
 });

@@ -56,7 +56,7 @@ vi.mock('./hooks/useDataTable', () => ({
     },
 }));
 
-import { TableView } from './table-view';
+import { TableView, markedRowId } from './table-view';
 
 function makeColumn(overrides: Partial<Column> = {}): Column {
     return {
@@ -148,40 +148,31 @@ describe('TableView content panel row identity (PK snapshot)', () => {
         mockSaveRoundTrip({ name: 'Alpha', doc: 'hello A' });
         await editAndSave('edited A');
 
-        await waitFor(() => expect(fetcherQuery).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(fetcherQuery).toHaveBeenCalledTimes(1));
 
-        // Fresh read is keyed by row A's PK (id 1), not by whatever row moved
-        // into the opened grid index (row B, id 2).
-        const [freshQuery, freshVars] = fetcherQuery.mock.calls[0] as [string, Record<string, unknown>];
-        expect(freshQuery).toContain('GetSingleRow_docs');
-        expect(freshVars).toEqual({ pk_id: 1 });
-
-        // The update also targets row A.
-        const [updateQuery, updateVars] = fetcherQuery.mock.calls[1] as [string, { detail: Record<string, unknown> }];
+        // The update targets row A's PK (id 1), not whatever row moved into
+        // the opened grid index (row B, id 2).
+        const [updateQuery, updateVars] = fetcherQuery.mock.calls[0] as [string, { detail: Record<string, unknown> }];
         expect(updateQuery).toContain('update: $detail');
         expect(updateVars.detail.id).toBe(1);
         expect(updateVars.detail.doc).toBe('edited A');
     });
 
-    it('fetches and echoes only non-nullable editable columns plus the edited column', async () => {
+    // H-34's sibling: the save echoed every NOT NULL column read back from
+    // the row, writing back whatever the read could not carry exactly. An
+    // update is sparse: the edited column and the key are the whole payload.
+    it('sends only the edited column and the key, with no re-read', async () => {
         renderGrid();
         await openPanelAtIndex(0);
         expect(await screen.findByText('hello A')).toBeInTheDocument();
 
         mockSaveRoundTrip({ name: 'Alpha', doc: 'hello A' });
         await editAndSave('edited A');
-        await waitFor(() => expect(fetcherQuery).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(fetcherQuery).toHaveBeenCalledTimes(1));
 
-        // Fresh read: id is identity (not editable), note is nullable and
-        // untouched — only the required column plus the edited one round-trip.
-        const [freshQuery] = fetcherQuery.mock.calls[0] as [string];
-        expect(freshQuery).toContain('data { name doc }');
-        expect(freshQuery).not.toContain('note');
-
-        const [, updateVars] = fetcherQuery.mock.calls[1] as [string, { detail: Record<string, unknown> }];
-        expect(updateVars.detail).not.toHaveProperty('note');
-        expect(updateVars.detail.name).toBe('Alpha');
-        expect(updateVars.detail.doc).toBe('edited A');
+        const [updateQuery, updateVars] = fetcherQuery.mock.calls[0] as [string, { detail: Record<string, unknown> }];
+        expect(updateQuery).toContain('update: $detail');
+        expect(updateVars.detail).toEqual({ id: 1, doc: 'edited A' });
     });
 
     it('closes the panel when the snapshotted row is no longer on the page', async () => {
@@ -240,5 +231,18 @@ describe('TableView Visualize shell event', () => {
         } finally {
             mockColumnFilters = [];
         }
+    });
+});
+
+// H-41: Next row moved the content panel to another row with no sign in the
+// grid of which row it showed. While the panel is open, its row is the marked one.
+describe('markedRowId', () => {
+    const enrollment = { primaryKeys: ['course_code', 'year'] };
+    it('marks the row the content panel shows, by its composite key', () => {
+        expect(markedRowId({ course_code: 'BIO101', year: 2026, grade: 'A' }, enrollment, 3, 'CHM200::2025'))
+            .toBe('BIO101::2026');
+    });
+    it('keeps the selected row when no panel is open', () => {
+        expect(markedRowId(undefined, enrollment, -1, 'CHM200::2025')).toBe('CHM200::2025');
     });
 });

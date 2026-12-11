@@ -33,6 +33,14 @@ public sealed class SqlServerMonitor : DbaMonitorBase
         ORDER BY wait_time_ms DESC, wait_type
         """;
 
+    // Waits in progress: sys.dm_os_wait_stats counts a wait only when it ends.
+    internal const string WaitingNowSql = """
+        SELECT wait_type AS waitType, COUNT(*) AS waitingNow, MAX(wait_duration_ms) AS waitingNowMs
+        FROM sys.dm_os_waiting_tasks
+        WHERE session_id IS NOT NULL AND session_id <> @@SPID AND wait_type IS NOT NULL
+        GROUP BY wait_type
+        """;
+
     internal const string SessionsSql = """
         SELECT TOP (@cap)
             CAST(s.session_id AS nvarchar(12)) AS sessionId,
@@ -137,6 +145,7 @@ public sealed class SqlServerMonitor : DbaMonitorBase
         new("waitTimeMsTotal", "Wait time", DbaUnit.Milliseconds),
         new("signalWaitMsTotal", "Signal wait", DbaUnit.Milliseconds),
         new("maxWaitMs", "Longest wait", DbaUnit.Milliseconds),
+        .. WaitingNowColumns,
     ];
 
     public static readonly IReadOnlyList<DbaColumnSpec> SessionColumns =
@@ -228,6 +237,8 @@ public sealed class SqlServerMonitor : DbaMonitorBase
             {
                 var (rows, _) = await ReadAsync(session, conn, WaitsSql, ct,
                     cmd => DbaSession.Param(cmd, "@cap", RowCap + WaitExclusions.SqlServer.Count + 1), cap: RowCap + WaitExclusions.SqlServer.Count + 1);
+                var (now, _) = await ReadAsync(session, conn, WaitingNowSql, ct, cap: RowCap);
+                rows = WithWaitingNow(rows, now);
                 var kept = rows.Where(r => !WaitExclusions.IsBenign(WaitExclusions.SqlServer, Text(r["waitType"])) && !(Text(r["waitType"]) ?? "").StartsWith("SLEEP_", StringComparison.Ordinal)).ToList();
                 foreach (var row in kept)
                     row[KeyColumn] = row["waitType"];

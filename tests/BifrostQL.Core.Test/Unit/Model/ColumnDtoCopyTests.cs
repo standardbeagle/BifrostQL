@@ -43,6 +43,7 @@ public sealed class ColumnDtoCopyTests
         HasDefault = true,
         IsPrimaryKey = true,
         IsUnique = true,
+        NativeEnumValues = new[] { "open", "closed" },
         Metadata = new Dictionary<string, object?> { ["label"] = "Label" },
     };
 

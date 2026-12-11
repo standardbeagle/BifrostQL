@@ -406,8 +406,9 @@ public sealed class MySqlCatalog : IDbaCatalog
                         props.Props.Add(Prop("Allocated on disk", file[0].Allocated, DbaUnit.Bytes));
                     }
                 }
+                var ddl = await DbaTableDdl.TryAsync(() => DbaTableDdl.MySqlAsync(session, conn, schema, table, ct), nameof(MySqlCatalog));
                 return DbaSection<DbaNodeDetail>.PartialOf(
-                    new DbaNodeDetail(props.Props, null, props.Current ? new DbaTableName(schema, table) : null, IndexColumns), Distinct(missing));
+                    new DbaNodeDetail(props.Props, ddl, props.Current ? new DbaTableName(schema, table) : null, IndexColumns), Distinct(missing));
             }
             case DbaNodeKinds.Index:
             {

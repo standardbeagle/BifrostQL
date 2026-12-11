@@ -283,6 +283,9 @@ function Layout() {
                             <Route path='/:table/edit' element={<DataPanel />} />
                             <Route path='/:table' element={<DataPanel />} />
                             <Route path='/' element={<StartPage />} />
+                            {/* Any other path (one no grid route takes) lands on the
+                                start page rather than an empty pane (H-35). */}
+                            <Route path='/*' element={<StartPage />} />
                         </Routes>
                     </ErrorBoundary>
                     <ErrorBoundary section="Data Edit">

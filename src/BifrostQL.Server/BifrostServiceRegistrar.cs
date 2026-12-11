@@ -375,24 +375,68 @@ namespace BifrostQL.Server
                 client.BaseAddress = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultBaseAddress;
                 client.Timeout = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultTimeout;
             });
+            // A `Cdc:Http` section puts the HTTP connector sink in front of all of that the same way:
+            // rows whose aggregate starts with its prefix become HTTP requests (X-90). Two clients,
+            // neither following redirects: providers' own hosts, and absolute URLs, whose connections
+            // are refused to private addresses unless the section allows them (OutboundAddressGuard).
+            services.AddHttpClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.ProviderClientName, client =>
+                    client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
+                .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.SocketsHttpHandler { AllowAutoRedirect = false });
+            services.AddHttpClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.UrlClientName, client =>
+                    client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
+                .ConfigurePrimaryHttpMessageHandler(sp =>
+                {
+                    var settings = HttpSinkSettingsFor(sp);
+                    var handler = new System.Net.Http.SocketsHttpHandler { AllowAutoRedirect = false };
+                    if (settings is null || !settings.AllowPrivateNetworks)
+                    {
+                        // A proxy would make the connection, so the guard could not see the address.
+                        handler.UseProxy = false;
+                        handler.ConnectCallback = BifrostQL.Core.Modules.Cdc.OutboundAddressGuard.ConnectCallback(
+                            allowLoopback: settings?.AllowLoopbackUrls == true);
+                    }
+                    return handler;
+                });
             services.TryAddSingleton<BifrostQL.Core.Modules.Cdc.IEventSink>(sp =>
             {
                 var config = sp.GetRequiredService<IConfiguration>();
                 var postmark = BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings.FromConfiguration(config);
-                var defaultSink = SelectDefaultCdcSink(sp, config);
-                if (postmark is null)
-                    return defaultSink!; // null when nothing is configured — the dispatcher tolerates a null sink and idles.
+                var http = HttpSinkSettingsFor(sp);
+                var sink = SelectDefaultCdcSink(sp, config);
 
-                var postmarkSink = new BifrostQL.Core.Modules.Cdc.PostmarkEventSink(
-                    sp.GetRequiredService<System.Net.Http.IHttpClientFactory>()
-                        .CreateClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName),
-                    postmark,
-                    sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
-                return new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
-                    postmark.AggregatePrefix,
-                    postmarkSink,
-                    defaultSink,
-                    sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
+                if (postmark is not null)
+                {
+                    var postmarkSink = new BifrostQL.Core.Modules.Cdc.PostmarkEventSink(
+                        sp.GetRequiredService<System.Net.Http.IHttpClientFactory>()
+                            .CreateClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName),
+                        postmark,
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
+                    sink = new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
+                        postmark.AggregatePrefix,
+                        postmarkSink,
+                        sink,
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
+                }
+
+                if (http is not null)
+                {
+                    var clients = sp.GetRequiredService<System.Net.Http.IHttpClientFactory>();
+                    var httpSink = new BifrostQL.Core.Modules.Cdc.HttpConnectorSink(
+                        clients.CreateClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.ProviderClientName),
+                        clients.CreateClient(BifrostQL.Core.Modules.Cdc.HttpConnectorSink.UrlClientName),
+                        http,
+                        BifrostQL.Core.Modules.Connectors.ConnectorSettings.FromConfiguration(config),
+                        () => sp.GetService<BifrostQL.Core.Crypto.EnvelopeKeyManager>(),
+                        sp.GetService<TimeProvider>(),
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.HttpConnectorSink>>());
+                    sink = new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
+                        http.AggregatePrefix,
+                        httpSink,
+                        sink,
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
+                }
+
+                return sink!; // null when nothing is configured — the dispatcher tolerates a null sink and idles.
             });
 
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Cdc.OutboxDispatcher(
@@ -420,6 +464,17 @@ namespace BifrostQL.Server
             // purge delete is pipeline-routed and per-tenant-scoped; a host with no retain/ttl
             // metadata idles without touching the database and picks up a reload that adds one.
             RegisterRetentionPurgeServices(services);
+        }
+
+        // The `Cdc:Http` section, with loopback URLs allowed only in the Development environment.
+        private static BifrostQL.Core.Modules.Cdc.HttpSinkSettings? HttpSinkSettingsFor(IServiceProvider sp)
+        {
+            var settings = BifrostQL.Core.Modules.Cdc.HttpSinkSettings.FromConfiguration(sp.GetRequiredService<IConfiguration>());
+            if (settings is null)
+                return null;
+            var development = sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName
+                is { } name && string.Equals(name, "Development", StringComparison.OrdinalIgnoreCase);
+            return development ? settings.WithLoopbackUrls() : settings;
         }
 
         // The single webhook/NATS choice (CdcSinkSelector): NATS, then webhook, then none (null).
@@ -558,7 +613,107 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<IBifrostAuthContextFactory>(),
                 sp.GetService<BifrostQL.Server.OData.IODataBasicCredentialStore>(),
                 sp.GetService<ILogger<BifrostQL.Server.OData.ODataAuthenticator>>(),
-                options: options));
+                options: options)
+            {
+                ApiTokens = sp.GetService<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator>(),
+            });
+        }
+
+        /// <summary>
+        /// Registers personal API tokens (<c>ApiTokens</c>): the token check, the
+        /// <see cref="BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.Scheme"/> authentication
+        /// scheme, and a selector that becomes the default authenticate scheme and sends a request
+        /// whose bearer token carries the prefix to it, and every other request to the default it
+        /// replaced (the bearer-or-cookie selector, the cookie, or the host's own). Runs after
+        /// <see cref="RegisterGraphQlAndAuth"/>, so its PostConfigure sees the default that one chose.
+        /// </summary>
+        internal static void RegisterApiTokenServices(IServiceCollection services, BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings settings)
+        {
+            services.AddSingleton(settings);
+            services.AddSingleton(sp => new BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator(
+                settings,
+                sp.GetService<ILogger<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator>>(),
+                sp.GetService<TimeProvider>()));
+            var forwarding = new ApiTokenSchemeForwarding();
+            services.AddAuthentication()
+                .AddScheme<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticationOptions,
+                    BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticationHandler>(
+                    BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.Scheme, _ => { })
+                .AddPolicyScheme(BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.SelectorScheme,
+                    "BifrostQL API-token selector", o =>
+                    {
+                        o.ForwardDefaultSelector = context =>
+                        {
+                            var header = context.Request.Headers.Authorization.ToString();
+                            return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                                   && settings.HasPrefix(header["Bearer ".Length..].Trim())
+                                ? BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.Scheme
+                                : forwarding.Inner;
+                        };
+                    });
+            services.PostConfigure<AuthenticationOptions>(options =>
+            {
+                if (options.DefaultAuthenticateScheme == BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.SelectorScheme)
+                    return;
+                forwarding.Inner = options.DefaultAuthenticateScheme ?? options.DefaultScheme
+                    ?? CookieAuthenticationDefaults.AuthenticationScheme;
+                options.DefaultAuthenticateScheme = BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.SelectorScheme;
+            });
+        }
+
+        /// <summary>
+        /// Registers provider connections (<c>Connectors</c>): the settings the endpoints read, the
+        /// outbound HTTP client (30-second timeout), Data Protection (which seals the OAuth
+        /// <c>state</c>), and the envelope key manager the secret columns are sealed with.
+        /// </summary>
+        internal static void RegisterConnectorServices(IServiceCollection services, BifrostQL.Server.Connectors.ConnectorSettings settings)
+        {
+            services.AddSingleton(settings);
+            services.AddDataProtection();
+            services.AddHttpClient(BifrostQL.Server.Connectors.OAuthClient.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(30);
+            });
+            AddEnvelopeKeyManager(services);
+        }
+
+        /// <summary>
+        /// Registers field encryption from the root <c>Encryption</c> section, for a host configured
+        /// without code: <c>RootKey</c> (base64, 32 bytes, from the host's secret store) wraps the data
+        /// keys, and <c>KeyDirectory</c> persists the wrapped data keys (<see cref="BifrostQL.Core.Crypto.FileDataEncryptionKeyStore"/>).
+        /// A root key provider or key store the host registered in code wins. Both keys are required
+        /// together: a root key with no durable store would lose every data key on restart.
+        /// </summary>
+        internal static void RegisterEncryptionFromConfiguration(IServiceCollection services, IConfiguration? configuration)
+        {
+            var section = configuration?.GetSection("Encryption");
+            if (section is null || !section.Exists())
+                return;
+            var rootKey = section["RootKey"];
+            var directory = section["KeyDirectory"];
+            if (string.IsNullOrWhiteSpace(rootKey) || string.IsNullOrWhiteSpace(directory))
+                throw new InvalidOperationException(
+                    "Encryption needs both RootKey (base64, 32 bytes) and KeyDirectory (where the wrapped data keys are kept).");
+            BifrostQL.Core.Crypto.ConfigRootKeyProvider provider;
+            try
+            {
+                provider = BifrostQL.Core.Crypto.ConfigRootKeyProvider.FromBase64(rootKey.Trim());
+            }
+            catch (ArgumentException)
+            {
+                // The message names the problem, never the value.
+                throw new InvalidOperationException("Encryption:RootKey must be 32 bytes, base64-encoded (openssl rand -base64 32).");
+            }
+            services.TryAddSingleton<BifrostQL.Core.Crypto.IRootKeyProvider>(provider);
+            services.TryAddSingleton<BifrostQL.Core.Crypto.IDataEncryptionKeyStore>(
+                new BifrostQL.Core.Crypto.FileDataEncryptionKeyStore(directory.Trim()));
+            AddEnvelopeKeyManager(services);
+        }
+
+        /// <summary>The authenticate scheme the API-token selector forwards every other request to.</summary>
+        private sealed class ApiTokenSchemeForwarding
+        {
+            public string Inner { get; set; } = CookieAuthenticationDefaults.AuthenticationScheme;
         }
 
         /// <summary>
@@ -598,6 +753,10 @@ namespace BifrostQL.Server
             // IPolicyGate DI factory could only block on both, and only routes that ask for a gate
             // may trigger a model load.
             services.AddScoped<IPolicyGateAccessor, PolicyGateAccessor>();
+            // Link requests the login gate admits without sign-in are rate limited per address.
+            // TryAdd, so a host registers its own BifrostLinkOptions first to tune it.
+            services.TryAddSingleton<BifrostLinkOptions>();
+            services.TryAddSingleton(sp => new LinkRateLimiter(sp.GetRequiredService<BifrostLinkOptions>()));
             // Lets the accessor tell the root provider from a scope: a root-resolved accessor throws.
             services.TryAddScoped<ScopeSentinel>();
             services.TryAddSingleton<RootScopeSentinel>();
@@ -618,6 +777,9 @@ namespace BifrostQL.Server
 
             // A write naming a read-only column is refused as read-only, not as an unknown field.
             services.AddSingleton<GraphQL.DI.IConfigureExecution, BifrostQL.Core.Schema.ReadOnlyColumnWriteRefusal>();
+            // A read-only caller (a read-only API token, or a user-context row marked read_only)
+            // has its mutation operations refused before any field runs.
+            services.AddSingleton<GraphQL.DI.IConfigureExecution, BifrostQL.Core.Schema.ReadOnlyCallerRefusal>();
             services.AddGraphQL(b => b
                     // Variables keep a number no decimal or double holds exactly as its own
                     // token, so a JSON column stores it verbatim (ExactNumberInputsJsonConverter).

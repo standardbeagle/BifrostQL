@@ -119,10 +119,17 @@ namespace BifrostQL.Server.Grpc
                 var servicePrefix = $"/{_contracts.ServiceFullName}/";
                 app.Use(async (http, nextMiddleware) =>
                 {
-                    if (ArrivedOnGrpcListener(http, _options) && !IsGrpcServicePath(http.Request.Path, servicePrefix))
+                    if (ArrivedOnGrpcListener(http, _options))
                     {
-                        http.Response.StatusCode = StatusCodes.Status404NotFound;
-                        return;
+                        if (!IsGrpcServicePath(http.Request.Path, servicePrefix))
+                        {
+                            http.Response.StatusCode = StatusCodes.Status404NotFound;
+                            return;
+                        }
+                        // Marked here, before authentication, and not only in GrpcIdentityGate: the
+                        // API-token scheme calls the user-context function while authenticating, and
+                        // it must see the same NULL cookie: and header: arguments the projection does.
+                        UserContextArgumentReader.SuppressRequestSelectors(http);
                     }
                     await nextMiddleware(http);
                 });

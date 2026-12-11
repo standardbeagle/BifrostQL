@@ -128,15 +128,25 @@ public sealed class IndexOverlapTests
     }
 
     [Fact]
-    public void Overlap_badges_mark_only_the_index_a_group_would_drop()
+    public void Overlap_badges_mark_both_twins_of_a_duplicate_and_say_which_to_keep()
     {
         var a = Ix("a", ["x"]);
         var b = Ix("b", ["x"]);
-        var badges = IndexHealthAssembler.OverlapBadges(Find(true, a, b));
+        var c = Ix("c", ["y"]);
+        var badges = IndexHealthAssembler.OverlapBadges(Find(true, a, b, c));
 
-        // Neither enforces anything, so the first by name is kept and the other is the one to drop.
-        badges.Should().ContainKey(b.Ref.Id);
+        // H-15: only the copy carried a badge. Neither enforces anything, so the first by name is
+        // kept and the other is the one to drop; both say they are a pair.
         badges[b.Ref.Id].Should().Equal("duplicate");
-        badges.Should().NotContainKey(a.Ref.Id);
+        badges[a.Ref.Id].Should().Equal(IndexHealthAssembler.KeptDuplicateBadge);
+        badges.Should().NotContainKey(c.Ref.Id);
+    }
+
+    [Fact]
+    public void Three_copies_keep_one_and_mark_the_other_two_to_drop()
+    {
+        var badges = IndexHealthAssembler.OverlapBadges(Find(true, Ix("a", ["x"]), Ix("b", ["x"]), Ix("d", ["x"])));
+        badges.Values.Count(v => v.SequenceEqual(["duplicate"])).Should().Be(2);
+        badges.Values.Count(v => v.SequenceEqual([IndexHealthAssembler.KeptDuplicateBadge])).Should().Be(1);
     }
 }

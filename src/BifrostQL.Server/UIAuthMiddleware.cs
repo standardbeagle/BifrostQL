@@ -18,11 +18,32 @@ namespace BifrostQL.Server
         /// <c>JwtSettings:RetainRequestUrl</c> is true. Authenticated requests continue.
         /// </summary>
         public static IApplicationBuilder UseUiAuth(this IApplicationBuilder app)
+            => app.UseUiAuth(admitAnonymous: null);
+
+        /// <summary>
+        /// The login gate, with <paramref name="admitAnonymous"/> deciding which requests pass
+        /// without sign-in (link reads and link pages, <see cref="LinkAdmission"/>). It answers true
+        /// to let the request through, false to apply the gate, or null when it has written the
+        /// response itself (a rate-limit refusal).
+        /// </summary>
+        internal static IApplicationBuilder UseUiAuth(this IApplicationBuilder app, Func<HttpContext, Task<bool?>>? admitAnonymous)
         {
             app.Use(async (context, next) =>
             {
                 if ((context.User?.Identity?.IsAuthenticated ?? false) == false)
                 {
+                    if (admitAnonymous is not null)
+                    {
+                        var admitted = await admitAnonymous(context);
+                        if (admitted is null)
+                            return;
+                        if (admitted == true)
+                        {
+                            await next.Invoke(context);
+                            return;
+                        }
+                    }
+
                     // API/Bearer clients must get a 401, not an interactive OIDC 302 redirect
                     // to a login page they cannot follow. Only browser-style requests get the
                     // OIDC challenge. This keeps `Authorization: Bearer` and JSON API callers
@@ -144,6 +165,21 @@ namespace BifrostQL.Server
                 return true;
 
             var normalized = LocalAuthEndpoint.BuildPrincipal(identity);
+            // The user-context-function's claim: arguments (Keycloak's amr, identity_provider,
+            // organization) describe this sign-in, and the normalized shape has no slot for them:
+            // keep them on the session cookie so every later request passes them too.
+            var carried = await UserContextFunctionStep.CarriedClaimTypesAsync(context.RequestServices).ConfigureAwait(false);
+            if (carried.Count > 0 && normalized.Identity is ClaimsIdentity normalizedIdentity)
+            {
+                foreach (var claim in principal.Claims)
+                {
+                    // Never the issuer: on the normalized cookie it would route the principal
+                    // back through the provider's mapper.
+                    if (carried.Contains(claim.Type) && claim.Type != "iss"
+                        && !normalizedIdentity.HasClaim(claim.Type, claim.Value))
+                        normalizedIdentity.AddClaim(new Claim(claim.Type, claim.Value, claim.ValueType));
+                }
+            }
 
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, normalized)
                 .ConfigureAwait(false);

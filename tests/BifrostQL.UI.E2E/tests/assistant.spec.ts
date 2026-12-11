@@ -137,7 +137,8 @@ test('the assistant charts orders by status, builds a cross-filtering dashboard,
 
   // ---- the pin is a normal dashboard of the Dashboards pane ----------------------------------
   await expect(page.getByRole('button', { name: 'Dashboards', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Order review', exact: true }).click();
+  // H-48: it opens on the dashboard the pin went to, not an empty "Untitled dashboard".
+  await expect(page.getByRole('heading', { name: 'Order review', exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('article', { name: 'Order totals by status tile', exact: true }).locator('.recharts-bar-rectangle')).toHaveCount(seeded.length, { timeout: 30_000 });
   await expect(page.getByRole('article', { name: 'Orders tile', exact: true })).toBeVisible();
 });

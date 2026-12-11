@@ -173,7 +173,9 @@ namespace BifrostQL.Core.QueryModel
         /// The one SQL spelling of a measure, shared by the projection and the ORDER BY so
         /// a top-N orders by exactly what it returns: <c>COUNT(*)</c> for a count with no
         /// column, <c>COUNT(DISTINCT col)</c>, or <c>SUM/AVG/MIN/MAX(col)</c>. Rendered
-        /// uppercase — the ANSI spelling every supported dialect accepts.
+        /// uppercase — the ANSI spelling every supported dialect accepts. <c>AVG</c> is the
+        /// dialect's <see cref="ISqlDialect.Average"/>, so an integer column's average keeps its
+        /// fraction on SQL Server too.
         /// </summary>
         internal static string MeasureSql(ISqlDialect dialect, AggregateOperationType operation, ColumnDto? column, bool distinct)
         {
@@ -186,7 +188,7 @@ namespace BifrostQL.Core.QueryModel
             {
                 AggregateOperationType.Count when distinct => $"COUNT(DISTINCT {escaped})",
                 AggregateOperationType.Sum when !distinct => $"SUM({escaped})",
-                AggregateOperationType.Avg when !distinct => $"AVG({escaped})",
+                AggregateOperationType.Avg when !distinct => dialect.Average(escaped, column.DataType),
                 AggregateOperationType.Min when !distinct => $"MIN({escaped})",
                 AggregateOperationType.Max when !distinct => $"MAX({escaped})",
                 _ => throw new BifrostExecutionError($"Unsupported aggregate value operation '{operation}'."),

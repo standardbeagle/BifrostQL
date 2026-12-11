@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GraphQLFetcher, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { fetcherTransport } from "@standardbeagle/edit-db";
 import { BifrostProvider, BifrostTable, type ColumnConfig, type TableFilter } from "@bifrostql/react";
@@ -6,12 +6,12 @@ import type { ChatPinProposal, ChatView } from "@bifrostql/react/chat";
 import { runChart } from "../charts/ChartPane";
 import { ChartPreview } from "../charts/ChartPreview";
 import { ChartDataTable } from "../charts/ChartDataTable";
-import { chartGroupFields, type ChartData, type ChartDefinitionV2, type ChartDrillFilter } from "../charts/chart-model";
+import { chartGroupFields, NULL_CATEGORY_LABEL, type ChartData, type ChartDefinitionV2, type ChartDrillFilter } from "../charts/chart-model";
 import { andFilters, currentLevel, filterInput, pointFilter, pointForDrill } from "../charts/drill-model";
 import { buildPivotQuery, parsePivotPayload, type PivotDefinition, type PivotPayload } from "../pivot/pivot-model";
-import { labelPivotPayload, PivotGrid } from "../pivot/PivotPane";
+import { labelPivotPayload, PivotGrid, pivotMeasureFormat } from "../pivot/PivotPane";
 import { EmbeddedDashboard } from "../dashboards/DashboardPane";
-import { paneColumnLabel, type PaneTable } from "../lib/pane-schema";
+import { foreignLinkSelections, isBinaryColumn, paneCellText, paneColumnLabel, type PaneTable } from "../lib/pane-schema";
 import { tableFilterTypeName } from "../lib/visual-filter";
 import { useResolvedTheme } from "../hooks/useTheme";
 import { clientFilterOf, GRID_PAGE_SIZE, shownView, type GridSpec, type ShownView } from "./view-spec";
@@ -29,8 +29,12 @@ export interface AssistantCardContext {
   cacheScope: string;
   store: SavedObjectsClient;
   onOpenTable?: (table: string, filters?: ChartDrillFilter[]) => void;
-  onOpenChart?: (definition: ChartDefinitionV2) => void;
-  onOpenDashboards?: () => void;
+  /** The chart in the Charts pane, named as the card is. */
+  onOpenChart?: (definition: ChartDefinitionV2, title?: string) => void;
+  /** The pivot in the Pivot pane, named as the card is. */
+  onOpenPivot?: (definition: PivotDefinition, title?: string) => void;
+  /** The Dashboards pane, on the dashboard the card was saved or pinned to. */
+  onOpenDashboards?: (dashboardId?: string) => void;
 }
 
 export const AssistantCards = createContext<AssistantCardContext | null>(null);
@@ -105,13 +109,30 @@ export function GridView({ spec }: { spec: GridSpec }) {
   const theme = useResolvedTheme();
   const table = tableOf(tables, spec.table);
   const config = useMemo(() => ({ endpoint: "", transport: fetcherTransport(fetcher), cacheScope }), [fetcher, cacheScope]);
-  const columns = useMemo<ColumnConfig[]>(() => spec.columns.map((field) => ({ field, header: paneColumnLabel(table, field), sortable: true })), [spec.columns, table]);
+  const columns = useMemo<ColumnConfig[]>(() => spec.columns.map((field) => gridColumn(table, field)), [spec.columns, table]);
+  const foreign = table?.foreignLabels;
+  // A foreign key reads as its linked row's label, as in every other pane, and a NULL
+  // says so: the drill grid printed customer ids, and nothing at all for a NULL (H-46).
+  const renderCell = useCallback((_value: unknown, row: Record<string, unknown>, column: ColumnConfig) => {
+    const text = paneCellText(row, column.field, foreign);
+    return text === "" && (row[column.field] === null || row[column.field] === undefined) ? <span className="assistant-grid__null">{NULL_CATEGORY_LABEL}</span> : text;
+  }, [foreign]);
   const filter = useMemo(() => spec.filter ? clientFilterOf(spec.filter) as TableFilter : undefined, [spec.filter]);
   return <div className="assistant-grid">
     <BifrostProvider config={config}>
-      <BifrostTable table={spec.table} columns={columns} filter={filter} defaultSort={spec.sort} pagination={{ pageSize: spec.pageSize }} editable={false} theme={theme === "dark" ? "minimal-dark" : "minimal"} striped hoverable emptyMessage="No rows match." loadingMessage="Loading rows…" />
+      <BifrostTable table={spec.table} columns={columns} renderCell={renderCell} filter={filter} defaultSort={spec.sort} pagination={{ pageSize: spec.pageSize }} editable={false} theme={theme === "dark" ? "minimal-dark" : "minimal"} striped hoverable emptyMessage="No rows match." loadingMessage="Loading rows…" />
     </BifrostProvider>
   </div>;
+}
+
+/**
+ * A grid column: a foreign key also selects its link's label (`customer_id
+ * customer { name }`), which the cell prints in place of the key.
+ */
+export function gridColumn(table: PaneTable | undefined, field: string): ColumnConfig {
+  const [link] = foreignLinkSelections([field], table?.foreignLabels);
+  const column: ColumnConfig = { field, header: paneColumnLabel(table, field), sortable: true };
+  return link ? { ...column, selection: [field, { name: link.field, fields: [link.labelColumn] }] } : column;
 }
 
 function GridCard({ title, spec }: { title: string; spec: GridSpec }) {
@@ -121,10 +142,29 @@ function GridCard({ title, spec }: { title: string; spec: GridSpec }) {
   return <CardFrame kind={KIND_LABEL.grid} title={title} actions={actions}><GridView spec={spec} /></CardFrame>;
 }
 
-/** The columns a drill-through grid shows: the table's own, keys first, at most eight. */
-function drillColumns(table: PaneTable | undefined, fallback: readonly string[]): string[] {
-  if (!table) return [...new Set(fallback)];
-  return table.columns.filter((column) => !/binary|blob|bytea|image/i.test(column.dbType ?? "")).slice(0, 8).map((column) => column.graphQlName);
+/**
+ * The columns a drill-through grid shows: the keys, then the columns the view
+ * is about (its dimension, series and measured column), then the table's
+ * others up to eight; never a binary column. It took the table's first eight,
+ * so "Show rows" under "Sum of total" left Total out (H-46). Exported for tests.
+ */
+export function drillColumns(table: PaneTable | undefined, wanted: readonly string[]): string[] {
+  if (!table) return [...new Set(wanted)];
+  const readable = table.columns.filter((column) => !isBinaryColumn(column)).map((column) => column.graphQlName);
+  const keys = table.columns.filter((column) => column.isPrimaryKey && readable.includes(column.graphQlName)).map((column) => column.graphQlName);
+  const first = [...new Set([...keys, ...wanted.filter((name) => readable.includes(name))])];
+  return [...first, ...readable.filter((name) => !first.includes(name))].slice(0, Math.max(8, first.length));
+}
+
+/** The rows behind a mark or cell, beneath the card, brought into view when opened or changed. */
+function DrillRows({ label, spec, onClose }: { label: string; spec: GridSpec; onClose: () => void }) {
+  const region = useRef<HTMLElement>(null);
+  // Opened under a tall chart, the grid sat below the fold with nothing to say it was there.
+  useEffect(() => { region.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); }, [label]);
+  return <section ref={region} className="assistant-drill" aria-label={`Rows for ${label}`}>
+    <div className="assistant-drill__bar"><h4>Rows for {label}</h4><button type="button" className="bifrost-btn" aria-label={`Close the rows for ${label}`} onClick={onClose}>Close</button></div>
+    <GridView key={JSON.stringify(spec.filter)} spec={spec} />
+  </section>;
 }
 
 type Loaded<T> = { value: T; error: null } | { value: null; error: string } | null;
@@ -170,7 +210,7 @@ function ChartCard({ title, spec }: { title: string; spec: ChartDefinitionV2 }) 
   };
   const actions = <>
     <button type="button" className="bifrost-btn" aria-pressed={showData} onClick={() => setShowData((on) => !on)}>Data</button>
-    {onOpenChart && <button type="button" className="bifrost-btn" onClick={() => onOpenChart(spec)}>Open in Charts</button>}
+    {onOpenChart && <button type="button" className="bifrost-btn" onClick={() => onOpenChart(spec, title)}>Open in Charts</button>}
   </>;
   const data = result?.value;
   return <CardFrame kind={KIND_LABEL.chart} title={title} actions={actions}>
@@ -182,16 +222,13 @@ function ChartCard({ title, spec }: { title: string; spec: ChartDefinitionV2 }) 
         {showData && <ChartDataTable data={data!} measures={spec.measures} dimensions={dimensions} caption={title} onDrill={showRows} />}
         {!showData && <p className="assistant-card__hint">Click a mark to see the rows behind it.</p>}
       </>}
-    {drill && <section className="assistant-drill" aria-label={`Rows for ${drill.label}`}>
-      <div className="assistant-drill__bar"><h4>Rows for {drill.label}</h4><button type="button" className="bifrost-btn" aria-label={`Close the rows for ${drill.label}`} onClick={() => setDrill(null)}>Close</button></div>
-      <GridView key={JSON.stringify(drill.spec.filter)} spec={drill.spec} />
-    </section>}
+    {drill && <DrillRows label={drill.label} spec={drill.spec} onClose={() => setDrill(null)} />}
   </CardFrame>;
 }
 
 /** A pivot view: the server cross-tabs it (`<table>Pivot`), the Pivot pane's grid draws it. */
 function PivotCard({ title, spec }: { title: string; spec: PivotDefinition }) {
-  const { fetcher, tables } = useCards();
+  const { fetcher, tables, onOpenPivot } = useCards();
   const table = tableOf(tables, spec.source.table);
   const load = useMemo(() => tables === null ? null : async () => {
     const { query, variables } = buildPivotQuery(spec);
@@ -200,36 +237,35 @@ function PivotCard({ title, spec }: { title: string; spec: PivotDefinition }) {
   }, [fetcher, spec, table, tables]);
   const result = useLoad<PivotPayload>(load);
   const [drill, setDrill] = useState<{ label: string; spec: GridSpec } | null>(null);
-  const measure = table?.columns.find((column) => column.graphQlName === spec.valueColumn) ?? null;
+  const measure = pivotMeasureFormat(spec.aggregate, table?.columns.find((column) => column.graphQlName === spec.valueColumn));
   const showRows = (filters: ChartDrillFilter[]) => {
     const filter = andFilters(spec.source.filter, ...filters.map(filterInput));
     setDrill({ label: filters.map((filter) => String(filter.value)).join(", "), spec: { table: spec.source.table, columns: drillColumns(table, [...spec.rowKeys, spec.pivotColumn, spec.valueColumn]), ...(filter ? { filter, filterType: tableFilterTypeName(spec.source.table) } : {}), pageSize: GRID_PAGE_SIZE } });
   };
-  return <CardFrame kind={KIND_LABEL.pivot} title={title}>
+  // A pivot cannot be pinned to a dashboard; the Pivot pane is where it is saved and worked on.
+  const actions = onOpenPivot ? <button type="button" className="bifrost-btn" onClick={() => onOpenPivot(spec, title)}>Open in Pivot</button> : undefined;
+  return <CardFrame kind={KIND_LABEL.pivot} title={title} actions={actions}>
     {result === null ? <p className="assistant-card__loading" role="status">Reading the pivot…</p>
       : result.error !== null ? <p className="assistant-card__error" role="alert">{result.error}</p>
       : <div className="assistant-pivot"><PivotGrid result={result.value} measure={measure} label={(column) => paneColumnLabel(table, column)} onDrill={showRows} /></div>}
-    {drill && <section className="assistant-drill" aria-label={`Rows for ${drill.label}`}>
-      <div className="assistant-drill__bar"><h4>Rows for {drill.label}</h4><button type="button" className="bifrost-btn" aria-label={`Close the rows for ${drill.label}`} onClick={() => setDrill(null)}>Close</button></div>
-      <GridView key={JSON.stringify(drill.spec.filter)} spec={drill.spec} />
-    </section>}
+    {drill && <DrillRows label={drill.label} spec={drill.spec} onClose={() => setDrill(null)} />}
   </CardFrame>;
 }
 
 /** A dashboard view: the Dashboards pane's tiles, filter context and cross-filter, read-only. */
 function DashboardCard({ title, view, shown }: { title: string; view: ChatView; shown: Extract<ShownView, { kind: "dashboard" }> }) {
   const { fetcher, onOpenTable, store, onOpenDashboards } = useCards();
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
-    try { setError(null); const object = await savePin(store, view.title, shown, view.title); setSaved(object.name); }
+    try { setError(null); const object = await savePin(store, view.title, shown, view.title); setSaved({ id: object.id, name: object.name }); }
     catch (reason) { setError(message(reason)); }
   };
   const actions = saved
-    ? <>{onOpenDashboards && <button type="button" className="bifrost-btn" onClick={onOpenDashboards}>Open in Dashboards</button>}</>
+    ? <>{onOpenDashboards && <button type="button" className="bifrost-btn" onClick={() => onOpenDashboards(saved.id)}>Open in Dashboards</button>}</>
     : <button type="button" className="bifrost-btn" onClick={() => void save()}>Save to Dashboards</button>;
   return <CardFrame kind={KIND_LABEL.dashboard} title={title} actions={actions}>
-    {saved && <p className="assistant-card__note" role="status">Saved as the dashboard "{saved}".</p>}
+    {saved && <p className="assistant-card__note" role="status">Saved as the dashboard "{saved.name}".</p>}
     {error && <p className="assistant-card__error" role="alert">{error}</p>}
     <EmbeddedDashboard fetcher={fetcher} definition={shown.spec} label={title} onDrill={onOpenTable} onOpenTable={onOpenTable} />
   </CardFrame>;
@@ -243,14 +279,14 @@ function DashboardCard({ title, view, shown }: { title: string; view: ChatView; 
 export function PinCard({ pin, view }: { pin: ChatPinProposal; view: ChatView | undefined }) {
   const { store, onOpenDashboards } = useCards();
   const shown = useMemo(() => view ? shownView(view) : null, [view]);
-  const [state, setState] = useState<{ phase: "asking" | "saving" | "dismissed" } | { phase: "saved"; name: string } | { phase: "failed"; error: string }>({ phase: "asking" });
+  const [state, setState] = useState<{ phase: "asking" | "saving" | "dismissed" } | { phase: "saved"; id: string; name: string } | { phase: "failed"; error: string }>({ phase: "asking" });
   const titleId = useId();
   const title = pin.title ?? view?.title ?? "this view";
   if (!view) return <RefusalCard title={`Pin to ${pin.dashboard}`} reason="The view it names is not in this conversation, so there is nothing to pin." />;
   if (!shown) return <RefusalCard title={`Pin to ${pin.dashboard}`} reason="The view it names could not be shown, so it is not pinned." />;
   const pinIt = async () => {
     setState({ phase: "saving" });
-    try { const object = await savePin(store, pin.dashboard, shown, title); setState({ phase: "saved", name: object.name }); }
+    try { const object = await savePin(store, pin.dashboard, shown, title); setState({ phase: "saved", id: object.id, name: object.name }); }
     catch (reason) { setState({ phase: "failed", error: message(reason) }); }
   };
   return <article className="assistant-pin" aria-labelledby={titleId}>
@@ -263,7 +299,7 @@ export function PinCard({ pin, view }: { pin: ChatPinProposal; view: ChatView | 
         : <p>The assistant proposed this; nothing is saved until you choose.</p>}
     </div>
     <div className="assistant-pin__actions">
-      {state.phase === "saved" ? onOpenDashboards && <button type="button" className="bifrost-btn" onClick={onOpenDashboards}>Open in Dashboards</button>
+      {state.phase === "saved" ? onOpenDashboards && <button type="button" className="bifrost-btn" onClick={() => onOpenDashboards(state.id)}>Open in Dashboards</button>
         : state.phase === "dismissed" ? null
         : <>
           <button type="button" className="bifrost-btn bifrost-btn--primary" disabled={state.phase === "saving"} onClick={() => void pinIt()}>{state.phase === "saving" ? "Pinning…" : `Pin to “${pin.dashboard}”`}</button>

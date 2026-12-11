@@ -95,6 +95,32 @@ namespace BifrostQL.UI.Web
         /// <summary>The id <c>/api/profiles</c> gives the raw database; no profile may take it.</summary>
         public const string RawDefaultId = "default";
 
+        /// <summary>What the profile picker calls the raw database.</summary>
+        public const string RawDefaultLabel = "Database (raw)";
+
+        /// <summary>What the profile picker shows for a profile: its label, else its name.</summary>
+        public static string PickerLabel(string name, string? label)
+            => string.IsNullOrWhiteSpace(label) ? name : label.Trim();
+
+        /// <summary>
+        /// Why <paramref name="profile"/>'s label cannot be used, or null when it can: the profile
+        /// picker lists profiles by label, so two that show the same text (or one that shows the raw
+        /// database's) cannot be told apart there. Compared case-insensitively against every other
+        /// profile of this database, bundled or the user's; the profile's own saved copy does not count.
+        /// </summary>
+        public static string? LabelProblem(ProfileDef profile, IEnumerable<ProfileDef> others)
+        {
+            var shown = PickerLabel(profile.Name, profile.Label);
+            if (string.Equals(shown, RawDefaultLabel, StringComparison.OrdinalIgnoreCase))
+                return $"'{RawDefaultLabel}' is what the profile picker calls the raw database; choose another label.";
+            var clash = others.FirstOrDefault(other =>
+                !string.Equals(other.Name, profile.Name, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(PickerLabel(other.Name, other.Label), shown, StringComparison.OrdinalIgnoreCase));
+            return clash is null
+                ? null
+                : $"The profile picker already lists a profile as '{PickerLabel(clash.Name, clash.Label)}' (profile '{clash.Name}'); choose another label.";
+        }
+
         /// <summary>
         /// Rebinds the registry from <paramref name="connection"/>'s sources: the bundled profiles of
         /// its <see cref="ActiveConnection.ProfileSchema"/> and the user's file for it. Null, or a
@@ -114,6 +140,7 @@ namespace BifrostQL.UI.Web
             {
                 try
                 {
+                    await MigrateFormerProfilesAsync(state, connection, ct);
                     user = await LoadUserAsync(state, connection, ct);
                 }
                 catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or ArgumentException)
@@ -168,9 +195,41 @@ namespace BifrostQL.UI.Web
         /// The user's profiles for <paramref name="connection"/>; empty when the file does not exist.
         /// Throws <see cref="JsonException"/> for a file that is not the bundled format.
         /// </summary>
-        public static async Task<IReadOnlyList<ProfileDef>> LoadUserAsync(ConnectionState state, ActiveConnection connection, CancellationToken ct = default)
+        public static Task<IReadOnlyList<ProfileDef>> LoadUserAsync(ConnectionState state, ActiveConnection connection, CancellationToken ct = default)
+            => LoadFileAsync(UserProfilePath(state, connection), ct);
+
+        /// <summary>The suffix a former identity's profile file takes once its profiles are merged.</summary>
+        public const string MigratedSuffix = ".migrated";
+
+        /// <summary>
+        /// Folds the profiles <paramref name="connection"/>'s database was given under its former
+        /// identity (<see cref="SavedObjectScopes.FormerScope"/>: a quickstart file reopened by its
+        /// path, before H-53) into its file. A profile of the same name already in its file wins.
+        /// The former file is renamed with <see cref="MigratedSuffix"/>, not deleted, so nothing an
+        /// author wrote is lost and the merge runs once.
+        /// </summary>
+        internal static async Task MigrateFormerProfilesAsync(ConnectionState state, ActiveConnection connection, CancellationToken ct)
         {
+            if (SavedObjectScopes.FormerScope(connection) is null)
+                return;
+            var formerPath = UserProfilePath(state, connection with { SavedObjectScope = null });
             var path = UserProfilePath(state, connection);
+            if (formerPath == path || !File.Exists(formerPath))
+                return;
+            var current = await LoadFileAsync(path, ct);
+            var former = await LoadFileAsync(formerPath, ct);
+            var names = new HashSet<string>(current.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
+            var merged = current.Concat(former.Where(p => names.Add(p.Name))).ToArray();
+            if (merged.Length > current.Count)
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(new SampleConfig { Profiles = merged }, WriteOptions);
+                await WriteAtomicallyAsync(path, bytes, beforeRename: null, ct);
+            }
+            File.Move(formerPath, formerPath + MigratedSuffix, overwrite: true);
+        }
+
+        private static async Task<IReadOnlyList<ProfileDef>> LoadFileAsync(string path, CancellationToken ct)
+        {
             if (!File.Exists(path))
                 return Array.Empty<ProfileDef>();
             await using var stream = File.OpenRead(path);

@@ -50,6 +50,7 @@ export function EditorHeader({
   // Two rows by design: identity and session actions on top, the pane switch
   // below. One row held nine pane buttons beside them, so at 1440px it wrapped
   // wherever it overflowed and left Disconnect alone under the logo.
+  const panes = EDITOR_PANES.filter(([pane]) => sqlBridgeAvailable || !BRIDGE_PANES.has(pane));
   return (
     <header className="bifrost-header">
       <div className="bifrost-header__bar">
@@ -107,7 +108,7 @@ export function EditorHeader({
         </button>
       </div>
       <div role="group" aria-label="Editor pane" className="bifrost-header__panes">
-        {EDITOR_PANES.filter(([pane]) => sqlBridgeAvailable || !BRIDGE_PANES.has(pane)).map(([pane, label]) => (
+        {panes.map(([pane, label]) => (
           <button
             key={pane}
             type="button"
@@ -118,6 +119,14 @@ export function EditorHeader({
             {label}
           </button>
         ))}
+      </div>
+      {/* Below 640 px the button row is hidden and this takes its place: at
+          375 px the twelve buttons were an 895 px row scrolled sideways with
+          no sign that Assistant and five others were off the edge (H-51). */}
+      <div className="bifrost-header__pane-select">
+        <select aria-label="Editor pane" value={editorPane} onChange={(event) => onSelectPane(event.target.value as EditorPane)}>
+          {panes.map(([pane, label]) => <option key={pane} value={pane}>{label}</option>)}
+        </select>
       </div>
     </header>
   );

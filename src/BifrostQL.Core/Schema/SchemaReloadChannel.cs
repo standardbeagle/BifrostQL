@@ -36,19 +36,27 @@ namespace BifrostQL.Core.Schema
         /// built by hand) skips only the dialect check.
         /// </summary>
         public static string? Parse(string? raw, ISqlDialect? dialect)
+            => ParseChannel(raw, dialect, MetadataKeys.Model.SchemaReloadChannel, "bifrost_schema");
+
+        /// <summary>
+        /// The channel-name rules shared by every key that names a notification channel
+        /// (<c>schema-reload-channel</c>, <c>outbox-wake-channel</c>); <paramref name="key"/> and
+        /// <paramref name="example"/> only shape the messages.
+        /// </summary>
+        internal static string? ParseChannel(string? raw, ISqlDialect? dialect, string key, string example)
         {
             if (raw is null)
                 return null;
             var name = raw.Trim();
             if (name.Length == 0)
                 throw new InvalidOperationException(
-                    "the value is empty; name a notification channel such as bifrost_schema, or remove the key");
+                    $"the value is empty; name a notification channel such as {example}, or remove the key");
             if (name.Length > MaxLength || !Identifier.IsMatch(name))
                 throw new InvalidOperationException(
                     $"'{name}' is not a channel name: use lowercase letters, digits and underscores, starting with a letter or underscore, at most {MaxLength} characters");
             if (dialect is not null && dialect.ListenStatement(name) is null)
                 throw new InvalidOperationException(
-                    "this database has no notification channels; schema-reload-channel needs PostgreSQL");
+                    $"this database has no notification channels; {key} needs PostgreSQL");
             return name;
         }
     }

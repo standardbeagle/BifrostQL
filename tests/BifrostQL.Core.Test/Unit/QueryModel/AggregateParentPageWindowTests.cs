@@ -48,30 +48,41 @@ public sealed class AggregateParentPageWindowTests
         return (sqls[query.KeyName].Sql, sqls[query.AggregateColumns.Single().SqlKey!].Sql);
     }
 
-    /// <summary>The window the parent SELECT carries: caller sort, then the PK tie-break.</summary>
-    private static string ParentWindow(ISqlDialect dialect, int offset, int limit)
-        => dialect.Pagination(
-            new[] { $"{dialect.EscapeIdentifier("Name")} desc", $"{dialect.EscapeIdentifier("Id")} asc" },
+    /// <summary>
+    /// The window the parent SELECT carries: caller sort, then the PK tie-break. A sort column
+    /// the read projects as text (an nvarchar on PostgreSQL) is qualified with the table, so it
+    /// orders by the stored value, not the projection of the same name.
+    /// </summary>
+    private static string ParentWindow(IDbModel dbModel, ISqlDialect dialect, int offset, int limit)
+    {
+        var users = dbModel.GetTableFromDbName("Users");
+        var name = dialect.EscapeIdentifier("Name");
+        if (ColumnReadProjection.ReadsAsText(dbModel, dialect, users.ColumnLookup["Name"]))
+            name = $"{dialect.TableReference(users.TableSchema, users.DbName)}.{name}";
+        return dialect.Pagination(
+            new[] { $"{name} desc", $"{dialect.EscapeIdentifier("Id")} asc" },
             offset,
             limit);
+    }
 
     /// <summary>
     /// The window followed by the close of the first-hop derived table: a window
     /// anywhere else (after GROUP BY, or inside a later hop) would not bound the
     /// parent rows the aggregate groups.
     /// </summary>
-    private static string FirstHopClose(ISqlDialect dialect, int offset, int limit)
-        => $"{ParentWindow(dialect, offset, limit)}) {dialect.EscapeIdentifier("src")} INNER JOIN ";
+    private static string FirstHopClose(IDbModel dbModel, ISqlDialect dialect, int offset, int limit)
+        => $"{ParentWindow(dbModel, dialect, offset, limit)}) {dialect.EscapeIdentifier("src")} INNER JOIN ";
 
     [Theory]
     [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void ExplicitPage_AggregateFirstHop_CarriesTheParentWindow(ISqlDialect dialect)
     {
-        var (parent, aggregate) = Emit(StandardTestFixtures.UsersWithOrders(), dialect, limit: 3, offset: 2);
+        var dbModel = StandardTestFixtures.UsersWithOrders();
+        var (parent, aggregate) = Emit(dbModel, dialect, limit: 3, offset: 2);
 
         // Control: the parent SELECT ends in exactly this window.
-        parent.Should().EndWith(ParentWindow(dialect, 2, 3));
-        aggregate.Should().Contain(FirstHopClose(dialect, 2, 3),
+        parent.Should().EndWith(ParentWindow(dbModel, dialect, 2, 3));
+        aggregate.Should().Contain(FirstHopClose(dbModel, dialect, 2, 3),
             "the aggregate's first hop must be paged to the parent's window, or it groups every parent in the table");
     }
 
@@ -92,8 +103,8 @@ public sealed class AggregateParentPageWindowTests
 
         var (parent, aggregate) = Emit(dbModel, dialect, limit: null, offset: null);
 
-        parent.Should().EndWith(ParentWindow(dialect, 0, 5));
-        aggregate.Should().Contain(FirstHopClose(dialect, 0, 5),
+        parent.Should().EndWith(ParentWindow(dbModel, dialect, 0, 5));
+        aggregate.Should().Contain(FirstHopClose(dbModel, dialect, 0, 5),
             "max-query-rows must bind the aggregate's parent rows exactly as it binds the parent SELECT");
     }
 

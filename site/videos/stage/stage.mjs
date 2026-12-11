@@ -108,6 +108,7 @@ export function runSql(engine, sql, {db} = {}) {
 // `name` gives the database a fixed name the viewer can read (e.g. Hartwell)
 // instead of the test-sweep name: a leftover from a crashed take is dropped
 // first, so only one take at a time may use it (renders hold a lock).
+// SQL Server and PostgreSQL only.
 export function createDatabase(engine, purpose, {name: fixed} = {}) {
   if (engine === 'sqlite') {
     throw new Error('createDatabase: use stage.sqliteDb(file) for SQLite');
@@ -117,7 +118,9 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
   if (fixed && !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(fixed)) throw new Error(`createDatabase: bad database name ${fixed}`);
   if (fixed && engine === 'sqlserver') {
     runSql(engine, `IF DB_ID('${name}') IS NOT NULL BEGIN ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${name}]; END\nGO\n`);
-  } else if (fixed) throw new Error('createDatabase: a fixed name is SQL Server only for now');
+  } else if (fixed && engine === 'postgres') {
+    runSql(engine, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`);
+  } else if (fixed) throw new Error('createDatabase: a fixed name is SQL Server or PostgreSQL only for now');
   if (engine === 'sqlserver') {
     runSql(engine, `CREATE DATABASE [${name}];\nGO\nALTER DATABASE [${name}] SET RECOVERY SIMPLE;\nGO\n`);
   } else if (engine === 'postgres') {
@@ -185,9 +188,10 @@ export async function gql(url, query, variables, headers = {}) {
 const SCHEMA_PROBE = '{ _dbSchema { dbName } }';
 
 export class Stage {
-  constructor({name, workDir}) {
+  constructor({name, workDir, roots = []}) {
     this.name = name;
     this.workDir = workDir;
+    this.roots = roots; // other checkouts whose processes reapOrphans may kill
     fs.mkdirSync(workDir, {recursive: true});
     this.procs = new Map();
     this.reapOrphans();
@@ -203,11 +207,14 @@ export class Stage {
   // UI, its SPA. Skipped per item when BIFROST_STAGE_SKIP_BUILD=1.
   // `pnpm`: install the workspace (a demo's Vite app imports workspace
   // packages from source); the SPA build installs it too.
-  build({projects = [], spa = false, pnpm = false} = {}) {
+  // `root`: another checkout of the repo to build instead of this one (a film
+  // that shows an older build beside this one); `exit: false` keeps going in
+  // build-only mode, so a second build() call can follow.
+  build({projects = [], spa = false, pnpm = false, root = REPO, exit = true} = {}) {
     if (process.env.BIFROST_STAGE_SKIP_BUILD === '1') return;
     const run = (cmd, args, opts = {}) => {
-      log('$', cmd, args.join(' '));
-      const r = spawnSync(cmd, args, {cwd: REPO, stdio: 'inherit', ...opts});
+      log('$', cmd, args.join(' '), root === REPO ? '' : `(in ${root})`);
+      const r = spawnSync(cmd, args, {cwd: root, stdio: 'inherit', ...opts});
       if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (exit ${r.status})`);
     };
     if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline']);
@@ -226,7 +233,7 @@ export class Stage {
     // remote.sh builds first with BIFROST_STAGE_BUILD_ONLY=1, then records with
     // BIFROST_STAGE_SKIP_BUILD=1: the engine gives the upstream 20 s to serve its
     // frame page, and a cold build (after a rebase) takes minutes.
-    if (process.env.BIFROST_STAGE_BUILD_ONLY === '1') {
+    if (exit && process.env.BIFROST_STAGE_BUILD_ONLY === '1') {
       log('build only: done');
       process.exit(0);
     }
@@ -292,7 +299,7 @@ export class Stage {
       fs.rmSync(pidFile, {force: true});
       let cmdline = '';
       try { cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { continue; }
-      if (!cmdline.includes(REPO)) continue;
+      if (![REPO, ...this.roots].some((r) => cmdline.includes(r))) continue;
       try { process.kill(-pid, 'SIGKILL'); log(`reaped ${f.replace(/\.pid$/, '')} (pid ${pid}) left by an earlier take`); } catch { /* gone */ }
     }
   }
@@ -357,8 +364,8 @@ export class Stage {
   }
 
   // --- desktop UI ---------------------------------------------------------------
-  uiDll() {
-    const dll = path.join(REPO, 'src', 'BifrostQL.UI', 'bin', 'Debug', 'net10.0', 'bifrostui.dll');
+  uiDll(root = REPO) {
+    const dll = path.join(root, 'src', 'BifrostQL.UI', 'bin', 'Debug', 'net10.0', 'bifrostui.dll');
     if (!fs.existsSync(dll)) throw new Error(`${dll} is missing: stage.build({projects: ['src/BifrostQL.UI'], spa: true}) first`);
     if (!fs.existsSync(path.join(path.dirname(dll), 'wwwroot', 'index.html'))) throw new Error('BifrostQL.UI has no wwwroot: build with spa: true');
     return dll;
@@ -402,8 +409,9 @@ export class Stage {
   // the welcome screen, save the database with vaultAdd() and start with
   // `connect: false`; the welcome screen then lists the vault entry and one
   // click connects it.
-  async startUi(id, {db, port, connect = true, httpBridge = false, metadata = [], env = {}} = {}) {
-    const dll = this.uiDll();
+  // `root`: run the desktop UI built in another checkout (see build()).
+  async startUi(id, {db, port, connect = true, httpBridge = false, metadata = [], env = {}, root = REPO} = {}) {
+    const dll = this.uiDll(root);
     const url = `http://127.0.0.1:${port}`;
     await this.stopProc(id); // a restart: free our own port first
     await portFree(port);
@@ -551,8 +559,8 @@ export function devToken({sub, roles = [], issuer, audience, key, ttlSec = 3600,
 }
 
 // Bring a stage up from a demo's upstream script with teardown on any failure.
-export async function runUpstream(name, workDir, up) {
-  const stage = new Stage({name, workDir});
+export async function runUpstream(name, workDir, up, {roots = []} = {}) {
+  const stage = new Stage({name, workDir, roots});
   stage.holdUntilSignal();
   try {
     await up(stage);

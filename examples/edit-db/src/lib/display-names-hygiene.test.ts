@@ -31,11 +31,11 @@ const SCANNED_ROOTS = [
     'packages/@bifrostql/react/src',
 ];
 
-/** The shared helper: its two boundary splits are the whole allowance. */
+/** The shared helper: its three boundary splits are the whole allowance. */
 const ALLOW: Record<string, { count: number; why: string }> = {
     'packages/@bifrostql/react/src/utils/display-names.ts': {
-        count: 2,
-        why: 'The one humanizer: camelCase and acronym boundaries become word breaks.',
+        count: 3,
+        why: 'The one humanizer: camelCase, acronym and letter-to-digit boundaries become word breaks.',
     },
 };
 

@@ -113,7 +113,7 @@ describe('useSchema over react useDbSchema', () => {
         expect(lines.primaryKeys).toEqual(['order_id', 'line_id']);
         expect(lines.metadata).toEqual({ type: { type: 'lookup', id: 'id', label: 'note' }, label: 'Lines' });
         const [orderId, email, body] = lines.columns;
-        expect(orderId).toMatchObject({ name: 'order_id', label: 'Order Id', paramType: 'BigInt!', isPrimaryKey: true, metadata: {} });
+        expect(orderId).toMatchObject({ name: 'order_id', label: 'Order ID', paramType: 'BigInt!', isPrimaryKey: true, metadata: {} });
         expect(email).toMatchObject({ name: 'contact_email', inputType: 'email', maxLength: 80, metadata: { hint: 'x' } });
         expect(body.inputType).toBeUndefined();
         expect(body.isLargeValue).toBe(true);
@@ -156,7 +156,26 @@ describe('useSchema over react useDbSchema', () => {
         const { result } = renderHook(() => useSchema(), { wrapper });
         await waitFor(() => expect(result.current.loading).toBe(false));
 
-        expect(result.current.findTable('salesOrder')!.columns.map((c) => c.label)).toEqual(['Ordered', 'Customer Id']);
+        expect(result.current.findTable('salesOrder')!.columns.map((c) => c.label)).toEqual(['Ordered', 'Customer ID']);
+    });
+
+    // H-24: dbo.Customer and sales.Customer both read "Customer", so the
+    // sidebar showed two identical rows and sales.Customer could not be told
+    // apart. A shared label carries its schema; an unshared one does not.
+    it('adds the schema to a table label only when two schemas share the name', async () => {
+        const twoSchemas = {
+            _maxQueryRows: 5000,
+            _dbSchema: [
+                { ...answer._dbSchema[1], schema: 'dbo', dbName: 'Customer', graphQlName: 'Customer' },
+                { ...answer._dbSchema[1], schema: 'sales', dbName: 'Customer', graphQlName: 'sales_Customer' },
+                { ...answer._dbSchema[1], schema: 'sales', dbName: 'vOpenOrders', graphQlName: 'sales_vOpenOrders' },
+            ],
+        } as unknown as typeof answer;
+        const { wrapper } = harness(undefined, twoSchemas);
+        const { result } = renderHook(() => useSchema(), { wrapper });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        expect(result.current.data.map((t) => t.label)).toEqual(['Customer (dbo)', 'Customer (sales)', 'Open Orders']);
     });
 
     it("keeps only the host's allow-listed tables", async () => {

@@ -56,6 +56,9 @@ namespace BifrostQL.Server.Grpc
                 throw GrpcRequestException.Unauthenticated();
             }
 
+            // gRPC metadata travels as HTTP/2 headers, but it is not a browser request: the
+            // user-context-function's cookie: and header: arguments are NULL here.
+            UserContextArgumentReader.SuppressRequestSelectors(http);
             IDictionary<string, object?> projected;
             try
             {

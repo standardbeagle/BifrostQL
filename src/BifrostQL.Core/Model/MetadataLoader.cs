@@ -86,6 +86,39 @@ namespace BifrostQL.Core.Model
                 rule.ApplyToColumn(table.TableSchema, table.DbName, columnNames, column.DbName, metadata);
             }
         }
+
+        /// <summary>
+        /// Every selector of these rules that matches nothing in <paramref name="tables"/>, by the
+        /// same matching the Apply methods use: a one-part selector against <c>:root</c>, a two-part
+        /// selector against each table, a three-part selector against each column. A rule whose
+        /// selector matches nothing has no effect, so a typo in a tenant or soft-delete rule would
+        /// otherwise leave the data unscoped with no error.
+        /// </summary>
+        public IReadOnlyList<string> UnmatchedSelectors(IEnumerable<IDbTable> tables)
+        {
+            ArgumentNullException.ThrowIfNull(tables, nameof(tables));
+            var shapes = tables
+                .Select(t => (Table: t, Columns: (IReadOnlyCollection<string>)t.Columns.Select(c => c.DbName).ToArray()))
+                .ToList();
+            return _metaRules.SelectMany(rule => rule.UnmatchedSelectors(shapes)).ToList();
+        }
+
+        /// <summary>
+        /// The message for a selector <see cref="UnmatchedSelectors"/> returned: which selector,
+        /// and what it was expected to name.
+        /// </summary>
+        public static string UnmatchedSelectorMessage(string selector)
+        {
+            ArgumentNullException.ThrowIfNull(selector, nameof(selector));
+            var what = selector.Split('.').Length switch
+            {
+                1 => "a one-part selector applies only to ':root'",
+                2 => "it names no table in the database (expected 'schema.table')",
+                3 => "it names no column in the database (expected 'schema.table.column')",
+                _ => "a selector has at most three parts, 'schema.table.column'",
+            };
+            return $"Selector '{selector}' matches nothing: {what}. The rule would have no effect; check the spelling.";
+        }
     }
 
     class MetadataLoaderRule
@@ -93,6 +126,7 @@ namespace BifrostQL.Core.Model
         private const string RootSelector = ":root";
 
         private readonly MetadataMatcher[][] _rules;
+        private readonly string[] _selectorText;
         private readonly Dictionary<string, string> _metadata;
 
         // Properties whose values accumulate across every rule that targets the
@@ -135,6 +169,7 @@ namespace BifrostQL.Core.Model
                     $"Invalid metadata rule '{rule}': unknown selector '{pseudoSelector}'; '{RootSelector}' is the only ':'-prefixed selector.",
                     nameof(rule));
             _rules = selectorList.Select(s => s.Split(new[] { '.' }).Select(m => new MetadataMatcher(m)).ToArray()).ToArray();
+            _selectorText = selectorList;
 
             var properties = split.Groups["properties"].Value;
             _metadata = new Dictionary<string, string>();
@@ -204,7 +239,7 @@ namespace BifrostQL.Core.Model
 
         public bool ApplyToSchema(string schema, IDictionary<string, object?> properties)
         {
-            if (!_rules.Any(rule => rule.Length == 1 && rule[0].MatchName(schema))) return false;
+            if (!_rules.Any(rule => MatchesSchema(rule, schema))) return false;
 
             ApplyProperties(properties);
             return true;
@@ -212,8 +247,7 @@ namespace BifrostQL.Core.Model
 
         public bool ApplyToTable(string schema, string table, IReadOnlyCollection<string> columns, IDictionary<string, object?> properties)
         {
-            if (!_rules.Any(rule =>
-                    rule.Length == 2 && rule[0].MatchName(schema) && rule[1].MatchTable(table, columns)))
+            if (!_rules.Any(rule => MatchesTable(rule, schema, table, columns)))
                 return false;
             ApplyProperties(properties);
             return true;
@@ -221,11 +255,38 @@ namespace BifrostQL.Core.Model
 
         public bool ApplyToColumn(string schema, string table, IReadOnlyCollection<string> columns, string column, IDictionary<string, object?> properties)
         {
-            if (!_rules.Any(rule =>
-                    rule.Length == 3 && rule[0].MatchName(schema) && rule[1].MatchTable(table, columns) && rule[2].MatchName(column)))
+            if (!_rules.Any(rule => MatchesColumn(rule, schema, table, columns, column)))
                 return false;
             ApplyProperties(properties);
             return true;
+        }
+
+        // The three matches below are the only definition of what a selector selects: the Apply
+        // methods and UnmatchedSelectors both go through them.
+        private static bool MatchesSchema(MetadataMatcher[] rule, string schema)
+            => rule.Length == 1 && rule[0].MatchName(schema);
+
+        private static bool MatchesTable(MetadataMatcher[] rule, string schema, string table, IReadOnlyCollection<string> columns)
+            => rule.Length == 2 && rule[0].MatchName(schema) && rule[1].MatchTable(table, columns);
+
+        private static bool MatchesColumn(MetadataMatcher[] rule, string schema, string table, IReadOnlyCollection<string> columns, string column)
+            => rule.Length == 3 && rule[0].MatchName(schema) && rule[1].MatchTable(table, columns) && rule[2].MatchName(column);
+
+        /// <summary>
+        /// This rule's selectors that match nothing: the one-part ones against <c>:root</c> (the
+        /// only schema-level target the model applies), the rest against every table and column.
+        /// </summary>
+        public IEnumerable<string> UnmatchedSelectors(IReadOnlyList<(IDbTable Table, IReadOnlyCollection<string> Columns)> tables)
+        {
+            for (var i = 0; i < _rules.Length; i++)
+            {
+                var rule = _rules[i];
+                var matched = MatchesSchema(rule, RootSelector)
+                    || tables.Any(t => MatchesTable(rule, t.Table.TableSchema, t.Table.DbName, t.Columns)
+                        || t.Columns.Any(c => MatchesColumn(rule, t.Table.TableSchema, t.Table.DbName, t.Columns, c)));
+                if (!matched)
+                    yield return _selectorText[i];
+            }
         }
 
         private void ApplyProperties(IDictionary<string, object?> properties)

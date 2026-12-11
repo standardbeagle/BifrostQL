@@ -295,15 +295,25 @@ public sealed class DbaPayload
             p.OptionalBool("readMostly")));
 
     public static DbaDdlPreviewRequest DdlPreview(JsonElement payload) =>
-        Read("dba-ddl-preview", payload, p => new DbaDdlPreviewRequest(
-            p.Choice("action", DbaDdlPreviewRequest.Actions),
-            p.NodeList("target", 100),
-            p.OptionalString("suggestionId", 128),
-            p.Object("options", o => new DbaDdlOptions(
-                o.OptionalBool("online"),
-                o.OptionalInt("fillFactor", 50, 100),
-                o.OptionalChoice("compression", ["none", "row", "page"]),
-                o.OptionalBool("concurrently")))));
+        Read("dba-ddl-preview", payload, p =>
+        {
+            var action = p.Choice("action", DbaDdlPreviewRequest.Actions);
+            // A session action names its session in options.sessionId, not a catalog node.
+            IReadOnlyList<DbaNodeRef> targets = BifrostQL.Dba.Monitor.DbaSessionActions.Owns(action) ? [] : p.NodeList("target", 100);
+            var request = new DbaDdlPreviewRequest(
+                action,
+                targets,
+                p.OptionalString("suggestionId", 128),
+                p.Object("options", o => new DbaDdlOptions(
+                    o.OptionalBool("online"),
+                    o.OptionalInt("fillFactor", 50, 100),
+                    o.OptionalChoice("compression", ["none", "row", "page"]),
+                    o.OptionalBool("concurrently"),
+                    o.OptionalInt("sessionId", 1, int.MaxValue))));
+            if (BifrostQL.Dba.Monitor.DbaSessionActions.Owns(action) && request.Options.SessionId is null)
+                throw new ArgumentException(BifrostQL.Dba.Monitor.DbaSessionActions.MissingSessionMessage);
+            return request;
+        });
 
     public static DbaDdlApplyRequest DdlApply(JsonElement payload) =>
         Read("dba-ddl-apply", payload, p =>

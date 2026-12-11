@@ -3,7 +3,8 @@ import { exportAllRows, DEFAULT_ROW_CAP, useRovingToolbar, type ExportResult, ty
 import { formatCellForDisplay, formatNumberForDisplay, labelSortTokens, readSortMembers, sortEnumTypeName, SORT_MEMBERS_QUERY, type SortMembersAnswer } from '@bifrostql/react';
 import { saveTextFile } from '../lib/save-file';
 import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
-import { foreignLinkFields, foreignLinkSelections, paneCellText, paneCellValue, paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
+import { binaryCellText, foreignLinkFields, foreignLinkSelections, isBinaryColumn, paneCellText, paneCellValue, paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
+import { NULL_CATEGORY_LABEL } from '../charts/chart-model';
 
 export interface ReportData {
   rows: Record<string, unknown>[];
@@ -54,10 +55,21 @@ export function reportPageClass(definition: Pick<ReportDefinition, 'pageHeader' 
   return undefined;
 }
 
-/** A group heading's value: a NULL or empty group says so instead of printing a bare "country:". */
+/**
+ * A group heading's value: a NULL or empty group says so instead of printing
+ * a bare "country:". NULL reads "(null)", as it does in the Charts and Pivot
+ * panes; it read "(blank)", which is also what an empty string looks like.
+ */
 export function reportGroupValue(value: unknown, row?: Record<string, unknown>, column?: string, foreign?: Readonly<Record<string, PaneForeignLabel>>): string {
   const text = row && column ? paneCellText(row, column, foreign) : formatCellForDisplay(value);
-  return text === '' ? '(blank)' : text;
+  if (text !== '') return text;
+  return value === null || value === undefined ? NULL_CATEGORY_LABEL : '(empty)';
+}
+
+/** A report cell's text: a binary column reads as its size, any other as the grid shows it. */
+export function reportCellText(row: Record<string, unknown>, column: string, table?: Pick<PaneTable, 'columns' | 'foreignLabels'>): string {
+  const field = table?.columns.find((candidate) => candidate.graphQlName === column);
+  return isBinaryColumn(field) ? binaryCellText(row[column]) : paneCellText(row, column, table?.foreignLabels);
 }
 
 const opField = (total: ReportTotal) => `_${total.op}`;
@@ -333,7 +345,7 @@ export function ReportRunner({ definition, fetcher, now = new Date(), presentati
     // A group the server's group window cut off has no aggregate row: say so
     // rather than print a subtotal line with no numbers.
     const text = values ? totalText(band.totals ?? [], values) : 'unavailable (server group limit reached)';
-    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{columnLabel(band.column)}: {reportGroupValue(row[band.column], row, band.column, foreign)} subtotal {text}</th></tr>;
+    return <tr className="bifrost-report__subtotal" key={`subtotal-${depth}-${groupKey(row, depth)}`}><th colSpan={definition.columns.length}>{columnLabel(band.column)}: {reportGroupValue(row[band.column], row, band.column, foreign)}, Subtotal {text}</th></tr>;
   };
   const body: ReactNode[] = [];
   let previous: Record<string, unknown> | null = null;
@@ -341,7 +353,7 @@ export function ReportRunner({ definition, fetcher, now = new Date(), presentati
     const changed = previous ? bands.findIndex((band) => row[band.column] !== previous![band.column]) : 0;
     if (previous && changed >= 0) for (let depth = bands.length - 1; depth >= changed; depth--) body.push(subtotal(previous, depth));
     if (changed >= 0) for (let depth = changed; depth < bands.length; depth++) body.push(<tr className="bifrost-report__band" key={`band-${depth}-${groupKey(row, depth)}-header`}><th colSpan={definition.columns.length}>{columnLabel(bands[depth].column)}: {reportGroupValue(row[bands[depth].column], row, bands[depth].column, foreign)}</th></tr>);
-    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{paneCellText(row, column.column, foreign)}</td>)}</tr>);
+    body.push(<tr key={`row-${index}`}>{definition.columns.map((column) => <td key={column.column}>{reportCellText(row, column.column, presentation.table)}</td>)}</tr>);
     previous = row;
   }
   if (previous) for (let depth = bands.length - 1; depth >= 0; depth--) body.push(subtotal(previous, depth));

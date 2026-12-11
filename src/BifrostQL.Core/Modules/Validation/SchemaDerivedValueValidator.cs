@@ -28,6 +28,48 @@ public static class SchemaDerivedValueValidator
         ValidateIntegerRange(label, column, value, typeMapper, errors);
         ValidateDecimalPrecision(label, rules, value, errors);
         ValidateBinaryLength(label, rules, value, errors);
+        ValidateIdentifierText(label, column, value, errors);
+    }
+
+    /// <summary>
+    /// A GUID column (<c>uniqueidentifier</c>, <c>uuid</c>) and a network-address column
+    /// (<c>inet</c>, <c>cidr</c>) take text on the wire. Text that is not a GUID or an IP
+    /// address reached the engine and came back as the generic "A database error occurred",
+    /// with no field named (H-30). Refused here with the field's own message; the client's
+    /// <c>validateField</c> (<c>@bifrostql/react</c>) applies the same rule.
+    /// </summary>
+    private static void ValidateIdentifierText(string label, ColumnDto column, object? value, List<string> errors)
+    {
+        if (value is not string text || string.IsNullOrWhiteSpace(text))
+            return;
+        switch (ValidationRules.BaseTypeName(column.EffectiveDataType))
+        {
+            case "uniqueidentifier" or "uuid":
+                if (!Guid.TryParse(text.Trim(), out _))
+                    errors.Add($"{label} must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).");
+                break;
+            case "inet" or "cidr":
+                if (!IsNetworkAddress(text.Trim()))
+                    errors.Add($"{label} must be a valid IP address (for example 192.168.0.1 or 10.0.0.0/8).");
+                break;
+        }
+    }
+
+    private static bool IsNetworkAddress(string text)
+    {
+        var slash = text.IndexOf('/');
+        var address = slash >= 0 ? text[..slash] : text;
+        if (!System.Net.IPAddress.TryParse(address, out var ip))
+            return false;
+        // TryParse also reads "1" as 0.0.0.1 and "10.1" as 10.0.0.1; the engine
+        // wants four dotted parts or colon notation.
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && address.Split('.').Length != 4)
+            return false;
+        if (slash < 0)
+            return true;
+        var max = ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32;
+        return int.TryParse(text[(slash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var prefix)
+            && prefix >= 0 && prefix <= max;
     }
 
     /// <summary>

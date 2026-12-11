@@ -265,7 +265,7 @@ public sealed record ValidationRules
         return TemporalKind.None;
     }
 
-    private static string BaseTypeName(string? dataType)
+    internal static string BaseTypeName(string? dataType)
     {
         var normalized = StringNormalizer.NormalizeType(dataType);
         var paren = normalized.IndexOf('(');

@@ -113,6 +113,47 @@ public sealed class SchemaDerivedValidationTests
         result.Errors.Should().ContainSingle(e => e.Contains("StartedAt") && e.Contains("valid date/time"));
     }
 
+    /// <summary>
+    /// H-30: text that is not a GUID in a uniqueidentifier / uuid column reached the
+    /// engine and came back as "A database error occurred" with no field named.
+    /// </summary>
+    [Theory]
+    [InlineData("ExternalGuid", "not-a-guid")]
+    [InlineData("ExternalGuid", "3f2504e0-4f89-11d3-9a0c-0305e82c330")]
+    [InlineData("RowUuid", "zzzzzzzz-4f89-11d3-9a0c-0305e82c3301")]
+    public async Task Transform_RefusesTextThatIsNotAGuid(string column, string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { [column] = value });
+
+        result.Errors.Should().ContainSingle(e => e.StartsWith(column + " must be a valid GUID"));
+    }
+
+    [Theory]
+    [InlineData("ExternalGuid", "3f2504e0-4f89-11d3-9a0c-0305e82c3301")]
+    [InlineData("ExternalGuid", "{3F2504E0-4F89-11D3-9A0C-0305E82C3301}")]
+    [InlineData("RowUuid", "3f2504e04f8911d39a0c0305e82c3301")]
+    [InlineData("ClientIp", "192.168.10.20")]
+    [InlineData("ClientIp", "10.0.0.0/8")]
+    [InlineData("ClientIp", "2001:db8::1/64")]
+    public async Task Transform_AcceptsGuidAndAddressText(string column, string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { [column] = value });
+
+        result.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("not-an-ip")]
+    [InlineData("300.1.1.1")]
+    [InlineData("10.0.0.0/33")]
+    [InlineData("1")]
+    public async Task Transform_RefusesTextThatIsNotAnIpAddress(string value)
+    {
+        var result = await TransformAsync(new Dictionary<string, object?> { ["ClientIp"] = value });
+
+        result.Errors.Should().ContainSingle(e => e.StartsWith("ClientIp must be a valid IP address"));
+    }
+
     [Fact]
     public async Task Transform_AcceptsParseableDatetimeString()
     {
@@ -399,7 +440,10 @@ public sealed class SchemaDerivedValidationTests
                     .WithColumn("Quantity", "int", isNullable: true)
                     .WithColumn("Price", "decimal", isNullable: true, numericPrecision: 5, numericScale: 2)
                     .WithColumn("Thumb", "varbinary", isNullable: true, characterMaxLength: 4)
-                    .WithColumn("Code", "nvarchar", isNullable: true, characterMaxLength: 5);
+                    .WithColumn("Code", "nvarchar", isNullable: true, characterMaxLength: 5)
+                    .WithColumn("ExternalGuid", "uniqueidentifier", isNullable: true)
+                    .WithColumn("RowUuid", "uuid", isNullable: true)
+                    .WithColumn("ClientIp", "inet", isNullable: true);
                 if (optOutColumn != null)
                     t.WithColumnMetadata(optOutColumn, MetadataKeys.Validation.Server, "off");
             });

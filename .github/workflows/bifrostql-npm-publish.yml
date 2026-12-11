@@ -79,10 +79,24 @@ jobs:
         run: pnpm --dir packages/@bifrostql/react build
 
       - name: Publish types
-        run: pnpm --dir packages/@bifrostql/types publish --access public --no-git-checks
+        # Skips a version the registry already holds, so a re-run after a later step failed
+        # (a provenance-signing outage, say) finishes the release instead of failing here.
+        run: |
+          if npm view "@bifrostql/types@${{ inputs.version }}" version >/dev/null 2>&1; then
+            echo "@bifrostql/types@${{ inputs.version }} is already published; skipping"
+          else
+            pnpm --dir packages/@bifrostql/types publish --access public --no-git-checks
+          fi
 
       - name: Publish react
-        run: pnpm --dir packages/@bifrostql/react publish --access public --no-git-checks
+        # Skips a version the registry already holds, so a re-run after a later step failed
+        # (a provenance-signing outage, say) finishes the release instead of failing here.
+        run: |
+          if npm view "@bifrostql/react@${{ inputs.version }}" version >/dev/null 2>&1; then
+            echo "@bifrostql/react@${{ inputs.version }} is already published; skipping"
+          else
+            pnpm --dir packages/@bifrostql/react publish --access public --no-git-checks
+          fi
 
       - name: Publish edit-db
         # edit-db's own workflow (its npm trusted publisher) waits until react@<version>

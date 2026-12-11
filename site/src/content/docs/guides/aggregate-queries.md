@@ -222,6 +222,12 @@ page:
 Rows with `NULL` in a `groupBy` column collapse into their own group whose key
 field is `null` in the response. There is no `HAVING` filter.
 
+A group key is answered in the column's own GraphQL type, as a row read of the
+column answers it. A `uuid` (PostgreSQL) or `uniqueidentifier` (SQL Server)
+key is lower-case text, and a `date` column that maps to `String` reads as
+`yyyy-MM-dd`, so a key from `ordersAggregate(groupBy: [customer_id])` matches
+the `customer_id` the rows carry and can be merged with them by value.
+
 The window is bounded whether or not the caller asks for it. A `groupBy` on a
 high-cardinality column — `groupBy: [id]` is one group per row — would
 otherwise read the whole table through the aggregate surface:

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { humanizeName, humanizeTableName, columnLabel, tableLabels } from './display-names';
+import {
+  humanizeName,
+  humanizeTableName,
+  columnLabel,
+  tableLabels,
+} from './display-names';
 import * as publicApi from '../index';
 
 describe('humanizeName', () => {
@@ -90,11 +95,13 @@ describe('tableLabels', () => {
         { name: 'OpenOrders', schema: 'dbo' },
         { name: 'vOpenOrders', schema: 'dbo' },
       ]),
-    ).toEqual(['Open Orders (dbo.OpenOrders)', 'Open Orders (dbo.vOpenOrders)']);
-    expect(tableLabels([{ name: 'OpenOrders' }, { name: 'vOpenOrders' }])).toEqual([
-      'Open Orders (OpenOrders)',
-      'Open Orders (vOpenOrders)',
+    ).toEqual([
+      'Open Orders (dbo.OpenOrders)',
+      'Open Orders (dbo.vOpenOrders)',
     ]);
+    expect(
+      tableLabels([{ name: 'OpenOrders' }, { name: 'vOpenOrders' }]),
+    ).toEqual(['Open Orders (OpenOrders)', 'Open Orders (vOpenOrders)']);
   });
 
   it('labels one table among a list, and is public', () => {
@@ -103,7 +110,9 @@ describe('tableLabels', () => {
       { name: 'Customer', schema: 'sales' },
     ];
     expect(publicApi.tableLabel(all[1], all)).toBe('Customer (sales)');
-    expect(publicApi.tableLabel({ name: 'Customer', schema: 'sales' }, all)).toBe('Customer (sales)');
+    expect(
+      publicApi.tableLabel({ name: 'Customer', schema: 'sales' }, all),
+    ).toBe('Customer (sales)');
     expect(publicApi.tableLabels([{ name: 'tblStock' }])).toEqual(['Stock']);
   });
 });

@@ -26,7 +26,8 @@ function splitWords(name: string): string[] {
     .filter(Boolean)
     .reduce<string[]>((words, word) => {
       const prev = words[words.length - 1];
-      if (prev === 'Ipv' && (word === '4' || word === '6')) words[words.length - 1] = `${prev}${word}`;
+      if (prev === 'Ipv' && (word === '4' || word === '6'))
+        words[words.length - 1] = `${prev}${word}`;
       else words.push(word);
       return words;
     }, []);
@@ -39,9 +40,41 @@ function splitWords(name: string): string[] {
  */
 const ACRONYMS: ReadonlyMap<string, string> = new Map(
   [
-    'ID', 'GUID', 'UUID', 'URL', 'URI', 'IP', 'IPv4', 'IPv6', 'API', 'HTML', 'XML', 'JSON',
-    'SQL', 'HTTP', 'HTTPS', 'PDF', 'CSV', 'UTC', 'ISBN', 'SKU', 'SSN', 'VAT', 'ISO', 'UI',
-    'PK', 'FK', 'SSL', 'TLS', 'DNS', 'GPS', 'MIME', 'QR', 'UPC', 'EAN', 'IBAN',
+    'ID',
+    'GUID',
+    'UUID',
+    'URL',
+    'URI',
+    'IP',
+    'IPv4',
+    'IPv6',
+    'API',
+    'HTML',
+    'XML',
+    'JSON',
+    'SQL',
+    'HTTP',
+    'HTTPS',
+    'PDF',
+    'CSV',
+    'UTC',
+    'ISBN',
+    'SKU',
+    'SSN',
+    'VAT',
+    'ISO',
+    'UI',
+    'PK',
+    'FK',
+    'SSL',
+    'TLS',
+    'DNS',
+    'GPS',
+    'MIME',
+    'QR',
+    'UPC',
+    'EAN',
+    'IBAN',
   ].map((a) => [a.toLowerCase(), a] as const),
 );
 
@@ -50,7 +83,10 @@ function displayWord(word: string, keepCapitals: boolean): string {
   const lower = word.toLowerCase();
   const acronym = ACRONYMS.get(lower);
   if (acronym) return acronym;
-  const singular = lower.length > 2 && lower.endsWith('s') ? ACRONYMS.get(lower.slice(0, -1)) : undefined;
+  const singular =
+    lower.length > 2 && lower.endsWith('s')
+      ? ACRONYMS.get(lower.slice(0, -1))
+      : undefined;
   if (singular) return `${singular}s`;
   // A run of capitals the name spells out among lower-case letters
   // (`HTTPStatus`, `EmployeeNPI`) is the author's own initialism: keep it. In
@@ -69,7 +105,9 @@ function displayWord(word: string, keepCapitals: boolean): string {
 export function humanizeName(name: string): string {
   if (!name) return name;
   const keepCapitals = /[a-z]/.test(stripSchemaPrefix(name));
-  return splitWords(name).map((word) => displayWord(word, keepCapitals)).join(' ');
+  return splitWords(name)
+    .map((word) => displayWord(word, keepCapitals))
+    .join(' ');
 }
 
 /**
@@ -79,7 +117,8 @@ export function humanizeName(name: string): string {
  * or an underscore; for a bare `v`, a capitalised word), so names like `tblx`,
  * `vendor` or `vATRate` keep their letters.
  */
-const LEGACY_TABLE_PREFIX = /^(?:tbl(?=[A-Z_])|Tbl(?=[A-Z_])|TBL_|vw(?=[A-Z_])|VW_|v(?=[A-Z][a-z])|v(?=_))_?/;
+const LEGACY_TABLE_PREFIX =
+  /^(?:tbl(?=[A-Z_])|Tbl(?=[A-Z_])|TBL_|vw(?=[A-Z_])|VW_|v(?=[A-Z][a-z])|v(?=_))_?/;
 
 /**
  * {@link humanizeName} for a table or view: also drops a legacy `tbl` / `vw` /
@@ -119,11 +158,14 @@ export function tableLabels(tables: readonly TableNameRef[]): string[] {
     return map;
   };
   const uses = count(base);
-  const withSchema = base.map((label, i) => (tables[i].schema ? `${label} (${tables[i].schema})` : label));
+  const withSchema = base.map((label, i) =>
+    tables[i].schema ? `${label} (${tables[i].schema})` : label,
+  );
   const schemaUses = count(withSchema);
   return base.map((label, i) => {
     if ((uses.get(label) ?? 0) < 2) return label;
-    if (tables[i].schema && (schemaUses.get(withSchema[i]) ?? 0) < 2) return withSchema[i];
+    if (tables[i].schema && (schemaUses.get(withSchema[i]) ?? 0) < 2)
+      return withSchema[i];
     const bare = stripSchemaPrefix(tables[i].name);
     return `${label} (${tables[i].schema ? `${tables[i].schema}.${bare}` : bare})`;
   });
@@ -133,8 +175,15 @@ export function tableLabels(tables: readonly TableNameRef[]): string[] {
  * {@link tableLabels} for one table of a list: its label among `all`. Pass the
  * same object (or an equal name and schema) that `all` holds.
  */
-export function tableLabel(table: TableNameRef, all: readonly TableNameRef[]): string {
-  const index = all.findIndex((t) => t === table || (t.name === table.name && (t.schema ?? null) === (table.schema ?? null)));
+export function tableLabel(
+  table: TableNameRef,
+  all: readonly TableNameRef[],
+): string {
+  const index = all.findIndex(
+    (t) =>
+      t === table ||
+      (t.name === table.name && (t.schema ?? null) === (table.schema ?? null)),
+  );
   if (index < 0) return humanizeTableName(table.name);
   return tableLabels(all)[index];
 }

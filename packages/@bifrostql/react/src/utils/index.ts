@@ -105,7 +105,13 @@ export type {
 } from './crud-helpers';
 export type { RowKeyColumns, RowKeyValue } from './row-identity';
 export { randomUuid } from './random-uuid';
-export { humanizeName, humanizeTableName, columnLabel, tableLabels, tableLabel } from './display-names';
+export {
+  humanizeName,
+  humanizeTableName,
+  columnLabel,
+  tableLabels,
+  tableLabel,
+} from './display-names';
 export type { TableNameRef } from './display-names';
 export {
   formatNumberForDisplay,

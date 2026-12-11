@@ -35,7 +35,8 @@ public sealed class SessionActionTests
         var born = await BornAsync(db, engine, id);
         // The control: before the kill, the same-session query finds the victim.
         Convert.ToInt64(await db.ScalarAsync(SameSessionSql(engine, id, born)), CultureInfo.InvariantCulture).Should().Be(1);
-        var sleeping = SleepAsync(victim, engine);
+        await using var sleep = new Sleeper(victim, engine);
+        var sleeping = sleep.Running;
 
         var plan = await PreviewAsync(session, DbaSessionActions.Kill, id);
 
@@ -68,7 +69,8 @@ public sealed class SessionActionTests
         await using var victim = db.CreateConnection();
         await victim.OpenAsync();
         var id = await IdOfAsync(victim, engine);
-        var sleeping = SleepAsync(victim, engine);
+        await using var sleep = new Sleeper(victim, engine);
+        var sleeping = sleep.Running;
 
         var plan = await PreviewAsync(session, DbaSessionActions.Cancel, id);
         plan.CanApply.Should().BeTrue(plan.CannotApplyReason);
@@ -167,17 +169,45 @@ public sealed class SessionActionTests
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
     }
 
-    private static async Task<object?> SleepAsync(DbConnection conn, BifrostDbProvider engine)
+    /// <summary>
+    /// The victim's long sleep. Disposing stops it and waits for it, so a failed assertion ends the
+    /// test instead of leaving a statement in flight on a connection that is being disposed (which
+    /// held the run until the 10-minute hang ceiling).
+    /// </summary>
+    private sealed class Sleeper : IAsyncDisposable
     {
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandTimeout = 60;
-        cmd.CommandText = engine switch
+        private readonly CancellationTokenSource _stop = new();
+
+        public Sleeper(DbConnection conn, BifrostDbProvider engine) => Running = SleepAsync(conn, engine, _stop.Token);
+
+        public Task<object?> Running { get; }
+
+        public async ValueTask DisposeAsync()
         {
-            BifrostDbProvider.SqlServer => "WAITFOR DELAY '00:00:30'; SELECT 0",
-            BifrostDbProvider.PostgreSql => "SELECT pg_sleep(30)",
-            _ => "SELECT SLEEP(30)",
-        };
-        return await cmd.ExecuteScalarAsync();
+            await _stop.CancelAsync();
+            try
+            {
+                await Running.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            catch (Exception)
+            {
+                // Ended, cancelled or failed: all that matters here is that it is over.
+            }
+            _stop.Dispose();
+        }
+
+        private static async Task<object?> SleepAsync(DbConnection conn, BifrostDbProvider engine, CancellationToken ct)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandTimeout = 60;
+            cmd.CommandText = engine switch
+            {
+                BifrostDbProvider.SqlServer => "WAITFOR DELAY '00:00:30'; SELECT 0",
+                BifrostDbProvider.PostgreSql => "SELECT pg_sleep(30)",
+                _ => "SELECT SLEEP(30)",
+            };
+            return await cmd.ExecuteScalarAsync(ct);
+        }
     }
 
     private static string RunningSql(BifrostDbProvider engine, int id) => engine switch

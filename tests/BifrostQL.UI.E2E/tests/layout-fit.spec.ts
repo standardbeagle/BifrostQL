@@ -124,8 +124,8 @@ test.describe('Editor layout fits the window (Blog posts)', () => {
       };
     });
 
-    // Control: the pane switch is the full eleven-button row (the bridge is on).
-    expect(rows.paneButtons).toBe(11);
+    // Control: the pane switch is the full twelve-button row (the bridge is on).
+    expect(rows.paneButtons).toBe(12);
     expect(rows.logo).not.toBeNull();
     expect(Math.abs(rows.disconnect!.center - rows.logo!.center)).toBeLessThan(8);
     expect(Math.abs(rows.about!.center - rows.logo!.center)).toBeLessThan(8);

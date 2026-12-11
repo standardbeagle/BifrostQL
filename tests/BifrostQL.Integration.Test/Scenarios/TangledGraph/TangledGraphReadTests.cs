@@ -538,14 +538,12 @@ public abstract class TangledGraphReadTests
     /// <item>MySQL's utf8mb4_0900_ai_ci ignores accents, so zeta's unaccented twin matches: 5, 6 / 8, 9.</item>
     /// <item>SQLite's LOWER() folds ASCII only (documented), so only the capitals match: 6.</item>
     /// </list>
-    /// Every other pattern has no case to fold and matches the rows that contain it, except a
-    /// pattern SQL Server's collation gives no weight (<see cref="IsWeightlessOnSqlServer"/>):
-    /// there it matches every row of the caller's tenant.
+    /// Every other pattern has no case to fold and matches the rows that contain it, on SQL Server
+    /// too: the emoji and the zero-width joiner its default collation gives no weight compare
+    /// under Latin1_General_100_CI_AS_SC, and the joiner must occur as given.
     /// </summary>
     private int[] ExpectedIcontains(string pattern, string tenant)
     {
-        if (Engine == ScenarioEngine.SqlServer && IsWeightlessOnSqlServer(pattern))
-            return S.Users.Where(u => u.Tenant == tenant && u.DisplayName is not null).Select(u => u.Id).ToArray();
         if (pattern == "ÉCOLE")
         {
             return (Engine, tenant) switch
@@ -562,17 +560,6 @@ public abstract class TangledGraphReadTests
         }
         return S.Users.Where(u => u.Tenant == tenant && u.DisplayName.Contains(pattern, StringComparison.Ordinal)).Select(u => u.Id).ToArray();
     }
-
-    /// <summary>
-    /// SQL Server's SQL_Latin1_General_CP1_CI_AS gives a supplementary character (an emoji outside
-    /// the BMP), the zero-width joiner and some BMP symbols no sort weight: every comparison under
-    /// it (=, LIKE, a unique index) treats them as absent, so LOWER(col) LIKE LOWER('%😀🚀%') is
-    /// LIKE '%%' and matches every row the caller may read. That is the engine's documented
-    /// equality, as the decomposed ÉCOLE is; what must hold is that it never reaches another
-    /// tenant's rows.
-    /// </summary>
-    private static bool IsWeightlessOnSqlServer(string pattern)
-        => pattern.Any(char.IsSurrogate) || pattern.Contains('✨');
 
     [SkippableTheory]
     [InlineData("ÉCOLE", Acme)]
@@ -608,11 +595,8 @@ public abstract class TangledGraphReadTests
             @"{ emoji: posts(filter: { body: { _icontains: ""✨"" } }, sort: [id_asc], limit: -1) { data { id tenant_id } } }", Acme);
         var holding = S.Posts.Where(p => Visible(p, Acme) && (p.Body ?? "").Contains('✨')).Select(p => p.Id).OrderBy(i => i).ToList();
         holding.Should().NotBeEmpty("control").And.HaveCountLessThan(S.Posts.Count(p => Visible(p, Acme)), "control: not every body holds it");
-        // SQL Server gives ✨ no weight (IsWeightlessOnSqlServer): the pattern is '%%' there.
-        var expected = Engine == ScenarioEngine.SqlServer
-            ? S.Posts.Where(p => Visible(p, Acme) && p.Body is not null).Select(p => p.Id).OrderBy(i => i).ToList()
-            : holding;
-        TangledAssert.Ids(data.GetProperty("emoji")).Should().Equal(expected);
+        // SQL Server's collations give ✨ no weight, even the _SC one: it must occur as given.
+        TangledAssert.Ids(data.GetProperty("emoji")).Should().Equal(holding);
         data.GetProperty("emoji").GetProperty("data").EnumerateArray()
             .Select(r => r.GetProperty("tenant_id").GetString()).Should().OnlyContain(t => t == Acme);
     }

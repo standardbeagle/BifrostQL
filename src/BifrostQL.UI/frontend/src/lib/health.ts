@@ -26,22 +26,26 @@ export interface Health {
   version?: string;
 }
 
-let inflight: Promise<Health> | null = null;
+const inflight = new Map<string, Promise<Health>>();
 
 /**
  * The server's health answer. Rejects when the server is unreachable or
- * answers non-2xx; a body that is not JSON reads as `{}`.
+ * answers non-2xx; a body that is not JSON reads as `{}`. `profile` (a server
+ * profile name) asks for `chat` as that profile sees it; requests for
+ * different profiles are never shared.
  */
-export function fetchHealth(): Promise<Health> {
-  if (inflight) return inflight;
-  const request = fetch('/api/health')
+export function fetchHealth(profile?: string | null): Promise<Health> {
+  const url = profile ? `/api/health?profile=${encodeURIComponent(profile)}` : '/api/health';
+  const pending = inflight.get(url);
+  if (pending) return pending;
+  const request = fetch(url)
     .then(async (response) => {
       if (!response.ok) throw new Error(`Server returned ${response.status}`);
       return ((await response.json().catch(() => null)) ?? {}) as Health;
     })
     .finally(() => {
-      if (inflight === request) inflight = null;
+      if (inflight.get(url) === request) inflight.delete(url);
     });
-  inflight = request;
+  inflight.set(url, request);
   return request;
 }

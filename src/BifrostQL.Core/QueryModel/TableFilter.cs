@@ -264,11 +264,12 @@ namespace BifrostQL.Core.QueryModel
 
         /// <summary>
         /// Identifies the column a single filter predicate targets, bundling the
-        /// three loose values (<paramref name="Table"/> alias/name,
-        /// <paramref name="Field"/> DB column, <paramref name="ColumnType"/> for
-        /// dialect casts) that were previously threaded as separate arguments.
+        /// loose values (<paramref name="Table"/> alias/name, <paramref name="Field"/>
+        /// DB column, <paramref name="ColumnType"/> for dialect casts,
+        /// <paramref name="Collation"/> for <see cref="ISqlDialect.PlanTextComparison"/>)
+        /// that were previously threaded as separate arguments.
         /// </summary>
-        internal readonly record struct FilterColumnRef(string? Table, string Field, string? ColumnType);
+        internal readonly record struct FilterColumnRef(string? Table, string Field, string? ColumnType, string? Collation = null);
 
         /// <summary>Coarse operator families used to dispatch a single predicate.</summary>
         private enum OperatorKind { WildcardLike, RawLike, InList, Between, Comparison }
@@ -293,8 +294,9 @@ namespace BifrostQL.Core.QueryModel
             string field,
             string op,
             object? value,
-            string? columnType = null)
-            => GetSingleFilterParameterized(dialect, parameters, new FilterColumnRef(table, field, columnType), op, value);
+            string? columnType = null,
+            string? columnCollation = null)
+            => GetSingleFilterParameterized(dialect, parameters, new FilterColumnRef(table, field, columnType, columnCollation), op, value);
 
         internal static ParameterizedSql GetSingleFilterParameterized(
             ISqlDialect dialect,
@@ -349,6 +351,16 @@ namespace BifrostQL.Core.QueryModel
                 ? dialect.TextCast(columnRef, likeType)
                 : columnRef;
 
+            // A character the column's collation gives no weight compares as absent (SQL Server's
+            // default collation ignores emoji: `_icontains: "😀"` matched every row). The dialect
+            // names the collation to compare under and the characters that must occur as given.
+            // An ordering (_lt, _between) keeps the column's collation: it must agree with the
+            // ORDER BY a keyset cursor pages by (RESP SCAN's `key > @cursor`).
+            var texts = ComparedText(kind, op, value);
+            var plan = texts.Count == 0 ? TextComparisonPlan.Unchanged : dialect.PlanTextComparison(column.Collation, texts);
+            if (!plan.IsUnchanged)
+                return BuildCollated(dialect, parameters, column, columnRef, likeRef, kind, op, value, plan);
+
             return kind switch
             {
                 OperatorKind.WildcardLike => BuildWildcardLike(dialect, parameters, likeRef, op, value),
@@ -358,6 +370,85 @@ namespace BifrostQL.Core.QueryModel
                 _ => BuildComparison(dialect, parameters, columnRef, column.ColumnType, op, value),
             };
         }
+
+        /// <summary>The client text a predicate of <paramref name="kind"/> compares the column with.</summary>
+        /// <remarks>None for an ordering: it compares under the column's own collation.</remarks>
+        private static IReadOnlyList<string> ComparedText(OperatorKind kind, string op, object? value) => kind switch
+        {
+            OperatorKind.Comparison when op is not (FilterOperators.Eq or FilterOperators.Neq) => Array.Empty<string>(),
+            OperatorKind.WildcardLike or OperatorKind.RawLike or OperatorKind.Comparison => value is string s ? new[] { s } : Array.Empty<string>(),
+            OperatorKind.InList => value is IEnumerable<object?> values ? values.OfType<string>().ToArray() : Array.Empty<string>(),
+            _ => Array.Empty<string>(),
+        };
+
+        /// <summary>
+        /// A text predicate under <paramref name="plan"/>: the column compares under the plan's
+        /// collation, and each required character must also occur in the value
+        /// (<see cref="ISqlDialect.TextContainsExactly"/>). A negated operator becomes
+        /// <c>NOT (positive AND required)</c>, so a row missing the character passes it. Orderings
+        /// never reach here (<see cref="ComparedText"/>).
+        /// </summary>
+        private static ParameterizedSql BuildCollated(
+            ISqlDialect dialect, SqlParameterCollection parameters, FilterColumnRef column,
+            string columnRef, string likeRef, OperatorKind kind, string op, object? value, TextComparisonPlan plan)
+        {
+            var collatedColumn = plan.Collation is null ? columnRef : dialect.CollateText(columnRef, plan.Collation);
+            var collatedLike = plan.Collation is null ? likeRef : dialect.CollateText(likeRef, plan.Collation);
+            var positiveOp = PositiveOf(op);
+            var negated = positiveOp != op;
+
+            if (kind == OperatorKind.InList && plan.RequiredCharacters.Count == 0)
+                return BuildInList(dialect, parameters, collatedColumn, column.ColumnType, op, value);
+
+            if (kind == OperatorKind.InList)
+            {
+                // Each value requires its own characters: `col IN (a, b)` becomes
+                // `(col = a AND required(a)) OR (col = b AND required(b))`.
+                var values = ((value as IEnumerable<object?>) ?? Array.Empty<object?>()).ToList();
+                var alternatives = values.Select(v => Required(
+                    BuildComparison(dialect, parameters, collatedColumn, column.ColumnType, FilterOperators.Eq, v),
+                    v is string s ? plan.RequiredIn(s) : Enumerable.Empty<string>(),
+                    columnRef)).ToList();
+                var any = new ParameterizedSql(
+                    "(" + string.Join(" OR ", alternatives.Select(a => a.Sql)) + ")",
+                    alternatives.SelectMany(a => a.Parameters).ToList());
+                return negated ? Not(any) : any;
+            }
+
+            var positive = kind switch
+            {
+                OperatorKind.WildcardLike => Required(BuildWildcardLike(dialect, parameters, collatedLike, positiveOp, value), plan.RequiredCharacters, likeRef),
+                OperatorKind.RawLike => Required(BuildRawLike(dialect, parameters, collatedLike, positiveOp, value), plan.RequiredCharacters, likeRef),
+                _ => Required(BuildComparison(dialect, parameters, collatedColumn, column.ColumnType, positiveOp, value), plan.RequiredCharacters, columnRef),
+            };
+            return negated ? Not(positive) : positive;
+
+            ParameterizedSql Required(ParameterizedSql predicate, IEnumerable<string> characters, string textRef)
+            {
+                var bound = predicate.Parameters.ToList();
+                var sql = TextComparisonPlan.Require(dialect, predicate.Sql, textRef, characters, character =>
+                {
+                    var p = parameters.AddParameter(character);
+                    bound.Add(p);
+                    return p.Name;
+                });
+                return new ParameterizedSql(sql, bound);
+            }
+
+            static ParameterizedSql Not(ParameterizedSql predicate) => new($"NOT {predicate.Sql}", predicate.Parameters);
+        }
+
+        /// <summary>The operator a negated operator negates (<c>_neq</c> → <c>_eq</c>); any other operator itself.</summary>
+        private static string PositiveOf(string op) => op switch
+        {
+            FilterOperators.Neq => FilterOperators.Eq,
+            FilterOperators.NContains => FilterOperators.Contains,
+            FilterOperators.NStartsWith => FilterOperators.StartsWith,
+            FilterOperators.NEndsWith => FilterOperators.EndsWith,
+            FilterOperators.NLike => FilterOperators.Like,
+            FilterOperators.NIn => FilterOperators.In,
+            _ => op,
+        };
 
         // LIKE patterns. These operators wrap the user's VALUE in wildcards, so the
         // value itself must match literally: escape LIKE metacharacters in the bound
@@ -508,8 +599,12 @@ namespace BifrostQL.Core.QueryModel
                     throw new BifrostExecutionError(
                         "Mutation additional filter only supports equality, inequality or IN comparisons.");
 
+                // The column's collation, when the filter knows its table: a scope value holding a
+                // character the collation ignores must not match the value without it.
+                var collation = Table is not null && Table.ColumnLookup.TryGetValue(ColumnName, out var scoped)
+                    ? scoped.Collation : null;
                 return GetSingleFilterParameterized(
-                    dialect, parameters, table: null, field: ColumnName, op: Next.RelationName, value: Next.Value);
+                    dialect, parameters, table: null, field: ColumnName, op: Next.RelationName, value: Next.Value, columnCollation: collation);
             }
 
             throw new BifrostExecutionError(
@@ -595,7 +690,7 @@ namespace BifrostQL.Core.QueryModel
                     : table.ColumnLookup.TryGetValue(ColumnName, out var byDb) ? byDb
                     : throw new BifrostExecutionError(
                         $"Filter references unknown column '{ColumnName}' on table '{TableName}'.");
-                var leaf = GetSingleFilterParameterized(dialect, parameters, alias ?? TableName, column.DbName, Next.RelationName, Next.Value, column.ParameterDataType);
+                var leaf = GetSingleFilterParameterized(dialect, parameters, alias ?? TableName, column.DbName, Next.RelationName, Next.Value, column.ParameterDataType, column.Collation);
                 return new FilterParts("", leaf.Sql, leaf.Parameters.ToList());
             }
 
@@ -857,7 +952,7 @@ namespace BifrostQL.Core.QueryModel
                         }
                         else
                         {
-                            var filterResult = GetSingleFilterParameterized(dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, filter.Next!.RelationName, filter.Next.Value, parentColumn.ParameterDataType);
+                            var filterResult = GetSingleFilterParameterized(dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, filter.Next!.RelationName, filter.Next.Value, parentColumn.ParameterDataType, parentColumn.Collation);
                             return (
                                 RelationshipSubquery(link, dialect, scope.Joins, new[] { filterResult.Sql, scope.Where }),
                                 filterResult.Parameters.Concat(scope.Parameters).ToList());
@@ -904,7 +999,7 @@ namespace BifrostQL.Core.QueryModel
                 // render correctly and receive dialect casts (see ResolveRelationshipColumn).
                 var parentColumn = ResolveRelationshipColumn(link, filter.ColumnName);
                 return GetSingleFilterParameterized(
-                    dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, rel.RelationName, rel.Value, parentColumn.ParameterDataType);
+                    dialect, parameters, link.ParentTable.DbName, parentColumn.DbName, rel.RelationName, rel.Value, parentColumn.ParameterDataType, parentColumn.Collation);
             }
 
             throw new BifrostExecutionError(

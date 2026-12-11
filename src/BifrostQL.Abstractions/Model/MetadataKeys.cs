@@ -687,7 +687,8 @@ namespace BifrostQL.Core.Model
             /// <c>PolicyMutationTransformer</c>, enforced after the transformer chain by
             /// <c>SelfDenyGuard</c> (an insert re-reads its row by key after the statement, and one whose
             /// key cannot be read back is refused), and reported in the row's <c>_can.update</c> from
-            /// the same SQL.
+            /// the same SQL: false on the caller's own row only when the listed columns (with the self
+            /// column) are every column the caller could otherwise write there.
             /// </para>
             /// </summary>
             public const string SelfDeny = "policy-self-deny";

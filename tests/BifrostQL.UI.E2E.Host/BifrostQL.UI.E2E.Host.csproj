@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The desktop E2E suite's server: bifrostui (BifrostUiApp.RunAsync) with a scripted
+       IChatCompletionService in place of the Anthropic client, so tests/BifrostQL.UI.E2E drives the
+       Assistant pane with no network and no api key. A test project, never packed or shipped: the
+       product assembly carries no scripted model and no switch that selects one. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>BifrostQL.UI.E2E.Host</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BifrostQL.UI\BifrostQL.UI.csproj" />
+  </ItemGroup>
+
+  <!-- bifrostui serves the SPA from wwwroot beside its assembly (BifrostUiWebHost's content root),
+       which here is this project's bin. A referenced web project's wwwroot is not copied into the
+       referencing project's output, so copy the built SPA (scripts/build-ui-spa.sh) here. None, not
+       Content: these are files on disk for bifrostui, not this project's static web assets. -->
+  <ItemGroup>
+    <None Include="..\..\src\BifrostQL.UI\wwwroot\**" LinkBase="wwwroot" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

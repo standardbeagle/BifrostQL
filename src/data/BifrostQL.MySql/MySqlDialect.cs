@@ -112,6 +112,56 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
 
     /// <inheritdoc />
     /// <remarks>
+    /// The utf8mb4 collations built on UCA 4.0 or on MySQL's own simple weights
+    /// (<c>utf8mb4_general_ci</c>, MariaDB's default before 11.5, <c>utf8mb4_unicode_ci</c> and
+    /// its language variants) give every supplementary character one weight, so
+    /// <c>'😀' = '🚀'</c> and <c>LIKE '%😀%'</c> matches a row holding 🚀. When the text holds a
+    /// supplementary character, <c>utf8mb4_general_ci</c> and <c>utf8mb4_unicode_ci</c> compare
+    /// under <c>utf8mb4_unicode_520_ci</c> (UCA 5.2, the same case and accent insensitivity, on
+    /// MySQL and MariaDB), their <c>_nopad_</c> forms under <c>utf8mb4_unicode_520_nopad_ci</c>,
+    /// and a language variant keeps its collation and requires each supplementary character to
+    /// occur in the value (<see cref="TextContainsExactly"/>). <c>_520_</c>, <c>_0900_</c>,
+    /// <c>_uca1400_</c> and binary collations weigh them already.
+    /// </remarks>
+    public override TextComparisonPlan PlanTextComparison(string? columnCollation, IReadOnlyList<string> comparedText)
+    {
+        if (columnCollation is null || !columnCollation.StartsWith("utf8mb4_", StringComparison.OrdinalIgnoreCase)
+            || !comparedText.Any(t => t.Any(char.IsSurrogate)))
+            return TextComparisonPlan.Unchanged;
+        var collation = StringNormalizer.Normalize(columnCollation);
+        if (collation.Contains("_bin") || collation.Contains("_520_") || collation.Contains("_0900_") || collation.Contains("_uca1400_"))
+            return TextComparisonPlan.Unchanged;
+        return collation switch
+        {
+            "utf8mb4_general_ci" or "utf8mb4_unicode_ci" => new TextComparisonPlan("utf8mb4_unicode_520_ci", Array.Empty<string>()),
+            "utf8mb4_general_nopad_ci" or "utf8mb4_unicode_nopad_ci" => new TextComparisonPlan("utf8mb4_unicode_520_nopad_ci", Array.Empty<string>()),
+            _ => new TextComparisonPlan(null, SupplementaryCharacters(comparedText)),
+        };
+    }
+
+    private static IReadOnlyList<string> SupplementaryCharacters(IReadOnlyList<string> text)
+    {
+        var found = new List<string>();
+        foreach (var t in text)
+            for (var i = 0; i + 1 < t.Length; i++)
+                if (char.IsSurrogatePair(t[i], t[i + 1]))
+                {
+                    var pair = t.Substring(i, 2);
+                    if (!found.Contains(pair, StringComparer.Ordinal))
+                        found.Add(pair);
+                    i++;
+                }
+        return found;
+    }
+
+    /// <inheritdoc />
+    /// <remarks><c>LOCATE</c> under <c>utf8mb4_bin</c>, which compares code points. Only a
+    /// utf8mb4 column reaches it (<see cref="PlanTextComparison"/>).</remarks>
+    public override string TextContainsExactly(string textExpression, string parameterReference)
+        => $"LOCATE({parameterReference}, {textExpression} COLLATE utf8mb4_bin) > 0";
+
+    /// <inheritdoc />
+    /// <remarks>
     /// MySQL has no infix string-concatenation operator (<c>||</c> is logical-OR there), so a
     /// <see cref="SqlExpr.Concat"/> must render as the <c>CONCAT(...)</c> function — the same
     /// per-dialect concat distinction <see cref="LikePattern"/> already makes.

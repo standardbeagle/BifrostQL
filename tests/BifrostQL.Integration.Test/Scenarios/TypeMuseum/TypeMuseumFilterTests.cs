@@ -7,7 +7,8 @@ namespace BifrostQL.Integration.Test.Scenarios.TypeMuseum;
 /// For each filterable type: equality, both range directions, <c>_in</c>, the NULL check, and on
 /// text the case-insensitive <c>_icontains</c>, through GraphQL and the matching OData
 /// <c>$filter</c>. The expected rows come from the same predicate run as direct SQL with a typed
-/// parameter (case-insensitive containment is computed in C#, ordinal-ignore-case on ASCII needles).
+/// parameter (case-insensitive containment is computed in C#, ordinal-ignore-case on ASCII needles;
+/// text equality is <see cref="MuseumEngine.TextEquality"/>, which counts every character).
 /// </summary>
 public abstract partial class TypeMuseumTests<TEngine>
 {
@@ -49,13 +50,14 @@ public abstract partial class TypeMuseumTests<TEngine>
         var col = Engine.Q(c.Name);
         var p = (object? v) => MuseumValues.ToAdo(Engine, v, c.Kind);
         var sql = (object? v) => MuseumValues.ParamSql(Engine, c, "@p");
+        var equals = (string param) => c.Kind == Kind.Text ? Engine.TextEquality(col, param) : $"{col} = {param}";
         var eq = Operand(c, 4) ?? Operand(c, 1);
         var lo = Operand(c, 2);
         var hi = Operand(c, 1);
         var a = Operand(c, 0);
         if (eq is not null)
             yield return ("_eq", $"{c.Name}: {{ _eq: {GraphQlLiteral(eq, c.Kind)} }}", $"{c.Name} eq {ODataLiteral(eq)}",
-                () => OracleIdsAsync($"{col} = {sql(eq)}", ("@p", p(eq))));
+                () => OracleIdsAsync(equals(sql(eq)), ("@p", p(eq))));
         if (lo is not null && c.Kind != Kind.Bool)
             yield return ("_gt", $"{c.Name}: {{ _gt: {GraphQlLiteral(lo, c.Kind)} }}", $"{c.Name} gt {ODataLiteral(lo)}",
                 () => OracleIdsAsync($"{col} > {sql(lo)}", ("@p", p(lo))));
@@ -64,7 +66,7 @@ public abstract partial class TypeMuseumTests<TEngine>
                 () => OracleIdsAsync($"{col} <= {sql(hi)}", ("@p", p(hi))));
         if (a is not null && eq is not null)
             yield return ("_in", $"{c.Name}: {{ _in: [{GraphQlLiteral(a, c.Kind)}, {GraphQlLiteral(eq, c.Kind)}] }}", $"{c.Name} in ({ODataLiteral(a)}, {ODataLiteral(eq)})",
-                () => OracleIdsAsync($"({col} = {sql(a)} OR {col} = {sql(eq).Replace("@p", "@q")})", ("@p", p(a)), ("@q", p(eq))));
+                () => OracleIdsAsync($"({equals(sql(a))} OR {equals(sql(eq).Replace("@p", "@q"))})", ("@p", p(a)), ("@q", p(eq))));
         yield return ("_null", $"{c.Name}: {{ _null: true }}", $"{c.Name} eq null", () => OracleIdsAsync($"{col} IS NULL"));
         if (c.Kind == Kind.Text && hi is string text && text.Length >= 2 && text[..2].All(char.IsAscii))
         {

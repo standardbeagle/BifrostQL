@@ -8,6 +8,7 @@ import { PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from "../lib/pane-sch
 import { usePaneReturn } from "../PaneDeck";
 import { dashboardStore } from "../dashboards/dashboard-store";
 import type { ChartDefinitionV2, ChartDrillFilter } from "../charts/chart-model";
+import type { PivotDefinition } from "../pivot/pivot-model";
 import { CheckIcon, KeyIcon, SendIcon, SparklesIcon, StopIcon, TableIcon, WarningIcon } from "../lib/icons";
 import { assistantChatClient, profileFetcher } from "./assistant-fetcher";
 import { useAssistantChat, viewsById, type Turn, type TurnItem, type TurnNotice } from "./use-assistant-chat";
@@ -28,8 +29,12 @@ export interface AssistantPaneProps {
   /** For tests: the chat client (default: same-origin `/_chat` with the profile header). */
   client?: ChatClient;
   onOpenTable?: (table: string, filters?: ChartDrillFilter[]) => void;
-  onOpenChart?: (definition: ChartDefinitionV2) => void;
-  onOpenDashboards?: () => void;
+  /** Opens a chart card's spec in the Charts pane, under the card's title. */
+  onOpenChart?: (definition: ChartDefinitionV2, title?: string) => void;
+  /** Opens a pivot card's spec in the Pivot pane, under the card's title. */
+  onOpenPivot?: (definition: PivotDefinition, title?: string) => void;
+  /** Opens the Dashboards pane on the dashboard a card was saved or pinned to. */
+  onOpenDashboards?: (dashboardId?: string) => void;
   onOpenMetadata?: () => void;
 }
 
@@ -71,7 +76,7 @@ function useChatReadiness(serverProfile: string | null | undefined) {
   return { readiness, recheck, reloadAndRecheck, reloadError };
 }
 
-export function AssistantPane({ fetcher, serverProfile, profileLabel, connectionName, store = dashboardStore, client: givenClient, onOpenTable, onOpenChart, onOpenDashboards, onOpenMetadata }: AssistantPaneProps) {
+export function AssistantPane({ fetcher, serverProfile, profileLabel, connectionName, store = dashboardStore, client: givenClient, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards, onOpenMetadata }: AssistantPaneProps) {
   const { readiness, recheck, reloadAndRecheck, reloadError } = useChatReadiness(serverProfile);
   const database = (readiness.state === "ready" ? readiness.health.database : null) ?? connectionName ?? "this database";
   return <section className="assistant-pane" aria-labelledby="assistant-pane-title">
@@ -108,7 +113,7 @@ export function AssistantPane({ fetcher, serverProfile, profileLabel, connection
         <p role="alert">The server did not answer: {readiness.error}</p>
         <button type="button" className="bifrost-btn" onClick={recheck}>Try again</button>
       </NotReady>
-      : fetcher ? <Conversation key={serverProfile ?? ""} fetcher={fetcher} serverProfile={serverProfile} profileLabel={profileLabel} database={database} store={store} givenClient={givenClient} onUnavailable={recheck} onOpenTable={onOpenTable} onOpenChart={onOpenChart} onOpenDashboards={onOpenDashboards} />
+      : fetcher ? <Conversation key={serverProfile ?? ""} fetcher={fetcher} serverProfile={serverProfile} profileLabel={profileLabel} database={database} store={store} givenClient={givenClient} onUnavailable={recheck} onOpenTable={onOpenTable} onOpenChart={onOpenChart} onOpenPivot={onOpenPivot} onOpenDashboards={onOpenDashboards} />
       : <p className="assistant-pane__checking" role="status">Connecting…</p>}
   </section>;
 }
@@ -128,7 +133,7 @@ const SUGGESTIONS = [
   "Build me a dashboard of the key numbers.",
 ];
 
-function Conversation({ fetcher: panesFetcher, serverProfile, profileLabel, database, store, givenClient, onUnavailable, onOpenTable, onOpenChart, onOpenDashboards }: { fetcher: GraphQLFetcher; serverProfile?: string | null; profileLabel: string; database: string; store: SavedObjectsClient; givenClient?: ChatClient; onUnavailable: () => void; onOpenTable?: AssistantPaneProps["onOpenTable"]; onOpenChart?: AssistantPaneProps["onOpenChart"]; onOpenDashboards?: () => void }) {
+function Conversation({ fetcher: panesFetcher, serverProfile, profileLabel, database, store, givenClient, onUnavailable, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards }: { fetcher: GraphQLFetcher; serverProfile?: string | null; profileLabel: string; database: string; store: SavedObjectsClient; givenClient?: ChatClient; onUnavailable: () => void; onOpenTable?: AssistantPaneProps["onOpenTable"]; onOpenChart?: AssistantPaneProps["onOpenChart"]; onOpenPivot?: AssistantPaneProps["onOpenPivot"]; onOpenDashboards?: AssistantPaneProps["onOpenDashboards"] }) {
   const client = useMemo(() => givenClient ?? assistantChatClient(serverProfile), [givenClient, serverProfile]);
   const fetcher = useMemo(() => profileFetcher(panesFetcher, serverProfile), [panesFetcher, serverProfile]);
   const { turns, streaming, send, cancel, decide, reset } = useAssistantChat(client, onUnavailable);
@@ -143,7 +148,7 @@ function Conversation({ fetcher: panesFetcher, serverProfile, profileLabel, data
       .catch(() => { if (live) setTables([]); });
     return () => { live = false; };
   }, [fetcher]);
-  const cards = useMemo<AssistantCardContext>(() => ({ fetcher, tables, database, profileLabel, cacheScope: `assistant:${serverProfile ?? ""}`, store, onOpenTable, onOpenChart, onOpenDashboards }), [fetcher, tables, database, profileLabel, serverProfile, store, onOpenTable, onOpenChart, onOpenDashboards]);
+  const cards = useMemo<AssistantCardContext>(() => ({ fetcher, tables, database, profileLabel, cacheScope: `assistant:${serverProfile ?? ""}`, store, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards }), [fetcher, tables, database, profileLabel, serverProfile, store, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards]);
   const views = useMemo(() => viewsById(turns), [turns]);
 
   const [draft, setDraft] = useState("");

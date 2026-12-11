@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatPinProposal, ChatView } from "@bifrostql/react/chat";
 import type { SavedObject } from "@standardbeagle/edit-db";
 import type { PaneColumn, PaneTable } from "../lib/pane-schema";
-import { AssistantCards, PinCard, ViewCard, type AssistantCardContext } from "./ViewCards";
+import { AssistantCards, drillColumns, gridColumn, PinCard, ViewCard, type AssistantCardContext } from "./ViewCards";
 import { PROFILE_HEADER, profileFetcher } from "./assistant-fetcher";
 import { shownView } from "./view-spec";
 
@@ -271,5 +271,102 @@ describe("the pin card", () => {
     renderCard(<PinCard pin={pinProposal} view={tampered} />, server(() => ({})));
     expect(screen.getByRole("alert").textContent).toContain("This view could not be shown.");
     expect(screen.queryByRole("button", { name: /Pin to/ })).toBeNull();
+  });
+});
+
+// H-46: "Show rows" under "Sum of total" showed the table's first eight columns, Total not among them.
+describe("drill-through columns", () => {
+  const wide = table("sales_order", [
+    column("id", "Int", { isPrimaryKey: true }),
+    ...["a", "b", "c", "d", "e", "f", "g", "h"].map((name) => column(name, "String")),
+    column("photo", "String", { dbType: "varbinary" }),
+    column("total", "Float"),
+  ]);
+
+  it("shows the keys and the measured and grouped columns first, past the first eight", () => {
+    const shown = drillColumns(wide, ["region_missing", "h", "total"]);
+    expect(shown.slice(0, 3)).toEqual(["id", "h", "total"]);
+    expect(shown).toHaveLength(8);
+    expect(shown).not.toContain("photo");
+  });
+
+  it("keeps every wanted column even past eight", () => {
+    const shown = drillColumns(wide, ["a", "b", "c", "d", "e", "f", "g", "h", "total"]);
+    expect(shown).toEqual(["id", "a", "b", "c", "d", "e", "f", "g", "h", "total"]);
+  });
+
+  it("selects a foreign key's link label with the key", () => {
+    const orders = { ...table("order_line", [column("id", "Int", { isPrimaryKey: true }), column("customer_id", "Int")]), foreignLabels: { customer_id: { field: "customer", labelColumn: "name" } } };
+    expect(gridColumn(orders, "customer_id").selection).toEqual(["customer_id", { name: "customer", fields: ["name"] }]);
+    // Control: a plain column selects itself.
+    expect(gridColumn(orders, "id").selection).toBeUndefined();
+  });
+
+  it("brings the rows behind a bar into view", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      const fetcher = server((query) => query.includes("order_lineAggregate") ? { order_lineAggregate: productRows(2) } : /\border_line\b/.test(query) ? gridAnswer : {});
+      renderCard(<ViewCard view={chartView} />, fetcher);
+      fireEvent.click(await screen.findByRole("button", { name: "bar 2" }));
+      const drill = await screen.findByRole("region", { name: "Rows for 2" });
+      await waitFor(() => expect(scrolled.mock.contexts).toContain(drill));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("reads a NULL cell as (null), and a foreign key by its linked row", async () => {
+    const tables = [{ ...TABLES[0], foreignLabels: { product_id: { field: "product", labelColumn: "name" } } }, ...TABLES.slice(1)];
+    const fetcher = server((query) => /\border_line\b/.test(query)
+      ? { order_line: { data: [{ id: 1, order_date: null, product_id: 7, product: { name: "Peat" }, line_total: 10 }], total: 1, offset: 0, next: null } }
+      : {});
+    renderCard(<ViewCard view={gridView} />, fetcher, { tables });
+    expect(await screen.findByText("Peat")).toBeTruthy();
+    expect(screen.getByText("(null)")).toBeTruthy();
+    const [query] = callsTo(fetcher, "order_line")[0];
+    expect(query).toMatch(/\bproduct \{\s*name\s*\}/);
+    expect(query).toMatch(/\bproduct_id\b/);
+  });
+});
+
+// H-50 and H-48: the Assistant's ways out kept neither the card's title nor the saved dashboard.
+describe("open in another pane", () => {
+  it("opens a chart card in Charts under the card's title", async () => {
+    const onOpenChart = vi.fn();
+    const fetcher = server((query) => query.includes("order_lineAggregate") ? { order_lineAggregate: productRows(2) } : {});
+    renderCard(<ViewCard view={chartView} />, fetcher, { onOpenChart });
+    fireEvent.click(await screen.findByRole("button", { name: "Open in Charts" }));
+    expect(onOpenChart).toHaveBeenCalledWith(chartView.spec, "Revenue by product, Q2 2025");
+  });
+
+  it("opens a pivot card in Pivot under the card's title", async () => {
+    const onOpenPivot = vi.fn();
+    const fetcher = server((query) => query.includes("sales_orderPivot")
+      ? { sales_orderPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1"], rows: [{ region: "West", cells: { Q1: 1200 } }], truncated: false } }
+      : {});
+    renderCard(<ViewCard view={pivotView} />, fetcher, { onOpenPivot });
+    fireEvent.click(await screen.findByRole("button", { name: "Open in Pivot" }));
+    expect(onOpenPivot).toHaveBeenCalledWith(expect.objectContaining({ valueColumn: "total", aggregate: "sum" }), "Revenue by region and quarter");
+  });
+
+  it("opens the dashboard a pin saved to, by its id", async () => {
+    const onOpenDashboards = vi.fn();
+    const store = memoryStore();
+    renderCard(<PinCard pin={pinProposal} view={chartView} />, server(() => ({})), { store: store as never, onOpenDashboards });
+    fireEvent.click(screen.getByRole("button", { name: "Pin to “Q2 review”" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open in Dashboards" }));
+    expect(onOpenDashboards).toHaveBeenCalledWith(store.objects[0].id);
+  });
+
+  it("opens the dashboard a dashboard card saved, by its id", async () => {
+    const onOpenDashboards = vi.fn();
+    const store = memoryStore();
+    renderCard(<ViewCard view={dashboardView} />, server(() => ({})), { store: store as never, onOpenDashboards });
+    fireEvent.click(screen.getByRole("button", { name: "Save to Dashboards" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open in Dashboards" }));
+    expect(store.objects).toHaveLength(1);
+    expect(onOpenDashboards).toHaveBeenCalledWith(store.objects[0].id);
   });
 });

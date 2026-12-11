@@ -535,8 +535,15 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
+  /* Pinned to its positioned ancestor's top-left corner: at its static
+     position, under no positioned ancestor, a span deep in a scrolled list
+     (the Assistant's data tables) sat at that list's offset in the page and
+     stretched the document 1456px tall in an 880px window, scrolling the
+     header away (H-47). */
   .bifrost-sr-only {
     position: absolute;
+    top: 0;
+    left: 0;
     width: 1px;
     height: 1px;
     overflow: hidden;

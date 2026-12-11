@@ -21,9 +21,9 @@ migration step on the way. A host on NuGet `0.4.709` (`v0.4.22`) reads every sec
 to Unreleased. Releases with no section here (0.4.23, 0.4.26, 0.4.27) made no breaking change;
 their fixes are in the full changelog.
 
-## Unreleased
+## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
-On `main` after v0.4.45; not yet on NuGet.
+Tag `v0.4.46` · NuGet pending.
 
 ### Breaking
 
@@ -89,7 +89,7 @@ On `main` after v0.4.45; not yet on NuGet.
 
 ## 0.4.45 — 2026-12-11 (link reads, inbound hooks, API tokens, provider connections, HTTP sink, state-machine actors, uuid group keys)
 
-Tag `v0.4.45` · NuGet pending. Tag `v0.4.44` (NuGet 0.4.935, 2026-12-10) shipped without a section of its own: the entries merged before it (among them `@bifrostql/react`'s WCAG 2.2 AA work) first reached NuGet there.
+Tag `v0.4.45` · NuGet 0.4.974. Tag `v0.4.44` (NuGet 0.4.935, 2026-12-10) shipped without a section of its own: the entries merged before it (among them `@bifrostql/react`'s WCAG 2.2 AA work) first reached NuGet there.
 
 ### Added
 

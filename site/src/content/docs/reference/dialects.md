@@ -191,6 +191,7 @@ the schema gets the same model as the owner, including composite key order.
 - `uuid` maps to `String`; see [PostgreSQL key and filter value coercion](#postgresql-key-and-filter-value-coercion) below.
 - `jsonb`, `json` map to `JSON`. Numbers inside keep their exact text on the wire: `12345678901234567890123` is not rounded through a double
 - `text[]` and `integer[]` are exposed as `String` inputs carrying PostgreSQL array literals (for example, `{a,b}`); their bound parameters are explicitly cast to the resolved array type.
+- Any other array, including an array of an extension type (`citext[]`), of an enum or of a domain, is also a `String` input carrying an array literal; its bound parameter is cast to the column's own array type as the catalog names it (`udt_schema`/`udt_name`, such as `"public"."_citext"`). An insert of `"{A@x,b@x}"` into a `citext[]` column stores both addresses, and a filter `recipients: { _eq: "{a@X,B@x}" }` finds that row, because a `citext[]` comparison is case-insensitive element by element. The owner login needs no cast of its own (`CREATE CAST` needs ownership of both types).
 
 **MySQL**:
 - Only `tinyint(1)` (what `BOOL`/`BOOLEAN` create) and `bit(1)` map to `Boolean`, the way MySQL connectors decide it from the display width in `information_schema.columns.column_type`. Any other `tinyint` is an integer: `Short`, or `Byte` when `UNSIGNED`. A `bit(n)` with n above 1 holds an integer and maps to `BigInt` (`Decimal` for `bit(64)`)
@@ -207,7 +208,7 @@ the schema gets the same model as the owner, including composite key order.
 
 ### PostgreSQL key and filter value coercion
 
-On PostgreSQL, a text-bound parameter is explicitly cast (`@p::<type>`) for column types in the dialect's cast allow-list (`uuid`, temporal types, `json`/`jsonb`, `boolean`, integers, `numeric`/`decimal`, `real`/`double precision`, `money`, `bytea`, `inet`/`cidr`/`macaddr`/`macaddr8`, `xml`, the geometric types (`point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`), `bit varying`, `tsvector`/`tsquery`, and resolved scalar arrays; `bit(n)` binds bare, because a cast to `bit` would be `bit(1)`). Any other value binds bare:
+On PostgreSQL, a text-bound parameter is explicitly cast (`@p::<type>`) for column types in the dialect's cast allow-list (`uuid`, temporal types, `json`/`jsonb`, `boolean`, integers, `numeric`/`decimal`, `real`/`double precision`, `money`, `bytea`, `inet`/`cidr`/`macaddr`/`macaddr8`, `xml`, the geometric types (`point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`), `bit varying`, `tsvector`/`tsquery`, resolved scalar arrays, and user-defined types and arrays of them, cast to their catalog name; `bit(n)` binds bare, because a cast to `bit` would be `bit(1)`). Any other value binds bare:
 
 | Value sent | Column type | Result |
 |------------|-------------|--------|
@@ -217,7 +218,7 @@ On PostgreSQL, a text-bound parameter is explicitly cast (`@p::<type>`) for colu
 | `decimal` or `double` | Integer key | Binds bare and scans the whole table instead of using the index. |
 | `double` or `decimal` | `real` (`float4`) | Narrowed to `real`; past `real` precision it reaches another row (`16777217` finds the row holding `16777216`). |
 | `long`, `double`, or `decimal` on `money`; `int` on `boolean`; `bool` on integer | Mismatched type | Fails with `DATABASE_ERROR`. |
-| Text key | Type outside the cast list (such as an enum or `bit`) | Fails with `DATABASE_ERROR`; PostgreSQL's `operator does not exist` appears only in the server log. |
+| Text key | Type outside the cast list (such as `bit`) | Fails with `DATABASE_ERROR`; PostgreSQL's `operator does not exist` appears only in the server log. |
 | Text key in another case | `citext` | Compared as `text`, so a lookup in another case finds no row. |
 
 ## Writing a custom dialect

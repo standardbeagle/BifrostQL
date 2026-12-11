@@ -32,6 +32,26 @@ public sealed class ColumnDtoArrayTypeTests
         dto.DataType.Should().Be("ARRAY", "a user-defined element type has no cast the dialect may emit");
     }
 
+    [Theory]
+    [InlineData("public", "_citext", "\"public\".\"_citext\"")]
+    [InlineData("trading", "_Order Side", "\"trading\".\"_Order Side\"")]
+    [InlineData("pg_catalog", "_varchar", "\"pg_catalog\".\"_varchar\"")]
+    public void Array_column_with_an_unnamed_element_is_cast_to_its_own_catalog_array_type(string udtSchema, string udtName, string expected)
+    {
+        var dto = ColumnDto.FromReader(Row(dataType: "ARRAY", udtName: udtName, udtSchema: udtSchema), new());
+        dto.DataType.Should().Be("ARRAY");
+        dto.ParameterDataType.Should().Be(expected,
+            "a citext[] (or enum[]) write bound as text fails 42804 unless cast to the column's own array type");
+    }
+
+    [Fact]
+    public void Array_column_with_a_known_element_keeps_its_built_in_spelling()
+    {
+        var dto = ColumnDto.FromReader(Row(dataType: "ARRAY", udtName: "_text", udtSchema: "pg_catalog"), new());
+        dto.UserDefinedTypeName.Should().BeNull();
+        dto.ParameterDataType.Should().Be("text[]");
+    }
+
     [Fact]
     public void Array_column_with_null_udt_stays_bare()
     {
@@ -54,7 +74,7 @@ public sealed class ColumnDtoArrayTypeTests
         dto.DataType.Should().Be("text");
     }
 
-    private static IDataReader Row(string dataType, string? udtName, bool includeUdtColumn = true)
+    private static IDataReader Row(string dataType, string? udtName, bool includeUdtColumn = true, string? udtSchema = null)
     {
         var table = new DataTable();
         table.Columns.Add("TABLE_CATALOG", typeof(string));
@@ -63,6 +83,7 @@ public sealed class ColumnDtoArrayTypeTests
         table.Columns.Add("COLUMN_NAME", typeof(string));
         table.Columns.Add("DATA_TYPE", typeof(string));
         if (includeUdtColumn) table.Columns.Add("UDT_NAME", typeof(string));
+        if (udtSchema is not null) table.Columns.Add("UDT_SCHEMA", typeof(string));
         table.Columns.Add("CHARACTER_MAXIMUM_LENGTH", typeof(long));
         table.Columns.Add("NUMERIC_PRECISION", typeof(long));
         table.Columns.Add("NUMERIC_SCALE", typeof(long));
@@ -79,6 +100,7 @@ public sealed class ColumnDtoArrayTypeTests
         row["COLUMN_NAME"] = "tags";
         row["DATA_TYPE"] = dataType;
         if (includeUdtColumn) row["UDT_NAME"] = (object?)udtName ?? DBNull.Value;
+        if (udtSchema is not null) row["UDT_SCHEMA"] = udtSchema;
         row["CHARACTER_MAXIMUM_LENGTH"] = DBNull.Value;
         row["NUMERIC_PRECISION"] = DBNull.Value;
         row["NUMERIC_SCALE"] = DBNull.Value;

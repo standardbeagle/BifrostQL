@@ -41,11 +41,16 @@ function joinVerbs(writes: TableWrite[]): string {
     return verbs.length <= 1 ? verbs.join('') : `${verbs.slice(0, -1).join(', ')} or ${verbs[verbs.length - 1]}`;
 }
 
+/** The notice a table with no primary key carries: why its rows have no Edit or Delete. */
+export const KEYLESS_NOTICE = 'No primary key: rows can be added here, but not edited or deleted, because nothing identifies one row.';
+const KEYLESS_READ_ONLY_NOTICE = "No primary key, and your login can't add rows: this table is read-only here.";
+
 /**
  * The caller's write access to `table`. A server that predates
  * `allowedActions` (or a hand-built table without it) allows every write.
- * A table with no key (`isEditable: false`) takes no edit or delete and no Add,
- * as before; that is the table's shape, not the login, so it carries no notice.
+ * A table with no key (`isEditable: false`) takes no edit or delete: nothing
+ * addresses one row. It still takes an insert, which needs no key, and says
+ * so: it was silently read-only, Add hidden too (H-32).
  */
 export function tableWriteAccess(table: Pick<Table, 'isEditable'> & { allowedActions?: readonly string[] | null }): TableWriteAccess {
     const allowed = table.allowedActions;
@@ -58,16 +63,18 @@ export function tableWriteAccess(table: Pick<Table, 'isEditable'> & { allowedAct
         delete: granted('delete') ? null : REASONS.delete,
     };
     const readOnly = denied.length === 3;
-    const notice = !keyed || denied.length === 0
-        ? null
-        : readOnly
-            ? "Read-only: your login can't change this table."
-            : `Limited: your login can't ${joinVerbs(denied)} rows in this table.`;
+    const notice = !keyed
+        ? (granted('create') ? KEYLESS_NOTICE : KEYLESS_READ_ONLY_NOTICE)
+        : denied.length === 0
+            ? null
+            : readOnly
+                ? "Read-only: your login can't change this table."
+                : `Limited: your login can't ${joinVerbs(denied)} rows in this table.`;
     return {
-        canCreate: keyed && granted('create'),
+        canCreate: granted('create'),
         canUpdate: keyed && granted('update'),
         canDelete: keyed && granted('delete'),
-        readOnly: readOnly || !keyed,
+        readOnly: readOnly || (!keyed && !granted('create')),
         notice,
         reason,
     };

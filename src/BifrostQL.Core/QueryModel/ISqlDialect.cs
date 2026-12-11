@@ -247,6 +247,35 @@ public interface ISqlDialect
         $"LOWER({columnRef}) LIKE LOWER({patternExpression})";
 
     /// <summary>
+    /// Decides how a text filter compares a column of collation <paramref name="columnCollation"/>
+    /// with the client text <paramref name="comparedText"/>, so that a character the collation
+    /// gives no weight (SQL Server's default collation ignores emoji) does not compare as absent.
+    /// The default keeps the column's collation: PostgreSQL's deterministic collations and SQLite
+    /// compare every character.
+    /// <para>Change the collation only when the text holds such a character: a <c>COLLATE</c> on
+    /// the column stops an index seek on it.</para>
+    /// </summary>
+    /// <param name="columnCollation">The column's collation as the schema reader read it, or null when unknown.</param>
+    /// <param name="comparedText">Every text value the predicate compares the column with.</param>
+    TextComparisonPlan PlanTextComparison(string? columnCollation, IReadOnlyList<string> comparedText)
+        => TextComparisonPlan.Unchanged;
+
+    /// <summary>
+    /// <paramref name="textExpression"/> compared under <paramref name="collation"/>, a name
+    /// <see cref="PlanTextComparison"/> returned: <c>expr COLLATE name</c>.
+    /// </summary>
+    string CollateText(string textExpression, string collation) => $"{textExpression} COLLATE {collation}";
+
+    /// <summary>
+    /// A predicate true when <paramref name="textExpression"/> contains the bound text
+    /// <paramref name="parameterReference"/> code unit for code unit, whatever the collation:
+    /// the condition a <see cref="TextComparisonPlan.RequiredCharacters"/> entry adds. Only a
+    /// dialect whose <see cref="PlanTextComparison"/> returns required characters implements it.
+    /// </summary>
+    string TextContainsExactly(string textExpression, string parameterReference)
+        => throw new NotSupportedException($"{GetType().Name} plans no required characters.");
+
+    /// <summary>
     /// Maps a Directus-style filter operator string to its SQL operator equivalent.
     /// Supported operators: _eq (=), _neq (!=), _lt, _lte, _gt, _gte,
     /// _contains/_like (LIKE), _ncontains/_nlike (NOT LIKE),

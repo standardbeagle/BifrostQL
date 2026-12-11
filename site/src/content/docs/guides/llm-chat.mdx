@@ -134,6 +134,8 @@ app.UseBifrostChat(chat => chat.Profile = "assistant");
 
 `bifrostui` serves these endpoints itself when `ANTHROPIC_API_KEY` is set in its environment and the connected database has the chat pair. It needs no host code. Requests run as a fixed loopback-only desktop identity, under the profile selected in the app (sent as `?profile=`). The app refuses to start with `--expose` while the key is set. `GET /api/health` reports `chat: ready | no-key | no-tables`. See [Desktop app: Chat assistant](/BifrostQL/guides/desktop-app/#chat-assistant).
 
+The app's **Assistant** pane is a client of these endpoints. It renders each `view` event as a live card that reads its own rows through `/graphql` under the selected profile, and saves a `pin-proposal` only when the user clicks **Pin**. See [The Assistant pane](/BifrostQL/guides/desktop-app/#the-assistant-pane).
+
 ### Completion service configuration
 
 The built-in provider is the Anthropic API, bound from the `BifrostQL:Chat` configuration section with `ANTHROPIC_API_KEY` as the api-key fallback:

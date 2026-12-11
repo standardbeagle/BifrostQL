@@ -202,8 +202,27 @@ export interface DbSchemaColumn extends DbSchemaColumnProjection {
   enumValues: string[] | null;
   /** Labels paired with `enumValues` by position. */
   enumLabels: string[] | null;
+  /**
+   * A file column's upload limits (`dbFileColumnSchema`), as `_fileUpload`
+   * enforces them; `null` for any other column. Every caller the column is
+   * listed to gets them. Absent unless the query selects
+   * `file { maxSize accept }`.
+   */
+  file?: DbSchemaFileLimits | null;
   /** Admin callers get every pair; others only the public display pairs. */
   metadata: DbSchemaMetadataEntry[];
+}
+
+/** The limits an upload to a file column is held to (`dbFileColumnSchema`). */
+export interface DbSchemaFileLimits {
+  /** Largest upload accepted, in bytes: the column's `maxSize` or its bucket's, whichever is smaller. */
+  maxSize: number;
+  /**
+   * Content types an upload may carry (`image/png`, `image/*`): the column's
+   * `accept`, else the bucket's `allowedMimeTypes`. `null` accepts any type.
+   * Joined with `,` it is an `<input type="file">` `accept` value.
+   */
+  accept: string[] | null;
 }
 
 /**

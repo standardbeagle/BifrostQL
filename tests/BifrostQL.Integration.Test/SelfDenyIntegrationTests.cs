@@ -13,7 +13,8 @@ namespace BifrostQL.Integration.Test;
 /// registrar, on a table that also has a tenant filter and a concurrency token. ann (an admin,
 /// <c>auth_subject = 'ann'</c>) may not change <c>access_level</c> on her own row. Rows: #1 ann,
 /// #2 bob, #3 a person who has never signed in (<c>auth_subject</c> NULL), #4 another tenant's
-/// row whose <c>auth_subject</c> is also 'ann'.
+/// row whose <c>auth_subject</c> is also 'ann'. <c>seats</c> lists its only writable column, so
+/// <c>_can.update</c> is false on ann's own seat.
 /// </summary>
 public sealed class SelfDenyIntegrationTests
 {
@@ -22,6 +23,7 @@ public sealed class SelfDenyIntegrationTests
         $":root {{ user-context-function: {schema}.sign_in_context; policy-admin-role: admin }}",
         $"{schema}.people {{ tenant-filter: account_id; policy-actions: read,update; policy-self-deny: access_level; " +
         "policy-self-column: auth_subject; concurrency-token: version }",
+        $"{schema}.seats {{ policy-actions: read,update; policy-self-deny: seat_level; policy-self-column: auth_subject }}",
     };
 
     private const string PgDdl =
@@ -33,6 +35,8 @@ public sealed class SelfDenyIntegrationTests
           (2, 'acct-a', 'bob@example.com', 'bob', 'member', 1),
           (3, 'acct-a', 'new@example.com', NULL, 'member', 1),
           (4, 'acct-b', 'ann@other.example', 'ann', 'member', 1);
+        CREATE TABLE seats (id int PRIMARY KEY, auth_subject text NULL, seat_level text NOT NULL);
+        INSERT INTO seats VALUES (1, 'ann', 'owner'), (2, 'bob', 'member');
         CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
         RETURNS TABLE (tenant_id text, roles text[]) LANGUAGE sql STABLE AS $fn$
           SELECT p.account_id, ARRAY[p.access_level] FROM people p WHERE p.auth_subject = p_subject AND p.email = p_email
@@ -49,6 +53,8 @@ public sealed class SelfDenyIntegrationTests
           (2, 'acct-a', 'bob@example.com', 'bob', 'member', 1),
           (3, 'acct-a', 'new@example.com', NULL, 'member', 1),
           (4, 'acct-b', 'ann@other.example', 'ann', 'member', 1);
+        CREATE TABLE dbo.seats (id INT PRIMARY KEY, auth_subject NVARCHAR(200) NULL, seat_level NVARCHAR(20) NOT NULL);
+        INSERT INTO dbo.seats VALUES (1, 'ann', 'owner'), (2, 'bob', 'member');
         """,
         """
         CREATE FUNCTION dbo.sign_in_context(@subject NVARCHAR(200), @email NVARCHAR(200)) RETURNS TABLE AS RETURN
@@ -87,13 +93,24 @@ public sealed class SelfDenyIntegrationTests
                 ? errors[0].GetProperty("extensions").GetProperty("code").GetString()
                 : null;
 
-        // _can first, so it answers for the rows as seeded: ann's own row is not updatable, the
-        // never-signed-in person's row (NULL self column) and bob's are. Row 4 is another tenant's.
+        // _can first, so it answers for the rows as seeded. Every row is updatable, ann's own
+        // included: the write refuses only an update of access_level (or the self column) there,
+        // and her update of email lands below. Row 4 is another tenant's.
         var can = await Run("{ people(sort: [id_asc]) { data { id _can { update delete } } } }");
         can.TryGetProperty("errors", out _).Should().BeFalse(can.GetRawText());
         can.GetProperty("data").GetProperty("people").GetProperty("data").EnumerateArray()
             .ToDictionary(r => r.GetProperty("id").GetInt32(), r => r.GetProperty("_can").GetProperty("update").GetBoolean())
-            .Should().Equal(new Dictionary<int, bool> { [1] = false, [2] = true, [3] = true });
+            .Should().Equal(new Dictionary<int, bool> { [1] = true, [2] = true, [3] = true });
+
+        // On seats the listed column is the only one an update could set besides the self column,
+        // so no update of ann's own seat can land: _can says false there, and the write agrees.
+        var seats = await Run("{ seats(sort: [id_asc]) { data { id _can { update } } } }");
+        seats.TryGetProperty("errors", out _).Should().BeFalse(seats.GetRawText());
+        seats.GetProperty("data").GetProperty("seats").GetProperty("data").EnumerateArray()
+            .ToDictionary(r => r.GetProperty("id").GetInt32(), r => r.GetProperty("_can").GetProperty("update").GetBoolean())
+            .Should().Equal(new Dictionary<int, bool> { [1] = false, [2] = true });
+        var ownSeat = await Run("mutation { seats(update: { id: 1, seat_level: \"member\" }) }");
+        Code(ownSeat).Should().Be(BifrostExecutionError.AccessDeniedCode, ownSeat.GetRawText());
 
         // Own row: ACCESS_DENIED with the self-deny message, not the concurrency CONFLICT a
         // zero-row write on a token table answers.

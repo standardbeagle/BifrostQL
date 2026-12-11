@@ -298,8 +298,8 @@ row" in its `WHERE`, combined with any row scope. A key that matches no row the
 caller can see, another tenant's row included, stays the zero-row answer it gets
 on any table, so the refusal never confirms a row the caller could not read. A
 row whose self column is `NULL`, such as a person who has never signed in,
-belongs to nobody and can be edited. `_can.update` gives the same answer from the
-same SQL. `policy-self-column` names the table column that holds the row
+belongs to nobody and can be edited. `_can.update` answers from the same SQL (see
+[What the caller sees](#what-the-caller-sees)). `policy-self-column` names the table column that holds the row
 owner's user id (defaulting to a column named `user_id`); BifrostQL compares
 that column to the caller's fixed `user_id` user-context key. That context key
 is not `user-audit-key`, which identifies the audit claim used for
@@ -537,10 +537,22 @@ Tables with `policy-row-scope` also expose the per-row computed field
 `_can { update delete }`. It reports the caller's effective capability after
 both the row-scope match (or exemption/admin bypass) and `policy-actions` are
 applied; selecting `_can` automatically projects its scope column. Tables with
-`policy-self-deny` expose it too, with or without a row scope: on the caller's own
+`policy-self-deny` expose it too, with or without a row scope. On the caller's own
 row (self column equal to the caller's user id) `update` answers `false`, admins
-included, while `delete` is unaffected. A row whose self column is `NULL` is no
-one's own row, so `update` follows the other rules there, as the write does. Tables with `policy-write-scope` expose it
+included, when the listed columns and the self column are every column the caller
+could otherwise write there: then no update of that row can succeed. When another
+column is writable (a person's own `first_name` beside a listed `profile_id`),
+`update` follows the other rules, because an update that writes no listed column
+succeeds; the write still refuses the listed columns, so a form that follows `_can`
+keeps those fields read-only on the caller's own row by its own configuration.
+"Could otherwise write" counts the columns an update can set (not the key, not an
+identity or computed column, not hidden, not an audit stamp or the tenant column the
+server fills) that the caller's column policy lets them write
+(`policy-write-deny`, `write-requires`). A listed key column refuses every update of
+the caller's own row, since every update sends the key, so `update` is `false` there.
+`delete` is unaffected. A row whose self
+column is `NULL` is no one's own row, so `update` follows the other rules there, as
+the write does. A row read without the caller's user id answers `false`. Tables with `policy-write-scope` expose it
 too: `update` and `delete` are `false` on a row outside the caller's write scope, judged
 on the stored row exactly as an update or delete of it would be, with the same admin and
 `policy-write-scope-exempt` bypass. The write scope is evaluated in the read's own SQL,

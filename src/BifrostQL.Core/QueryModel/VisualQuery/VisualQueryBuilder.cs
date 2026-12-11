@@ -186,23 +186,47 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
 
         private static string BuildCriterion(BuildContext ctx, VisualCriterion crit)
         {
-            var colRef = ctx.ColumnRef(crit.Table, crit.Column);
+            var plainRef = ctx.ColumnRef(crit.Table, crit.Column);
             var op = crit.Operator;
+
+            // A character the column's collation gives no weight compares as absent (SQL Server's
+            // default collation ignores emoji). The dialect names the collation to compare under
+            // and the characters that must occur as given, as it does for TableFilter.
+            var texts = op == FilterOperators.Null ? Array.Empty<string>() : crit.Value switch
+            {
+                string single => new[] { single },
+                IEnumerable many => many.OfType<string>().ToArray(),
+                _ => Array.Empty<string>(),
+            };
+            // An ordering keeps the column's collation, as TableFilter's does: it must agree
+            // with the ORDER BY.
+            var ordering = op is FilterOperators.Lt or FilterOperators.Lte or FilterOperators.Gt
+                or FilterOperators.Gte or FilterOperators.Between;
+            var plan = texts.Length == 0 || ordering
+                ? TextComparisonPlan.Unchanged
+                : ctx.Dialect.PlanTextComparison(ctx.Column(crit.Table, crit.Column).Collation, texts);
+            var colRef = plan.Collation is null ? plainRef : ctx.Dialect.CollateText(plainRef, plan.Collation);
+            string Require(string predicate, string textRef, IEnumerable<string> characters)
+                => TextComparisonPlan.Require(ctx.Dialect, predicate, textRef, characters, c => ctx.AddParameter(c));
 
             switch (op)
             {
                 case FilterOperators.Null:
                     // value == true  -> IS NULL ; otherwise IS NOT NULL
                     var wantNull = crit.Value is bool b ? b : true;
-                    return wantNull ? $"{colRef} IS NULL" : $"{colRef} IS NOT NULL";
+                    return wantNull ? $"{plainRef} IS NULL" : $"{plainRef} IS NOT NULL";
 
                 case FilterOperators.In:
                 {
                     var values = AsEnumerable(crit.Value, op);
-                    var names = values.Select(ctx.AddParameter).ToList();
-                    if (names.Count == 0)
+                    if (values.Count == 0)
                         throw new BifrostExecutionError("_in requires at least one value.");
-                    return $"{colRef} IN ({string.Join(", ", names)})";
+                    if (plan.RequiredCharacters.Count == 0)
+                        return $"{colRef} IN ({string.Join(", ", values.Select(ctx.AddParameter))})";
+                    // Each value requires its own characters.
+                    var alternatives = values.Select(v => Require(
+                        $"{colRef} = {ctx.AddParameter(v)}", plainRef, v is string s ? plan.RequiredIn(s) : Enumerable.Empty<string>()));
+                    return "(" + string.Join(" OR ", alternatives) + ")";
                 }
 
                 case FilterOperators.Between:
@@ -217,12 +241,25 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
 
                 case FilterOperators.Contains:
                 {
-                    var name = ctx.AddParameter(crit.Value);
-                    return $"{ctx.PatternColumnRef(crit.Table, crit.Column)} LIKE {ctx.Dialect.LikePattern(name, LikePatternType.Contains)}";
+                    // The value matches literally, as TableFilter's _contains does: its LIKE
+                    // metacharacters are escaped and the escape character declared.
+                    var name = ctx.AddParameter(crit.Value is string text ? ctx.Dialect.EscapeLikeValue(text) : crit.Value);
+                    var patternRef = ctx.PatternColumnRef(crit.Table, crit.Column);
+                    var collatedPattern = plan.Collation is null ? patternRef : ctx.Dialect.CollateText(patternRef, plan.Collation);
+                    var like = $"{collatedPattern} LIKE {ctx.Dialect.LikePattern(name, LikePatternType.Contains)}{ctx.Dialect.LikeEscapeClause}";
+                    return plan.RequiredCharacters.Count == 0 ? like : Require(like, patternRef, plan.RequiredCharacters);
                 }
 
                 case FilterOperators.Eq:
                 case FilterOperators.Neq:
+                {
+                    var name = ctx.AddParameter(crit.Value);
+                    if (plan.RequiredCharacters.Count == 0)
+                        return $"{colRef} {ctx.Dialect.GetOperator(op)} {name}";
+                    var equal = Require($"{colRef} = {name}", plainRef, plan.RequiredCharacters);
+                    return op == FilterOperators.Eq ? equal : $"NOT {equal}";
+                }
+
                 case FilterOperators.Lt:
                 case FilterOperators.Lte:
                 case FilterOperators.Gt:
@@ -344,6 +381,9 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
             /// timestamp, uuid or enum) is matched as that text, as TableFilter does for the
             /// pattern operators; `timestamp LIKE text` has no operator (UI-009).
             /// </summary>
+            /// <summary>The model column a criterion names.</summary>
+            public ColumnDto Column(string tableReference, string column) => ResolveColumn(Lookup(tableReference).Table, column);
+
             public string PatternColumnRef(string tableReference, string column)
             {
                 var entry = Lookup(tableReference);

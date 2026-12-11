@@ -8,10 +8,12 @@ import { unmatchedRowPhrase } from '../lib/row-label';
  * differently:
  *   - `null` / `undefined`  -> `NULL`
  *   - empty string `""`     -> `empty`
- *   - a placeholder instant (epoch, year 0001) a date column stores to mean
- *     "not set" -> `unset`, with the stored value in `title`
+ *
+ * A stored date is always shown as the date it is: 0001-01-01 and 1970-01-01
+ * are real values a row can hold, and reading them as "unset" hid real data
+ * (H-29).
  */
-export function EmptyValue({ kind, title }: { kind: 'null' | 'empty' | 'unset'; title?: string }) {
+export function EmptyValue({ kind, title }: { kind: 'null' | 'empty'; title?: string }) {
     return (
         <span className="text-muted-foreground italic select-none" title={title}>
             {kind === 'null' ? 'NULL' : kind}

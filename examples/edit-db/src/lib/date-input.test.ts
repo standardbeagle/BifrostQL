@@ -29,6 +29,18 @@ describe('isDateColumn / isDateTimeColumn', () => {
         expect(isDateColumn(col('s'))).toBe(false);
     });
 
+    // The bughunt lead: a SQL Server date (String) and a datetimeoffset
+    // (DateTimeOffset) got a plain text box in the record form.
+    it('recognizes a date column on every engine, whatever scalar it travels as', () => {
+        expect(isDateColumn(col('on', { paramType: 'String', dbType: 'date' }))).toBe(true);
+        expect(isDateColumn(col('at', { paramType: 'DateTimeOffset', dbType: 'datetimeoffset' }))).toBe(true);
+        expect(isDateColumn(col('at', { paramType: 'String', dbType: 'timestamp with time zone' }))).toBe(true);
+        expect(isDateTimeColumn(col('at', { paramType: 'DateTimeOffset', dbType: 'datetimeoffset' }))).toBe(true);
+        expect(isDateTimeColumn(col('on', { paramType: 'String', dbType: 'date' }))).toBe(false);
+        // A SQL Server rowversion is not a date.
+        expect(isDateColumn(col('rv', { paramType: 'String', dbType: 'timestamp' }))).toBe(false);
+    });
+
     it('distinguishes bare dates from datetimes', () => {
         expect(isDateTimeColumn(dateTimeCol('at'))).toBe(true);
         expect(isDateTimeColumn(dateCol('on'))).toBe(false);
@@ -57,11 +69,16 @@ describe('toDateInputValue', () => {
         expect(toDateInputValue('2024-03-05', true)).toBe('2024-03-05');
     });
 
-    it("returns '' for empty, zero-date, and unparseable input", () => {
+    it("returns '' for empty and unparseable input", () => {
         expect(toDateInputValue(undefined, true)).toBe('');
         expect(toDateInputValue('', true)).toBe('');
-        expect(toDateInputValue('0001-01-01T00:00:00', true)).toBe('');
         expect(toDateInputValue('not a date', true)).toBe('');
+    });
+
+    // H-29 sibling: the form showed a stored 0001-01-01 as an empty field.
+    it('keeps 0001-01-01, a real stored date', () => {
+        expect(toDateInputValue('0001-01-01T00:00:00', true)).toBe('0001-01-01T00:00:00');
+        expect(toDateInputValue('0001-01-01', false)).toBe('0001-01-01');
     });
 });
 

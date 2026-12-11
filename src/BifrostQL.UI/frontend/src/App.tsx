@@ -20,7 +20,6 @@ import { ChartPane } from './charts/ChartPane';
 import type { ChartDefinition, ChartDrillFilter } from './charts/chart-model';
 import { PivotPane } from './pivot/PivotPane';
 import type { PivotDefinition } from './pivot/pivot-model';
-import { editorPathFrom } from './lib/editor-path';
 import { DashboardPane } from './dashboards/DashboardPane';
 import './erd/erd.css';
 import { runFormsMigrationOnce } from './forms/forms-migration-boot';
@@ -69,7 +68,7 @@ const GRID_EDITS_LABEL = 'staged grid edits';
 
 function initialEditorPath(): string {
   const { pathname, search } = window.location;
-  return editorPathFrom(pathname, search);
+  return `${pathname || '/'}${search}`;
 }
 
 export default function App() {

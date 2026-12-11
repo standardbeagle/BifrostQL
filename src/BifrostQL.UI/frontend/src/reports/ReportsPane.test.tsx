@@ -119,10 +119,10 @@ describe('ReportsPane binary columns', () => {
     await within(editor).findByRole('option', { name: 'Attachment' });
     fireEvent.change(within(editor).getByLabelText('Report table'), { target: { value: 'attachment' } });
     // Control: the readable columns are offered.
-    expect(within(editor).getByRole('checkbox', { name: 'Mime Type' })).toBeTruthy();
+    expect(within(editor).getByRole('checkbox', { name: 'MIME Type' })).toBeTruthy();
     expect(within(editor).queryByRole('checkbox', { name: 'Content' })).toBeNull();
     expect(within(editor).queryByRole('checkbox', { name: 'Thumbnail' })).toBeNull();
     const groups = [...(within(editor).getByLabelText('Report group by') as HTMLSelectElement).options].map((option) => option.textContent);
-    expect(groups).toEqual(['No grouping', 'Id', 'Mime Type']);
+    expect(groups).toEqual(['No grouping', 'ID', 'MIME Type']);
   });
 });

@@ -393,6 +393,24 @@ function checkTypeDerived(
     return;
   }
 
+  // The server's SchemaDerivedValueValidator.ValidateIdentifierText: GUID and
+  // network-address columns take text, refused here as there rather than by
+  // the engine's generic error (H-30).
+  const identifier = identifierKindOf(column.dbType);
+  if (identifier && typeof value === 'string' && value.trim() !== '') {
+    const text = value.trim();
+    if (identifier === 'guid' && !GUID_TEXT.test(text)) {
+      typeDerived(
+        `${field} must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).`,
+      );
+    } else if (identifier === 'inet' && !isNetworkAddress(text)) {
+      typeDerived(
+        `${field} must be a valid IP address (for example 192.168.0.1 or 10.0.0.0/8).`,
+      );
+    }
+    return;
+  }
+
   const scalar = baseScalar(column.paramType);
   if (scalar === 'BigInt') {
     const text = typeof value === 'bigint' ? String(value) : valueText(value);
@@ -445,6 +463,55 @@ function checkTypeDerived(
       );
     }
   }
+}
+
+/** .NET `Guid.TryParse`'s D, N, B and P forms: hyphens optional, braces or parentheses. */
+const GUID_TEXT =
+  /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|\([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\))$/i;
+
+function identifierKindOf(
+  dbType: string | null | undefined,
+): 'guid' | 'inet' | undefined {
+  const normalized = (dbType ?? '').trim().toLowerCase();
+  const paren = normalized.indexOf('(');
+  const base = paren >= 0 ? normalized.slice(0, paren).trimEnd() : normalized;
+  if (base === 'uniqueidentifier' || base === 'uuid') return 'guid';
+  if (base === 'inet' || base === 'cidr') return 'inet';
+  return undefined;
+}
+
+function isIpv4(text: string): boolean {
+  const parts = text.split('.');
+  return (
+    parts.length === 4 &&
+    parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)
+  );
+}
+
+function isIpv6(text: string): boolean {
+  if (!/^[0-9a-f:.]+$/i.test(text) || !text.includes(':')) return false;
+  const halves = text.split('::');
+  if (halves.length > 2) return false;
+  const groups = (part: string) => (part === '' ? [] : part.split(':'));
+  const all = halves.flatMap(groups);
+  const last = all.at(-1);
+  const embeddedV4 = last !== undefined && last.includes('.');
+  if (embeddedV4 && !isIpv4(last)) return false;
+  const hex = embeddedV4 ? all.slice(0, -1) : all;
+  if (!hex.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return false;
+  const count = hex.length + (embeddedV4 ? 2 : 0);
+  return halves.length === 2 ? count < 8 : count === 8;
+}
+
+/** An IPv4 or IPv6 address, with an optional `/prefix`, as `inet`/`cidr` take it. */
+function isNetworkAddress(text: string): boolean {
+  const slash = text.indexOf('/');
+  const address = slash >= 0 ? text.slice(0, slash) : text;
+  const v4 = isIpv4(address);
+  if (!v4 && !isIpv6(address)) return false;
+  if (slash < 0) return true;
+  const prefix = text.slice(slash + 1);
+  return /^\d{1,3}$/.test(prefix) && Number(prefix) <= (v4 ? 32 : 128);
 }
 
 function baseScalar(paramType: string | null | undefined): string {

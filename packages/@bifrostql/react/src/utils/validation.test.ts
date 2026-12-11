@@ -28,6 +28,42 @@ function messages(
   );
 }
 
+// H-30: a bad uniqueidentifier came back as "A database error occurred" with
+// no field marked. The server's SchemaDerivedValueValidator now refuses it,
+// and this mirror refuses the same text in the same words.
+describe('validateRow: GUID and network-address columns', () => {
+  const guid = (dbType: string) => ({ graphQlName: 'externalGuid', paramType: 'String', dbType });
+  const inet = { graphQlName: 'clientIp', paramType: 'String', dbType: 'inet' };
+  const guidMessage = 'externalGuid must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).';
+  const inetMessage = 'clientIp must be a valid IP address (for example 192.168.0.1 or 10.0.0.0/8).';
+
+  it.each(['uniqueidentifier', 'uuid'])('refuses text that is not a GUID in a %s column', (dbType) => {
+    expect(messages(guid(dbType), 'not-a-guid')).toEqual([guidMessage]);
+    expect(messages(guid(dbType), '3f2504e0-4f89-11d3-9a0c-0305e82c330')).toEqual([guidMessage]);
+    expect(validationCode(validateRow(table(guid(dbType)), { externalGuid: 'x' }, 'update'))).toBe('INVALID_VALUE');
+  });
+
+  it('accepts the GUID forms the server parses', () => {
+    for (const text of [
+      '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
+      '{3F2504E0-4F89-11D3-9A0C-0305E82C3301}',
+      '3f2504e04f8911d39a0c0305e82c3301',
+      ' 3f2504e0-4f89-11d3-9a0c-0305e82c3301 ',
+    ]) {
+      expect(messages(guid('uniqueidentifier'), text)).toEqual([]);
+    }
+  });
+
+  it('refuses an inet value that is not an address, and accepts v4, v6 and prefixes', () => {
+    for (const bad of ['not-an-ip', '300.1.1.1', '10.0.0.0/33', '1', '10.1', '1:2:3']) {
+      expect(messages(inet, bad)).toEqual([inetMessage]);
+    }
+    for (const good of ['192.168.10.20', '10.0.0.0/8', '2001:db8::1', '2001:db8::1/64', '::1', '::ffff:10.0.0.1']) {
+      expect(messages(inet, good)).toEqual([]);
+    }
+  });
+});
+
 describe('validateRow: declared rules, worded as the server words them', () => {
   it('minLength and maxLength count characters of the string form', () => {
     const name = { graphQlName: 'name', minLength: 3, maxLength: 5 };

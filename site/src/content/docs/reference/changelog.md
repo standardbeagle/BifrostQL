@@ -23,7 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.43; not yet on NuGet.
+On `main` after v0.4.45; not yet on NuGet.
+
+## 0.4.45 — 2026-12-11 (link reads, inbound hooks, API tokens, provider connections, HTTP sink, state-machine actors, uuid group keys)
+
+Tag `v0.4.45` · NuGet pending. Tag `v0.4.44` (NuGet 0.4.935, 2026-12-10) shipped without a section of its own: the entries merged before it (among them `@bifrostql/react`'s WCAG 2.2 AA work) first reached NuGet there.
 
 ### Added
 

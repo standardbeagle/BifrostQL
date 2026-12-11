@@ -100,14 +100,15 @@ public sealed class PostgresNativeEnumAndMatviewSchemaTests : IAsyncLifetime
         columns["order_count"].GetProperty("dbType").GetString().Should().Be("integer");
         columns["last_note"].GetProperty("dbType").GetString().Should().Be("character varying");
 
-        // Reads, sorted on the server as the owner's table sorts the same column; desc is the
-        // control that the sort reaches the query at all.
-        (await SummaryAsync("status_asc")).Should().Equal("delivered:1", "pending:1");
-        (await SummaryAsync("status_desc")).Should().Equal("pending:1", "delivered:1");
+        // Reads, sorted on the server in the enum's declared order (pending before delivered, the
+        // reverse of their text), as the owner's table sorts the same column; desc is the control
+        // that the sort reaches the query at all.
+        (await SummaryAsync("status_asc")).Should().Equal("pending:1", "delivered:1");
+        (await SummaryAsync("status_desc")).Should().Equal("delivered:1", "pending:1");
         var table = await _host!.PostAsync("{ orders(sort: [status_asc]) { data { status } } }");
         PostgresGraphQlHost.AssertNoErrors(table);
         table.RootElement.GetProperty("data").GetProperty("orders").GetProperty("data").EnumerateArray()
-            .Select(r => r.GetProperty("status").GetString()).Should().Equal("delivered", "pending");
+            .Select(r => r.GetProperty("status").GetString()).Should().Equal("pending", "delivered");
     }
 
     private async Task<List<string>> SummaryAsync(string sort)

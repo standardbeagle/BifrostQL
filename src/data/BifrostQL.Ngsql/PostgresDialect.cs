@@ -197,8 +197,10 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// text parameter fine, and an unrecognised type name (e.g. a model carrying the
     /// SqlServer-style <c>nvarchar</c> for a column that is really <c>text</c> in PG) must
     /// NOT be emitted as <c>::nvarchar</c> — that raises 42704 "type does not exist".
-    /// Array casts are emitted only when the reader resolved a known scalar element type;
-    /// unresolved ARRAY and user-defined arrays remain bare because their cast target is unknown.
+    /// Array casts are emitted when the reader resolved a known scalar element type (<c>text[]</c>)
+    /// or named the column's own array type from the catalog (<c>"public"."_citext"</c>, an array
+    /// of an extension type or an enum, through the quoted branch below); a bare ARRAY with no
+    /// catalog name stays bare because its cast target is unknown.
     /// The cast target is the normalized type, which for these entries is always valid PG
     /// syntax (e.g. <c>timestamp with time zone</c>, <c>uuid</c>, <c>jsonb</c>).
     /// </remarks>
@@ -208,9 +210,10 @@ public sealed class PostgresDialect : StandardConcatDialectBase
             return placeholder;
 
         // A user-defined column type (ColumnDto.ParameterDataType: an enum such as
-        // "public"."order_side", already quoted from the catalog). Postgres has no implicit
-        // cast from a text parameter to an enum, so without this the write fails with
-        // "column is of type order_side but expression is of type text".
+        // "public"."order_side", or an array of an extension type such as "public"."_citext",
+        // already quoted from the catalog). Postgres has no implicit cast from a text parameter
+        // to either, so without this the write fails with "column is of type order_side but
+        // expression is of type text" (42804).
         if (dataType[0] == '"')
             return $"{placeholder}::{dataType}";
 

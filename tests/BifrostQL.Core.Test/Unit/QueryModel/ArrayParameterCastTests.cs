@@ -31,4 +31,12 @@ public sealed class ArrayParameterCastTests
     {
         PostgresDialect.Instance.CastParameterReference("@p0", dataType).Should().Be("@p0");
     }
+
+    [Theory]
+    [InlineData("\"public\".\"_citext\"", "@p0::\"public\".\"_citext\"")]
+    [InlineData("\"trading\".\"_Order Side\"", "@p0::\"trading\".\"_Order Side\"")]
+    public void Postgres_CastsCatalogNamedArraysToTheirOwnType(string dataType, string expected)
+    {
+        PostgresDialect.Instance.CastParameterReference("@p0", dataType).Should().Be(expected);
+    }
 }

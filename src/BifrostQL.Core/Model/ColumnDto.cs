@@ -70,7 +70,9 @@ namespace BifrostQL.Core.Model
         /// <summary>
         /// The quoted, schema-qualified name of a PostgreSQL user-defined column type (an enum, a
         /// domain over one, a composite), such as <c>"public"."order_side"</c>, read from
-        /// <c>udt_schema</c>/<c>udt_name</c> when <see cref="DataType"/> is <c>USER-DEFINED</c>.
+        /// <c>udt_schema</c>/<c>udt_name</c> when <see cref="DataType"/> is <c>USER-DEFINED</c>;
+        /// and of an array whose element type has no built-in spelling (an extension type such as
+        /// <c>citext</c>, an enum), such as <c>"public"."_citext"</c>, the array type's own name.
         /// Null for every other column and on every other engine.
         /// </summary>
         public string? UserDefinedTypeName { get; init; }
@@ -187,6 +189,7 @@ namespace BifrostQL.Core.Model
             var columnRef = new ColumnRef(catalog, schema, table, column);
             var isPrimary = constraints.TryGetValue(columnRef, out var con) && con.Any(c => c.ConstraintType == "PRIMARY KEY");
             var graphQlName = column.ToGraphQl("col");
+            var dataType = ResolveDataType(reader);
 
             return new ColumnDto
             {
@@ -197,10 +200,10 @@ namespace BifrostQL.Core.Model
                 GraphQlName = graphQlName,
                 NormalizedName = NormalizeColumn(column),
                 ColumnRef = columnRef,
-                DataType = ResolveDataType(reader),
+                DataType = dataType,
                 NativeDataType = HasColumn(reader, "NATIVE_DATA_TYPE") && !reader.IsDBNull(reader.GetOrdinal("NATIVE_DATA_TYPE"))
                     ? (string)reader["NATIVE_DATA_TYPE"] : null,
-                UserDefinedTypeName = ResolveUserDefinedTypeName(reader),
+                UserDefinedTypeName = ResolveUserDefinedTypeName(reader, dataType),
                 NativeEnumValues = ReadNativeEnumValues(reader),
                 Collation = ReadOptionalString(reader, "COLLATION_NAME"),
                 // INFORMATION_SCHEMA facts the readers already select. SQL Server
@@ -253,10 +256,16 @@ namespace BifrostQL.Core.Model
 
         // PostgreSQL's information_schema reports an enum (or other user-defined) column as
         // data_type 'USER-DEFINED'; its real type is udt_schema.udt_name. Quoted here, once, so the
-        // dialect can cast to it.
-        private static string? ResolveUserDefinedTypeName(IDataReader reader)
+        // dialect can cast to it. An array whose element ResolveDataType does not name (an extension
+        // type such as citext, an enum, a domain) is data_type 'ARRAY' and udt_name the array type
+        // itself (_citext), which PostgreSQL accepts as a cast target, so it is named the same way:
+        // a text literal such as {a,b} then reaches the column as the column's own array type.
+        private static string? ResolveUserDefinedTypeName(IDataReader reader, string resolvedDataType)
         {
-            if (!string.Equals((string)reader["DATA_TYPE"], "USER-DEFINED", StringComparison.OrdinalIgnoreCase)
+            var dataType = (string)reader["DATA_TYPE"];
+            var isUnresolvedArray = string.Equals(dataType, "ARRAY", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(resolvedDataType, dataType, StringComparison.Ordinal);
+            if ((!isUnresolvedArray && !string.Equals(dataType, "USER-DEFINED", StringComparison.OrdinalIgnoreCase))
                 || !HasColumn(reader, "UDT_SCHEMA") || !HasColumn(reader, "UDT_NAME")
                 || reader.IsDBNull(reader.GetOrdinal("UDT_SCHEMA")) || reader.IsDBNull(reader.GetOrdinal("UDT_NAME")))
                 return null;

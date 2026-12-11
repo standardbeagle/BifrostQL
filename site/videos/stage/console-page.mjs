@@ -21,7 +21,7 @@
 // {columns, rows}, and the page prints a table; `hero: {column: 'DeletedDt'}`
 // lifts one cell of the first row into the readout. A GraphQL answer with
 // errors prints them in red and the readout shows the first message.
-// `hero.text` shows a fixed word in the readout instead of the value (the
+// `hero.bad` paints the readout red (a wrong value). `hero.text` shows a fixed word in the readout instead of the value (the
 // real answer stays in the response pane). `rows: {path, total}` prints the
 // array at `path` of a GraphQL answer as a table (and the number at `total`
 // above it) instead of the JSON, so a page of rows fits; `hit` (a column)
@@ -262,7 +262,7 @@ export function consolePage({title = 'Console'} = {}) {
       } else if (cfg.hero && value != null) {
         $('heroLabel').textContent = bad ? (cfg.hero.label || 'error') : (cfg.hero.label || cfg.hero.column || '');
         $('heroValue').textContent = cfg.hero.text || String(value);
-        hero.className = 'hero on' + (bad ? ' bad' : '') + (cfg.hero.small ? ' small' : '');
+        hero.className = 'hero on' + (bad || cfg.hero.bad ? ' bad' : '') + (cfg.hero.small ? ' small' : '');
         void hero.offsetWidth; hero.classList.add('flash');
       }
       if (cfg.check) await check(true, read);

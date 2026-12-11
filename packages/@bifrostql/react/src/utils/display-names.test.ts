@@ -1,15 +1,32 @@
 import { describe, it, expect } from 'vitest';
-import { humanizeName, humanizeTableName, columnLabel } from './display-names';
+import { humanizeName, humanizeTableName, columnLabel, tableLabels } from './display-names';
 import * as publicApi from '../index';
 
 describe('humanizeName', () => {
   it.each([
-    ['customer_id', 'Customer Id'],
-    ['customerId', 'Customer Id'],
+    ['customer_id', 'Customer ID'],
+    ['customerId', 'Customer ID'],
+    ['CUSTOMER_ID', 'Customer ID'],
+    ['EmployeeID', 'Employee ID'],
+    ['order_ids', 'Order IDs'],
     ['dbo.order_details', 'Order Details'],
-    ['HTTPStatus', 'Http Status'],
-    ['address2Line', 'Address2 Line'],
+    ['HTTPStatus', 'HTTP Status'],
+    ['address2Line', 'Address 2 Line'],
     ['kebab-case', 'Kebab Case'],
+    ['external_guid', 'External GUID'],
+    ['ExternalGuid', 'External GUID'],
+    ['row_uuid', 'Row UUID'],
+    ['URL', 'URL'],
+    ['api_url', 'API URL'],
+    ['ApiUrl', 'API URL'],
+    ['ip', 'IP'],
+    ['client_ipv4', 'Client IPv4'],
+    ['ClientIPv6', 'Client IPv6'],
+    ['ORDER_DATE', 'Order Date'],
+    ['EmployeeNPI', 'Employee NPI'],
+    ['Wide001', 'Wide 001'],
+    ['identity_code', 'Identity Code'],
+    ['idea', 'Idea'],
     ['', ''],
   ])('%s -> %s', (raw, label) => {
     expect(humanizeName(raw)).toBe(label);
@@ -30,13 +47,64 @@ describe('humanizeTableName', () => {
     ['tblx', 'Tblx'],
     ['tbl', 'Tbl'],
     ['order_lines', 'Order Lines'],
+    ['Wide001', 'Wide 001'],
+    ['sales.vOpenOrders', 'Open Orders'],
+    ['vw_open_orders', 'Open Orders'],
+    ['v_open_orders', 'Open Orders'],
+    ['vendor', 'Vendor'],
+    ['vATRate', 'V AT Rate'],
+    ['order_id_map', 'Order ID Map'],
   ])('%s -> %s', (raw, label) => {
     expect(humanizeTableName(raw)).toBe(label);
   });
 
   it('is public, so every client package shares it', () => {
     expect(publicApi.humanizeTableName('tblStock')).toBe('Stock');
-    expect(publicApi.humanizeName('customer_id')).toBe('Customer Id');
+    expect(publicApi.humanizeName('customer_id')).toBe('Customer ID');
+  });
+});
+
+describe('tableLabels', () => {
+  it('adds the schema only to tables whose labels collide', () => {
+    expect(
+      tableLabels([
+        { name: 'Customer', schema: 'dbo' },
+        { name: 'Customer', schema: 'sales' },
+        { name: 'Order', schema: 'dbo' },
+      ]),
+    ).toEqual(['Customer (dbo)', 'Customer (sales)', 'Order']);
+  });
+
+  it('tells apart tables whose humanized names collide across case and prefixes', () => {
+    expect(
+      tableLabels([
+        { name: 'orders', schema: 'dbo' },
+        { name: 'Orders', schema: 'sales' },
+      ]),
+    ).toEqual(['Orders (dbo)', 'Orders (sales)']);
+  });
+
+  it('falls back to the database name when the schema does not tell two apart', () => {
+    expect(
+      tableLabels([
+        { name: 'OpenOrders', schema: 'dbo' },
+        { name: 'vOpenOrders', schema: 'dbo' },
+      ]),
+    ).toEqual(['Open Orders (dbo.OpenOrders)', 'Open Orders (dbo.vOpenOrders)']);
+    expect(tableLabels([{ name: 'OpenOrders' }, { name: 'vOpenOrders' }])).toEqual([
+      'Open Orders (OpenOrders)',
+      'Open Orders (vOpenOrders)',
+    ]);
+  });
+
+  it('labels one table among a list, and is public', () => {
+    const all = [
+      { name: 'Customer', schema: 'dbo' },
+      { name: 'Customer', schema: 'sales' },
+    ];
+    expect(publicApi.tableLabel(all[1], all)).toBe('Customer (sales)');
+    expect(publicApi.tableLabel({ name: 'Customer', schema: 'sales' }, all)).toBe('Customer (sales)');
+    expect(publicApi.tableLabels([{ name: 'tblStock' }])).toEqual(['Stock']);
   });
 });
 

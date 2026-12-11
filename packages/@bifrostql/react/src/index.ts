@@ -199,6 +199,8 @@ export {
   humanizeName,
   humanizeTableName,
   columnLabel,
+  tableLabels,
+  tableLabel,
   formatNumberForDisplay,
   formatCellForDisplay,
   exactNumericScale,
@@ -240,6 +242,7 @@ export {
 } from './utils';
 export type {
   NumberDisplayOptions,
+  TableNameRef,
   ColumnRules,
   TableRules,
   FieldValidationError,

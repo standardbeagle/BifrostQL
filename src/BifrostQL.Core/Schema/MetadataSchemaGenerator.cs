@@ -113,10 +113,16 @@ public static class MetadataSchemaGenerator
         sb.AppendLine("\tdefaultValue: String");
         sb.AppendLine("\tenumValues: [String!]");
         sb.AppendLine("\tenumLabels: [String!]");
+        sb.AppendLine("\t\"A file column's upload limits, as _fileUpload enforces them; null when the column is not a file column.\"\n\tfile: dbFileColumnSchema");
         sb.AppendLine("\t\"Raw metadata pairs. Admin callers get every pair; other callers get only the display-format, display-format-preview and label pairs, when configured.\"\n\tmetadata: [dbMetadataSchema!]!");
         sb.AppendLine("}");
 
         sb.AppendLine("type dbMetadataSchema { key: String! value: String! }");
+        sb.AppendLine("\"The limits an upload to a file column is held to.\"");
+        sb.AppendLine("type dbFileColumnSchema {");
+        sb.AppendLine("\t\"Largest upload accepted, in bytes: the smaller of the column's maxSize and its storage bucket's.\"\n\tmaxSize: Float!");
+        sb.AppendLine("\t\"Content types an upload may carry (image/png, image/*): the column's accept, else the bucket's allowedMimeTypes. Null accepts any type.\"\n\taccept: [String!]");
+        sb.AppendLine("}");
 
         sb.AppendLine("enum AggregateOperations {");
         // None is the query model's "not an aggregate" marker, not an operation a client can ask for.

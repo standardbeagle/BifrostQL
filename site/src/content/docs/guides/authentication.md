@@ -447,6 +447,30 @@ else window.location.assign('/');
 
 `SignOutPath` must start with `/`, and `SignOutOfProvider` must be `true` or `false`; any other value stops startup with an `InvalidOperationException` naming the key. When local auth (`AddBifrostLocalAuth`) uses the same path for its `LogoutPath`, BifrostQL maps nothing there and local auth's logout (which also revokes the server-side session) handles it; that collision with `SignOutOfProvider: true` stops startup, because local auth's logout never reaches the provider. A host route at the sign-out path mounted after `UseBifrostQL()` is no longer reached: move it, or set `SignOutPath`.
 
+### 4. Returning to the requested screen after sign-in
+
+By default the login gate sends a browser back to `/` after the provider signs it in, whatever
+it asked for. Set `JwtSettings:RetainRequestUrl` to `true` and a person whose login cookie has
+ended, who opens `/time/day/2026-12-01?review=return` directly, lands on that screen with its
+path and query once they sign in again:
+
+```json
+{
+  "JwtSettings": {
+    "RetainRequestUrl": true
+  }
+}
+```
+
+The gate retains the request's `PathBase + Path + QueryString` only for a `GET` whose value is a
+local path: it starts with a single `/` (never `//` or `/\`, which a browser reads as another
+host), has no scheme or host, and holds no control character. Anything else returns to `/`, and
+so does a request to the sign-in routes themselves (the OIDC callback, the sign-out route, and
+local auth's login, logout and session routes), so a sign-in never loops. A sign-in that asked
+for `/` still lands on `/`. Any value other than `true` or `false` stops startup with an
+`InvalidOperationException` naming the key. The gate's `401` for API callers is unchanged: only a
+browser navigation is sent to the provider.
+
 ### Onboarding path: start local, add OIDC later by configuration
 
 A self-hosted deployment can start with local DB-backed login and add Google or Microsoft 365 login later in configuration without rewriting its authorization rules.

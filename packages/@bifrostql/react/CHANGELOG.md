@@ -468,6 +468,13 @@ the call-site update it requires.
 
 ### Fixed
 
+- **A failed refresh of a related search leaves the list standing.** A table
+  with `searchVia` whose child read had answered, and then failed when it ran
+  again (window focus, a refetch after a write), died with React's "Too many
+  re-renders": the query cache keeps the earlier answer beside the error, and
+  the hook took the two in turn on every render. It now settles on the error
+  whenever the current read has one: the list keeps searching its own fields,
+  `search.viaError` is set, and the next good answer is taken again.
 - **`BifrostTable` meets WCAG 2.2 AA in the parts an app inherits.**
   - _Headers._ The select, expand and actions columns have names (visually
     hidden "Select" and "Expand", visible "Actions"), so none is an empty

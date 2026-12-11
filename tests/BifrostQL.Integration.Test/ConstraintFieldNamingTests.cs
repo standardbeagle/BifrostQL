@@ -33,9 +33,9 @@ public sealed class ConstraintFieldNamingTests
     private const string RegionCodeTaken = "A record with this Region and Code already exists.";
     // UI review R1-21: one sentence served both sides with raw table names ("each orders
     // record's customer_id"). Each side now has its own, in the editor's labels.
-    private const string MissingCustomer = "Customer Id must match an existing Customers record.";
+    private const string MissingCustomer = "Customer ID must match an existing Customers record.";
     private const string CustomerStillReferenced =
-        "This Customers record is still referenced by Orders (Customer Id). Delete or reassign those Orders first.";
+        "This Customers record is still referenced by Orders (Customer ID). Delete or reassign those Orders first.";
 
     private const string InsertDuplicateEmail = "mutation { customers(insert: { id: 2, email: \"a@x\", region: \"s\", code: \"c2\" }) }";
     private const string InsertDuplicateRegionCode = "mutation { customers(insert: { id: 3, email: \"b@x\", region: \"n\", code: \"c1\" }) }";
@@ -83,7 +83,7 @@ public sealed class ConstraintFieldNamingTests
 
         // Control: the same refusal to a caller who may read secrets names it.
         AssertNamed(await host.PostAsync(insert, "u1", "staff"),
-            "Secret Id must match an existing Secrets record.",
+            "Secret ID must match an existing Secrets record.",
             BifrostExecutionError.ForeignKeyViolationCode, "secret_id");
     }
 

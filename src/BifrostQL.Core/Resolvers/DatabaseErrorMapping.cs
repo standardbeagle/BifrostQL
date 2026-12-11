@@ -135,7 +135,7 @@ namespace BifrostQL.Core.Resolvers
         /// through <see cref="DisplayNames"/>), with the referencing columns' GraphQL names in
         /// <c>extensions.columns</c>. Worded for the side the driver reports
         /// (<see cref="DatabaseConstraintViolation.RowStillReferenced"/>): a delete of a row still
-        /// referenced reads "This Customers record is still referenced by Orders (Customer Id).
+        /// referenced reads "This Customers record is still referenced by Orders (Customer ID).
         /// Delete or reassign those Orders first."; a write naming a missing row reads "Customer
         /// Id must match an existing Customers record."; an unknown side names both tables. Null
         /// when the driver named no constraint (SQLite), the model cannot tell which key it was, or

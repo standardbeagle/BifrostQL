@@ -531,28 +531,12 @@ namespace BifrostQL.Core.Forms
             return value is "true" or "1" or "on" or "yes" or "True" or "TRUE";
         }
 
-        internal static string FormatLabel(string columnName)
-        {
-            var sb = new StringBuilder(columnName.Length + 4);
-            for (var i = 0; i < columnName.Length; i++)
-            {
-                var c = columnName[i];
-                if (c == '_' || c == '-')
-                {
-                    sb.Append(' ');
-                    continue;
-                }
-                if (i == 0)
-                {
-                    sb.Append(char.ToUpperInvariant(c));
-                    continue;
-                }
-                if (char.IsUpper(c) && i > 0 && !char.IsUpper(columnName[i - 1]))
-                    sb.Append(' ');
-                sb.Append(c);
-            }
-            return sb.ToString();
-        }
+        /// <summary>
+        /// A column's form label: <see cref="Utils.DisplayNames.Humanize"/>, the server's copy of the
+        /// clients' labels. A second splitter here read <c>DepartmentId</c> as "Department Id" and
+        /// <c>created_at</c> as "Created at" beside the editor's "Department ID" and "Created At" (H-26).
+        /// </summary>
+        internal static string FormatLabel(string columnName) => Utils.DisplayNames.Humanize(columnName);
 
         private static string Encode(string value) => WebUtility.HtmlEncode(value);
 

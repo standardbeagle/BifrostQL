@@ -477,7 +477,7 @@ public class BifrostFormBuilderTests
 
         var html = builder.GenerateForm("Users", FormMode.Insert);
 
-        Assert.Contains("First name", html);
+        Assert.Contains("First Name", html);
     }
 
     #endregion
@@ -563,7 +563,7 @@ public class BifrostFormBuilderTests
 
         var html = builder.GenerateForm("Employees", FormMode.Insert);
 
-        Assert.Contains("<label for=\"departmentid\">Department Id</label>", html);
+        Assert.Contains("<label for=\"departmentid\">Department ID</label>", html);
     }
 
     [Fact]

@@ -51,7 +51,7 @@ public sealed class ForeignKeyRefusalWordingTests
     {
         var answer = Answer(Postgres("update or delete on table \"customers\" violates foreign key constraint \"order_lines_customer_fk\" on table \"order_lines\""), Model());
 
-        answer.Message.Should().Be("This Customers record is still referenced by Order Lines (Customer Id). Delete or reassign those Order Lines first.");
+        answer.Message.Should().Be("This Customers record is still referenced by Order Lines (Customer ID). Delete or reassign those Order Lines first.");
         answer.Columns.Should().Equal("customer_id");
         answer.ErrorCode.Should().Be(BifrostExecutionError.ForeignKeyViolationCode);
     }
@@ -61,7 +61,7 @@ public sealed class ForeignKeyRefusalWordingTests
     {
         var answer = Answer(Postgres("insert or update on table \"order_lines\" violates foreign key constraint \"order_lines_customer_fk\""), Model());
 
-        answer.Message.Should().Be("Customer Id must match an existing Customers record.");
+        answer.Message.Should().Be("Customer ID must match an existing Customers record.");
         answer.Columns.Should().Equal("customer_id");
     }
 
@@ -70,7 +70,7 @@ public sealed class ForeignKeyRefusalWordingTests
     {
         var answer = Answer(Postgres("viola la llave foránea"), Model());
 
-        answer.Message.Should().Be("This change breaks the link between Order Lines and Customers: Customer Id on Order Lines must match an existing Customers record.");
+        answer.Message.Should().Be("This change breaks the link between Order Lines and Customers: Customer ID on Order Lines must match an existing Customers record.");
         answer.Message.Should().NotContain("order_lines").And.NotContain("customer_id");
     }
 
@@ -85,11 +85,20 @@ public sealed class ForeignKeyRefusalWordingTests
 
     // The same cases as @bifrostql/react's display-names.test.ts.
     [Theory]
-    [InlineData("customer_id", "Customer Id")]
-    [InlineData("customerId", "Customer Id")]
-    [InlineData("dbo.customer_id", "Customer Id")]
-    [InlineData("HTTPStatus", "Http Status")]
+    // H-26: initialisms in capitals, digits their own word, in step with the client.
+    [InlineData("customer_id", "Customer ID")]
+    [InlineData("customerId", "Customer ID")]
+    [InlineData("CustomerID", "Customer ID")]
+    [InlineData("dbo.customer_id", "Customer ID")]
+    [InlineData("HTTPStatus", "HTTP Status")]
     [InlineData("order-lines", "Order Lines")]
+    [InlineData("external_guid", "External GUID")]
+    [InlineData("api_url", "API URL")]
+    [InlineData("client_ipv4", "Client IPv4")]
+    [InlineData("order_ids", "Order IDs")]
+    [InlineData("Wide001", "Wide 001")]
+    [InlineData("address2_line", "Address 2 Line")]
+    [InlineData("ORDER_DATE", "Order Date")]
     public void Humanize_MatchesTheClients(string name, string label)
         => DisplayNames.Humanize(name).Should().Be(label);
 }

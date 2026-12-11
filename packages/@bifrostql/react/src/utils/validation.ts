@@ -393,9 +393,9 @@ function checkTypeDerived(
     return;
   }
 
-  // The server's SchemaDerivedValueValidator.ValidateIdentifierText: GUID and
-  // network-address columns take text, refused here as there rather than by
-  // the engine's generic error (H-30).
+  // The server's SchemaDerivedValueValidator.ValidateIdentifierText: GUID,
+  // network-address and PostgreSQL interval columns take text, refused here as
+  // there rather than by the engine's generic error (H-30).
   const identifier = identifierKindOf(column.dbType);
   if (identifier && typeof value === 'string' && value.trim() !== '') {
     const text = value.trim();
@@ -406,6 +406,10 @@ function checkTypeDerived(
     } else if (identifier === 'inet' && !isNetworkAddress(text)) {
       typeDerived(
         `${field} must be a valid IP address (for example 192.168.0.1 or 10.0.0.0/8).`,
+      );
+    } else if (identifier === 'interval' && !INTERVAL_TEXT.test(text)) {
+      typeDerived(
+        `${field} must be a valid interval (for example 1 day 02:30:00, 3 hours or P1DT2H30M).`,
       );
     }
     return;
@@ -471,14 +475,41 @@ const GUID_TEXT =
 
 function identifierKindOf(
   dbType: string | null | undefined,
-): 'guid' | 'inet' | undefined {
+): 'guid' | 'inet' | 'interval' | undefined {
   const normalized = (dbType ?? '').trim().toLowerCase();
   const paren = normalized.indexOf('(');
   const base = paren >= 0 ? normalized.slice(0, paren).trimEnd() : normalized;
   if (base === 'uniqueidentifier' || base === 'uuid') return 'guid';
   if (base === 'inet' || base === 'cidr') return 'inet';
+  if (base === 'interval') return 'interval';
   return undefined;
 }
+
+// PostgreSQL's interval input, the server's SchemaDerivedValueValidator.IntervalText
+// rule: `[@] quantity unit [quantity unit ...] [ago]` (a quantity is a signed
+// number with an optional unit, a time 10:00:05.5 or a year-month pair 1-2),
+// or ISO 8601 with designators (P1Y2M3DT4H5M6S, PT1H) or in the alternative
+// form (P0001-02-03T04:05:06). Broad on purpose: refusing text the engine
+// would read is worse than letting it refuse.
+const INTERVAL_NUMBER = String.raw`[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)`;
+const INTERVAL_UNIT =
+  String.raw`(?:microseconds?|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|decades?|centur(?:y|ies)|millenni(?:um|ums|a)` +
+  String.raw`|usecs?|us|msecs?|ms|secs?|s|mins?|m|hrs?|h|d|w|mons?|yrs?|y|decs?|cent|c|mils?)`;
+const INTERVAL_TOKEN =
+  String.raw`(?:[+-]?[0-9]+:[0-9]+(?::[0-9]+(?:\.[0-9]*)?)?|[+-]?[0-9]+-[0-9]+|` +
+  INTERVAL_NUMBER +
+  String.raw`(?:\s*` +
+  INTERVAL_UNIT +
+  ')?)';
+const INTERVAL_ISO_N = INTERVAL_NUMBER;
+const INTERVAL_ISO_DATE = `(?:${INTERVAL_ISO_N}Y(?:${INTERVAL_ISO_N}M)?(?:${INTERVAL_ISO_N}W)?(?:${INTERVAL_ISO_N}D)?|${INTERVAL_ISO_N}M(?:${INTERVAL_ISO_N}W)?(?:${INTERVAL_ISO_N}D)?|${INTERVAL_ISO_N}W(?:${INTERVAL_ISO_N}D)?|${INTERVAL_ISO_N}D)`;
+const INTERVAL_ISO_TIME = `T(?:${INTERVAL_ISO_N}H(?:${INTERVAL_ISO_N}M)?(?:${INTERVAL_ISO_N}S)?|${INTERVAL_ISO_N}M(?:${INTERVAL_ISO_N}S)?|${INTERVAL_ISO_N}S)`;
+const INTERVAL_TEXT = new RegExp(
+  String.raw`^(?:@\s*)?${INTERVAL_TOKEN}(?:\s+${INTERVAL_TOKEN})*(?:\s+ago)?$` +
+    `|^P(?:${INTERVAL_ISO_DATE}(?:${INTERVAL_ISO_TIME})?|${INTERVAL_ISO_TIME})$` +
+    String.raw`|^P[0-9]+-[0-9]+-[0-9]+(?:T[0-9]+:[0-9]+:[0-9]+(?:\.[0-9]*)?)?$`,
+  'i',
+);
 
 function isIpv4(text: string): boolean {
   const parts = text.split('.');

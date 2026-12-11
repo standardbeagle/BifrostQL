@@ -32,16 +32,31 @@ function messages(
 // no field marked. The server's SchemaDerivedValueValidator now refuses it,
 // and this mirror refuses the same text in the same words.
 describe('validateRow: GUID and network-address columns', () => {
-  const guid = (dbType: string) => ({ graphQlName: 'externalGuid', paramType: 'String', dbType });
-  const inet = { graphQlName: 'clientIp', paramType: 'String', dbType: 'inet' };
-  const guidMessage = 'externalGuid must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).';
-  const inetMessage = 'clientIp must be a valid IP address (for example 192.168.0.1 or 10.0.0.0/8).';
-
-  it.each(['uniqueidentifier', 'uuid'])('refuses text that is not a GUID in a %s column', (dbType) => {
-    expect(messages(guid(dbType), 'not-a-guid')).toEqual([guidMessage]);
-    expect(messages(guid(dbType), '3f2504e0-4f89-11d3-9a0c-0305e82c330')).toEqual([guidMessage]);
-    expect(validationCode(validateRow(table(guid(dbType)), { externalGuid: 'x' }, 'update'))).toBe('INVALID_VALUE');
+  const guid = (dbType: string) => ({
+    graphQlName: 'externalGuid',
+    paramType: 'String',
+    dbType,
   });
+  const inet = { graphQlName: 'clientIp', paramType: 'String', dbType: 'inet' };
+  const guidMessage =
+    'externalGuid must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).';
+  const inetMessage =
+    'clientIp must be a valid IP address (for example 192.168.0.1 or 10.0.0.0/8).';
+
+  it.each(['uniqueidentifier', 'uuid'])(
+    'refuses text that is not a GUID in a %s column',
+    (dbType) => {
+      expect(messages(guid(dbType), 'not-a-guid')).toEqual([guidMessage]);
+      expect(
+        messages(guid(dbType), '3f2504e0-4f89-11d3-9a0c-0305e82c330'),
+      ).toEqual([guidMessage]);
+      expect(
+        validationCode(
+          validateRow(table(guid(dbType)), { externalGuid: 'x' }, 'update'),
+        ),
+      ).toBe('INVALID_VALUE');
+    },
+  );
 
   it('accepts the GUID forms the server parses', () => {
     for (const text of [
@@ -55,11 +70,79 @@ describe('validateRow: GUID and network-address columns', () => {
   });
 
   it('refuses an inet value that is not an address, and accepts v4, v6 and prefixes', () => {
-    for (const bad of ['not-an-ip', '300.1.1.1', '10.0.0.0/33', '1', '10.1', '1:2:3']) {
+    for (const bad of [
+      'not-an-ip',
+      '300.1.1.1',
+      '10.0.0.0/33',
+      '1',
+      '10.1',
+      '1:2:3',
+    ]) {
       expect(messages(inet, bad)).toEqual([inetMessage]);
     }
-    for (const good of ['192.168.10.20', '10.0.0.0/8', '2001:db8::1', '2001:db8::1/64', '::1', '::ffff:10.0.0.1']) {
+    for (const good of [
+      '192.168.10.20',
+      '10.0.0.0/8',
+      '2001:db8::1',
+      '2001:db8::1/64',
+      '::1',
+      '::ffff:10.0.0.1',
+    ]) {
       expect(messages(inet, good)).toEqual([]);
+    }
+  });
+});
+
+// A PostgreSQL interval column takes text like a GUID does; text the engine
+// cannot read came back INVALID_VALUE with no field named. Same rule and words
+// as the server's SchemaDerivedValueValidator (IntervalMessage).
+describe('validateRow: PostgreSQL interval columns', () => {
+  const span = { graphQlName: 'span', paramType: 'String', dbType: 'interval' };
+  const message =
+    'span must be a valid interval (for example 1 day 02:30:00, 3 hours or P1DT2H30M).';
+
+  it('refuses text that is not an interval', () => {
+    for (const bad of [
+      'soon',
+      '1 fortnight',
+      '1 day xyz',
+      '10:00:00:00',
+      'P',
+      'PT',
+      'P1DT',
+      'P1Q',
+      '1 day\nDROP',
+    ]) {
+      expect(messages(span, bad)).toEqual([message]);
+    }
+    expect(
+      validationCode(validateRow(table(span), { span: 'soon' }, 'update')),
+    ).toBe('INVALID_VALUE');
+  });
+
+  it('accepts every form PostgreSQL reads', () => {
+    for (const good of [
+      '1 day',
+      '1day',
+      '3 hours 20 minutes',
+      '-1.5 hours',
+      '1 year 2 mons 3 days',
+      '@ 2 weeks ago',
+      '10:00:00',
+      '1 10:00:00.5',
+      '-00:30',
+      '1-2',
+      '5',
+      '2 centuries 1 millennium 3 decades',
+      '250 ms 10 us',
+      'P1Y2M3DT4H5M6S',
+      'PT1H',
+      'P1W',
+      'pt30m',
+      'P0001-02-03T04:05:06',
+      ' 1 day ',
+    ]) {
+      expect(messages(span, good)).toEqual([]);
     }
   });
 });

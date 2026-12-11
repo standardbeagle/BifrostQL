@@ -79,6 +79,31 @@ describe('selectRoute — create-flow keyword vs :id', () => {
     });
 });
 
+// H-35: the Data pane was blank before a table was picked. "/?x" (the root
+// with a query) matched neither "/" nor "/:table".
+describe('selectRoute: the start page', () => {
+    const MAIN = [...DATA_PANEL_ROUTES, '/', '/*'];
+
+    it.each(['/', '/?filter=x', '/?', '/#top'])('takes %s to the start page', (path) => {
+        expect(selectRoute(MAIN, path)?.route).toMatch(/^\/\*?$/);
+        expect(selectRoute(MAIN, path)?.match.data.table).toBeUndefined();
+    });
+
+    it('reads the query of a path with a trailing slash', () => {
+        const best = selectRoute(MAIN, '/users/?filter=name%3Dx#h');
+        expect(best?.route).toBe('/:table');
+        expect(best?.match.data.table).toBe('users');
+        expect(best?.match.query).toBe('filter=name%3Dx');
+        expect(best?.match.hash).toBe('h');
+    });
+
+    it('takes a path no grid route matches to the start page, not to nothing', () => {
+        expect(selectRoute(MAIN, '/a/b/c')?.route).toBe('/*');
+        // Control: a table path still opens the grid.
+        expect(selectRoute(MAIN, '/users?filter=x')?.route).toBe('/:table');
+    });
+});
+
 describe('combinePaths — relative navigation normalization', () => {
     // The edit dialog closes with navigate('../..'). From '/orders/edit' that
     // has to resolve to the root path '/'. It used to build '/' + '' + '/' + ''

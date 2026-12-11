@@ -348,6 +348,14 @@ export const matchPath = (route: string, path: string): PathMatch => {
         routeSegments = routeSegments.slice(0, -1);
     if (pathSegments.at(-1) === "")
         pathSegments = pathSegments.slice(0, -1);
+    // A query or hash after a trailing slash ("/?filter=x", "/users/?x") is its
+    // own segment with no path in it. It used to count as one: "/?x" matched
+    // neither "/" nor "/:table", and the Data pane rendered nothing (H-35).
+    let trailing = "";
+    if (pathSegments.length > 1 && /^[?#]/.test(pathSegments.at(-1)!)) {
+        trailing = pathSegments.at(-1)!;
+        pathSegments = pathSegments.slice(0, -1);
+    }
     if (routeSegments.length > pathSegments.length)
         return { isMatch: false, remainer: "", data: {}, query: "", hash: "", path: "" };
     if (routeSegments.length < pathSegments.length && routeSegments.at(-1) !== "*")
@@ -385,6 +393,11 @@ export const matchPath = (route: string, path: string): PathMatch => {
         }
         if (routeSegment !== pathSection)
             return { isMatch: false, data: {}, remainer: "", query: "", hash: "", path: "" };
+    }
+    if (trailing !== "") {
+        const sections = [...trailing.matchAll(/([?#]?)((?:(?![?#]).)*)/g)];
+        query = sections.find(s => s[1] === "?")?.[2] ?? "";
+        hash = sections.find(s => s[1] === "#")?.[2] ?? "";
     }
 
     return { isMatch: true, remainer: "", data, query, hash, path: path?.split("?")?.[0] ?? "" };

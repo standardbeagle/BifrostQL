@@ -272,6 +272,16 @@ Namespace `BifrostQL.Server`. Configuration for the BifrostQL info/status endpoi
 | `RequireAuth` | `bool` | `true` | Whether authentication is required to access the info endpoint. Default: true. The response leaks the server version, database engine, active security-module class names, and schema hash — reconnaissance an attacker can use — so it is gated by default. Set to false to expose an anonymous status/health endpoint. |
 | `IncludeSchemaHash` | `bool` | `true` | Whether to include the X-BifrostQL-Schema-Hash header on responses. Default: true. |
 
+### `BifrostLinkOptions`
+
+Namespace `BifrostQL.Server`. Limits on link requests: GraphQL requests the login gate lets through without sign-in because they may be link reads (`link-read`). Register your own instance before `AddBifrostQL` to tune it. Each client address gets `BifrostLinkOptions.PermitLimit` requests per `BifrostLinkOptions.Window`; the next answers 429 with `Retry-After`.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `PermitLimit` | `int` | `60` | Link requests one client address may make per `BifrostLinkOptions.Window` (default 60). Zero or less turns the limit off, leaving it to the host. |
+| `Window` | `TimeSpan` | `1 min` | The window the limit counts over (default one minute). |
+| `MaxRootFields` | `int` | `4` | The most link lookups (root fields) one link request may hold (default 4). With the permit limit this bounds the values one address can try: by default 240 a minute. |
+
 ### `BifrostSavedObjectsOptions`
 
 Namespace `BifrostQL.Server`. Options for the `/_saved-objects` CRUD endpoint. A parallel pipeline to the read-only app-metadata overlay (deliberately not merged — see AGENTS.md), sharing its camelCase-JSON conventions but adding write verbs.

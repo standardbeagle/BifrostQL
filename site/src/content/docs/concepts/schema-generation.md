@@ -93,7 +93,7 @@ Each published table also gets analytical root fields on `database`:
 
 Foreign keys (plus name-based matches and `many-to-many` and polymorphic metadata) generate single-object parent fields and paged child or many-to-many collection fields on each table's GraphQL type, as well as single-link fields on `TableFilter<table>Input`. See [Automatic Table Joins](/BifrostQL/guides/joins/).
 
-Every schema also exposes utility root fields on `database`: `_dbSchema(graphQlName: String): [dbTableSchema!]!` (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)), `_grants: [String!]!`, `_policyGrants: [String!]!`, and `_maxQueryRows: Int!`. Optional root fields appear when enabled by metadata or host registration: `_rawQuery` (`raw-sql`), `_table` (`generic-table`), file-storage fields, `deferredReviewQueue`, and registered server operations listed in `:root { operations: ... }`.
+Every schema also exposes utility root fields on `database`: `_dbSchema(graphQlName: String): [dbTableSchema!]!` (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)), `_grants: [String!]!`, `_policyGrants: [String!]!`, `_maxQueryRows: Int!`, and `_canCreate(table: String!, values: JSON): Boolean!` (see [Ask before a create](/BifrostQL/guides/authorization/#ask-before-a-create)). Optional root fields appear when enabled by metadata or host registration: `_rawQuery` (`raw-sql`), `_table` (`generic-table`), file-storage fields, `deferredReviewQueue`, and registered server operations listed in `:root { operations: ... }`.
 
 All four dialect schema readers introspect both base tables and views. Views expose the same query, aggregate, and pivot fields as base tables; restrict writes on views with `policy-actions: read` or hide them with `visibility: hidden`.
 

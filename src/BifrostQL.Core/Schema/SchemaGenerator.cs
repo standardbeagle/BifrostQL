@@ -51,6 +51,7 @@ namespace BifrostQL.Core.Schema
                     builder.AppendLine(historyField);
             }
             builder.AppendLine("_dbSchema(graphQlName: String): [dbTableSchema!]!");
+            builder.AppendLine("_canCreate(table: String!, values: JSON): Boolean!");
             builder.AppendLine("_grants: [String!]!");
             builder.AppendLine("_policyGrants: [String!]!");
             builder.AppendLine($"{MaxQueryRowsFieldName}: Int!");

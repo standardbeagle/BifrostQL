@@ -79,10 +79,25 @@ export function useTableSearchVia({
 
   // Settle during render (no effect round-trip), and only from an answer for
   // the CURRENT term: react-query keys each term separately, so `result`
-  // never carries an older term's rows.
+  // never carries an older term's rows. A refetch that fails keeps the earlier
+  // answer in `result.data` beside `result.error`, so the error wins whenever
+  // the current read has one and the data is taken only when it has none:
+  // taking whichever of the two was not taken last flips between them on
+  // every render ("Too many re-renders").
   if (!active) {
     if (settled.term !== term || settled.source !== null) {
       setSettled({ ...IDLE, term });
+    }
+  } else if (result.error) {
+    if (result.error !== settled.source) {
+      // A failed child read searches the table's own fields only, and says so.
+      setSettled({
+        term,
+        keys: [],
+        truncated: false,
+        error: result.error,
+        source: result.error,
+      });
     }
   } else if (result.data && result.data !== settled.source) {
     const envelope = result.data[via.table];
@@ -97,15 +112,6 @@ export function useTableSearchVia({
       ),
       error: null,
       source: result.data,
-    });
-  } else if (result.error && result.error !== settled.source) {
-    // A failed child read searches the table's own fields only, and says so.
-    setSettled({
-      term,
-      keys: [],
-      truncated: false,
-      error: result.error,
-      source: result.error,
     });
   }
 

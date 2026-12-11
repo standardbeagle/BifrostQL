@@ -160,12 +160,13 @@ public sealed class HostileHospitalReadAttackTests
                 + $":{r.GetProperty("_can").GetProperty("delete").GetBoolean()}")
             .Should().Equal("101:True:False", "102:True:False", "104:False:False", "105:False:False", "106:False:False");
 
-        // policy-self-deny: the admin's own staff row answers update=false, everyone else's true.
+        // policy-self-deny lists only permission_level, so the admin's own staff row is still
+        // updatable (display_name, ward_id): an update that writes no listed column lands there.
         using var admin = await doors.GraphQlAsync(HospitalCaller.Admin, "{ staff(sort: [id_asc]) { data { id _can { update delete } } } }");
         HospitalDoors.ErrorCode(admin).Should().BeNull(HospitalDoors.ErrorText(admin));
         admin.RootElement.GetProperty("data").GetProperty("staff").GetProperty("data").EnumerateArray()
             .Select(r => $"{r.GetProperty("id")}:{r.GetProperty("_can").GetProperty("update").GetBoolean()}")
-            .Should().Equal("1:True", "2:True", "3:False", "4:True", "5:True");
+            .Should().Equal("1:True", "2:True", "3:True", "4:True", "5:True");
     }
 
     [SkippableTheory]

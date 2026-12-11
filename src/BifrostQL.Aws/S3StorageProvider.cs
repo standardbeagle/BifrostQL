@@ -57,7 +57,16 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
     {
         var key = NormalizeKey(bucketConfig.GetFullPath(fileKey));
         using var client = _clientFactory(bucketConfig);
-        using var response = await client.GetObjectAsync(bucketConfig.BucketName, key, cancellationToken);
+        GetObjectResponse response;
+        try
+        {
+            response = await client.GetObjectAsync(bucketConfig.BucketName, key, cancellationToken);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            throw ObjectNotFound(fileKey, ex);
+        }
+        using var _ = response;
         await using var output = new MemoryStream();
         await response.ResponseStream.CopyToAsync(output, cancellationToken);
         return output.ToArray();
@@ -92,6 +101,13 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
         return OpenObjectStreamAsync(bucketConfig, fileKey, new ByteRange(offset, offset + count - 1), cancellationToken);
     }
 
+    /// <summary>
+    /// An absent object is reported as <see cref="FileNotFoundException"/>, as the local provider
+    /// reports it, so a caller tells "no such object" from a storage fault the same way for both.
+    /// </summary>
+    private static FileNotFoundException ObjectNotFound(string fileKey, Exception inner)
+        => new($"File not found: {fileKey}", inner);
+
     private async Task<Stream> OpenObjectStreamAsync(
         StorageBucketConfig bucketConfig, string fileKey, ByteRange? range, CancellationToken cancellationToken)
     {
@@ -106,6 +122,11 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
                 ByteRange = range,
             }, cancellationToken);
             return new S3ObjectReadStream(response, client);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            client.Dispose();
+            throw ObjectNotFound(fileKey, ex);
         }
         catch
         {

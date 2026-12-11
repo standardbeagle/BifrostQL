@@ -607,6 +607,26 @@ namespace BifrostQL.Core.Schema
         }
 
         /// <summary>
+        /// The columns an update of <paramref name="table"/> can SET to a value of the caller's: the
+        /// update input's fields less the key, which addresses the row, an identity column, which
+        /// no engine updates, a computed concurrency
+        /// token, which rides the input only to be compared, and the columns the server stamps over
+        /// whatever is sent (an audit stamp, the tenant column). A grant-conditional column is
+        /// included: whether a given caller may write it is the policy's question, not the schema's.
+        /// </summary>
+        internal static IEnumerable<ColumnDto> UpdateSetColumns(IDbTable table)
+        {
+            var generator = new TableSchemaGenerator(table);
+            var keys = table.KeyColumns?.Select(k => k.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return table.Columns.Where(column =>
+                !column.IsPrimaryKey && !keys.Contains(column.ColumnName) && !column.IsComputed && !column.IsIdentity
+                && !IsAutoPopulated(column) && !generator.IsTenantPinned(column)
+                && generator.ExclusionFrom(column, MutateActions.Update, RowInputIdentity(MutateActions.Update), isDelete: false)
+                    == RowInputExclusion.None);
+        }
+
+        /// <summary>
         /// The identity rule each row input type is built with: insert leaves identity columns
         /// out, update requires the key, upsert and delete take it optionally.
         /// </summary>

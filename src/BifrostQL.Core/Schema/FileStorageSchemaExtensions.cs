@@ -86,8 +86,9 @@ input FileDownloadInput {
         public static string GetFileStorageQueryFields()
         {
             return @"
-    # Get file download URL and metadata
-    _fileDownload(table: String!, column: String!, recordId: String!, expirationMinutes: Int): FileDownloadResult
+    # Get file download URL and metadata. recordId names the row by primary key; on a link-read
+    # object, link (the link value) names it instead, with id when the value alone names several rows.
+    _fileDownload(table: String!, column: String!, recordId: String, link: String, id: String, expirationMinutes: Int): FileDownloadResult
 ";
         }
 

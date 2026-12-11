@@ -107,6 +107,7 @@ export default defineConfig({
 						{ label: 'Building SQL Expressions (SqlExpr)', slug: 'guides/expression-builder' },
 						{ label: 'Authentication', slug: 'guides/authentication' },
 						{ label: 'Authorization Policies', slug: 'guides/authorization' },
+						{ label: 'Link Reads (No Sign-In)', slug: 'guides/link-reads' },
 						{ label: 'Compliance Controls (HIPAA, SOX, PCI)', slug: 'guides/compliance-controls' },
 						{ label: 'Multi-Tenant Org Model', slug: 'guides/org-model' },
 						{ label: 'File Storage', slug: 'guides/file-storage' },

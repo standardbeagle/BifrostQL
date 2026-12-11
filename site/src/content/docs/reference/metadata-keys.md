@@ -25,7 +25,7 @@ rule whose selector matches no table or column is not checked, because no object
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **183** built-in keys: 49 at model scope, 108 at table scope and 45 at column scope (a key can be valid at more than one scope).
+Model load accepts **185** built-in keys: 50 at model scope, 109 at table scope and 45 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -338,6 +338,8 @@ Model load accepts **183** built-in keys: 49 at model scope, 108 at table scope 
 |---|---|---|
 | `auto-filter` | table | Table-level row scope from the caller's claims: comma-separated `column:claim` mappings, ANDed, in `\|`-separated alternatives that are ORed (`person_id:visible_person_ids \| project_id:managed_project_ids`). Reads see only rows that satisfy an alternative; inserts, updates and deletes are held to the same scope. A missing or null claim in any alternative refuses the request; an empty array claim matches nothing. |
 | `auto-filter-bypass-role` | model | Model-level role name that bypasses auto filters. |
+| `link-paths` | model | Model-level comma-separated path prefixes (`/i/, /e/`) the login gate lets through without sign-in for a `GET` or `HEAD`, so a hosted single-page app can serve its shell to someone who opened a link. Each prefix starts and ends with `/`; `/` alone, and a prefix covering the GraphQL endpoint or playground, are refused. Responses under a prefix carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. |
+| `link-read` | table | Table- or view-level string column that holds a link's secret value. A caller with no sign-in may read rows of the object when, and only when, the request's filter has an `_eq` on this column with a value of at least 32 characters (other column predicates may be ANDed); the value must match the stored one exactly. Only the object's own columns can be selected: no joins, aggregates, writes or other objects. No tenant filter, auto-filter or policy applies to such a read, so model load refuses the key on an object that carries `tenant-filter` or `auto-filter` and on a column that is not a string. A signed-in caller reads the object only through its policy lines, and an object with none is refused to every signed-in caller. |
 | `tenant-context-key` | model | Model-level user-context key for resolving tenant IDs. |
 | `tenant-filter` | table | Table-level column used for tenant isolation. |
 | `user-context-function` | model | Model-level schema-qualified name of a SQL table function (e.g. `public.sign_in_context`) that supplies the signed-in caller's user context. BifrostQL calls it with `(user_id, email)` each time it builds an identity, passing the email only when the provider has not marked it unverified. Each column of its single row becomes a user-context key, `tenant_id` included; a `roles` or `permissions` column is added to the caller's own. No row refuses the caller, and a failing call refuses it too. A column named after an identity key (`user_id`, `id`, `sub`, `email`, …) refuses every caller. PostgreSQL and SQL Server only: model load refuses the key on SQLite and MySQL. |

@@ -598,6 +598,10 @@ namespace BifrostQL.Server
             // IPolicyGate DI factory could only block on both, and only routes that ask for a gate
             // may trigger a model load.
             services.AddScoped<IPolicyGateAccessor, PolicyGateAccessor>();
+            // Link requests the login gate admits without sign-in are rate limited per address.
+            // TryAdd, so a host registers its own BifrostLinkOptions first to tune it.
+            services.TryAddSingleton<BifrostLinkOptions>();
+            services.TryAddSingleton(sp => new LinkRateLimiter(sp.GetRequiredService<BifrostLinkOptions>()));
             // Lets the accessor tell the root provider from a scope: a root-resolved accessor throws.
             services.TryAddScoped<ScopeSentinel>();
             services.TryAddSingleton<RootScopeSentinel>();

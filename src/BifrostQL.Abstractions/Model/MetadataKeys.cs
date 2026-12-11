@@ -439,6 +439,24 @@ namespace BifrostQL.Core.Model
             public const string UserContextFunction = "user-context-function";
 
             /// <summary>
+            /// Model-level ordered list of extra arguments passed to the <c>user-context-function</c>
+            /// after its two fixed ones (user id, verified email), e.g.
+            /// <c>cookie:five_account, header:X-Five-Account, claim:amr</c>. Each entry is
+            /// <c>cookie:&lt;name&gt;</c> (a request cookie), <c>header:&lt;name&gt;</c> (a request header) or
+            /// <c>claim:&lt;type&gt;</c> (a claim of the signed-in identity). Each arrives as a bound
+            /// <c>text</c> parameter: a missing value is NULL, a claim with several values (repeated,
+            /// or a JSON array) is its values joined with single spaces, a JSON object claim is its
+            /// keys joined with spaces, and a value longer than 256 characters is NULL. Cookies and
+            /// headers are read only on HTTP front doors; gRPC, MCP and the raw wire logins pass NULL.
+            /// The values are what the caller sent: the function decides what they may select, never
+            /// the client.
+            /// <para>Parsed by <c>UserContextFunctionConfig.Parse</c>. Model load refuses an unknown
+            /// source kind, the key without <c>user-context-function</c>, and (on PostgreSQL) a function
+            /// whose parameter count does not match.</para>
+            /// </summary>
+            public const string UserContextFunctionArgs = "user-context-function-args";
+
+            /// <summary>
             /// Table- or view-level string column that holds a link's secret value. A caller with no
             /// sign-in may read rows of the object when, and only when, the request's filter has an
             /// <c>_eq</c> on this column with a value of at least 32 characters (other column
@@ -1560,6 +1578,18 @@ namespace BifrostQL.Core.Model
             /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
             public const string OutboxTable = "outbox-table";
+
+            /// <summary>
+            /// Model-level notification channel (PostgreSQL <c>LISTEN</c>) that wakes the outbox
+            /// dispatcher as soon as a row commits, instead of at its next idle poll (5 s). The
+            /// database sends it: add a trigger on the outbox that runs
+            /// <c>pg_notify('&lt;channel&gt;', '')</c> after insert. A lowercase plain identifier;
+            /// model load refuses another value, and the key on a database without notifications.
+            /// A notification only ends an idle wait: a dispatcher backing off after a failure keeps
+            /// its back-off.
+            /// <para>Parsed by <c>OutboxWakeChannel.Parse</c> (model load and the dispatcher).</para>
+            /// </summary>
+            public const string OutboxWakeChannel = "outbox-wake-channel";
 
             /// <summary>
             /// Model-level shared secret that signs webhook deliveries of outbox events. Each

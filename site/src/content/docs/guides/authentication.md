@@ -638,7 +638,7 @@ When who a person is in your application lives in the database (their account, t
 ":root { user-context-function: public.sign_in_context }"
 ```
 
-Each time BifrostQL builds a caller's identity, it calls the function with two parameters, the caller's `user_id` (the provider subject) and their email, and merges the function's single row into the user context:
+Each time BifrostQL builds a caller's identity, it calls the function with two parameters, the caller's `user_id` (the provider subject) and their email (and, when you list them, [a request selector and chosen claims](#passing-the-requests-selector-and-extra-claims)), and merges the function's single row into the user context:
 
 ```sql
 CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
@@ -692,10 +692,51 @@ The function runs inside the default `IBifrostAuthContextFactory.CreateUserConte
 
 ### Configuration rules
 
-- **Schema-qualified, quoted.** The value is exactly `schema.function`, each part letters, digits and underscores. A bare name is refused because PostgreSQL would resolve it through `search_path`, where a same-named function in another schema could answer. Both parts are quoted through the database's identifier quoting, so `public.Sign_In` calls `"public"."Sign_In"` (case-sensitive on PostgreSQL). The two arguments are always bound parameters.
+- **Schema-qualified, quoted.** The value is exactly `schema.function`, each part letters, digits and underscores. A bare name is refused because PostgreSQL would resolve it through `search_path`, where a same-named function in another schema could answer. Both parts are quoted through the database's identifier quoting, so `public.Sign_In` calls `"public"."Sign_In"` (case-sensitive on PostgreSQL). Every argument, the [extra ones](#passing-the-requests-selector-and-extra-claims) included, is a bound parameter.
 - **PostgreSQL and SQL Server only.** Model load refuses the key on SQLite and MySQL, which have no table-valued functions.
 - **One endpoint per host.** Identity is host-wide. In a multi-database host at most one endpoint may name a function, and its connection runs the call; two endpoints naming one refuse every authenticated caller. The key is read from the endpoint's base model, so a profile's metadata cannot add or change it.
 - **Hosts that name no function pay nothing.** When an endpoint's metadata comes only from the `Metadata` configuration rules, BifrostQL decides at startup whether it names a function, so a host without one never touches the database to build an identity. An endpoint that also reads metadata from a file or database source might get the key from there, so its model is loaded the first time an authenticated caller arrives (it then stays cached); if that load fails, for example because the database is down, the caller is refused rather than served without the function. An endpoint with no connection string configured yet names nothing.
+
+### Passing the request's selector and extra claims
+
+The two fixed arguments identify the person. To let the function also choose *which* of the person's accounts a request acts in, or apply a rule that depends on how they signed in, list extra arguments with `user-context-function-args`:
+
+```text
+":root { user-context-function: public.sign_in_context; user-context-function-args: cookie:five_account, header:X-Five-Account, claim:identity_provider, claim:amr, claim:organization, claim:scope }"
+```
+
+They are passed in order, after the user id and the email, each as a bound `text` parameter. So that function takes eight parameters:
+
+```sql
+CREATE FUNCTION public.sign_in_context(
+    p_subject text, p_email text,
+    p_account_cookie text, p_account_header text,   -- cookie:five_account, header:X-Five-Account
+    p_idp text, p_amr text, p_org text, p_scope text) -- the four claim: entries
+RETURNS TABLE (tenant_id uuid, person_id uuid, roles text[], refusal text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE wanted uuid := nullif(coalesce(p_account_header, p_account_cookie), '')::uuid;
+BEGIN
+  RETURN QUERY
+    SELECT m.account_id, m.person_id, m.grants, NULL::text
+      FROM memberships m
+     WHERE m.auth_subject = p_subject
+       -- The account asked for, when the person is a member there; otherwise the last one used.
+     ORDER BY (m.account_id = wanted) DESC NULLS LAST, m.last_signed_in_at DESC
+     LIMIT 1;
+END $$;
+```
+
+| Entry | Value passed |
+|---|---|
+| `cookie:<name>` | The request cookie of that name. |
+| `header:<name>` | The request header of that name (several values joined with `, `). |
+| `claim:<type>` | The signed-in identity's claim of that type. Several claims of the type, or a JSON array value, are joined with single spaces (`amr` of `["pwd","otp"]` arrives as `pwd otp`); a JSON object value is its keys joined with spaces (Keycloak's `organization` claim `{"acme":{…}}` arrives as `acme`). A claim the token handler renamed on the way in (`amr` becomes a Microsoft URI unless inbound claim mapping is off) is found under its raw name too. |
+
+- **A missing value is `NULL`**, and so is a value longer than 256 characters (logged as a warning naming the argument, never its value).
+- **Cookies and headers are read only on HTTP front doors.** The GraphQL, OData, S3, feeds, chat and binary WebSocket mounts pass them. gRPC passes `NULL` (its metadata is not a browser request), and so do MCP, pgwire, RESP and LDAP, which have no HTTP request to read. Claims are passed on every front door.
+- **They are requests, not facts.** A cookie or header is whatever the client sent. The function decides what it may select (an account the person is a member of, as above) and must never trust it as a claim: a value naming an account the person does not belong to should be ignored, not refused, so a stale cookie never locks anyone out. Nothing a client sends becomes a user-context key by itself; only the function's returned columns do.
+- **Claims survive the session cookie.** BifrostQL's OIDC login re-issues the session cookie in its own claim shape. The claims named by `claim:` entries are kept on that cookie (all but `iss`), so the function receives them on every later request of the session, not only the first. The OpenID Connect handler drops a few claims before that (`acr`, `aud`, `nonce` among them), so name only claims the provider puts in the ID token or the userinfo response.
+- **Checked at model load.** An entry that is not `cookie:`, `header:` or `claim:`, a cookie or header name that is not an HTTP token, or the key without `user-context-function` fails model load. On PostgreSQL, model load also reads the function's parameter count from `pg_proc` and refuses a function that cannot be called with two plus the listed number of arguments, naming both counts.
 
 ## Loading grants per request (`IGrantResolver`)
 

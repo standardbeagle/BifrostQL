@@ -38,8 +38,19 @@ namespace BifrostQL.Model
 
         public async Task<IDbModel> LoadAsync(IDictionary<string, IDictionary<string, object?>>? additionalMetadata)
         {
-            return BuildModel(await ReadAsync(), _metadataLoader, additionalMetadata);
+            var model = BuildModel(await ReadAsync(), _metadataLoader, additionalMetadata);
+            await VerifyCatalogAsync(model);
+            return model;
         }
+
+        /// <summary>
+        /// The model-load checks that need the database catalog, run after <see cref="BuildModel"/>
+        /// (which is synchronous): today, that the <c>user-context-function</c> takes the
+        /// parameters its <c>user-context-function-args</c> configure. Throws
+        /// <see cref="ModelConfigValidationException"/> on a mismatch.
+        /// </summary>
+        public Task VerifyCatalogAsync(IDbModel model, CancellationToken cancellationToken = default)
+            => BifrostQL.Core.Auth.UserContextFunctionArity.VerifyAsync(model, _connFactory, cancellationToken);
 
         /// <summary>
         /// Loads the DISTINCT values of every <c>enum:</c>-marked lookup table once,

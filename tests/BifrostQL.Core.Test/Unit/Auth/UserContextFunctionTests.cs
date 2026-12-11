@@ -387,6 +387,72 @@ public sealed class UserContextFunctionTests
     }
 
     /// <summary>A shared-cache in-memory SQLite database kept alive for one fact.</summary>
+    // ---- extra arguments (user-context-function-args) ---------------------------------------
+
+    [Fact]
+    public void Args_ParseInOrder_AndRenderAfterTheTwoFixedParameters()
+    {
+        var config = UserContextFunctionConfig.Parse("public.sign_in_context", PostgresDialect.Instance,
+            "cookie:five_account, header:X-Five-Account, claim:amr, claim:http://schemas.example/org")!;
+
+        config.Arguments.Select(a => a.ToString()).Should().Equal(
+            "cookie:five_account", "header:X-Five-Account", "claim:amr", "claim:http://schemas.example/org");
+        config.ParameterCount.Should().Be(6);
+        config.CommandText(PostgresDialect.Instance).Should().Be(
+            "SELECT * FROM \"public\".\"sign_in_context\"(@bifrost_user_id, @bifrost_email, " +
+            "@bifrost_arg_1, @bifrost_arg_2, @bifrost_arg_3, @bifrost_arg_4)");
+    }
+
+    [Theory]
+    [InlineData("query:account", "unknown source 'query'")]
+    [InlineData("account", "unknown source 'account'")]
+    [InlineData("cookie:", "names no cookie")]
+    [InlineData("header:X Five", "not a valid header name")]
+    [InlineData("cookie:five_account,,claim:amr", "empty entry")]
+    public void Args_AMalformedEntry_IsRefused(string raw, string reason)
+    {
+        var act = () => UserContextFunctionConfig.Parse("public.sign_in_context", PostgresDialect.Instance, raw);
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{reason}*");
+    }
+
+    [Fact]
+    public void Args_WithoutAFunction_AreRefusedAtModelLoad()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Security.UserContextFunctionArgs, "cookie:five_account")
+            .WithTable("people", t => t.WithSchema("public").WithPrimaryKey("id"))
+            .Build();
+        var act = () => ModelConfigValidator.Validate(model);
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(MetadataKeys.Security.UserContextFunctionArgs).And.Contain("is not");
+    }
+
+    [Fact]
+    public void Args_AnUnknownSourceKind_FailsModelLoadUnderTheFunctionKey()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Security.UserContextFunction, "public.sign_in_context")
+            .WithModelMetadata(MetadataKeys.Security.UserContextFunctionArgs, "session:account")
+            .WithTable("people", t => t.WithSchema("public").WithPrimaryKey("id"))
+            .Build();
+        var act = () => ModelConfigValidator.Validate(model);
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("unknown source 'session'");
+    }
+
+    [Fact]
+    public async Task Run_ExtraArguments_AreBoundAsText_AndAMissingOneAsNull()
+    {
+        await using var db = await SqliteAsync();
+        var row = await UserContextFunction.RunAsync(db.Open(),
+            "SELECT @bifrost_arg_1 AS selector, @bifrost_arg_2 IS NULL AS no_header, @bifrost_arg_3 AS amr",
+            "@", Function, "google|42", null, CancellationToken.None, null,
+            new (string, string?)[] { ("bifrost_arg_1", "acct'; DROP TABLE people; --"), ("bifrost_arg_2", null), ("bifrost_arg_3", "pwd otp") });
+
+        row!["selector"].Should().Be("acct'; DROP TABLE people; --", "a selector travels as a parameter value");
+        row["no_header"].Should().Be(1L);
+        row["amr"].Should().Be("pwd otp");
+    }
+
     private sealed class SqliteFixture : IAsyncDisposable
     {
         private readonly string _connectionString = $"Data Source=ucf_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";

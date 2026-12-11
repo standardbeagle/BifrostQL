@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { chartDimensionFor, DashboardPane, newDashboardTile } from "./DashboardPane";
+import { chartDimensionFor, DashboardPane, newDashboardTile, tableTileNote } from "./DashboardPane";
 import { toPaneTables } from "../lib/pane-schema";
 import { openDashboard, saveDashboard } from "./dashboard-store";
 import type { DashboardDefinition } from "./dashboard-model";
@@ -356,7 +356,7 @@ describe("DashboardPane", () => {
     await openDashboardPane(memoryStore([dashboard(bound), visualQuery] as any[]), live);
     expect(await screen.findByText("9.5")).toBeTruthy();
     const call = (live.query.mock.calls as Array<[string, Record<string, unknown>?]>).find(([query]) => String(query).includes("DashboardTable"));
-    expect(call?.[0]).toContain("order_items(limit: $limit, offset: $offset, filter: $filter) { data { unit_price } }");
+    expect(call?.[0]).toContain("order_items(limit: $limit, offset: $offset, filter: $filter) { total data { unit_price } }");
     expect(call?.[0]).toContain("$filter: TableFilterorder_itemsInput");
     expect(call?.[1]).toMatchObject({ filter: { unit_price: { _gt: 5 } } });
   });
@@ -542,5 +542,41 @@ describe("dashboard tile table choice", () => {
     expect(lastStored(store).tiles.map((tile) => [tile.id, tile.ref, (tile.config as { table?: string } | undefined)?.table])).toEqual([
       ["c1", undefined, "order_items"], ["t1", undefined, "orders"], ["q1", undefined, "orders"],
     ]);
+  });
+});
+
+// H-48: "Open in Dashboards" after a pin landed on an empty "Untitled dashboard".
+describe("a dashboard opened by id", () => {
+  it("shows the saved dashboard it is asked for, once it is listed", async () => {
+    const consumed = vi.fn();
+    const store = memoryStore([dashboard(), { ...dashboard(), id: "dashboard-2", name: "Order review" }]);
+    render(<DashboardPane fetcher={fetcher() as never} store={store as never} openDashboardId="dashboard-2" onOpenDashboardConsumed={consumed} />);
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("heading", { name: "Order review" })).toBeTruthy();
+    // Control: with no id the pane opens no saved dashboard.
+    cleanup();
+    render(<DashboardPane fetcher={fetcher() as never} store={memoryStore([dashboard(), { ...dashboard(), id: "dashboard-2", name: "Order review" }]) as never} />);
+    await screen.findByRole("button", { name: "Order review" });
+    expect(screen.queryByRole("heading", { name: "Order review" })).toBeNull();
+  });
+});
+
+// Seen once: a table tile showed 25 of 30 rows and said nothing of the other 5.
+describe("a table tile that shows some of its rows", () => {
+  it("says how many it shows of how many", async () => {
+    const live = fetcher();
+    live.query.mockImplementation((query: string) => {
+      if (query.includes("PaneSchema")) return Promise.resolve({ _dbSchema: dbSchema });
+      if (query.includes("DashboardTable")) { assertServerAccepts(query); return Promise.resolve({ orders: { ...(/\btotal data\b/.test(query) ? { total: 30 } : {}), data: [{ id: 101, region: "north" }, { id: 102, region: "south" }, { id: 103, region: "east" }] } }); }
+      return Promise.resolve({ ordersAggregate: [], customersAggregate: [] });
+    });
+    await openDashboardPane(memoryStore(), live);
+    expect((await screen.findByText(/^Showing 3 of 30 rows/)).textContent).toBe("Showing 3 of 30 rows.");
+  });
+
+  it("says nothing when it shows them all", () => {
+    expect(tableTileNote(3, 3)).toBeNull();
+    expect(tableTileNote(3, null)).toBeNull();
+    expect(tableTileNote(25, 30)).toBe("Showing 25 of 30 rows.");
   });
 });

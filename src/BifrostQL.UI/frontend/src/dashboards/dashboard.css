@@ -31,6 +31,7 @@
 .bifrost-dashboard-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .bifrost-dashboard-table th { font-weight: 600; color: var(--text-secondary); font-size: 12px; }
 .bifrost-dashboard-table th, .bifrost-dashboard-table td { border-bottom: 1px solid var(--ui-border); padding: .25rem; text-align: left; }
+.bifrost-dashboard-table__note { margin: .35rem 0; font-size: 12px; color: var(--text-secondary); }
 .bifrost-dashboard-error { color: var(--accent-danger); }
 /* The filter context: every slicer value and click selection as a removable chip, then Clear all. */
 .bifrost-dashboard-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin: 0 0 .75rem; padding: .4rem .6rem; border: 1px solid var(--ui-border); border-radius: .4rem; background: var(--ui-card); font-size: 13px; }

@@ -401,6 +401,17 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
   </div>;
 }
 
+/**
+ * What the profile editor calls a table: its database name, qualified with its
+ * schema only when another schema has a table of the same name. Two
+ * `Customer` rows (dbo and sales) both read "Visible: Customer" to a screen
+ * reader and on screen (H-25).
+ */
+export function metadataTableName(table: MetadataTable, tables: readonly MetadataTable[]): string {
+  const shared = tables.some((other) => other !== table && other.name.toLowerCase() === table.name.toLowerCase());
+  return shared && table.schema ? `${table.schema}.${table.name}` : table.name;
+}
+
 function TablesEditor({ tables, form, onChange, selected, onSelect }: {
   tables: MetadataTable[];
   form: ProfileForm;
@@ -417,31 +428,32 @@ function TablesEditor({ tables, form, onChange, selected, onSelect }: {
         {tables.map((table) => {
           const entry = findTable(form, table.schema, table.name);
           const unsupported = selectorNameProblem(table.name);
+          const shown = metadataTableName(table, tables);
           return <tr key={`${table.schema}.${table.name}`} aria-current={selected === table ? 'true' : undefined}>
-            <th scope="row">{table.name}{entry?.label ? <span className="bifrost-metadata-sub"> ({entry.label})</span> : null}</th>
-            <td><input type="checkbox" role="switch" aria-label={`Visible: ${table.name}`} disabled={!!unsupported}
+            <th scope="row">{shown}{entry?.label ? <span className="bifrost-metadata-sub"> ({entry.label})</span> : null}</th>
+            <td><input type="checkbox" role="switch" aria-label={`Visible: ${shown}`} disabled={!!unsupported}
               title={unsupported ? `This name ${unsupported}, so a rule cannot name it.` : undefined}
               checked={!entry?.hidden}
               onChange={(e) => onChange(updateTable(form, table.schema, table.name, (t) => ({ ...t, hidden: !e.target.checked })))} /></td>
-            <td><input type="checkbox" role="switch" aria-label={`Expose to assistant: ${table.name}`} disabled={!!unsupported}
+            <td><input type="checkbox" role="switch" aria-label={`Expose to assistant: ${shown}`} disabled={!!unsupported}
               checked={exposesExplore(entry?.chatConnector ?? '')}
               onChange={(e) => onChange(updateTable(form, table.schema, table.name, (t) => ({ ...t, chatConnector: withExplore(t.chatConnector, e.target.checked) })))} /></td>
-            <td><button type="button" className="bifrost-btn" disabled={!!unsupported} aria-label={`Edit ${table.name}`} onClick={() => onSelect(table)}>Edit</button></td>
+            <td><button type="button" className="bifrost-btn" disabled={!!unsupported} aria-label={`Edit ${shown}`} onClick={() => onSelect(table)}>Edit</button></td>
           </tr>;
         })}
       </tbody>
     </table>
-    {selected && <TableDetail table={selected} form={form} onChange={onChange} />}
+    {selected && <TableDetail table={selected} shown={metadataTableName(selected, tables)} form={form} onChange={onChange} />}
   </>;
 }
 
-function TableDetail({ table, form, onChange }: { table: MetadataTable; form: ProfileForm; onChange: (form: ProfileForm) => void }) {
+function TableDetail({ table, shown, form, onChange }: { table: MetadataTable; shown: string; form: ProfileForm; onChange: (form: ProfileForm) => void }) {
   const entry = findTable(form, table.schema, table.name);
   const setTable = (change: Partial<{ label: string; description: string; softDelete: string }>) =>
     onChange(updateTable(form, table.schema, table.name, (t) => ({ ...t, ...change })));
   const oneLine = (value: string) => value.replace(/[\r\n]+/g, ' ');
   return <fieldset className="bifrost-metadata-detail">
-    <legend>{table.name}</legend>
+    <legend>{shown}</legend>
     <div className="bifrost-pane-toolbar">
       <label>Table label <input value={entry?.label ?? ''} onChange={(e) => setTable({ label: oneLine(e.target.value) })} /></label>
       <label className="bifrost-metadata-wide">Table description <input value={entry?.description ?? ''} onChange={(e) => setTable({ description: oneLine(e.target.value) })} /></label>
@@ -453,7 +465,7 @@ function TableDetail({ table, form, onChange }: { table: MetadataTable; form: Pr
       </label>
     </div>
     <table className="bifrost-metadata-grid">
-      <caption>Columns of {table.name}</caption>
+      <caption>Columns of {shown}</caption>
       <thead><tr><th scope="col">Column</th><th scope="col">Visible</th><th scope="col">Label</th><th scope="col">Description</th></tr></thead>
       <tbody>
         {table.columns.map((column) => {
@@ -463,11 +475,11 @@ function TableDetail({ table, form, onChange }: { table: MetadataTable; form: Pr
             onChange(updateColumn(form, table.schema, table.name, column.name, (c) => ({ ...c, ...change })));
           return <tr key={column.name}>
             <th scope="row">{column.name} <span className="bifrost-metadata-sub">{column.dataType}{column.isKey ? ', key' : ''}</span></th>
-            <td><input type="checkbox" role="switch" aria-label={`Visible: ${table.name}.${column.name}`} disabled={!!unsupported}
+            <td><input type="checkbox" role="switch" aria-label={`Visible: ${shown}.${column.name}`} disabled={!!unsupported}
               checked={!col?.hidden} onChange={(e) => set({ hidden: !e.target.checked })} /></td>
-            <td><input aria-label={`Label: ${table.name}.${column.name}`} disabled={!!unsupported} value={col?.label ?? ''}
+            <td><input aria-label={`Label: ${shown}.${column.name}`} disabled={!!unsupported} value={col?.label ?? ''}
               onChange={(e) => set({ label: oneLine(e.target.value) })} /></td>
-            <td><input aria-label={`Description: ${table.name}.${column.name}`} disabled={!!unsupported} value={col?.description ?? ''}
+            <td><input aria-label={`Description: ${shown}.${column.name}`} disabled={!!unsupported} value={col?.description ?? ''}
               onChange={(e) => set({ description: oneLine(e.target.value) })} /></td>
           </tr>;
         })}

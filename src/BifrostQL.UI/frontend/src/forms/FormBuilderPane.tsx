@@ -30,15 +30,13 @@ import { parseFormDefinition as parseStoredForm } from "./forms-storage";
 import { createSavedObjectsClient, type SavedObject, type SavedObjectsClient } from "@standardbeagle/edit-db";
 import { usePanelSize } from "../hooks/usePanelSize";
 import { useReportUnsavedWork } from "../lib/unsaved-work";
-import { humanizeTableName } from "@bifrostql/react";
+import { tableLabel } from "@bifrostql/react";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
 
 /** A table option: its shared display label, with the schema added only when two tables would read the same. */
 function tableOptionLabel(t: BuilderTable, all: readonly BuilderTable[]): string {
-  const label = humanizeTableName(t.name);
-  const clash = all.some((o) => o !== t && humanizeTableName(o.name) === label);
-  return clash ? `${label} (${t.schema})` : label;
+  return tableLabel(t, all);
 }
 
 /**

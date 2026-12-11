@@ -444,7 +444,7 @@ describe("new dashboard tiles", () => {
     expect(await screen.findByRole("article", { name: "Count of Orders (dbo) tile" })).toBeTruthy();
     expect(await screen.findByText("Orders (dbo) rows")).toBeTruthy();
     const table = await screen.findByRole("article", { name: "Orders (dbo) tile" });
-    await waitFor(() => expect(Array.from(table.querySelectorAll("th")).map((th) => th.textContent)).toEqual(["Id", "Region"]));
+    await waitFor(() => expect(Array.from(table.querySelectorAll("th")).map((th) => th.textContent)).toEqual(["ID", "Region"]));
   });
 });
 

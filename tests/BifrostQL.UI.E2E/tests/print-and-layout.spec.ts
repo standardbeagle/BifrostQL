@@ -47,7 +47,7 @@ test.describe('Printing (E-commerce)', () => {
     await editor.getByLabel('Report table').selectOption({ label: 'Products' });
     // compare_at_price is NULL on part of the seed: the NULL group's heading.
     await editor.getByLabel('Report group by').selectOption('compare_at_price');
-    for (const column of ['Name', 'Sku', 'Price']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
+    for (const column of ['Name', 'SKU', 'Price']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
     await editor.getByRole('button', { name: 'Save report' }).click();
 
     const report = page.locator('.bifrost-report');
@@ -90,18 +90,18 @@ test.describe('Printing (E-commerce)', () => {
     await editor.getByLabel('Report name').fill('Orders by customer');
     await editor.getByLabel('Report table').selectOption({ label: 'Orders' });
     await editor.getByLabel('Report group by').selectOption('customer_id');
-    for (const column of ['Order Id', 'Status', 'Total', 'Ordered At']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
+    for (const column of ['Order ID', 'Status', 'Total', 'Ordered At']) await editor.getByRole('checkbox', { name: column, exact: true }).check();
     await editor.getByRole('button', { name: 'Save report' }).click();
 
     const report = page.locator('.bifrost-report');
     await expect(report.locator('tbody td').first()).toBeVisible({ timeout: 20_000 });
-    await expect(report.locator('thead th')).toHaveText(['Order Id', 'Status', 'Total', 'Ordered At']);
+    await expect(report.locator('thead th')).toHaveText(['Order ID', 'Status', 'Total', 'Ordered At']);
     const headings = await report.locator('.bifrost-report__band th').allTextContents();
     expect(headings.length).toBeGreaterThan(5);
     for (const heading of headings) {
-      expect(heading).toMatch(/^Customer Id: /);
+      expect(heading).toMatch(/^Customer ID: /);
       // The linked customer's label, not its numeric key.
-      expect(heading).not.toMatch(/^Customer Id: \d+$/);
+      expect(heading).not.toMatch(/^Customer ID: \d+$/);
     }
     const bandTexts = [...new Set(headings.map(compact))];
 
@@ -202,7 +202,7 @@ test.describe('Grid headers (E-commerce categories)', () => {
     await runQuickstart(page, 'E-commerce');
     await openTable(page, 'categories');
     const header = page.locator('th[data-col-id="parent_category_id"]');
-    await expect(header.getByRole('button', { name: 'Parent Category Id', exact: true })).toHaveText('Parent Category Id');
+    await expect(header.getByRole('button', { name: 'Parent Category ID', exact: true })).toHaveText('Parent Category ID');
     await expect(page.locator('th').filter({ hasText: 'Parent Parent' })).toHaveCount(0);
     // Every header's control ends inside its own cell (R1-13: "...IdImage Url").
     const spill = await page.locator('table:has(td[data-col-id]) th[data-col-id]').evaluateAll((ths) => ths.flatMap((th) => {

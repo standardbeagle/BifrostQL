@@ -64,7 +64,7 @@ describe("generated labels", () => {
     const def = buildFormFromTable(legacy, "dbo.tblOrderHdr");
     expect(def.title).toBe("Order Hdr");
     expect(def.subforms?.[0].label).toBe("Order Line");
-    expect(def.fields.map((f) => f.label)).toEqual(["Order Id", "Tbl Ref Code"]);
+    expect(def.fields.map((f) => f.label)).toEqual(["Order ID", "Tbl Ref Code"]);
   });
 });
 

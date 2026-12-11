@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, ReactNode } from "react";
-import { useDbSchema, columnLabel, humanizeTableName } from "@bifrostql/react";
+import { useDbSchema, columnLabel, tableLabels } from "@bifrostql/react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
 import { useEditorConfig } from "./useEditorConfig";
 
@@ -98,7 +98,7 @@ export function useSchema() {
  * case so a host can list them the way they read in its own docs. An empty or
  * absent list means no restriction.
  */
-export function filterAllowedTables(tables: Table[], allowed?: string[]): Table[] {
+export function filterAllowedTables<T extends Pick<Table, 'graphQlName' | 'dbName'>>(tables: T[], allowed?: string[]): T[] {
     if (!allowed || allowed.length === 0) return tables;
     const wanted = new Set(allowed.map((name) => name.toLowerCase()));
     return tables.filter((t) => wanted.has(t.graphQlName.toLowerCase()) || wanted.has(t.dbName.toLowerCase()));
@@ -121,10 +121,15 @@ function useSchemaLoader(): SchemaContextValue {
 
         // The wire shape is the one the editor always read; react's type is
         // stricter about nulls than the editor's optional fields.
-        const allTables = (dbTables as unknown as DbSchemaItem[]).map((s: DbSchemaItem): Table => ({
+        const wireTables = filterAllowedTables(dbTables as unknown as DbSchemaItem[], allowedTables);
+        // One name in two schemas (dbo.Customer, sales.Customer) read as two
+        // identical "Customer" rows in the sidebar: a shared label carries its
+        // schema ("Customer (sales)"), through react's one table-label rule.
+        const labels = tableLabels(wireTables.map((s) => ({ name: s.dbName, schema: s.schema })));
+        const tables = wireTables.map((s: DbSchemaItem, index): Table => ({
             ...s,
             name: s.graphQlName,
-            label: humanizeTableName(s.dbName),
+            label: labels[index],
             metadata: parseMetadata(s.metadata),
             columns: s.columns.map((c: DbColumnItem): Column => ({
                 ...c,
@@ -136,8 +141,6 @@ function useSchemaLoader(): SchemaContextValue {
                 inputType: parseInputType(c.inputType),
             }))
         }));
-
-        const tables = filterAllowedTables(allTables, allowedTables);
 
         const findTable = (tableName: string): Table | undefined =>
             tables.find((t: Table) => t.graphQlName === tableName);

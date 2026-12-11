@@ -1,4 +1,4 @@
-import { humanizeTableName } from "@bifrostql/react";
+import { tableLabel as sharedTableLabel } from "@bifrostql/react";
 import type { BuilderTable } from "../lib/builder-bridge";
 import type { VisualJoin } from "../lib/visual-query";
 
@@ -12,9 +12,7 @@ import type { VisualJoin } from "../lib/visual-query";
 export function tableLabel(qualified: string, tables: readonly BuilderTable[]): string {
   const table = tables.find((t) => t.qualified === qualified);
   if (!table) return qualified;
-  const name = humanizeTableName(table.name);
-  const shared = tables.some((t) => t !== table && t.name === table.name);
-  return shared ? `${name} (${table.schema})` : name;
+  return sharedTableLabel(table, tables);
 }
 
 /**

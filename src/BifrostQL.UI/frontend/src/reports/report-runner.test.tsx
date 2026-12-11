@@ -310,7 +310,7 @@ describe('runReport', () => {
       await screen.findByText('ada@example.test', { selector: 'td' });
       fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
       await waitFor(() => expect(blobs).toHaveLength(1));
-      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order Id,Customer', '1,ada@example.test', '2,9 (no matching Customers row)']);
+      expect((await blobs[0].text()).split('\r\n')).toEqual(['Order ID,Customer', '1,ada@example.test', '2,9 (no matching Customers row)']);
     } finally {
       URL.createObjectURL = create;
       URL.revokeObjectURL = revoke;
@@ -371,15 +371,15 @@ describe('runReport', () => {
       ] } };
     });
     const { container } = render(<ReportRunner definition={report} fetcher={{ query } as GraphQLFetcher} presentation={{ table }} />);
-    await waitFor(() => expect(Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual(['Order Id', 'Customer Id', 'Placed']));
+    await waitFor(() => expect(Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual(['Order ID', 'Customer ID', 'Placed']));
     const detail = query.mock.calls.map(([text]) => String(text)).find((text) => !text.includes('Aggregate') && !text.includes('__type'))!;
     expect(detail).toContain('data { order_id customer_id ordered_at customers { email } }');
     // The band prints the customer's email, so it sorts by it, then by the key.
     expect(detail).toContain('sort: [customers__email_asc, customer_id_asc]');
     expect(() => parse(detail)).not.toThrow();
     expect(screen.getAllByText('ada@example.test', { selector: 'td' })).toHaveLength(2);
-    expect(screen.getByText('Customer Id: ada@example.test')).toBeTruthy();
-    expect(screen.getByText('Customer Id: ada@example.test subtotal Count: 2')).toBeTruthy();
+    expect(screen.getByText('Customer ID: ada@example.test')).toBeTruthy();
+    expect(screen.getByText('Customer ID: ada@example.test subtotal Count: 2')).toBeTruthy();
     // A row whose key names no linked row keeps its key rather than going
     // blank, marked as matching nothing so it never reads as a real row (T-07).
     expect(screen.getByText('9 (no matching Customers row)', { selector: 'td' })).toBeTruthy();

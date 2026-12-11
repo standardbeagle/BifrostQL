@@ -54,7 +54,7 @@ describe('ReportsPane', () => {
     fireEvent.change(within(editor).getByLabelText('Report name'), { target: { value: 'Orders by status' } });
     await within(editor).findByRole('option', { name: 'Orders' });
     fireEvent.change(within(editor).getByLabelText('Report table'), { target: { value: 'orders' } });
-    fireEvent.click(within(editor).getByRole('checkbox', { name: 'Id' }));
+    fireEvent.click(within(editor).getByRole('checkbox', { name: 'ID' }));
     fireEvent.click(within(editor).getByRole('checkbox', { name: 'Total' }));
     fireEvent.change(within(editor).getByLabelText('Report group by'), { target: { value: 'status' } });
     fireEvent.click(within(editor).getByRole('button', { name: 'Save report' }));

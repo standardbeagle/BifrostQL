@@ -1,4 +1,4 @@
-import { columnLabel, formatCellForDisplay, humanizeTableName } from '@bifrostql/react';
+import { columnLabel, formatCellForDisplay, humanizeTableName, tableLabels } from '@bifrostql/react';
 import { fetchForeignLabels as fetchEditorForeignLabels, unmatchedKeyText, type ForeignLabelMap, type GraphQLFetcher } from '@standardbeagle/edit-db';
 import { tableFilterTypeName } from './visual-filter';
 
@@ -47,13 +47,9 @@ export function toPaneTables(wire: readonly WireTable[]): PaneTable[] {
   // One table name in two schemas (dbo.orders, sales.orders) humanizes to the
   // same "Orders": every pane's table picker then offered two identical
   // options. A shared label carries its schema: "Orders (sales)".
-  const baseLabel = (table: WireTable) => humanizeTableName(table.dbName ?? table.graphQlName);
-  const uses = new Map<string, number>();
-  for (const table of wire) uses.set(baseLabel(table), (uses.get(baseLabel(table)) ?? 0) + 1);
-  const labelOf = (table: WireTable) => {
-    const label = baseLabel(table);
-    return (uses.get(label) ?? 0) > 1 && table.schema ? `${label} (${table.schema})` : label;
-  };
+  const labels = tableLabels(wire.map((table) => ({ name: table.dbName ?? table.graphQlName, schema: table.schema })));
+  const labelByTable = new Map(wire.map((table, index) => [table, labels[index]]));
+  const labelOf = (table: WireTable) => labelByTable.get(table) ?? humanizeTableName(table.dbName ?? table.graphQlName);
   return wire.map((table) => {
     const foreignLabels: Record<string, PaneForeignLabel> = {};
     for (const join of table.singleJoins ?? []) {

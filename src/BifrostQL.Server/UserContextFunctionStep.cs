@@ -114,6 +114,42 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
+        /// Asks the configured function whether it still accepts <paramref name="userId"/> /
+        /// <paramref name="email"/>, without a user context to merge into: the API-token handler
+        /// calls it to refuse (401) a token whose person the function no longer admits (archived,
+        /// unbound, or resolved to another person), before the request is projected. Returns
+        /// <c>Declared = false</c> when no endpoint names a function; otherwise the row, or null for
+        /// no row. Faults throw as <see cref="ApplyAsync"/>'s do. The function runs again in the
+        /// projection: identity is never cached (invariant 13).
+        /// <para>The function is called exactly as the projection that follows will call it: its
+        /// <c>user-context-function-args</c> are read by <see cref="UserContextArgumentReader"/> from
+        /// <paramref name="context"/> (the token request's cookies and headers, NULL where the front
+        /// door suppresses them) and from <paramref name="principal"/>, the principal the token
+        /// authenticates as, so a <c>claim:</c> argument sees the token caller's claims and nothing
+        /// of a sign-in. Called with other arguments, the probe could admit a person the projection
+        /// then resolves into another account.</para>
+        /// </summary>
+        internal static async ValueTask<(bool Declared, IReadOnlyDictionary<string, object?>? Row)> ProbeAsync(
+            HttpContext context, ClaimsPrincipal principal, string userId, string? email, CancellationToken cancellationToken)
+        {
+            var services = context.RequestServices;
+            var cache = services.GetService<PathCache<Inputs>>();
+            if (cache is null || cache.Count == 0)
+                return (false, null);
+            BifrostErrorSink.Attach(services.GetService<ILoggerFactory>()?.CreateLogger(nameof(BifrostErrorSink)));
+            var target = await FindDeclaringEndpointAsync(cache, services.GetService<UserContextFunctionDeclarations>());
+            if (target is null)
+                return (false, null);
+            var argumentValues = UserContextArgumentReader.Read(
+                target.Value.Config.Arguments, context, principal,
+                services.GetService<ILoggerFactory>()?.CreateLogger(nameof(UserContextFunctionStep)));
+            var row = await UserContextFunction.InvokeAsync(
+                target.Value.Config, target.Value.ConnFactory, userId, email, cancellationToken,
+                argumentValues: argumentValues);
+            return (true, row);
+        }
+
+        /// <summary>
         /// The claim types named by the declaring endpoint's <c>claim:</c> arguments (with their
         /// inbound aliases), which a re-issued session cookie keeps so the function receives them
         /// on every later request. Empty when no endpoint declares the function or names a claim,

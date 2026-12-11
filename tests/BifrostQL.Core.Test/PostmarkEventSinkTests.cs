@@ -213,6 +213,131 @@ public class PostmarkEventSinkTests
     }
 
     [Fact]
+    public async Task Attachments_reach_the_request_body_unchanged()
+    {
+        var (sink, handler, _) = Build(StubHandler.Respond(HttpStatusCode.OK, "{}"));
+        var xml = Convert.ToBase64String(Encoding.UTF8.GetBytes("<Invoice><ID>INV-0042</ID></Invoice>"));
+        var data = new JsonObject
+        {
+            ["To"] = Recipient,
+            ["TemplateModel"] = new JsonObject { ["number"] = "INV-0042" },
+            ["attachments"] = new JsonArray(
+                new JsonObject { ["Name"] = "INV-0042.xml", ["Content"] = xml, ["ContentType"] = "application/xml" },
+                new JsonObject
+                {
+                    ["Name"] = "logo.png", ["Content"] = "iVBORw0KGgo=", ["ContentType"] = "image/png",
+                    ["ContentID"] = "cid:logo",
+                }),
+        };
+
+        var result = await sink.DeliverAsync(Envelope("email.einvoice", data), "77", CancellationToken.None);
+
+        result.Should().Be(EventDeliveryResult.Delivered);
+        var body = JsonNode.Parse(handler.Body!)!.AsObject();
+        var attachments = body["Attachments"]!.AsArray();
+        attachments.Should().HaveCount(2);
+        JsonNode.DeepEquals(attachments[0], data["attachments"]![0]).Should().BeTrue("the first attachment is forwarded as given");
+        JsonNode.DeepEquals(attachments[1], data["attachments"]![1]).Should().BeTrue("ContentID rides along when present");
+        attachments[0]!["Content"]!.GetValue<string>().Should().Be(xml);
+        body["TemplateModel"]!.ToJsonString().Should().Be("""{"number":"INV-0042"}""");
+    }
+
+    [Fact]
+    public async Task Attachments_are_not_part_of_the_derived_template_model()
+    {
+        var (sink, handler, _) = Build(StubHandler.Respond(HttpStatusCode.OK, "{}"));
+        var data = new JsonObject
+        {
+            ["To"] = Recipient,
+            ["number"] = "INV-1",
+            ["Attachments"] = new JsonArray(
+                new JsonObject { ["Name"] = "a.txt", ["Content"] = "YQ==", ["ContentType"] = "text/plain" }),
+        };
+
+        await sink.DeliverAsync(Envelope("email.einvoice", data), "78", CancellationToken.None);
+
+        var body = JsonNode.Parse(handler.Body!)!.AsObject();
+        body["TemplateModel"]!.ToJsonString().Should().Be("""{"number":"INV-1"}""");
+        body["Attachments"]!.AsArray().Should().HaveCount(1);
+    }
+
+    public static TheoryData<string, string> MalformedAttachments => new()
+    {
+        { "not an array", """{"To":"a@b.test","Attachments":{"Name":"a.txt"}}""" },
+        { "entry not an object", """{"To":"a@b.test","Attachments":["YQ=="]}""" },
+        { "content not base64", """{"To":"a@b.test","Attachments":[{"Name":"a.txt","Content":"not base64!","ContentType":"text/plain"}]}""" },
+        { "content unpadded", """{"To":"a@b.test","Attachments":[{"Name":"a.txt","Content":"YQ","ContentType":"text/plain"}]}""" },
+        { "content not text", """{"To":"a@b.test","Attachments":[{"Name":"a.txt","Content":42,"ContentType":"text/plain"}]}""" },
+        { "no name", """{"To":"a@b.test","Attachments":[{"Content":"YQ==","ContentType":"text/plain"}]}""" },
+        { "no content type", """{"To":"a@b.test","Attachments":[{"Name":"a.txt","Content":"YQ=="}]}""" },
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedAttachments))]
+    public async Task Malformed_attachments_dead_letter_without_calling_postmark(string label, string payload)
+    {
+        var (sink, handler, logger) = Build(StubHandler.Respond(HttpStatusCode.OK, "{}"));
+
+        var result = await sink.DeliverAsync(
+            Envelope("email.einvoice", JsonNode.Parse(payload)!.AsObject()), "5", CancellationToken.None);
+
+        result.Should().Be(EventDeliveryResult.PermanentFailure, label);
+        handler.Calls.Should().Be(0, label);
+        logger.Messages.Should().ContainSingle(m => m.Contains("dead-lettering") && m.Contains("attachment", StringComparison.OrdinalIgnoreCase), label);
+    }
+
+    [Fact]
+    public async Task Attachments_over_ten_megabytes_in_total_dead_letter_without_calling_postmark()
+    {
+        var (sink, handler, _) = Build(StubHandler.Respond(HttpStatusCode.OK, "{}"));
+        // Two attachments of 6 MiB each: each is under the limit, the total is over it.
+        var six = Convert.ToBase64String(new byte[6 * 1024 * 1024]);
+        var data = new JsonObject
+        {
+            ["To"] = Recipient,
+            ["Attachments"] = new JsonArray(
+                new JsonObject { ["Name"] = "a.bin", ["Content"] = six, ["ContentType"] = "application/octet-stream" },
+                new JsonObject { ["Name"] = "b.bin", ["Content"] = six, ["ContentType"] = "application/octet-stream" }),
+        };
+
+        var result = await sink.DeliverAsync(Envelope("email.einvoice", data), "6", CancellationToken.None);
+
+        result.Should().Be(EventDeliveryResult.PermanentFailure);
+        handler.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Attachments_at_exactly_ten_megabytes_are_sent()
+    {
+        var (sink, handler, _) = Build(StubHandler.Respond(HttpStatusCode.OK, "{}"));
+        var exact = Convert.ToBase64String(new byte[PostmarkEventSink.MaxAttachmentBytes]);
+        var data = new JsonObject
+        {
+            ["To"] = Recipient,
+            ["Attachments"] = new JsonArray(
+                new JsonObject { ["Name"] = "a.bin", ["Content"] = exact, ["ContentType"] = "application/octet-stream" }),
+        };
+
+        var result = await sink.DeliverAsync(Envelope("email.einvoice", data), "7", CancellationToken.None);
+
+        result.Should().Be(EventDeliveryResult.Delivered);
+        handler.Calls.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("YQ==", 1)]
+    [InlineData("YWI=", 2)]
+    [InlineData("YWJj", 3)]
+    [InlineData("YQ", -1)]
+    [InlineData("Y=Q=", -1)]
+    [InlineData("YW\nI=", -1)]
+    [InlineData("YWJjYQ==", 4)]
+    [InlineData("YWJ-", -1)]
+    public void Decoded_length_counts_strict_base64(string text, long expected)
+        => PostmarkEventSink.DecodedLength(text).Should().Be(expected);
+
+    [Fact]
     public async Task Logs_never_carry_the_token_or_the_recipient()
     {
         var (sink, _, logger) = Build(StubHandler.Respond(

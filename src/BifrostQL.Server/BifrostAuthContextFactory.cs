@@ -106,7 +106,9 @@ namespace BifrostQL.Server
                 throw new InvalidOperationException(
                     "A user-context-function may be configured, and the synchronous CreateUserContext cannot call it " +
                     "without blocking. The caller is refused; Bifrost's transport gates project asynchronously.");
-            return new BifrostContext(context);
+            var syncContext = new BifrostContext(context);
+            BifrostQL.Server.Auth.ApiTokens.ApiTokenClaims.ApplyReadOnly(context.User, syncContext);
+            return syncContext;
         }
 
         /// <summary>
@@ -129,6 +131,9 @@ namespace BifrostQL.Server
             // function is the model's, not a scoped service, so there is no scope to get wrong.
             if ((services ?? context.RequestServices) is { } stepServices)
                 await UserContextFunctionStep.ApplyAsync(context, stepServices, userContext, cancellationToken);
+            // A read-only API token marks the caller after the function ran, so no function column
+            // can clear the mark.
+            BifrostQL.Server.Auth.ApiTokens.ApiTokenClaims.ApplyReadOnly(context.User, userContext);
             var resolver = services?.GetService<IGrantResolver>();
             if (resolver is not null)
                 await ApplyGrantResolverAsync(context, services!, resolver, userContext, cancellationToken);

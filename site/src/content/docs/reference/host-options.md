@@ -510,6 +510,7 @@ Namespace `BifrostQL.Server.OData`. Configuration for the opt-in OData v4 HTTP e
 | `MaxBasicAuthAttemptsPerAccount` | `int` | `100` | Basic credential attempts one username may receive per `ODataOptions.BasicAuthAttemptWindow`, across all clients, bounding a distributed guess at one login. Default: 100. |
 | `BasicAuthAttemptWindow` | `TimeSpan` | `1 min` | The window both Basic attempt caps count over. Default: 1 minute. |
 | `AllowCleartextBasicAuth` | `bool` | `false` | Development-only override: accept `Basic` credentials on a cleartext (non-HTTPS) request. Off by default. While off, a Basic request whose `HttpRequest.IsHttps` is false is refused with 403 `HttpsRequired` before the header is decoded, the attempt limiter is charged or the credential store is asked, so the refusal never varies by account. Turning it on logs a startup warning. Bearer requests are unaffected. |
+| `BasicFromApiTokens` | `bool` | `false` | Accept Basic credentials `<email>:<API token>`, checked against the `ApiTokens` table, so a client that only speaks Basic (Excel, Power BI) connects with a personal token. The username must be the token's person's email. Needs an `ApiTokens` section; the attempt caps and the HTTPS rule apply as to any Basic credential. Default: false. |
 
 ### `PgWireOptions`
 

@@ -60,6 +60,10 @@ namespace BifrostQL.Server
             // still sign out, and is never sent to the provider's login first.
             if (useAuth)
                 BifrostQL.Server.Auth.OidcSignOutEndpoint.MapIfConfigured(app);
+            // The OData section mounts its endpoint here, ahead of the login gate: OData answers its
+            // own 401 and reads Basic credentials, which the gate would refuse before OData saw them.
+            if (app.ApplicationServices.GetService<OData.ODataOptions>() is { FromConfigurationSection: true })
+                OData.ODataApplicationBuilderExtensions.UseBifrostOData(app);
             // Inbound hooks (a root `Hooks` section) sit ahead of the login gate too: each route
             // declares its own authentication, and a provider or a link holder has no session.
             BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, useAuth);
@@ -85,6 +89,12 @@ namespace BifrostQL.Server
                     return false;
                 return await AdmitLinkGraphQlAsync(context, endpointPath);
             }));
+            // Session endpoints the root sections turn on. Each refuses anything but a signed-in
+            // session itself, so they hold whichever gate scope the host chose.
+            if (useAuth && app.ApplicationServices.GetService<BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings>() is { } apiTokens)
+                BifrostQL.Server.Auth.ApiTokens.ApiTokenEndpoint.Map(app, apiTokens);
+            if (useAuth && app.ApplicationServices.GetService<Connectors.ConnectorSettings>() is { } connectors)
+                Connectors.ConnectorEndpoints.Map(app, connectors);
             // BifrostRoutes: the playground keeps the interactive login redirect, matched on its
             // exact path (it defaults to "/", which a prefix match would turn into every route).
             app.IfFluent(useAuth && !gateAllRoutes, a => a.UseWhen(

@@ -111,5 +111,41 @@ namespace BifrostQL.Server.OData
         /// client-forgeable and is never read here.</para>
         /// </summary>
         public bool AllowCleartextBasicAuth { get; set; }
+
+        /// <summary>
+        /// Accept Basic credentials <c>&lt;email&gt;:&lt;API token&gt;</c>, checked against the
+        /// <c>ApiTokens</c> table, so a client that only speaks Basic (Excel, Power BI) connects with a
+        /// personal token. The username must be the token's person's email. Needs an <c>ApiTokens</c>
+        /// section; the attempt caps and the HTTPS rule apply as to any Basic credential. Default: false.
+        /// </summary>
+        public bool BasicFromApiTokens { get; set; }
+
+        /// <summary>The root configuration section that enables the endpoint without code (<c>OData</c>).</summary>
+        public const string SectionName = "OData";
+
+        /// <summary>
+        /// The endpoint the <c>OData</c> configuration section enables, or null when the section is
+        /// absent or <c>Enabled</c> is not true. Every key binds to the property of the same name.
+        /// </summary>
+        public static ODataOptions? FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration? configuration)
+        {
+            var section = configuration?.GetSection(SectionName);
+            if (section is null || !section.Exists())
+                return null;
+            var options = new ODataOptions();
+            Microsoft.Extensions.Configuration.ConfigurationBinder.Bind(section, options, o => o.ErrorOnUnknownConfiguration = true);
+            if (!options.Enabled)
+                return null;
+            if (!options.RoutePrefix.StartsWith('/'))
+                throw new InvalidOperationException($"OData:RoutePrefix must start with '/', not '{options.RoutePrefix}'.");
+            options.FromConfigurationSection = true;
+            return options;
+        }
+
+        /// <summary>True when the options came from the <c>OData</c> section, so <c>UseBifrostQL</c> mounts the endpoint itself.</summary>
+        internal bool FromConfigurationSection { get; private set; }
+
+        /// <summary>Set once the endpoint is mounted, so a second <c>UseBifrostOData</c> call is a no-op.</summary>
+        internal bool Mounted { get; set; }
     }
 }

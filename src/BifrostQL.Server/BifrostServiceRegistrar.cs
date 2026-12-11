@@ -613,7 +613,107 @@ namespace BifrostQL.Server
                 sp.GetRequiredService<IBifrostAuthContextFactory>(),
                 sp.GetService<BifrostQL.Server.OData.IODataBasicCredentialStore>(),
                 sp.GetService<ILogger<BifrostQL.Server.OData.ODataAuthenticator>>(),
-                options: options));
+                options: options)
+            {
+                ApiTokens = sp.GetService<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator>(),
+            });
+        }
+
+        /// <summary>
+        /// Registers personal API tokens (<c>ApiTokens</c>): the token check, the
+        /// <see cref="BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.Scheme"/> authentication
+        /// scheme, and a selector that becomes the default authenticate scheme and sends a request
+        /// whose bearer token carries the prefix to it, and every other request to the default it
+        /// replaced (the bearer-or-cookie selector, the cookie, or the host's own). Runs after
+        /// <see cref="RegisterGraphQlAndAuth"/>, so its PostConfigure sees the default that one chose.
+        /// </summary>
+        internal static void RegisterApiTokenServices(IServiceCollection services, BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings settings)
+        {
+            services.AddSingleton(settings);
+            services.AddSingleton(sp => new BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator(
+                settings,
+                sp.GetService<ILogger<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator>>(),
+                sp.GetService<TimeProvider>()));
+            var forwarding = new ApiTokenSchemeForwarding();
+            services.AddAuthentication()
+                .AddScheme<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticationOptions,
+                    BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticationHandler>(
+                    BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.Scheme, _ => { })
+                .AddPolicyScheme(BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.SelectorScheme,
+                    "BifrostQL API-token selector", o =>
+                    {
+                        o.ForwardDefaultSelector = context =>
+                        {
+                            var header = context.Request.Headers.Authorization.ToString();
+                            return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                                   && settings.HasPrefix(header["Bearer ".Length..].Trim())
+                                ? BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.Scheme
+                                : forwarding.Inner;
+                        };
+                    });
+            services.PostConfigure<AuthenticationOptions>(options =>
+            {
+                if (options.DefaultAuthenticateScheme == BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.SelectorScheme)
+                    return;
+                forwarding.Inner = options.DefaultAuthenticateScheme ?? options.DefaultScheme
+                    ?? CookieAuthenticationDefaults.AuthenticationScheme;
+                options.DefaultAuthenticateScheme = BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings.SelectorScheme;
+            });
+        }
+
+        /// <summary>
+        /// Registers provider connections (<c>Connectors</c>): the settings the endpoints read, the
+        /// outbound HTTP client (30-second timeout), Data Protection (which seals the OAuth
+        /// <c>state</c>), and the envelope key manager the secret columns are sealed with.
+        /// </summary>
+        internal static void RegisterConnectorServices(IServiceCollection services, BifrostQL.Server.Connectors.ConnectorSettings settings)
+        {
+            services.AddSingleton(settings);
+            services.AddDataProtection();
+            services.AddHttpClient(BifrostQL.Server.Connectors.OAuthClient.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(30);
+            });
+            AddEnvelopeKeyManager(services);
+        }
+
+        /// <summary>
+        /// Registers field encryption from the root <c>Encryption</c> section, for a host configured
+        /// without code: <c>RootKey</c> (base64, 32 bytes, from the host's secret store) wraps the data
+        /// keys, and <c>KeyDirectory</c> persists the wrapped data keys (<see cref="BifrostQL.Core.Crypto.FileDataEncryptionKeyStore"/>).
+        /// A root key provider or key store the host registered in code wins. Both keys are required
+        /// together: a root key with no durable store would lose every data key on restart.
+        /// </summary>
+        internal static void RegisterEncryptionFromConfiguration(IServiceCollection services, IConfiguration? configuration)
+        {
+            var section = configuration?.GetSection("Encryption");
+            if (section is null || !section.Exists())
+                return;
+            var rootKey = section["RootKey"];
+            var directory = section["KeyDirectory"];
+            if (string.IsNullOrWhiteSpace(rootKey) || string.IsNullOrWhiteSpace(directory))
+                throw new InvalidOperationException(
+                    "Encryption needs both RootKey (base64, 32 bytes) and KeyDirectory (where the wrapped data keys are kept).");
+            BifrostQL.Core.Crypto.ConfigRootKeyProvider provider;
+            try
+            {
+                provider = BifrostQL.Core.Crypto.ConfigRootKeyProvider.FromBase64(rootKey.Trim());
+            }
+            catch (ArgumentException)
+            {
+                // The message names the problem, never the value.
+                throw new InvalidOperationException("Encryption:RootKey must be 32 bytes, base64-encoded (openssl rand -base64 32).");
+            }
+            services.TryAddSingleton<BifrostQL.Core.Crypto.IRootKeyProvider>(provider);
+            services.TryAddSingleton<BifrostQL.Core.Crypto.IDataEncryptionKeyStore>(
+                new BifrostQL.Core.Crypto.FileDataEncryptionKeyStore(directory.Trim()));
+            AddEnvelopeKeyManager(services);
+        }
+
+        /// <summary>The authenticate scheme the API-token selector forwards every other request to.</summary>
+        private sealed class ApiTokenSchemeForwarding
+        {
+            public string Inner { get; set; } = CookieAuthenticationDefaults.AuthenticationScheme;
         }
 
         /// <summary>
@@ -677,6 +777,9 @@ namespace BifrostQL.Server
 
             // A write naming a read-only column is refused as read-only, not as an unknown field.
             services.AddSingleton<GraphQL.DI.IConfigureExecution, BifrostQL.Core.Schema.ReadOnlyColumnWriteRefusal>();
+            // A read-only caller (a read-only API token, or a user-context row marked read_only)
+            // has its mutation operations refused before any field runs.
+            services.AddSingleton<GraphQL.DI.IConfigureExecution, BifrostQL.Core.Schema.ReadOnlyCallerRefusal>();
             services.AddGraphQL(b => b
                     // Variables keep a number no decimal or double holds exactly as its own
                     // token, so a JSON column stores it verbatim (ExactNumberInputsJsonConverter).

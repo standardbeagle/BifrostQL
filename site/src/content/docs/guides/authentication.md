@@ -736,7 +736,154 @@ END $$;
 - **Cookies and headers are read only on HTTP front doors.** The GraphQL, OData, S3, feeds, chat and binary WebSocket mounts pass them. gRPC passes `NULL` (its metadata is not a browser request), and so do MCP, pgwire, RESP and LDAP, which have no HTTP request to read. Claims are passed on every front door.
 - **They are requests, not facts.** A cookie or header is whatever the client sent. The function decides what it may select (an account the person is a member of, as above) and must never trust it as a claim: a value naming an account the person does not belong to should be ignored, not refused, so a stale cookie never locks anyone out. Nothing a client sends becomes a user-context key by itself; only the function's returned columns do.
 - **Claims survive the session cookie.** BifrostQL's OIDC login re-issues the session cookie in its own claim shape. The claims named by `claim:` entries are kept on that cookie (all but `iss`), so the function receives them on every later request of the session, not only the first. The OpenID Connect handler drops a few claims before that (`acr`, `aud`, `nonce` among them), so name only claims the provider puts in the ID token or the userinfo response.
+- **Token callers.** A call made with an [API token](#api-tokens-from-a-table) passes the arguments the same way: cookies and headers from that request, claims from the token caller. A token carries no sign-in, so its caller has only the claims the token scheme issues: the subject (`http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier`), the email, `bifrost:provider` (`api-token`), `bifrost:api_token` (the row's id), `bifrost:api_token_person` and, on a read-only token, `bifrost:read_only` (`true`). A claim only a sign-in brings (`amr`, `identity_provider`, an IdP's `scope`) is `NULL`, so a function that requires one (a second factor, say) refuses every token, which is usually what you want; to answer tokens differently, also list `claim:bifrost:provider` and branch on `api-token`. The token check calls the function with these same values before the call runs, so the person it admits is the person the call runs as.
 - **Checked at model load.** An entry that is not `cookie:`, `header:` or `claim:`, a cookie or header name that is not an HTTP token, or the key without `user-context-function` fails model load. On PostgreSQL, model load also reads the function's parameter count from `pg_proc` and refuses a function that cannot be called with two plus the listed number of arguments, naming both counts.
+
+## API tokens from a table
+
+Personal API tokens are opaque, revocable bearer tokens that live in a table you own. A person
+makes one on their profile, sees it once, and calls `/graphql`, `/odata`, the binary WebSocket or
+gRPC with it; the call runs as that person, with exactly their grants (or read-only), in their
+account. Revoking the row stops the token on the next call. Turn them on with a root `ApiTokens`
+section:
+
+```json
+"ApiTokens": {
+  "Table": "public.api_tokens",
+  "Prefix": "acme_pat_"
+}
+```
+
+The table holds one row per token. The column names are the feature's contract; add your own
+(a tenant column) beside them:
+
+```sql
+CREATE TABLE api_tokens (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL,
+  person_id uuid NOT NULL REFERENCES people ON DELETE CASCADE,
+  name text NOT NULL,
+  token_prefix text NOT NULL,                        -- 'acme_pat_3f9a', shown in lists
+  token_hash bytea NOT NULL UNIQUE,                  -- SHA-256 of the token
+  read_only boolean NOT NULL DEFAULT false,
+  expires_at timestamptz, revoked_at timestamptz, last_used_at timestamptz
+);
+```
+
+```text
+"public.api_tokens { tenant-filter: account_id; policy-actions: read, update, delete; policy-row-scope: person_id = {person_id}; policy-write-deny: person_id,token_prefix,read_only,expires_at,last_used_at,name }",
+"public.api_tokens.token_hash { visibility: hidden }"
+```
+
+BifrostQL refuses to serve tokens (every token call fails as a server fault, logged) from a table
+whose metadata would let a caller forge or widen one: `token_hash` must be `visibility: hidden`,
+`policy-actions` must give callers no `create`, and `person_id`, `token_prefix`, `read_only` and
+`expires_at` must be in `policy-write-deny`. With that metadata a person lists, revokes (`update` of `revoked_at`) and deletes only their own
+tokens through GraphQL, and nobody reads a digest. The table needs no `create` action: tokens are
+minted only by the endpoint below.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Table` | required | The token table (`schema.name`, or a name unique across schemas). |
+| `Prefix` | required | Every token starts with it: 3 to 32 letters, digits or `_`, starting with a letter. A bearer token with this prefix is checked against the table; any other goes to the JWT bearer or cookie scheme as before. |
+| `People:Table`, `People:Key` | the table and key `person_id` references | The people table, when `person_id` has no foreign key. |
+| `People:SubjectColumn` | `auth_subject` | The person's sign-in subject, written by your `user-context-function` at sign-in. |
+| `People:EmailColumn` | `email` | The person's email: passed to the function, and the Basic username on OData. |
+| `PersonContextKey` | `person_id` | The user-context key your function returns the person's id under. |
+| `Path` | `/auth/api-tokens` | The mint endpoint. |
+| `Endpoint` | the single endpoint | The GraphQL endpoint whose database holds the table, on a multi-database host. |
+
+### What a token is, and what is stored
+
+A token is the prefix followed by 43 base62 characters: 256 bits from the operating system's
+cryptographic random generator. Only its SHA-256 digest is stored, in `token_hash` (bytes, or
+lowercase hex in a text column), plus `token_prefix` (the prefix and the next four characters) so a
+list can tell tokens apart. The plaintext exists once, in the mint response. A stolen database
+backup holds no usable token: the digest cannot be turned back into one, and with 256 random bits
+there is nothing to guess. A presented token is looked up by its digest and the stored digest is
+compared with the presented one in constant time.
+
+### How a call is checked
+
+On every call (nothing is cached, so revoking, expiring or archiving takes effect on the very next
+call), `Authorization: Bearer <Prefix>…` authenticates when:
+
+1. the token has the deployment's shape (the prefix and exactly 43 base62 characters);
+2. a row has its digest, with `revoked_at` empty and `expires_at` empty or in the future;
+3. the person the row names has a stored subject; and
+4. the model's [`user-context-function`](#loading-the-user-context-from-a-sql-function-user-context-function),
+   called with that person's stored subject and email, still returns a row for them, and that row's
+   `person_id` (`PersonContextKey`) is the token's person. A row with no `person_id` refuses the
+   token: the function must say which person it resolved. The function gets its
+   [extra arguments](#passing-the-requests-selector-and-extra-claims) here exactly as the call's
+   projection will: cookies and headers from the token request, and claims from the token caller,
+   which has only the token's own claims (see "Token callers" there). So a selector that would move the call
+   into another membership's person is refused here, with `401`.
+
+Anything else is `401`. The call then runs exactly as that person's sign-in does: the request is
+projected through the same user-context function, grant resolver, tenant filter and audit columns.
+An archived person, whom the function no longer returns, has every token refused. A token minted
+for one membership of a person who belongs to two accounts cannot act in the other: the function
+must resolve the same `person_id`. `last_used_at` is written at most once a minute per token. A binary WebSocket or chat stream
+opened with a token re-reads the token's row before each message and closes when it has been
+revoked or has expired.
+
+The token scheme answers for the whole host, not only BifrostQL's routes: your own controllers
+behind `[Authorize]` see the token's person as signed in (with the `bifrost:provider` claim
+`api-token`, and `bifrost:read_only` `true` on a read-only token). BifrostQL enforces read-only on
+its own front doors only; a host route that writes must check those claims, or require the cookie
+scheme.
+
+Name a `user-context-function` when you use API tokens: without one, check 4 cannot run, so
+nothing but `revoked_at` and `expires_at` stops a token of a person who has left.
+
+### `POST /auth/api-tokens`
+
+A signed-in person mints a token for themself:
+
+```bash
+curl -X POST https://app.example.com/auth/api-tokens -b cookies.txt \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "Power BI", "read_only": true, "expires_at": "2027-06-30T00:00:00Z"}'
+```
+
+```json
+{"id": "6c1f…", "name": "Power BI", "token": "acme_pat_3f9aQ…", "token_prefix": "acme_pat_3f9a", "read_only": true, "expires_at": "2027-06-30T00:00:00.0000000Z"}
+```
+
+- `name` (required, at most 200 characters), `read_only` (required, `true` or `false`), and
+  `expires_at` (optional, in the future). Any other field is refused with 400.
+- The row is inserted through BifrostQL's write path as the caller, so the tenant filter,
+  auto-filter, audit columns and history apply. BifrostQL alone writes `person_id` (the caller's
+  own, from `PersonContextKey`), `token_prefix` and `token_hash`.
+- Only a signed-in browser session may mint: a request carrying any `Authorization` header (an API
+  token, an app's bearer token) is refused with 401, so no token, and no third-party app, can mint
+  itself a longer-lived or writable credential. A read-only caller is refused with 403. The body
+  must be `application/json`, which a cross-site form cannot send.
+- The answer is `201` with `Cache-Control: no-store`; the token appears nowhere else.
+
+### Read-only callers
+
+A caller whose user context has `read_only` true can read and cannot write. Every mutation
+operation, `_batch` and file upload is refused before it runs, with
+
+```json
+{"errors": [{"message": "This token can only read. Make a token that can write.", "extensions": {"code": "TOKEN_READ_ONLY"}}]}
+```
+
+and the same refusal stops a write through every other front door (OData, gRPC, S3, MCP), at the
+write pipeline. Queries are answered as usual.
+
+Two things set it:
+
+- **A read-only API token** (`read_only` on its row). It is set after the user-context function
+  runs, so no function column can clear it.
+- **Your `user-context-function`**, by returning a boolean `read_only` column. Use it for a
+  person who may only read, or for a caller whose access token was granted a read-only scope by
+  your identity provider: the function decides from what it knows of the caller and returns
+  `read_only = true`.
+
+The flag only ever restricts: once set for a request, nothing a client sends clears it.
 
 ## Loading grants per request (`IGrantResolver`)
 

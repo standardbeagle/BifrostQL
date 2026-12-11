@@ -233,7 +233,7 @@ public sealed class DbModelTestFixture
 
         public TableBuilder WithColumn(string name, string dataType = "nvarchar", bool isPrimaryKey = false, bool isNullable = false, string? graphQlName = null,
             int? characterMaxLength = null, int? numericPrecision = null, int? numericScale = null, bool hasDefault = false,
-            bool isComputed = false, bool isIdentity = false, bool isMaxLength = false)
+            bool isComputed = false, bool isIdentity = false, bool isMaxLength = false, string? collation = null)
         {
             _columns[name] = new ColumnDto
             {
@@ -250,6 +250,7 @@ public sealed class DbModelTestFixture
                 HasDefault = hasDefault,
                 IsComputed = isComputed,
                 IsIdentity = isIdentity,
+                Collation = collation,
             };
             return this;
         }

@@ -410,6 +410,42 @@ public sealed class FileObjectSeam
             throw NotFound(addressingFault.Message, addressingFault);
         }
 
+        return await LocateRowAsync(model, table, address, userContext, cancellationToken);
+    }
+
+    /// <summary>
+    /// Resolves the file in <paramref name="column"/> of the row of <paramref name="table"/>
+    /// whose key is <paramref name="primaryKey"/> (typed values in the table's declared key
+    /// order), under the caller's identity, through the same read as
+    /// <see cref="ResolveAsync(string, string, IDictionary{string, object?}, CancellationToken)"/>:
+    /// null when the row is not visible, does not exist or holds no file, and
+    /// <see cref="BifrostExecutionError.NotFoundCode"/> for a column that is not a file column,
+    /// a refused read or a corrupt pointer. For a surface that addresses rows by table and key
+    /// rather than by S3 bucket (the blob endpoint), so a table whose name is no legal bucket
+    /// name is still reachable. <paramref name="model"/> must be the endpoint's served model.
+    /// </summary>
+    internal async Task<ResolvedFileObject?> ResolveRowAsync(
+        IDbModel model, IDbTable table, ColumnDto column, IReadOnlyList<object?> primaryKey,
+        IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(column);
+        ArgumentNullException.ThrowIfNull(primaryKey);
+        if (primaryKey.Count == 0 || primaryKey.Count != table.KeyColumns.Count())
+            throw NotFound($"The key does not address a row of '{table.DbName}'.");
+        var located = await LocateRowAsync(model, table, new FileObjectAddress(column, primaryKey), userContext, cancellationToken);
+        if (!located.RowVisible || located.Metadata is null)
+            return null;
+        return ResolvedFileObject.Create(
+            table.GraphQlName, S3ObjectKeyMap.KeyFor(column, primaryKey),
+            located.Model, located.Table, located.Column, located.PrimaryKey, located.Metadata);
+    }
+
+    private async Task<LocatedObject> LocateRowAsync(
+        IDbModel model, IDbTable table, FileObjectAddress address,
+        IDictionary<string, object?> userContext, CancellationToken cancellationToken)
+    {
         // Only columns configured for file storage are addressable as objects;
         // otherwise the seam would turn every column into a download endpoint.
         if (!_storage.IsFileStorageColumn(table, address.Column, model))
@@ -461,8 +497,10 @@ public sealed class FileObjectSeam
         // The one post-authorization failure the wire DOES respond to differently is
         // residue (FileObjectResidueException), which leaks nothing because it only
         // arises on the caller's own already-authorized write.
-        var metadata = FileMetadata.FromJson(pointer)
-            ?? throw NotFound(
+        var metadata = FileMetadata.FromJson(pointer) is { FileKey: { Length: > 0 } key } parsed
+                && !string.IsNullOrWhiteSpace(key)
+            ? parsed
+            : throw NotFound(
                 $"File metadata for '{table.DbName}.{address.Column.ColumnName}' is not parseable; " +
                 "the stored file reference is corrupt.");
 

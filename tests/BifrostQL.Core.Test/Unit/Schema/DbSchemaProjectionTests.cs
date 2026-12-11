@@ -415,6 +415,52 @@ public sealed class DbSchemaProjectionTests
             .Should().Equal("read", "create", "update", "delete");
     }
 
+    /// <summary>
+    /// people.photo is a file column capped at 5 MiB by its own `file` settings, in the model's
+    /// 10 MiB bucket; people.cv takes the bucket's 2 MiB cap and its content types. A member who is
+    /// listed the columns gets the limits the upload enforces, though the raw `file` and
+    /// `storage` pairs stay admin-only.
+    /// </summary>
+    [Fact]
+    public void Every_caller_listed_a_file_column_gets_its_enforced_upload_limits()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            // A model-wide bucket says where file columns store; it makes no column a file column.
+            .WithModelMetadata(MetadataKeys.Storage.Config, "bucket:uploads;provider:local;maxSize:10485760")
+            .WithTable("people", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("id")
+                .WithColumn("name")
+                .WithColumn("photo")
+                .WithColumn("cv")
+                .WithMetadata(MetadataKeys.Policy.Actions, "read, update")
+                .WithColumnMetadata("photo", MetadataKeys.FileStorage.File, "type:image;maxSize:5242880;accept:image/*")
+                .WithColumnMetadata("cv", MetadataKeys.Storage.Config,
+                    "bucket:cvs;provider:local;maxSize:2097152;allowedMimeTypes:application/pdf,text/plain"))
+            .Build();
+
+        foreach (var ctx in new[] { Ctx("u1", MemberRoles), Ctx("root", new[] { "admin" }) })
+        {
+            var people = Table(Resolve(model, ctx), "people");
+
+            var photo = Column(people, "photo").GetProperty("file");
+            photo.GetProperty("maxSize").GetDouble().Should().Be(5242880, "the column's cap is below the bucket's");
+            photo.GetProperty("accept").EnumerateArray().Select(a => a.GetString()).Should().Equal("image/*");
+
+            var cv = Column(people, "cv").GetProperty("file");
+            cv.GetProperty("maxSize").GetDouble().Should().Be(2097152, "the column's own bucket caps it");
+            cv.GetProperty("accept").EnumerateArray().Select(a => a.GetString())
+                .Should().Equal("application/pdf", "text/plain");
+
+            Column(people, "name").GetProperty("file").ValueKind.Should().Be(JsonValueKind.Null, "not a file column");
+        }
+
+        var memberJson = Table(Resolve(model, Ctx("u1", MemberRoles)), "people").GetRawText();
+        memberJson.Should().NotContain("bucket:", "the raw storage pair is admin-only");
+        memberJson.Should().NotContain("type:image", "the raw file pair is admin-only");
+    }
+
     [Fact]
     public void The_schema_declares_the_caller_projected_fields_and_root_fields()
     {
@@ -422,6 +468,8 @@ public sealed class DbSchemaProjectionTests
         sdl.Should().Contain("allowedActions: [String!]!");
         sdl.Should().Contain("readable: Boolean!");
         sdl.Should().Contain("writable: Boolean!");
+        sdl.Should().Contain("file: dbFileColumnSchema");
+        sdl.Should().Contain("maxSize: Float!");
 
         var schema = BifrostQL.Core.Schema.SchemaGenerator.SchemaTextFromModel(Model());
         schema.Should().Contain("_grants: [String!]!");

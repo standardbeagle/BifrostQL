@@ -82,6 +82,12 @@ security model:
   name, a missing composite-key column, or a duplicated key parameter returns
   `404`.
 
+A [file column](/BifrostQL/guides/file-storage/) is served at the same address:
+the endpoint reads the row's file pointer through the same pipeline
+`_fileDownload` uses, then streams the object it names from the column's storage
+bucket, so a file kept in local storage has an address a browser can load. See
+[Serve files to the browser](/BifrostQL/guides/file-storage/#serve-files-to-the-browser).
+
 ### Range requests
 
 The endpoint advertises `Accept-Ranges: bytes` and answers single-range
@@ -181,6 +187,7 @@ app.UseBifrostBlobs(options =>
 | `RequireAuth` | `bool?` | `null` | Overrides whether callers must present a projected Bifrost user context. `null` inherits from the served GraphQL endpoint and fails closed when no endpoint options are registered. |
 | `Endpoint` | `string?` | `null` | Registered GraphQL endpoint path used to resolve the model and connection. `null` selects the single registered endpoint; required when multiple endpoints are registered. |
 | `MaxBlobBytes` | `int` | `33554432` (32 MiB) | Maximum decoded blob size in bytes. Values above this limit return `413 Payload Too Large`. |
+| `ServeFileColumns` | `bool` | `true` | Also serve file columns: the object the row's file pointer names, from its storage bucket. `false` serves binary columns only. |
 
 ### HTTP status codes
 
@@ -189,7 +196,7 @@ app.UseBifrostBlobs(options =>
 | `200 OK` | Full blob response (or headers only for `HEAD`). Also returned when a `Range` header is malformed or requests multiple ranges. |
 | `206 Partial Content` | Satisfiable single-range request; includes `Content-Range: bytes <start>-<end>/<total>`. |
 | `401 Unauthorized` | Caller lacks a projected identity when auth is required, or presented an unprojectable credential (even when `RequireAuth` is `false`). |
-| `404 Not Found` | Wrong URL path shape, unknown or read-denied table or column, non-binary column, table without a primary key, missing/duplicated/unparseable `k.<graphQlName>` parameter (including a DB column name that differs from the GraphQL name), absent row, `NULL` or masked value, invalid base64, or pipeline denial. |
+| `404 Not Found` | Wrong URL path shape, unknown or read-denied table or column, a column that is neither binary nor a file column, a file pointer that is `NULL`, corrupt, or names an object the bucket no longer holds, table without a primary key, missing/duplicated/unparseable `k.<graphQlName>` parameter (including a DB column name that differs from the GraphQL name), absent row, `NULL` or masked value, invalid base64, or pipeline denial. |
 | `405 Method Not Allowed` | HTTP method is not `GET` or `HEAD`; sets `Allow: GET, HEAD`. |
 | `413 Payload Too Large` | Stored or decoded blob exceeds `MaxBlobBytes`. |
 | `416 Range Not Satisfiable` | Syntactically valid `Range` header falls outside the blob's byte length; sets `Content-Range: bytes */<total>`. |

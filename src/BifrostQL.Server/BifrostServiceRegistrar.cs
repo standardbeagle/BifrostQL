@@ -663,10 +663,14 @@ namespace BifrostQL.Server
             // JwtSettings:SignOutPath / SignOutOfProvider: the OIDC login's sign-out route. Parsed
             // whenever the section is bound; UseBifrostQL maps it when the settings are registered.
             var signOut = jwtConfig is null ? null : BifrostQL.Server.Auth.OidcSignOutSettings.FromConfiguration(jwtConfig);
+            // JwtSettings:RetainRequestUrl: where the login gate returns a browser after sign-in.
+            // Parsed whenever the section is bound, like the sign-out settings.
+            var loginReturn = jwtConfig is null ? null : BifrostQL.Server.Auth.LoginReturnSettings.FromConfiguration(jwtConfig);
 
             if (isAuthEnabled && jwtConfig is not null)
             {
                 services.AddSingleton(signOut!);
+                services.AddSingleton(loginReturn!);
                 var scopes = new HashSet<string>() { "openid" };
                 foreach (var scope in (jwtConfig["Scopes"] ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {

@@ -301,6 +301,80 @@ describe('useBifrostTable search: searchVia', () => {
     );
   });
 
+  it('a refetch that fails after an answer leaves the list standing, with the notice', async () => {
+    let failing = false;
+    const server = createServer(() =>
+      failing
+        ? Promise.reject(new Error('down'))
+        : { rows: [{ client_id: 7 }] },
+    );
+    install(server);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const { result } = renderHook(
+      () =>
+        useBifrostTable({
+          table: 'clients',
+          columns: COLUMNS,
+          rowKey: 'client_no',
+          urlSync: false,
+          searchDebounceMs: 0,
+          searchFields: ['name'],
+          searchVia: VIA,
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={queryClient}>
+            <BifrostProvider
+              config={{ endpoint: 'http://localhost:5000/graphql' }}
+            >
+              {children}
+            </BifrostProvider>
+          </QueryClientProvider>
+        ),
+      },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await search(result, 'ann');
+    await waitFor(() =>
+      expect(server.lastParentFilter()).toEqual({
+        or: [{ name: { _contains: 'ann' } }, { client_no: { _in: [7] } }],
+      }),
+    );
+    expect(result.current.search.viaError).toBeNull();
+
+    // The window regains focus, or the screen refetches after its own write:
+    // the child read runs again and fails, while the cache keeps the answer.
+    failing = true;
+    const childReadsBefore = server.childReads().length;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    await waitFor(() => expect(result.current.search.viaError).not.toBeNull());
+    expect(server.childReads().length).toBeGreaterThan(childReadsBefore);
+    expect(result.current.search.viaError?.message).toContain('down');
+    await waitFor(() =>
+      expect(server.lastParentFilter()).toEqual({
+        name: { _contains: 'ann' },
+      }),
+    );
+    expect(result.current.error).toBeNull();
+
+    // The next good answer is taken again.
+    failing = false;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+    await waitFor(() => expect(result.current.search.viaError).toBeNull());
+    await waitFor(() =>
+      expect(server.lastParentFilter()).toEqual({
+        or: [{ name: { _contains: 'ann' } }, { client_no: { _in: [7] } }],
+      }),
+    );
+  });
+
   it('filters on the table rowKey, not on a column named id', async () => {
     const server = createServer(() => ({ rows: [{ client_id: 9 }] }));
     const { result } = renderClients(server, { searchFields: [] });

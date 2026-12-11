@@ -12,7 +12,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import type { ColumnFilterValue } from '@/hooks/useDataTable';
-import { DATE_OPERATOR_LABELS } from '@/lib/filter-operators';
+import { DATE_OPERATOR_LABELS, isNullCheckOperator, nullCheckFilter, pickerOperatorOf, pickerOperators } from '@/lib/filter-operators';
 
 // One home with the filter chips' operator words (lib/filter-operators).
 const operatorLabels = DATE_OPERATOR_LABELS;
@@ -23,11 +23,11 @@ interface DateFilterProps<TData extends RowData, TValue> {
 
 export function DateFilter<TData extends RowData, TValue>({ column }: DateFilterProps<TData, TValue>) {
     const operators = (column.columnDef.meta as { filterOperators?: string[] })?.filterOperators ?? [];
-    const dateOperators = operators.filter((op) => op in operatorLabels);
+    const dateOperators = pickerOperators(operators, operatorLabels);
 
     const currentFilter = column.getFilterValue() as ColumnFilterValue | undefined;
 
-    const initialOperator = currentFilter?.operator ?? '_eq';
+    const initialOperator = pickerOperatorOf(currentFilter, '_eq');
     const [operator, setOperator] = useState(initialOperator);
 
     const [inputValue, setInputValue] = useState(() => {
@@ -44,8 +44,8 @@ export function DateFilter<TData extends RowData, TValue>({ column }: DateFilter
     });
 
     const applyFilter = (op: string, val: string) => {
-        if (op === '_null') {
-            column.setFilterValue({ operator: '_null', value: true } as ColumnFilterValue);
+        if (isNullCheckOperator(op)) {
+            column.setFilterValue(nullCheckFilter(op) as ColumnFilterValue);
             return;
         }
         if (!val) {
@@ -65,11 +65,11 @@ export function DateFilter<TData extends RowData, TValue>({ column }: DateFilter
 
     const handleOperatorChange = (newOp: string) => {
         setOperator(newOp);
-        if (newOp === '_null') {
+        if (isNullCheckOperator(newOp)) {
             setInputValue('');
             setFromValue('');
             setToValue('');
-            column.setFilterValue({ operator: '_null', value: true } as ColumnFilterValue);
+            column.setFilterValue(nullCheckFilter(newOp) as ColumnFilterValue);
         } else if (newOp === '_between') {
             setInputValue('');
             if (fromValue && toValue) {
@@ -114,7 +114,7 @@ export function DateFilter<TData extends RowData, TValue>({ column }: DateFilter
     if (dateOperators.length === 0) return null;
 
     const isBetween = operator === '_between';
-    const isNull = operator === '_null';
+    const isNull = isNullCheckOperator(operator);
 
     return (
         <div className="flex flex-col gap-2 p-2 min-w-[220px]">

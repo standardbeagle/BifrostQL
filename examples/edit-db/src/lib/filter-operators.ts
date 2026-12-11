@@ -17,6 +17,7 @@ export const TEXT_OPERATOR_LABELS: Readonly<Record<string, string>> = {
     _eq: 'Equals',
     _neq: 'Not equals',
     _null: 'Is null',
+    _not_null: 'Is not null',
 };
 
 export const NUMBER_OPERATOR_LABELS: Readonly<Record<string, string>> = {
@@ -28,6 +29,7 @@ export const NUMBER_OPERATOR_LABELS: Readonly<Record<string, string>> = {
     _lte: 'Less or equal',
     _between: 'Between',
     _null: 'Is null',
+    _not_null: 'Is not null',
 };
 
 export const DATE_OPERATOR_LABELS: Readonly<Record<string, string>> = {
@@ -39,7 +41,39 @@ export const DATE_OPERATOR_LABELS: Readonly<Record<string, string>> = {
     _lte: 'On or before',
     _between: 'Between',
     _null: 'Is null',
+    _not_null: 'Is not null',
 };
+
+/**
+ * The editors' "Is not null": a picker entry only. It is stored and sent as
+ * `_null: false`, which the query builder, the URL and the chips ("is not
+ * null") already carry; the editors offered only "Is null".
+ */
+export const NOT_NULL_OPERATOR = '_not_null';
+
+/** Whether a picker operator is a NULL test ("Is null" or "Is not null"): it takes no value. */
+export function isNullCheckOperator(operator: string): boolean {
+    return operator === '_null' || operator === NOT_NULL_OPERATOR;
+}
+
+/** The filter a NULL-test picker operator sets. */
+export function nullCheckFilter(operator: string): { operator: '_null'; value: boolean } {
+    return { operator: '_null', value: operator !== NOT_NULL_OPERATOR };
+}
+
+/** The picker operator a stored filter shows as: `_null: false` is "Is not null". */
+export function pickerOperatorOf(filter: { operator: string; value?: unknown } | undefined, fallback: string): string {
+    if (!filter) return fallback;
+    if (filter.operator === '_null') return filter.value === false ? NOT_NULL_OPERATOR : '_null';
+    return filter.operator;
+}
+
+/** The picker's operators: the column's, those `labels` names, with "Is not null" after "Is null". */
+export function pickerOperators(operators: readonly string[], labels: Readonly<Record<string, string>>): string[] {
+    return operators
+        .filter((op) => op in labels && op !== NOT_NULL_OPERATOR)
+        .flatMap((op) => (op === '_null' && NOT_NULL_OPERATOR in labels ? [op, NOT_NULL_OPERATOR] : [op]));
+}
 
 /**
  * The operator as words for a chip ("contains", "on or after", "is"), from the

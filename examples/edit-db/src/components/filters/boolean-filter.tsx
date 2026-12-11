@@ -11,18 +11,19 @@ import {
 } from '@/components/ui/select';
 import type { ColumnFilterValue } from '@/hooks/useDataTable';
 
-type FilterOption = 'all' | 'true' | 'false' | '_null';
+type FilterOption = 'all' | 'true' | 'false' | '_null' | '_not_null';
 
 const optionLabels: Record<FilterOption, string> = {
     all: 'All',
     true: 'True',
     false: 'False',
     _null: 'Is null',
+    _not_null: 'Is not null',
 };
 
 function getCurrentOption(filter: ColumnFilterValue | undefined): FilterOption {
     if (!filter) return 'all';
-    if (filter.operator === '_null') return '_null';
+    if (filter.operator === '_null') return filter.value === false ? '_not_null' : '_null';
     if (filter.operator === '_eq' && filter.value === true) return 'true';
     if (filter.operator === '_eq' && filter.value === false) return 'false';
     return 'all';
@@ -40,7 +41,7 @@ export function BooleanFilter<TData extends RowData, TValue>({ column }: Boolean
     const selected = getCurrentOption(currentFilter);
 
     const options: FilterOption[] = hasNull
-        ? ['all', 'true', 'false', '_null']
+        ? ['all', 'true', 'false', '_null', '_not_null']
         : ['all', 'true', 'false'];
 
     const handleChange = (value: FilterOption) => {
@@ -53,6 +54,9 @@ export function BooleanFilter<TData extends RowData, TValue>({ column }: Boolean
                 break;
             case '_null':
                 column.setFilterValue({ operator: '_null', value: true } as ColumnFilterValue);
+                break;
+            case '_not_null':
+                column.setFilterValue({ operator: '_null', value: false } as ColumnFilterValue);
                 break;
             default:
                 column.setFilterValue(undefined);

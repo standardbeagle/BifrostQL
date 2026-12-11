@@ -12,7 +12,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import type { ColumnFilterValue } from '@/hooks/useDataTable';
-import { NUMBER_OPERATOR_LABELS } from '@/lib/filter-operators';
+import { NUMBER_OPERATOR_LABELS, isNullCheckOperator, nullCheckFilter, pickerOperatorOf, pickerOperators } from '@/lib/filter-operators';
 import { useDebouncedCommit } from '../../hooks/useDebouncedCommit';
 import { isExactScalar, isIntegerScalar, parseScalarNumber } from '@/lib/scalar-types';
 
@@ -42,14 +42,14 @@ export function parseNumeric(raw: string, paramType: string): number | string | 
 
 export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFilterProps<TData, TValue>) {
     const operators = (column.columnDef.meta as { filterOperators?: string[] })?.filterOperators ?? [];
-    const numericOperators = operators.filter((op) => op in operatorLabels);
+    const numericOperators = pickerOperators(operators, operatorLabels);
     const paramType = paramTypeOf(column);
     const isInt = isIntegerScalar(paramType);
     const isExact = isExactScalar(paramType);
 
     const currentFilter = column.getFilterValue() as ColumnFilterValue | undefined;
 
-    const initialOperator = currentFilter?.operator ?? '_eq';
+    const initialOperator = pickerOperatorOf(currentFilter, '_eq');
     const [operator, setOperator] = useState(initialOperator);
 
     const [inputValue, setInputValue] = useState(() => {
@@ -70,9 +70,9 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
     const { schedule, cancel } = useDebouncedCommit(DEBOUNCE_MS);
 
     const applyFilter = (op: string, val: string) => {
-        if (op === '_null') {
+        if (isNullCheckOperator(op)) {
             cancel();
-            column.setFilterValue({ operator: '_null', value: true } as ColumnFilterValue);
+            column.setFilterValue(nullCheckFilter(op) as ColumnFilterValue);
             return;
         }
 
@@ -101,11 +101,11 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
 
     const handleOperatorChange = (newOp: string) => {
         setOperator(newOp);
-        if (newOp === '_null') {
+        if (isNullCheckOperator(newOp)) {
             setInputValue('');
             setMinValue('');
             setMaxValue('');
-            applyFilter('_null', '');
+            applyFilter(newOp, '');
         } else if (newOp === '_between') {
             setInputValue('');
             if (minValue && maxValue) {
@@ -153,7 +153,7 @@ export function NumberFilter<TData extends RowData, TValue>({ column }: NumberFi
     if (numericOperators.length === 0) return null;
 
     const isBetween = operator === '_between';
-    const isNull = operator === '_null';
+    const isNull = isNullCheckOperator(operator);
     // An exact column keeps a TEXT input: `type="number"` lets the browser
     // normalize the value through a double, which is the very rounding the
     // decimal-string path exists to avoid.

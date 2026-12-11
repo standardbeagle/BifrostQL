@@ -59,6 +59,25 @@ public sealed class SqlServerStringScalarReadTests : FullIntegrationTestBase, IA
         rows.Select(r => r.GetProperty("name").GetString()).Should().Equal("min", "leap", "none");
     }
 
+    [SkippableFact]
+    public async Task DateAndUniqueIdentifierGroupKeys_AnswerTheTextARowReadGives()
+    {
+        Skip.If(_db is null, "BIFROST_TEST_SQLSERVER not set");
+
+        // A group row answered a uniqueidentifier key as null with "Error trying to resolve field
+        // 'tag'." while its sums were answered: the key reached the String scalar as a Guid.
+        var result = await ExecuteQueryAsync(
+            "{ exhibitsAggregate(groupBy: [tag, opened], orderBy: [{ measure: sum, column: id, direction: asc }]) { tag opened _sum { id } } }");
+        var json = JsonDocument.Parse(new GraphQLSerializer().Serialize(result)).RootElement;
+
+        json.TryGetProperty("errors", out var errors).Should().BeFalse(errors.ToString());
+        json.GetProperty("data").GetRawText().Should().Be(
+            "{\"exhibitsAggregate\":[" +
+            "{\"tag\":\"00000000-0000-0000-0000-000000000000\",\"opened\":\"0001-01-01\",\"_sum\":{\"id\":1}}," +
+            "{\"tag\":\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\",\"opened\":\"2024-02-29\",\"_sum\":{\"id\":2}}," +
+            "{\"tag\":null,\"opened\":null,\"_sum\":{\"id\":3}}]}");
+    }
+
     private static async Task ExecAsync(System.Data.Common.DbConnection conn, string sql)
     {
         await using var cmd = conn.CreateCommand();

@@ -23,21 +23,23 @@ export async function open(d) {
   t.rows = async (engine, sql) => (await stage.act(engine === 'postgres' ? 'sql-rows-pg' : 'sql-rows', {sql})).rows;
 
   // Hold a still over the frame while `change` runs (a navigation, a layout
-  // switch). {build} sets the BEFORE/AFTER pill under the still, so the new
-  // picture never shows under the old pill.
+  // switch). {build}: the pill is the engine's overlay, above the still, so it
+  // comes off before the still is taken and the new one goes on only once the
+  // new picture shows. No frame carries the other build's pill.
   t.cut = async (change, {build} = {}) => {
+    if (build) { await d.unpill(); await d.sleep(120); }
     await d.page.evaluate((s) => window.__stage.cover(s), await d.snapshot());
     await d.unfocus({ms: 0});
     await d.clearLabels();
     await d.unbadge();
     try {
       await change();
-      if (build) await t.build(build);
     } finally {
       await d.sleep(150);
       await d.page.evaluate(() => window.__stage.uncover());
       await d.sleep(260);
     }
+    if (build) await t.build(build);
   };
 
   // Point the side iframe at a UI page and wait for `ready` (a selector in it).
@@ -64,6 +66,8 @@ export async function open(d) {
 
   // Which build is on screen.
   t.build = async (which) => {
+    await d.unpill(); // a new pill, not a recoloured one: no frame shows BEFORE in AFTER's colour
+    await d.sleep(80);
     if (which === 'before') await d.pill(`BEFORE · ${st.builds.before}`, {tone: 'bad'});
     else await d.pill('AFTER · fixed', {tone: 'good'});
   };
@@ -102,11 +106,13 @@ export async function open(d) {
   // commits are every commit in the before..after log that names the
   // findings (db/findings.json), the same list the board shows.
   t.finding = (id, title) => d.badge(id, title, {tone: 'bad', mode: 'stamp', at: 'top', holdMs: 2600, sfx: false});
-  t.cause = async (ids, text) => {
+  // The cause itself is the big line; detail and commits below it. At the top,
+  // so it never covers the proved value (framed mid-screen, or low in the console).
+  t.cause = async (ids, cause, detail) => {
     const commits = [...new Set([].concat(...[].concat(ids).map((id) => st.findings.byId[id].fix)))];
     must(commits.length > 0, `a fix commit for ${ids}`);
-    await d.badge('Root cause', `${text} · fixed in ${commits.join(' · ')}`, {tone: 'good', mode: 'stamp', at: 'bottom', holdMs: 4000, sfx: false});
-    await d.sleep(1800);
+    await d.badge(cause, `${detail} · fixed in ${commits.join(' · ')}`, {tone: 'good', mode: 'stamp', at: 'top', holdMs: 5200, sfx: false});
+    await d.sleep(900);
   };
 
   // An off-camera control press (pane switches under the cover). Playwright's
@@ -135,7 +141,7 @@ export async function open(d) {
   t.retype = async (field, text) => {
     await d.click(field, {after: 100});
     await d.page.keyboard.press('ControlOrMeta+A');
-    await d.page.keyboard.type(text, {delay: 70});
+    await d.page.keyboard.type(text, {delay: 30});
   };
   return t;
 }

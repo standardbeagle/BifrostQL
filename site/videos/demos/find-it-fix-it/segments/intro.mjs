@@ -12,8 +12,7 @@ export default async function run(d) {
   await S().waitForSelector('td[data-col-id]', {timeout: 30000});
   await d.stage();
   const i1 = d.say('i1', {wait: false});
-  await d.frame([S().locator('thead'), S().locator('tbody tr').nth(5)], {pad: 30, ms: 2600, max: 1.3});
-  await d.sleep(1600);
+  await d.frame([S().locator('thead'), S().locator('tbody tr').nth(5)], {pad: 30, ms: 2200, max: 1.3});
   await d.unfocus({ms: 900});
   await i1;
   await t.board([], {cover: true});
@@ -25,6 +24,10 @@ export default async function run(d) {
   await d.unfocus({ms: 700});
   await d.cf().evaluate((x) => window.board.pick(x), SHOWN);
   must(await d.cf().locator('.card.on').count() === SHOWN.length, `${SHOWN.length} findings lifted`);
+  // Close enough to read two of them.
+  const card = (id) => d.cf().locator(`.card[data-id="${id}"]`);
+  await d.frame([card('H-34'), card('H-36')], {pad: 40, ms: 800, max: 2});
   await i2;
+  await d.unfocus({ms: 500});
   d.mark('end');
 }

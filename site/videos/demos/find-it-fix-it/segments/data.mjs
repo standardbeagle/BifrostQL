@@ -22,25 +22,28 @@ export default async function run(d) {
   // --- H-34 before -------------------------------------------------------------------
   const meta5 = () => S().locator('tbody tr').nth(4).locator('td[data-col-id="meta"]');
   const metaHead = () => S().locator('thead th', {hasText: 'Meta'});
+  const h34a = d.say('h34a', {wait: false});
   await t.show(t.url('before', 'postgres', '/note'), 'td[data-col-id="meta"]', {build: 'before'});
   await meta5().scrollIntoViewIfNeeded();
   must((await meta5().innerText()).trim() === 'NULL', `before: note 5's jsonb null shows as NULL (${await meta5().innerText()})`);
-  const h34a = d.say('h34a', {wait: false});
   await t.finding('H-34 · P1', 'An edit to one column wipes a JSON null in another');
   await d.frame([meta5(), metaHead()], {pad: 70, ms: 700, max: 1.5});
   await d.label(meta5(), 'a JSON null, shown as NULL', {tone: 'bad'});
-  await d.sleep(1400);
+  await h34a;
   await d.unfocus({ms: 300});
   await d.clearLabels();
+  const h34a2 = d.say('h34a2', {wait: false});
   await editTag(t, 'reviewed');
-  await h34a;
+  await h34a2;
   const p1 = await t.proof('postgres', 'SELECT tag, meta IS NULL AS sql_null\n  FROM note WHERE note_id = 5',
     {column: 'sql_null', label: 'meta IS NULL', bad: true});
   must(p1.rows?.[0]?.sql_null === 't' && p1.rows[0].tag === 'reviewed', `before: psql reads meta as SQL NULL (${JSON.stringify(p1.rows)})`);
-  // The cold open is cut from here: the whole query, its row and the readout.
-  await d.frame([d.cf().locator('#req'), d.cf().getByTestId('hero')], {pad: 30, ms: 700, max: 1.6});
+  const h34b = d.say('h34b', {wait: false});
+  // The cold open is cut from here: the whole console, wide enough that its
+  // push never crops the query's left edge.
+  await d.frame([d.cf().locator('#req'), d.cf().getByTestId('hero')], {pad: 130, ms: 700, max: 1.3});
   d.mark('h34-proof');
-  await d.say('h34b');
+  await h34b;
   await d.unfocus({ms: 300});
 
   // --- H-34 after --------------------------------------------------------------------
@@ -51,17 +54,18 @@ export default async function run(d) {
   const h34c = d.say('h34c', {wait: false});
   await d.frame([meta5(), metaHead()], {pad: 70, ms: 700, max: 1.5});
   await d.label(meta5(), 'JSON null', {tone: 'good'});
-  await d.sleep(1200);
+  await h34c;
   await d.unfocus({ms: 300});
   await d.clearLabels();
+  const h34c2 = d.say('h34c2', {wait: false});
   await editTag(t, 'reviewed');
-  await h34c;
+  await h34c2;
   const p2 = await t.proof('postgres', 'SELECT tag, meta IS NULL AS sql_null, meta::text AS meta\n  FROM note WHERE note_id = 5', {column: 'meta', label: 'meta'});
   must(p2.rows?.[0]?.sql_null === 'f' && p2.rows[0].meta === 'null' && p2.rows[0].tag === 'reviewed', `after: psql reads the JSON null (${JSON.stringify(p2.rows)})`);
-  await d.frame([d.cf().locator('#req'), d.cf().getByTestId('hero')], {pad: 30, ms: 600, max: 1.6});
   const h34d = d.say('h34d', {wait: false});
-  await d.sleep(900);
-  await t.cause('H-34', 'the form sent every field, and read a JSON null back as SQL NULL');
+  await d.frame([d.cf().locator('#req'), d.cf().getByTestId('hero')], {pad: 30, ms: 600, max: 1.6});
+  await d.sleep(600);
+  await t.cause('H-34', 'Cause: the form sent every field', 'and read a JSON null back as SQL NULL');
   await h34d;
   await d.unfocus({ms: 300});
   await resetNote();
@@ -85,14 +89,15 @@ export default async function run(d) {
   const h36b = d.say('h36b', {wait: false});
   await d.click(dlg().getByRole('button', {name: 'Edit'}), {after: 200});
   await d.click(dlg().getByRole('textbox', {name: 'Edit content'}), {after: 100});
-  await d.page.keyboard.type('hello world', {delay: 70});
+  await d.page.keyboard.type('hello world', {delay: 45});
   await d.click(dlg().getByRole('button', {name: 'Save'}), {after: 600});
   await h36b;
   const p3 = await t.proof('sqlserver', "SELECT CONVERT(varchar(60), Content, 1) AS Content,\n       DATALENGTH(Content) AS bytes\n  FROM dbo.Attachment WHERE FileName = N'empty.bin'",
     {column: 'bytes', label: 'DATALENGTH(Content)', bad: true}, {frac: 0.5});
   must(p3.rows?.[0]?.bytes === '22' && /^0x680065006C006C006F00/.test(p3.rows[0].Content), `before: 22 bytes of UTF-16 (${JSON.stringify(p3.rows)})`);
+  const h36c = d.say('h36c', {wait: false});
   await d.frame([d.cf().locator('#res'), d.cf().getByTestId('hero')], {pad: 30, ms: 600, max: 1.4});
-  await d.say('h36c');
+  await h36c;
   await d.unfocus({ms: 300});
 
   // --- H-36 after --------------------------------------------------------------------
@@ -105,7 +110,7 @@ export default async function run(d) {
   await d.frame([dlg().getByRole('heading'), dlg().getByText('Empty (0 bytes)')], {pad: 50, ms: 600, max: 1.5});
   await d.label(dlg().getByText('Empty (0 bytes)'), 'binary, no text editor', {tone: 'good'});
   await d.sleep(800);
-  await t.cause('H-36', 'an empty value was taken for text before the binary type was checked');
+  await t.cause('H-36', 'Cause: empty was taken for text', 'before the column\'s binary type was checked');
   await h36d;
   await d.unfocus({ms: 300});
   await d.clearLabels();
@@ -138,8 +143,20 @@ export default async function run(d) {
   await d.unbadge();
   const shotBefore = await d.snapshot();
   await h42a;
+  const h42a2 = d.say('h42a2', {wait: false});
+  await terracotta().scrollIntoViewIfNeeded();
+  await d.sleep(300);
+  await d.frame([terracotta()], {pad: 60, ms: 600, max: 1.6});
+  await d.label(terracotta(), 'Terracotta pot 30 cm · 4', {tone: 'bad'});
+  await h42a2;
+  await d.clearLabels();
+  await d.unfocus({ms: 0});
   const h42b = d.say('h42b', {wait: false});
-  await t.cut(() => chart('after'), {build: 'after'});
+  await t.cut(async () => {
+    await chart('after');
+    await S().locator('[data-pane="charts"]').evaluate((e) => e.scrollTo?.(0, 0));
+    await S().getByLabel('Chart table').scrollIntoViewIfNeeded();
+  }, {build: 'after'});
   const tAfter = await rowText();
   must(/4\.857/.test(tAfter), `after: Terracotta averages 4.857 (${tAfter})`);
   await d.wipe(shotBefore, {labels: ['BEFORE · whole numbers', 'AFTER · fractions'], ms: 2000});
@@ -149,13 +166,13 @@ export default async function run(d) {
   await terracotta().scrollIntoViewIfNeeded();
   await d.sleep(300);
   await d.frame([terracotta()], {pad: 60, ms: 600, max: 1.6});
-  await d.label(terracotta(), 'Terracotta pot 30 cm · 4.857 (was 4)', {tone: 'good'});
+  await d.label(terracotta(), 'Terracotta pot 30 cm · 4.857', {tone: 'good'});
   const h42c = d.say('h42c', {wait: false});
   await d.sleep(1200);
   const p4 = await t.proof('sqlserver', 'SELECT CAST(AVG(Qty * 1.0) AS DECIMAL(10,3)) AS avg_qty\n  FROM dbo.OrderLine WHERE ProductId = 2', {column: 'avg_qty', label: 'AVG(Qty)'});
   must(p4.rows?.[0]?.avg_qty === '4.857', `sqlcmd: Terracotta's true average is 4.857 (${JSON.stringify(p4.rows)})`);
   await d.frame([d.cf().locator('#req'), d.cf().getByTestId('hero')], {pad: 30, ms: 600, max: 1.5});
-  await t.cause('H-42', 'SQL Server returns an int for AVG of an int; the dialect now widens it to decimal');
+  await t.cause('H-42', 'Cause: AVG of an int is an int', 'on SQL Server; the dialect now widens it to decimal');
   await h42c;
   await d.unfocus({ms: 300});
 
@@ -178,8 +195,9 @@ export default async function run(d) {
   await d.frame([err(), S().getByLabel('Measure column')], {pad: 40, ms: 600, max: 1.5});
   await d.label(err(), 'raw GraphQL error', {tone: 'bad'});
   await h43a;
-  await d.sleep(400);
+  const h43a2 = d.say('h43a2', {wait: false}); // over the still while the fixed build's chart loads
   await t.cut(() => chart('after').then(sumOf), {build: 'after'});
+  await h43a2;
   const col = S().getByLabel('Measure column');
   const opts = (await col.locator('option').allInnerTexts()).filter((o) => !/^Choose/.test(o));
   must(opts.join('|') === 'Order ID|Customer ID|Total', `after: Sum offers numbers only (${opts.join('|')})`);
@@ -187,7 +205,7 @@ export default async function run(d) {
   await d.frame([col, S().getByLabel('Measure operation')], {pad: 50, ms: 600, max: 1.5});
   await d.label(col, `Sum of: ${opts.join(' · ')}`, {tone: 'good'});
   await d.sleep(600);
-  await t.cause('H-43', 'the measure picker offered every column to Sum');
+  await t.cause('H-43', 'Cause: Sum offered every column', 'the measure picker never checked the column type');
   await h43b;
   await d.unfocus({ms: 300});
   await d.clearLabels();

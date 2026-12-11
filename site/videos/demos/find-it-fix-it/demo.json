@@ -34,7 +34,7 @@
       "from": "data",
       "at": "mark:h34-proof+0.2",
       "dur": 3.6,
-      "push": 1.12,
+      "push": 1.08,
       "text": "Edit one field. Lose another."
     },
     {
@@ -84,7 +84,7 @@
       "dur": 5,
       "kicker": "BifrostQL · open source · .NET",
       "title": "Find it. Fix it. Prove it.",
-      "sub": "Fifty-five findings from a bug hunt on the BifrostQL desktop app. Every fix commit carries a test.",
+      "sub": "Fifty-five findings from a bug hunt on the BifrostQL desktop app, each fixed, with tests in its fix commits.",
       "cta": {
         "cmd": "bifrostui \"Server=…;Database=…\"",
         "url": "github.com/standardbeagle/bifrostql",
@@ -109,7 +109,7 @@
       },
       {
         "id": "i1",
-        "text": "An automated bug hunt drove the BifrostQL desktop app through a real browser, against real SQL Server and PostgreSQL databases."
+        "text": "An automated bug hunt drove the BifrostQL desktop app against real SQL Server and PostgreSQL databases."
       },
       {
         "id": "i2",
@@ -121,7 +121,11 @@
       },
       {
         "id": "h34a",
-        "text": "In PostgreSQL, note five's meta column holds a JSON null, and the old grid shows it as NULL. Change only the tag, and save."
+        "text": "In PostgreSQL, note five's meta column holds a JSON null, and the old grid shows it as NULL."
+      },
+      {
+        "id": "h34a2",
+        "text": "Change only the tag, to reviewed, and save."
       },
       {
         "id": "h34b",
@@ -129,11 +133,15 @@
       },
       {
         "id": "h34c",
-        "text": "On the fixed build, the grid shows the JSON null. Same edit: change only the tag, and save."
+        "text": "On the fixed build, the grid shows the JSON null."
+      },
+      {
+        "id": "h34c2",
+        "text": "Same edit: only the tag, and save."
       },
       {
         "id": "h34d",
-        "text": "This time, meta is still a JSON null."
+        "text": "This time, psql still reads meta as a JSON null."
       },
       {
         "id": "h36a",
@@ -156,16 +164,24 @@
         "text": "Charts: average quantity per product, on SQL Server. Every bar is a whole number."
       },
       {
+        "id": "h42a2",
+        "text": "In the data table, Terracotta pots average four."
+      },
+      {
         "id": "h42b",
         "text": "The fixed build keeps the fraction."
       },
       {
         "id": "h42c",
-        "text": "Terracotta pots average four point eight five seven, as sqlcmd confirms. The old build said four."
+        "text": "Terracotta pots average four point eight five seven, as sqlcmd confirms."
       },
       {
         "id": "h43a",
         "text": "And Sum of a text column ended in a raw GraphQL error."
+      },
+      {
+        "id": "h43a2",
+        "text": "The same chart, on the fixed build."
       },
       {
         "id": "h43b",
@@ -185,7 +201,7 @@
       },
       {
         "id": "h27a",
-        "text": "Adding a sales order in PostgreSQL. The old form has no Order ID field, mislabels Customer ID, and takes the status enum as free text."
+        "text": "Adding a sales order in PostgreSQL. The old form has no Order ID field, and takes the status enum as free text."
       },
       {
         "id": "h27b",
@@ -193,7 +209,11 @@
       },
       {
         "id": "h27c",
-        "text": "The fixed form asks for the Order ID, labels Customer ID correctly, and lists the enum's three statuses."
+        "text": "The fixed form asks for the Order ID, and spells Customer ID the same way."
+      },
+      {
+        "id": "h27c2",
+        "text": "And Status lists the enum's three values."
       },
       {
         "id": "h27d",
@@ -202,6 +222,10 @@
       {
         "id": "h29a",
         "text": "And real dates, year one and nineteen seventy, showed as unset."
+      },
+      {
+        "id": "h29a2",
+        "text": "sqlcmd shows what is stored."
       },
       {
         "id": "h29b",
@@ -213,15 +237,23 @@
       },
       {
         "id": "h01a",
-        "text": "The index advisor's covering set offered two indexes for one query, each claiming the same savings."
+        "text": "The index advisor counted one statement twice, and offered two indexes, each claiming the same savings."
       },
       {
         "id": "h01b",
-        "text": "Fixed: one index, with the savings counted once."
+        "text": "Fixed: one index, with the savings counted once. A needless index slows every write."
+      },
+      {
+        "id": "h02a0",
+        "text": "Now a live lock: one session holds a row, and sqlcmd shows a second waiting on it."
+      },
+      {
+        "id": "h02a1",
+        "text": "The old build's Monitor pane takes a few samples."
       },
       {
         "id": "h02a",
-        "text": "Now a live lock. The blocking chain shows a session waiting on it, but the Waits tile never lists that wait."
+        "text": "The blocking chain shows a session waiting on that lock, but the Waits tile says nothing is waiting."
       },
       {
         "id": "h02b",
@@ -229,7 +261,7 @@
       },
       {
         "id": "h02c",
-        "text": "And a new End session button ends the head blocker, after a confirm step."
+        "text": "And a new End session button, what the hunt found missing, ends the head blocker after a confirm step."
       },
       {
         "id": "h53a",
@@ -249,7 +281,7 @@
       },
       {
         "id": "o1",
-        "text": "Fifty-five found. Fifty-five fixed, and every fix commit carries a test."
+        "text": "Fifty-five found. Fifty-five fixed, each with tests in its fix commits."
       },
       {
         "id": "n9",

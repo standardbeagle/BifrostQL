@@ -65,13 +65,38 @@ export default async function run(d) {
   await d.unfocus({ms: 0});
   await d.wipe(shot01, {labels: [`BEFORE · 2 indexes · ${fmt(each[0])} × 2`, `AFTER · 1 index · ${fmt(once)}`], ms: 1800});
   await d.uncompare();
-  await t.cause('H-01', "a statement's own access pattern and SQL Server's missing-index entry for it were both counted");
+  await t.cause('H-01', 'Cause: one statement counted twice', 'its own access pattern, and SQL Server\'s missing-index entry for it');
   await h01b;
 
   // --- H-02: Waits during a live block, and End session (H-23) -----------------------------
+  const h02a0 = d.say('h02a0', {wait: false}); // runs while the block is set up
   await t.act('block', {holdSec: 150});
+  // sqlcmd shows the lock wait itself, so the viewer knows what Waits should list.
+  let lock = [];
+  for (let i = 0; i < 50 && !lock.length; i++) {
+    lock = await t.rows('sqlserver', "SELECT session_id, blocking_session_id, wait_type FROM sys.dm_exec_requests WHERE blocking_session_id <> 0 AND database_id = DB_ID('BugHunt')");
+    if (!lock.length) await d.sleep(200);
+  }
+  must(lock.length === 1 && /^LCK_M/.test(lock[0].wait_type), `the block is live (${JSON.stringify(lock)})`);
+  await d.unpill(); // the console reads the server, not a build
+  const pl = await t.proof('sqlserver', "SELECT session_id, blocking_session_id, wait_type\n  FROM sys.dm_exec_requests\n WHERE blocking_session_id <> 0\n   AND database_id = DB_ID('BugHunt')", {column: 'wait_type', label: 'waiting now'}, {frac: 0.5});
+  must(/^LCK_M/.test(pl.rows?.[0]?.wait_type || ''), `sqlcmd: a session waits on a lock (${JSON.stringify(pl.rows)})`);
+  await d.frame([d.cf().locator('#req'), d.cf().getByTestId('hero')], {pad: 30, ms: 600, max: 1.4});
   const waitsTile = () => S().getByRole('heading', {name: 'Waits', exact: true}).locator('xpath=..');
-  const headBlocker = () => S().getByText(/^Head blocker session \d+/);
+  // The Monitor lists every blocking chain on the server, and the SQL Server
+  // container is shared with other checkouts' tests: this take's chain is the
+  // one whose waiter is in BugHunt. Any other chain is logged with its owner;
+  // one inside BugHunt that is not this take's sqlcmd pair fails the take.
+  const report = async (when) => {
+    const {chains} = await t.act('lock-report');
+    console.log(`[h02] lock-report ${when}: ${JSON.stringify(chains)}`);
+    return chains;
+  };
+  const chains = await report('after block');
+  const ours = chains.filter((c) => c.waiter_db === t.st.dbs.sqlserver);
+  must(ours.length === 1 && /^SQLCMD/i.test(ours[0].head_program || ''), `one BugHunt chain, headed by this take's sqlcmd (${JSON.stringify(ours)})`);
+  const ourHead = ours[0].head;
+  const headBlocker = () => S().getByText(new RegExp(`^Head blocker session ${ourHead}\\b`));
   const monitor = async (build) => {
     await d.page.evaluate(() => window.__stage.solo());
     await t.load(t.url(build, 'sqlserver', '/'), 'nav a');
@@ -81,25 +106,38 @@ export default async function run(d) {
     await S().getByRole('heading', {name: 'Waits', exact: true}).scrollIntoViewIfNeeded();
     await d.stage();
   };
-  // The Monitor samples every few seconds: the line runs while Waits fills in, on camera.
-  await t.cut(() => monitor('before'), {build: 'before'});
+  // The old Waits tile needs a few samples to settle: they run under the
+  // still, while the lead-in line plays.
+  let h02a1;
+  await t.cut(async () => {
+    await monitor('before');
+    await h02a0;
+    h02a1 = d.say('h02a1', {wait: false});
+    await S().getByText('Nothing is waiting.').waitFor({timeout: 20000});
+    // Hold that sample: the tile's next refresh can list an unrelated wait
+    // (WRITELOG), and the label below must keep describing what is on screen.
+    await t.press(S().getByRole('button', {name: 'Pause', exact: true}));
+    await S().getByRole('button', {name: 'Resume', exact: true}).waitFor({timeout: 5000});
+    await d.sleep(300);
+  }, {build: 'before'});
+  await h02a1;
   const h02a = d.say('h02a', {wait: false});
   await t.finding('H-02', 'A live lock wait never appears under Waits');
-  await d.frame([headBlocker(), waitsTile()], {pad: 40, ms: 700, max: 1.4});
-  await d.sleep(4500);
+  await d.frame([headBlocker(), waitsTile()], {pad: 30, ms: 700, max: 1.8});
   const lck = S().getByText(/LCK_M_X/).first();
   const tileBefore = await waitsTile().innerText();
-  must(!/LCK_M/.test(tileBefore), `before: Waits lists no lock wait (${tileBefore.replace(/\s+/g, ' ')})`);
+  must(/Nothing is waiting\./.test(tileBefore) && !/LCK_M/.test(tileBefore), `before: Waits says nothing is waiting (${tileBefore.replace(/\s+/g, ' ')})`);
   await d.label(lck, 'waiting on a lock', {tone: 'warn'});
-  await d.label(waitsTile(), 'no lock wait listed', {tone: 'bad'});
+  await d.label(waitsTile(), '"Nothing is waiting."', {tone: 'bad'});
   await h02a;
   await d.sleep(600);
   await d.clearLabels();
   await d.unfocus({ms: 300});
 
-  const h02b = d.say('h02b', {wait: false});
   await t.cut(() => monitor('after'), {build: 'after'});
-  await d.frame([headBlocker(), waitsTile()], {pad: 40, ms: 700, max: 1.4});
+  await report('after build on screen');
+  const h02b = d.say('h02b', {wait: false});
+  await d.frame([headBlocker(), waitsTile()], {pad: 30, ms: 700, max: 1.8});
   const waitingNow = S().getByText(/LCK_M_X · \d+ waiting now/);
   await waitingNow.waitFor({timeout: 15000});
   await d.label(waitingNow, 'the wait in progress', {tone: 'good'});
@@ -124,10 +162,10 @@ export default async function run(d) {
   await headBlocker().waitFor({state: 'detached', timeout: 15000});
   // The chain tile reads clear (or goes away) once the head blocker is ended.
   const chainHead = S().getByRole('heading', {name: /^Blocking/});
-  const chain = (await chainHead.count()) ? chainHead.locator('xpath=..') : waitsTile();
-  await d.frame([chain], {pad: 40, ms: 600, max: 1.4});
-  await d.label(chain, `session ${head} ended · nothing blocked`, {tone: 'good'});
-  await t.cause(['H-02', 'H-23'], 'Waits showed only completed waits; the monitor had no way to end a session');
+  const chain = (await chainHead.count()) ? chainHead : S().getByRole('heading', {name: 'Waits', exact: true});
+  await d.frame([chain], {pad: 80, ms: 600, max: 1.4});
+  await d.label(chain, `session ${head} ended · sqlcmd: 0 blocked`, {tone: 'good'});
+  await t.cause(['H-02', 'H-23'], 'Cause: only finished waits were counted', 'and the monitor had no way to end a session');
   await h02c;
   await d.clearLabels();
   await d.unfocus({ms: 300});
@@ -142,9 +180,12 @@ export default async function run(d) {
     await S().locator('[data-pane="sql"] .cm-content').waitFor({timeout: 15000});
     await d.stage();
   };
-  const create = async () => {
+  // The second time, the same statement is pasted: the viewer has seen it typed.
+  const create = async ({paste = false} = {}) => {
     await d.click(S().locator('[data-pane="sql"] .cm-content'), {after: 100});
-    await d.page.keyboard.type(ddl, {delay: 18});
+    if (paste) await d.page.keyboard.insertText(ddl);
+    else await d.page.keyboard.type(ddl, {delay: 14});
+    await d.sleep(paste ? 400 : 0);
     await d.click(S().getByRole('button', {name: /^Run/}), {after: 800});
     const [{n}] = await t.rows('sqlserver', "SELECT COUNT(*) AS n FROM sys.tables WHERE name = N'Supplier'");
     must(n === '1', 'the SQL pane created dbo.Supplier');
@@ -157,6 +198,8 @@ export default async function run(d) {
   await t.cut(() => sqlPane('before'), {build: 'before'});
   const h53a = d.say('h53a', {wait: false});
   await t.finding('H-53', 'A table made in the SQL pane stays out of the sidebar until a reconnect');
+  await d.sleep(1800);
+  await d.unbadge(); // clear of the editor before typing
   await create();
   await h53a;
   const h53b = d.say('h53b', {wait: false});
@@ -172,7 +215,7 @@ export default async function run(d) {
   await t.sql('sqlserver', 'DROP TABLE dbo.Supplier;');
   await t.cut(() => sqlPane('after'), {build: 'after'});
   const h53c = d.say('h53c', {wait: false});
-  await create();
+  await create({paste: true});
   const reload = S().getByRole('button', {name: 'Reload schema'}).last();
   await d.frame([reload, S().getByText(/The schema changed/)], {pad: 40, ms: 500, max: 1.5});
   await d.sleep(500);
@@ -185,7 +228,7 @@ export default async function run(d) {
   await found.waitFor({timeout: 10000});
   await d.frame([S().getByRole('searchbox', {name: 'Search tables'}), found], {pad: 50, ms: 500, max: 1.5});
   await d.label(found, 'there, after Reload schema', {tone: 'good'});
-  await t.cause('H-53', 'the schema was read once per connection');
+  await t.cause('H-53', 'Cause: the schema was read once', 'per connection, never again after DDL');
   await h53d;
   await d.clearLabels();
   await d.unfocus({ms: 300});

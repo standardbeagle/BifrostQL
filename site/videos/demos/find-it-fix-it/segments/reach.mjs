@@ -45,7 +45,7 @@ export default async function run(d) {
   await d.wipe(shot24, {labels: ['BEFORE', 'AFTER'], ms: 1800});
   await d.uncompare();
   await d.frame([search(), customers().first(), customers().nth(1)], {pad: 90, ms: 600, max: 1.4});
-  await t.cause('H-24', 'the sidebar labelled a table by its name alone, without its schema');
+  await t.cause('H-24', 'Cause: names without schemas', 'the sidebar labelled a table by its name alone');
   await h24b;
   await d.unfocus({ms: 300});
 
@@ -62,13 +62,15 @@ export default async function run(d) {
   await t.show(t.url('before', 'postgres', '/sales_order'), 'td[data-col-id]', {build: 'before'});
   const h27a = d.say('h27a', {wait: false});
   await t.finding('H-27 · P1', 'Add cannot insert a row whose key is not generated');
+  await d.sleep(1800);
+  await d.unbadge(); // the finding clears before the labels land
   await openAdd();
   must(await dlg().getByRole('spinbutton', {name: /Order I[dD]/}).count() === 0, 'before: no Order ID field');
   const cust = dlg().getByText(/^Customer Id/).first();
   must(await cust.count() === 1, 'before: the form says Customer Id');
   await d.frame([dlg()], {pad: 20, ms: 600, max: 1.3});
   await d.label(dlg().getByRole('heading'), 'H-27 · no Order ID field', {tone: 'bad'});
-  await d.label(cust, 'H-26 · "Id"', {tone: 'warn'});
+  await d.label(cust, 'H-26 · casing: "Id"', {tone: 'warn'});
   await d.label(dlg().getByRole('textbox', {name: /^Status/}), 'H-54 · enum as free text', {tone: 'warn'});
   await h27a;
   await d.clearLabels();
@@ -99,13 +101,16 @@ export default async function run(d) {
   await pickCustomer();
   await d.label(dlg().getByText(/^Customer ID/).first(), 'ID', {tone: 'good'});
   await dlg().getByRole('textbox', {name: /^Order Date/}).fill('2026-12-10');
+  await h27c;
+  await d.clearLabels();
+  const h27c2 = d.say('h27c2', {wait: false});
   await d.click(dlg().getByRole('combobox', {name: /^Status/}), {after: 400});
   const options = await S().getByRole('option').allInnerTexts();
   must(options.join('|') === 'open|packed|shipped', `after: the enum's values (${options.join('|')})`);
   await d.label(S().getByRole('listbox'), 'the enum\'s values', {tone: 'good'});
   await d.sleep(900);
   await d.click(S().getByRole('option', {name: 'shipped'}), {after: 300});
-  await h27c;
+  await h27c2;
   await d.clearLabels();
   const h27d = d.say('h27d', {wait: false});
   await d.click(dlg().getByRole('button', {name: 'Create'}), {after: 600});
@@ -114,7 +119,7 @@ export default async function run(d) {
   const p = await t.proof('postgres', 'SELECT order_id, customer_id, status\n  FROM sales_order WHERE order_id = 201', {column: 'status', label: 'order 201'});
   must(p.rows?.[0]?.order_id === '201' && p.rows[0].status === 'shipped', `after: psql has order 201 (${JSON.stringify(p.rows)})`);
   await d.frame([d.cf().locator('#req'), d.cf().getByTestId('hero')], {pad: 30, ms: 600, max: 1.5});
-  await t.cause(['H-27', 'H-26', 'H-54'], 'a key the database does not generate was read-only; labels title-cased ID; enum values were never read');
+  await t.cause(['H-27', 'H-26', 'H-54'], 'Cause: natural keys were read-only', 'labels title-cased ID; enum values were never read');
   await h27d;
   await d.unfocus({ms: 300});
   await t.sql('postgres', 'DELETE FROM sales_order WHERE order_id > 200;');
@@ -136,12 +141,18 @@ export default async function run(d) {
   must(stored.join('|') === '0001-01-01|1970-01-01', `sqlcmd: the stored dates (${stored.join('|')})`);
   await t.finding('H-29 · P1', 'Real dates 0001-01-01 and 1970-01-01 shown as "unset"');
   await d.frame([due(4), due(6), dueHead()], {pad: 60, ms: 600, max: 1.5});
-  await d.label(due(4), 'stored 0001-01-01', {tone: 'bad'});
-  await d.label(due(6), 'stored 1970-01-01', {tone: 'bad'});
-  await h29a;
-  await d.clearLabels();
+  await d.label(due(4), 'unset?', {tone: 'bad'});
+  await d.label(due(6), 'unset?', {tone: 'bad'});
   await d.unfocus({ms: 300});
+  await d.clearLabels();
   const shot29 = await d.snapshot();
+  await h29a;
+  const h29a2 = d.say('h29a2', {wait: false});
+  const p29 = await t.proof('sqlserver', 'SELECT NoteId, CONVERT(varchar(10), DueDate, 23) AS due\n  FROM dbo.Note WHERE NoteId IN (5, 7) ORDER BY NoteId', {column: 'due', label: 'note 5 due'});
+  must(p29.rows?.map((r) => r.due).join('|') === '0001-01-01|1970-01-01', `sqlcmd on screen: the stored dates (${JSON.stringify(p29.rows)})`);
+  await d.frame([d.cf().locator('#req'), d.cf().locator('#res')], {pad: 30, ms: 600, max: 1.6});
+  await h29a2;
+  await d.unfocus({ms: 300});
   await t.cut(() => showDue('after'), {build: 'after'});
   must(/1970/.test(await due(6).innerText()), `after: 1970-01-01 shows (${await due(6).innerText()})`);
   const h29b = d.say('h29b', {wait: false});
@@ -150,7 +161,7 @@ export default async function run(d) {
   await d.frame([due(4), due(6), dueHead()], {pad: 60, ms: 600, max: 1.5});
   await d.label(due(4), '0001-01-01', {tone: 'good'});
   await d.label(due(6), '1970-01-01', {tone: 'good'});
-  await t.cause('H-29', 'a display rule treated 0001-01-01 and 1970-01-01 as placeholders');
+  await t.cause('H-29', 'Cause: real dates taken for placeholders', 'a display rule showed 0001-01-01 and 1970-01-01 as unset');
   await h29b;
   await d.clearLabels();
   await d.unfocus({ms: 300});

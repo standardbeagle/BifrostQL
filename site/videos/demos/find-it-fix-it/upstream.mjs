@@ -121,7 +121,45 @@ SELECT @k += N'KILL ' + CAST(session_id AS NVARCHAR(10)) + N';' FROM sys.dm_exec
 EXEC (@k);`);
     return {ok: true};
   };
-  stage.actions['workload'] = async ({engine = 'sqlserver', sql, times = 6}) => {
+  // Every blocked request on the server (any database: the container is
+  // shared) with both ends' database, program, host and open transactions,
+  // so a second chain on the Monitor can be traced to whoever owns it.
+  stage.actions['lock-report'] = async () => {
+    // Tab-separated rows, not FOR JSON: sqlcmd cuts a max-typed column at 256 characters.
+    const {rows: chains} = rows({engine: 'sqlserver', sql: `SELECT r.session_id AS waiter, DB_NAME(r.database_id) AS waiter_db, ws.program_name AS waiter_program,
+       r.wait_type AS wait_type, r.blocking_session_id AS head, DB_NAME(hs.database_id) AS head_db, hs.program_name AS head_program,
+       hs.host_name AS head_host, hs.login_name AS head_login, hs.status AS head_status, hs.open_transaction_count AS head_open_tran,
+       ib.q AS head_last_sql
+  FROM sys.dm_exec_requests r
+  JOIN sys.dm_exec_sessions ws ON ws.session_id = r.session_id
+  LEFT JOIN sys.dm_exec_sessions hs ON hs.session_id = r.blocking_session_id
+  OUTER APPLY (SELECT TRANSLATE(LEFT(event_info, 160), CHAR(9) + CHAR(10) + CHAR(13), '   ') AS q
+                 FROM sys.dm_exec_input_buffer(r.blocking_session_id, NULL)) ib
+ WHERE r.blocking_session_id <> 0`});
+    return {chains: chains.map((c) => ({...c, head: Number(c.head), waiter: Number(c.waiter)}))};
+  };
+  // Every session (other than this one) that holds a lock in BugHunt or has a
+  // transaction open: who it is, what it last ran, and what it has locked.
+  stage.actions['lock-holders'] = async () => {
+    const {rows: holders} = rows({engine: 'sqlserver', sql: `SELECT s.session_id AS sid, s.program_name AS program, s.host_name AS host, s.status AS status,
+       s.open_transaction_count AS open_tran, tx.n AS session_tx, ib.q AS last_sql, lk.objs AS locks
+  FROM sys.dm_exec_sessions s
+  OUTER APPLY (SELECT COUNT(*) AS n FROM sys.dm_tran_session_transactions st WHERE st.session_id = s.session_id) tx
+  OUTER APPLY (SELECT TRANSLATE(LEFT(event_info, 160), CHAR(9) + CHAR(10) + CHAR(13), '   ') AS q
+                 FROM sys.dm_exec_input_buffer(s.session_id, NULL)) ib
+  OUTER APPLY (SELECT STRING_AGG(x.o, '; ') AS objs
+                 FROM (SELECT DISTINCT CONCAT(l.resource_type, ' ', l.request_mode, ' ', l.request_status, ' ',
+                              COALESCE(OBJECT_NAME(CASE WHEN l.resource_type = 'OBJECT' THEN l.resource_associated_entity_id END, l.resource_database_id),
+                                       OBJECT_NAME(p.object_id, l.resource_database_id), '')) AS o
+                         FROM sys.dm_tran_locks l
+                         LEFT JOIN sys.partitions p ON p.hobt_id = l.resource_associated_entity_id
+                        WHERE l.request_session_id = s.session_id AND l.resource_database_id = DB_ID('${dbs.sqlserver.name}')
+                          AND l.resource_type <> 'DATABASE') x) lk
+ WHERE s.session_id <> @@SPID AND s.is_user_process = 1
+   AND (lk.objs IS NOT NULL OR tx.n > 0 OR s.open_transaction_count > 0)`});
+    return {holders};
+  };
+  stage.actions['workload'] =async ({engine = 'sqlserver', sql, times = 6}) => {
     for (let i = 0; i < times; i++) run(engine, sql);
     return {ran: times};
   };

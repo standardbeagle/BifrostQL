@@ -2,6 +2,7 @@
 // pane's look depends on.
 import { describe, expect, it } from 'vitest';
 import monitorCss from './monitor/monitor.css?raw';
+import datatoolsCss from './datatools.css?raw';
 
 /** Declarations of the rule whose selector list is exactly `selector`, merged. */
 function declarations(css: string, selector: string): Map<string, string> {
@@ -23,6 +24,13 @@ describe('DBA pane styles', () => {
     expect(row).toMatch(/^repeat\(auto-(fit|fill), minmax\((\d+(\.\d+)?)rem, 1fr\)\)$/);
     expect(Number(/minmax\(([\d.]+)rem/.exec(row)![1])).toBeGreaterThanOrEqual(10);
     expect(declarations(monitorCss, '.dba-mon-pairs dd').get('white-space')).toBe('nowrap');
+  });
+
+  it('keeps one long value from widening a data-tools table (H-06)', () => {
+    // A 4,000-character value stretched View diff's table far past the pane.
+    const cell = declarations(datatoolsCss, '.dba-dt-table td');
+    expect(cell.get('max-width')).toMatch(/^\d+(\.\d+)?rem$/);
+    expect(cell.get('overflow-wrap')).toBe('anywhere');
   });
 
   it('gives every button in the pane a class, so none is drawn as bare text (H-13)', () => {

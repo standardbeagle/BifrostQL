@@ -25,7 +25,7 @@ rule whose selector matches no table or column is not checked, because no object
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **182** built-in keys: 50 at model scope, 107 at table scope and 44 at column scope (a key can be valid at more than one scope).
+Model load accepts **185** built-in keys: 50 at model scope, 109 at table scope and 45 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -291,6 +291,7 @@ Model load accepts **182** built-in keys: 50 at model scope, 107 at table scope 
 | `read-requires` | column | Column-level comma-separated list of grants, any one of which a caller must hold to READ the column. Configured via column selectors, mirroring `write-requires`: "public.members.cost_rate { read-requires: rates.view_cost }" A caller holding none of the listed grants gets the column MASKED to null in selections (the default deny mode); the column is still refused as a filter, sort, or aggregate input. |
 | `writable-values` | column | Column-level comma-separated literal values permitted on write. |
 | `write-requires` | column | Column-level comma-separated list of grants, any one of which a caller must hold to write the column. Configured via column selectors, mirroring the audit `populate` rules: "public.users.cost_rate { write-requires: team.manage }" "public.*.cost_rate { write-requires: team.manage }" Presence-keyed: an update that does not send the column is unaffected; sending it — even with the currently stored value — is a write. Never applies to DELETE (a delete carries no writable columns). |
+| `write-requires-message` | column | Column-level sentence a caller is told when a write is refused only because they hold none of the column's `write-requires` grants, in place of the generic column-write denial. The code stays `ACCESS_DENIED` and nothing is written. A write also refused for another column without this same sentence, or for this column's deny list or `writable-values`, keeps the generic sentence. Example: "public.people.profile_id { write-requires: people.permissions; write-requires-message: You can't assign profiles. }" |
 
 ### Raw SQL
 
@@ -359,7 +360,9 @@ Model load accepts **182** built-in keys: 50 at model scope, 107 at table scope 
 | `initial-state` | table | The state a new row must start in; it must be one of `states`. An insert that supplies the state column with any other value is refused. An insert that omits the state column is not checked and no state is assigned, so give the column a database default equal to this value. |
 | `state-column` | table | Table-level column that stores the entity state. |
 | `states` | table | Comma-separated list of valid state names. |
-| `transition-not-by` | table | Comma-separated `from->to:column` rules: the caller whose audit actor (`user-audit-key`) equals the row's `column` may not take that transition — the "approver is not the author" rule. The transition must be declared in `transitions`; an unknown author or caller is refused. |
+| `transition-actors` | table | Table-level comma-separated `state:column` entries: BifrostQL keeps in `column` a JSON array of the audit actors (`user-audit-key`) who moved the row into `state`, for `transition-not-by` to name. In the write's own transaction, an insert into the state records `[caller]` and an insert into any other state `[]`; an update into the state adds the caller to the list; every other write keeps it. A null record stays null (the earlier entrants are unknown), and a move into the state by a caller with no audit actor sets it null. A client value for the column is dropped on every write, the admin role's included. Example: `transition-actors: submitted:submitted_by`. |
+| `transition-not-by` | table | Comma-separated `from->to:column` rules: a caller the row's `column` names may not take that transition, the "approver is not the author" rule. The column is either a `populate: created-by` column (the caller's audit actor, `user-audit-key`, equals it) or a `transition-actors` column recording the transition's from state (the caller is one of the actors it lists). A transition may be listed once per column, and every listed column must clear the caller. The transition must be declared in `transitions`; an unknown author, an unrecorded or empty record, and an unknown caller are refused. The row's `_availableTransitions` leaves out a transition the rule would refuse. |
+| `transition-not-by-messages` | table | Table-level sentences for `transition-not-by` refusals, entries separated by `\|`, each `from->to = Sentence.` When a caller is refused that transition because a listed column names them, the error answers the sentence instead of "State transition is not permitted.". Every other transition refusal, an unknown author or caller included, keeps the generic sentence. Example: `transition-not-by-messages: submitted->approved = You submitted this week, so another approver has to approve it.` |
 | `transitions` | table | Semicolon- or pipe-separated transition list. Format: `from->to[role1,role2]@event`. Roles and event are optional. |
 
 ### Storage

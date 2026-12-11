@@ -175,8 +175,14 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         // Column write-deny — any written column on the deny list aborts. The
         // write-requires grant gate is exempted for deletes (E5: a delete
         // carries no writable columns); the deny list still applies, matching
-        // the pre-existing delete-data semantics.
+        // the pre-existing delete-data semantics. Every column is judged before the
+        // answer is chosen: the refusal is the columns' own write-requires-message only
+        // when every refused column is refused for its grant alone and carries that
+        // same sentence (ColumnRefusalSentence); otherwise the generic one.
         var isDelete = mutationType == MutationType.Delete;
+        var refused = false;
+        string? sentence = null;
+        var sentenceHolds = true;
         foreach (var column in data.Keys)
         {
             if (string.IsNullOrWhiteSpace(column))
@@ -199,20 +205,40 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
             }
             if (!columnAllowed || !valueAllowed)
             {
-                return new MutationTransformResult
-                {
-                    MutationType = mutationType,
-                    Data = data,
-                    Errors = new[] { ColumnWriteDeniedMessage },
-                    // Same access-denial classification as the table-action deny above,
-                    // so a column-write-deny maps to the same status as the read-side
-                    // column-read-deny rather than a generic INTERNAL.
-                    ErrorCode = BifrostExecutionError.AccessDeniedCode,
-                };
+                var own = valueAllowed ? ColumnRefusalSentence(table, policy, column, identity) : null;
+                if (own is null || (refused && !string.Equals(own, sentence, StringComparison.Ordinal)))
+                    sentenceHolds = false;
+                sentence ??= own;
+                refused = true;
             }
         }
 
-        return null;
+        if (!refused)
+            return null;
+        return new MutationTransformResult
+        {
+            MutationType = mutationType,
+            Data = data,
+            Errors = new[] { sentenceHolds && sentence is not null ? sentence : ColumnWriteDeniedMessage },
+            // Same access-denial classification as the table-action deny above,
+            // so a column-write-deny maps to the same status as the read-side
+            // column-read-deny rather than a generic INTERNAL.
+            ErrorCode = BifrostExecutionError.AccessDeniedCode,
+        };
+    }
+
+    /// <summary>
+    /// The column's <c>write-requires-message</c> when its write is refused for the missing grant
+    /// alone (the deny list would let it through), else null.
+    /// </summary>
+    private static string? ColumnRefusalSentence(IDbTable table, TablePolicy policy, string column, AppIdentity identity)
+    {
+        if (!PolicyEvaluator.LacksWriteGrant(policy, column, identity) || PolicyEvaluator.WriteDenied(policy, column, identity))
+            return null;
+        if (!table.ColumnLookup.TryGetValue(column, out var columnDto))
+            return null;
+        var message = columnDto.GetMetadataValue(MetadataKeys.Policy.WriteRequiresMessage)?.Trim();
+        return string.IsNullOrEmpty(message) ? null : message;
     }
 
     private static object? TryCoerce(ITypeMapper typeMapper, IDbTable table, string column, object value)

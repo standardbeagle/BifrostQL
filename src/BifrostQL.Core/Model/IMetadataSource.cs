@@ -121,6 +121,8 @@ namespace BifrostQL.Core.Model
             MetadataKeys.StateMachine.States,
             MetadataKeys.StateMachine.Transitions,
             MetadataKeys.StateMachine.TransitionNotBy,
+            MetadataKeys.StateMachine.TransitionNotByMessages,
+            MetadataKeys.StateMachine.TransitionActors,
             MetadataKeys.Computed.Sql,
             MetadataKeys.Computed.Provider,
             // Structured-expression computed columns (safe successor to computed-sql).
@@ -312,6 +314,7 @@ namespace BifrostQL.Core.Model
             // miscased key must be flagged, not silently leave a column
             // writable).
             MetadataKeys.Policy.WriteRequires,
+            MetadataKeys.Policy.WriteRequiresMessage,
             MetadataKeys.Policy.WritableValues,
             // Read-side column grants and per-column deny-mode override
             // (security — a miscased key must be flagged, not silently leave a

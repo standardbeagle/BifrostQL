@@ -56,6 +56,8 @@ public sealed class WriteScopeIntegrationTests
         // data.md §5's projects line: the key is a database default and the AFTER INSERT trigger
         // projects_after_insert makes the owner a manager, so only the row as written is in scope.
         $"{schema}.projects {{ policy-write-scope: id in {schema}.project_people(project_id: person_id = {{person_id}}, manages) }}",
+        // A policy, not a write scope: only time.edit_others creates, and nobody but the admin writes `locked`.
+        $"{schema}.notices {{ policy-actions: read, update, delete, create[time.edit_others]; policy-write-deny: locked }}",
     };
 
     // ---- PostgreSQL ----------------------------------------------------------------------------
@@ -72,6 +74,7 @@ public sealed class WriteScopeIntegrationTests
             project_id int NOT NULL, body text NOT NULL);
         CREATE TABLE reviews (id serial PRIMARY KEY, person_id int NOT NULL, body text NOT NULL);
         CREATE TABLE memos (id serial PRIMARY KEY, person_id int NOT NULL, body text NOT NULL);
+        CREATE TABLE notices (id serial PRIMARY KEY, body text NOT NULL, locked boolean NOT NULL DEFAULT false);
         CREATE TABLE weeks (id int PRIMARY KEY, person_id int NOT NULL, status text NOT NULL, version int NOT NULL);
         CREATE TABLE chores (id int PRIMARY KEY, account_id text NOT NULL, person_id int NOT NULL, body text NOT NULL);
         INSERT INTO chores VALUES (1, 'acct-a', 3, 'same-tenant'), (2, 'acct-b', 3, 'other-tenant');
@@ -309,6 +312,22 @@ public sealed class WriteScopeIntegrationTests
     }
 
     [SkippableFact]
+    public async Task Postgres_CanCreate_AgreesWithTheInsert_BeforeTheRowExists()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = (await PgAsync())!;
+        await AssertCanCreateAgreesWithTheInsert(host);
+
+        // The tenant pin runs as on the insert: ann's tenant is stamped over the one she names,
+        // so the answer and the write agree whichever account the values carry.
+        (await CanCreate(host, "chores", "{ id: 10, account_id: \"acct-b\", person_id: 1 }", Ann)).Should().BeTrue();
+        await host.OkAsync("mutation { chores(insert: { id: 10, account_id: \"acct-b\", person_id: 1, body: \"x\" }) }", Ann);
+        (await host.ScalarAsync("SELECT account_id FROM chores WHERE id = 10")).Should().Be("acct-a");
+        (await CanCreate(host, "chores", "{ id: 11, person_id: 3 }", Ann)).Should().BeFalse();
+        await host.DeniedAsync("mutation { chores(insert: { id: 11, person_id: 3, body: \"x\" }) }", Ann);
+    }
+
+    [SkippableFact]
     public async Task Postgres_TheMutationIntentExecutor_IsScopedToo()
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
@@ -332,6 +351,7 @@ public sealed class WriteScopeIntegrationTests
             project_id INT NOT NULL, body NVARCHAR(200) NOT NULL);
         CREATE TABLE dbo.reviews (id INT IDENTITY PRIMARY KEY, person_id INT NOT NULL, body NVARCHAR(200) NOT NULL);
         CREATE TABLE dbo.memos (id INT IDENTITY PRIMARY KEY, person_id INT NOT NULL, body NVARCHAR(200) NOT NULL);
+        CREATE TABLE dbo.notices (id INT IDENTITY PRIMARY KEY, body NVARCHAR(200) NOT NULL, locked BIT NOT NULL DEFAULT 0);
         INSERT INTO dbo.people VALUES
           (1, 'ann@example.com', 'ann', 'member'),
           (2, 'bob@example.com', 'bob', 'member'),
@@ -445,6 +465,14 @@ public sealed class WriteScopeIntegrationTests
     }
 
     [SkippableFact]
+    public async Task SqlServer_CanCreate_AgreesWithTheInsert_BeforeTheRowExists()
+    {
+        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        await using var host = await SqlAsync();
+        await AssertCanCreateAgreesWithTheInsert(host);
+    }
+
+    [SkippableFact]
     public async Task SqlServer_TheMutationIntentExecutor_IsScopedToo()
     {
         Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
@@ -531,6 +559,91 @@ public sealed class WriteScopeIntegrationTests
         // Control: ann's managed value holds the row's person, so the same row is hers to write.
         (await Can("{ reviews { data { id _can { update delete } } } }", Ann, "reviews", "data"))
             .Values.Should().Equal((true, true));
+    }
+
+    /// <summary>The caller's <c>_canCreate</c> answer for a row of <paramref name="table"/> holding <paramref name="values"/>.</summary>
+    private static async Task<bool> CanCreate(Host host, string table, string values, Caller caller)
+    {
+        // The values go as a JSON variable, as a client sends them; written here in the insert's
+        // literal form ({ person_id: 1 }) so a case and its insert read alike.
+        var json = System.Text.RegularExpressions.Regex.Replace(values, @"(\w+)\s*:", "\"$1\":");
+        var (_, body) = await host.QueryAsync(
+            $"query($values: JSON) {{ _canCreate(table: \"{table}\", values: $values) }}", caller,
+            new { values = JsonDocument.Parse(json).RootElement });
+        body.RootElement.TryGetProperty("errors", out _).Should().BeFalse(body.RootElement.GetRawText());
+        return body.RootElement.GetProperty("data").GetProperty("_canCreate").GetBoolean();
+    }
+
+    /// <summary>
+    /// <c>_canCreate</c> answers, before the row exists, what the insert of the same values then
+    /// does: each write-scope term admits ann (her own row, a person she manages, a project she
+    /// manages) and a row matching none is refused; a column the values leave out matches no
+    /// term; eve's exempt grant bypasses the scope; a key the caller's context lacks answers no
+    /// rather than failing. On <c>notices</c> the <c>create</c> action needs a grant ann lacks and
+    /// eve holds, and the column write deny refuses eve's <c>locked</c>. Nothing is written by
+    /// asking.
+    /// </summary>
+    private static async Task AssertCanCreateAgreesWithTheInsert(Host host)
+    {
+        var before = Convert.ToInt64(await host.ScalarAsync("SELECT COUNT(*) FROM time_entries"));
+        var cases = new (string Values, Caller Caller, bool Expected)[]
+        {
+            ("{ person_id: 1, project_id: 99 }", Ann, true),   // own row
+            ("{ person_id: 2, project_id: 99 }", Ann, true),   // a person ann manages
+            ("{ person_id: 3, project_id: 10 }", Ann, true),   // a project ann manages
+            ("{ person_id: 3, project_id: 20 }", Ann, false),  // a project she is only a member of
+            ("{ person_id: 3, project_id: 20 }", Eve, true),   // exempt grant
+            ("{ person_id: 3, project_id: 20 }", Dan, false),
+        };
+        foreach (var (values, caller, expected) in cases)
+            (await CanCreate(host, "time_entries", values, caller)).Should().Be(expected, $"{caller.Subject} {values}");
+        Convert.ToInt64(await host.ScalarAsync("SELECT COUNT(*) FROM time_entries")).Should().Be(before, "asking writes nothing");
+
+        foreach (var (values, caller, expected) in cases)
+        {
+            var insert = $"mutation {{ time_entries(insert: {values.TrimEnd('}', ' ')}, note: \"by-{caller.Subject}\" }}) }}";
+            if (expected)
+                await host.OkAsync(insert, caller);
+            else
+                await host.DeniedAsync(insert, caller);
+        }
+
+        // A column the values leave out matches no term: the managed project alone admits the row,
+        // the person alone (one ann does not manage) does not, and nothing admits an empty row.
+        (await CanCreate(host, "time_entries", "{ project_id: 10 }", Ann)).Should().BeTrue();
+        (await CanCreate(host, "time_entries", "{ person_id: 3 }", Ann)).Should().BeFalse();
+        (await CanCreate(host, "time_entries", "{ }", Ann)).Should().BeFalse();
+
+        // A missing context key: no, not an error, and the insert is refused.
+        (await CanCreate(host, "memos", "{ person_id: 1 }", Ann)).Should().BeFalse();
+        await host.DeniedAsync("mutation { memos(insert: { person_id: 1, body: \"x\" }) }", Ann, MissingKey);
+
+        // Policy: the create action and the column write rules for the columns named.
+        (await CanCreate(host, "notices", "{ body: \"x\" }", Ann)).Should().BeFalse();
+        (await CanCreate(host, "notices", "{ body: \"x\" }", Eve)).Should().BeTrue();
+        (await CanCreate(host, "notices", "{ body: \"x\", locked: true }", Eve)).Should().BeFalse();
+        var (_, annNotice) = await host.QueryAsync("mutation { notices(insert: { body: \"by-ann\" }) }", Ann);
+        annNotice.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString()
+            .Should().Be(BifrostExecutionError.AccessDeniedCode, annNotice.RootElement.GetRawText());
+        // The insert refuses a write-denied column at its own door (COLUMN_READ_ONLY) before the
+        // policy transformer would; either way it is refused and writes nothing.
+        var (_, lockedNotice) = await host.QueryAsync("mutation { notices(insert: { body: \"locked\", locked: true }) }", Eve);
+        lockedNotice.RootElement.TryGetProperty("errors", out _).Should().BeTrue(lockedNotice.RootElement.GetRawText());
+        Convert.ToInt64(await host.ScalarAsync("SELECT COUNT(*) FROM notices WHERE body = 'locked'")).Should().Be(0);
+        await host.OkAsync("mutation { notices(insert: { body: \"by-eve\" }) }", Eve);
+
+        // A string literal of JSON text is the same question as the variable.
+        var (_, literal) = await host.QueryAsync(
+            "{ _canCreate(table: \"time_entries\", values: \"{\\\"person_id\\\": 2, \\\"project_id\\\": 99}\") }", Ann);
+        literal.RootElement.GetProperty("data").GetProperty("_canCreate").GetBoolean().Should().BeTrue(literal.RootElement.GetRawText());
+
+        // An unknown table, or a field the table does not have, is a sanitized miss.
+        var (_, unknown) = await host.QueryAsync("{ _canCreate(table: \"no_such_table\") }", Ann);
+        unknown.RootElement.GetProperty("errors")[0].GetProperty("message").GetString()
+            .Should().Be("The requested table was not found.");
+        var (_, badField) = await host.QueryAsync("{ _canCreate(table: \"time_entries\", values: \"{\\\"no_such_field\\\": 1}\") }", Ann);
+        badField.RootElement.GetProperty("errors")[0].GetProperty("message").GetString()
+            .Should().Be("A field in values is not a column of the requested table.");
     }
 
     /// <summary>
@@ -724,10 +837,10 @@ public sealed class WriteScopeIntegrationTests
             }).StartAsync();
         }
 
-        public async Task<(HttpStatusCode Status, JsonDocument Body)> QueryAsync(string query, Caller caller)
+        public async Task<(HttpStatusCode Status, JsonDocument Body)> QueryAsync(string query, Caller caller, object? variables = null)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql");
-            request.Content = new StringContent(JsonSerializer.Serialize(new { query }), Encoding.UTF8);
+            request.Content = new StringContent(JsonSerializer.Serialize(new { query, variables }), Encoding.UTF8);
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             request.Headers.Add("X-Test-User", caller.Subject);
             request.Headers.Add("X-Test-Email", caller.Email);

@@ -456,6 +456,7 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string UserContextFunctionArgs = "user-context-function-args";
 
+            /// <summary>
             /// Table- or view-level string column that holds a link's secret value. A caller with no
             /// sign-in may read rows of the object when, and only when, the request's filter has an
             /// <c>_eq</c> on this column with a value of at least 32 characters (other column

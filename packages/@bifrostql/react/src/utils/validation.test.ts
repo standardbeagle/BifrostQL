@@ -69,6 +69,18 @@ describe('validateRow: GUID and network-address columns', () => {
     }
   });
 
+  it('accepts the uuid spellings PostgreSQL reads, and still refuses a misplaced hyphen', () => {
+    for (const text of [
+      'aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa',
+      '{3f2504e0-4f8911d3-9a0c0305-e82c3301}',
+    ]) {
+      expect(messages(guid('uuid'), text)).toEqual([]);
+    }
+    expect(
+      messages(guid('uuid'), 'aaaaa-aaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa'),
+    ).toEqual([guidMessage]);
+  });
+
   it('refuses an inet value that is not an address, and accepts v4, v6 and prefixes', () => {
     for (const bad of [
       'not-an-ip',

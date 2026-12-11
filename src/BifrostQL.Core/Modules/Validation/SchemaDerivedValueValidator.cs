@@ -47,7 +47,7 @@ public static class SchemaDerivedValueValidator
         switch (ValidationRules.BaseTypeName(column.EffectiveDataType))
         {
             case "uniqueidentifier" or "uuid":
-                if (!Guid.TryParse(text.Trim(), out _))
+                if (!Guid.TryParse(text.Trim(), out _) && !PostgresUuidText.IsMatch(text.Trim()))
                     errors.Add($"{label} must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).");
                 break;
             case "inet" or "cidr":
@@ -60,6 +60,17 @@ public static class SchemaDerivedValueValidator
                 break;
         }
     }
+
+    /// <summary>
+    /// PostgreSQL's uuid input beyond <see cref="Guid.TryParse(string?, out Guid)"/>'s forms: 32 hex
+    /// digits with a hyphen allowed after any group of four (<c>aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa</c>),
+    /// optionally in braces. PostgreSQL reads it as the same uuid, so it is not refused.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex PostgresUuidText = new(
+        "^(?:[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}|\\{[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}\\})\\z",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant
+        | System.Text.RegularExpressions.RegexOptions.NonBacktracking,
+        System.Text.RegularExpressions.Regex.InfiniteMatchTimeout);
 
     /// <summary>The refusal for text that is not an interval; the client's <c>validateField</c> words it the same.</summary>
     internal const string IntervalMessage = "must be a valid interval (for example 1 day 02:30:00, 3 hours or P1DT2H30M).";

@@ -399,7 +399,11 @@ function checkTypeDerived(
   const identifier = identifierKindOf(column.dbType);
   if (identifier && typeof value === 'string' && value.trim() !== '') {
     const text = value.trim();
-    if (identifier === 'guid' && !GUID_TEXT.test(text)) {
+    if (
+      identifier === 'guid' &&
+      !GUID_TEXT.test(text) &&
+      !POSTGRES_UUID_TEXT.test(text)
+    ) {
       typeDerived(
         `${field} must be a valid GUID (for example 3f2504e0-4f89-11d3-9a0c-0305e82c3301).`,
       );
@@ -472,6 +476,14 @@ function checkTypeDerived(
 /** .NET `Guid.TryParse`'s D, N, B and P forms: hyphens optional, braces or parentheses. */
 const GUID_TEXT =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|\([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\))$/i;
+
+/**
+ * PostgreSQL's uuid input beyond those forms: 32 hex digits with a hyphen
+ * allowed after any group of four, optionally in braces. The server's
+ * SchemaDerivedValueValidator accepts it too.
+ */
+const POSTGRES_UUID_TEXT =
+  /^(?:[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}|\{[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}\})$/i;
 
 function identifierKindOf(
   dbType: string | null | undefined,

@@ -121,6 +121,7 @@ public sealed class SchemaDerivedValidationTests
     [InlineData("ExternalGuid", "not-a-guid")]
     [InlineData("ExternalGuid", "3f2504e0-4f89-11d3-9a0c-0305e82c330")]
     [InlineData("RowUuid", "zzzzzzzz-4f89-11d3-9a0c-0305e82c3301")]
+    [InlineData("RowUuid", "aaaaa-aaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa")]
     public async Task Transform_RefusesTextThatIsNotAGuid(string column, string value)
     {
         var result = await TransformAsync(new Dictionary<string, object?> { [column] = value });
@@ -132,6 +133,9 @@ public sealed class SchemaDerivedValidationTests
     [InlineData("ExternalGuid", "3f2504e0-4f89-11d3-9a0c-0305e82c3301")]
     [InlineData("ExternalGuid", "{3F2504E0-4F89-11D3-9A0C-0305E82C3301}")]
     [InlineData("RowUuid", "3f2504e04f8911d39a0c0305e82c3301")]
+    // PostgreSQL reads a hyphen after any group of four hex digits as the same uuid.
+    [InlineData("RowUuid", "aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa")]
+    [InlineData("RowUuid", "{3f2504e0-4f8911d3-9a0c0305-e82c3301}")]
     [InlineData("ClientIp", "192.168.10.20")]
     [InlineData("ClientIp", "10.0.0.0/8")]
     [InlineData("ClientIp", "2001:db8::1/64")]

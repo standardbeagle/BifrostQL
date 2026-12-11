@@ -18,8 +18,15 @@ namespace BifrostQL.Core.Modules.Cdc
     /// (<c>POST /email/withTemplate</c>). The template alias is the event's aggregate after the
     /// configured prefix (<c>email.invitation</c> → <c>invitation</c>); the event payload carries
     /// <c>To</c> and, optionally, <c>TemplateModel</c>, <c>Cc</c>, <c>Bcc</c>, <c>ReplyTo</c>,
-    /// <c>Tag</c> and <c>MessageStream</c> (names matched case-insensitively). When the payload
-    /// has no <c>TemplateModel</c>, the whole payload is the template model.
+    /// <c>Tag</c>, <c>MessageStream</c> and <c>Attachments</c> (names matched case-insensitively).
+    /// When the payload has no <c>TemplateModel</c>, the whole payload is the template model.
+    ///
+    /// <para><b>Attachments.</b> A payload <c>Attachments</c> array of
+    /// <c>{Name, Content, ContentType, ContentID?}</c> objects (<c>Content</c> base64) is forwarded
+    /// to Postmark as is. A payload whose attachments are not that shape, carry a <c>Content</c>
+    /// that is not base64, or decode to more than <see cref="MaxAttachmentBytes"/> in total is a
+    /// <see cref="EventDeliveryResult.PermanentFailure"/> and is never sent: no retry makes it
+    /// sendable.</para>
     ///
     /// <para><b>Classification.</b> 2xx is delivered. A 422 whose Postmark <c>ErrorCode</c> says
     /// the message itself can never be sent (<see cref="PermanentErrorCodes"/>: invalid request or
@@ -61,9 +68,15 @@ namespace BifrostQL.Core.Modules.Cdc
         public static readonly IReadOnlySet<int> PermanentErrorCodes =
             new HashSet<int> { 300, 402, 403, 406, 1101, 1109, 1122, 1123 };
 
+        /// <summary>
+        /// The most attachment bytes (decoded, summed over every attachment) one email may carry:
+        /// Postmark's 10 MB message limit. A payload over it is dead-lettered without a call.
+        /// </summary>
+        public const long MaxAttachmentBytes = 10L * 1024 * 1024;
+
         private static readonly string[] AddressFields = { "Cc", "Bcc", "ReplyTo" };
         private static readonly string[] ReservedPayloadFields =
-            { "To", "Cc", "Bcc", "ReplyTo", "Tag", "MessageStream", "TemplateModel" };
+            { "To", "Cc", "Bcc", "ReplyTo", "Tag", "MessageStream", "TemplateModel", "Attachments" };
 
         private readonly HttpClient _http;
         private readonly PostmarkSinkSettings _settings;
@@ -97,12 +110,12 @@ namespace BifrostQL.Core.Modules.Cdc
                 return EventDeliveryResult.PermanentFailure;
             }
 
-            var body = BuildBody(envelope, alias, idempotencyKey, _settings);
+            var body = BuildBody(envelope, alias, idempotencyKey, _settings, out var refusal);
             if (body is null)
             {
                 _logger?.LogWarning(
-                    "CDC Postmark event {Id} (template {Template}) has no usable 'To' or a non-text address field in its payload; dead-lettering.",
-                    idempotencyKey, alias);
+                    "CDC Postmark event {Id} (template {Template}) {Refusal}; dead-lettering.",
+                    idempotencyKey, alias, refusal);
                 return EventDeliveryResult.PermanentFailure;
             }
 
@@ -170,11 +183,13 @@ namespace BifrostQL.Core.Modules.Cdc
             return EventDeliveryResult.TransientFailure;
         }
 
-        // Builds the /email/withTemplate body, or null when the payload has no usable To or an
-        // address field that is not text.
+        // Builds the /email/withTemplate body, or null (with a log-safe reason) when the payload
+        // has no usable To, an address field that is not text, or attachments it cannot send.
         internal static JsonObject? BuildBody(
-            JsonObject envelope, string alias, string idempotencyKey, PostmarkSinkSettings settings)
+            JsonObject envelope, string alias, string idempotencyKey, PostmarkSinkSettings settings,
+            out string? refusal)
         {
+            refusal = "has no usable 'To' or a non-text address field in its payload";
             if (envelope["data"] is not JsonObject payload)
                 return null;
 
@@ -198,6 +213,18 @@ namespace BifrostQL.Core.Modules.Cdc
                     body[field] = value;
             }
 
+            if (TryGet(payload, "Attachments", out var attachmentsNode) && attachmentsNode is not null)
+            {
+                var attachments = Attachments(attachmentsNode, out var attachmentRefusal);
+                if (attachments is null)
+                {
+                    refusal = attachmentRefusal;
+                    return null;
+                }
+                if (attachments.Count > 0)
+                    body["Attachments"] = attachments;
+            }
+
             var tag = TextField(payload, "Tag", out var tagValid);
             if (tagValid && !string.IsNullOrWhiteSpace(tag))
                 body["Tag"] = tag;
@@ -215,7 +242,93 @@ namespace BifrostQL.Core.Modules.Cdc
             // Postmark has no idempotency header; the event id rides in the message metadata so a
             // redelivered email can be matched to its outbox row.
             body["Metadata"] = new JsonObject { ["bifrost-event-id"] = idempotencyKey };
+            refusal = null;
             return body;
+        }
+
+        // The Postmark Attachments array for a payload's Attachments, or null with a log-safe
+        // reason (it never quotes a name or content). Each entry keeps the caller's Name,
+        // Content, ContentType and ContentID exactly as given; nothing else is forwarded.
+        private static JsonArray? Attachments(JsonNode node, out string? refusal)
+        {
+            refusal = null;
+            if (node is not JsonArray items)
+            {
+                refusal = "has an 'Attachments' field that is not an array";
+                return null;
+            }
+
+            var result = new JsonArray();
+            long total = 0;
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (items[i] is not JsonObject item)
+                {
+                    refusal = $"has attachment {i} that is not an object";
+                    return null;
+                }
+                var name = TextField(item, "Name", out var nameValid);
+                var content = TextField(item, "Content", out var contentValid);
+                var contentType = TextField(item, "ContentType", out var typeValid);
+                var contentId = TextField(item, "ContentID", out var idValid);
+                if (!nameValid || string.IsNullOrWhiteSpace(name)
+                    || !typeValid || string.IsNullOrWhiteSpace(contentType)
+                    || !idValid || !contentValid || content is null)
+                {
+                    refusal = $"has attachment {i} without a text Name, Content and ContentType";
+                    return null;
+                }
+                var bytes = DecodedLength(content);
+                if (bytes < 0)
+                {
+                    refusal = $"has attachment {i} whose Content is not base64";
+                    return null;
+                }
+                total += bytes;
+                if (total > MaxAttachmentBytes)
+                {
+                    refusal = $"has attachments over {MaxAttachmentBytes} bytes in total";
+                    return null;
+                }
+
+                var entry = new JsonObject
+                {
+                    ["Name"] = name,
+                    ["Content"] = content,
+                    ["ContentType"] = contentType,
+                };
+                if (!string.IsNullOrEmpty(contentId))
+                    entry["ContentID"] = contentId;
+                result.Add(entry);
+            }
+            return result;
+        }
+
+        // The decoded byte length of strict base64 text (padding required, no whitespace), or -1
+        // when the text is not base64. Counts without allocating the decoded bytes.
+        internal static long DecodedLength(string text)
+        {
+            if (text.Length % 4 != 0)
+                return -1;
+            var padding = 0;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                var isData = c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '+' or '/';
+                if (isData)
+                {
+                    if (padding > 0)
+                        return -1; // data after padding
+                    continue;
+                }
+                if (c == '=' && i >= text.Length - 2)
+                {
+                    padding++;
+                    continue;
+                }
+                return -1;
+            }
+            return text.Length / 4 * 3L - padding;
         }
 
         // The whole payload, minus the routing fields, when no explicit TemplateModel is given.

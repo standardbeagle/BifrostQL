@@ -63,6 +63,37 @@ curl -u analyst:secret https://api.example.com/odata
 A `200 OK` response returns the OData JSON service document listing the entity
 sets that identity may read.
 
+### Enabling the endpoint by configuration
+
+A host configured without code turns the endpoint on with a root `OData` section. `UseBifrostQL`
+then mounts it (ahead of the login gate, since OData answers its own 401 and reads Basic
+credentials), so no `UseBifrostOData` call is needed; calling it as well does nothing.
+
+```json
+"OData": {
+  "Enabled": true,
+  "RoutePrefix": "/odata",
+  "BasicFromApiTokens": true
+}
+```
+
+Every key binds to the `ODataOptions` property of the same name (below), and an unknown key stops
+startup. A section without `"Enabled": true` leaves the endpoint off. Options set in code with
+`AddODataEndpoint` win over the section.
+
+`BasicFromApiTokens: true` lets a client that only speaks Basic (Excel, Power BI) sign in with a
+personal [API token](/BifrostQL/guides/authentication/#api-tokens-from-a-table): the username is
+the person's email and the password is the token. The token is checked exactly as a bearer token
+is (digest lookup, revocation, expiry, the person still admitted by the `user-context-function`),
+and its person's email must match the username (case-insensitive). The Basic attempt caps and the
+HTTPS-only rule apply as to any Basic credential. It needs an `ApiTokens` section; without one,
+startup stops. A Basic password without the token prefix still goes to a registered
+`IODataBasicCredentialStore`.
+
+```bash
+curl -u ann@example.com:acme_pat_3f9aQ… https://api.example.com/odata/orders
+```
+
 ### `ODataOptions`
 
 | Option | Type | Default | Meaning |

@@ -1149,6 +1149,14 @@ namespace BifrostQL.Server
         /// </summary>
         private static async Task<bool> SessionStillLiveAsync(BinaryConnection connection, HttpContext message)
         {
+            // An API token is checked once at the upgrade by its scheme; the socket outlives that,
+            // so a token revoked or expired since ends the connection on its next message.
+            if (message.RequestServices?.GetService<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator>() is { } tokens
+                && !await tokens.StillLiveAsync(message.RequestServices, message.User, connection.Token))
+            {
+                await connection.FailFromRequestAsync(WebSocketCloseStatus.PolicyViolation, "Token revoked");
+                return false;
+            }
             var check = await LocalAuthEndpoint.RevalidateSessionAsync(message.User, message, connection.Token);
             switch (check.Verdict)
             {

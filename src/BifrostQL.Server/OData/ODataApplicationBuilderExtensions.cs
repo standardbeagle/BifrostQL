@@ -28,8 +28,9 @@ namespace BifrostQL.Server.OData
         public static IApplicationBuilder UseBifrostOData(this IApplicationBuilder app)
         {
             var options = app.ApplicationServices.GetService<ODataOptions>();
-            if (options is null || !options.Enabled)
+            if (options is null || !options.Enabled || options.Mounted)
                 return app;
+            options.Mounted = true;
             MountAuthRequirement.RequireOneServedEndpoint(app.ApplicationServices, options.Endpoint,
                 nameof(UseBifrostOData), $"{nameof(ODataOptions)}.{nameof(ODataOptions.Endpoint)}");
 

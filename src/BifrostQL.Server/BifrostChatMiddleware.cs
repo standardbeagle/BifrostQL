@@ -1114,11 +1114,15 @@ namespace BifrostQL.Server
             // The stream's principal, taken at its start and replaced on refresh. Held here so a
             // principal from another provider never reads the request context again.
             private ClaimsPrincipal _principal;
+            private readonly IServiceProvider? _services;
+            private readonly BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator? _tokens;
 
             public LocalSessionStreamGuard(HttpContext context)
             {
                 _context = context;
                 _principal = context.User;
+                _services = context.RequestServices;
+                _tokens = _services?.GetService<BifrostQL.Server.Auth.ApiTokens.ApiTokenAuthenticator>();
                 _ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
             }
 
@@ -1130,6 +1134,15 @@ namespace BifrostQL.Server
 
             public async Task EnsureLiveAsync(CancellationToken cancellationToken)
             {
+                // A revoked or expired API token ends the stream before its next tool call.
+                if (BifrostQL.Server.Auth.ApiTokens.ApiTokenClaims.IsApiToken(_principal)
+                    && (_tokens is null || _services is null
+                        || !await _tokens.StillLiveAsync(_services, _principal, cancellationToken)))
+                {
+                    Ended = true;
+                    _ended.Cancel();
+                    throw new OperationCanceledException("The API token was revoked.", _ended.Token);
+                }
                 var check = await LocalAuthEndpoint.RevalidateSessionAsync(_principal, _context, cancellationToken);
                 switch (check.Verdict)
                 {

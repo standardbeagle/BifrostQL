@@ -132,6 +132,53 @@ test.describe('Editor layout fits the window (Blog posts)', () => {
     expect(rows.panes!.top).toBeGreaterThanOrEqual(rows.disconnect!.bottom - 1);
   });
 
+  // H-51: at about 800 px the Data pane's own table tools ran past the pane.
+  // The 853 px test above measures the shell header and the grid toolbar
+  // against the window; this one measures the table tools (the editor's header
+  // row, which spans the sidebar and the grid) against that row, and the grid
+  // toolbar against the grid's pane (the sidebar takes 240 px of the width).
+  // H-31: the quick-search hint, shown in the header's flow, wrapped Home/Add
+  // and pushed the grid down about 60 px.
+  test('at 800 px the table tools and grid toolbar stay inside the pane, and the search hint moves nothing', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await openWidePosts(page);
+    const measure = () => page.evaluate(() => {
+      const main = document.getElementById('edit-db-main')!.getBoundingClientRect();
+      const tools = document.querySelector('section[aria-label="Table tools"]')!;
+      const row = tools.closest('.col-span-full')!.getBoundingClientRect();
+      const toolbar = document.querySelector('[role="toolbar"]');
+      const els = [
+        ...[...tools.querySelectorAll('button, [role="combobox"], input')].map((el) => ({ el, box: row })),
+        ...(toolbar ? [...toolbar.querySelectorAll('button, [role="combobox"]')] : []).map((el) => ({ el, box: main })),
+      ];
+      const out = els
+        .map(({ el, box }) => ({ name: (el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 40), b: el.getBoundingClientRect(), box }))
+        .filter(({ b, box }) => b.width > 0 && (b.left < box.left - 1 || b.right > box.right + 1))
+        .map(({ name, b, box }) => `${name} [${Math.round(b.left)}..${Math.round(b.right)}] outside [${Math.round(box.left)}..${Math.round(box.right)}]`);
+      const head = document.querySelector('table:has(td[data-col-id]) thead')!.getBoundingClientRect();
+      const home = [...tools.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Home')!.getBoundingClientRect();
+      // A clipped row (overflow hidden) keeps its buttons' boxes inside but
+      // cuts them off: its scroll width says so.
+      const clipped = [tools, toolbar, ...tools.querySelectorAll('div')]
+        .filter((el): el is Element => !!el && el.scrollWidth - el.clientWidth > 1 && getComputedStyle(el).overflowX !== 'visible')
+        .map((el) => `${el.getAttribute('aria-label') ?? el.getAttribute('data-testid') ?? el.tagName} scrolls ${el.scrollWidth - el.clientWidth}px`);
+      return { counted: els.length, out, clipped, headTop: head.top, homeTop: home.top };
+    });
+    const before = await measure();
+    expect(before.counted).toBeGreaterThanOrEqual(8);
+    expect(before.out).toEqual([]);
+    expect(before.clipped).toEqual([]);
+
+    // Filter on an empty box: the hint shows, and the layout stays where it was.
+    await page.locator('section[aria-label="Table tools"]').getByRole('button', { name: /Filter/ }).click();
+    await expect(page.locator('#quick-search-hint')).toBeVisible();
+    const after = await measure();
+    expect(after.out).toEqual([]);
+    expect(after.clipped).toEqual([]);
+    expect(Math.abs(after.headTop - before.headTop), 'grid moved by the hint').toBeLessThanOrEqual(1);
+    expect(Math.abs(after.homeTop - before.homeTop), 'Home moved by the hint').toBeLessThanOrEqual(1);
+  });
+
   // UI-059: at 375px the table name was squeezed to "Cust" and no grid row was
   // on screen; at 200% zoom of 1280x720 (a 640x360 viewport) the same.
   for (const [width, height] of [[375, 667], [640, 360]] as const) {

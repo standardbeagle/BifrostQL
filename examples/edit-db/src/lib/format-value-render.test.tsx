@@ -138,17 +138,17 @@ describe('formatColumnValue (render)', () => {
         expect(container.textContent).toBe('not-a-date');
     });
 
-    // Placeholder instants mean "not set". They render as a visible placeholder,
-    // never as a blank cell, and the stored value stays reachable on hover.
+    // H-29: the epoch and year 0001 are dates a row can hold. They read
+    // "unset", so a real 0001-01-01 looked like no value at all.
     it.each([
         ['epoch, nullable DateTime', '1970-01-01T00:00:00Z', 'DateTime'],
         ['year 0001, NOT NULL DateTime', '0001-01-01T00:00:00', 'DateTime!'],
         ['year 0001, DateTimeOffset', '0001-01-01T00:00:00+00:00', 'DateTimeOffset'],
-    ])('shows an unset placeholder for the %s sentinel', (_name, value, paramType) => {
+    ])('shows the stored %s as a date, not a placeholder', (_name, value, paramType) => {
         const { container } = render(<>{formatColumnValue(value, col({ paramType, dbType: 'datetime2' }))}</>);
-        const span = container.querySelector('span')!;
-        expect(span.textContent).toBe('unset');
-        expect(span.getAttribute('title')).toBe(value);
+        expect(container.textContent).not.toBe('unset');
+        expect(container.textContent).toMatch(/\d/);
+        expect(container.querySelector('span')!.getAttribute('title')).toMatch(/\d/);
     });
 
     it('formats real historical dates near the sentinels', () => {
@@ -204,5 +204,17 @@ describe('formatColumnValue: binary values (T-06)', () => {
     it('a raw display-format still shows the stored text', () => {
         const { container } = render(<>{formatColumnValue(JPEG, col({ paramType: 'String', dbType: 'varbinary', metadata: { 'display-format': 'raw' } }))}</>);
         expect(container.textContent).toBe(JPEG);
+    });
+
+    // H-40: a rowversion read AAAAAAAAB9k= in the grid.
+    it.each(['timestamp', 'rowversion'])('shows a SQL Server %s as 0x hex', (dbType) => {
+        const { container } = render(<>{formatColumnValue('AAAAAAAAB9k=', col({ paramType: 'String!', dbType }))}</>);
+        expect(container.textContent).toBe('0x00000000000007D9');
+    });
+
+    it('control: a MySQL timestamp is still a date-time', () => {
+        const { container } = render(<>{formatColumnValue('2026-01-01T10:00:00', col({ paramType: 'DateTime', dbType: 'timestamp' }))}</>);
+        expect(container.textContent).not.toMatch(/^0x/);
+        expect(container.textContent).toContain('2026');
     });
 });

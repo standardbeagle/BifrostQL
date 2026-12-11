@@ -117,4 +117,57 @@ describe('ContentPanel binary Download', () => {
         await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
         expect(saveFile.mock.calls[0][0]).toEqual({ filename: 'payload.png', content: png, mime: 'image/png', encoding: 'base64' });
     });
+
+    // H-39: every Attachment downloaded as content.pdf / content.png.
+    it("names the file by the row's stored file name, else by the row and column", async () => {
+        const saveFile = vi.fn(async (_file: SaveFileRequest) => undefined);
+        const { rerender } = render(
+            <EditorConfigProvider config={{ showStats: false, saveFile }}>
+                <ContentPanel target={{ ...binary, fileName: 'tiny.png', rowLabel: 'tiny.png' }} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />
+            </EditorConfigProvider>,
+        );
+        fireEvent.click(screen.getByRole('button', { name: /download/i }));
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
+        expect(saveFile.mock.calls[0][0].filename).toBe('tiny.png');
+
+        rerender(
+            <EditorConfigProvider config={{ showStats: false, saveFile }}>
+                <ContentPanel target={{ ...binary, rowKey: '2', rowLabel: 'Attachment ID 2' }} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />
+            </EditorConfigProvider>,
+        );
+        fireEvent.click(screen.getByRole('button', { name: /download/i }));
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2));
+        expect(saveFile.mock.calls[1][0].filename).toBe('Attachment ID 2-payload.png');
+    });
+});
+
+// H-36: a NULL or empty varbinary opened as "Text 0 chars" with Edit; typing
+// "hello world" and saving wrote 22 bytes of UTF-16 into the column.
+describe('ContentPanel NULL and empty binary', () => {
+    const blob = (value: string, isNull: boolean): ContentPanelTarget => ({ ...target(value), dbType: 'varbinary(max)', columnLabel: 'Content', isNull });
+
+    it.each([
+        ['NULL', true, 'NULL'],
+        ['empty', false, 'Empty (0 bytes)'],
+    ])('a %s binary value is Binary, says so, and offers no Edit', (_name, isNull, shown) => {
+        render(<ContentPanel target={blob('', isNull)} onSave={async () => {}} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />);
+        expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
+        expect(screen.getAllByText('Binary').length).toBeGreaterThan(0);
+        expect(screen.queryByText(/0 chars/)).not.toBeInTheDocument();
+        expect(screen.getByTestId('content-panel-empty')).toHaveTextContent(shown);
+    });
+
+    it('still offers Edit on a NULL text value, and says NULL', () => {
+        render(<ContentPanel target={{ ...target(''), isNull: true }} onSave={async () => {}} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />);
+        expect(screen.getByRole('button', { name: /edit/i })).toBeInTheDocument();
+        expect(screen.getByTestId('content-panel-empty')).toHaveTextContent('NULL');
+    });
+});
+
+// H-41: after Next row x3 the header read "Content · PDF document · 598 bytes".
+describe('ContentPanel row context', () => {
+    it('names the row it is showing in the header', () => {
+        render(<ContentPanel target={{ ...target('x'), rowLabel: 'invoice.pdf' }} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />);
+        expect(screen.getByTestId('content-panel-row')).toHaveTextContent('invoice.pdf');
+    });
 });

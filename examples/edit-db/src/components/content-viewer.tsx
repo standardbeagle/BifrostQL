@@ -37,6 +37,8 @@ interface ContentViewerProps {
      * content as absent. Expanding fetches the actual value.
      */
     deferred?: boolean;
+    /** A null that is JSON `null`, not SQL NULL (useNullProbe). */
+    jsonNull?: boolean;
 }
 
 function formatForPreview(value: string, kind: ContentKind): string {
@@ -46,7 +48,7 @@ function formatForPreview(value: string, kind: ContentKind): string {
     return value;
 }
 
-export function ContentViewer({ value, dbType, onExpand, deferred }: ContentViewerProps) {
+export function ContentViewer({ value, dbType, onExpand, deferred, jsonNull }: ContentViewerProps) {
     if (value === undefined && deferred) {
         // Unfetched large value: show a neutral "content lives here" affordance,
         // never a NULL badge (the row may well have content — it wasn't selected).
@@ -57,6 +59,10 @@ export function ContentViewer({ value, dbType, onExpand, deferred }: ContentView
                 {onExpand && <ExpandContentButton onExpand={onExpand} />}
             </span>
         );
+    }
+    // A jsonb 'null' read as NULL, and an edit then wrote SQL NULL over it (H-34).
+    if (value === null && jsonNull) {
+        return <span className="font-mono text-xs" title="JSON null (the column is not SQL NULL)">null</span>;
     }
     if (value === null || value === undefined) return <EmptyValue kind="null" />;
     // Native JSON columns arrive already parsed (object/array) from the GraphQL

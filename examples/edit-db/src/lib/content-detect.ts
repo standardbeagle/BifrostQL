@@ -23,6 +23,36 @@ export function isBinaryDbType(dbType: string): boolean {
     return binaryDbTypes.has(stripTypeArguments(dbType.toLowerCase()));
 }
 
+/**
+ * A SQL Server rowversion: an 8-byte row counter, base64 on the wire like
+ * every binary value. The catalog spells it `timestamp`, which on MySQL and
+ * SQLite is a date-time; the server maps the SQL Server one to `String` and
+ * the date-time to `DateTime`, so the paramType tells them apart (H-40).
+ */
+export function isRowVersionColumn(col: { dbType: string; paramType?: string }): boolean {
+    const base = stripTypeArguments(col.dbType.toLowerCase()).trim();
+    if (base === 'rowversion') return true;
+    return base === 'timestamp' && /^string!?$/i.test((col.paramType ?? '').trim());
+}
+
+/** A binary column: a binary/blob dbType, or a SQL Server rowversion. */
+export function isBinaryColumn(col: { dbType: string; paramType?: string }): boolean {
+    return isBinaryDbType(col.dbType) || isRowVersionColumn(col);
+}
+
+/** A base64 value as `0x` and upper-case hex, as SQL Server prints a rowversion. */
+export function binaryHex(base64: string): string {
+    let bytes: string;
+    try {
+        bytes = atob(base64);
+    } catch {
+        return base64;
+    }
+    let hex = '0x';
+    for (let i = 0; i < bytes.length; i++) hex += bytes.charCodeAt(i).toString(16).padStart(2, '0').toUpperCase();
+    return hex;
+}
+
 /** Check if a dbType is a native JSON type (json, jsonb). */
 export function isJsonDbType(dbType: string): boolean {
     return jsonDbTypes.has(stripTypeArguments(dbType.toLowerCase()));
@@ -87,9 +117,12 @@ export function isDeferredGridColumn(col: { dbType: string; isLargeValue?: boole
 
 /** Detect content kind from a string value and optional dbType hint */
 export function detectContentKind(value: string, dbType?: string): ContentKind {
-    if (!value) return 'text';
-
+    // The declared type first: an empty or NULL blob is still binary. Checked
+    // after the emptiness test, a NULL varbinary opened as "Text 0 chars" with
+    // Edit, and saving it wrote UTF-16 text into the column (H-36).
     if (dbType && isBinaryDbType(dbType)) return 'binary';
+
+    if (!value) return 'text';
 
     // Native JSON columns (json/jsonb) are JSON by declaration — trust the
     // schema even when the serialized value doesn't pass the bracket heuristic

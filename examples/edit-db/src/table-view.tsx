@@ -24,6 +24,10 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshTableData } from './lib/invalidate';
 import { isJsonColumn, isLargeValueColumn } from './lib/content-detect';
+import { fileNameColumnOf } from './lib/content-download';
+import { ownRowLabel } from './lib/row-label';
+import { describeRecordKey } from './lib/record-key';
+
 import { Table, Column } from './types/schema';
 import type { DrillFrame } from './lib/drill-stack';
 import { encodePkRoute, parsePkRoute, pkColumnsOf, pkFilterFor, rowIdOf, buildPkEqFilter, type PkFilter } from './lib/row-id';
@@ -35,6 +39,10 @@ import { gridFilterInput, tableFilterTypeName } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from './lib/query-keys';
 import type { ColumnFiltersState } from '@tanstack/react-table';
+
+function textOrUndefined(value: unknown): string | undefined {
+    return value === null || value === undefined || value === '' ? undefined : String(value);
+}
 
 interface TableViewParams {
     table: Table;
@@ -96,6 +104,20 @@ interface PanelState {
 
 /** TableView's grid fits its page size to its height before the first read (UI-028). */
 const WAIT_FOR_PAGE_SIZE = { waitForPageSize: true } as const;
+
+/**
+ * The grid row to mark: the row the content panel shows while it is open
+ * (Next row moved the panel with no sign in the grid of which row it now
+ * showed, H-41), else the row the caller selected. Exported for its test.
+ */
+export function markedRowId(
+    panelRow: Record<string, unknown> | undefined,
+    table: Pick<Table, 'primaryKeys'>,
+    panelRowIndex: number,
+    selectedRowId: string | null | undefined,
+): string | null | undefined {
+    return panelRow ? rowIdOf(panelRow, table, panelRowIndex) : selectedRowId;
+}
 
 export function TableView({ table, id, filterTable, filterColumn, selectedRowId, onRowSelect, onOpenColumn, stackingEnabled, onToggleStacking, goToRecord = false }: TableViewParams): JSX.Element {
     const deleteMutation = useDeleteMutation(table);
@@ -362,6 +384,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 : typeof rawValue === 'object'
                     ? JSON.stringify(rawValue, null, 2)
                     : String(rawValue);
+        const fileNameColumn = fileNameColumnOf(table.columns);
         return {
             value: stringValue,
             columnName: col.name,
@@ -369,38 +392,25 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             dbType: col.dbType,
             rowKey: panelPkRoute ?? `row-${panel.rowIndex}`,
             isReadOnly: col.isReadOnly || col.isPrimaryKey || col.isIdentity,
+            isNull: rawValue === null || rawValue === undefined,
+            rowLabel: (fileNameColumn ? textOrUndefined(panelRow[fileNameColumn]) : undefined)
+                ?? ownRowLabel(panelRow, table)
+                ?? (panel.pk ? describeRecordKey(table, panel.pk) : `Row ${panel.rowIndex + 1}`),
+            fileName: fileNameColumn ? panelRow[fileNameColumn] : undefined,
         };
     }, [panel, panelRow, panelPkRoute, table, panelNeedsFetch, panelFetchedValue, panelValueLoading, panelValueError]);
 
     // Single-field save from the content expand panel. Reuses the row update
     // mutation, keyed by the PK snapshotted when the panel opened — immune to
     // grid reorder. (panelPkEq is defined above, next to the deferred-value
-    // fetch it also drives.)
-    //
-    // Why the echo set is what it is — this is load-bearing, do NOT narrow it to
-    // just the edited column. The server's generated `Update_<table>` INPUT TYPE
-    // emits every NOT NULL column as GraphQL `Type!`, i.e. REQUIRED
-    // (TableSchemaGenerator.GetMutationParameterType takes nullability straight
-    // from the column and does not branch on the action — only Delete_ and the
-    // nested sync input relax it). Omitting a non-nullable column therefore fails
-    // input coercion before the mutation ever runs. The SQL SET clause is indeed
-    // "only provided fields", but the input type is not. So the minimum legal
-    // payload is: every non-nullable editable column + the edited one. Untouched
-    // NULLABLE (often wide) columns are excluded and skip the round trip.
-    //
-    // Known residual: echoing those columns is a read-then-write with no
-    // concurrency token, so a concurrent writer's change to another non-nullable
-    // column can be reverted. The fresh read immediately below narrows the window
-    // to the read→write gap but cannot close it. Closing it properly needs the
-    // server's ConcurrencyMutationTransformer (a declared version column), not a
-    // narrower payload — that would just break saves.
-    const editableColumns = useMemo(
-        () => table.columns.filter((c: Column) => !c.isReadOnly && !c.isIdentity),
-        [table],
-    );
+    // fetch it also drives.) The payload is the edited column and the key,
+    // nothing else: `Update_<t>` requires only the key, and echoing the row's
+    // other columns wrote back what a read could not carry exactly (a jsonb
+    // 'null' read as NULL went back as SQL NULL, H-34) and reverted a
+    // concurrent writer's change to them.
     const panelWriteColumns = useMemo(
-        () => editableColumns.filter((c: Column) => !c.isNullable || c.name === panel?.columnName),
-        [editableColumns, panel?.columnName],
+        () => table.columns.filter((c: Column) => !c.isReadOnly && !c.isIdentity && c.name === panel?.columnName),
+        [table, panel?.columnName],
     );
     const contentEditColumns = useMemo(() => panelWriteColumns.map((column: Column) => ({ column })), [panelWriteColumns]);
     const contentIdColumns = useMemo(() => pkColumnsOf(table), [table]);
@@ -423,25 +433,13 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             try { payload = JSON.parse(value); } catch { /* send raw; server validates */ }
         }
         try {
-            // Re-read the row fresh (by the snapshotted PK) so echoed columns
-            // reflect current server state, not the possibly-stale grid snapshot.
-            // Failing to fetch aborts the save (editor stays open) rather than
-            // writing a stale row.
-            const freshQuery = buildSingleRowQuery(table, panelPkEq, panelWriteColumns.map((c: Column) => c.name));
-            const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(freshQuery, panelPkEq.variables);
-            const fresh = res?.value?.data?.[0];
-            if (!fresh) throw new Error('Row no longer exists.');
-
-            const detail: Record<string, unknown> = {};
-            for (const c of panelWriteColumns) detail[c.name] = fresh[c.name] ?? null;
-            detail[panel.columnName] = payload;
-            await contentMutation.update(detail);
+            await contentMutation.update({ [panel.columnName]: payload });
         } catch (e: unknown) {
             toast(`Save failed: ${(e as Error).message}`, 'error');
             // Rethrow so ContentPanel keeps the editor open on failure.
             throw e;
         }
-    }, [panel, panelPkEq, table, panelWriteColumns, contentMutation, fetcher, toast]);
+    }, [panel, panelPkEq, table, contentMutation, toast]);
 
     const handlePanelClose = useCallback(() => {
         setPanel(null);
@@ -514,13 +512,11 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         try {
             const editableColumns = table.columns.filter((c: Column) => inlineEditableColumns.has(c.name));
             const idColumns = pkColumnsOf(table);
-            const changedColumnNames = new Set(entries.flatMap(([, e]) => Object.keys(e.changes)));
-            const writeCandidates = editableColumns.filter((c: Column) => !c.isNullable || changedColumnNames.has(c.name));
-            const fetchFields = [...new Set([...(table.primaryKeys ?? []), ...writeCandidates.map((c: Column) => c.name)])];
-
-            // Fresh re-read of every edited row in ONE query: the grid's projection
-            // excludes large values and may be stale, and Update_<t> requires the
-            // non-nullable echo (same rationale as the content panel's re-read).
+            // Every edited row's key re-read in ONE query, so a row deleted
+            // meanwhile refuses the save. Each payload is that row's own
+            // changes and its key: an update is sparse, and echoing other
+            // columns wrote back what the grid could not read exactly (H-34).
+            const fetchFields = [...(table.primaryKeys ?? [])];
             const rowsQuery = buildRowsByPkQuery(table, entries.map(([, e]) => e.pk), fetchFields);
             if (!rowsQuery) throw new Error('The edited rows have no resolvable primary keys.');
             const res = await fetcher.query<{ value: { data: Record<string, unknown>[] } }>(
@@ -642,7 +638,10 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 fetching={fetching}
                 primaryKeys={table.primaryKeys ?? []}
                 selectable={(access.canUpdate || access.canDelete) && !grouping}
-                selectedRowId={selectedRowId}
+                // The row the content panel shows is the marked row while the
+                // panel is open: Next row moved the panel with no sign in the
+                // grid of which row it now showed (H-41).
+                selectedRowId={markedRowId(panelRow, table, panelRowIndex, selectedRowId)}
                 onRowSelect={onRowSelect}
                 onSortingChange={onSortingChange}
                 onColumnFiltersChange={onColumnFiltersChange}

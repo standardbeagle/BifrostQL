@@ -167,7 +167,17 @@ internal sealed class OidcTestBrowser
     /// </summary>
     public async Task SignInAsync(OidcTestProvider provider)
     {
-        var challenge = await GetAsync("/");
+        var returned = await SignInFromAsync(provider, "/");
+        returned.Should().Be("/", "the handler signed in and returned to the app");
+    }
+
+    /// <summary>
+    /// <see cref="SignInAsync"/> starting from a browser navigation to <paramref name="path"/>;
+    /// answers the address the handler sent the browser back to after the callback.
+    /// </summary>
+    public async Task<string> SignInFromAsync(OidcTestProvider provider, string path)
+    {
+        var challenge = await GetAsync(path);
         challenge.StatusCode.Should().Be(HttpStatusCode.Redirect, "a browser navigation is sent to the provider");
         var location = challenge.Headers.Location!;
         location.GetLeftPart(UriPartial.Path).Should().Be(OidcTestProvider.AuthorizationEndpoint);
@@ -184,7 +194,7 @@ internal sealed class OidcTestBrowser
         };
         var signedIn = await SendAsync(callback);
         signedIn.StatusCode.Should().Be(HttpStatusCode.Redirect, await signedIn.Content.ReadAsStringAsync());
-        signedIn.Headers.Location!.OriginalString.Should().Be("/", "the handler signed in and returned to the app");
+        return signedIn.Headers.Location!.OriginalString;
     }
 }
 

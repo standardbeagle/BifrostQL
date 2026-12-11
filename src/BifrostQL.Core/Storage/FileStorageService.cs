@@ -77,6 +77,24 @@ namespace BifrostQL.Core.Storage
         }
 
         /// <summary>
+        /// The limits an upload to <paramref name="column"/> is held to, or null when it is not a
+        /// file column (or no bucket is configured for it): the smaller of the bucket's and the
+        /// column's <c>maxSize</c>, and the content types the column's <c>accept</c> (else the
+        /// bucket's <c>allowedMimeTypes</c>) lets through. <see cref="UploadFileAsync"/> enforces
+        /// these, and <c>_dbSchema</c> publishes them as the column's <c>file</c>, so a client
+        /// refuses what the server would before sending it.
+        /// </summary>
+        public FileColumnLimits? GetEnforcedLimits(IDbTable table, ColumnDto column, IDbModel model)
+        {
+            if (!IsFileStorageColumn(table, column, model))
+                return null;
+            var bucketConfig = GetBucketConfig(table, column, model);
+            if (bucketConfig is null)
+                return null;
+            return FileColumnLimits.From(bucketConfig, GetFileColumnConfig(column));
+        }
+
+        /// <summary>
         /// Uploads a file and returns the file metadata to store in the database.
         /// </summary>
         /// <remarks>
@@ -125,9 +143,7 @@ namespace BifrostQL.Core.Storage
             // Enforce the more restrictive of the bucket-level and column-level
             // max size, before any storage write (fix for size-cap-after-buffering
             // and for per-column limits never being enforced).
-            var effectiveMaxSize = bucketConfig.MaxFileSize;
-            if (columnConfig?.MaxFileSize is { } columnMaxSize && columnMaxSize < effectiveMaxSize)
-                effectiveMaxSize = columnMaxSize;
+            var effectiveMaxSize = FileColumnLimits.From(bucketConfig, columnConfig).MaxSize;
 
             if (content.Length > effectiveMaxSize)
             {

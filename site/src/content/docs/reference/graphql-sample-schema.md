@@ -703,6 +703,8 @@ type dbColumnSchema {
   defaultValue: String
   enumValues: [String!]
   enumLabels: [String!]
+  "A file column's upload limits, as _fileUpload enforces them; null when the column is not a file column."
+  file: dbFileColumnSchema
   "Raw metadata pairs. Admin callers get every pair; other callers get only the display-format, display-format-preview and label pairs, when configured."
   metadata: [dbMetadataSchema!]!
 }
@@ -710,6 +712,14 @@ type dbColumnSchema {
 type dbMetadataSchema {
   key: String!
   value: String!
+}
+
+"The limits an upload to a file column is held to."
+type dbFileColumnSchema {
+  "Largest upload accepted, in bytes: the smaller of the column's maxSize and its storage bucket's."
+  maxSize: Float!
+  "Content types an upload may carry (image/png, image/*): the column's accept, else the bucket's allowedMimeTypes. Null accepts any type."
+  accept: [String!]
 }
 ```
 <!-- generated:end sample-sdl -->

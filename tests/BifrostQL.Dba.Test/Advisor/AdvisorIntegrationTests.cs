@@ -49,6 +49,31 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
             @"since the server started \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\);"));
     }
 
+    [SkippableFact]
+    public async Task Level_3_counts_a_statement_once_when_the_missing_index_dmv_records_the_same_seek()
+    {
+        // H-01: the statement's own read and SQL Server's missing-index entry for that read stood
+        // side by side, so one statement's executions were counted twice and the covering set
+        // carried a second "mi:" family for it.
+        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-advisor-fold");
+        const string query = "SELECT c.region, SUM(o.total) FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.created_at >= '2025-12-30' AND o.created_at < '2025-12-31' GROUP BY c.region";
+        for (var i = 0; i < 10; i++)
+            await db.ScalarAsync(query);
+        var plain = await db.SessionAsync();
+        // The control: level 1 alone lists the DMV's entry for orders under its own "mi:" family.
+        var engineOnly = (await plain.Provider.AdvisorSource.SuggestAsync(plain, new DbaIndexSuggestionsRequest(1, null, null, false, null), CancellationToken.None)).Data!;
+        engineOnly.Suggestions.SelectMany(s => s.Benefit.Queries).Should().Contain(q => q.StartsWith("mi:", StringComparison.Ordinal) && q.EndsWith("@orders", StringComparison.Ordinal));
+        var session = WithWorkload(plain, new FixtureWorkload([new DbaWorkloadStatement("orders-region-day", query, 10, 10_000, 5_000, null)]));
+
+        var result = (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(3, null, null, true, null), CancellationToken.None)).Data!;
+
+        var queries = result.Suggestions.SelectMany(s => s.Benefit.Queries).ToList();
+        queries.Should().Contain("orders-region-day");
+        queries.Should().NotContain(q => q.StartsWith("mi:", StringComparison.Ordinal) && q.EndsWith("@orders", StringComparison.Ordinal),
+            "the DMV entry is that statement's own need, folded into it");
+    }
+
     [SkippableTheory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Level_2_from_a_workload_keys_on_the_filter_covers_the_selected_columns_and_applies_to_an_index_the_plan_uses(BifrostDbProvider engine)

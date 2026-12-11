@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow, Background, Controls, MiniMap, getBezierPath, useNodesInitialized, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
-import { humanizeTableName } from '@bifrostql/react';
+import { tableLabels } from '@bifrostql/react';
 import type { ErdSchemaTable, ErdTable as Table } from './types';
 import { useResolvedTheme } from '../hooks/useTheme';
 import type { ResolvedTheme } from '../lib/theme';
@@ -11,12 +11,19 @@ import { layoutErd, mapSchemaToErd, neighborhood, schemaName, type ErdEdge, type
 
 export const GET_ERD_SCHEMA = `query ErdSchema { _dbSchema { schema dbName graphQlName labelColumn primaryKeys isEditable metadata { key value } columns { dbName graphQlName paramType dbType isPrimaryKey isIdentity isNullable isReadOnly metadata { key value } } multiJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } singleJoins { name fieldName sourceColumnNames destinationTable destinationColumnNames relationshipKind isPolymorphic polymorphicTypeColumn polymorphicTypeValue } manyToManyJoins { name targetTable junctionTable junctionTargetField sourceColumnNames junctionSourceColumnNames junctionTargetColumnNames targetColumnNames hasPayload } } }`;
 
-/** Matches edit-db's schema normalization before graph mapping consumes it. */
+/**
+ * Matches edit-db's schema normalization before graph mapping consumes it. A
+ * table is labelled by react's one table-list rule (`tableLabels`), so
+ * `dbo.Customer` and `sales.Customer` read "Customer (dbo)" and
+ * "Customer (sales)" on their boxes and in the Table select, not two
+ * identical "Customer" entries.
+ */
 export function normalizeErdSchema(tables: ErdSchemaTable[]): Table[] {
-  return tables.map((table) => ({
+  const labels = tableLabels(tables.map((table) => ({ name: table.dbName, schema: table.schema })));
+  return tables.map((table, index) => ({
     ...table,
     name: table.graphQlName,
-    label: humanizeTableName(table.dbName),
+    label: labels[index],
     columns: table.columns.map((column) => ({ ...column, name: column.graphQlName })),
   }));
 }

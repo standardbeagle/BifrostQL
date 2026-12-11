@@ -25,6 +25,9 @@ function polymorphicLabel(join: RelationshipJoin): string {
 
 /** Convert the edit-db `_dbSchema` relationship shape into a diagram graph. */
 export function mapSchemaToErd(tables: Table[]): ErdGraph {
+  // A junction is named by its own table label (schema-qualified when its name
+  // is shared), never by humanizing its GraphQL name on its own.
+  const labelByName = new Map(tables.map((table) => [table.name, table.label]));
   const junctions = new Set(tables.flatMap((table) => (table.manyToManyJoins ?? []).map((m) => m.junctionTable)));
   const nodes = tables.filter((table) => !junctions.has(table.name)).map((table) => ({ id: table.name, type: 'table', position: { x: 0, y: 0 }, data: table }));
   const visible = new Set(nodes.map((node) => node.id));
@@ -57,7 +60,7 @@ export function mapSchemaToErd(tables: Table[]): ErdGraph {
       const key = `m2m:${pair}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push({ id: key, source: table.name, target: m2m.targetTable, style: { strokeDasharray: '8 4' }, label: `M2M via ${humanizeTableName(m2m.junctionTable)}`, data: { kind: 'many-to-many', columns: `${m2m.junctionSourceColumnNames.join(', ')} → ${m2m.junctionTargetColumnNames.join(', ')}` } });
+      edges.push({ id: key, source: table.name, target: m2m.targetTable, style: { strokeDasharray: '8 4' }, label: `M2M via ${labelByName.get(m2m.junctionTable) || humanizeTableName(m2m.junctionTable)}`, data: { kind: 'many-to-many', columns: `${m2m.junctionSourceColumnNames.join(', ')} → ${m2m.junctionTargetColumnNames.join(', ')}` } });
     }
   }
   return { nodes, edges };

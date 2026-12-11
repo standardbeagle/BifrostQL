@@ -66,6 +66,24 @@ describe("generated labels", () => {
     expect(def.subforms?.[0].label).toBe("Order Line");
     expect(def.fields.map((f) => f.label)).toEqual(["Order ID", "Tbl Ref Code"]);
   });
+
+  it("tells two subforms of same-named child tables in different schemas apart", () => {
+    const twoSchemas: BuilderSchema = {
+      tables: [
+        { schema: "dbo", name: "Customer", qualified: "dbo.Customer", graphQlName: "Customer" },
+        { schema: "dbo", name: "Note", qualified: "dbo.Note", graphQlName: "Note" },
+        { schema: "sales", name: "Note", qualified: "sales.Note", graphQlName: "sales_Note" },
+      ],
+      columns: [{ table: "dbo.Customer", name: "Id", type: "int", nullable: false, isPrimaryKey: true }],
+      relationships: [
+        { leftTable: "dbo.Note", leftColumns: ["CustomerId"], rightTable: "dbo.Customer", rightColumns: ["Id"] },
+        { leftTable: "sales.Note", leftColumns: ["CustomerId"], rightTable: "dbo.Customer", rightColumns: ["Id"] },
+      ],
+    } as BuilderSchema;
+    const def = buildFormFromTable(twoSchemas, "dbo.Customer");
+    expect(def.title).toBe("Customer");
+    expect(def.subforms?.map((s) => s.label)).toEqual(["Note (dbo)", "Note (sales)"]);
+  });
 });
 
 describe("buildFormFromTable", () => {

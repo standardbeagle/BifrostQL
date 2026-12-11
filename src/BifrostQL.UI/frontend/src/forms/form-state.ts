@@ -13,6 +13,7 @@
  */
 
 import { columnLabel, humanizeTableName } from "@bifrostql/react";
+import { tableLabel } from "../designer/table-label";
 import type { BuilderSchema, BuilderColumn } from "../lib/builder-bridge";
 
 export interface FormSubform {
@@ -105,9 +106,14 @@ export function buildFormFromTable(schema: BuilderSchema, qualified: string): Fo
     include: true,
   }));
 
+  // The table list's own label rule: a name two schemas share carries its
+  // schema ("Order Line (sales)"), so two subforms never read the same.
+  const labelOf = (ref: string) =>
+    schema.tables.some((t) => t.qualified === ref) ? tableLabel(ref, schema.tables) : humanizeTableName(ref);
+
   return {
     table: qualified,
-    title: humanizeTableName(qualified),
+    title: labelOf(qualified),
     columns: 1,
     fields,
     subforms: schema.relationships
@@ -117,7 +123,7 @@ export function buildFormFromTable(schema: BuilderSchema, qualified: string): Fo
         childTable: r.leftTable,
         parentColumns: r.rightColumns,
         childColumns: r.leftColumns,
-        label: humanizeTableName(r.leftTable),
+        label: labelOf(r.leftTable),
         mode: "grid" as const,
       })),
   };

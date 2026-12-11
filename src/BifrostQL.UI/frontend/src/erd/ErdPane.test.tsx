@@ -192,6 +192,42 @@ describe('ErdPane relationships and export', () => {
   });
 });
 
+/** One table name in two schemas, plus a junction that shares a name with another schema's table. */
+const sameNameSchemaFixture: ErdSchemaTable[] = [
+  { schema: 'dbo', dbName: 'Customer', graphQlName: 'Customer', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [],
+    manyToManyJoins: [{ name: 'Tag', targetTable: 'Tag', junctionTable: 'sales_CustomerTag', junctionTargetField: 'tag', sourceColumnNames: ['id'], junctionSourceColumnNames: ['customerId'], junctionTargetColumnNames: ['tagId'], targetColumnNames: ['id'], hasPayload: false }] },
+  { schema: 'sales', dbName: 'Customer', graphQlName: 'sales_Customer', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+  { schema: 'dbo', dbName: 'Tag', graphQlName: 'Tag', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+  { schema: 'dbo', dbName: 'CustomerTag', graphQlName: 'CustomerTag', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+  { schema: 'sales', dbName: 'CustomerTag', graphQlName: 'sales_CustomerTag', labelColumn: 'id', primaryKeys: ['id'], columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [] },
+];
+
+describe('ErdPane table labels', () => {
+  afterEach(() => cleanup());
+
+  it('tells same-named tables in two schemas apart on their boxes and in the Table select', async () => {
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: sameNameSchemaFixture }) };
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    await screen.findByTitle('Open sales_Customer in editor');
+
+    const select = screen.getByRole('combobox', { name: 'Table' });
+    const options = [...select.querySelectorAll('option')].map((option) => option.textContent);
+    expect(options).toContain('Customer (dbo)');
+    expect(options).toContain('Customer (sales)');
+    expect(options).not.toContain('Customer');
+    expect(screen.getByTitle('Open Customer in editor').textContent).toContain('Customer (dbo)');
+    expect(screen.getByTitle('Open sales_Customer in editor').textContent).toContain('Customer (sales)');
+    // A table whose name is unique keeps its plain label.
+    expect(options).toContain('Tag');
+  });
+
+  it('names an M2M junction by its own schema-qualified label', () => {
+    const graph = mapSchemaToErd(normalizeErdSchema(sameNameSchemaFixture));
+    const m2m = graph.edges.filter((edge) => edge.data?.kind === 'many-to-many');
+    expect(m2m.map((edge) => edge.label)).toEqual(['M2M via Customer Tag (sales)']);
+  });
+});
+
 describe('ER diagram export follows the theme', () => {
   afterEach(() => { cleanup(); act(() => themeStore.setPreference('system')); localStorage.clear(); });
 

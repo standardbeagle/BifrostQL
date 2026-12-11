@@ -9,7 +9,15 @@ namespace BifrostQL.Core.Modules;
 /// </summary>
 public sealed class StateMachineMutationTransformer : IMutationTransformer, IModuleNamed
 {
-    private const string InvalidTransitionMessage = "State transition is not permitted.";
+    /// <summary>The generic refusal of a state transition. Names no row, column or rule.</summary>
+    public const string InvalidTransitionMessage = "State transition is not permitted.";
+
+    /// <summary>
+    /// The refusal of an update that writes nothing but a <c>transition-actors</c> column, which
+    /// only BifrostQL writes.
+    /// </summary>
+    public const string RecordOnlyWriteMessage =
+        "The update writes only a field the server records. Leave it out and send the fields to change.";
 
     private readonly PolicyEvaluator _evaluator = new();
 
@@ -26,11 +34,13 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
     }
 
     /// <summary>
-    /// A <c>transition-not-by</c> rule reads the row's author inside the write's transaction, so
-    /// such a table stays off the bulk batch path, where no transaction exists yet.
+    /// A <c>transition-not-by</c> rule reads the row's author, and a <c>transition-actors</c>
+    /// record is read and extended, inside the write's transaction, so such a table stays off the
+    /// bulk batch path, where no transaction exists yet.
     /// </summary>
     public bool RequiresWriteTransaction(IDbTable table)
-        => StateMachineConfigCollector.FromTable(table)?.Transitions.Any(t => t.DistinctActorColumn is not null) == true;
+        => StateMachineConfigCollector.FromTable(table) is { } definition
+           && (definition.ActorRecords.Count > 0 || definition.Transitions.Any(t => t.DistinctActorColumns.Count > 0));
 
     public ValueTask<MutationTransformResult> TransformAsync(
         IDbTable table,
@@ -50,8 +60,20 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
         if (context is null) throw new ArgumentNullException(nameof(context));
 
         var definition = StateMachineConfigCollector.FromTable(table);
-        if (definition is null || !TryGetValue(data, definition.StateColumn, out var newStateValue))
+        if (definition is null)
             return Allowed(mutationType, data);
+
+        // A record column is BifrostQL's: no client value reaches it on any write, whoever sends it.
+        if (DropRecordColumns(table, definition, data) && mutationType == MutationType.Update && !WritesNonKeyColumn(table, data))
+            return Denied(mutationType, data, RecordOnlyWriteMessage);
+
+        if (!TryGetValue(data, definition.StateColumn, out var newStateValue))
+        {
+            // An insert that omits the state starts in the initial state (the column's default).
+            if (mutationType == MutationType.Insert)
+                RecordInsert(definition, data, definition.InitialState, context);
+            return Allowed(mutationType, data);
+        }
 
         var newState = newStateValue?.ToString();
         if (string.IsNullOrWhiteSpace(newState) || !definition.States.Contains(newState))
@@ -59,9 +81,10 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
 
         if (mutationType == MutationType.Insert)
         {
-            return string.Equals(newState.Trim(), definition.InitialState, StringComparison.OrdinalIgnoreCase)
-                ? Allowed(mutationType, data)
-                : Denied(mutationType, data);
+            if (!string.Equals(newState.Trim(), definition.InitialState, StringComparison.OrdinalIgnoreCase))
+                return Denied(mutationType, data);
+            RecordInsert(definition, data, newState.Trim(), context);
+            return Allowed(mutationType, data);
         }
 
         if (!TryGetValue(context.CurrentRow, definition.StateColumn, out var currentStateValue))
@@ -91,15 +114,45 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
         if (!StateMachineRoleGate.CanUseTransition(transition, identity, _evaluator, PolicyConfigCollector.AdminRoleOf(table)))
             return Denied(mutationType, data);
 
-        if (transition.DistinctActorColumn is { } authorColumn
-            && !await IsDistinctActorAsync(table, data, context, authorColumn))
-            return Denied(mutationType, data);
-
         // A transition names its row by the full key. One missing component means the row
         // cannot be identified to the observers, so the transition is refused, not reported
         // against a partial key.
         if (TryResolveEntityKey(table, data) is not { } entityKey)
             return Denied(mutationType, data);
+
+        var entering = definition.ActorRecords
+            .Where(r => string.Equals(r.State, newState.Trim(), StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (transition.DistinctActorColumns.Count > 0 || entering.Length > 0)
+        {
+            var actor = TransitionActors.ActorText(context.Model, context.UserContext);
+            var columns = transition.DistinctActorColumns.Concat(entering.Select(r => r.Column))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var row = await context.LoadRowForUpdateAsync(table, columns, entityKey);
+            if (row is null)
+                return Denied(mutationType, data);
+            object? Read(string column) => row.TryGetValue(column, out var value) ? value : null;
+
+            switch (TransitionActors.Judge(definition, transition, Read, actor))
+            {
+                case NotByVerdict.NamesCaller:
+                    return Denied(mutationType, data, transition.NotByMessage ?? InvalidTransitionMessage);
+                case NotByVerdict.Unknown:
+                    return Denied(mutationType, data);
+            }
+
+            // The caller moves the row into a recorded state: they join the record. A missing
+            // record stays missing, since the earlier entrants are unknown, and so does one a
+            // caller with no audit actor enters.
+            foreach (var record in entering)
+            {
+                var actors = TransitionActors.ParseRecord(Read(record.Column));
+                data[record.Column] = actors is null || actor is null
+                    ? null
+                    : TransitionActors.Serialize(actors.Any(a => SameActor(a, actor)) ? actors : actors.Append(actor));
+            }
+        }
 
         return new MutationTransformResult
         {
@@ -119,35 +172,44 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
     }
 
     /// <summary>
-    /// The caller's audit actor — the same "who" the created-by column is stamped with — differs
-    /// from the row's <paramref name="authorColumn"/>. Read in the write's transaction under the
-    /// update lock. Fails closed: no actor, no key, no row, or no recorded author all deny,
-    /// because separation cannot be shown. The answer is the generic transition denial, so it
-    /// reveals nothing about the row.
+    /// Removes every <c>transition-actors</c> column the client sent. True when one was sent.
     /// </summary>
-    private static async Task<bool> IsDistinctActorAsync(
-        IDbTable table, Dictionary<string, object?> data, MutationTransformContext context, string authorColumn)
+    private static bool DropRecordColumns(IDbTable table, StateMachineDefinition definition, Dictionary<string, object?> data)
     {
-        var actor = Convert.ToString(
-            AuditMutationTransformer.ResolveActor(context.Model, context.UserContext), CultureInfo.InvariantCulture);
-        if (string.IsNullOrWhiteSpace(actor))
+        if (definition.ActorRecords.Count == 0)
             return false;
-
-        var key = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var column in table.KeyColumns)
+        var dropped = false;
+        foreach (var key in data.Keys.ToArray())
         {
-            if (!data.TryGetValue(column.ColumnName, out var value) || value is null)
-                return false;
-            key[column.ColumnName] = value;
+            if (definition.RecordIn(key) is not null
+                || (table.GraphQlLookup.TryGetValue(key, out var column) && definition.RecordIn(column.DbName) is not null))
+            {
+                data.Remove(key);
+                dropped = true;
+            }
         }
-        if (key.Count == 0)
-            return false;
+        return dropped;
+    }
 
-        var row = await context.LoadRowForUpdateAsync(table, new[] { authorColumn }, key);
-        var author = row is not null && row.TryGetValue(authorColumn, out var authorValue)
-            ? Convert.ToString(authorValue is DBNull ? null : authorValue, CultureInfo.InvariantCulture)
-            : null;
-        return !string.IsNullOrWhiteSpace(author) && !SameActor(author, actor);
+    private static bool WritesNonKeyColumn(IDbTable table, Dictionary<string, object?> data)
+        => data.Keys.Any(k => !table.KeyColumns.Any(c => string.Equals(c.ColumnName, k, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// An insert starts every record: the caller alone for a record of the state the row starts
+    /// in (missing when the caller has no audit actor), and an empty list for any other state.
+    /// </summary>
+    private static void RecordInsert(
+        StateMachineDefinition definition, Dictionary<string, object?> data, string state, MutationTransformContext context)
+    {
+        if (definition.ActorRecords.Count == 0)
+            return;
+        var actor = TransitionActors.ActorText(context.Model, context.UserContext);
+        foreach (var record in definition.ActorRecords)
+        {
+            data[record.Column] = !string.Equals(record.State, state, StringComparison.OrdinalIgnoreCase)
+                ? TransitionActors.Serialize(Array.Empty<string>())
+                : actor is null ? null : TransitionActors.Serialize(new[] { actor });
+        }
     }
 
     /// <summary>
@@ -208,12 +270,13 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
             ConflictOnNoRows = true,
         };
 
-    private static MutationTransformResult Denied(MutationType mutationType, Dictionary<string, object?> data) =>
+    private static MutationTransformResult Denied(
+        MutationType mutationType, Dictionary<string, object?> data, string message = InvalidTransitionMessage) =>
         new()
         {
             MutationType = mutationType,
             Data = data,
-            Errors = new[] { InvalidTransitionMessage },
+            Errors = new[] { message },
         };
 
     private static Dictionary<string, object?>? TryResolveEntityKey(IDbTable table, Dictionary<string, object?> data)

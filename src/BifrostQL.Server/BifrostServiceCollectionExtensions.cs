@@ -36,7 +36,7 @@ namespace BifrostQL.Server
         /// <summary>
         /// Mounts the GraphQL endpoint and playground. With auth enabled,
         /// <paramref name="gateScope"/> decides which requests the login gate
-        /// (<see cref="UIAuthMiddleware.UseUiAuth"/>) covers:
+        /// (<see cref="UIAuthMiddleware.UseUiAuth(IApplicationBuilder)"/>) covers:
         /// <see cref="BifrostAuthGateScope.AllRoutes"/> (the default) gates every request that
         /// reaches this point in the pipeline, the host's own routes included;
         /// <see cref="BifrostAuthGateScope.BifrostRoutes"/> gates only the GraphQL endpoint and
@@ -64,7 +64,31 @@ namespace BifrostQL.Server
             // own 401 and reads Basic credentials, which the gate would refuse before OData saw them.
             if (app.ApplicationServices.GetService<OData.ODataOptions>() is { FromConfigurationSection: true })
                 OData.ODataApplicationBuilderExtensions.UseBifrostOData(app);
-            app.IfFluent(useAuth && gateAllRoutes, a => a.UseUiAuth());
+            // Inbound hooks (a root `Hooks` section) sit ahead of the login gate too: each route
+            // declares its own authentication, and a provider or a link holder has no session.
+            BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, useAuth);
+            // A link's page (a GET or HEAD under `link-paths`) is never cached and never sent on as
+            // a referrer: its URL carries the link value. With auth on it passes the login gate.
+            app.Use(async (context, next) =>
+            {
+                // Only a request with no sign-in is a link page's visitor; a signed-in one needs no
+                // pass, and skipping it keeps the model load off signed-in traffic.
+                if (!(context.User?.Identity?.IsAuthenticated ?? false)
+                    && await LinkAdmission.IsLinkPageAsync(context, endpointPath, playgroundPath))
+                {
+                    context.Items[LinkPageItemKey] = true;
+                    LinkAdmission.AddResponseHeaders(context);
+                }
+                await next(context);
+            });
+            app.IfFluent(useAuth && gateAllRoutes, a => a.UseUiAuth(async context =>
+            {
+                if (context.Items.ContainsKey(LinkPageItemKey))
+                    return true;
+                if (!IsEndpointPath(context, endpointPath))
+                    return false;
+                return await AdmitLinkGraphQlAsync(context, endpointPath);
+            }));
             // Session endpoints the root sections turn on. Each refuses anything but a signed-in
             // session itself, so they hold whichever gate scope the host chose.
             if (useAuth && app.ApplicationServices.GetService<BifrostQL.Server.Auth.ApiTokens.ApiTokenSettings>() is { } apiTokens)
@@ -80,7 +104,7 @@ namespace BifrostQL.Server
             app.Map(endpointPath, branch =>
             {
                 if (useAuth && !gateAllRoutes)
-                    branch.UseUiAuth();
+                    branch.UseUiAuth(context => AdmitLinkGraphQlAsync(context, endpointPath));
                 branch.UseMiddleware<BifrostHttpMiddleware>();
             });
             app.UseGraphQLGraphiQL(playgroundPath,
@@ -91,6 +115,29 @@ namespace BifrostQL.Server
                     RequestCredentials = GraphQL.Server.Ui.GraphiQL.RequestCredentials.SameOrigin,
                 });
             return app;
+        }
+
+        private const string LinkPageItemKey = "bifrost.link-page";
+
+        /// <summary>Whether the request addresses the GraphQL endpoint itself (not a path under it).</summary>
+        private static bool IsEndpointPath(HttpContext context, string endpointPath)
+            => string.Equals((context.Request.PathBase + context.Request.Path).Value?.TrimEnd('/'),
+                endpointPath.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The login gate's answer for an anonymous request at the GraphQL endpoint: let it through
+        /// as a possible link read when the model has link objects and the address has permits
+        /// left (null: answered 429), else apply the gate. What it may read is decided by the
+        /// middleware and the read funnel (<see cref="BifrostQL.Core.Auth.LinkRead"/>).
+        /// </summary>
+        private static async Task<bool?> AdmitLinkGraphQlAsync(HttpContext context, string endpointPath)
+        {
+            if (!await LinkAdmission.IsLinkGraphQlRequestAsync(context, endpointPath))
+                return false;
+            if (!LinkAdmission.TryAdmitRate(context))
+                return null;
+            context.Items[LinkAdmission.GraphQlItemKey] = true;
+            return true;
         }
 
         public static FluentT IfFluent<FluentT, ResultT>(this FluentT fluent, bool check, Func<FluentT, ResultT> doConfig)

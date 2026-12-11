@@ -263,6 +263,21 @@ internal static class WriteScope
             return dialect.EscapeIdentifier(column.DbName);
         };
 
+    /// <summary>
+    /// A row an insert proposes, before it exists: a column <paramref name="data"/> names reads the
+    /// bound value (a SQL <c>NULL</c> for null), and any other column reads <c>NULL</c>, so a term
+    /// over a column the values leave out matches nothing. <c>_canCreate</c> judges an insert over
+    /// it; the insert itself is judged on its stored row (<see cref="WriteScopeGuard.InsertedRowCheck"/>).
+    /// </summary>
+    public static ColumnReader ProposedRow(IReadOnlyDictionary<string, object?> data)
+        => (column, dialect, parameters) =>
+        {
+            if (!TryGetValue(data, column.DbName, out var value) || value is null)
+                return "NULL";
+            var param = parameters.AddParameter(value);
+            return DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.ParameterDataType, value);
+        };
+
     private static bool TryGetValue(IReadOnlyDictionary<string, object?> data, string column, out object? value)
     {
         foreach (var (key, v) in data)

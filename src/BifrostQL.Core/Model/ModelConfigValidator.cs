@@ -110,6 +110,14 @@ namespace BifrostQL.Core.Model
                 }
                 try
                 {
+                    Auth.LinkRead.ParsePaths(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Security.LinkPaths}]: {ex.Message}");
+                }
+                try
+                {
                     Schema.SchemaGenerator.IsRawSqlEnabled(model);
                 }
                 catch (InvalidOperationException ex)
@@ -125,13 +133,14 @@ namespace BifrostQL.Core.Model
                 ValidateAdminRoleIsModelWide(table, rootAdminRole, errors);
                 ValidateComputedColumns(table, errors);
                 ValidateColumnReference(table, MetadataKeys.Security.TenantFilter, errors);
+                ValidateLinkRead(table, errors);
                 ValidateColumnReference(table, MetadataKeys.SoftDelete.Column, errors);
                 ValidateColumnReference(table, MetadataKeys.SoftDelete.DeletedBy, errors);
                 ValidateColumnReference(table, MetadataKeys.Concurrency.Token, errors);
                 ValidateSoftDeleteNullability(table, errors);
                 ValidateSoftDeleteActor(model, table, errors);
                 ValidateAutoFilter(table, errors);
-                ValidateStateMachine(table, errors);
+                ValidateStateMachine(model, table, errors);
                 ValidatePolicy(table, model.TypeMapper, errors);
                 ValidateWriteScope(model, table, errors);
                 ValidateCdcTokens(table, errors);
@@ -651,6 +660,24 @@ namespace BifrostQL.Core.Model
         /// the first query. Reuses <see cref="Modules.Fts.FtsConfig.FromTable"/> so
         /// validation cannot drift from the runtime parse.
         /// </summary>
+        /// <summary>
+        /// <c>link-read</c> is parsed by the runtime parser (<see cref="Auth.LinkRead.ColumnFor"/>): a
+        /// missing or non-string column, or the key on a tenant- or auto-filtered object, refuses
+        /// the model rather than opening a link that reads past the tenant filter.
+        /// </summary>
+        private static void ValidateLinkRead(IDbTable table, List<string> errors)
+        {
+            try
+            {
+                Auth.LinkRead.ColumnFor(table);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add(Problem(table, MetadataKeys.Security.LinkRead,
+                    table.GetMetadataValue(MetadataKeys.Security.LinkRead), ex.Message));
+            }
+        }
+
         private static void ValidateFtsColumns(IDbTable table, List<string> errors)
         {
             try
@@ -1026,6 +1053,21 @@ namespace BifrostQL.Core.Model
                 errors.Add(Problem(table, MetadataKeys.Policy.Actions,
                     table.GetMetadataValue(MetadataKeys.Policy.Actions), ex.Message));
                 return;
+            }
+
+            // A refusal sentence answers only a write-requires refusal, so one on a column without
+            // the grant would never be said.
+            foreach (var column in table.Columns)
+            {
+                var message = column.GetMetadataValue(MetadataKeys.Policy.WriteRequiresMessage);
+                if (message is null)
+                    continue;
+                if (string.IsNullOrWhiteSpace(message))
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteRequiresMessage, column.ColumnName,
+                        "the sentence is empty"));
+                else if (column.GetMetadataValue(MetadataKeys.Policy.WriteRequires) is null)
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteRequiresMessage, column.ColumnName,
+                        $"the column has no '{MetadataKeys.Policy.WriteRequires}' for the sentence to answer"));
             }
 
             if (!policy.HasPolicy)
@@ -2604,7 +2646,7 @@ namespace BifrostQL.Core.Model
             return keys.FirstOrDefault(table.Metadata.ContainsKey) ?? MetadataKeys.Ldap.ObjectClass;
         }
 
-        private static void ValidateStateMachine(IDbTable table, List<string> errors)
+        private static void ValidateStateMachine(IDbModel model, IDbTable table, List<string> errors)
         {
             StateMachineDefinition? definition;
             try
@@ -2624,19 +2666,72 @@ namespace BifrostQL.Core.Model
             if (!DbColumnExists(table, definition.StateColumn))
                 errors.Add(Problem(table, MetadataKeys.StateMachine.StateColumn, definition.StateColumn, "state column does not exist"));
 
-            foreach (var transition in definition.Transitions.Where(t => t.DistinctActorColumn is not null))
+            ValidateTransitionActors(model, table, definition, errors);
+
+            foreach (var transition in definition.Transitions)
             {
-                if (!DbColumnExists(table, transition.DistinctActorColumn!))
-                    errors.Add(Problem(table, MetadataKeys.StateMachine.TransitionNotBy, transition.DistinctActorColumn,
-                        "author column does not exist"));
-                // The author must be server-stamped once, on insert. An unstamped column is
-                // client-written, so the author could name someone else and approve their own
-                // row; updated-by is rewritten by every later editor, so it names the last
-                // editor, not the author.
-                else if (!table.ColumnLookup[transition.DistinctActorColumn!]
+                foreach (var authorColumn in transition.DistinctActorColumns)
+                {
+                    if (!DbColumnExists(table, authorColumn))
+                    {
+                        errors.Add(Problem(table, MetadataKeys.StateMachine.TransitionNotBy, authorColumn,
+                            "author column does not exist"));
+                        continue;
+                    }
+                    // A transition-actors column names everyone who moved the row into the state
+                    // it records, so it answers only for a transition out of that state.
+                    if (definition.RecordIn(authorColumn) is { } record)
+                    {
+                        if (!string.Equals(record.State, transition.From, StringComparison.OrdinalIgnoreCase))
+                            errors.Add(Problem(table, MetadataKeys.StateMachine.TransitionNotBy, authorColumn,
+                                $"'{MetadataKeys.StateMachine.TransitionActors}' column records state '{record.State}', " +
+                                $"not the from state of {transition.From}->{transition.To}"));
+                        continue;
+                    }
+                    // Otherwise the author must be server-stamped once, on insert. An unstamped
+                    // column is client-written, so the author could name someone else and approve
+                    // their own row; updated-by is rewritten by every later editor, so it names the
+                    // last editor, not the author.
+                    if (!table.ColumnLookup[authorColumn]
                              .CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedBy))
-                    errors.Add(Problem(table, MetadataKeys.StateMachine.TransitionNotBy, transition.DistinctActorColumn,
-                        "author column must declare populate: created-by"));
+                        errors.Add(Problem(table, MetadataKeys.StateMachine.TransitionNotBy, authorColumn,
+                            "author column must declare populate: created-by, or be a " +
+                            $"'{MetadataKeys.StateMachine.TransitionActors}' column recording the transition's from state"));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A <c>transition-actors</c> column holds what BifrostQL alone records. It must exist, be
+        /// nullable with no default (a default would pass off a row nobody recorded as recorded),
+        /// be no key, state or populate-stamped column, and the model must name the actor claim.
+        /// </summary>
+        private static void ValidateTransitionActors(
+            IDbModel model, IDbTable table, StateMachineDefinition definition, List<string> errors)
+        {
+            if (definition.ActorRecords.Count == 0)
+                return;
+            var key = MetadataKeys.StateMachine.TransitionActors;
+            if (!AuditMutationTransformer.HasActorSource(model))
+                errors.Add(Problem(table, key, table.GetMetadataValue(key),
+                    $"the model must name '{MetadataKeys.Audit.UserKey}' so the actors can be recorded"));
+            foreach (var record in definition.ActorRecords)
+            {
+                if (!table.ColumnLookup.TryGetValue(record.Column, out var column))
+                {
+                    errors.Add(Problem(table, key, record.Column, "column does not exist"));
+                    continue;
+                }
+                if (!column.IsNullable)
+                    errors.Add(Problem(table, key, record.Column, "column must be nullable: null marks a row whose actors are unknown"));
+                if (column.HasDefault)
+                    errors.Add(Problem(table, key, record.Column,
+                        "column must have no database default: a default would read as a record nobody made"));
+                if (column.IsPrimaryKey
+                    || string.Equals(column.ColumnName, definition.StateColumn, StringComparison.OrdinalIgnoreCase)
+                    || !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker)))
+                    errors.Add(Problem(table, key, record.Column,
+                        "column must be its own: not a key, the state column or a populate column"));
             }
         }
 

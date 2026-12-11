@@ -194,6 +194,7 @@ namespace BifrostQL.Core.Resolvers
             }
 
             query.FieldFor("_dbSchema").Resolver = this;
+            query.FieldFor(CanCreateResolver.FieldName).Resolver = this;
             query.FieldFor("_grants").Resolver = this;
             query.FieldFor("_policyGrants").Resolver = this;
             query.FieldFor(Schema.SchemaGenerator.MaxQueryRowsFieldName).Resolver = this;
@@ -263,8 +264,9 @@ namespace BifrostQL.Core.Resolvers
                 new AggregateTableResolver(table);
 
             var rowType = builder.Types.For(AggregateSurface.AggregateRowTypeName(table));
+            var groupRowResolver = AggregateFieldResolver.ForGroupRow(table);
             foreach (var column in AggregateSurface.GroupableColumns(table))
-                rowType.FieldFor(column.GraphQlName).Resolver = AggregateFieldResolver.Instance;
+                rowType.FieldFor(column.GraphQlName).Resolver = groupRowResolver;
             rowType.FieldFor(AggregateSurface.CountField).Resolver = AggregateFieldResolver.Instance;
 
             var groupable = AggregateSurface.GroupableColumns(table).ToList();
@@ -398,6 +400,7 @@ namespace BifrostQL.Core.Resolvers
             }
 
             map[(queryType, "_dbSchema")] = new MetaSchemaResolver(model);
+            map[(queryType, CanCreateResolver.FieldName)] = new CanCreateResolver(model);
             map[(queryType, "_grants")] = new CallerGrantsResolver();
             map[(queryType, "_policyGrants")] = new PolicyGrantCatalogueResolver(model);
             map[(queryType, Schema.SchemaGenerator.MaxQueryRowsFieldName)] = new MaxQueryRowsResolver(model);

@@ -105,7 +105,8 @@ public sealed class TableReadChain
         QueryType queryType = QueryType.Standard,
         string path = "",
         bool isNestedQuery = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TableFilter? requestFilter = null)
     {
         if (model is null) throw new ArgumentNullException(nameof(model));
         if (table is null) throw new ArgumentNullException(nameof(table));
@@ -120,6 +121,9 @@ public sealed class TableReadChain
             QueryType = queryType,
             Path = string.IsNullOrEmpty(path) ? table.GraphQlName : path,
             IsNestedQuery = isNestedQuery,
+            // The surface's own predicate, when it has one (a link download's link value), so a
+            // transformer that judges the request's filter (Auth.LinkRead.TryScope) sees it.
+            Filter = requestFilter,
         };
 
         // InternalDiff decrypts unconditionally, and the rows never leave the process.

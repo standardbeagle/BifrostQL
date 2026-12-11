@@ -68,7 +68,7 @@ public sealed class BinaryTransportParityGuardTests
 
     /// <summary>Server folders and files that belong to other front doors, not to the GraphQL path.</summary>
     private static readonly string[] OtherFrontDoorFolders =
-        { "S3", "Feeds", "OData", "Grpc", "Pgwire", "Resp", "Ldap", "Prometheus", "SchemaReload", "Connectors", "obj", "bin" };
+        { "S3", "Feeds", "OData", "Grpc", "Pgwire", "Resp", "Ldap", "Prometheus", "SchemaReload", "Connectors", "Hooks", "obj", "bin" };
 
     private static readonly string[] OtherFrontDoorFiles =
     {

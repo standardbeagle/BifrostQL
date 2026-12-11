@@ -15,7 +15,7 @@ import { canDrillDown, currentLevel, dateLevelsBelow, drilledDefinition, drillLe
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
-import { PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
+import { columnLabelsOf, isNumericColumn, PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
 
 /**
  * Run a chart's aggregate and map it, with its foreign-key dimensions named by
@@ -25,6 +25,56 @@ import { PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables,
  * (once per fetcher) and refuses a chart that needs more.
  */
 export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns">> | undefined): Promise<ChartData> {
+  const refused = nonNumericMeasureProblem(definition, table?.columns);
+  if (refused) throw new Error(refused);
+  let data: ChartData;
+  try { data = await runChartAggregate(fetcher, definition, table); }
+  catch (reason) { throw new Error(readableChartError(reason, table?.columns)); }
+  // Legends, the data table and the CSV name each column as the grid heads it.
+  return table?.columns ? { ...data, labels: columnLabelsOf({ columns: table.columns }) } : data;
+}
+
+/** The measures the server sums, averages or takes the extremes of: numeric columns only (AggregateSurface.NumericColumns). */
+const NUMERIC_OPS: ReadonlySet<ChartMeasure["op"]> = new Set(["sum", "avg", "min", "max"]);
+
+/**
+ * Whether `op` can measure `column`: every op on a number, count and distinct
+ * count on anything else. A column whose type the schema did not say is
+ * offered, and the server decides.
+ */
+export function measureOpAllowed(op: ChartMeasure["op"], column: Pick<PaneColumn, "paramType"> | undefined): boolean {
+  return !NUMERIC_OPS.has(op) || !column?.paramType || isNumericColumn(column);
+}
+
+/**
+ * Why a chart cannot run because a measure sums, averages or takes the min or
+ * max of a column that is not a number, or null. A saved chart or an
+ * Assistant spec can still name one; the server then answered with
+ * "Cannot query field 'status' on type 'salesOrder_aggregateFields'" (H-43).
+ */
+export function nonNumericMeasureProblem(definition: ChartDefinition, columns: readonly PaneColumn[] | undefined): string | null {
+  if (!columns) return null;
+  for (const measure of toChartDefinitionV2(definition).measures) {
+    if (!measure.column || !NUMERIC_OPS.has(measure.op)) continue;
+    const column = columns.find((item) => item.graphQlName === measure.column);
+    if (column && !measureOpAllowed(measure.op, column)) return notANumber(column.label, measure.op);
+  }
+  return null;
+}
+
+const OP_VERB: Record<string, string> = { sum: "summed", avg: "averaged", min: "given a minimum", max: "given a maximum" };
+const notANumber = (label: string, op?: string) => `${label} is not a number, so it can't be ${op ? OP_VERB[op] ?? "aggregated" : "summed or averaged"}. Choose a numeric column, or count it instead.`;
+const NOT_AGGREGATABLE = /Cannot query field '([_A-Za-z][_0-9A-Za-z]*)' on type '[_A-Za-z][_0-9A-Za-z]*_aggregateFields'/;
+
+/** A failed chart's message for a reader: the server's refusal of a non-numeric measure, said in the column's own name. */
+export function readableChartError(reason: unknown, columns: readonly PaneColumn[] | undefined): string {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  const match = NOT_AGGREGATABLE.exec(message);
+  if (!match) return message;
+  return notANumber(paneColumnLabel(columns ? { columns: [...columns] } : undefined, match[1]));
+}
+
+async function runChartAggregate(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns">> | undefined): Promise<ChartData> {
   const capabilities = await aggregateCapabilitiesFor(fetcher);
   // A KPI card or gauge with no dimension is one aggregate with no groupBy.
   if (chartIsTotalOnly(definition)) {
@@ -63,11 +113,11 @@ const CHART_TYPE_LABEL: Record<ChartType, string> = {
 };
 const GRAIN_LABEL: Record<DateGrain, string> = { year: "Year", quarter: "Quarter", month: "Month", week: "Week (Monday)", day: "Day", hour: "Hour" };
 
-export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsumed, onDrill, store = chartStore }: { fetcher: GraphQLFetcher; initialDefinition?: ChartDefinition | null; onInitialDefinitionConsumed?: () => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void; store?: SavedObjectsClient }) {
+export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDefinitionConsumed, onDrill, store = chartStore }: { fetcher: GraphQLFetcher; initialDefinition?: ChartDefinition | null; /** The name an opened definition comes with (an Assistant card's title); "Untitled chart" without one. */ initialName?: string | null; onInitialDefinitionConsumed?: () => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void; store?: SavedObjectsClient }) {
   const [definition, setDefinition] = useState<ChartDefinitionV2>(() => initialDefinition ? toChartDefinitionV2(initialDefinition) : emptyDefinition(""));
   const [tables, setTables] = useState<PaneTable[]>([]);
   const [savedCharts, setSavedCharts] = useState<SavedObject[]>([]);
-  const [chartName, setChartName] = useState("Untitled chart");
+  const [chartName, setChartName] = useState(() => initialDefinition && initialName ? initialName : "Untitled chart");
   // The saved chart being edited: re-saving updates it (same id + version)
   // instead of minting a duplicate. Null for a chart not saved yet.
   const [activeChart, setActiveChart] = useState<SavedObject | null>(null);
@@ -110,7 +160,7 @@ export function ChartPane({ fetcher, initialDefinition, onInitialDefinitionConsu
   // Consuming the seed lets the shell clear it (mirrors the query builder's
   // onOpenHandled) — otherwise a later visit to the Charts pane re-seeds the
   // stale definition from the last Visualize.
-  useEffect(() => { if (initialDefinition) { setDefinition(toChartDefinitionV2(initialDefinition)); setActiveChart(null); onInitialDefinitionConsumed?.(); } }, [initialDefinition]);
+  useEffect(() => { if (initialDefinition) { setDefinition(toChartDefinitionV2(initialDefinition)); setChartName(initialName || "Untitled chart"); setActiveChart(null); onInitialDefinitionConsumed?.(); } }, [initialDefinition]);
   useEffect(() => {
     // An incomplete chart clears the preview. Returning early with the old data
     // left the previous chart on screen under the new settings: a sankey with
@@ -241,7 +291,14 @@ function derivedFrom(value: string, index: number): ChartMeasure["derived"] {
 
 function MeasureEditor({ index, measure, measures, chartType, columns, countDistinct, onChange, onRemove }: { index: number; measure: ChartMeasure; measures: ChartMeasure[]; chartType: ChartType; columns: PaneColumn[]; countDistinct: boolean; onChange: (next: ChartMeasure) => void; onRemove?: () => void }) {
   const set = (patch: Partial<ChartMeasure>) => { const next: ChartMeasure = { ...measure, ...patch }; for (const key of Object.keys(patch) as Array<keyof ChartMeasure>) if (patch[key] === undefined) delete next[key]; onChange(next); };
-  return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => onChange({ ...measure, op: e.target.value as ChartMeasure["op"] })}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option>{(countDistinct || measure.op === "countDistinct") && <option value="countDistinct">Distinct count</option>}</select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">Choose a column</option>{columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}
+  return <fieldset className="bifrost-field-group"><legend>Measure {index + 1}</legend><select aria-label="Measure operation" value={measure.op} onChange={(e) => {
+    const op = e.target.value as ChartMeasure["op"];
+    // A text column chosen for a count is no column for a sum: clear it rather than send it.
+    const keep = measure.column !== undefined && measureOpAllowed(op, columns.find((column) => column.graphQlName === measure.column));
+    const next: ChartMeasure = { ...measure, op };
+    if (!keep) delete next.column;
+    onChange(next);
+  }}><option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option><option value="min">Min</option><option value="max">Max</option>{(countDistinct || measure.op === "countDistinct") && <option value="countDistinct">Distinct count</option>}</select>{measure.op !== "count" && <select aria-label="Measure column" value={measure.column ?? ""} onChange={(e) => onChange({ ...measure, column: e.target.value })}><option value="">{columns.some((column) => measureOpAllowed(measure.op, column)) ? "Choose a column" : "No numeric column"}</option>{columns.filter((column) => measureOpAllowed(measure.op, column)).map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select>}
     <label>Show as <select aria-label={`Show measure ${index + 1} as`} value={measure.derived?.kind ?? ""} onChange={(e) => set({ derived: derivedFrom(e.target.value, index) })}>{DERIVED_CHOICES.filter((choice) => choice.value !== "ratio" || measures.length > 1).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
     {measure.derived?.kind === "ratio" && <label>Divided by <select aria-label={`Measure ${index + 1} divided by`} value={measure.derived.denominator} onChange={(e) => set({ derived: { kind: "ratio", denominator: Number(e.target.value) } })}>{measures.map((_other, i) => i === index ? null : <option key={i} value={i}>Measure {i + 1}</option>)}</select></label>}
     {chartType === "combo" && <><label>Draw as <select aria-label={`Draw measure ${index + 1} as`} value={measure.as ?? (index === 0 ? "bar" : "line")} onChange={(e) => set({ as: e.target.value as "bar" | "line" })}><option value="bar">Bars</option><option value="line">Line</option></select></label>

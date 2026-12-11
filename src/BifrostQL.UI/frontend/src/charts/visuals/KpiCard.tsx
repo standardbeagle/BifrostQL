@@ -98,7 +98,7 @@ function Change({ change, period }: { change: number | null; period: string }) {
 export function KpiCard({ data, measures, definition, fill }: ChartVisualProps) {
   const measure = measures[0] ?? { op: "count" as const };
   const summary = kpiSummary(data, measure, new Date());
-  const name = plotLabel(measure, measures);
+  const name = plotLabel(measure, measures, data.labels);
   const shown = summary.value == null ? "—" : formatPlotted(measure, summary.value);
   const target = definition?.target;
   return <div className={`bifrost-kpi${fill ? " bifrost-kpi--fill" : ""}`} role="group" aria-label={`${name}: ${shown}${summary.period ? ` in ${summary.period}` : ""}`} data-theme-palette="tokens">

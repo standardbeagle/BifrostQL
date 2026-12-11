@@ -66,10 +66,10 @@ describe("KPI card", () => {
 
   it("says the value, the change and the target in words a screen reader reads", () => {
     render(<ChartPreview type="kpi" data={{ kind: "cartesian", points: data.points.slice(0, 2) }} measures={[revenue]} definition={{ kind: "bifrost.chart", version: 2, source: { kind: "table", table: "orders" }, measures: [revenue], chartType: "kpi", target: 1100 }} />);
-    const card = screen.getByRole("group", { name: "Sum of total: 880 in Q2 2025" });
+    const card = screen.getByRole("group", { name: "Sum of Total: 880 in Q2 2025" });
     expect(card.textContent).toContain("Down 12% vs Q1 2025");
     expect(card.textContent).toContain("Target 1,100 · 80% of target");
-    expect(within(card).getByRole("img", { name: "Trend of Sum of total, 2 periods" })).toBeTruthy();
+    expect(within(card).getByRole("img", { name: "Trend of Sum of Total, 2 periods" })).toBeTruthy();
   });
 });
 
@@ -103,7 +103,7 @@ describe("treemap", () => {
   it("draws positive groups and lists the ones with no area", () => {
     const data: ChartData = { kind: "cartesian", points: [point("Paper", { "sum:total": 50 }), point("Pens", { "sum:total": 150 }), point("Returns", { "sum:total": -20 })] };
     render(<ChartPreview type="treemap" data={data} measures={[revenue]} />);
-    expect(screen.getByRole("img", { name: "Treemap of Sum of total: Pens 150, Paper 50" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Treemap of Sum of Total: Pens 150, Paper 50" })).toBeTruthy();
     expect(screen.getByText(/No area \(zero, empty or negative\): Returns/)).toBeTruthy();
   });
 });
@@ -161,7 +161,7 @@ describe("stacked and combo charts", () => {
   it("draws a combo's measures as bars or a line, a running total on the right axis", () => {
     const running: ChartMeasure = { ...revenue, as: "line", axis: "right", derived: { kind: "running-total" } };
     render(<ChartPreview type="combo" data={{ kind: "cartesian", points: [point("Jan", { "sum:total": 5, [plotKey(running)]: 5 })] }} measures={[revenue, running]} />);
-    expect(screen.getAllByTestId("series").map((s) => [s.dataset.kind, s.textContent, s.dataset.axis, s.dataset.key])).toEqual([["bar", "Sum of total", "left", "sum:total"], ["line", "Running total of Sum of total", "right", "sum:total|running-total"]]);
+    expect(screen.getAllByTestId("series").map((s) => [s.dataset.kind, s.textContent, s.dataset.axis, s.dataset.key])).toEqual([["bar", "Sum of Total", "left", "sum:total"], ["line", "Running total of Sum of Total", "right", "sum:total|running-total"]]);
     expect(screen.getAllByTestId("axis").map((a) => a.dataset.orientation)).toEqual(["", "right"]);
   });
 });

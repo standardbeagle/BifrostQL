@@ -37,7 +37,7 @@ export function GaugeChart({ data, measures, definition, fill }: ChartVisualProp
   const target = definition?.target;
   const { min, max } = gaugeScale(value, target);
   const t = (v: number) => Math.min(1, Math.max(0, (v - min) / (max - min)));
-  const name = plotLabel(measure, measures);
+  const name = plotLabel(measure, measures, data.labels);
   const shown = value == null ? "—" : formatPlotted(measure, value);
   const targetText = target !== undefined ? ` of target ${formatPlotted(measure, target)}${value != null && target !== 0 ? ` (${formatPercent(value / target)})` : ""}` : "";
   const [tx1, ty1] = target !== undefined ? arcPoint(t(target), 62) : [0, 0];

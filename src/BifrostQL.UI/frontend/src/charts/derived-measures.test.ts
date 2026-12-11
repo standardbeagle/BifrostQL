@@ -62,8 +62,8 @@ describe("derived measures", () => {
   });
 
   it("names and formats what a derived measure plots", () => {
-    expect(plotLabel({ op: "sum", column: "total", derived: { kind: "running-total" } })).toBe("Running total of Sum of total");
-    expect(plotLabel({ op: "sum", column: "total", derived: { kind: "ratio", denominator: 1 } }, [{ op: "sum", column: "total" }, { op: "count" }])).toBe("Sum of total per Count");
+    expect(plotLabel({ op: "sum", column: "total", derived: { kind: "running-total" } })).toBe("Running total of Sum of Total");
+    expect(plotLabel({ op: "sum", column: "total", derived: { kind: "ratio", denominator: 1 } }, [{ op: "sum", column: "total" }, { op: "count" }])).toBe("Sum of Total per Count");
     expect(formatPercent(0.1234)).toBe("12%");
     expect(formatPercent(-0.025)).toBe("-2.5%");
   });

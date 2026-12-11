@@ -1,3 +1,4 @@
+import { columnLabel } from "@bifrostql/react";
 import { aggregateLabel } from "../lib/aggregate-label";
 import { foreignLabelOf, type ForeignLabelMaps } from "../lib/pane-schema";
 
@@ -128,8 +129,18 @@ export type ChartData =
     totals?: Record<string, number | null>;
     /** Why a derived measure shows no values (a top-N cut, no time order), for the user. */
     derivedNotice?: string;
+    /** Column labels by GraphQL name, as the grid heads them: what legends, tables and exports name a column. */
+    labels?: ChartColumnLabels;
   }
-  | { kind: "sankey"; nodes: SankeyNode[]; links: SankeyLink[] };
+  | { kind: "sankey"; nodes: SankeyNode[]; links: SankeyLink[]; labels?: ChartColumnLabels };
+
+/** A chart's column labels by GraphQL name (`customerId` → "Customer ID"). */
+export type ChartColumnLabels = Readonly<Record<string, string>>;
+
+/** A column's label: the schema's, else its humanized name, never the raw GraphQL name. */
+export function chartColumnLabel(column: string, labels?: ChartColumnLabels): string {
+  return labels?.[column] ?? columnLabel({ dbName: column });
+}
 
 export const NULL_CATEGORY_LABEL = "(null)";
 export const MAX_CHART_CATEGORIES = 100;
@@ -393,8 +404,8 @@ export function chartDefinitionProblem(definition: ChartDefinition): string | nu
 }
 
 export function measureKey(measure: ChartMeasure): string { return measure.op === "count" ? "count" : `${measure.op}:${measure.column}`; }
-/** The legend/tooltip name of a measure ("Sum of total"), never its data key ("sum:total"). */
-export function measureLabel(measure: ChartMeasure): string { return aggregateLabel(measure.op, measure.column); }
+/** The legend/tooltip name of a measure ("Sum of Total"), never its data key ("sum:total") or the column's raw name. */
+export function measureLabel(measure: ChartMeasure, labels?: ChartColumnLabels): string { return aggregateLabel(measure.op, measure.column, (column) => chartColumnLabel(column, labels)); }
 
 function measureValue(row: Record<string, unknown>, measure: ChartMeasure): number | null {
   const value = measure.op === "count" ? row._count : (row[MEASURE_SELECTION[measure.op]] as Record<string, unknown> | undefined)?.[measure.column!];

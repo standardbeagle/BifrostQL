@@ -22,7 +22,7 @@ export function funnelStages(props: Pick<ChartVisualProps, "data" | "measures" |
  * so every label is real text.
  */
 export function FunnelChart(props: ChartVisualProps) {
-  const { measures, fill } = props;
+  const { data, measures, fill } = props;
   const measure = measures[0] ?? { op: "count" as const };
   const stages = funnelStages(props);
   const max = Math.max(0, ...stages.map((stage) => stage.value ?? 0));
@@ -30,7 +30,7 @@ export function FunnelChart(props: ChartVisualProps) {
   const row = 40;
   const height = Math.max(1, stages.length) * row;
   return <div className={`bifrost-chart-svg${fill ? " bifrost-chart-svg--fill" : ""}`} data-theme-palette="tokens">
-    <svg viewBox={`0 0 520 ${height}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Funnel of ${plotLabel(measure, measures)}: ${stages.map((stage) => `${stage.point.category} ${formatPlotted(measure, stage.value)}`).join(", ")}`}>
+    <svg viewBox={`0 0 520 ${height}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Funnel of ${plotLabel(measure, measures, data.labels)}: ${stages.map((stage) => `${stage.point.category} ${formatPlotted(measure, stage.value)}`).join(", ")}`}>
       {stages.map((stage, index) => {
         const width = max > 0 && stage.value != null && stage.value > 0 ? Math.max(2, (stage.value / max) * 240) : 2;
         const y = index * row;

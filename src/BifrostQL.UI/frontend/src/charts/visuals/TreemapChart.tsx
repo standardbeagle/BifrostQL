@@ -64,7 +64,7 @@ export function TreemapChart(props: ChartVisualProps) {
   const rects = squarify(drawn.map((item) => item.value!), W, H);
   const click = categoryClick(props);
   return <div className={`bifrost-chart-svg${fill ? " bifrost-chart-svg--fill" : ""}`} data-theme-palette="tokens">
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Treemap of ${plotLabel(measure, measures)}: ${drawn.map((item) => `${item.point.category} ${formatPlotted(measure, item.value)}`).join(", ")}`}>
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Treemap of ${plotLabel(measure, measures, data.labels)}: ${drawn.map((item) => `${item.point.category} ${formatPlotted(measure, item.value)}`).join(", ")}`}>
       {rects.map((rect) => {
         const item = drawn[rect.index];
         const label = rect.w > 46 && rect.h > 22;

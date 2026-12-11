@@ -153,8 +153,8 @@ describe("chart aggregate model", () => {
 describe("measureLabel", () => {
   it("names a measure for a reader and keeps the data key separate", () => {
     expect(measureLabel({ op: "count" })).toBe("Count");
-    expect(measureLabel({ op: "sum", column: "total" })).toBe("Sum of total");
-    expect(measureLabel({ op: "avg", column: "price" })).toBe("Average of price");
+    expect(measureLabel({ op: "sum", column: "total" })).toBe("Sum of Total");
+    expect(measureLabel({ op: "avg", column: "price" })).toBe("Average of Price");
     expect(measureKey({ op: "sum", column: "total" })).toBe("sum:total");
   });
 });

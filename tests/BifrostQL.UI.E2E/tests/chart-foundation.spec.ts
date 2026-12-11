@@ -131,7 +131,7 @@ test.describe('Chart data table (E-commerce)', () => {
     await chart.getByRole('button', { name: 'Data table' }).click();
 
     const table = chart.getByRole('table', { name: 'Untitled chart' });
-    await expect(table.getByRole('columnheader')).toHaveText(['Category', 'Distinct count of customer_id', 'Count', 'Rows']);
+    await expect(table.getByRole('columnheader')).toHaveText([/^Ordered At/, /^Distinct count of Customer I[Dd]$/, 'Count', 'Rows']);
     const rows = table.locator('tbody tr');
     await expect(rows).toHaveCount(3, { timeout: 20_000 });
     for (const [index, row] of expected.entries()) {

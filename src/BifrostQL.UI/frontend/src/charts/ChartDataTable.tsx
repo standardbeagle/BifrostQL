@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { drillFilter, measureKey, measureLabel, type ChartData, type ChartDrillFilter, type ChartMeasure, type ChartPoint } from "./chart-model";
+import { chartColumnLabel, drillFilter, measureKey, measureLabel, type ChartData, type ChartDrillFilter, type ChartMeasure, type ChartPoint } from "./chart-model";
 import { showNumber } from "./visuals/chart-frame";
 import { formatPlotted, plotKey, plotLabel } from "./derived-measures";
 
@@ -13,11 +13,14 @@ import { formatPlotted, plotKey, plotLabel } from "./derived-measures";
  */
 export function ChartDataTable({ data, measures, dimensions, caption, onDrill, actions = [] }: { data: ChartData; measures: ChartMeasure[]; dimensions: string[]; caption: string; onDrill?: (filters: ChartDrillFilter[]) => void; actions?: readonly ChartRowAction[] }) {
   const [dimension, flowDimension] = dimensions;
+  const labels = data.labels;
+  // The first column is named for the dimension it groups by, as the CSV export names it, not "Category".
+  const dimensionHeader = dimension ? chartColumnLabel(dimension, labels) : "Category";
   if (data.kind === "sankey") {
     const value = measures[0] ?? { op: "count" as const };
     return <table className="bifrost-chart-table">
       <caption>{caption}</caption>
-      <thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">{measureLabel(value)}</th>{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
+      <thead><tr><th scope="col">{dimensionHeader}</th><th scope="col">{flowDimension ? chartColumnLabel(flowDimension, labels) : "To"}</th><th scope="col">{measureLabel(value, labels)}</th>{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
       <tbody>{data.links.map((link, index) => {
         const source = data.nodes[link.source];
         const target = data.nodes[link.target];
@@ -30,8 +33,8 @@ export function ChartDataTable({ data, measures, dimensions, caption, onDrill, a
   if (data.series) {
     const measure = measures[0] ?? { op: "count" as const };
     return <table className="bifrost-chart-table">
-      <caption>{caption}: {measureLabel(measure)}</caption>
-      <thead><tr><th scope="col">Category</th>{data.series.map((segment) => <th scope="col" key={segment.key}>{segment.label}</th>)}{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
+      <caption>{caption}: {measureLabel(measure, labels)}</caption>
+      <thead><tr><th scope="col">{dimensionHeader}</th>{data.series.map((segment) => <th scope="col" key={segment.key}>{segment.label}</th>)}{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
       <tbody>{data.points.map((point, index) => <tr key={index}><th scope="row">{point.category}</th>
         {data.series!.map((segment) => { const value = point.values[segment.key]; return <td key={segment.key} className="bifrost-chart-table__number">{value == null ? "" : showNumber(value)}</td>; })}
         {onDrill && dimension && <td><button type="button" aria-label={`Show rows for ${point.category}`} onClick={() => onDrill([drillFilter(dimension, point.key ?? point.category, point.range)])}>Show rows</button></td>}</tr>)}</tbody>
@@ -41,7 +44,7 @@ export function ChartDataTable({ data, measures, dimensions, caption, onDrill, a
   const rows = data.points.length === 0 && data.totals ? [{ category: "Total", values: data.totals, total: true }] : data.points;
   return <table className="bifrost-chart-table">
     <caption>{caption}</caption>
-    <thead><tr><th scope="col">Category</th>{measures.map((measure, index) => <th scope="col" key={index}>{plotLabel(measure, measures)}</th>)}{actions.map((action) => <th scope="col" key={action.name}><span className="bifrost-sr-only">{action.name}</span></th>)}{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
+    <thead><tr><th scope="col">{dimensionHeader}</th>{measures.map((measure, index) => <th scope="col" key={index}>{plotLabel(measure, measures, labels)}</th>)}{actions.map((action) => <th scope="col" key={action.name}><span className="bifrost-sr-only">{action.name}</span></th>)}{onDrill && <th scope="col"><span className="bifrost-sr-only">Rows</span></th>}</tr></thead>
     <tbody>{rows.map((point, index) => <tr key={index}><th scope="row">{point.category}</th>
       {measures.map((measure, column) => { const value = "total" in point ? point.values[measureKey(measure)] : point.values[plotKey(measure)]; return <td key={column} className="bifrost-chart-table__number">{formatPlotted(measure, value)}</td>; })}
       {actions.map((action) => <td key={action.name}>{!("total" in point) && <button type="button" aria-label={action.describe(point)} aria-pressed={action.pressed ? action.pressed(point) : undefined} onClick={(event) => action.run(point, event)}>{action.name}</button>}</td>)}

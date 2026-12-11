@@ -168,7 +168,7 @@ namespace BifrostQL.Core.Resolvers
                                     isPrimaryKey = c.IsPrimaryKey,
                                     isUnique = c.IsUnique,
                                     isIdentity = c.IsIdentity,
-                                    isReadOnly = c.IsPrimaryKey || c.IsIdentity || c.IsComputed ||
+                                    isReadOnly = c.IsIdentity || c.IsComputed ||
                                                  c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedOn) ||
                                                  c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedBy) ||
                                                  c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedOn) ||

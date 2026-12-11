@@ -175,7 +175,7 @@ export interface DbSchemaColumn extends DbSchemaColumnProjection {
   /** Database type name (`datetime2`, `varchar`, ...). */
   dbType: string;
   isNullable: boolean;
-  /** Not writable as data: a key, identity, computed or auto-populated column. */
+  /** Never written by the caller: an identity, computed or auto-populated column. A natural primary key is false (an insert supplies it); see `isPrimaryKey`. */
   isReadOnly: boolean;
   /** Part of the table's primary key. */
   isPrimaryKey: boolean;

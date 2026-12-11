@@ -85,6 +85,7 @@ generated allow-list.
 | `policy-write-deny-roles` | table | Comma list of grants | Applies `policy-write-deny` to every non-admin caller. |
 | `read-requires` | column | Comma list of grants (any one satisfies) | None; no read grant is required. Default `deny-mode` is `null`. |
 | `write-requires` | column | Comma list of grants (any one satisfies) | None; no write grant is required. |
+| `write-requires-message` | column | One sentence | None; a `write-requires` refusal answers the generic column-write denial. |
 | `deny-mode` | table, column | `null` \| `refuse` | `null` for `read-requires`, `refuse` for `policy-read-deny`. Column overrides table. |
 | `writable-values` | column | Comma list of literal values | None; any value of the column's type is accepted. |
 | `policy-row-scope` | table | `column = {context-key}` | None; rows are not filtered by a row-scope predicate. |
@@ -411,6 +412,26 @@ holder. When both `write-requires` and `policy-write-deny` name the same
 column, precedence is requires first, then deny: holding the grant lets the
 caller past `write-requires`, but a matching `policy-write-deny` entry still
 refuses the write.
+
+A refused column write answers `ACCESS_DENIED` with a generic sentence, `The
+mutation writes a field that is not permitted by authorization policy.`, which
+names neither the cause nor a next step. `write-requires-message` gives a
+column the sentence its refusal should say instead:
+
+```text
+public.people.profile_id { write-requires: people.permissions; write-requires-message: You can't assign profiles. Leave the profile out (a new person is a Member), or ask an Administrator to set it. }
+```
+
+The sentence answers a write refused only because the caller holds none of the
+column's `write-requires` grants, with the same `ACCESS_DENIED`, on every path
+that refusal covers: `insert`, `update`, `upsert`, `<table>_batch`, `save` and
+an operation-id replay. A write also refused for another column without that
+same sentence, for the column's `policy-write-deny` entry, or for a value
+outside its `writable-values` keeps the generic sentence, so the sentence is
+never offered where following it would not be enough. Which writes are refused
+does not change. The key is wording, not a rule: a [profile](/BifrostQL/guides/profiles/)
+may set or change it. Model load refuses it on a column without
+`write-requires`.
 
 On the write side, schema generation shapes input types by whether the denial is
 unconditional or grant-conditional:

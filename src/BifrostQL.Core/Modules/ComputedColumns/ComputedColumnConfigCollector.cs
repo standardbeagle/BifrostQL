@@ -121,7 +121,9 @@ public static class ComputedColumnConfigCollector
 
     /// <summary>
     /// Emits the read-only <c>_availableTransitions</c> provider column on tables
-    /// that carry state-machine metadata. Tables without it are unaffected.
+    /// that carry state-machine metadata. Tables without it are unaffected. Its
+    /// dependencies are the state column and every <c>transition-not-by</c> column, so
+    /// the provider can judge the caller without the caller selecting them.
     /// </summary>
     private static void AddStateMachineTransitions(IDbTable table, List<ComputedColumnDefinition> result)
     {
@@ -134,7 +136,10 @@ public static class ComputedColumnConfigCollector
             StateMachineTransitionsProvider.FieldType,
             ComputedColumnKind.Provider,
             StateMachineTransitionsProvider.ProviderName,
-            new[] { definition.StateColumn }));
+            new[] { definition.StateColumn }
+                .Concat(definition.Transitions.SelectMany(t => t.DistinctActorColumns))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray()));
     }
 
     private static void AddRowCapabilities(IDbTable table, List<ComputedColumnDefinition> result)

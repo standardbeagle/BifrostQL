@@ -28,7 +28,9 @@ If a table sets any state-machine key, all four required keys (`state-column`, `
 | `initial-state` | Single state name | Yes | None | Must be non-empty and listed in `states` (`Invalid state-machine metadata.`). |
 | `states` | Comma-separated state names | Yes | None | Must contain at least one state (`Invalid state-machine metadata.`). |
 | `transitions` | `\|`- or `;`-separated `from->to[roles]@event` entries; `[roles]` and `@event` are optional | Yes | `[roles]` omitted = open to any caller; `@event` omitted = `StateTransitioned` | At least one transition; `from` and `to` must be in `states`; malformed `[...]` or blank/duplicate `@` fails load (`Invalid state-machine metadata.`). |
-| `transition-not-by` | Comma-separated `from->to:column` rules | No | None | Each `from->to` must be declared in `transitions` and appear at most once; `column` must exist (`author column does not exist`) and declare `populate: created-by` (`author column must declare populate: created-by`). |
+| `transition-not-by` | Comma-separated `from->to:column` rules | No | None | Each `from->to` must be declared in `transitions`, and may be listed once per column; `column` must exist (`author column does not exist`) and either declare `populate: created-by` or be a `transition-actors` column recording the transition's from state (`author column must declare populate: created-by, or be a 'transition-actors' column ...`). |
+| `transition-not-by-messages` | `\|`-separated `from->to = Sentence.` entries | No | None | Each entry needs `=` and a sentence, names a transition that has a `transition-not-by` rule, and appears once. |
+| `transition-actors` | Comma-separated `state:column` entries | No | None | The state must be in `states`; the column must exist, be nullable, have no database default, and not be a key, the state column or a `populate` column; a column appears once; the model must set `:root { user-audit-key }`. |
 
 Use `|` between transitions in metadata rule strings. Semicolons separate properties outside backticks, so `|` keeps the transition list inside one property.
 
@@ -42,7 +44,7 @@ Each transition entry has three parts:
 
 State comparisons against `states`, `initial-state`, and `transitions` are case-insensitive. A blank or `null` state value, or any value not listed in `states`, is rejected.
 
-- **Inserts:** when an insert supplies the state column, BifrostQL accepts only `initial-state`. When an insert omits the state column, the state-machine check is skipped and BifrostQL does not assign `initial-state`; give the column a database `DEFAULT` matching `initial-state`.
+- **Inserts:** when an insert supplies the state column, BifrostQL accepts only `initial-state`. When an insert omits the state column, the state-machine check is skipped and BifrostQL does not assign `initial-state`; give the column a database `DEFAULT` matching `initial-state`. (A [`transition-actors`](#who-moved-the-row-into-a-state) record treats such an insert as starting in `initial-state`.)
 - **Updates:** BifrostQL reads the current row, compares the existing state to the requested state, and accepts only a configured transition. Updating other fields without sending the state column is allowed, and writing the current state back is allowed (still guarded against concurrent changes below).
 - **Deletes:** state-machine rules do not apply to `delete` mutations (including soft-delete rewrites); gate deletes with `policy-actions`.
 - **Batch and filtered updates:** `<table>_batch` and `delta` mutations on a state-machine table bypass the bulk fast path and run row by row inside one transaction, enforcing each row's transition and rolling back the entire batch on any illegal transition or `CONFLICT`. Filtered set-updates (`updateWhere`) are rejected on state-machine tables; use the batch mutation instead.
@@ -129,15 +131,58 @@ main.claims.created_by { populate: created-by }
 :root { user-audit-key: user_id }
 ```
 
-On `submitted -> approved`, BifrostQL reads the row's `created_by` inside the update's transaction and compares it with the caller's audit actor, the claim named by `:root { user-audit-key }` (the same value `populate: created-by` stamps). The comparison ignores case and compares UUIDs and numbers as values. The column must declare `populate: created-by`, or model load fails: a column the client writes would let the author name someone else, and `updated-by` names the last editor, not the author.
+On `submitted -> approved`, BifrostQL reads the row's `created_by` inside the update's transaction and compares it with the caller's audit actor, the claim named by `:root { user-audit-key }` (the same value `populate: created-by` stamps). The comparison ignores case and compares UUIDs and numbers as values. The column must declare `populate: created-by` (or be a [`transition-actors`](#who-moved-the-row-into-a-state) record), or model load fails: a column the client writes would let the author name someone else, and `updated-by` names the last editor, not the author.
 
-If the caller's actor equals the stored author, the transition is refused with the generic message above. The rule holds for the role named by `:root { policy-admin-role }` too, since separation of duties is the point of it. It fails closed: a caller with no audit actor, or a row whose author column is empty, is refused, because separation cannot be shown. The named transition must be declared in `transitions` and the column must exist, or the model fails to load.
+If the caller's actor equals the stored author, the transition is refused with the generic message above, or with the rule's own sentence (see [Say what to do next](#say-what-to-do-next)). The rule holds for the role named by `:root { policy-admin-role }` too, since separation of duties is the point of it. It fails closed: a caller with no audit actor, or a row whose author column is empty, is refused, because separation cannot be shown. The named transition must be declared in `transitions` and the column must exist, or the model fails to load.
 
-`_availableTransitions` applies role checks only. It still lists a transition that `transition-not-by` will refuse to the row's author.
+`_availableTransitions` leaves out a transition this rule would refuse the caller, by the same comparison (see [Query the allowed next states](#query-the-allowed-next-states)).
+
+### Who moved the row into a state
+
+`created_by` names only the row's creator. When a row can go back and be submitted again (`submitted -> open -> submitted`), whoever resubmitted it is not its creator, and a rule on `created_by` alone lets them approve it. `transition-actors` keeps a record of everyone who moved the row into a state, for `transition-not-by` to name:
+
+```text
+main.week_submissions {
+  state-column: status;
+  initial-state: submitted;
+  states: open,submitted,approved;
+  transitions: submitted->open[approver]|open->submitted|submitted->approved[approver]|approved->open[approver];
+  transition-actors: submitted:submitted_by;
+  transition-not-by: submitted->approved:created_by, submitted->approved:submitted_by
+}
+main.week_submissions.created_by { populate: created-by }
+:root { user-audit-key: user_id }
+```
+
+`submitted_by` is BifrostQL's column: a nullable column with no default (`jsonb` on PostgreSQL, `json` on MySQL, text elsewhere) that holds a JSON array of audit actors, such as `["member-7","pm-2"]`. In the write's own transaction, with the row locked:
+
+- an insert into `submitted` records `[caller]`; an insert into any other state records `[]`. An insert that leaves out the state column counts as `initial-state`;
+- an update into `submitted` adds the caller to the list; every other write keeps it;
+- a null record stays null, because the earlier entrants are unknown; and an update into `submitted` by a caller with no audit actor sets it null;
+- a value the client sends for the column is dropped on every write, the admin role's included. An update that writes nothing else is refused: `The update writes only a field the server records. Leave it out and send the fields to change.`
+
+A `transition-not-by` rule may name such a column for a transition out of the state it records, and a transition may list several columns: every one must clear the caller. A record clears a caller only when it lists at least one actor and none is theirs (compared as for `created_by`). A null record, an empty list and anything that is not a JSON array of strings or numbers refuse everyone with the generic message.
+
+So in the example, a person who submitted the week, or resubmitted it at any point, cannot approve it; nor can its creator. A row with no record (made before the column existed, or written by a tool outside BifrostQL that set it null) is approved by nobody until it is deleted and submitted afresh as a new row. A writer outside BifrostQL that inserts a row, or moves it into the state, should write its actor into the record or set it null.
+
+The record is evidence kept on the row for as long as the row exists. Change history cannot stand in for it: history starts only when it is turned on, and an operator prunes it.
+
+### Say what to do next
+
+The refusal is generic by default. `transition-not-by-messages` gives a rule a sentence that tells the caller why and what to do, separated by `|` because a sentence may hold commas:
+
+```text
+main.week_submissions {
+  ...
+  transition-not-by-messages: submitted->approved = You are recorded as this week's submitter, so another approver has to approve it.
+}
+```
+
+The sentence answers only a caller whom a listed column names: the stored author, or an actor the record lists. Every other refusal keeps `State transition is not permitted.`: an undeclared transition, a missing role, an unknown author, an empty or missing record, and a caller with no audit actor. The error code stays `BIFROST_EXECUTION_ERROR`.
 
 ## Query the allowed next states
 
-Every table with a state machine exposes an `_availableTransitions` field that returns the target states the current caller may move that row to, filtered by the caller's roles:
+Every table with a state machine exposes an `_availableTransitions` field that returns the target states the current caller may move that row to, filtered by the caller's roles and by `transition-not-by`:
 
 ```graphql
 {
@@ -151,7 +196,9 @@ Every table with a state machine exposes an `_availableTransitions` field that r
 }
 ```
 
-`_availableTransitions` returns `[String!]` — the reachable next states from the row's current state, with role checks applied. A caller holding `:root { policy-admin-role }` sees the full set; a caller with no qualifying role sees `[]`. When the row's state column is `null` or empty, `_availableTransitions` returns `null` rather than `[]`. Build action buttons from this list. It applies role checks only, so a `transition-not-by` rule can still refuse the row's author.
+`_availableTransitions` returns `[String!]` — the reachable next states from the row's current state, with role checks applied. A caller holding `:root { policy-admin-role }` sees the full set of role-gated transitions; a caller with no qualifying role sees `[]`. When the row's state column is `null` or empty, `_availableTransitions` returns `null` rather than `[]`. Build action buttons from this list.
+
+It also leaves out a transition a `transition-not-by` rule would refuse the caller, by the write's own comparison: the author column or record names the caller, the author or record is unknown, or the caller has no audit actor. The field reads the rule's columns itself, so the query need not select them. They are read under the caller's column rules: a column the caller may not read is masked, which leaves the rule's transitions out, and one whose `deny-mode` is `refuse` refuses the field. The offer is read with the row and can be stale by the time the caller acts; the write judges again under the row lock.
 
 ## Audit trail
 

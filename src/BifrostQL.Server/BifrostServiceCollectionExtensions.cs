@@ -60,6 +60,9 @@ namespace BifrostQL.Server
             // still sign out, and is never sent to the provider's login first.
             if (useAuth)
                 BifrostQL.Server.Auth.OidcSignOutEndpoint.MapIfConfigured(app);
+            // Inbound hooks (a root `Hooks` section) sit ahead of the login gate too: each route
+            // declares its own authentication, and a provider or a link holder has no session.
+            BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, useAuth);
             // A link's page (a GET or HEAD under `link-paths`) is never cached and never sent on as
             // a referrer: its URL carries the link value. With auth on it passes the login gate.
             app.Use(async (context, next) =>

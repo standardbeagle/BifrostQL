@@ -34,25 +34,35 @@ public sealed class PostgresNotificationListener : IDbNotificationListener
     public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(_connectionString);
 
     /// <inheritdoc />
-    public async Task ListenAsync(
+    public Task ListenAsync(
         string channel, Func<Task> onListening, Action onNotification, TimeSpan keepAlive,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(onNotification);
+        return ListenAsync(channel, onListening, _ => onNotification(), keepAlive, ApplicationName, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task ListenAsync(
+        string channel, Func<Task> onListening, Action<string> onPayload, TimeSpan keepAlive,
+        string applicationName, CancellationToken cancellationToken)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(channel);
         ArgumentNullException.ThrowIfNull(onListening);
-        ArgumentNullException.ThrowIfNull(onNotification);
+        ArgumentNullException.ThrowIfNull(onPayload);
+        ArgumentException.ThrowIfNullOrWhiteSpace(applicationName);
         var listen = PostgresDialect.Instance.ListenStatement(channel)!;
 
         var builder = new NpgsqlConnectionStringBuilder(_connectionString)
         {
             Pooling = false,
-            ApplicationName = ApplicationName,
+            ApplicationName = applicationName,
         };
         await using var connection = new NpgsqlConnection(builder.ConnectionString);
         connection.Notification += (_, args) =>
         {
             if (string.Equals(args.Channel, channel, StringComparison.Ordinal))
-                onNotification();
+                onPayload(args.Payload ?? string.Empty);
         };
         await connection.OpenAsync(cancellationToken);
         await using (var command = new NpgsqlCommand(listen, connection))

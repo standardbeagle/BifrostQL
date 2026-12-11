@@ -42,6 +42,8 @@ namespace BifrostQL.Server
                 app.UseAuthentication().UseCookiePolicy();
                 BifrostQL.Server.Auth.OidcSignOutEndpoint.MapIfConfigured(app);
             }
+            // Inbound hooks (a root `Hooks` section): each route declares its own authentication.
+            BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, options.IsUsingAuth);
 
             foreach (var endpoint in options.Endpoints)
             {

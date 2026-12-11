@@ -81,6 +81,13 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
 | `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |
 | `Cdc:Postmark:MessageStream` | string | Postmark default | Message stream used when the row's payload names none |
+| `Hooks:Path` | string | `/hooks` | Where the inbound hook routes are mounted. See [Inbound Hooks](/BifrostQL/guides/inbound-hooks/) |
+| `Hooks:Endpoint` | string | the only endpoint | GraphQL endpoint path whose database the hooks use, when the host serves several |
+| `Hooks:Inbox:Table` | string | none | The inbox table `inbox` routes insert into (PostgreSQL; columns `source`, `received_at`, `delivery_id`, `payload`, `processed_at`, `error`, a unique `(source, delivery_id)`, optional `headers`) |
+| `Hooks:AwaitChannel` | string | `bifrost_await` | `NOTIFY` channel an awaiting `function` route waits on |
+| `Hooks:MaxWaiters` | int | `500` | Most calls waiting on a notification at once; past it, `503` |
+| `Hooks:MaxWaitersPerCaller` | int | `10` | Most waiting calls one caller (a signed-in user, else a client address) holds at once |
+| `Hooks:Routes` | object[] | none | Route table: `Name`, `Methods`, `Auth` (`anonymous`, `session`, `basic` with `Username`/`Password`), `RateLimitPerMinute`, `Signature` (`Scheme` `hmac-sha256`, `timestamped-hmac-sha256` or `slack-v0`; `Header`; `Secrets`, comma-separated; `ToleranceSeconds`), `Handler` (`inbox` with `Source`, `DeliveryIdPath`, `DeliveryIdHeader`; `function` with `Function`, `ResumeFunction`, `MaxAwaitSeconds`), `MaxBodyBytes`. An invalid table stops startup, naming every problem. See [Inbound Hooks](/BifrostQL/guides/inbound-hooks/#configuration) |
 
 ### Environment variables
 

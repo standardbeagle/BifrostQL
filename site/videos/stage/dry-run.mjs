@@ -13,6 +13,10 @@
 //
 // Screenshots land in demos/<demo>/out/dry-run/ (one per d.say, and the
 // frame at a failure). PLAYWRIGHT_MODULE overrides where playwright comes from.
+//
+// Several segments, comma-separated (data,reach,dba), run one after another
+// on one stage, as a render does. DRY_AFTER=action[,action] calls those stage
+// actions after each segment and prints what they return (a state probe).
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,7 +28,12 @@ const [demo, segId = 'film'] = process.argv.slice(2);
 if (!demo) { console.error('usage: dry-run.mjs <demo> [segment]'); process.exit(2); }
 const dir = path.join(here, '..', 'demos', demo);
 const spec = JSON.parse(fs.readFileSync(path.join(dir, 'demo.json'), 'utf8'));
-const seg = spec.segments.find((s) => s.id === segId);
+const segs = segId.split(',').map((id) => {
+  const s = spec.segments.find((x) => x.id === id);
+  if (!s) { console.error(`no segment ${id}`); process.exit(2); }
+  return s;
+});
+const seg = segs[0];
 const out = path.join(dir, 'out', 'dry-run');
 fs.rmSync(out, {recursive: true, force: true});
 fs.mkdirSync(out, {recursive: true});
@@ -93,9 +102,18 @@ try {
     unhud: noop, hudAppend: noop, term: noop, termLine: noop, unterm: noop, pill: noop, unpill: noop, score: noop,
     lane: noop, snapshot: async () => 'data:image/jpeg;base64,' + (await page.screenshot({type: 'jpeg'})).toString('base64'), wipe: noop, compare: noop, uncompare: noop, drag: noop,
   };
-  const mod = await import(pathToFileURL(path.resolve(dir, seg.script)).href);
-  if (mod.setup) await mod.setup(d);
-  await mod.default(d);
+  const after = (process.env.DRY_AFTER || '').split(',').filter(Boolean);
+  for (const [i, s] of segs.entries()) {
+    if (i > 0) await page.goto(s.url);
+    console.log(`[dry ${stamp()}] segment ${s.id}`);
+    const mod = await import(pathToFileURL(path.resolve(dir, s.script)).href);
+    if (mod.setup) await mod.setup(d);
+    await mod.default(d);
+    for (const a of after) {
+      const r = await fetch(`${new URL(page.url()).origin}/__stage/${a}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      console.log(`[dry ${stamp()}] after ${s.id} · ${a}: ${await r.text()}`);
+    }
+  }
   await Promise.all(shots);
   await shot("end");
   console.log(`[dry ${stamp()}] PASS ${demo}/${segId}`);

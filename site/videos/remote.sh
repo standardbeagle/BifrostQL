@@ -5,6 +5,9 @@
 #   site/videos/remote.sh run '<command>'            # sync, then run a command in the remote checkout, booked
 #   site/videos/remote.sh render <demo> [flags]      # voice here, sync, build + record + assemble there, copy back
 #
+# A demo with a before.ref (a commit SHA) also gets that commit's tree on the
+# runner, beside the checkout, for a before/after film (see sync()).
+#
 # Narration is synthesized HERE (agnt-engine.mjs voice, under `beaglectl secret
 # run MINIMAX_AUTH_TOKEN`), so the MiniMax key never leaves this machine: the
 # runner only sees the voice cache. The remote checkout is a plain copy (rsync,
@@ -68,6 +71,20 @@ sync() {
     rsync -az "$c/" "$H:$RD/repo/$rel/"
   done
   rsync -az --delete "$engine/" "$H:$RD/agnt/site/screenshots/engine/"
+  # A demo that films an older build beside this one names its commit in
+  # demos/<name>/before.ref (a full SHA). That commit's tree goes beside the
+  # checkout as before-<sha> (git archive, once; never changed after), with
+  # `git init` so scripts/build-ui-spa.sh can hash its inputs. The demo's
+  # stage builds and runs it from there.
+  for ref in "$repo"/site/videos/demos/*/before.ref; do
+    [ -f "$ref" ] || continue
+    sha=$(tr -d '[:space:]' < "$ref")
+    git -C "$repo" cat-file -e "$sha^{commit}"
+    if ! ssh "$H" "[ -f $RD/before-$sha/.before-sha ]"; then
+      ssh "$H" "rm -rf $RD/before-$sha && mkdir -p $RD/before-$sha"
+      git -C "$repo" archive "$sha" | ssh "$H" "tar -x -C $RD/before-$sha && cd $RD/before-$sha && git init -q && echo $sha > .before-sha"
+    fi
+  done
   # Playwright for the engine: the shared agnt render tree's install, linked.
   ssh "$H" "[ -e $RD/agnt/site/node_modules ] || ln -s \$HOME/work/scratch/agnt-demos/site/node_modules $RD/agnt/site/node_modules"
 }
@@ -96,5 +113,5 @@ case "$cmd" in
     rsync -az "$H:$RD/repo/site/videos/demos/$demo/out/" "$here/demos/$demo/out/" --exclude '.work'
     echo "RENDERED $here/demos/$demo/out/$demo.webm"
     ;;
-  *) sed -n '2,8p' "$0"; exit 2 ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
 esac

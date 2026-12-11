@@ -1,3 +1,4 @@
+using BifrostQL.Core.Model;
 using BifrostQL.Core.Schema;
 using GraphQL;
 using GraphQL.Resolvers;
@@ -15,23 +16,45 @@ namespace BifrostQL.Core.Resolvers
     /// </summary>
     public sealed class AggregateFieldResolver : IFieldResolver
     {
-        public static readonly AggregateFieldResolver Instance = new();
+        /// <summary>The resolver for fields that carry no column type (counts, op groups, value columns).</summary>
+        public static readonly AggregateFieldResolver Instance = new(null);
 
-        private AggregateFieldResolver() { }
+        /// <summary>Declared data type of each group-key column, by GraphQL field name; null on <see cref="Instance"/>.</summary>
+        private readonly IReadOnlyDictionary<string, string>? _groupKeyTypes;
+
+        private AggregateFieldResolver(IReadOnlyDictionary<string, string>? groupKeyTypes)
+        {
+            _groupKeyTypes = groupKeyTypes;
+        }
+
+        /// <summary>
+        /// The resolver for one table's group row, which answers each group key in the column's own
+        /// GraphQL type the way a row field does: a key whose field is a <c>String</c> but whose
+        /// provider value is not (a <c>uuid</c> / <c>uniqueidentifier</c> read as a
+        /// <see cref="Guid"/>, a <c>date</c> read as a <see cref="DateTime"/>) is answered as the
+        /// same text a row read of that column gives (<see cref="StringScalarValue"/>).
+        /// </summary>
+        public static AggregateFieldResolver ForGroupRow(IDbTable table)
+        {
+            var types = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var column in AggregateSurface.GroupableColumns(table))
+                types[column.GraphQlName] = column.EffectiveDataType;
+            return new AggregateFieldResolver(types);
+        }
 
         public ValueTask<object?> ResolveAsync(IResolveFieldContext context)
         {
             var name = context.FieldDefinition.Name;
             return context.Source switch
             {
-                AggregateResultRow row => ValueTask.FromResult(ResolveRow(row, name)),
+                AggregateResultRow row => ValueTask.FromResult(ResolveRow(context, row, name)),
                 AggregateFields fields => ValueTask.FromResult(fields.Values.GetValueOrDefault(name)),
                 _ => throw new BifrostExecutionError(
                     $"Aggregate field '{name}' has no data for source type {context.Source?.GetType().FullName ?? "null"}."),
             };
         }
 
-        private static object? ResolveRow(AggregateResultRow row, string name)
+        private object? ResolveRow(IResolveFieldContext context, AggregateResultRow row, string name)
         {
             if (name == AggregateSurface.CountField)
                 return row.Count;
@@ -42,7 +65,8 @@ namespace BifrostQL.Core.Resolvers
             // groupBy has no defined per-group value, so reject it rather than return
             // a silent null the caller would read as data.
             if (row.GroupValues.TryGetValue(name, out var groupValue))
-                return groupValue;
+                return StringScalarValue.ForField(context.FieldDefinition.ResolvedType, groupValue,
+                    () => _groupKeyTypes?.GetValueOrDefault(name));
             throw new BifrostExecutionError(
                 $"Aggregate field '{name}' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max/_countDistinct may be read on a group row.");
         }

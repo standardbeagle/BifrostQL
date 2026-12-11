@@ -10,6 +10,16 @@ public sealed record StateMachineDefinition
     public IReadOnlySet<string> States { get; }
     public IReadOnlySet<StateMachineTransition> Transitions { get; }
 
+    /// <summary>
+    /// The <c>transition-actors</c> records: each names a state and the column in which
+    /// BifrostQL keeps the audit actors who moved the row into it. Empty when none is declared.
+    /// </summary>
+    public IReadOnlyList<TransitionActorRecord> ActorRecords { get; init; } = Array.Empty<TransitionActorRecord>();
+
+    /// <summary>The record kept in <paramref name="column"/>, or null when the column records nothing.</summary>
+    public TransitionActorRecord? RecordIn(string column)
+        => ActorRecords.FirstOrDefault(r => string.Equals(r.Column, column, StringComparison.OrdinalIgnoreCase));
+
     public StateMachineDefinition(
         string stateColumn,
         string initialState,
@@ -48,10 +58,18 @@ public sealed record StateMachineTransition
     public string? OnEvent { get; }
 
     /// <summary>
-    /// The column naming the row's author for this transition (<c>transition-not-by</c>): a caller
-    /// whose audit actor equals its value may not take the transition. Null when unrestricted.
+    /// The columns naming who may not take this transition (<c>transition-not-by</c>): a
+    /// <c>populate: created-by</c> column holding the row's author, or a
+    /// <c>transition-actors</c> column holding everyone who moved the row into the from state.
+    /// Every listed column must clear the caller. Empty when unrestricted.
     /// </summary>
-    public string? DistinctActorColumn { get; init; }
+    public IReadOnlyList<string> DistinctActorColumns { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// The sentence a caller refused by <see cref="DistinctActorColumns"/> is told when a listed
+    /// column names them (<c>transition-not-by-messages</c>). Null keeps the generic denial.
+    /// </summary>
+    public string? NotByMessage { get; init; }
 
     public StateMachineTransition(
         string from,
@@ -77,3 +95,9 @@ public sealed record StateMachineTransition
         return value.Trim();
     }
 }
+
+/// <summary>
+/// One <c>transition-actors</c> entry: <see cref="Column"/> holds, as a JSON array, the audit
+/// actors who moved the row into <see cref="State"/>.
+/// </summary>
+public sealed record TransitionActorRecord(string State, string Column);

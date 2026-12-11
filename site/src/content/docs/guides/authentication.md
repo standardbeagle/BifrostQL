@@ -594,6 +594,8 @@ app.MapPost("/billing", Bill).RequireAuthorization(); // your route, your author
 
 `BifrostRoutes` widens what an anonymous caller can reach. Every route your host maps must then declare its own authorization. Choose it deliberately.
 
+Under either scope, the gate lets two kinds of request through without sign-in when the model asks for them: a `GET` or `HEAD` under a `:root { link-paths: … }` prefix (a link's page), and a GraphQL `POST` that may be a link read of a `link-read` object, which may then read that object by its exact link value and nothing else. A model with neither key opens nothing. See [Link Reads](/BifrostQL/guides/link-reads/).
+
 ## User context
 
 BifrostQL builds a `BifrostContext` from the authenticated user. This context is available to all modules and transformers, and exposes a `UserContext` dictionary keyed by claim names. Modules read from this dictionary to populate filters and audit columns.

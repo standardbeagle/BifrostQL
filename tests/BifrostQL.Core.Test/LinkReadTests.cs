@@ -1,0 +1,316 @@
+using BifrostQL.Core.Auth;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.QueryModel.TestFixtures;
+using BifrostQL.Core.Resolvers;
+using FluentAssertions;
+using Xunit;
+
+namespace BifrostQL.Core.Test;
+
+/// <summary>
+/// The rules of a link read (<see cref="LinkRead"/>): model load, the filter shape a link caller
+/// must send, the read funnel's decision and the constant-time exact match. The HTTP behaviour
+/// is in <c>BifrostQL.Server.Test.LinkReadHttpTests</c>.
+/// </summary>
+public sealed class LinkReadTests
+{
+    private const string Token = "tok_0123456789abcdef0123456789abcdef";
+
+    private static IDbModel Model(Action<DbModelTestFixture.TableBuilder>? link = null, string? linkPaths = null)
+    {
+        var fixture = DbModelTestFixture.Create()
+            .WithTable("invoice_link", t =>
+            {
+                t.WithPrimaryKey("id").WithColumn("token", "nvarchar").WithColumn("number", "nvarchar")
+                    .WithColumn("total", "int");
+                if (link is null)
+                    t.WithMetadata(MetadataKeys.Security.LinkRead, "token");
+                else
+                    link(t);
+            })
+            .WithTable("invoices", t => t.WithPrimaryKey("id").WithColumn("tenant_id", "int")
+                .WithMetadata(MetadataKeys.Security.TenantFilter, "tenant_id"));
+        if (linkPaths is not null)
+            fixture.WithModelMetadata(MetadataKeys.Security.LinkPaths, linkPaths);
+        return fixture.Build();
+    }
+
+    private static IDictionary<string, object?> LinkCaller(bool strict = true)
+    {
+        var context = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        LinkRead.MarkCaller(context, strict);
+        return context;
+    }
+
+    private static QueryTransformContext Context(IDbModel model, IDictionary<string, object?> userContext,
+        TableFilter? filter, bool nested = false)
+        => new()
+        {
+            Model = model,
+            UserContext = userContext,
+            QueryType = QueryType.Standard,
+            Filter = filter,
+            IsNestedQuery = nested,
+        };
+
+    private static TableFilter Filter(IDbTable table, object filter) => TableFilter.FromObject(filter, table);
+
+    private static Dictionary<string, object?> Op(string op, object? value) => new() { [op] = value };
+
+    [Fact]
+    public void ModelLoad_AcceptsAStringLinkColumn()
+    {
+        var act = () => ModelConfigValidator.Validate(Model());
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void ModelLoad_RefusesLinkReadOnATenantFilteredObject()
+    {
+        var model = Model(t => t.WithColumn("tenant_id", "int")
+            .WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Security.TenantFilter, "tenant_id"));
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("link-read").And.Contain("tenant");
+    }
+
+    [Theory]
+    [InlineData("total", "must be a string")]
+    [InlineData("missing", "does not have")]
+    public void ModelLoad_RefusesALinkColumnThatIsNotAString(string column, string reason)
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, column));
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(reason);
+    }
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("i/")]
+    [InlineData("/i")]
+    [InlineData("/i/../graphql/")]
+    [InlineData("/i/%2e/")]
+    [InlineData("/i//")]
+    public void ModelLoad_RefusesALinkPathThatIsNotAPlainPrefix(string prefix)
+    {
+        var act = () => ModelConfigValidator.Validate(Model(linkPaths: prefix));
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("link-paths");
+    }
+
+    [Fact]
+    public void LinkPaths_AreParsedAndMatchOnlyUnderTheirPrefix()
+    {
+        var paths = LinkRead.ParsePaths(Model(linkPaths: "/i/, /e/"));
+
+        paths.Should().Equal("/i/", "/e/");
+        LinkRead.IsUnderPrefix("/i/abc", paths).Should().BeTrue();
+        LinkRead.IsUnderPrefix("/I/abc", paths).Should().BeTrue();
+        LinkRead.IsUnderPrefix("/i", paths).Should().BeFalse();
+        LinkRead.IsUnderPrefix("/invoices", paths).Should().BeFalse();
+        LinkRead.IsUnderPrefix("/graphql", paths).Should().BeFalse();
+    }
+
+    [Fact]
+    public void LinkCaller_ReadsTheLinkObjectByAnExactValue_AndNoOtherTransformerApplies()
+    {
+        var model = Model();
+        var table = model.GetTableFromDbName("invoice_link");
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+
+        LinkRead.TryScope(table, Context(model, LinkCaller(), filter), out var scope).Should().BeTrue();
+
+        scope!.ColumnName.Should().Be("token");
+        scope.Next!.RelationName.Should().Be("_eq");
+        scope.Next.Value.Should().Be(Token);
+    }
+
+    [Fact]
+    public void LinkCaller_MayAndOtherColumnPredicates()
+    {
+        var model = Model();
+        var table = model.GetTableFromDbName("invoice_link");
+        var filter = Filter(table, new Dictionary<string, object?>
+        {
+            ["and"] = new List<object?>
+            {
+                new Dictionary<string, object?> { ["token"] = Op("_eq", Token) },
+                new Dictionary<string, object?> { ["number"] = Op("_contains", "INV") },
+            },
+        });
+
+        LinkRead.TryScope(table, Context(model, LinkCaller(), filter), out _).Should().BeTrue();
+    }
+
+    public static IEnumerable<object?[]> NotALinkRead()
+    {
+        yield return new object?[] { "no filter", null };
+        yield return new object?[] { "_neq", new Dictionary<string, object?> { ["token"] = Op("_neq", Token) } };
+        yield return new object?[] { "_in", new Dictionary<string, object?> { ["token"] = Op("_in", new List<object?> { Token }) } };
+        yield return new object?[] { "_contains", new Dictionary<string, object?> { ["token"] = Op("_contains", Token) } };
+        yield return new object?[] { "_starts_with", new Dictionary<string, object?> { ["token"] = Op("_starts_with", Token[..10]) } };
+        yield return new object?[] { "a short value", new Dictionary<string, object?> { ["token"] = Op("_eq", Token[..31]) } };
+        yield return new object?[] { "a null value", new Dictionary<string, object?> { ["token"] = Op("_eq", null) } };
+        yield return new object?[] { "only another column", new Dictionary<string, object?> { ["number"] = Op("_eq", "INV-1") } };
+        yield return new object?[] { "an or around the _eq", new Dictionary<string, object?>
+        {
+            ["or"] = new List<object?>
+            {
+                new Dictionary<string, object?> { ["token"] = Op("_eq", Token) },
+                new Dictionary<string, object?> { ["number"] = Op("_neq", "x") },
+            },
+        } };
+        yield return new object?[] { "an or beside the _eq", new Dictionary<string, object?>
+        {
+            ["token"] = Op("_eq", Token),
+            ["or"] = new List<object?> { new Dictionary<string, object?> { ["number"] = Op("_neq", "x") } },
+        } };
+        yield return new object?[] { "a second predicate on the link column", new Dictionary<string, object?>
+        {
+            ["and"] = new List<object?>
+            {
+                new Dictionary<string, object?> { ["token"] = Op("_eq", Token) },
+                new Dictionary<string, object?> { ["token"] = Op("_neq", "x") },
+            },
+        } };
+        yield return new object?[] { "two operators on the link column", new Dictionary<string, object?>
+        {
+            ["token"] = new Dictionary<string, object?> { ["_eq"] = Token, ["_gt"] = "a" },
+        } };
+    }
+
+    [Theory]
+    [MemberData(nameof(NotALinkRead))]
+    public void LinkCaller_IsRefused_WhenTheFilterIsNotAnExactLinkValue(string because, object? filterObject)
+    {
+        var model = Model();
+        var table = model.GetTableFromDbName("invoice_link");
+        var filter = filterObject is null ? null : Filter(table, filterObject);
+
+        var act = () => LinkRead.TryScope(table, Context(model, LinkCaller(), filter), out _);
+
+        act.Should().Throw<LinkReadRefusedException>(because)
+            .Which.Message.Should().Be(LinkRead.RefusedMessage).And.NotContain(Token);
+    }
+
+    [Fact]
+    public void LinkCaller_IsRefused_OnANestedRead()
+    {
+        var model = Model();
+        var table = model.GetTableFromDbName("invoice_link");
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+
+        var act = () => LinkRead.TryScope(table, Context(model, LinkCaller(), filter, nested: true), out _);
+
+        act.Should().Throw<LinkReadRefusedException>();
+    }
+
+    [Fact]
+    public void StrictLinkCaller_ReachesNoOtherObject()
+    {
+        var model = Model();
+        var invoices = model.GetTableFromDbName("invoices");
+
+        var act = () => LinkRead.TryScope(invoices, Context(model, LinkCaller(strict: true), null), out _);
+
+        act.Should().Throw<LinkReadRefusedException>();
+        LinkRead.TryScope(invoices, Context(model, LinkCaller(strict: false), null), out _)
+            .Should().BeFalse("auth off: the other objects keep the ordinary rules");
+    }
+
+    [Fact]
+    public void SignedInCaller_IsRefusedALinkObjectWithNoPolicyLines()
+    {
+        var model = Model();
+        var table = model.GetTableFromDbName("invoice_link");
+        var signedIn = new Dictionary<string, object?> { ["user_id"] = "u1", ["tenant_id"] = 1 };
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+
+        var act = () => LinkRead.TryScope(table, Context(model, signedIn, filter), out _);
+
+        act.Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
+
+    [Fact]
+    public void SignedInCaller_ReadsALinkObjectThroughItsPolicyLines()
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.Actions, "read[staff]"));
+        var table = model.GetTableFromDbName("invoice_link");
+
+        LinkRead.TryScope(table, Context(model, new Dictionary<string, object?> { ["user_id"] = "u1" }, null), out _)
+            .Should().BeFalse("the policy transformer decides");
+    }
+
+    [Fact]
+    public void LinkRead_KeepsSoftDelete_EvenWhenTheRequestAsksToIncludeDeleted()
+    {
+        var model = Model(t => t.WithColumn("deleted_at", "datetime2")
+            .WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.SoftDelete.Column, "deleted_at"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var userContext = LinkCaller(strict: false);
+        userContext[ModuleApiRegistry.ScopedKey(SoftDeleteFilterTransformer.IncludeDeletedKey, table)] = true;
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+        var wrap = new FilterTransformersWrap { Transformers = new IFilterTransformer[] { new SoftDeleteFilterTransformer() } };
+
+        var combined = wrap.GetCombinedFilter(table, Context(model, userContext, filter));
+
+        combined!.FilterType.Should().Be(FilterType.And, "the link scope is ANDed with the soft-delete filter");
+        combined.And.Should().Contain(f => f.ColumnName == "deleted_at");
+    }
+
+    [Fact]
+    public void AClaimCannotPoseAsALinkCaller()
+    {
+        var claimed = new Dictionary<string, object?> { [LinkRead.UserContextKey] = new[] { "true" } };
+
+        LinkRead.CallerOf(claimed).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(Token, true)]
+    [InlineData("TOK_0123456789ABCDEF0123456789ABCDEF", false)]
+    [InlineData(Token + " ", false)]
+    [InlineData("tok_0123456789abcdef0123456789abcde", false)]
+    [InlineData("", false)]
+    public void ValueMatches_IsAnExactMatch(string stored, bool expected)
+    {
+        LinkRead.ValueMatches(Token, stored).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ValueMatches_RefusesANullOrNonStringStoredValue()
+    {
+        LinkRead.ValueMatches(Token, null).Should().BeFalse();
+        LinkRead.ValueMatches(Token, 42).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ValueMatches_ComparesDigestsWithFixedTimeEquals()
+    {
+        // The constant-time property is the BCL's (CryptographicOperations.FixedTimeEquals over
+        // fixed-length SHA-256 digests); a wall-clock assertion would be flaky. This pins that the
+        // comparison is not a short-circuiting string compare by reading the source.
+        var source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "BifrostQL.Core", "Auth", "LinkRead.cs"));
+        var body = source[source.IndexOf("public static bool ValueMatches", StringComparison.Ordinal)..];
+        body = body[..body.IndexOf("\n    }", StringComparison.Ordinal)];
+
+        body.Should().Contain("CryptographicOperations.FixedTimeEquals").And.Contain("SHA256.HashData");
+        body.Should().NotContain("string.Equals").And.NotContain("==").And.NotContain(".Equals(");
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "BifrostQL.sln")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+    }
+}

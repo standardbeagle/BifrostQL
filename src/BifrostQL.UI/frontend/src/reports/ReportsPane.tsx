@@ -6,7 +6,7 @@ import { useDialogs } from '../lib/dialogs';
 import { chooseSaveSlot } from '../lib/saved-names';
 import { openReport, reportStore, REPORT_TYPE, saveReport } from './report-store';
 import type { ReportDefinition } from './report-definition';
-import { PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from '../lib/pane-schema';
+import { isBinaryColumn, PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from '../lib/pane-schema';
 
 /** What the report editor edits: the parts of a ReportDefinition it offers. */
 interface ReportDraft {
@@ -70,6 +70,8 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   }, [fetcher]);
   const definition = selected ? openReport(selected) : null;
   const table = useMemo(() => tables.find((t) => t.graphQlName === draft?.table), [tables, draft?.table]);
+  // A binary column prints as base64 (140 KB of it for one PNG) and groups by its bytes: it is not offered (H-49).
+  const readableColumns = useMemo(() => (table?.columns ?? []).filter((column) => !isBinaryColumn(column)), [table]);
   // The run prints the report table's column labels and linked-row labels.
   const reportTable = useMemo(() => tables.find((t) => t.graphQlName === definition?.source.table), [tables, definition?.source.table]);
   const presentation = useMemo(() => ({ table: reportTable }), [reportTable]);
@@ -123,12 +125,12 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
             </select></label>
             <label>Group by <select aria-label="Report group by" value={draft.groupBy} disabled={!table} onChange={(e) => setDraft({ ...draft, groupBy: e.target.value })}>
               <option value="">No grouping</option>
-              {table?.columns.map((c) => <option key={c.graphQlName} value={c.graphQlName}>{c.label}</option>)}
+              {readableColumns.map((c) => <option key={c.graphQlName} value={c.graphQlName}>{c.label}</option>)}
             </select></label>
             <label className="bifrost-check"><input type="checkbox" checked={draft.countTotals} onChange={(e) => setDraft({ ...draft, countTotals: e.target.checked })} /> Row counts</label>
           </div>
           {table && <fieldset className="bifrost-report-editor__columns"><legend>Columns</legend>
-            {table.columns.map((c) => <label key={c.graphQlName} className="bifrost-check"><input type="checkbox" checked={draft.columns.includes(c.graphQlName)} onChange={() => toggleColumn(c.graphQlName)} /> {c.label}</label>)}
+            {readableColumns.map((c) => <label key={c.graphQlName} className="bifrost-check"><input type="checkbox" checked={draft.columns.includes(c.graphQlName)} onChange={() => toggleColumn(c.graphQlName)} /> {c.label}</label>)}
           </fieldset>}
           {!canSave && <p className="bifrost-pane-hint">Name the report, choose a table and at least one column to save it.</p>}
           <div className="bifrost-pane-toolbar">

@@ -106,3 +106,23 @@ describe('ReportsPane', () => {
     expect(screen.queryByRole('button', { name: 'Renamed' })).toBeNull();
   });
 });
+
+// H-49: a report on `attachment` offered its bytes as a column and a group, and printed them as base64.
+describe('ReportsPane binary columns', () => {
+  it('offers no binary column as a report column or a group', async () => {
+    const binaryFetcher = { query: vi.fn(async () => ({ _dbSchema: [
+      { graphQlName: 'attachment', columns: [{ graphQlName: 'id', dbType: 'int' }, { graphQlName: 'mime_type', dbType: 'varchar' }, { graphQlName: 'content', dbType: 'varbinary' }, { graphQlName: 'thumbnail', dbType: 'image' }] },
+    ] })) };
+    render(<ReportsPane fetcher={binaryFetcher as never} store={memoryStore() as never} />);
+    fireEvent.click(screen.getByRole('button', { name: 'New report' }));
+    const editor = screen.getByRole('form', { name: 'Report editor' });
+    await within(editor).findByRole('option', { name: 'Attachment' });
+    fireEvent.change(within(editor).getByLabelText('Report table'), { target: { value: 'attachment' } });
+    // Control: the readable columns are offered.
+    expect(within(editor).getByRole('checkbox', { name: 'Mime Type' })).toBeTruthy();
+    expect(within(editor).queryByRole('checkbox', { name: 'Content' })).toBeNull();
+    expect(within(editor).queryByRole('checkbox', { name: 'Thumbnail' })).toBeNull();
+    const groups = [...(within(editor).getByLabelText('Report group by') as HTMLSelectElement).options].map((option) => option.textContent);
+    expect(groups).toEqual(['No grouping', 'Id', 'Mime Type']);
+  });
+});

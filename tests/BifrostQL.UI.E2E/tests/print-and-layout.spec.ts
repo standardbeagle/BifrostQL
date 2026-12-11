@@ -68,8 +68,8 @@ test.describe('Printing (E-commerce)', () => {
     expect(all).not.toContain('Page0of0');
     // R1-08: totals by name, and the NULL group says so.
     expect(all).not.toContain('_count');
-    expect(all).toContain('subtotalCount:');
-    expect(all).toContain('CompareAtPrice:(blank)');
+    expect(all).toContain('SubtotalCount:');
+    expect(all).toContain('CompareAtPrice:(null)');
     expect(all).toMatch(/TotalCount:\d+/);
     // The report alone: no shell, no actions.
     expect(all).not.toContain('Querybuilder');

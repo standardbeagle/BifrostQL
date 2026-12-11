@@ -85,6 +85,7 @@ generated allow-list.
 | `policy-write-deny-roles` | table | Comma list of grants | Applies `policy-write-deny` to every non-admin caller. |
 | `read-requires` | column | Comma list of grants (any one satisfies) | None; no read grant is required. Default `deny-mode` is `null`. |
 | `write-requires` | column | Comma list of grants (any one satisfies) | None; no write grant is required. |
+| `write-requires-message` | column | One sentence | None; a `write-requires` refusal answers the generic column-write denial. |
 | `deny-mode` | table, column | `null` \| `refuse` | `null` for `read-requires`, `refuse` for `policy-read-deny`. Column overrides table. |
 | `writable-values` | column | Comma list of literal values | None; any value of the column's type is accepted. |
 | `policy-row-scope` | table | `column = {context-key}` | None; rows are not filtered by a row-scope predicate. |
@@ -229,6 +230,8 @@ another tenant owns, so a refusal never reveals that a row exists. A stale
 
 Select [`_can { update delete }`](#what-the-caller-sees) on a write-scoped table to learn,
 per row, whether an update or delete would pass the scope before trying it.
+For a row that does not exist yet, ask [`_canCreate`](#ask-before-a-create): it judges an
+insert of the values you name against the same scope.
 
 The scope covers every write path: generated insert, update, upsert and delete, `_batch`,
 `delta`, `save` and `sync`, server operations, and the protocol adapters' writes through
@@ -296,8 +299,8 @@ row" in its `WHERE`, combined with any row scope. A key that matches no row the
 caller can see, another tenant's row included, stays the zero-row answer it gets
 on any table, so the refusal never confirms a row the caller could not read. A
 row whose self column is `NULL`, such as a person who has never signed in,
-belongs to nobody and can be edited. `_can.update` gives the same answer from the
-same SQL. `policy-self-column` names the table column that holds the row
+belongs to nobody and can be edited. `_can.update` answers from the same SQL (see
+[What the caller sees](#what-the-caller-sees)). `policy-self-column` names the table column that holds the row
 owner's user id (defaulting to a column named `user_id`); BifrostQL compares
 that column to the caller's fixed `user_id` user-context key. That context key
 is not `user-audit-key`, which identifies the audit claim used for
@@ -410,6 +413,26 @@ column, precedence is requires first, then deny: holding the grant lets the
 caller past `write-requires`, but a matching `policy-write-deny` entry still
 refuses the write.
 
+A refused column write answers `ACCESS_DENIED` with a generic sentence, `The
+mutation writes a field that is not permitted by authorization policy.`, which
+names neither the cause nor a next step. `write-requires-message` gives a
+column the sentence its refusal should say instead:
+
+```text
+public.people.profile_id { write-requires: people.permissions; write-requires-message: You can't assign profiles. Leave the profile out (a new person is a Member), or ask an Administrator to set it. }
+```
+
+The sentence answers a write refused only because the caller holds none of the
+column's `write-requires` grants, with the same `ACCESS_DENIED`, on every path
+that refusal covers: `insert`, `update`, `upsert`, `<table>_batch`, `save` and
+an operation-id replay. A write also refused for another column without that
+same sentence, for the column's `policy-write-deny` entry, or for a value
+outside its `writable-values` keeps the generic sentence, so the sentence is
+never offered where following it would not be enough. Which writes are refused
+does not change. The key is wording, not a rule: a [profile](/BifrostQL/guides/profiles/)
+may set or change it. Model load refuses it on a column without
+`write-requires`.
+
 On the write side, schema generation shapes input types by whether the denial is
 unconditional or grant-conditional:
 
@@ -471,7 +494,7 @@ union of the login's roles and those permissions, and `_grants` reports that set
 The admin mapping changes nothing the evaluator decides; it keeps `_grants` honest
 for a client that shapes its controls from the discovery query.
 
-Clients discover these decisions through `_dbSchema`, `_grants`, and `_can`
+Clients discover these decisions through `_dbSchema`, `_grants`, `_can` and `_canCreate`
 (see [Ask first](#ask-first)); they do not recreate the guards in UI or endpoint
 code. The sample's sidecar workflow endpoints ask the request's `IPolicyGate`
 (awaited from `IPolicyGateAccessor`) before their first write, so REST and GraphQL
@@ -535,10 +558,22 @@ Tables with `policy-row-scope` also expose the per-row computed field
 `_can { update delete }`. It reports the caller's effective capability after
 both the row-scope match (or exemption/admin bypass) and `policy-actions` are
 applied; selecting `_can` automatically projects its scope column. Tables with
-`policy-self-deny` expose it too, with or without a row scope: on the caller's own
+`policy-self-deny` expose it too, with or without a row scope. On the caller's own
 row (self column equal to the caller's user id) `update` answers `false`, admins
-included, while `delete` is unaffected. A row whose self column is `NULL` is no
-one's own row, so `update` follows the other rules there, as the write does. Tables with `policy-write-scope` expose it
+included, when the listed columns and the self column are every column the caller
+could otherwise write there: then no update of that row can succeed. When another
+column is writable (a person's own `first_name` beside a listed `profile_id`),
+`update` follows the other rules, because an update that writes no listed column
+succeeds; the write still refuses the listed columns, so a form that follows `_can`
+keeps those fields read-only on the caller's own row by its own configuration.
+"Could otherwise write" counts the columns an update can set (not the key, not an
+identity or computed column, not hidden, not an audit stamp or the tenant column the
+server fills) that the caller's column policy lets them write
+(`policy-write-deny`, `write-requires`). A listed key column refuses every update of
+the caller's own row, since every update sends the key, so `update` is `false` there.
+`delete` is unaffected. A row whose self
+column is `NULL` is no one's own row, so `update` follows the other rules there, as
+the write does. A row read without the caller's user id answers `false`. Tables with `policy-write-scope` expose it
 too: `update` and `delete` are `false` on a row outside the caller's write scope, judged
 on the stored row exactly as an update or delete of it would be, with the same admin and
 `policy-write-scope-exempt` bypass. The write scope is evaluated in the read's own SQL,
@@ -576,7 +611,7 @@ query {
 ### Ask first
 
 A client should not discover authorization by trying and failing. Three root fields let it
-ask up front: `_dbSchema` answers per caller — each table carries `allowedActions`
+ask up front, and [`_canCreate`](#ask-before-a-create) asks about one proposed row: `_dbSchema` answers per caller — each table carries `allowedActions`
 (`read, create, update, delete`, resolved through the policy evaluator, without any write
 the server's database login holds no grant for) and each column
 carries `readable`/`writable`; `_grants` returns the caller's own grant set (the union of
@@ -601,6 +636,56 @@ query {
   }
 }
 ```
+
+### Ask before a create
+
+`allowedActions` says whether the caller may create rows in a table at all. It cannot say
+whether a particular row would pass, because a write scope, a tenant pin or an auto-filter
+judges the row's values. `_canCreate` answers that before the row exists:
+
+```graphql
+query CanSubmit($values: JSON) {
+  _canCreate(table: "week_submissions", values: $values)
+}
+```
+
+```json
+{ "values": { "person_id": "6f1c2b9e-1d4a-4c55-9a1e-0c7d2f3b8a61", "week_start": "2026-12-07" } }
+```
+
+```json
+{ "data": { "_canCreate": false } }
+```
+
+`table` is the table's GraphQL name (schema-qualified when the bare name is ambiguous) and
+`values` is a JSON object of the proposed columns by GraphQL field name. Pass it as a variable,
+as above; written inline it is a string of JSON text (`values: "{\"person_id\": 1}"`), because
+the `JSON` scalar takes no object literal. The answer is `true` only when an
+insert of those values would pass:
+
+- the table's `create` action (`policy-actions`) and the database login's own grants;
+- the column write rules (`policy-write-deny`, `write-requires`, `writable-values`) for
+  the columns named;
+- the tenant pin and the `auto-filter` claims, applied to the values as the insert applies
+  them (a tenant column is stamped with the caller's tenant whatever the values say);
+- the write scope, with its admin and `policy-write-scope-exempt` bypass.
+
+Each rule runs through the code the insert itself runs, on the same values, so the answer
+and the write cannot drift apart. The write scope is rendered by the builder the insert uses
+and run as one `SELECT` that reads the membership tables. A column the values leave out
+is `NULL`, so it matches no write-scope term: name every column the scope reads. A key
+missing from the caller's context, or an empty array key, answers `false` rather than an
+error, as the insert fails closed.
+
+Asking writes nothing and runs no constraint, trigger, default, validation rule,
+state-machine check, self-deny check or tenant foreign-key check. Those still refuse, or
+fill, at the write. A database default or trigger that would put the row in scope (an
+`AFTER INSERT` trigger that adds a membership row, say) is not seen, so such a row answers
+`false` here and is still admitted by the insert. An unknown table, or a field the table does
+not have, is an error that names neither.
+
+A screen that offers **Submit** on a week with no submission row asks `_canCreate` with the
+week's person, and offers the button only on `true`.
 
 A grant your SQL checks (a row-level security policy, a view, a function) or your server code
 checks is not in any policy key, so the catalogue cannot find it. List it at the root so a profile

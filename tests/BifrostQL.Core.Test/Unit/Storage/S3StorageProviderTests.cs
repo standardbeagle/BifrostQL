@@ -153,6 +153,33 @@ public class S3StorageProviderTests
     }
 
     [Fact]
+    public async Task An_absent_object_is_reported_as_FileNotFoundException_on_every_read()
+    {
+        var client = Substitute.For<IAmazonS3>();
+        var missing = new AmazonS3Exception("NoSuchKey") { StatusCode = System.Net.HttpStatusCode.NotFound };
+        client.GetObjectAsync(Arg.Any<GetObjectRequest>(), Arg.Any<CancellationToken>())
+            .Returns<Task<GetObjectResponse>>(_ => throw missing);
+        client.GetObjectAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task<GetObjectResponse>>(_ => throw missing);
+        IStorageProvider provider = new S3StorageProvider(_ => client);
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => provider.DownloadAsync(Config(), "files/gone.png"));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => provider.OpenReadAsync(Config(), "files/gone.png"));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => provider.OpenReadRangeAsync(Config(), "files/gone.png", 0, 10));
+    }
+
+    [Fact]
+    public async Task Another_storage_fault_is_not_reported_as_absence()
+    {
+        var client = Substitute.For<IAmazonS3>();
+        client.GetObjectAsync(Arg.Any<GetObjectRequest>(), Arg.Any<CancellationToken>())
+            .Returns<Task<GetObjectResponse>>(_ => throw new AmazonS3Exception("denied") { StatusCode = System.Net.HttpStatusCode.Forbidden });
+        IStorageProvider provider = new S3StorageProvider(_ => client);
+
+        await Assert.ThrowsAsync<AmazonS3Exception>(() => provider.OpenReadAsync(Config(), "files/x.png"));
+    }
+
+    [Fact]
     public async Task OpenReadRangeAsync_of_zero_bytes_sends_no_request()
     {
         var s3 = new FakeS3();

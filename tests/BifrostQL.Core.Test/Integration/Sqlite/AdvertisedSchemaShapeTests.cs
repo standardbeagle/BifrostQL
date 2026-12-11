@@ -7,7 +7,9 @@ using FluentAssertions;
 using GraphQL;
 using GraphQL.Types;
 using GraphQL.Utilities;
+using BifrostQL.Core.Modules;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BifrostQL.Core.Test.Sqlite;
 
@@ -78,7 +80,11 @@ public sealed class AdvertisedSchemaShapeTests : IAsyncLifetime
         var executed = new List<string>();
         foreach (var field in _schema.Query!.Fields)
         {
-            var document = BuildFieldDocument(field, 0, out var reason);
+            // _canCreate names a table by its client name: a synthesized "x" is a lookup miss.
+            string? reason = null;
+            var document = field.Name == "_canCreate"
+                ? "{ _canCreate(table: \"blogs\", values: \"{\\\"name\\\": \\\"x\\\"}\") }"
+                : BuildFieldDocument(field, 0, out reason);
             if (document is null)
                 throw new InvalidOperationException($"Root field '{field.Name}' shape cannot be exercised: {reason}");
             await ExecuteAndAssertNoErrors(document, $"root field '{field.Name}'");
@@ -87,7 +93,7 @@ public sealed class AdvertisedSchemaShapeTests : IAsyncLifetime
 
         // Closed enumeration: the fixture schema advertises exactly these root
         // shapes — table paged reads, grouped aggregates, pivots, and _dbSchema.
-        executed.Should().Contain(new[] { "blogs", "posts", "blogsAggregate", "postsAggregate", "blogsPivot", "postsPivot", "_dbSchema" });
+        executed.Should().Contain(new[] { "blogs", "posts", "blogsAggregate", "postsAggregate", "blogsPivot", "postsPivot", "_dbSchema", "_canCreate" });
     }
 
     [Fact]
@@ -133,6 +139,10 @@ public sealed class AdvertisedSchemaShapeTests : IAsyncLifetime
         {
             options.Schema = _schema;
             options.Query = document;
+            // The write path's chain, empty here: _canCreate runs the request's own.
+            options.RequestServices = new ServiceCollection()
+                .AddSingleton<IMutationTransformers>(new MutationTransformersWrap())
+                .BuildServiceProvider();
             options.Extensions = new Inputs(new Dictionary<string, object?>
             {
                 ["connFactory"] = _factory,

@@ -105,6 +105,24 @@ public sealed class PolicyEvaluator
     }
 
     /// <summary>
+    /// Whether a non-admin write of <paramref name="column"/> is refused by its
+    /// <see cref="TablePolicy.WriteRequires"/> grants: the column has them and the caller holds
+    /// none. Never for a delete. Admin bypass is the caller's to apply (<see cref="IsColumnAllowed"/>).
+    /// </summary>
+    internal static bool LacksWriteGrant(TablePolicy policy, string column, AppIdentity identity, bool forDelete = false)
+        => !forDelete && policy.WriteRequires.TryGetValue(column, out var requiredGrants)
+           && !identity.Grants.Any(requiredGrants.Contains);
+
+    /// <summary>
+    /// Whether a non-admin write of <paramref name="column"/> is refused by the deny list
+    /// (<see cref="TablePolicy.WriteDenyColumns"/>), role-qualified by
+    /// <see cref="TablePolicy.WriteDenyRoles"/> when the policy names them, mirroring the read side.
+    /// </summary>
+    internal static bool WriteDenied(TablePolicy policy, string column, AppIdentity identity)
+        => policy.WriteDenyColumns.Contains(column)
+           && (policy.WriteDenyRoles.Count == 0 || identity.Grants.Any(policy.WriteDenyRoles.Contains));
+
+    /// <summary>
     /// Answers whether <paramref name="identity"/> may access
     /// <paramref name="column"/> in the given <paramref name="direction"/> on a
     /// table governed by <paramref name="policy"/>.
@@ -142,29 +160,11 @@ public sealed class PolicyEvaluator
 
         if (direction == PolicyDirection.Write)
         {
-            if (!forDelete && policy.WriteRequires.TryGetValue(column, out var requiredGrants)
-                && !identity.Grants.Any(requiredGrants.Contains))
-            {
-                return PolicyDecision.Deny;
-            }
-
             // A held write-requires grant does NOT override the deny list:
             // spec order is requires (allow if any held) THEN deny.
-
-            if (!policy.WriteDenyColumns.Contains(column))
-                return PolicyDecision.Allow;
-
-            // Role-qualified write deny, mirroring the read side: when the
-            // policy names the roles its write-deny columns apply to, a caller
-            // holding none of them may still write the column.
-            if (policy.WriteDenyRoles.Count > 0)
-            {
-                return identity.Grants.Any(policy.WriteDenyRoles.Contains)
-                    ? PolicyDecision.Deny
-                    : PolicyDecision.Allow;
-            }
-
-            return PolicyDecision.Deny;
+            return LacksWriteGrant(policy, column, identity, forDelete) || WriteDenied(policy, column, identity)
+                ? PolicyDecision.Deny
+                : PolicyDecision.Allow;
         }
 
         if (!policy.ReadDenyColumns.Contains(column))

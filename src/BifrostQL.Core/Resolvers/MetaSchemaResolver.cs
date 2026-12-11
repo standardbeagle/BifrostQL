@@ -32,6 +32,9 @@ namespace BifrostQL.Core.Resolvers
     public class MetaSchemaResolver : IDbSchemaResolver
     {
         private static readonly PolicyEvaluator Evaluator = new();
+        // Resolves a column's bucket and limits from its metadata alone, as the _fileUpload
+        // resolver's service does (BifrostDispatcher builds it with no host default bucket).
+        private static readonly Storage.FileStorageService FileStorage = new();
         private static readonly IDictionary<string, object?> EmptyMetadata =
             new Dictionary<string, object?>();
 
@@ -155,6 +158,10 @@ namespace BifrostQL.Core.Resolvers
                                 // that does not pair (ValidationRules.ParseEnumLabels).
                                 var enumValues = rules.EnumValues;
                                 var enumLabels = rules.EnumLabels;
+                                // A file column's upload limits, as the upload enforces them, for
+                                // every caller the column is listed to (the raw `file` pair is
+                                // admin-only metadata).
+                                var fileLimits = FileStorage.GetEnforcedLimits(t, c, _dbModel);
 
                                 return new
                                 {
@@ -197,6 +204,11 @@ namespace BifrostQL.Core.Resolvers
                                     defaultValue = c.GetMetadataValue(MetadataKeys.DataType.Default),
                                     enumValues,
                                     enumLabels,
+                                    file = fileLimits is null ? null : new
+                                    {
+                                        maxSize = (double)fileLimits.MaxSize,
+                                        accept = fileLimits.Accept,
+                                    },
                                      metadata = isAdmin
                                          ? c.Metadata
                                          : c.Metadata

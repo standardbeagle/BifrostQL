@@ -246,8 +246,11 @@ test.describe('Editor layout fits the window (Blog posts)', () => {
     for (const name of ['Go to record', 'Visualize', 'Export', 'Columns', 'Home', 'Filter']) {
       await expect(page.getByRole('button', { name, exact: false }).first()).toBeAttached();
     }
-    // The pane buttons are one row.
-    const tops = await page.locator('.bifrost-pane-button').evaluateAll((els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().top)))]);
-    expect(tops).toHaveLength(1);
+    // H-51: one pane select, inside the window, in place of a button row that ran off its edge.
+    const paneSelect = page.getByRole('combobox', { name: 'Editor pane' });
+    await expect(paneSelect).toBeVisible();
+    await expect(page.locator('.bifrost-pane-button').first()).toBeHidden();
+    const right = await paneSelect.evaluate((el) => el.getBoundingClientRect().right);
+    expect(right).toBeLessThanOrEqual(375);
   });
 });

@@ -599,14 +599,25 @@
     gap: 0.25rem;
     padding: 0 0.75rem 0.375rem;
   }
-  /* A phone or a 200%-zoomed window: the twelve pane buttons are one row that
-     scrolls sideways (focus scrolls a button into view) instead of two or
-     three wrapped rows above the grid (R2-24: at 375 px the header, pane tabs
-     and toolbars took 415 of 667 px). */
+  .bifrost-header__pane-select { display: none; }
+  .bifrost-header__pane-select select {
+    width: 100%;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    background: var(--void);
+    color: var(--text-primary);
+    font: inherit;
+  }
+  /* A phone or a 200%-zoomed window: one pane select names the open pane and
+     lists every other. Wrapped, the twelve buttons took two or three rows
+     above the grid (R2-24: 415 of 667 px of chrome at 375 px); on one
+     sideways-scrolling row, half of them sat off the edge with nothing to say
+     they were there (H-51). */
   @media (max-width: 639.98px) {
     .bifrost-header__bar { gap: 0.25rem 0.5rem; padding: 0.25rem 0.5rem; }
-    .bifrost-header__panes { flex-wrap: nowrap; overflow-x: auto; padding: 0 0.5rem 0.375rem; scrollbar-width: thin; }
-    .bifrost-pane-button { flex-shrink: 0; }
+    .bifrost-header__panes { display: none; }
+    .bifrost-header__pane-select { display: block; padding: 0 0.5rem 0.375rem; }
   }
 
   .bifrost-pane-button,

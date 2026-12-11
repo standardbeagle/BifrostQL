@@ -55,6 +55,22 @@ namespace BifrostQL.Server.Logging
             );
         }
 
+        /// <summary>
+        /// Logs a link request's error without its message: the message of a validation, syntax
+        /// or argument error can quote the request's literals, and a link request's literal is its
+        /// link value, a bearer secret. The code and path say what failed; a server fault's
+        /// exception type, not its text, says where.
+        /// </summary>
+        public void HandleLinkRequestError(ExecutionError error)
+        {
+            _logger.Log(
+                DetermineLogLevel(error),
+                "GraphQL Error on a link request (message withheld: it may quote the link value): Code={Code} Path={Path} Exception={ExceptionType}",
+                error.Code,
+                error.Path?.Any() == true ? string.Join("/", error.Path) : null,
+                error.InnerException?.GetType().Name);
+        }
+
         private static LogLevel DetermineLogLevel(ExecutionError error)
         {
             // A canceled operation (client abort surfacing as GraphQL.NET's

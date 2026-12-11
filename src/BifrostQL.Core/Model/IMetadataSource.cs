@@ -90,6 +90,9 @@ namespace BifrostQL.Core.Model
         internal static readonly HashSet<string> KnownTableKeys = new(StringComparer.OrdinalIgnoreCase)
         {
             MetadataKeys.Security.TenantFilter,
+            // The link-read column (security: a miscased key must be flagged, not silently
+            // leave a link that never opens).
+            MetadataKeys.Security.LinkRead,
             MetadataKeys.Security.AutoFilter,
             MetadataKeys.SoftDelete.Column,
             MetadataKeys.SoftDelete.DeletedBy,
@@ -358,6 +361,10 @@ namespace BifrostQL.Core.Model
             // The SQL table function that supplies the caller's user context (security: a
             // miscased key must be flagged, not silently leave the claims-only context).
             MetadataKeys.Security.UserContextFunction,
+            // Its extra arguments (request selector, chosen claims).
+            MetadataKeys.Security.UserContextFunctionArgs,
+            // Path prefixes the login gate opens for a link's page.
+            MetadataKeys.Security.LinkPaths,
             MetadataKeys.Operations.Exposed,
             MetadataKeys.Operations.Tenant,
             // Caller operation ids for mutation server operations (model-level mode).
@@ -375,6 +382,7 @@ namespace BifrostQL.Core.Model
             // Change Data Capture / outbound events (model-level). outbox-table names
             // the transactional outbox; webhook-secret signs drained deliveries.
             MetadataKeys.Cdc.OutboxTable,
+            MetadataKeys.Cdc.OutboxWakeChannel,
             MetadataKeys.Cdc.WebhookSecret,
             // Caller operation ids (model-level): the hidden table the records live in.
             MetadataKeys.OperationId.Store,

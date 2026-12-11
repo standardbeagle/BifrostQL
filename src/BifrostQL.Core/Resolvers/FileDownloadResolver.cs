@@ -29,15 +29,14 @@ namespace BifrostQL.Core.Resolvers
             // Get required arguments
             var tableName = context.GetArgument<string>("table");
             var columnName = context.GetArgument<string>("column");
-            var recordId = context.GetArgument<string>("recordId");
+            var recordId = context.GetArgument<string?>("recordId");
             var expirationMinutes = context.GetArgument<int?>("expirationMinutes") ?? 15;
+            var linkCaller = Auth.LinkRead.CallerOf(context.UserContext);
 
             if (string.IsNullOrWhiteSpace(tableName))
-                throw new BifrostExecutionError("Table name is required");
+                throw linkCaller is null ? new BifrostExecutionError("Table name is required") : Auth.LinkRead.Refused();
             if (string.IsNullOrWhiteSpace(columnName))
-                throw new BifrostExecutionError("Column name is required");
-            if (string.IsNullOrWhiteSpace(recordId))
-                throw new BifrostExecutionError("Record ID is required");
+                throw linkCaller is null ? new BifrostExecutionError("Column name is required") : Auth.LinkRead.Refused();
 
             // Resolve table and column. Client-name rule (M11-w): schema-qualified
             // resolves exactly, a bare name resolves only when unique across
@@ -46,10 +45,27 @@ namespace BifrostQL.Core.Resolvers
             // table name, which must never reach the wire (finding M31); the same
             // rule drops the name from the column-miss message.
             if (!model.TryGetTableFromClientName(tableName, out var table))
-                throw BifrostErrorSink.LookupMiss(
+                throw linkCaller is not null ? Auth.LinkRead.Refused() : BifrostErrorSink.LookupMiss(
                     "The requested table was not found.",
                     $"File download table miss: '{tableName}'.",
                     nameof(FileDownloadResolver));
+            // A link caller downloads only a file column of a link object, by its link value: the
+            // same exact-match rule as its reads (LinkRead), never by primary key. A strict link
+            // caller (auth on, not signed in) reaches nothing else.
+            var linkColumn = Auth.LinkRead.ColumnFor(table);
+            if (linkCaller is not null && (linkCaller.Strict || linkColumn is not null))
+            {
+                if (linkColumn is null
+                    || !table.ColumnLookup.TryGetValue(columnName, out var linkFileColumn)
+                    || !_storageService.IsFileStorageColumn(table, linkFileColumn, model))
+                    throw Auth.LinkRead.Refused();
+                return await ResolveLinkFileAsync(context, bifrost.ConnFactory, model, table, linkColumn,
+                    linkFileColumn, expirationMinutes);
+            }
+
+            if (string.IsNullOrWhiteSpace(recordId))
+                throw new BifrostExecutionError("Record ID is required");
+
             if (!table.ColumnLookup.TryGetValue(columnName, out var column))
                 throw new BifrostExecutionError($"Column '{columnName}' was not found on the requested table");
 
@@ -82,6 +98,17 @@ namespace BifrostQL.Core.Resolvers
                     $"File metadata for '{table.DbName}.{column.ColumnName}' record '{recordId}' " +
                     "could not be parsed; the stored file reference is corrupt.");
 
+            return await DescribeAsync(table, column, model, fileMetadata, expirationMinutes, context.CancellationToken);
+        }
+
+        /// <summary>
+        /// The download answer for one stored file: its metadata and a short-lived access URL,
+        /// clamped to the column's configured expiry ceiling.
+        /// </summary>
+        private async ValueTask<FileDownloadResult> DescribeAsync(
+            IDbTable table, ColumnDto column, IDbModel model, FileMetadata fileMetadata, int expirationMinutes,
+            CancellationToken cancellationToken)
+        {
             // Clamp the caller-supplied expiry to the bucket's configured
             // ceiling before it is used anywhere: unclamped, int.MaxValue
             // overflowed DateTime.AddMinutes into an unmapped
@@ -95,7 +122,7 @@ namespace BifrostQL.Core.Resolvers
             // comes from the column's configuration, never from the
             // row-persisted metadata (see FileStorageService).
             var accessUrl = await _storageService.GetFileUrlAsync(
-                table, column, model, fileMetadata, effectiveExpiration, context.CancellationToken);
+                table, column, model, fileMetadata, effectiveExpiration, cancellationToken);
 
             // Return file info
             return new FileDownloadResult
@@ -108,6 +135,101 @@ namespace BifrostQL.Core.Resolvers
                 UploadedAt = fileMetadata.UploadedAt,
                 ExpiresAt = DateTime.UtcNow.AddMinutes(effectiveExpiration)
             };
+        }
+
+        /// <summary>
+        /// A link caller's download from a link object: the row is found by the link value
+        /// (<c>link</c>, at least <see cref="Auth.LinkRead.MinimumValueLength"/> characters), plus the
+        /// object's id column (<c>id</c>) when the value alone names several rows. The stored link
+        /// value is compared with the presented one exactly and in constant time; a miss answers
+        /// null, as a missing file does. The link value never appears in an error or a log.
+        /// </summary>
+        private async ValueTask<object?> ResolveLinkFileAsync(
+            IBifrostFieldContext context, IDbConnFactory connFactory, IDbModel model, IDbTable table,
+            ColumnDto linkColumn, ColumnDto fileColumn, int expirationMinutes)
+        {
+            if (context.GetArgument<string?>("recordId") is not null)
+                throw Auth.LinkRead.Refused();
+            var presented = context.GetArgument<string?>("link");
+            if (presented is null || presented.Length < Auth.LinkRead.MinimumValueLength)
+                throw Auth.LinkRead.Refused();
+            var id = context.GetArgument<string?>("id");
+            ColumnDto? idColumn = null;
+            if (id is not null)
+                idColumn = IdColumnOf(table) ?? throw Auth.LinkRead.Refused();
+
+            // The row scope comes from the read funnel, as for a link read: the link value, ANDed
+            // with every transformer that does not bind an identity (soft-delete, a host's own
+            // row filter). A link caller never reaches a row a link read of the object would not.
+            var chain = await TableReadChain.ForAsync(
+                context.RequestServices, model, table, context.UserContext, ReadProjection.Client,
+                QueryType.Single, cancellationToken: context.CancellationToken,
+                requestFilter: TableFilterFactory.Equals(table, linkColumn.ColumnName, presented));
+            chain.AssertReadable(new[] { fileColumn.DbName });
+            var rowFilter = chain.RowFilter ?? throw Auth.LinkRead.Refused();
+
+            var dialect = connFactory.Dialect;
+            var sqlParameters = new SqlParameterCollection();
+            var where = $"({rowFilter.RenderForMutation(dialect, sqlParameters).Sql})";
+            var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            if (idColumn is not null)
+            {
+                where += $" AND {dialect.EscapeIdentifier(idColumn.ColumnName)} = @link_row_id";
+                parameters["link_row_id"] = Auth.ContextValueCoercer.ConvertToClrType(model.TypeMapper, id!, idColumn);
+            }
+
+            var found = new List<(object? Link, object? File)>(2);
+            await using (var conn = connFactory.GetConnection())
+            {
+                try
+                {
+                    await conn.OpenAsync(context.CancellationToken);
+                    await using var cmd = conn.CreateCommand();
+                    cmd.CommandText =
+                        $"SELECT {dialect.EscapeIdentifier(linkColumn.ColumnName)}, {dialect.EscapeIdentifier(fileColumn.ColumnName)} " +
+                        $"FROM {dialect.TableReference(table.TableSchema, table.DbName)} WHERE {where}";
+                    DbParameterBinder.AddParameters(cmd, parameters);
+                    DbParameterBinder.AddExtraParameters(cmd, sqlParameters.Parameters);
+                    await using var reader = await cmd.ExecuteReaderAsync(context.CancellationToken);
+                    // Two rows are enough to know the value names more than one.
+                    while (found.Count < 2 && await reader.ReadAsync(context.CancellationToken))
+                        found.Add((reader.IsDBNull(0) ? null : reader.GetValue(0), reader.IsDBNull(1) ? null : reader.GetValue(1)));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not BifrostExecutionError)
+                {
+                    throw BifrostExecutionError.FromDatabaseException(ex);
+                }
+            }
+
+            if (found.Count == 0)
+                return null;
+            // Both rows are compared before deciding, so the time taken does not depend on which matched.
+            var matches = found.Select(row => Auth.LinkRead.ValueMatches(presented, row.Link)).ToList();
+            if (matches.Contains(false))
+                return null;
+            if (found.Count > 1)
+                throw new BifrostExecutionError(
+                    "The link names more than one row of this object; pass the row's id as well.")
+                { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+
+            var metadataJson = found[0].File?.ToString();
+            if (string.IsNullOrWhiteSpace(metadataJson))
+                return null;
+            var fileMetadata = FileMetadata.FromJson(metadataJson)
+                ?? throw new BifrostExecutionError("The stored file reference is corrupt.");
+            return await DescribeAsync(table, fileColumn, model, fileMetadata, expirationMinutes, context.CancellationToken);
+        }
+
+        /// <summary>
+        /// The column a link download's <c>id</c> names: the object's single key column, else its
+        /// column named <c>id</c> (a view has no key). Null when it has neither.
+        /// </summary>
+        private static ColumnDto? IdColumnOf(IDbTable table)
+        {
+            var keys = table.KeyColumns.ToList();
+            if (keys.Count == 1)
+                return keys[0];
+            return table.ColumnLookup.TryGetValue("id", out var id) ? id : null;
         }
 
         ValueTask<object?> IFieldResolver.ResolveAsync(IResolveFieldContext context)

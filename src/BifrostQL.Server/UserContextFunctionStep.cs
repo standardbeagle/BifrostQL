@@ -102,12 +102,39 @@ namespace BifrostQL.Server
             // The model's configured user-audit-key, when the identity already carries it, is as
             // much who the caller is as user_id: the function may not replace it.
             var assertedKeys = UserContextFunction.AssertedIdentityKeys(target.Value.Config, userContext);
+            var argumentValues = UserContextArgumentReader.Read(
+                target.Value.Config.Arguments, context, context.User,
+                services.GetService<ILoggerFactory>()?.CreateLogger(nameof(UserContextFunctionStep)));
             var row = await UserContextFunction.InvokeAsync(
                 target.Value.Config, target.Value.ConnFactory, identity.Id, VerifiedEmail(identity, context.User),
-                cancellationToken, assertedKeys);
+                cancellationToken, assertedKeys, argumentValues);
             if (row is null)
                 throw new UserContextRefusedException();
             UserContextFunction.Apply(userContext, row, assertedKeys);
+        }
+
+        /// <summary>
+        /// The claim types named by the declaring endpoint's <c>claim:</c> arguments (with their
+        /// inbound aliases), which a re-issued session cookie keeps so the function receives them
+        /// on every later request. Empty when no endpoint declares the function or names a claim,
+        /// and when the declaring endpoint cannot be found (the projection then refuses the caller
+        /// itself, with the fault logged).
+        /// </summary>
+        internal static async ValueTask<IReadOnlySet<string>> CarriedClaimTypesAsync(IServiceProvider services)
+        {
+            var empty = (IReadOnlySet<string>)new HashSet<string>();
+            var cache = services.GetService<PathCache<Inputs>>();
+            if (cache is null || cache.Count == 0 || !MayApply(services))
+                return empty;
+            try
+            {
+                var target = await FindDeclaringEndpointAsync(cache, services.GetService<UserContextFunctionDeclarations>());
+                return target is null ? empty : UserContextArgumentReader.ClaimTypes(target.Value.Config.Arguments);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return empty;
+            }
         }
 
         /// <summary>

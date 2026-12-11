@@ -440,6 +440,50 @@ namespace BifrostQL.Core.Model
             /// invoked by the default <c>IBifrostAuthContextFactory</c> before the grant resolver.</para>
             /// </summary>
             public const string UserContextFunction = "user-context-function";
+
+            /// <summary>
+            /// Model-level ordered list of extra arguments passed to the <c>user-context-function</c>
+            /// after its two fixed ones (user id, verified email), e.g.
+            /// <c>cookie:five_account, header:X-Five-Account, claim:amr</c>. Each entry is
+            /// <c>cookie:&lt;name&gt;</c> (a request cookie), <c>header:&lt;name&gt;</c> (a request header) or
+            /// <c>claim:&lt;type&gt;</c> (a claim of the signed-in identity). Each arrives as a bound
+            /// <c>text</c> parameter: a missing value is NULL, a claim with several values (repeated,
+            /// or a JSON array) is its values joined with single spaces, a JSON object claim is its
+            /// keys joined with spaces, and a value longer than 256 characters is NULL. Cookies and
+            /// headers are read only on HTTP front doors; gRPC, MCP and the raw wire logins pass NULL.
+            /// The values are what the caller sent: the function decides what they may select, never
+            /// the client.
+            /// <para>Parsed by <c>UserContextFunctionConfig.Parse</c>. Model load refuses an unknown
+            /// source kind, the key without <c>user-context-function</c>, and (on PostgreSQL) a function
+            /// whose parameter count does not match.</para>
+            /// </summary>
+            public const string UserContextFunctionArgs = "user-context-function-args";
+
+            /// <summary>
+            /// Table- or view-level string column that holds a link's secret value. A caller with no
+            /// sign-in may read rows of the object when, and only when, the request's filter has an
+            /// <c>_eq</c> on this column with a value of at least 32 characters (other column
+            /// predicates may be ANDed); the value must match the stored one exactly. Only the
+            /// object's own columns can be selected: no joins, aggregates, writes or other objects.
+            /// No tenant filter, auto-filter or policy applies to such a read, so model load refuses
+            /// the key on an object that carries <c>tenant-filter</c> or <c>auto-filter</c> and on a
+            /// column that is not a string. A signed-in caller reads the object only through its
+            /// policy lines, and an object with none is refused to every signed-in caller.
+            /// <para>Parsed by <c>LinkRead.ColumnFor</c> (model load and every read); enforced in
+            /// <c>FilterTransformersWrap.GetCombinedFilter</c>, the read funnel every surface shares.</para>
+            /// </summary>
+            public const string LinkRead = "link-read";
+
+            /// <summary>
+            /// Model-level comma-separated path prefixes (<c>/i/, /e/</c>) the login gate lets
+            /// through without sign-in for a <c>GET</c> or <c>HEAD</c>, so a hosted single-page app
+            /// can serve its shell to someone who opened a link. Each prefix starts and ends with
+            /// <c>/</c>; <c>/</c> alone, and a prefix covering the GraphQL endpoint or playground,
+            /// are refused. Responses under a prefix carry <c>Cache-Control: no-store</c> and
+            /// <c>Referrer-Policy: no-referrer</c>.
+            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate).</para>
+            /// </summary>
+            public const string LinkPaths = "link-paths";
         }
 
         /// <summary>
@@ -1537,6 +1581,18 @@ namespace BifrostQL.Core.Model
             /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
             public const string OutboxTable = "outbox-table";
+
+            /// <summary>
+            /// Model-level notification channel (PostgreSQL <c>LISTEN</c>) that wakes the outbox
+            /// dispatcher as soon as a row commits, instead of at its next idle poll (5 s). The
+            /// database sends it: add a trigger on the outbox that runs
+            /// <c>pg_notify('&lt;channel&gt;', '')</c> after insert. A lowercase plain identifier;
+            /// model load refuses another value, and the key on a database without notifications.
+            /// A notification only ends an idle wait: a dispatcher backing off after a failure keeps
+            /// its back-off.
+            /// <para>Parsed by <c>OutboxWakeChannel.Parse</c> (model load and the dispatcher).</para>
+            /// </summary>
+            public const string OutboxWakeChannel = "outbox-wake-channel";
 
             /// <summary>
             /// Model-level shared secret that signs webhook deliveries of outbox events. Each

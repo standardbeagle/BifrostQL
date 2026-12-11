@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
@@ -79,6 +80,28 @@ namespace BifrostQL.Server
                 return;
             }
 
+            // A caller with no sign-in is a link caller (BifrostQL.Core.Auth.LinkRead): it may read a
+            // link-read object by its exact link value. When the login gate let it through only for
+            // that (auth on), it is strict: it reaches link objects and nothing else, and every
+            // refusal answers 401. No claim can stamp the marker: it is an object, set only here.
+            var strictLink = context.Items.ContainsKey(LinkAdmission.GraphQlItemKey);
+            // A principal that authenticated but projects to an empty context is not a link
+            // caller: it signed in, so it reads a link object only through policy lines.
+            if (outcome == BifrostIdentityOutcome.Anonymous && !(context.User?.Identity?.IsAuthenticated ?? false))
+            {
+                LinkRead.MarkCaller(userContext, strictLink);
+                LinkAdmission.AddResponseHeaders(context);
+            }
+            else
+            {
+                userContext.Remove(LinkRead.UserContextKey);
+                if (strictLink)
+                {
+                    await WriteErrorAsync(context, StatusCodes.Status401Unauthorized, LinkRead.RefusedMessage);
+                    return;
+                }
+            }
+
             // The Idempotency-Key header reaches the resolvers only through this one key, which
             // is overwritten or removed on every request so no identity claim can supply it.
             if (!OperationIdHeader.TryRead(context.Request, out var operationId))
@@ -142,9 +165,33 @@ namespace BifrostQL.Server
                 }
             }
 
+            // A link request that was not a link read answers 401 with one constant text, whatever
+            // refused it (the document rule, the read funnel, a short value): the reply tells a
+            // guesser nothing a plain 401 would not, and never echoes the value it sent.
+            if (IsLinkRefusal(result, strictLink, userContext))
+            {
+                await WriteErrorAsync(context, StatusCodes.Status401Unauthorized, LinkRead.RefusedMessage);
+                return;
+            }
+
             context.Response.ContentType = "application/json";
             context.Response.StatusCode = 200;
             await _serializer.WriteAsync(context.Response.Body, result, context.RequestAborted);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="result"/> is a link caller's refused request: for a strict link
+        /// caller any error at all (it may only make link reads, so an error is never one), for an
+        /// auth-off link caller an error a link rule raised.
+        /// </summary>
+        private static bool IsLinkRefusal(ExecutionResult result, bool strictLink, IDictionary<string, object?> userContext)
+        {
+            if (result.Errors is not { Count: > 0 } errors || LinkRead.CallerOf(userContext) is null)
+                return false;
+            if (strictLink)
+                return true;
+            return errors.Any(error => error.InnerException is LinkReadRefusedException
+                || error.Message == LinkRead.RefusedMessage);
         }
 
         /// <summary>
@@ -219,6 +266,12 @@ namespace BifrostQL.Server
 
             options.Schema = setup.Schema;
             options.Extensions = setup.Extensions;
+            // A strict link caller (auth on, not signed in) may send only a link read.
+            if (LinkRead.CallerOf(userContext) is { Strict: true })
+                options.ValidationRules = GraphQL.Validation.DocumentValidator.CoreRules
+                    .Append(new LinkReadDocumentRule(setup.Model,
+                        services.GetService<BifrostLinkOptions>()?.MaxRootFields ?? new BifrostLinkOptions().MaxRootFields))
+                    .ToList();
             return await _documentExecutor.ExecuteAsync(options);
         }
 

@@ -100,6 +100,25 @@ namespace BifrostQL.Core.Model
         Task ListenAsync(
             string channel, Func<Task> onListening, Action onNotification, TimeSpan keepAlive,
             CancellationToken cancellationToken);
+
+        /// <summary>
+        /// As <see cref="ListenAsync(string, Func{Task}, Action, TimeSpan, CancellationToken)"/>, but
+        /// hands each notification's payload to <paramref name="onPayload"/> (an empty string when the
+        /// notification carried none), and reports <paramref name="applicationName"/> on the listening
+        /// connection so an operator can tell this listen from others. Inbound hooks' awaited
+        /// <c>function</c> calls wait on it. A listener that cannot deliver payloads throws
+        /// <see cref="NotSupportedException"/>.
+        /// </summary>
+        /// <param name="channel">A channel name already validated as a plain identifier.</param>
+        /// <param name="onListening">Called once per connection, after the subscription.</param>
+        /// <param name="onPayload">Called per notification with its payload; must not block.</param>
+        /// <param name="keepAlive">Longest silence before the connection is probed.</param>
+        /// <param name="applicationName">The name the listening connection reports.</param>
+        /// <param name="cancellationToken">Stops listening and closes the connection.</param>
+        Task ListenAsync(
+            string channel, Func<Task> onListening, Action<string> onPayload, TimeSpan keepAlive,
+            string applicationName, CancellationToken cancellationToken)
+            => throw new NotSupportedException("This notification listener does not deliver payloads.");
     }
 
     /// <summary>

@@ -20,6 +20,16 @@ public sealed class PostgresDialect : StandardConcatDialectBase
         => SelectFromTableFunction(schema, functionName, parameterReferences);
 
     /// <inheritdoc />
+    /// <remarks>PostgreSQL: <c>pg_proc.pronargs</c> (input parameters only; a <c>RETURNS TABLE</c>
+    /// column is not one) and <c>pronargdefaults</c>.</remarks>
+    public override string? FunctionArityQuery =>
+        "SELECT p.pronargs::int AS total, p.pronargdefaults::int AS defaults FROM pg_catalog.pg_proc p " +
+        "JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = @schema AND p.proname = @name";
+
+    /// <inheritdoc />
+    public override string? TransactionSettingStatement => "SELECT set_config(@setting_name, @setting_value, true)";
+
+    /// <inheritdoc />
     public override string? ListenStatement(string channel) => $"LISTEN {EscapeIdentifier(channel)}";
 
     /// <inheritdoc />

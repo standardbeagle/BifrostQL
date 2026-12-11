@@ -52,6 +52,24 @@ public interface ISqlDialect
     string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences) => null;
 
     /// <summary>
+    /// A query listing, for every overload of the function named by the parameters
+    /// <c>schema</c> and <c>name</c> (placeholders with <see cref="ParameterPrefix"/>), two integer
+    /// columns: its input parameter count and how many of those have defaults. Null when the
+    /// dialect cannot read its catalog that way. <c>user-context-function</c>'s model-load check
+    /// uses it to refuse a function whose parameters do not match the configured arguments.
+    /// </summary>
+    string? FunctionArityQuery => null;
+
+    /// <summary>
+    /// A statement that sets a setting for the current transaction only, from the parameters
+    /// <c>@setting_name</c> and <c>@setting_value</c> (with <see cref="ParameterPrefix"/>):
+    /// PostgreSQL <c>set_config(name, value, true)</c>, read back with
+    /// <c>current_setting(name, true)</c>. Null when the database has no such setting. The HTTP
+    /// connector sink sets <c>bifrost.tenant</c> this way before it calls the result function.
+    /// </summary>
+    string? TransactionSettingStatement => null;
+
+    /// <summary>
     /// The statement that subscribes the current connection to the notification channel
     /// <paramref name="channel"/> (PostgreSQL <c>LISTEN "channel"</c>, the name quoted through
     /// <see cref="EscapeIdentifier"/>), or null when the database has no notification channels.

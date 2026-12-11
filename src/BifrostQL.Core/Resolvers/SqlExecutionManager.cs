@@ -201,6 +201,10 @@ namespace BifrostQL.Core.Resolvers
             var scopedContext = UserContexts.Copy(userContext);
             Modules.ModuleApiRegistry.CaptureQueryArguments(context, dbTable, scopedContext);
 
+            // A link read: re-read the link column beside the row so the stored value is compared
+            // with the presented one exactly and in constant time once the rows are back.
+            var linkCheck = PrepareLinkCheck(table, userContext);
+
             var transformStart = Stopwatch.GetTimestamp();
             await _transformerService.PrepareAsync(_dbModel, context.CancellationToken);
             _transformerService.ApplyTransformers(table, _dbModel, scopedContext);
@@ -221,6 +225,8 @@ namespace BifrostQL.Core.Resolvers
             var (data, sql) = await LoadDataInScopeAsync(table, conFactory, scope: null, context.CancellationToken,
                 beforeExecute: builtSql => NotifyAsync(QueryPhase.BeforeExecute, dbTable, context, graphqlName, userContext,
                     table.QueryType, filter: table.Filter, sql: builtSql));
+            if (linkCheck is { } presented)
+                DropUnlessLinkValueMatches(table, data, presented);
             await ApplyProviderComputedColumnsAsync(table, data, context, conFactory);
             sw.Stop();
 
@@ -1290,6 +1296,62 @@ namespace BifrostQL.Core.Resolvers
                 var connected = join.ConnectedTable;
                 enumCols.RewriteFilterValues(connected.Filter, connected.DbTable);
             }
+        }
+
+        /// <summary>
+        /// For a link caller's top-level read of a link object, the link value its filter presents,
+        /// with the link column added to the read under <see cref="Auth.LinkRead.CheckAlias"/>; null
+        /// for every other read. A filter that is not a link read returns null here and is refused
+        /// by the transformer pass that follows (<see cref="Auth.LinkRead.TryScope"/>).
+        /// </summary>
+        private static string? PrepareLinkCheck(GqlObjectQuery query, IDictionary<string, object?> userContext)
+        {
+            if (Auth.LinkRead.CallerOf(userContext) is null)
+                return null;
+            var column = Auth.LinkRead.ColumnFor(query.DbTable);
+            if (column is null)
+                return null;
+            string presented;
+            try
+            {
+                presented = Auth.LinkRead.ValueFromFilter(query.Filter, query.DbTable, column);
+            }
+            catch (Auth.LinkReadRefusedException)
+            {
+                return null;
+            }
+            query.ProjectedPredicates.Add(new GqlObjectColumn(column.ColumnName, Auth.LinkRead.CheckAlias));
+            return presented;
+        }
+
+        /// <summary>
+        /// Answers a link read as empty (rows and total) unless it returned rows and every row's
+        /// stored link value is exactly the presented one (<see cref="Auth.LinkRead.ValueMatches"/>). The database's <c>=</c> found the
+        /// rows; under a case- or pad-insensitive collation it also finds values that differ, which
+        /// this exact, constant-time comparison does not accept.
+        /// </summary>
+        private static void DropUnlessLinkValueMatches(
+            GqlObjectQuery query,
+            IDictionary<string, (IDictionary<string, int> index, IList<object?[]> data)> data,
+            string presented)
+        {
+            if (!data.TryGetValue(query.KeyName, out var rows))
+                return;
+            var allMatch = rows.index.TryGetValue(Auth.LinkRead.CheckAlias, out var at);
+            foreach (var row in rows.data)
+            {
+                // Every row is compared, so the time taken does not show where a mismatch was.
+                allMatch &= Auth.LinkRead.ValueMatches(presented, row[at] is DBNull ? null : row[at]);
+            }
+            // A read that returns no row reports a total of 0 too: otherwise a window past the
+            // rows (`limit: 0`) would let the database's count confirm a value the exact match
+            // never checked.
+            if (allMatch && rows.data.Count > 0)
+                return;
+            data[query.KeyName] = (rows.index, new List<object?[]>());
+            var countKey = query.KeyName + "=>count";
+            if (data.TryGetValue(countKey, out var count) && count.data.Count > 0 && count.data[0].Length > 0)
+                count.data[0][0] = 0;
         }
 
         private async Task<List<GqlObjectQuery>> GetAllObjectQueries(IBifrostFieldContext context)

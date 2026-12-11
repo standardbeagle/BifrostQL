@@ -47,6 +47,8 @@ vi.mock('../../lib/builder-bridge', () => ({
     tables: [
       { schema: 'main', name: 'sales', qualified: 'main.sales', graphQlName: 'sales' },
       { schema: 'main', name: 'products', qualified: 'main.products', graphQlName: 'products' },
+      // Same name in another schema: the orphan wording must say which products.
+      { schema: 'archive', name: 'products', qualified: 'archive.products', graphQlName: 'archive_products' },
       { schema: 'main', name: 'lines', qualified: 'main.lines', graphQlName: 'lines' },
       { schema: 'main', name: 'orders', qualified: 'main.orders', graphQlName: 'orders' },
     ],
@@ -101,7 +103,7 @@ describe('DataIssuesView orphans', () => {
     await vi.waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(run);
 
-    expect(await screen.findByText('17 (no matching Products row)')).toBeTruthy();
+    expect(await screen.findByText('17 (no matching Products (main) row)')).toBeTruthy();
     expect(screen.getByText('inferred by name')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open rows: the 2 sales rows holding 17' }));
     expect(openTable).toHaveBeenCalledWith('sales', [{ column: 'productId', operator: '_eq', value: 17 }]);
@@ -183,7 +185,28 @@ describe('wording', () => {
     await vi.waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(run);
     expect(await screen.findByText('1 row holds 1 value with no matching Orders row.')).toBeTruthy();
-    expect(screen.getByText('2 rows hold 1 value with no matching Products row.')).toBeTruthy();
+    expect(screen.getByText('2 rows hold 1 value with no matching Products (main) row.')).toBeTruthy();
+  });
+
+  it("tells SQL NULL from the text 'NULL' in running text: orphan values and the min … max line", () => {
+    expect(orphanText([null, 4], 'Orders')).toBe('NULL · 4 (no matching Orders row)');
+    expect(orphanText(['NULL', 4], 'Orders')).toBe("'NULL' · 4 (no matching Orders row)");
+    const range = (min: string | null) => ({ column: 'note', rows: 3, nulls: 0, min, max: 'zebra', mean: null, p50: null, maxLength: null } as DbaColumnProfile);
+    expect(statLine(range(null))).toContain('NULL … zebra');
+    expect(statLine(range('NULL'))).toContain("'NULL' … zebra");
+  });
+
+  it("marks a SQL NULL top value apart from the text 'NULL' in the profile table", async () => {
+    const column = { column: 'note', dataType: 'nvarchar', family: 'text', rows: 4, nulls: 2, distinct: 2, distinctApprox: false, min: null, max: null, mean: null, p50: null, outliers: 0, maxLength: null, minLength: null, blanks: 0, histogram: [], note: null,
+      topValues: [{ value: null, count: 2 }, { value: 'NULL', count: 2 }] } as unknown as DbaColumnProfile;
+    vi.mocked(bridge.dbaProfileColumns).mockImplementation(() => Promise.resolve({ status: 'ok', data: { rows: 4, sampled: false, sampleNote: null, columns: [column] }, unavailable: null, partial: [] }) as never);
+    render(<DataIssuesView focus={{ tab: 'dataissues', schema: 'main', table: 'sales', nonce: 1 }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Profile sales' }));
+    const row = (await screen.findByRole('rowheader', { name: 'note' })).closest('tr')!;
+    const top = row.lastElementChild as HTMLElement;
+    expect(top.textContent).toBe('NULL (2), NULL (2)');
+    expect(within(top).getAllByText('NULL').map((c) => c.className)).toEqual(['dba-null', 'dba-dt-value']);
   });
 
   it('labels the placeholder-date count as on or before 1970-01-01, not at it (H-20)', () => {

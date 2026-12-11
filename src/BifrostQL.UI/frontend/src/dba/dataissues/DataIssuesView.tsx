@@ -1,11 +1,11 @@
 import { useEffect, useId, useState } from 'react';
-import { humanizeTableName } from '@bifrostql/react';
+import { humanizeTableName, tableLabel } from '@bifrostql/react';
 import { unmatchedKeyText } from '@standardbeagle/edit-db';
 import type { BuilderSchema } from '../../lib/builder-bridge';
 import { dbaFindDuplicates, dbaFindOrphans, dbaProfileColumns } from '../dba-bridge';
 import { useDbaNavigation, type DbaGridFilter, type DbaTableFocus } from '../dba-navigation';
 import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
-import { DbaValueText } from '../datatools/DbaValueText';
+import { DbaValueText, dbaValueString } from '../datatools/DbaValueText';
 import { TablePicker, useBuilderSchema, type PickedTable } from '../datatools/TablePicker';
 import type { DbaColumnProfile, DbaValue } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
@@ -13,8 +13,6 @@ import { Heatmap } from '../viz/Heatmap';
 
 type Finder = 'orphans' | 'duplicates' | 'profile';
 const FINDERS: readonly [Finder, string][] = [['orphans', 'Orphans'], ['duplicates', 'Duplicates'], ['profile', 'Profile']];
-
-const valueText = (v: DbaValue) => (v === null ? 'NULL' : String(v));
 
 /** "1 row", "2 rows": a count with its noun in the right number. */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -41,7 +39,7 @@ function graphQlColumnOf(schema: BuilderSchema | null, qualified: string | undef
  * ("17 (no matching Products row)"): composite values joined with " · ", as the grid joins them.
  */
 export function orphanText(values: DbaValue[], parentLabel: string): string {
-  return unmatchedKeyText(values.map(valueText).join(' · '), parentLabel);
+  return unmatchedKeyText(values.map(dbaValueString).join(' · '), parentLabel);
 }
 
 /**
@@ -105,7 +103,7 @@ function OrphansPanel({ schema, table }: { schema: BuilderSchema | null; table: 
             {result.links.map((link) => {
               const child = graphQlTableOf(schema, link.child.schema, link.child.name);
               const parent = graphQlTableOf(schema, link.parent.schema, link.parent.name);
-              const parentLabel = humanizeTableName(parent?.graphQlName ?? link.parent.name);
+              const parentLabel = parent && schema ? tableLabel(parent, schema.tables) : humanizeTableName(link.parent.name);
               const childColumns = link.childColumns.map((c) => graphQlColumnOf(schema, child?.qualified, c));
               return (
                 <li key={`${link.child.schema}.${link.child.name}(${link.childColumns.join(',')})->${link.parent.name}`} className="dba-dt-card"
@@ -125,12 +123,12 @@ function OrphansPanel({ schema, table }: { schema: BuilderSchema | null; table: 
                         {link.orphanValues.map((v) => {
                           const filter = orphanRowsFilter(childColumns, v.values);
                           return (
-                            <li key={v.values.map(valueText).join('\u0000')}>
+                            <li key={v.values.map(dbaValueString).join('\u0000')}>
                               <span>{orphanText(v.values, parentLabel)}</span>
                               <span className="dba-dt-muted"> in {v.count} {v.count === 1 ? 'row' : 'rows'}</span>
                               {filter && child && nav.openTable && (
                                 <button type="button" className="dba-dt-button dba-dt-button--small"
-                                  aria-label={`Open rows: the ${v.count} ${link.child.name} rows holding ${v.values.map(valueText).join(' · ')}`}
+                                  aria-label={`Open rows: the ${v.count} ${link.child.name} rows holding ${v.values.map(dbaValueString).join(' · ')}`}
                                   onClick={() => nav.openTable!(child.graphQlName, filter)}>Open rows</button>
                               )}
                             </li>
@@ -214,7 +212,7 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
               </thead>
               <tbody>
                 {result.groups.map((g) => (
-                  <tr key={g.values.map(valueText).join('\u0000')}>
+                  <tr key={g.values.map(dbaValueString).join('\u0000')}>
                     {g.values.map((v, i) => <td key={result.columns[i]}><DbaValueText value={v} /></td>)}
                     <td>{g.count}</td>
                     <td>{g.sampleKeys.join('; ')}</td>
@@ -232,7 +230,7 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
 
 export function statLine(c: DbaColumnProfile): string {
   const parts: string[] = [];
-  if (c.min !== null || c.max !== null) parts.push(`${valueText(c.min)} … ${valueText(c.max)}`);
+  if (c.min !== null || c.max !== null) parts.push(`${dbaValueString(c.min)} … ${dbaValueString(c.max)}`);
   if (c.mean !== null) parts.push(`mean ${c.mean.toPrecision(4)}`);
   if (c.p50 !== null) parts.push(`median ${c.p50}`);
   if (c.outliers) parts.push(`${c.outliers} outliers`);
@@ -319,7 +317,9 @@ function ProfilePanel({ table }: { table: PickedTable | null }) {
                         aria-label={`Histogram of ${c.column}: ${c.histogram.join(', ')}`}>{sparkline(c.histogram)}</span>
                     )}
                   </td>
-                  <td>{c.topValues.slice(0, 3).map((t) => `${valueText(t.value)} (${t.count})`).join(', ')}</td>
+                  <td>{c.topValues.slice(0, 3).map((t, i) => (
+                    <span key={i}>{i > 0 && ', '}<DbaValueText value={t.value} /> ({t.count})</span>
+                  ))}</td>
                 </tr>
               ))}
             </tbody>

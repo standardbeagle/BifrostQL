@@ -106,4 +106,20 @@ describe('ViewDiffView', () => {
     expect(longCell.className).toBe('dba-dt-value');
     expect(longCell.getAttribute('title')).toBe(long);
   });
+
+  it("tells the API's SQL NULL from its text 'NULL' in a changed cell's tooltip and screen-reader note", async () => {
+    viewDiff.mockImplementationOnce(() => Promise.resolve({
+      status: 'ok', unavailable: null, partial: [],
+      data: { ...diff, rows: [
+        { key: '9', inRaw: true, inApi: true, reason: null, diffCells: ['body', 'secret'], raw: { id: 9, body: 'alpha', secret: 'beta' }, api: { id: 9, body: null, secret: 'NULL' } },
+      ] },
+    }));
+    render(<ViewDiffView focus={{ tab: 'viewdiff', schema: 'main', table: 'notes', nonce: 1 }} />);
+    const realNull = (await screen.findByText('alpha')).closest('td')!;
+    const textNull = screen.getByText('beta').closest('td')!;
+    expect(realNull.getAttribute('title')).toBe('API: NULL');
+    expect(textNull.getAttribute('title')).toBe("API: 'NULL'");
+    expect(realNull.textContent).toContain('(API shows NULL)');
+    expect(textNull.textContent).toContain("(API shows 'NULL')");
+  });
 });

@@ -16,10 +16,10 @@ namespace BifrostQL.Server
         /// <summary>
         /// Path prefixes that bypass the SPA <c>index.html</c> fallback so that GraphQL,
         /// the GraphQL playground, health checks, and API routes are not shadowed.
-        /// Defaults to <c>/graphql</c>, <c>/api</c>, and <c>/health</c>.
+        /// Defaults to <c>/graphql</c>, <c>/api</c>, <c>/health</c>, and <c>/hooks</c> (inbound hooks).
         /// </summary>
         public IReadOnlyCollection<string> ExcludedPathPrefixes { get; set; }
-            = new[] { "/graphql", "/api", "/health" };
+            = new[] { "/graphql", "/api", "/health", "/hooks" };
 
         /// <summary>
         /// Adds a path prefix to <see cref="ExcludedPathPrefixes"/>.

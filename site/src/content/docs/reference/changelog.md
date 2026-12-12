@@ -21,9 +21,9 @@ migration step on the way. A host on NuGet `0.4.709` (`v0.4.22`) reads every sec
 to Unreleased. Releases with no section here (0.4.23, 0.4.26, 0.4.27) made no breaking change;
 their fixes are in the full changelog.
 
-## Unreleased
+## 0.4.47 — 2026-12-11 (connector token refresh and cache security fixes)
 
-On `main` after v0.4.46; not yet on NuGet.
+Tag `v0.4.47` · NuGet pending.
 
 ### Fixed
 

@@ -65,12 +65,12 @@
          ([10.0.0, 10.0.15] and 11.0.0). Even JwtBearer 10.0.16/11.0.1 and
          IdentityModel.Tokens 8.25.0 keep that floor, so no direct bump clears it.
          Drop this once IdentityModel floors Microsoft.Bcl.Cryptography at >= 10.0.16. -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <!-- ASP.NET Core GraphQL server transports + GraphiQL UI. Previously pulled
          in transitively via Core; now referenced directly since Core narrowed to
          the GraphQL engine only. -->
     <PackageReference Include="GraphQL.Server.All" Version="8.3.3" />
-    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Google.Protobuf" Version="3.37.0" />
     <!-- gRPC HTTP/2 hosting for the opt-in gRPC protocol adapter (slice 3). The
          service/method set is generated from DbModel at runtime and dispatched
          dynamically (byte[] marshallers + a contract-driven protobuf codec), so no

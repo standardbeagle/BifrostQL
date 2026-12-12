@@ -83,13 +83,13 @@
 		<!-- Official Anthropic C# SDK — the chat completion service's only LLM
 		     dependency; wrapped behind IChatCompletionService so nothing else in
 		     Core touches the wire types. -->
-		<PackageReference Include="Anthropic" Version="13.17.0" />
+		<PackageReference Include="Anthropic" Version="13.20.0" />
 		<!-- Explicit transitive pin (net9 only; net10/11 use the in-box System.Text.Json).
 		     Anthropic, through Microsoft.Extensions.AI.Abstractions, floors System.Text.Json
 		     at 10.0.6, which GHSA-jhxf-6qff-p2jg covers ([10.0.0, 10.0.15]). Even the newest
 		     Anthropic (13.19.0) only floors it at 10.0.13, so no direct bump clears it.
 		     Drop this once Anthropic floors System.Text.Json at >= 10.0.16. -->
-		<PackageReference Include="System.Text.Json" Version="10.0.16" Condition="'$(TargetFramework)'=='net9.0'" />
+		<PackageReference Include="System.Text.Json" Version="11.0.1" Condition="'$(TargetFramework)'=='net9.0'" />
 		<!-- Logging / configuration / DI abstractions Core uses directly. These
 		     were previously supplied transitively through the ASP.NET Core
 		     framework reference that GraphQL.Server.All dragged in; referenced

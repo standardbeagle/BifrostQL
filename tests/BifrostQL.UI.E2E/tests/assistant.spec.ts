@@ -62,6 +62,11 @@ test('the assistant charts orders by status, builds a cross-filtering dashboard,
   // with no composer.
   await openPane(page, 'Assistant');
   await expect(page.getByRole('heading', { name: 'Database (raw) has no chat tables' })).toBeVisible({ timeout: 20_000 });
+  // A-25: the pane names what is unresolved, not only the general checklist.
+  await expect(page.getByRole('list', { name: 'Still unresolved:' }).getByRole('listitem')).toHaveText([
+    "The raw database has no conversations table: no table is marked 'chat-conversations: enabled'.",
+    /^The raw database has no messages table: no table is marked 'chat-messages: enabled'/,
+  ]);
   await expect(page.getByRole('textbox', { name: 'Ask the assistant' })).toHaveCount(0);
 
   const profile = `c5-assistant-${Date.now()}`;

@@ -70,11 +70,12 @@ namespace BifrostQL.UI.Web
             {
                 var active = state.Active;
                 // The chat assistant for the profile the SPA names (?profile=, as on /_chat):
-                // ready, no-key or no-tables. Never the key itself.
+                // ready, no-key or no-tables, and for no-tables each prerequisite still
+                // unresolved (chatProblems). Never the key itself.
                 // A host that mounts no chat (null) reports no-key.
-                var chatStatus = chat is null
-                    ? DesktopChat.StatusNoKey
-                    : await chat.StatusAsync(http.RequestServices, DesktopChat.SelectedProfileName(http));
+                var chatReadiness = chat is null
+                    ? new ChatReadiness(DesktopChat.StatusNoKey, Array.Empty<string>())
+                    : await chat.ReadinessAsync(http.RequestServices, DesktopChat.SelectedProfileName(http));
                 var startup = state.IsStartupConnection(active);
                 return Results.Ok(new
                 {
@@ -88,7 +89,8 @@ namespace BifrostQL.UI.Web
                     // server, a SQLite file, the command line). Only the name crosses,
                     // never the string (it can carry a password).
                     database = active is null ? null : DatabaseNameOf(active),
-                    chat = chatStatus,
+                    chat = chatReadiness.Status,
+                    chatProblems = chatReadiness.Problems,
                     version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)
                 });
             });

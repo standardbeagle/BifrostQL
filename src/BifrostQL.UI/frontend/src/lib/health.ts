@@ -23,6 +23,13 @@ export interface Health {
    * connection, or no chat table pair). `/_chat` is 404 unless `ready`.
    */
   chat?: 'ready' | 'no-key' | 'no-tables';
+  /**
+   * With `chat: 'no-tables'`: each chat prerequisite still unresolved for that
+   * profile, in words the author can act on (the profile is not applied, its
+   * schema does not build and why, no conversations or messages table). Empty
+   * otherwise; absent from older hosts.
+   */
+  chatProblems?: string[];
   version?: string;
 }
 

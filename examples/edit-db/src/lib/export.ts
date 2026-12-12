@@ -42,6 +42,13 @@ const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
 const NUMERIC_LITERAL = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
 /**
+ * The text a float NaN or negative infinity travels as (the server's WireJson
+ * spellings). `-Infinity` is a name, not a formula call, so a spreadsheet runs
+ * nothing; prefixing it would change the exported value (A-13).
+ */
+const NON_FINITE_LITERAL = /^(NaN|-?Infinity)$/;
+
+/**
  * Render one cell value as an RFC4180 CSV field.
  *
  * `null`/`undefined` become a bare empty field; an empty string becomes a
@@ -54,7 +61,7 @@ export function formatCsvCell(value: unknown): string {
     if (value === null || value === undefined) return '';
     let text = stringifyCell(value);
     if (text === '') return '""';
-    if (typeof value === 'string' && FORMULA_TRIGGER.test(text) && !NUMERIC_LITERAL.test(text)) {
+    if (typeof value === 'string' && FORMULA_TRIGGER.test(text) && !NUMERIC_LITERAL.test(text) && !NON_FINITE_LITERAL.test(text)) {
         text = `'${text}`;
     }
     if (NEEDS_QUOTING.test(text)) {
@@ -111,14 +118,38 @@ function jsonReplacer(_key: string, value: unknown): unknown {
     return typeof value === 'bigint' ? value.toString() : value;
 }
 
-/** Project a positional row onto `{ header: value }` for JSON output. */
+/**
+ * One distinct JSON key per column. A result can repeat a name (`select 1 as n,
+ * 2 as n`), and an unnamed column's positional name can match an explicit one;
+ * keyed by name, the later value overwrote the earlier one and the export lost a
+ * column without a word (A-02). The first column keeps its name, a later one
+ * with the same name gets `_2`, `_3`, … — the first suffix no other column
+ * already uses.
+ */
+export function uniqueJsonKeys(headers: readonly string[]): string[] {
+    const taken = new Set(headers);
+    const used = new Set<string>();
+    return headers.map((header) => {
+        if (!used.has(header)) {
+            used.add(header);
+            return header;
+        }
+        let n = 2;
+        while (taken.has(`${header}_${n}`) || used.has(`${header}_${n}`)) n++;
+        const key = `${header}_${n}`;
+        used.add(key);
+        return key;
+    });
+}
+
+/** Project a positional row onto `{ key: value }` for JSON output. */
 function rowToObject(
-    headers: readonly string[],
+    keys: readonly string[],
     row: readonly unknown[],
 ): Record<string, unknown> {
     const obj: Record<string, unknown> = {};
-    for (let i = 0; i < headers.length; i++) {
-        obj[headers[i]] = row[i];
+    for (let i = 0; i < keys.length; i++) {
+        obj[keys[i]] = row[i];
     }
     return obj;
 }
@@ -129,7 +160,8 @@ export interface JsonOptions {
 }
 
 /**
- * Serialize header + rows into JSON, keyed by the header names. `array` mode
+ * Serialize header + rows into JSON, keyed by the header names (made distinct by
+ * {@link uniqueJsonKeys}, so a repeated name keeps every value). `array` mode
  * emits one pretty-printed array; `lines` mode emits newline-delimited JSON
  * (one compact object per line). bigint PKs round-trip losslessly as strings.
  */
@@ -138,12 +170,13 @@ export function buildJson(
     rows: ReadonlyArray<readonly unknown[]>,
     options: JsonOptions = {},
 ): string {
+    const keys = uniqueJsonKeys(headers);
     if (options.mode === 'lines') {
         return rows
-            .map((row) => JSON.stringify(rowToObject(headers, row), jsonReplacer))
+            .map((row) => JSON.stringify(rowToObject(keys, row), jsonReplacer))
             .join('\n');
     }
-    const objects = rows.map((row) => rowToObject(headers, row));
+    const objects = rows.map((row) => rowToObject(keys, row));
     return JSON.stringify(objects, jsonReplacer, 2);
 }
 

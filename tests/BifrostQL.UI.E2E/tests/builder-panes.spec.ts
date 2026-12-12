@@ -72,7 +72,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     // The status line proves the statement executed, rather than the editor
     // merely having accepted the text.
     const sqlPane = page.locator('.sql-console');
-    await expect(sqlPane.getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
+    await expect(sqlPane.getByText(/\b3 rows\b/)).toBeVisible({ timeout: 20_000 });
 
     // Headers come from the query's own projection, so they also show the result
     // travelled back through the bridge intact.
@@ -178,7 +178,7 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await editor.click();
     await page.keyboard.type('SELECT name FROM products ORDER BY name LIMIT 2');
     await page.getByRole('button', { name: /^Run/ }).click();
-    const summary = page.locator('.sql-console').getByText(/2 row\(s\)/);
+    const summary = page.locator('.sql-console').getByText(/\b2 rows\b/);
     await expect(summary).toBeVisible({ timeout: 20_000 });
 
     await openPane(page, 'Query builder');

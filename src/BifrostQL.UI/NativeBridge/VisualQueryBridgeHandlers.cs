@@ -92,7 +92,7 @@ namespace BifrostQL.UI.NativeBridge
             {
                 sql = built.Sql,
                 columns = result.Columns.Select(c => new { name = c.Name, type = c.Type }).ToArray(),
-                rows = result.Rows,
+                rows = SqlResultCells.ToWire(result.Rows),
                 rowsAffected = result.RowsAffected,
                 truncated = result.Truncated,
             };

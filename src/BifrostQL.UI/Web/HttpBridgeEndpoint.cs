@@ -80,8 +80,10 @@ namespace BifrostQL.UI.Web
                 // can carry the connection string, and this transport is over a socket. A
                 // statement the database refused is the caller's error (400), with where it
                 // went wrong; only a fault on this side is a 500.
+                // The envelope options the webview transport writes with, so both answer one
+                // wire form (a NaN cell as "NaN", not a 500).
                 if (error is null)
-                    return Results.Json(new { result });
+                    return Results.Json(new { result }, BridgeDispatcher.JsonOptions);
                 return Results.Json(error.ToPayload(), statusCode: error.ClientCaused
                     ? StatusCodes.Status400BadRequest
                     : StatusCodes.Status500InternalServerError);

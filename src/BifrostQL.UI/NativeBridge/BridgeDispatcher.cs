@@ -32,11 +32,14 @@ namespace BifrostQL.UI.NativeBridge
         /// <summary>The envelope serializer options both transports' handlers are written against (the DBA wire-contract fixtures use them).</summary>
         internal static JsonSerializerOptions JsonOptions => DefaultJsonOptions;
 
-        private static readonly JsonSerializerOptions DefaultJsonOptions = new()
+        // A NaN or infinity (a PostgreSQL or SQLite float cell) is written as "NaN", "Infinity" or
+        // "-Infinity" (WireJson), the spelling every other door uses. Without it the serializer
+        // refused the whole result and the console showed only "Bridge request failed" (A-13).
+        private static readonly JsonSerializerOptions DefaultJsonOptions = WireJson.Configure(new()
         {
             PropertyNameCaseInsensitive = true,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        };
+        });
 
         private readonly Action<string> _send;
         private readonly JsonSerializerOptions _json;

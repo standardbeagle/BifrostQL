@@ -3,6 +3,7 @@ import {
     formatCsvCell,
     buildCsv,
     buildJson,
+    uniqueJsonKeys,
     exportAllRows,
     UTF8_BOM,
     type ExportPage,
@@ -59,6 +60,17 @@ describe('formatCsvCell', () => {
         for (const hostile of ['-5+cmd|\' /C calc\'!A0', '-1-1', '+1)', '-5 ']) {
             expect(formatCsvCell(hostile).replace(/^"/, '')).toMatch(/^'/);
         }
+    });
+
+    // A-13: a float NaN or infinity reaches the export as the server's text;
+    // "-Infinity" got an apostrophe, so the file no longer held the value.
+    it('leaves the non-finite float spellings alone', () => {
+        expect(formatCsvCell('NaN')).toBe('NaN');
+        expect(formatCsvCell('Infinity')).toBe('Infinity');
+        expect(formatCsvCell('-Infinity')).toBe('-Infinity');
+        // Only the exact spellings: anything after them is still a formula.
+        expect(formatCsvCell('-Infinity+cmd')).toBe("'-Infinity+cmd");
+        expect(formatCsvCell('+Infinity')).toBe("'+Infinity");
     });
 
     it('renders a bigint as its exact decimal string', () => {
@@ -129,6 +141,24 @@ describe('buildJson', () => {
         const parsed = JSON.parse(json)[0];
         expect(parsed.a).toBeNull();
         expect(parsed.b).toBe('');
+    });
+
+    // A-02: `select 1 as n, 2 as n` exported [{"n": 2}]: the second n
+    // overwrote the first under the same key.
+    it('keeps every value of a repeated column name under its own key', () => {
+        const json = buildJson(['exact_id', 'n', 'n'], [['9007199254740993', 1, 2]]);
+        expect(JSON.parse(json)).toEqual([{ exact_id: '9007199254740993', n: 1, n_2: 2 }]);
+        const lines = buildJson(['id', 'id'], [[1, 2]], { mode: 'lines' });
+        expect(JSON.parse(lines)).toEqual({ id: 1, id_2: 2 });
+    });
+
+    it('gives a repeated name a suffix no other column already uses', () => {
+        // An explicit n_2 keeps its own name; the second n moves on to n_3.
+        expect(uniqueJsonKeys(['n', 'n_2', 'n', 'n'])).toEqual(['n', 'n_2', 'n_3', 'n_4']);
+        // An unnamed column named positionally (col2) beside an explicit col2.
+        expect(uniqueJsonKeys(['col2', 'col2'])).toEqual(['col2', 'col2_2']);
+        // Control: distinct names are unchanged.
+        expect(uniqueJsonKeys(['a', 'b'])).toEqual(['a', 'b']);
     });
 
     it('emits one object per line in lines mode', () => {

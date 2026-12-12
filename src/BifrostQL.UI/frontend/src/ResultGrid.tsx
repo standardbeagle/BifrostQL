@@ -49,9 +49,16 @@ const LONG_CELL_CHARS = 40;
 export function ResultGrid({
   columns,
   rows,
+  label,
 }: {
   columns: ResultColumn[];
   rows: unknown[][];
+  /**
+   * Which result this is, when a pane shows several ("Statement 2"): added to the
+   * export buttons' and the region's accessible names, which otherwise read the
+   * same in every block (A-18).
+   */
+  label?: string;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -76,7 +83,10 @@ export function ResultGrid({
     },
     [columns, rows],
   );
-  const hasRows = rows.length > 0;
+  // A result with columns and no rows still exports: a header-only CSV, an empty
+  // JSON array (A-16). Only a statement with no result set has nothing to export.
+  const canExport = columns.length > 0;
+  const exportName = (format: string) => (label ? `Export ${format}, ${label}` : undefined);
 
   const handleScroll = useCallback(() => {
     if (scrollRef.current) setScrollTop(scrollRef.current.scrollTop);
@@ -128,7 +138,8 @@ export function ResultGrid({
           type="button"
           className="bifrost-btn"
           onClick={() => handleExport("csv")}
-          disabled={!hasRows}
+          disabled={!canExport}
+          aria-label={exportName("CSV")}
         >
           Export CSV
         </button>
@@ -136,7 +147,8 @@ export function ResultGrid({
           type="button"
           className="bifrost-btn"
           onClick={() => handleExport("json")}
-          disabled={!hasRows}
+          disabled={!canExport}
+          aria-label={exportName("JSON")}
         >
           Export JSON
         </button>
@@ -148,7 +160,7 @@ export function ResultGrid({
         // keyboard: focusable, it scrolls with the arrow and page keys (UI-036).
         tabIndex={0}
         role="region"
-        aria-label={`Query results, ${rowCount} row${rowCount === 1 ? "" : "s"}`}
+        aria-label={`${label ? `${label} results` : "Query results"}, ${rowCount} row${rowCount === 1 ? "" : "s"}`}
         style={styles.gridWrap}
         ref={scrollRef}
         onScroll={handleScroll}

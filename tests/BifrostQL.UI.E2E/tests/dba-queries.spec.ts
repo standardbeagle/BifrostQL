@@ -24,7 +24,7 @@ test('Explain in the SQL console shows the plan as a keyboard-reachable graph', 
 
   // The statement runs first, as a user would, then is explained.
   await page.getByRole('button', { name: /^Run/ }).click();
-  await expect(page.locator('.sql-console').getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.sql-console').getByText(/\b1 row\b/)).toBeVisible({ timeout: 20_000 });
 
   const planAsked = page.waitForResponse((r) => r.url().endsWith('/_bridge/dba-plan'));
   await page.getByRole('button', { name: 'Explain', exact: true }).click();

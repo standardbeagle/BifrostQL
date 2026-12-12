@@ -40,6 +40,10 @@ On `main` after v0.4.46; not yet on NuGet.
 - **Editor: Go to record checks a key against its column's range (A-19).** Term `99999` on a `SMALLINT` key showed `Could not look the row up: Variable '$pk_term' is invalid. Unable to convert '99999' to 'Short'`. The dialog now says `Term must be between -32768 and 32767.` beside Term, without a lookup, for every integer key (`Byte`, `Short`, `Int`, `BigInt`). A lookup the server refuses never shows the server's text: a refused key variable is put on its column, anything else reads `Could not look the row up: the server refused the request.` A grid column filter past its column's range is refused the same way (`The filter on column 'term' can't be applied: 99999 is outside the column's range (-32768 to 32767).`) instead of failing the grid query.
 - **Editor: Escape out of the content viewer's full screen keeps focus in the viewer (A-07).** Full screen swapped the side panel for a second dialog, so Escape returned focus to a button that had gone and it fell to the page behind. The panel is now one dialog in both sizes: Escape (or a click outside) in full screen shrinks it and puts focus on **Full screen**, and the next Escape closes it and returns focus to the cell's opener. The same holds for text, image, PDF and hex views. **Close** in full screen now closes the panel (it only left full screen), and a panel reopens at its normal size.
 
+### Changed
+
+- **Desktop UI SQL console and query builder: exact numbers arrive as text.** `decimal`/`numeric`/`money` cells and integers past ±(2^53 − 1) are sent as their exact decimal text, and a float NaN or infinity as `"NaN"`, `"Infinity"` or `"-Infinity"`, so the grid and both exports keep the database's value (`9007199254740993` had read `…992`, `1234567890123456.78` `…456.80`, and a PostgreSQL `'NaN'::float8` failed the statement). **Export JSON** now writes those cells as strings, and keys a repeated column name `n_2`, `n_3`, … instead of dropping a value. A header-only result exports too.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
 Tag `v0.4.46` · NuGet pending.

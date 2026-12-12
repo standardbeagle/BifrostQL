@@ -5,6 +5,8 @@
  * These types represent the structure returned by the _dbSchema GraphQL query.
  */
 
+import type { TextLengthUnit } from '@bifrostql/react';
+
 /**
  * Metadata attached to tables for custom behavior configuration.
  * @interface TableMetadata
@@ -79,6 +81,13 @@ export interface Column {
   maxLength?: number | null;
   /** Minimum string length (for validation) */
   minLength?: number | null;
+  /**
+   * What maxLength/minLength count, as the database enforces the length:
+   * `codePoints` (MySQL, PostgreSQL, SQLite), `utf16CodeUnits` (SQL Server
+   * nvarchar) or `utf8Bytes` (SQL Server varchar under a UTF-8 collation).
+   * Absent on servers that predate it, which counted UTF-16 code units.
+   */
+  lengthUnit?: TextLengthUnit | null;
   /**
    * Minimum bound (for validation). Numeric for number columns; an ISO date
    * string for temporal columns — the server fills engine storable windows

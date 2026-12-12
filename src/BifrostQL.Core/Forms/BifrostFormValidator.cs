@@ -152,11 +152,13 @@ namespace BifrostQL.Core.Forms
 
             var label = FormatLabel(column.ColumnName);
 
-            if (metadata.MinLength.HasValue && value.Length < metadata.MinLength.Value)
+            // The column's own length unit, as the mutation path measures it (TextLength.Measure).
+            var length = TextLength.Measure(value, column.TextLengthUnit);
+            if (metadata.MinLength.HasValue && length < metadata.MinLength.Value)
                 errors.Add(new ValidationError(column.ColumnName,
                     $"{label} must be at least {metadata.MinLength.Value} characters"));
 
-            if (metadata.MaxLength.HasValue && value.Length > metadata.MaxLength.Value)
+            if (metadata.MaxLength.HasValue && length > metadata.MaxLength.Value)
                 errors.Add(new ValidationError(column.ColumnName,
                     $"{label} must be at most {metadata.MaxLength.Value} characters"));
 

@@ -100,6 +100,7 @@ public static class MetadataSchemaGenerator
         sb.AppendLine("\t\"True when <table>Aggregate(groupByGrain:) can bucket this column by year, quarter, month, week, day or hour.\"\n\tsupportsDateGrain: Boolean!");
         sb.AppendLine("\tmaxLength: Int");
         sb.AppendLine("\tminLength: Int");
+        sb.AppendLine("\t\"What maxLength and minLength count, as the database enforces the column's length: codePoints (MySQL, PostgreSQL, SQLite: characters), utf16CodeUnits (SQL Server nvarchar: a character outside the Basic Multilingual Plane, such as an emoji, counts two) or utf8Bytes (SQL Server varchar under a UTF-8 collation). Server validation counts a value the same way.\"\n\tlengthUnit: String!");
         // min/max/step are strings: bounds may be numeric ("0.01") or dates ("2020-01-01")
         sb.AppendLine("\tmin: String");
         sb.AppendLine("\tmax: String");

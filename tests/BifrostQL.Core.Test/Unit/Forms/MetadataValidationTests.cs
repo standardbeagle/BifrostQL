@@ -23,6 +23,29 @@ public class MetadataValidationTests
         Assert.Contains(result.Errors, e => e.FieldName == "Bio" && e.Message.Contains("required"));
     }
 
+    // A-14's sibling: the form validator measured string.Length, refusing ten characters a
+    // code-point column (MySQL, PostgreSQL, SQLite) holds.
+    [Theory]
+    [InlineData(TextLengthUnit.CodePoints, true)]
+    [InlineData(TextLengthUnit.Utf16CodeUnits, false)]
+    public void Validate_MaxLength_CountsInTheColumnsUnit(TextLengthUnit unit, bool valid)
+    {
+        var table = DbModelTestFixture.Create()
+            .WithTable("Users", t => t
+                .WithColumn("Id", "int", isPrimaryKey: true)
+                .WithColumn("Name", "varchar", isNullable: true, textLengthUnit: unit))
+            .Build().GetTableFromDbName("Users");
+        var metadataConfig = new FormsMetadataConfiguration()
+            .ConfigureColumn("Users", "Name", col => col.MaxLength = 10);
+        var form = new Dictionary<string, string?> { ["Name"] = "TooLong🌻🌻🌻" };
+
+        var result = new BifrostFormValidator().Validate(form, table, FormMode.Insert, metadataConfig);
+
+        Assert.Equal(valid, result.IsValid);
+        if (!valid)
+            Assert.Contains(result.Errors, e => e.FieldName == "Name" && e.Message == "Name must be at most 10 characters");
+    }
+
     [Fact]
     public void Validate_MetadataRequiredFalse_OverridesNotNullColumn()
     {
@@ -610,13 +633,14 @@ public class MetadataValidationTests
             .GetTableFromDbName("Links");
     }
 
+    // SQL Server's nvarchar counts UTF-16 code units, as the browser's maxlength does.
     private static IDbModel CreateModel()
     {
         return DbModelTestFixture.Create()
             .WithTable("Users", t => t
                 .WithColumn("Id", "int", isPrimaryKey: true)
-                .WithColumn("Name", "nvarchar")
-                .WithColumn("Email", "nvarchar"))
+                .WithColumn("Name", "nvarchar", textLengthUnit: TextLengthUnit.Utf16CodeUnits)
+                .WithColumn("Email", "nvarchar", textLengthUnit: TextLengthUnit.Utf16CodeUnits))
             .Build();
     }
 

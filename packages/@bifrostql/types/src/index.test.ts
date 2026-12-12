@@ -121,6 +121,7 @@ describe('@bifrostql/types barrel', () => {
       required: true,
       maxLength: null,
       minLength: null,
+      lengthUnit: 'codePoints',
       min: null,
       max: null,
       step: null,

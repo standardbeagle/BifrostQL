@@ -43,6 +43,13 @@ public sealed record ValidationRules
     public string? Step { get; init; }
     public int? MinLength { get; init; }
     public int? MaxLength { get; init; }
+
+    /// <summary>
+    /// What <see cref="MinLength"/> and <see cref="MaxLength"/> count: the column's
+    /// <see cref="ColumnDto.TextLengthUnit"/>, so a value is measured the way its engine measures
+    /// it (<see cref="TextLength.Measure"/>). <c>_dbSchema</c> publishes it as <c>lengthUnit</c>.
+    /// </summary>
+    public TextLengthUnit LengthUnit { get; init; } = TextLengthUnit.CodePoints;
     public string? Pattern { get; init; }
 
     /// <summary>
@@ -164,6 +171,7 @@ public sealed record ValidationRules
             MinLength = Utils.MetadataNumber.PositiveIntOrNull(
                 column.GetMetadataValue(MetadataKeys.Validation.MinLength), MetadataKeys.Validation.MinLength),
             MaxLength = metadataMaxLength ?? (isBinary ? null : schemaLength),
+            LengthUnit = column.TextLengthUnit,
             Pattern = Clean(column.GetMetadataValue(MetadataKeys.Validation.Pattern)),
             PatternMessage = Clean(column.GetMetadataValue(MetadataKeys.Validation.PatternMessage))
                 ?? Clean(column.GetMetadataValue(MetadataKeys.DataType.Title)),

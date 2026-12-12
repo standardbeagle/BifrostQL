@@ -72,6 +72,8 @@ export {
   validateField,
   validationMessage,
   validationCode,
+  textLength,
+  integerRange,
   COLUMN_RULE_FIELDS,
 } from './validation';
 export type {
@@ -80,6 +82,7 @@ export type {
   FieldValidationError,
   ValidationErrorCode,
   WriteMode,
+  TextLengthUnit,
 } from './validation';
 export {
   buildMutation,

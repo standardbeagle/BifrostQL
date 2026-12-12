@@ -141,6 +141,14 @@ SELECT DB_NAME() AS TABLE_CATALOG
             THEN 1 ELSE 0 END AS HAS_DEFAULT
       -- The text filters read it to compare a character the collation ignores (SqlServerDialect.PlanTextComparison).
       ,c.collation_name AS COLLATION_NAME
+      -- What CHARACTER_MAXIMUM_LENGTH counts (ColumnDto.TextLengthUnit): nchar/nvarchar count UTF-16
+      -- code units (a character outside the BMP takes two); char/varchar count bytes, which is
+      -- UTF-8 bytes under a UTF-8 collation and one per UTF-16 unit on a single-byte code page.
+      ,CASE
+           WHEN c.system_type_id IN (231, 239) THEN 'utf16'
+           WHEN c.system_type_id IN (167, 175) THEN
+               CASE WHEN COLLATIONPROPERTY(c.collation_name, 'CodePage') = 65001 THEN 'utf8' ELSE 'utf16' END
+       END AS TEXT_LENGTH_UNIT
   FROM sys.objects o
   INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
   INNER JOIN sys.columns c ON c.object_id = o.object_id

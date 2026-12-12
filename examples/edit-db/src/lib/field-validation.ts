@@ -1,4 +1,4 @@
-import { validateField, type ColumnRules } from '@bifrostql/react';
+import { textLength, validateField, type ColumnRules } from '@bifrostql/react';
 import type { Column } from '../types/schema';
 
 /**
@@ -31,6 +31,7 @@ export function columnRules(column: Column, required: boolean): ColumnRules {
         required,
         minLength: column.minLength ?? null,
         maxLength: column.maxLength ?? null,
+        lengthUnit: column.lengthUnit ?? null,
         min: ruleText(column.min),
         max: ruleText(column.max),
         step: ruleText(column.step),
@@ -40,6 +41,32 @@ export function columnRules(column: Column, required: boolean): ColumnRules {
         scale: column.scale ?? null,
         enumValues: column.enumValues ?? null,
         inputType: column.inputType ?? null,
+    };
+}
+
+/**
+ * The text's length as the column's database counts it (`lengthUnit`): what a
+ * character counter shows, so the counter and the length refusal agree. On a
+ * MySQL VARCHAR(10), `TooLong🌻🌻🌻` is 10, not its 13 UTF-16 units.
+ */
+export function columnTextLength(column: Pick<Column, 'lengthUnit'>, text: string): number {
+    return textLength(text, column.lengthUnit);
+}
+
+/**
+ * The `minLength`/`maxLength` attributes an input can carry for the column.
+ * The browser counts UTF-16 code units, so each bound is kept only where that
+ * count can never refuse a value the column's own unit accepts: code points
+ * never exceed UTF-16 units, which never exceed UTF-8 bytes. A code-point
+ * column (MySQL, PostgreSQL, SQLite) drops `maxLength` (the browser would stop
+ * the tenth emoji of a VARCHAR(10)); a UTF-8 byte column drops `minLength`.
+ * Validation still enforces both, in the column's unit.
+ */
+export function browserLengthBounds(column: Pick<Column, 'lengthUnit' | 'minLength' | 'maxLength'>): { minLength?: number; maxLength?: number } {
+    const unit = column.lengthUnit;
+    return {
+        minLength: unit === 'utf8Bytes' ? undefined : column.minLength ?? undefined,
+        maxLength: unit === 'codePoints' ? undefined : column.maxLength ?? undefined,
     };
 }
 

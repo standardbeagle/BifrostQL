@@ -127,12 +127,63 @@ describe('summarize', () => {
   it('says a statement with no row count completed, not -1 rows', () => {
     expect(summarize({ columns: [], rows: [], rowsAffected: -1, truncated: false } as never)).toBe('Statement completed');
     // Control: a counted write keeps its count, zero included.
-    expect(summarize({ columns: [], rows: [], rowsAffected: 2, truncated: false } as never)).toBe('2 row(s) affected');
-    expect(summarize({ columns: [], rows: [], rowsAffected: 0, truncated: false } as never)).toBe('0 row(s) affected');
+    expect(summarize({ columns: [], rows: [], rowsAffected: 2, truncated: false } as never)).toBe('2 rows affected');
+    expect(summarize({ columns: [], rows: [], rowsAffected: 0, truncated: false } as never)).toBe('0 rows affected');
   });
   it('says a capped result shows only its first rows and how to narrow it', () => {
     const text = summarize({ columns: [{ name: 'id', type: 'int' }], rows: Array.from({ length: 1000 }, (_, i) => [i]), rowsAffected: -1, truncated: true } as never);
-    expect(text).toMatch(/^1000 row\(s\): the first 1000 only, the result has more/);
+    expect(text).toMatch(/^1000 rows: the first 1000 only, the result has more/);
     expect(text).toMatch(/WHERE or LIMIT/);
+  });
+});
+
+// A-24: a one-row result read "1 row(s)", and so did a one-row write.
+describe('summarize counts', () => {
+  const query = (n: number) => ({ columns: [{ name: 'value', type: 'int' }], rows: Array.from({ length: n }, (_, i) => [i]), rowsAffected: -1, truncated: false }) as never;
+  it('says 1 row, and rows for any other count', () => {
+    expect(summarize(query(1))).toBe('1 row');
+    expect(summarize(query(2))).toBe('2 rows');
+    expect(summarize(query(0))).toBe('0 rows');
+    expect(summarize({ columns: [], rows: [], rowsAffected: 1, truncated: false } as never)).toBe('1 row affected');
+    expect(summarize({ ...(query(1) as object), truncated: true } as never)).toMatch(/^1 row: the first 1 only/);
+  });
+});
+
+// A-21: History options cut at 79 characters, so statements that differ only at
+// the end (a column alias) read the same.
+describe('SqlConsole history labels', () => {
+  it('keeps the end of a long statement visible in its option', () => {
+    const long = (tail: string) => `select 1 as ${'test_'.repeat(20)}${tail}`;
+    seedHistory(long('d'), long('c'));
+    render(<SqlConsole provider="sqlite" />);
+    const options = Array.from(screen.getByRole('combobox', { name: /previous statement/i }).querySelectorAll('option')).slice(1);
+    const texts = options.map((o) => o.textContent ?? '');
+    expect(new Set(texts).size).toBe(2);
+    expect(texts[0]).toMatch(/^select 1 as test_.*….*test_d$/);
+    expect(texts[1]).toMatch(/test_c$/);
+    for (const text of texts) expect(text.length).toBeLessThanOrEqual(80);
+    expect(options[0].getAttribute('title')).toBe(long('d'));
+  });
+});
+
+// A-18 and A-24 in the console: two result blocks, each export button named by
+// its statement, each heading counting "1 row".
+describe('SqlConsole result blocks', () => {
+  it('names each block\'s export buttons by statement and counts one row as 1 row', async () => {
+    const { execSql } = await import('./lib/sql-bridge');
+    vi.mocked(execSql).mockImplementation(async (sql: string) => ({
+      columns: [{ name: sql.includes('2') ? 'b' : 'a', type: 'int' }], rows: [[1]], rowsAffected: -1, truncated: false,
+    }));
+    render(<SqlConsole provider="postgres" />);
+    editorView().dispatch({ changes: { from: 0, insert: 'select 1 as a; select 2 as b;' } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Run/ }));
+
+    expect(await screen.findByRole('button', { name: 'Export CSV, Statement 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Export CSV, Statement 2' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Export JSON, Statement 2' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Statement 2 results, 1 row' })).toBeTruthy();
+    const heads = Array.from(document.querySelectorAll('.sql-console__statement-head')).map((h) => h.textContent ?? '');
+    expect(heads).toHaveLength(2);
+    for (const head of heads) expect(head).toMatch(/· 1 row ·/);
   });
 });

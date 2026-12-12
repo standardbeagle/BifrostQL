@@ -15,7 +15,7 @@ import { createSqlLanguageSupport } from './lib/sql-completion';
 import { dialectForProvider } from './lib/sql-dialect';
 import { splitSqlStatements } from './lib/sql-statements';
 import { errorBufferLocation, runSqlStatements, type StatementOutcome } from './lib/sql-runner';
-import { loadSqlHistory, recordSqlStatement, type SqlHistoryEntry } from './lib/sql-history';
+import { historyLabel, loadSqlHistory, recordSqlStatement, type SqlHistoryEntry } from './lib/sql-history';
 import { ResultGrid } from './ResultGrid';
 import { useReportUnsavedWork } from './lib/unsaved-work';
 import type { Provider } from './connection/types';
@@ -343,7 +343,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
             <option value="">{history.length === 0 ? 'No statements run yet' : 'Recent statements…'}</option>
             {history.map((entry, i) => (
               <option key={`${entry.executedAt}-${i}`} value={i} title={entry.sql}>
-                {entry.sql.length > 80 ? `${entry.sql.slice(0, 79)}…` : entry.sql}
+                {historyLabel(entry.sql)}
               </option>
             ))}
           </select>
@@ -378,7 +378,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         ))}
         {skippedCount > 0 && (
           <div className="sql-console__statement sql-console__statement--skipped" role="status">
-            Stopped at the error: {skippedCount} later statement(s) were not run.
+            Stopped at the error: {skippedCount === 1 ? '1 later statement was' : `${skippedCount} later statements were`} not run.
           </div>
         )}
       </div>
@@ -418,20 +418,25 @@ function StatementResult({ index, outcome, source }: { index: number; outcome: S
         {label} · {summarize(result)}
         {time}
       </div>
-      {isQuery && <ResultGrid columns={result.columns} rows={result.rows} />}
+      {isQuery && <ResultGrid columns={result.columns} rows={result.rows} label={label} />}
     </div>
   );
 }
 
+/** "1 row", "2 rows", "0 rows" (A-24: every count read "row(s)"). */
+export function rowCount(n: number): string {
+  return `${n} ${n === 1 ? 'row' : 'rows'}`;
+}
+
 export function summarize(result: SqlResult): string {
   // A driver reports -1 for a statement that changes no rows by count (SQL
-  // Server and Postgres DDL): "-1 row(s) affected" read as a failure.
-  if (result.columns.length === 0) return result.rowsAffected < 0 ? 'Statement completed' : `${result.rowsAffected} row(s) affected`;
+  // Server and Postgres DDL): "-1 rows affected" read as a failure.
+  if (result.columns.length === 0) return result.rowsAffected < 0 ? 'Statement completed' : `${rowCount(result.rowsAffected)} affected`;
   // The bridge stops reading at its row cap and says so, but it cannot know the
   // full count without running the query again. Say what was cut and how to
   // see the rest, instead of a bare "(truncated)" (UI-037).
   if (result.truncated) {
-    return `${result.rows.length} row(s): the first ${result.rows.length} only, the result has more. Add WHERE or LIMIT/TOP to narrow it`;
+    return `${rowCount(result.rows.length)}: the first ${result.rows.length} only, the result has more. Add WHERE or LIMIT/TOP to narrow it`;
   }
-  return `${result.rows.length} row(s)`;
+  return rowCount(result.rows.length);
 }

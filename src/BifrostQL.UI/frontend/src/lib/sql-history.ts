@@ -1,10 +1,8 @@
 /**
  * Recent-history ring for executed SQL statements.
  *
- * Recording is live: SqlConsole records every executed statement via
- * {@link recordSqlStatement}. The recall UI is NOT built yet — {@link loadSqlHistory} has no
- * production caller and exists as the read half of this storage module for that future
- * surface. History persists to localStorage so it survives a window reopen but stays on
+ * SqlConsole records every executed statement via {@link recordSqlStatement} and offers
+ * them back in its History picker ({@link loadSqlHistory}, {@link historyLabel}). History persists to localStorage so it survives a window reopen but stays on
  * the desktop machine, never crossing a wire — consistent with the console being a
  * desktop-bridge-only, local-user feature.
  *
@@ -74,4 +72,22 @@ export function recordSqlStatement(
     }
   }
   return next;
+}
+
+/** The longest option text {@link historyLabel} returns. */
+export const SQL_HISTORY_LABEL_LENGTH = 80;
+
+/**
+ * A history entry's text in the History picker: the statement on one line, and
+ * when it is too long, its start and its end around an ellipsis. Cutting only the
+ * end made statements that differ at the end (a column alias, a WHERE value) read
+ * the same (A-21). The option's title still holds the whole statement.
+ */
+export function historyLabel(sql: string, max: number = SQL_HISTORY_LABEL_LENGTH): string {
+  const text = sql.replace(/\s+/g, ' ').trim();
+  if (text.length <= max) return text;
+  // The end carries the part that tells similar statements apart; the start says what kind it is.
+  const tail = Math.floor((max - 1) / 2);
+  const head = max - 1 - tail;
+  return `${text.slice(0, head).trimEnd()}…${text.slice(text.length - tail).trimStart()}`;
 }

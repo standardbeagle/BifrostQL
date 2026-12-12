@@ -1,17 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GraphQLFetcher, SavedObjectsClient } from "@standardbeagle/edit-db";
 import { fetcherTransport } from "@standardbeagle/edit-db";
-import { BifrostProvider, BifrostTable, type ColumnConfig, type TableFilter } from "@bifrostql/react";
+import { BifrostProvider, BifrostTable, formatCellForDisplay, type ColumnConfig, type TableFilter } from "@bifrostql/react";
 import type { ChatPinProposal, ChatView } from "@bifrostql/react/chat";
 import { runChart } from "../charts/ChartPane";
 import { ChartPreview } from "../charts/ChartPreview";
 import { ChartDataTable } from "../charts/ChartDataTable";
-import { chartGroupFields, NULL_CATEGORY_LABEL, type ChartData, type ChartDefinitionV2, type ChartDrillFilter } from "../charts/chart-model";
+import { chartGroupFields, type ChartData, type ChartDefinitionV2, type ChartDrillFilter } from "../charts/chart-model";
 import { andFilters, currentLevel, filterInput, pointFilter, pointForDrill } from "../charts/drill-model";
 import { buildPivotQuery, parsePivotPayload, type PivotDefinition, type PivotPayload } from "../pivot/pivot-model";
 import { labelPivotPayload, PivotGrid, pivotMeasureFormat } from "../pivot/PivotPane";
 import { EmbeddedDashboard } from "../dashboards/DashboardPane";
-import { foreignLinkSelections, isBinaryColumn, paneCellText, paneColumnLabel, type PaneTable } from "../lib/pane-schema";
+import { foreignLinkSelections, isBinaryColumn, paneCellValue, paneColumnLabel, type PaneTable } from "../lib/pane-schema";
+import { groupKeyLabel } from "../lib/group-key";
 import { tableFilterTypeName } from "../lib/visual-filter";
 import { useResolvedTheme } from "../hooks/useTheme";
 import { clientFilterOf, GRID_PAGE_SIZE, shownView, type GridSpec, type ShownView } from "./view-spec";
@@ -113,9 +114,13 @@ export function GridView({ spec }: { spec: GridSpec }) {
   const foreign = table?.foreignLabels;
   // A foreign key reads as its linked row's label, as in every other pane, and a NULL
   // says so: the drill grid printed customer ids, and nothing at all for a NULL (H-46).
+  // NULL, the empty string and text that reads like a marker stay apart (lib/group-key):
+  // "(null)", "(empty)" and 'NULL'. The cell read "" as NULL only by its printed text.
   const renderCell = useCallback((_value: unknown, row: Record<string, unknown>, column: ColumnConfig) => {
-    const text = paneCellText(row, column.field, foreign);
-    return text === "" && (row[column.field] === null || row[column.field] === undefined) ? <span className="assistant-grid__null">{NULL_CATEGORY_LABEL}</span> : text;
+    const value = paneCellValue(row, column.field, foreign);
+    return value === null || value === undefined || value === ""
+      ? <span className="assistant-grid__null">{groupKeyLabel(value)}</span>
+      : groupKeyLabel(value, formatCellForDisplay);
   }, [foreign]);
   const filter = useMemo(() => spec.filter ? clientFilterOf(spec.filter) as TableFilter : undefined, [spec.filter]);
   return <div className="assistant-grid">

@@ -329,6 +329,19 @@ describe("drill-through columns", () => {
     expect(query).toMatch(/\bproduct \{\s*name\s*\}/);
     expect(query).toMatch(/\bproduct_id\b/);
   });
+
+  it("keeps a NULL cell, an empty-string cell and marker-like text apart: (null), (empty), 'NULL'", async () => {
+    const row = (id: number, orderDate: string | null) => ({ id, order_date: orderDate, product_id: 7, line_total: 10 });
+    const fetcher = server((query) => /\border_line\b/.test(query)
+      ? { order_line: { data: [row(1, null), row(2, ""), row(3, "NULL"), row(4, "(null)"), row(5, "2025-05-01")], total: 5, offset: 0, next: null } }
+      : {});
+    renderCard(<ViewCard view={gridView} />, fetcher);
+    await screen.findByText("2025-05-01");
+    const dates = screen.getAllByRole("row").slice(1).map((tr) => within(tr).getAllByRole("cell")[1]);
+    expect(dates.map((cell) => cell.textContent)).toEqual(["(null)", "(empty)", "'NULL'", "'(null)'", "2025-05-01"]);
+    // The two markers are drawn as markers; text, even marker-like text, is not.
+    expect(dates.map((cell) => cell.querySelector(".assistant-grid__null") !== null)).toEqual([true, true, false, false, false]);
+  });
 });
 
 // H-50 and H-48: the Assistant's ways out kept neither the card's title nor the saved dashboard.

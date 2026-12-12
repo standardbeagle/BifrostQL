@@ -193,6 +193,32 @@ public sealed class DataToolsIntegrationTests
     }
 
     [SkippableTheory]
+    [InlineData(BifrostDbProvider.SqlServer, "decimal(38,0)")]
+    [InlineData(BifrostDbProvider.PostgreSql, "numeric(40,0)")]
+    [InlineData(BifrostDbProvider.MySql, "decimal(65,0)")]
+    public async Task Profile_of_a_number_wider_than_decimal_keeps_its_exact_range(BifrostDbProvider engine, string type)
+    {
+        // GetValue (and ExecuteScalar) threw for 2 * 10^37: no System.Decimal holds 38 digits.
+        await using var db = await SeededAsync(engine, "dt-profile-wide");
+        await db.ExecuteAsync($"CREATE TABLE wide (id int NOT NULL PRIMARY KEY, v {type} NULL)");
+        await db.ExecuteAsync("INSERT INTO wide (id, v) VALUES (1, 10000000000000000000000000000000000000), " +
+                              "(2, 20000000000000000000000000000000000000), (3, 5)");
+        var model = await DataToolsSeed.ModelAsync(db);
+        var session = await db.SessionAsync();
+        var table = DataToolsBridgeHandlers.ResolveTable(model, DataToolsSeed.Schema(db), "wide", "test");
+
+        var profile = await session.Provider.Finders.ProfileAsync(session, table, table.Columns.ToList(),
+            new DbaProfileColumnsRequest(DataToolsSeed.Schema(db), "wide", null, "full", 40), CancellationToken.None);
+
+        var v = profile.Data!.Columns.Single(c => c.Column == "v");
+        v.Note.Should().BeNull();
+        v.Max.Should().Be("20000000000000000000000000000000000000");
+        v.Min.Should().Be(5L);
+        v.Distinct.Should().Be(3);
+        v.P50.Should().Be(1e37);
+    }
+
+    [SkippableTheory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Profile_gives_exact_null_counts_and_per_family_statistics(BifrostDbProvider engine)
     {

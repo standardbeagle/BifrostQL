@@ -1,12 +1,7 @@
-/* A narrow window (a phone, a 200%-zoomed desktop): the saved-report list
-   goes above the editor instead of beside it. Beside it, the list's 13rem
-   left the editor 167 px at 375 px, and the table selector ran 16 px past
-   the window behind a sideways scrollbar (A-23). */
-@media (max-width: 639.98px) {
-  .bifrost-reports-pane { flex-direction: column; overflow: auto; }
-  .bifrost-reports-pane > .bifrost-pane-sidebar { width: auto; flex: 0 0 auto; max-height: 12rem; border-right: 0; border-bottom: 1px solid var(--void-border); }
-  .bifrost-reports-pane__main { flex: 1 0 auto; overflow: visible; }
-}
+/* The saved-report list and the editor are a .bifrost-split (app.css), which
+   puts the list above the editor below 640 px. Beside it at 375 px, the list's
+   13rem left the editor 167 px and the table selector ran 16 px past the
+   window (A-23). */
 /* At any width a control shrinks to its column rather than push past it. */
 .bifrost-report-editor .bifrost-pane-toolbar label { min-width: 0; max-width: 100%; }
 .bifrost-report-editor .bifrost-pane-toolbar :is(input, select) { min-width: 0; max-width: 100%; }

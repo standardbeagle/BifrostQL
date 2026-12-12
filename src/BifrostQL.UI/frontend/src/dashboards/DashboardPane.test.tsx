@@ -6,6 +6,7 @@ import { toPaneTables } from "../lib/pane-schema";
 import { openDashboard, saveDashboard } from "./dashboard-store";
 import type { DashboardDefinition } from "./dashboard-model";
 import { buildSchema, parse, validate } from "graphql";
+import { splitProblems } from "../split-layout.testkit";
 
 /**
  * The slice of a BifrostQL schema the dashboard queries, in the server's own
@@ -633,5 +634,18 @@ describe("an unsaved dashboard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Order review" }));
     expect(await screen.findByRole("heading", { name: "Order review" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+// A-22: at 375 px the saved-dashboard list kept 13rem beside the editor and the
+// Name field ran 79 px past the window. The pane is the shared .bifrost-split,
+// which puts the list above the editor below 640 px (print-and-layout.spec.ts
+// measures it); no inline style outranks it.
+describe("DashboardPane in a narrow window", () => {
+  it("puts the saved-dashboard list and the editor in the shared split", async () => {
+    await openDashboardPane();
+    const side = screen.getByRole("navigation", { name: "Dashboards" });
+    const main = screen.getByRole("region", { name: "Dashboard" });
+    expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
   });
 });

@@ -232,14 +232,14 @@ export function PlanView({ result }: { result: DbaPlanResult }) {
         )}
         {saveNote && <span role="status" className="dba-plan__save-note">{saveNote}</span>}
       </div>
-      <div className="dba-plan__body">
-        <div className="dba-plan__main" role="tabpanel" aria-label={TABS.find(([k]) => k === tab)![1]}>
+      <div className="dba-plan__body bifrost-split">
+        <div className="dba-plan__main bifrost-split__main" role="tabpanel" aria-label={TABS.find(([k]) => k === tab)![1]}>
           {tab === 'graph' && <PlanGraph plan={plan} selectedId={selectedId} onSelect={select} />}
           {tab === 'operators' && <OperatorTable result={result} selectedId={selectedId} onSelect={select} />}
           {tab === 'icicle' && <Icicle result={result} selectedId={selectedId} onSelect={select} />}
           {tab === 'raw' && <pre className="dba-plan__raw" tabIndex={0}><code>{result.raw}</code></pre>}
         </div>
-        <aside className="dba-plan__side" aria-label="Selected operator">
+        <aside className="dba-plan__side bifrost-split__side bifrost-split__side--end" aria-label="Selected operator">
           {selected ? <PlanNodeDetail node={selected} hasCostModel={plan.hasCostModel} /> : <p>Select an operator to see its details.</p>}
           {touched.writes.length > 0 && (
             <>

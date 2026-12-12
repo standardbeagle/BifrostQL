@@ -111,6 +111,35 @@ describe("chart order and top N", () => {
   });
 });
 
+// Top N turned "0", "2.5" or "500" into nothing: the chart dropped its cap and
+// showed every group, and the box said nothing. It is the whole-number box now.
+describe("chart top N refuses what it cannot use", () => {
+  it("keeps the top 2 for text that is not a whole number from 1 to 100, and says so", async () => {
+    const fetcher = server();
+    const byStatus: ChartDefinitionV2 = { kind: "bifrost.chart", version: 2, source: { kind: "table", table: "orders" }, dimension: { column: "status" }, measures: [{ op: "sum", column: "total" }], chartType: "bar" };
+    fetcher.query.mockImplementation(async (query: string) => {
+      if (query.includes("PaneSchema")) return schema;
+      if (query.includes("ChartServerFeatures")) return { dateGrain: { enumValues: [{ name: "year" }] } };
+      return { ordersAggregate: [{ status: "shipped", _sum: { total: 90 } }, { status: "pending", _sum: { total: 40 } }, { status: "new", _sum: { total: 5 } }] };
+    });
+    render(<ChartPane fetcher={fetcher as never} initialDefinition={byStatus} store={store as never} />);
+    fireEvent.change(await screen.findByRole("combobox", { name: "Sort groups by" }), { target: { value: "0:desc" } });
+    const topN = screen.getByRole("spinbutton", { name: "Top N groups" }) as HTMLInputElement;
+    fireEvent.change(topN, { target: { value: "2" } });
+    await waitFor(() => expect(String(aggregateCalls(fetcher).slice(-1)[0][0])).toContain("limit: 3,"));
+    const runs = aggregateCalls(fetcher).length;
+    for (const bad of ["0", "2.5", "500"]) {
+      fireEvent.change(topN, { target: { value: bad } });
+      expect(topN.getAttribute("aria-invalid"), bad).toBe("true");
+      expect(screen.getByRole("alert").textContent).toBe("Top must be a whole number from 1 to 100, or blank. Keeping 2.");
+    }
+    fireEvent.blur(topN);
+    expect(topN.value).toBe("2");
+    await screen.findByText(/Showing the top 2 groups/);
+    expect(aggregateCalls(fetcher).slice(runs).every(([query]) => String(query).includes("limit: 3,"))).toBe(true);
+  });
+});
+
 // The Keys fixture (A-09/A-10/A-11): a label column holding SQL NULL, the
 // empty string, and texts that read like markers.
 describe("chart groups for NULL, empty and marker-like keys", () => {

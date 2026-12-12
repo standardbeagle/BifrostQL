@@ -64,4 +64,20 @@ test.describe('Builder panes at 375 px', () => {
       expect(r.hit, r.box).toBe(true);
     }
   });
+
+  // The saved-query list (200 px) sat beside the builder in a plain flex row,
+  // leaving the builder 175 px of a 375 px window. The row is a .bifrost-split:
+  // the list goes above the builder, both at the pane width.
+  test('the saved-query list goes above the builder', async ({ page }) => {
+    await openNarrow(page, 'Query builder');
+    const list = page.getByRole('navigation', { name: 'Saved queries' });
+    const builder = page.locator('.qbe').first();
+    await expect(builder.getByRole('searchbox', { name: 'Search tables' })).toBeVisible({ timeout: 20_000 });
+    const l = (await list.boundingBox())!;
+    const b = (await builder.boundingBox())!;
+    expect(b.y, `list ${JSON.stringify(l)} builder ${JSON.stringify(b)}`).toBeGreaterThanOrEqual(l.y + l.height - 1);
+    expect(b.width).toBeGreaterThan(375 * 0.9);
+    expect(b.x + b.width).toBeLessThanOrEqual(375.5);
+    await expect(page.getByRole('separator', { name: 'Resize saved query list' })).toBeHidden();
+  });
 });

@@ -1,9 +1,12 @@
 .bifrost-dashboard-pane { display: flex; flex: 1; min-height: 0; gap: 1rem; padding: 1rem; overflow: auto; color: var(--text-primary); }
-.bifrost-dashboard-list { width: 13rem; flex: 0 0 auto; border-right: 1px solid var(--ui-border); padding-right: .75rem; }
+/* The saved-dashboard list is the pane's .bifrost-split__side and the editor its
+   __main (app.css): that rule sizes them and, below 640 px, puts the list above
+   the editor. Beside it at 375 px, the list's 13rem left the editor too little
+   room and the Name field ran 79 px past the window (A-22). */
+.bifrost-dashboard-list { padding: 0 .75rem .5rem 0; }
 .bifrost-dashboard-list h2 { margin: 0 0 .5rem; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
 .bifrost-dashboard-list button { display: block; width: 100%; text-align: left; margin: .25rem 0; }
 .bifrost-dashboard-list button[aria-pressed="true"] { background: var(--void-elevated); color: var(--text-bright); font-weight: 600; }
-.bifrost-dashboard-main { flex: 1; min-width: 0; }
 .bifrost-dashboard-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .75rem; }
 /* Deliberately CSS Grid rather than react-grid-layout: native drag/drop and a
    persisted {x,y,w,h} model cover this shell's needs without another runtime dependency. */
@@ -51,14 +54,6 @@
 .bifrost-slicer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
 .bifrost-slicer label { display: grid; gap: .25rem; font-size: 12px; color: var(--text-secondary); }
 .bifrost-slicer__note { margin: 0; flex-basis: 100%; font-size: 12px; color: var(--text-secondary); }
-/* A narrow window (a phone, a 200%-zoomed desktop): the saved-dashboard list
-   goes above the editor instead of beside it. Beside it, the list's 13rem
-   left the editor too little room and the Name field ran 79 px past the window
-   at 375 px, reachable only by scrolling sideways (A-22). */
-@media (max-width: 639.98px) {
-  .bifrost-dashboard-pane { flex-direction: column; }
-  .bifrost-dashboard-list { width: auto; border-right: 0; padding-right: 0; border-bottom: 1px solid var(--ui-border); padding-bottom: .5rem; }
-}
 /* At any width the Name field shrinks to the toolbar rather than push past it, and a long saved name wraps. */
 .bifrost-dashboard-toolbar label { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; max-width: 100%; }
 .bifrost-dashboard-toolbar input { min-width: 0; max-width: 100%; flex: 1 1 8rem; }

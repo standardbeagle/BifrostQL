@@ -51,7 +51,50 @@ describe('the narrow-window split rule', () => {
     expect(declarations(NARROW, '.bifrost-split > .bifrost-resize-handle--col').get('display')).toBe('none');
   });
 
+  it('turns a side after the main column round: its border faces the main column, beside or under it', () => {
+    expect(declarations(null, '.bifrost-split__side--end').get('border-left')).toBe('1px solid var(--ui-border)');
+    expect(declarations(null, '.bifrost-split__side--end').get('border-right')).toBe('0');
+    expect(declarations(NARROW, '.bifrost-split > .bifrost-split__side--end').get('border-top')).toBe('1px solid var(--ui-border)');
+    expect(declarations(NARROW, '.bifrost-split > .bifrost-split__side--end').get('border-bottom')).toBe('0');
+  });
+
+  it('gives a stacked side the pane width, whatever width a pane rule gave it', () => {
+    expect(declarations(NARROW, '.bifrost-split > .bifrost-split__side').get('width')).toBe('auto');
+  });
+
   it('uses the same breakpoint as the pane select (H-51)', () => {
     expect(declarations(NARROW, '.bifrost-header__pane-select').get('display')).toBe('block');
+  });
+});
+
+// A pane's stylesheet is unlayered, so a rule in it beats app.css's layered
+// split rule at any specificity: the Dashboards, Reports and Metadata panes
+// each had their own 640 px copy (A-22, A-23, A-06), and a pane rule giving a
+// side a width, flex or border kept it beside the editor. One copy, in app.css.
+const paneCss = import.meta.glob<string>(['./**/*.css', '!./app.css'], { query: '?raw', import: 'default', eager: true });
+
+describe('pane stylesheets', () => {
+  it('finds the pane stylesheets', () => {
+    expect(Object.keys(paneCss)).toEqual(expect.arrayContaining(['./dashboards/dashboard.css', './reports/reports.css', './metadata/metadata.css', './dba/plan/plan.css']));
+  });
+
+  it('have no 640 px query of their own', () => {
+    const copies = Object.entries(paneCss).filter(([, css]) => /@media[^{]*max-width:\s*639\.98px/.test(css.replace(/\/\*[\s\S]*?\*\//g, ''))).map(([file]) => file);
+    expect(copies).toEqual([]);
+  });
+
+  it('do not size or border a split side or main column the split rule sizes', () => {
+    // The classes each pane puts on its split columns, and the declarations the
+    // split rule owns there.
+    const owned: Record<string, RegExp> = {
+      './dashboards/dashboard.css': /\.bifrost-dashboard-(list|main)\s*\{[^}]*(?<![-\w])(width|flex|flex-basis|border-right)\s*:|\.bifrost-dashboard-pane\s*\{[^}]*flex-direction\s*:/,
+      './reports/reports.css': /\.bifrost-reports-pane[\w-]*\s*(>\s*\.bifrost-pane-sidebar\s*)?\{[^}]*(?<![-\w])(width|flex|flex-direction|border-right)\s*:/,
+      './metadata/metadata.css': /^\.bifrost-metadata-(pane__main|assistant)\s*\{[^}]*(?<![-\w])(width|flex|flex-basis|border-left|border-right)\s*:|^\.bifrost-metadata-pane\s*\{[^}]*(?<![-\w])(flex-direction|overflow)\s*:/m,
+      './dba/plan/plan.css': /\.dba-plan__(main|side)\s*\{[^}]*(?<![-\w])(width|flex|flex-shrink)\s*:/,
+    };
+    for (const [file, pattern] of Object.entries(owned)) {
+      const css = paneCss[file].replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+      expect(pattern.exec(css)?.[0] ?? null, file).toBeNull();
+    }
   });
 });

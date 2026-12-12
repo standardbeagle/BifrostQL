@@ -1,8 +1,12 @@
 /* The Metadata pane: profiles rail, the editor, and "What the assistant sees". */
-.bifrost-metadata-pane { display: flex; flex: 1; min-height: 0; overflow: hidden; color: var(--text-primary); }
-.bifrost-metadata-pane__main { flex: 1; min-width: 0; padding: 1rem; overflow: auto; }
+/* The pane is a .bifrost-split (app.css): the rail a __side, the editor the
+   __main, the assistant panel a __side--end. That rule sizes the columns and
+   stacks all three below 640 px; this file sizes the assistant panel and adds
+   the 640-1024 px step. */
+.bifrost-metadata-pane { color: var(--text-primary); }
+.bifrost-metadata-pane__main { padding: 1rem; overflow: auto; }
 .bifrost-metadata-pane__status { margin: 0 0 .5rem; min-height: 1.2em; font-size: 13px; color: var(--text-secondary); }
-.bifrost-metadata-assistant { width: 22rem; flex: 0 0 auto; padding: .75rem; border-left: 1px solid var(--void-border); overflow: auto; display: flex; flex-direction: column; gap: .5rem; }
+.bifrost-metadata-assistant { --bifrost-split-size: 22rem; --bifrost-split-narrow-max: none; padding: .75rem; display: flex; flex-direction: column; gap: .5rem; }
 .bifrost-metadata-assistant h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
 .bifrost-metadata-assistant > .bifrost-btn { align-self: flex-start; }
 
@@ -50,18 +54,16 @@
 .bifrost-metadata-column ins { text-decoration: none; }
 
 /* Narrow windows (A-06): the profiles rail (13rem) and "What the assistant sees" (22rem) sat
-   beside the editor at every width, so at 375 px the editor got none of it. Below 1024 px the
-   assistant panel moves under the editor; below 640 px the rail goes on top too, and the pane
-   scrolls as one column. */
-@media (max-width: 1023.98px) {
+   beside the editor at every width, so at 375 px the editor got none of it. From 640 to 1024 px
+   the assistant panel moves under the editor; below 640 px the shared split rule stacks the
+   rail, the editor and the panel, and the pane scrolls as one column. The step stops at 640 px
+   because this file is unlayered: inside the split rule's range it would beat it. */
+@media (min-width: 640px) and (max-width: 1023.98px) {
   .bifrost-metadata-pane { flex-wrap: wrap; overflow: auto; align-content: flex-start; }
   .bifrost-metadata-pane__main { flex: 1 1 20rem; overflow: visible; }
-  .bifrost-metadata-assistant { width: auto; flex: 1 1 100%; border-left: none; border-top: 1px solid var(--void-border); overflow: visible; }
+  .bifrost-metadata-assistant { flex: 1 1 100%; border-left: none; border-top: 1px solid var(--void-border); overflow: visible; }
+}
+@media (max-width: 1023.98px) {
   .bifrost-metadata-wide input { min-width: 0; width: 100%; }
   .bifrost-metadata-panel { overflow-x: auto; }
-}
-@media (max-width: 639.98px) {
-  .bifrost-metadata-pane { flex-direction: column; flex-wrap: nowrap; }
-  .bifrost-metadata-pane > .bifrost-pane-sidebar { width: auto; border-right: none; border-bottom: 1px solid var(--void-border); overflow: visible; }
-  .bifrost-metadata-pane__main, .bifrost-metadata-assistant { flex: 0 0 auto; }
 }

@@ -331,3 +331,24 @@ describe('ConnectionForm SSH port', () => {
     expect((onConnect.mock.calls[0] as unknown[])[0]).toMatchObject({ ssh: { sshPort: 22, sshHost: 'bastion' } });
   });
 });
+
+// Sibling of the SSH port: the Postgres and MySQL Port box ran Number() on its
+// text, so clearing it showed 0 and "5432.5" was a port. It is the whole-number box.
+describe('ConnectionForm server port', () => {
+  it.each(['postgres', 'mysql'] as const)('refuses a %s port it cannot use and keeps the last valid one', (provider) => {
+    render(<ConnectionForm provider={provider} onConnect={vi.fn()} onBack={() => {}} />);
+    const port = document.getElementById('port') as HTMLInputElement;
+    const start = port.value;
+    expect(Number(start)).toBeGreaterThan(0);
+    for (const bad of ['', '0', '5432.5', '70000']) {
+      fireEvent.change(port, { target: { value: bad } });
+      expect(port.getAttribute('aria-invalid'), bad).toBe('true');
+    }
+    expect(screen.getByRole('alert').textContent).toBe(`Port must be a whole number from 1 to 65,535. Keeping ${Number(start).toLocaleString()}.`);
+    fireEvent.blur(port);
+    expect(port.value).toBe(start);
+    fireEvent.change(port, { target: { value: '6543' } });
+    expect(port.getAttribute('aria-invalid')).toBeNull();
+    expect(port.value).toBe('6543');
+  });
+});

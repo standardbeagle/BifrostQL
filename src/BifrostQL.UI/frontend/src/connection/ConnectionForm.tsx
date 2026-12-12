@@ -360,18 +360,36 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
       <label htmlFor={id} className="conn-form__label">
         {label} {required && <span className="conn-form__required">*</span>}
       </label>
-      <input
-        id={id}
-        type={type}
-        value={value}
-        onChange={(e) => updateField(id, type === 'number' ? Number(e.target.value) : e.target.value)}
-        onBlur={() => handleBlur(id)}
-        disabled={isDisabled}
-        placeholder={placeholder}
-        className={`conn-form__input ${errors[id] ? 'conn-form__input--error' : ''}`}
-        aria-required={required}
-        aria-invalid={!!errors[id]}
-      />
+      {type === 'number' ? (
+        // A port: Number() turned a cleared box into 0 and kept "5432.5"; the
+        // whole-number box refuses both and keeps the last valid port.
+        <IntegerInput
+          id={id}
+          fieldName={label}
+          min={1}
+          max={65535}
+          value={typeof value === 'number' ? value : null}
+          onValueChange={(n) => { if (n !== null) updateField(id, n); }}
+          onBlur={() => handleBlur(id)}
+          disabled={isDisabled}
+          placeholder={placeholder}
+          className={`conn-form__input ${errors[id] ? 'conn-form__input--error' : ''}`}
+          aria-required={required}
+        />
+      ) : (
+        <input
+          id={id}
+          type={type}
+          value={value}
+          onChange={(e) => updateField(id, e.target.value)}
+          onBlur={() => handleBlur(id)}
+          disabled={isDisabled}
+          placeholder={placeholder}
+          className={`conn-form__input ${errors[id] ? 'conn-form__input--error' : ''}`}
+          aria-required={required}
+          aria-invalid={!!errors[id]}
+        />
+      )}
       {errors[id] && <span className="conn-form__error" role="alert">{errors[id]}</span>}
     </div>
   );
